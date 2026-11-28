@@ -1,0 +1,21 @@
+version = 1
+aeneas = "c5eb4a28cef65e0aa27743105308243e535a2a2b"
+charon = "0.1.313"
+
+[[model]]
+rust = "crate::model_byte_offset_in"
+lean = "teloxide_utf16_verification.model_byte_offset_in"
+items = [
+  { rust = "crate::model_byte_offset_in", hash = "sha256:4a749b6e21f766793ca88b96555b539d26da1660ad6fb00a9b7aa0fa46340dbf" },
+  { rust = "crate::utf16_offset::byte_offset_in", hash = "sha256:7a2a8f53c0ff0fbd7b5c4e527723fda628fc8ce3790aaa865723c808cbaf4896" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "utf16_spec.byte_offset"
+spec_block = "crate::utf16_spec"
+spec_hash = "sha256:165217524dc356dc9ad7381529cd6cd6d3a07d915e508fabd150c52dc7aca5c9"
+hash = "sha256:bafe999c467809d38a6bd474d6c21887606355df43870baa8a6c6aefd0ad7e27"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/Utf16.lean:190"

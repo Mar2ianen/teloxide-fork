@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use super::utf16_offset::byte_offset_in;
 use crate::types::{CustomEmojiId, User, UserId};
 
 /// This object represents one special entity in a text message.
@@ -72,10 +73,7 @@ impl Utf16OffsetMap {
     /// character boundary within the mapped text.
     #[must_use]
     pub fn byte_offset(&self, utf16: usize) -> Option<usize> {
-        self.boundaries
-            .binary_search_by_key(&utf16, |&(unit, _)| unit)
-            .ok()
-            .map(|index| self.boundaries[index].1)
+        byte_offset_in(&self.boundaries, utf16)
     }
 
     /// Converts a non-empty UTF-16 range to a UTF-8 byte range. Returns
@@ -382,8 +380,67 @@ pub enum MessageEntityKind {
 mod tests {
     use super::*;
     use cool_asserts::assert_matches;
-    use proptest::prelude::*;
+    use proptest::{prelude::*, test_runner::Config};
     use MessageEntityKind::*;
+
+    fn oracle_boundaries(text: &str) -> Vec<(usize, usize)> {
+        let mut boundaries = Vec::with_capacity(text.chars().count() + 1);
+        let mut utf16 = 0;
+        for (byte, character) in text.char_indices() {
+            boundaries.push((utf16, byte));
+            let mut encoded = [0; 2];
+            utf16 += character.encode_utf16(&mut encoded).len();
+        }
+        boundaries.push((utf16, text.len()));
+        boundaries
+    }
+
+    fn oracle_offset(boundaries: &[(usize, usize)], utf16: usize) -> Option<usize> {
+        boundaries.iter().find(|(unit, _)| *unit == utf16).map(|(_, byte)| *byte)
+    }
+
+    fn oracle_lossy_range(
+        boundaries: &[(usize, usize)],
+        offset: usize,
+        length: usize,
+    ) -> Option<Range<usize>> {
+        let end = offset.checked_add(length)?;
+        if length == 0 {
+            let byte = oracle_offset(boundaries, offset)?;
+            Some(byte..byte)
+        } else {
+            Some(oracle_offset(boundaries, offset)?..oracle_offset(boundaries, end)?)
+        }
+    }
+
+    fn oracle_checked_range(
+        boundaries: &[(usize, usize)],
+        offset: usize,
+        length: usize,
+    ) -> Result<Range<usize>, EntityRangeError> {
+        if length == 0 {
+            return Err(EntityRangeError::Empty);
+        }
+        let end = offset.checked_add(length).ok_or(EntityRangeError::Overflow)?;
+        let start = oracle_offset(boundaries, offset).ok_or(EntityRangeError::InvalidBoundary)?;
+        let end = oracle_offset(boundaries, end).ok_or(EntityRangeError::InvalidBoundary)?;
+        Ok(start..end)
+    }
+
+    fn kind_from_tag(tag: u8) -> MessageEntityKind {
+        match tag % 4 {
+            0 => Bold,
+            1 => Italic,
+            2 => Code,
+            _ => Unknown,
+        }
+    }
+
+    fn entity_proptest_config() -> Config {
+        let cases =
+            if std::env::var_os("TELOXIDE_DEEP_TESTING").is_some() { 10_000 } else { 2_048 };
+        Config { cases, ..Config::default() }
+    }
 
     #[test]
     fn recursive_kind() {
@@ -602,14 +659,17 @@ mod tests {
     #[test]
     fn checked_parse_keeps_valid_ranges_and_reports_original_index() {
         let entities = [
-            MessageEntity { kind: Bold, offset: 99, length: 1 },
-            MessageEntity { kind: Italic, offset: 2, length: 1 },
+            MessageEntity { kind: Bold, offset: 0, length: 2 },
+            MessageEntity { kind: Italic, offset: 1, length: 1 },
         ];
         let err = MessageEntityRef::parse_checked("😀a", &entities).unwrap_err();
-        assert_eq!(err.entity_index, 0);
+        assert_eq!(
+            err,
+            EntityParseError { entity_index: 1, reason: EntityRangeError::InvalidBoundary }
+        );
 
-        let parsed = MessageEntityRef::parse_checked("😀a", &entities[1..]).unwrap();
-        assert_eq!(parsed[0].text(), "a");
+        let parsed = MessageEntityRef::parse_checked("😀a", &entities[..1]).unwrap();
+        assert_eq!(parsed[0].text(), "😀");
     }
 
     #[test]
@@ -624,17 +684,84 @@ mod tests {
         assert_eq!(map.range(0, 0), None);
     }
 
-    proptest::proptest! {
-        #![proptest_config(proptest::test_runner::Config::with_cases(2048))]
+    proptest! {
+        #![proptest_config(entity_proptest_config())]
         #[test]
-        fn offset_map_matches_rust_char_boundaries(text in ".*") {
+        fn offset_map_and_parsers_match_independent_oracle(
+            text in prop::collection::vec(any::<char>(), 0..128)
+                .prop_map(|characters| characters.into_iter().collect::<String>()),
+            entity_specs in prop::collection::vec((any::<u16>(), any::<u16>(), any::<u8>()), 0..24),
+        ) {
             let map = Utf16OffsetMap::new(&text);
-            let mut utf16 = 0usize;
-            for (byte, character) in text.char_indices() {
+            let boundaries = oracle_boundaries(&text);
+            let utf16_len = boundaries.last().unwrap().0;
+
+            for &(utf16, byte) in &boundaries {
                 prop_assert_eq!(map.byte_offset(utf16), Some(byte));
-                utf16 += character.len_utf16();
-                prop_assert_eq!(map.byte_offset(utf16), Some(byte + character.len_utf8()));
             }
+            prop_assert_eq!(map.byte_offset(usize::MAX), oracle_offset(&boundaries, usize::MAX));
+
+            let entities: Vec<_> = entity_specs
+                .into_iter()
+                .map(|(offset_seed, length_seed, tag)| {
+                    let offset = match tag % 8 {
+                        0..=3 => usize::from(offset_seed) % (utf16_len + 2),
+                        4 => usize::MAX,
+                        5 => usize::MAX - usize::from(offset_seed % 4),
+                        _ => usize::from(offset_seed),
+                    };
+                    let length = match (tag / 2) % 8 {
+                        0 => 0,
+                        1..=4 => usize::from(length_seed) % (utf16_len + 2),
+                        5 => usize::MAX,
+                        6 => 1,
+                        _ => usize::from(length_seed),
+                    };
+                    MessageEntity { kind: kind_from_tag(tag), offset, length }
+                })
+                .collect();
+
+            let expected_lossy: Vec<_> = entities
+                .iter()
+                .filter_map(|entity| {
+                    oracle_lossy_range(&boundaries, entity.offset, entity.length)
+                        .map(|range| (range, &entity.kind))
+                })
+                .collect();
+            let actual_lossy = MessageEntityRef::parse_lossy(&text, &entities);
+            let actual_legacy = MessageEntityRef::parse(&text, &entities);
+            prop_assert_eq!(&actual_lossy, &actual_legacy);
+            prop_assert_eq!(actual_lossy.len(), expected_lossy.len());
+            for (actual, (range, kind)) in actual_lossy.iter().zip(expected_lossy) {
+                prop_assert_eq!(actual.range.clone(), range.clone());
+                prop_assert_eq!(actual.kind, kind);
+                prop_assert_eq!(actual.text(), &text[range]);
+            }
+
+            let expected_checked = entities
+                .iter()
+                .enumerate()
+                .map(|(index, entity)| {
+                    oracle_checked_range(&boundaries, entity.offset, entity.length)
+                        .map(|range| (index, range, &entity.kind))
+                        .map_err(|reason| EntityParseError { entity_index: index, reason })
+                })
+                .collect::<Result<Vec<_>, _>>();
+            match (MessageEntityRef::parse_checked(&text, &entities), expected_checked) {
+                (Ok(actual), Ok(expected)) => {
+                    prop_assert_eq!(actual.len(), expected.len());
+                    for (actual, (_, range, kind)) in actual.iter().zip(expected) {
+                        prop_assert_eq!(actual.range.clone(), range.clone());
+                        prop_assert_eq!(actual.kind, kind);
+                        prop_assert_eq!(actual.text(), &text[range]);
+                    }
+                }
+                (Err(actual), Err(expected)) => prop_assert_eq!(actual, expected),
+                (actual, expected) => {
+                    prop_assert!(false, "checked parser mismatch: {actual:?} vs {expected:?}");
+                }
+            }
+
             prop_assert_eq!(map.byte_offset(usize::MAX), None);
             prop_assert!(MessageEntityRef::parse_checked(&text, &[]).unwrap().is_empty());
         }

@@ -399,6 +399,7 @@ mod user;
 mod user_chat_boosts;
 mod user_profile_photos;
 mod users_shared;
+mod utf16_offset;
 mod venue;
 mod video;
 mod video_chat_ended;

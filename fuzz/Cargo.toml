@@ -26,4 +26,11 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "message_entity_utf16"
+path = "fuzz_targets/message_entity_utf16.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

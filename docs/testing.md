@@ -52,6 +52,41 @@ cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/self_chec
 cargo +nightly fuzz run updates -- -max_total_time=60
 ```
 
+### UTF-16 message-entity verification
+
+The UTF-16 entity range properties have a separate deep profile with 10,000
+Proptest cases (the regular profile uses 2,048). The fuzz target compares both
+parsers against an independent `char_indices`/`encode_utf16` oracle and checks
+that all returned slices are valid, ordered, and retain their kinds:
+
+```sh
+mkdir -p target/tmp
+TELOXIDE_DEEP_TESTING=1 TMPDIR="$PWD/target/tmp" \
+  cargo test -p teloxide-core --features full --lib \
+  types::message_entity::tests::offset_map_and_parsers_match_independent_oracle
+
+cd fuzz
+mkdir -p target/tmp
+TMPDIR="$PWD/target/tmp" \
+  cargo fuzz run message_entity_utf16 -- -max_total_time=60
+```
+
+The Aeneas extraction harness is an isolated Cargo workspace. It imports the
+production lookup helper through a source symlink and keeps Lean/Charon/Aeneas
+dependencies out of normal Teloxide builds:
+
+```sh
+cd verification/utf16
+cargo lean-rust extract
+cargo lean-rust check
+LEAN_RUST_REQUIRE=proved cargo build
+```
+
+The Lean spec and proofs live in `crates/teloxide-core/lean`. Mapping-table
+construction through `str::chars`, `char::len_utf8`, and `char::len_utf16` is
+outside Aeneas's model and remains covered by the independent property test and
+the fuzzer.
+
 ## Runtime capability checks
 
 `teloxide_core::self_check::{inspect_bot, check_bot}` compare a `getMe`

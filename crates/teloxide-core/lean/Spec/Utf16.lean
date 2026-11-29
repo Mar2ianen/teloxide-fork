@@ -20,6 +20,7 @@
   specification object, not the table built by the Rust implementation.
 -/
 import Std
+import Spec.AxiomAudit
 
 namespace Teloxide.Utf16
 
@@ -44,6 +45,7 @@ def utf8Len (c : Char) : Nat :=
 def utf16Len (c : Char) : Nat :=
   if code c < 0x10000 then 1 else 2
 
+@[utf16_audit]
 theorem utf8Len_pos (c : Char) : 0 < utf8Len c := by
   by_cases h1 : code c < 0x80
   · simp [utf8Len, h1]
@@ -51,6 +53,7 @@ theorem utf8Len_pos (c : Char) : 0 < utf8Len c := by
     · simp [utf8Len, h1, h2]
     · by_cases h3 : code c < 0x10000 <;> simp [utf8Len, h1, h2, h3]
 
+@[utf16_audit]
 theorem utf8Len_le_four (c : Char) : utf8Len c ≤ 4 := by
   by_cases h1 : code c < 0x80
   · simp [utf8Len, h1]
@@ -58,10 +61,12 @@ theorem utf8Len_le_four (c : Char) : utf8Len c ≤ 4 := by
     · simp [utf8Len, h1, h2]
     · by_cases h3 : code c < 0x10000 <;> simp [utf8Len, h1, h2, h3]
 
+@[utf16_audit]
 theorem utf16Len_pos (c : Char) : 0 < utf16Len c := by
   unfold utf16Len
   split <;> omega
 
+@[utf16_audit]
 theorem utf16Len_le_two (c : Char) : utf16Len c ≤ 2 := by
   unfold utf16Len
   split <;> omega
@@ -91,6 +96,7 @@ def U16 (s : List Char) : Nat :=
 
 /-- Prefix lengths are strictly increasing on the valid range: different
     scalar boundaries have different UTF-16 offsets. -/
+@[utf16_audit]
 theorem U16Prefix_strictMono (s : List Char) :
     ∀ {k l : Nat}, k ≤ s.length → l ≤ s.length → k < l →
       U16Prefix s k < U16Prefix s l := by
@@ -122,6 +128,7 @@ theorem U16Prefix_strictMono (s : List Char) :
               omega
 
 /-- UTF-8 prefix lengths are strictly increasing on valid scalar boundaries. -/
+@[utf16_audit]
 theorem U8Prefix_strictMono (s : List Char) :
     ∀ {k l : Nat}, k ≤ s.length → l ≤ s.length → k < l →
       U8Prefix s k < U8Prefix s l := by
@@ -157,6 +164,7 @@ def IsBoundary (s : List Char) (k x : Nat) : Prop :=
   k ≤ s.length ∧ U16Prefix s k = x
 
 /-- A valid UTF-16 offset has exactly one scalar boundary. -/
+@[utf16_audit]
 theorem IsBoundary.unique {s : List Char} {k l x : Nat}
     (hk : IsBoundary s k x) (hl : IsBoundary s l x) : k = l := by
   rcases hk with ⟨hklen, hkx⟩
@@ -171,6 +179,7 @@ theorem IsBoundary.unique {s : List Char} {k l x : Nat}
       omega
 
 /-- Every UTF-8 prefix offset is bounded by the byte length of the whole text. -/
+@[utf16_audit]
 theorem U8Prefix_le_U8 {s : List Char} {k : Nat} (hk : k ≤ s.length) :
     U8Prefix s k ≤ U8 s := by
   by_cases heq : k = s.length
@@ -186,6 +195,7 @@ def ByteOffset (s : List Char) (x y : Nat) : Prop :=
   ∃ k, IsBoundary s k x ∧ y = U8Prefix s k
 
 /-- The offset relation is functional. -/
+@[utf16_audit]
 theorem ByteOffset.functional {s : List Char} {x y z : Nat}
     (hy : ByteOffset s x y) (hz : ByteOffset s x z) : y = z := by
   rcases hy with ⟨k, hk, rfl⟩
@@ -195,6 +205,7 @@ theorem ByteOffset.functional {s : List Char} {x y z : Nat}
   exact hz.symm
 
 /-- A mapped byte offset lies within the UTF-8 encoding of the text. -/
+@[utf16_audit]
 theorem ByteOffset.byteOffset_le_U8 {s : List Char} {x y : Nat}
     (h : ByteOffset s x y) : y ≤ U8 s := by
   rcases h with ⟨k, ⟨hk, _⟩, rfl⟩
@@ -216,22 +227,26 @@ def Lookup (bs : List (Nat × Nat)) (x : Nat) : Option Nat :=
 def SortedByFst (bs : List (Nat × Nat)) : Prop :=
   bs.Pairwise fun a b => a.1 < b.1
 
+@[utf16_audit]
 theorem boundaries_length (s : List Char) :
     (Boundaries s).length = s.length + 1 := by
   simp [Boundaries]
 
+@[utf16_audit]
 theorem boundaries_head (s : List Char) :
     (Boundaries s).head? = some (0, 0) := by
   cases s <;> simp [Boundaries, List.head?_map, List.head?_range, U16Prefix, U8Prefix]
 
 /-- UTF-16 offsets in the mathematical boundary graph are strictly ordered
     when their scalar-boundary indices are. -/
+@[utf16_audit]
 theorem boundaries_ordered (s : List Char) {k l : Nat}
     (hk : k ≤ s.length) (hl : l ≤ s.length) (hkl : k < l) :
     (U16Prefix s k, U8Prefix s k).1 < (U16Prefix s l, U8Prefix s l).1 :=
   U16Prefix_strictMono s hk hl hkl
 
 /-- The mathematical boundary graph is strictly sorted by UTF-16 offset. -/
+@[utf16_audit]
 theorem boundaries_sorted (s : List Char) :
     SortedByFst (Boundaries s) := by
   unfold Boundaries SortedByFst
@@ -261,6 +276,7 @@ theorem boundaries_sorted (s : List Char) :
 
 /-- Looking up a boundary in the mathematical graph is equivalent to the
     declarative UTF-16/UTF-8 offset relation, in both directions. -/
+@[utf16_audit]
 theorem lookup_boundaries_eq_some_iff_byteOffset
     {s : List Char} {x y : Nat} :
     Lookup (Boundaries s) x = some y ↔ ByteOffset s x y := by
@@ -301,6 +317,7 @@ theorem lookup_boundaries_eq_some_iff_byteOffset
     simp [Lookup, hfind]
 
 /-- A missing graph boundary is exactly a failed mathematical lookup. -/
+@[utf16_audit]
 theorem lookup_boundaries_eq_none_iff_no_byteOffset
     {s : List Char} {x : Nat} :
     Lookup (Boundaries s) x = none ↔ ¬ ∃ y, ByteOffset s x y := by
@@ -345,6 +362,7 @@ def CheckedRange (bs : List (Nat × Nat)) (max offset length : Nat) :
     | _, _ => .error .invalidBoundary
 
 /-- Exact success condition for checked range arithmetic and endpoint lookup. -/
+@[utf16_audit]
 theorem CheckedRange_ok_iff
     {bs : List (Nat × Nat)} {max offset length start stop : Nat} :
     CheckedRange bs max offset length = .ok (start, stop) ↔
@@ -362,12 +380,14 @@ theorem CheckedRange_ok_iff
         simp [CheckedRange, hzero, hoverflow, hbounded, hstart, hstop]
 
 /-- A zero-length strict range is classified as empty before other checks. -/
+@[utf16_audit]
 theorem CheckedRange_empty_of_zero
     {bs : List (Nat × Nat)} {max offset : Nat} :
     CheckedRange bs max offset 0 = .error .empty := by
   simp [CheckedRange]
 
 /-- A non-empty range whose mathematical sum exceeds `max` is overflow. -/
+@[utf16_audit]
 theorem CheckedRange_overflow_of_sum_gt
     {bs : List (Nat × Nat)} {max offset length : Nat}
     (hnonempty : length ≠ 0) (hoverflow : max < offset + length) :

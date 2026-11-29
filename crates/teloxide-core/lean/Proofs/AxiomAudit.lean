@@ -1,4 +1,19 @@
+import Lean
 import Proofs.Utf16
+
+private def utf16TheoremEnvironmentMarker
+    (env : Lean.Environment) (declName : Lean.Name) (info : Lean.ConstantInfo) :
+    Option String :=
+  if utf16AxiomAuditAttr.hasTag env declName then
+    if info.isTheorem then
+      some
+        ("UTF16_ENV_THEOREM "
+          ++ (if Lean.isPrivateName declName then "private" else "public")
+          ++ " " ++ (Lean.privateToUserName declName).toString)
+    else
+      some ("UTF16_ENV_NOT_THEOREM " ++ declName.toString)
+  else
+    none
 
 /-!
 Kernel-reported axiom audit for every public theorem in the UTF-16
@@ -38,3 +53,18 @@ checks both sets so deleting an audit command cannot silently narrow coverage.
 #print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines
 #print axioms teloxide_utf16_verification.model_byte_offset_in.proof.refines_text
 #print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines_text
+
+/-!
+Query the explicitly tagged theorem declarations from Lean's elaborated
+environment as well as the reviewed `#print axioms` list above. The external
+checker compares these environment markers with the manifest; declaration
+discovery does not depend on parsing Lean source syntax.
+-/
+run_cmd do
+  let env ← Lean.getEnv
+  let declarations := env.constants.map₁.toList ++ env.constants.map₂.toList
+  let markers := declarations.filterMap fun entry =>
+    utf16TheoremEnvironmentMarker env entry.1 entry.2
+  markers.forM fun marker => do
+    Lean.logInfo m!"{marker}"
+    pure PUnit.unit

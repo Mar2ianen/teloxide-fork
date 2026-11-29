@@ -58,8 +58,12 @@ The UTF-16 entity range properties have a separate deep profile with 10,000
 Proptest cases (the regular profile uses 2,048). Kind, offset, and length
 strategies are independent; scalar-edge values, every UTF-16 offset (including
 the interior of every surrogate pair), each checked-range error class, and
-payload-bearing kinds are included. The fuzz target uses the same separate
-selectors and compares both parsers against an independent
+payload-bearing kinds are included. Random text is weighted across arbitrary
+Unicode scalars (2/6), script-aware strings sampled from all 174 pinned UCD
+Script buckets (3/6: three quarters single-script and one quarter mixed-script),
+and fixed encoding-threshold strings (1/6). The deterministic UCD fixture
+coverage remains unchanged. The fuzz target uses the same separate selectors
+and compares both parsers against an independent
 `char_indices`/`encode_utf16` oracle:
 
 ```sh
@@ -127,7 +131,9 @@ and shrink-attempt count as JSON under
 `TELOXIDE_UTF16_REPLAY_JSON=/path/to/regression.json` and the same oracle path.
 Shrinking is a deterministic candidate-deletion/range-reduction pass with
 bounded oracle calls and time; Proptest's initial `current()` value is not
-treated as a shrunk counterexample.
+treated as a shrunk counterexample. The formal verification workflow uploads
+these JSON records for 14 days when a job fails, so runner cleanup does not
+erase a minimized mismatch.
 
 The Aeneas extraction harness is an isolated Cargo workspace. It imports the
 production lookup helper through a source symlink and keeps Lean/Charon/Aeneas
@@ -145,10 +151,13 @@ LEAN_RUST_REQUIRE=proved cargo build --locked
 
 `expected-obligations.toml` is the reviewed allowlist for extracted models,
 their source items, proof specifications, statuses, and kernel-reported
-axioms. `crates/teloxide-core/lean/Proofs/AxiomAudit.lean` and
-`verification/utf16/expected-lean-axioms.toml` separately enumerate all public
-UTF-16 theorems; `scripts/check_utf16_lean_axioms.py` checks Lean's
-kernel-reported dependencies and the transitively used private proof helpers.
+axioms. Each public theorem and transitively audited private helper is tagged
+with the Lean `utf16_audit` attribute. The environment-derived tagged
+declaration set is cross-checked against
+`verification/utf16/expected-lean-axioms.toml`, while
+`crates/teloxide-core/lean/Proofs/AxiomAudit.lean` queries each public theorem's
+kernel axioms. `scripts/check_utf16_lean_axioms.py` checks both sets and the
+transitively used private proof helpers.
 Generated `core.result.Result.ok` and
 `core.slice.Slice.binary_search_by_key` declarations are recorded as unused
 external axioms, not approved theorem dependencies. The source-link check
@@ -189,7 +198,9 @@ and metadata are checked in under
 
 The crate package preflight verifies both `cargo package --list` and the
 generated `.crate` archive, ensures the production helper, benches and Unicode
-fixtures remain included, and rejects verification-only sources:
+fixtures remain included, checks that the Unicode license next to the fixtures
+matches the pinned Unicode 17 notice byte-for-byte, and rejects
+verification-only sources:
 
 ```sh
 scripts/check_utf16_package_preflight.sh

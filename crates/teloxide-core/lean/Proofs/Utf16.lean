@@ -1,3 +1,4 @@
+import Spec.Utf16
 import LeanRustGen.Obligation.teloxide_utf16_verification
 
 open Aeneas Aeneas.Std Aeneas.Data.Coinductive Result WP
@@ -14,6 +15,7 @@ private def UpperInvariant (boundaries : Slice (Usize × Usize))
   ∀ i, ∀ hi : i < boundaries.length, high.val ≤ i →
     utf16.val < (boundaries.val[i]'hi).1.val
 
+@[utf16_audit]
 private theorem coordinate_strict
     (boundaries : Slice (Usize × Usize)) (utf16 : Usize)
     (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16)
@@ -22,6 +24,7 @@ private theorem coordinate_strict
     (boundaries.val[i]'hi).1.val < (boundaries.val[j]'hj).1.val := by
   exact List.Pairwise.rel_getElem_of_lt hi hj hsorted hij
 
+@[utf16_audit]
 private theorem byteOffset_eq_some_of_index
     (boundaries : Slice (Usize × Usize)) (utf16 : Usize)
     (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16)
@@ -43,6 +46,7 @@ private theorem byteOffset_eq_some_of_index
     simp [ne_of_lt hlt']
   simp [Teloxide.Utf16.byteOffset, Teloxide.Utf16.byteOffsetAt, hfind]
 
+@[utf16_audit]
 private theorem byteOffset_eq_none_of_no_index
     (boundaries : Slice (Usize × Usize)) (utf16 : Usize)
     (hneq : ∀ i, ∀ hi : i < boundaries.length,
@@ -60,6 +64,7 @@ private theorem byteOffset_eq_none_of_no_index
   simp [Teloxide.Utf16.byteOffset, Teloxide.Utf16.byteOffsetAt, hfind]
 
 unseal Result in
+@[utf16_audit]
 private theorem result_eq_ok_of_spec_eq {α : Type} {m : Result α} {value : α}
     (h : WP.spec m (fun result => result = value)) : m = ok value := by
   have h' : DWP effectWP m (fun result _ => result = value) () := h
@@ -73,7 +78,7 @@ private theorem result_eq_ok_of_spec_eq {α : Type} {m : Result α} {value : α}
       | fail e => simp at hwp)
     h'
 
-@[step]
+@[step, utf16_audit]
 theorem utf16_offset.byte_offset_in_loop.spec
     (boundaries : Slice (Usize × Usize)) (utf16 low high : Usize)
     (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16)
@@ -187,7 +192,7 @@ theorem utf16_offset.byte_offset_in_loop.spec
       | (rw [middle_post, Nat.add_sub_cancel_left, ← i_post]; exact hhalf_lt)
       | scalar_decr_tac
 
-@[step]
+@[step, utf16_audit]
 theorem utf16_offset.byte_offset_in.spec
     (boundaries : Slice (Usize × Usize)) (utf16 : Usize)
     (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16) :
@@ -211,7 +216,7 @@ theorem utf16_offset.byte_offset_in.spec
       exact False.elim (Nat.not_lt_of_ge hindex hi)
   exact hwp
 
-@[step]
+@[step, utf16_audit]
 theorem utf16_offset.byte_range_in.spec
     (boundaries : Slice (Usize × Usize)) (offset length : Usize)
     (hsorted : Teloxide.Utf16.strictlyIncreasingRange boundaries offset length) :
@@ -269,6 +274,7 @@ theorem utf16_offset.byte_range_in.spec
     simp [Teloxide.Utf16.byteRange, h_nonzero, Nat.not_lt_of_ge h_post.1,
       h_first, h_second]
 
+@[utf16_audit]
 theorem model_byte_offset_in.proof.refines :
     model_byte_offset_in.obligation.refines := by
   intro boundaries utf16 hsorted
@@ -291,6 +297,7 @@ theorem model_byte_offset_in.proof.refines :
   have hresult := result_eq_ok_of_spec_eq hwp
   simpa [utf16_spec.byte_offset] using hresult
 
+@[utf16_audit]
 theorem model_byte_range_in.proof.refines :
     model_byte_range_in.obligation.refines := by
   intro boundaries offset length hsorted
@@ -306,6 +313,7 @@ theorem model_byte_range_in.proof.refines :
 /-- The extracted range helper refines the mathematical scalar-boundary
     range contract. The representation predicate supplies the concrete
     Unicode boundary graph; all strict range errors are observed as `none`. -/
+@[utf16_audit]
 theorem model_byte_range_in.proof.refines_text
     (boundaries : Slice (Usize × Usize)) (offset length : Usize)
     (text : List Char)
@@ -328,6 +336,7 @@ theorem model_byte_range_in.proof.refines_text
     `hrepresented` is deliberately explicit: Aeneas proves the lookup helper
     for arbitrary `Usize` tables, but does not prove that Rust's `str::chars`
     and `char::len_*` construction creates the Unicode boundary graph. -/
+@[utf16_audit]
 theorem model_byte_offset_in.proof.refines_text
     (boundaries : Slice (Usize × Usize)) (utf16 : Usize) (text : List Char)
     (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16)

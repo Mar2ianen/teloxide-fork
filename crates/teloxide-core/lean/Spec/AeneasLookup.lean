@@ -56,6 +56,7 @@ def natTable (boundaries : Slice (Std.Usize × Std.Usize)) : List (Nat × Nat) :
   boundaries.val.map fun boundary => (boundary.1.val, boundary.2.val)
 
 /-- Projecting Aeneas `Usize`s to `Nat` commutes with exact table lookup. -/
+@[utf16_audit]
 theorem byteOffset_val_eq_lookup
     (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
     (byteOffset boundaries utf16).map (fun byte => byte.val) =
@@ -67,6 +68,7 @@ theorem byteOffset_val_eq_lookup
 
 /-- A natural-number endpoint lookup agrees with `Lookup` on the projected
     Aeneas table. -/
+@[utf16_audit]
 theorem byteOffsetAt_eq_lookup
     (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Nat) :
     (byteOffsetAt boundaries utf16).map (fun byte => byte.val) =
@@ -85,6 +87,7 @@ def RepresentsTextBoundaries
 
 /-- Under an explicit table representation, the Aeneas lookup result is the
     mathematical UTF-16/UTF-8 relation in both directions. -/
+@[utf16_audit]
 theorem byteOffset_refines_text
     {s : List Char} (boundaries : Slice (Std.Usize × Std.Usize))
     (utf16 : Std.Usize) (hrep : RepresentsTextBoundaries s boundaries)
@@ -96,6 +99,7 @@ theorem byteOffset_refines_text
 
 /-- A table representing the scalar-prefix graph is ordered as required by
     both extracted binary searches. -/
+@[utf16_audit]
 theorem representsTextBoundaries_strictlyIncreasing
     {s : List Char} {boundaries : Slice (Std.Usize × Std.Usize)}
     (hrep : RepresentsTextBoundaries s boundaries) :
@@ -125,6 +129,7 @@ def checkedRangeOption (result : Except RangeError (Nat × Nat)) :
 
 /-- Projecting the executable Usize range model to natural coordinates is
     exactly `CheckedRange` with all classifications mapped to `none`. -/
+@[utf16_audit]
 theorem byteRange_val_eq_checkedRangeOption
     (boundaries : Slice (Std.Usize × Std.Usize))
     (offset length : Std.Usize) :

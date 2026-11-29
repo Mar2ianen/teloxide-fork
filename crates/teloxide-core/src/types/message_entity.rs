@@ -383,6 +383,8 @@ pub enum MessageEntityKind {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use cool_asserts::assert_matches;
     use proptest::{prelude::*, test_runner::Config};
@@ -487,12 +489,65 @@ mod tests {
             .collect()
     }
 
+    fn script_scalar_groups() -> Vec<(String, Vec<char>)> {
+        let mut groups = BTreeMap::<String, Vec<char>>::new();
+        for (line_number, line) in PINNED_UCD_CASES.lines().enumerate() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (category, encoded) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("fixture line {} has no tab", line_number + 1));
+            let Some(script) = category.strip_prefix("script:") else {
+                continue;
+            };
+            let scalars = encoded.split_ascii_whitespace().map(|codepoint| {
+                let value = u32::from_str_radix(codepoint, 16)
+                    .unwrap_or_else(|error| panic!("invalid U+{codepoint}: {error}"));
+                char::from_u32(value)
+                    .unwrap_or_else(|| panic!("script fixture contains U+{value:04X}"))
+            });
+            groups.entry(script.to_owned()).or_default().extend(scalars);
+        }
+
+        let groups = groups.into_iter().collect::<Vec<_>>();
+        assert!(!groups.is_empty(), "pinned UCD fixture has no Script representatives");
+        assert!(
+            groups.iter().all(|(_, representatives)| !representatives.is_empty()),
+            "every sampled Script must have at least one scalar representative"
+        );
+        groups
+    }
+
+    fn script_scalar_strategy(groups: Vec<(String, Vec<char>)>) -> impl Strategy<Value = char> {
+        prop::sample::select(groups)
+            .prop_flat_map(|(_, representatives)| prop::sample::select(representatives))
+    }
+
+    fn script_aware_text_strategy() -> impl Strategy<Value = String> {
+        let groups = script_scalar_groups();
+        let mixed_script_groups = groups.clone();
+        prop_oneof![
+            3 => prop::sample::select(groups).prop_flat_map(|(_, representatives)| {
+                prop::collection::vec(prop::sample::select(representatives), 1..128)
+                    .prop_map(|characters| characters.into_iter().collect())
+            }),
+            1 => prop::collection::vec(script_scalar_strategy(mixed_script_groups), 1..128)
+                .prop_map(|characters| characters.into_iter().collect()),
+        ]
+    }
+
     fn text_strategy() -> impl Strategy<Value = String> {
         prop_oneof![
-            4 => prop::collection::vec(any::<char>(), 1..128)
+            2 => prop::collection::vec(any::<char>(), 1..128)
                 .prop_map(|characters| characters.into_iter().collect()),
+            3 => script_aware_text_strategy(),
             1 => Just(edge_scalar_text()),
         ]
+    }
+
+    fn maybe_text_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![1 => Just(String::new()), 4 => text_strategy()]
     }
 
     fn entity_case_strategy() -> impl Strategy<Value = (String, Vec<MessageEntity>)> {
@@ -699,6 +754,9 @@ mod tests {
         let semantic = semantic_cases();
         assert_eq!(cases.len(), 5_968, "pinned UCD fixture count changed");
         assert_eq!(semantic.len(), 31, "fixed semantic seeds changed");
+        let script_groups = script_scalar_groups();
+        assert_eq!(script_groups.len(), 174, "pinned Script profile count changed");
+        assert!(script_groups.iter().all(|(_, representatives)| !representatives.is_empty()));
 
         let mut categories = std::collections::BTreeSet::new();
         for (category, text) in &cases {
@@ -794,13 +852,10 @@ mod tests {
         })]
         #[test]
         fn prefix_and_suffix_metamorphic_property(
-            prefix_chars in prop::collection::vec(any::<char>(), 0..24),
-            source_chars in prop::collection::vec(any::<char>(), 0..48),
-            suffix_chars in prop::collection::vec(any::<char>(), 0..24),
+            prefix in maybe_text_strategy(),
+            source in maybe_text_strategy(),
+            suffix in maybe_text_strategy(),
         ) {
-            let prefix = prefix_chars.into_iter().collect::<String>();
-            let source = source_chars.into_iter().collect::<String>();
-            let suffix = suffix_chars.into_iter().collect::<String>();
             let prefixed = format!("{prefix}{source}");
             let suffixed = format!("{source}{suffix}");
             let prefix_map = Utf16OffsetMap::new(&prefixed);

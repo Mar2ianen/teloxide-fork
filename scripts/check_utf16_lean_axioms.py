@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check kernel-reported axioms for every declared UTF-16 Lean theorem."""
+"""Check kernel-reported axioms for every tagged UTF-16 Lean theorem."""
 
 from __future__ import annotations
 
@@ -14,10 +14,6 @@ ROOT = Path(__file__).resolve().parents[1]
 LEAN_DIR = ROOT / "crates/teloxide-core/lean"
 AUDIT_FILE = LEAN_DIR / "Proofs/AxiomAudit.lean"
 MANIFEST_FILE = ROOT / "verification/utf16/expected-lean-axioms.toml"
-THEOREM_DECLARATION = re.compile(
-    r"^\s*(?P<private>private\s+)?theorem\s+(?P<name>[A-Za-z0-9_.]+)",
-    re.MULTILINE,
-)
 AXIOM_RESULT = re.compile(
     r"^'(?P<name>[^']+)' depends on axioms: \[(?P<axioms>.*?)\]",
     re.MULTILINE | re.DOTALL,
@@ -28,25 +24,15 @@ NO_AXIOM_RESULT = re.compile(
 AUDIT_COMMAND = re.compile(
     r"^\s*#print axioms (?P<name>[A-Za-z0-9_.]+)\s*$", re.MULTILINE
 )
-NAMESPACE = re.compile(r"^\s*namespace\s+([A-Za-z0-9_.]+)\s*$", re.MULTILINE)
+ENV_THEOREM = re.compile(
+    r"UTF16_ENV_THEOREM (?P<visibility>public|private) "
+    r"(?P<name>[A-Za-z0-9_.]+)"
+)
+ENV_NOT_THEOREM = re.compile(r"UTF16_ENV_NOT_THEOREM (?P<name>[A-Za-z0-9_.]+)")
 
 
 def fail(message: str) -> None:
     raise SystemExit(f"UTF-16 Lean axiom audit: {message}")
-
-
-def qualified_declarations(path: Path) -> tuple[list[str], list[str]]:
-    text = path.read_text(encoding="utf-8")
-    namespaces = NAMESPACE.findall(text)
-    if len(namespaces) != 1:
-        fail(f"expected one namespace in {path.relative_to(ROOT)}, got {namespaces!r}")
-    namespace = namespaces[0]
-    public: list[str] = []
-    private: list[str] = []
-    for declaration in THEOREM_DECLARATION.finditer(text):
-        qualified = f"{namespace}.{declaration.group('name')}"
-        (private if declaration.group("private") else public).append(qualified)
-    return public, private
 
 
 def run_lean_audit() -> str:
@@ -93,27 +79,6 @@ def main() -> None:
         fail("theorem allowlist contains an empty or duplicate name")
 
     expected_private = sorted(manifest.get("transitively_audited_private_theorems", []))
-    declared_public: list[str] = []
-    declared_private: list[str] = []
-    for relative in (
-        "crates/teloxide-core/lean/Spec/Utf16.lean",
-        "crates/teloxide-core/lean/Spec/AeneasLookup.lean",
-        "crates/teloxide-core/lean/Proofs/Utf16.lean",
-    ):
-        public, private = qualified_declarations(ROOT / relative)
-        declared_public.extend(public)
-        declared_private.extend(private)
-
-    if sorted(declared_public) != sorted(expected_names):
-        fail(
-            "public theorem declaration set differs from the reviewed allowlist: "
-            f"declared={sorted(declared_public)!r}, expected={sorted(expected_names)!r}"
-        )
-    if sorted(declared_private) != expected_private:
-        fail(
-            "private helper theorem set differs from the documented transitive set: "
-            f"declared={sorted(declared_private)!r}, expected={expected_private!r}"
-        )
 
     audit_source = AUDIT_FILE.read_text(encoding="utf-8")
     audit_names = AUDIT_COMMAND.findall(audit_source)
@@ -129,6 +94,38 @@ def main() -> None:
             fail(f"documented generated external axiom {axiom!r} is absent")
 
     output = run_lean_audit()
+    non_theorem_markers = ENV_NOT_THEOREM.findall(output)
+    if non_theorem_markers:
+        fail(
+            "Lean audit attribute was applied to non-theorem declarations: "
+            f"{non_theorem_markers!r}"
+        )
+
+    environment_declarations = [
+        (match.group("visibility"), match.group("name"))
+        for match in ENV_THEOREM.finditer(output)
+    ]
+    environment_names = [name for _, name in environment_declarations]
+    if len(environment_names) != len(set(environment_names)):
+        fail(f"Lean environment emitted duplicate UTF-16 theorem markers: {environment_names!r}")
+
+    declared_public = sorted(
+        name for visibility, name in environment_declarations if visibility == "public"
+    )
+    declared_private = sorted(
+        name for visibility, name in environment_declarations if visibility == "private"
+    )
+    if declared_public != sorted(expected_names):
+        fail(
+            "Lean environment public theorem set differs from the reviewed allowlist: "
+            f"declared={declared_public!r}, expected={sorted(expected_names)!r}\n{output}"
+        )
+    if declared_private != expected_private:
+        fail(
+            "Lean environment private theorem set differs from the documented transitive set: "
+            f"declared={declared_private!r}, expected={expected_private!r}\n{output}"
+        )
+
     actual: dict[str, list[str]] = {}
     for match in AXIOM_RESULT.finditer(output):
         actual[match.group("name")] = sorted(
@@ -156,7 +153,7 @@ def main() -> None:
 
     print(
         f"PASS: kernel-reported axioms match the allowlist for "
-        f"{len(expected_names)} public UTF-16 theorems; "
+        f"{len(declared_public)} public UTF-16 theorems; "
         f"{len(expected_private)} private proof helpers are transitively covered"
     )
     if manifest.get("generated_external_axioms"):

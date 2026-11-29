@@ -18,9 +18,10 @@
 </div>
 
 This repository is a maintained fork of [`teloxide`](https://github.com/teloxide/teloxide).
-The 0.21.0 release candidate introduced Bot API 10.4 support. The current
-development line adds Bot API 10.5; fork-specific runtime layers remain opt-in
-features documented below.
+Bot API 10.5 is already supported in the current development line. After the
+UTF-16 entity-offset verification is complete, the next planned
+`teloxide-core` candidate is `0.17.0-rc.3`. Fork-specific runtime layers remain
+opt-in features documented below.
 
 ## Highlights
 

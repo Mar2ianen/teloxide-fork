@@ -1,0 +1,158 @@
+version = 1
+
+# These are Lean kernel axioms used by the pinned Std/Aeneas proofs.
+allowed_standard_axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+# Aeneas emits these external declarations for unsupported core functions in
+# its generated environment. They are intentionally not accepted as theorem
+# dependencies; the audit below queries each named theorem with `#print axioms`.
+generated_external_axioms = [
+  "core.result.Result.ok",
+  "core.slice.Slice.binary_search_by_key",
+]
+
+# These private Proofs/Utf16 lemmas are consumed by the audited public
+# refinement theorems below; their axiom dependencies therefore flow into
+# those theorem results.
+transitively_audited_private_theorems = [
+  "teloxide_utf16_verification.byteOffset_eq_none_of_no_index",
+  "teloxide_utf16_verification.byteOffset_eq_some_of_index",
+  "teloxide_utf16_verification.coordinate_strict",
+  "teloxide_utf16_verification.result_eq_ok_of_spec_eq",
+]
+
+[[theorem]]
+name = "Teloxide.Utf16.utf8Len_pos"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.utf8Len_le_four"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.utf16Len_pos"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.utf16Len_le_two"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.U16Prefix_strictMono"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.U8Prefix_strictMono"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.IsBoundary.unique"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.U8Prefix_le_U8"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.ByteOffset.functional"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.ByteOffset.byteOffset_le_U8"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.boundaries_length"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.boundaries_head"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.boundaries_ordered"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.boundaries_sorted"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.lookup_boundaries_eq_some_iff_byteOffset"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.lookup_boundaries_eq_none_iff_no_byteOffset"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.CheckedRange_ok_iff"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.CheckedRange_empty_of_zero"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.CheckedRange_overflow_of_sum_gt"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.byteOffset_val_eq_lookup"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.byteOffsetAt_eq_lookup"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.byteOffset_refines_text"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.representsTextBoundaries_strictlyIncreasing"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.Utf16.byteRange_val_eq_checkedRangeOption"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_offset_in.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_range_in.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_byte_offset_in.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_byte_range_in.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_byte_offset_in.proof.refines_text"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_byte_range_in.proof.refines_text"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_offset_in.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

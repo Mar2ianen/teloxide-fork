@@ -1,0 +1,86 @@
+import Lean
+import Proofs.Utf16
+
+private def utf16AuditSourceModules : Array Lean.Name :=
+  #[`Spec.Utf16, `Spec.AeneasLookup, `Proofs.Utf16]
+
+private def utf16TheoremEnvironmentMarker
+    (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
+    Lean.Elab.Command.CommandElabM (Option String) := do
+  let declName := entry.1
+  let info := entry.2
+  let moduleName? := (env.getModuleIdxFor? declName).bind fun moduleIdx =>
+    (env.header.modules[moduleIdx]?).map fun module => module.module
+  unless moduleName?.any utf16AuditSourceModules.contains do
+    return none
+  if utf16AxiomAuditAttr.hasTag env declName && !info.isTheorem then
+    return some ("UTF16_ENV_NOT_THEOREM " ++ declName.toString)
+  let userName := Lean.privateToUserName declName
+  if !info.isTheorem then
+    return none
+  let some _ ← Lean.findDeclarationRanges? declName
+    | if utf16AxiomAuditAttr.hasTag env declName then
+        return some ("UTF16_ENV_NO_SOURCE_RANGE " ++ userName.toString)
+      else
+        return none
+  let visibility := if Lean.isPrivateName declName then "private" else "public"
+  if utf16AxiomAuditAttr.hasTag env declName then
+    return some ("UTF16_ENV_THEOREM " ++ visibility ++ " " ++ userName.toString)
+  return some ("UTF16_ENV_UNTAGGED_THEOREM " ++ visibility ++ " " ++ userName.toString)
+
+/-!
+Kernel-reported axiom audit for every public theorem in the UTF-16
+specification, Aeneas bridge, and production refinement proof. Keep this list
+in sync with verification/utf16/expected-lean-axioms.toml; the Python gate
+checks both sets so deleting an audit command cannot silently narrow coverage.
+-/
+
+#print axioms Teloxide.Utf16.utf8Len_pos
+#print axioms Teloxide.Utf16.utf8Len_le_four
+#print axioms Teloxide.Utf16.utf16Len_pos
+#print axioms Teloxide.Utf16.utf16Len_le_two
+#print axioms Teloxide.Utf16.U16Prefix_strictMono
+#print axioms Teloxide.Utf16.U8Prefix_strictMono
+#print axioms Teloxide.Utf16.IsBoundary.unique
+#print axioms Teloxide.Utf16.U8Prefix_le_U8
+#print axioms Teloxide.Utf16.ByteOffset.functional
+#print axioms Teloxide.Utf16.ByteOffset.byteOffset_le_U8
+#print axioms Teloxide.Utf16.boundaries_length
+#print axioms Teloxide.Utf16.boundaries_head
+#print axioms Teloxide.Utf16.boundaries_ordered
+#print axioms Teloxide.Utf16.boundaries_sorted
+#print axioms Teloxide.Utf16.lookup_boundaries_eq_some_iff_byteOffset
+#print axioms Teloxide.Utf16.lookup_boundaries_eq_none_iff_no_byteOffset
+#print axioms Teloxide.Utf16.CheckedRange_ok_iff
+#print axioms Teloxide.Utf16.CheckedRange_empty_of_zero
+#print axioms Teloxide.Utf16.CheckedRange_overflow_of_sum_gt
+#print axioms Teloxide.Utf16.byteOffset_val_eq_lookup
+#print axioms Teloxide.Utf16.byteOffsetAt_eq_lookup
+#print axioms Teloxide.Utf16.byteOffset_refines_text
+#print axioms Teloxide.Utf16.representsTextBoundaries_strictlyIncreasing
+#print axioms Teloxide.Utf16.byteRange_val_eq_checkedRangeOption
+#print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec
+#print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in.spec
+#print axioms teloxide_utf16_verification.utf16_offset.byte_range_in.spec
+#print axioms teloxide_utf16_verification.model_byte_offset_in.proof.refines
+#print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines
+#print axioms teloxide_utf16_verification.model_byte_offset_in.proof.refines_text
+#print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines_text
+#print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec
+
+/-!
+Discover source theorems by their defining module and declaration range,
+independently of the audit attribute. The external checker rejects untagged
+theorems and compares tagged declarations with the reviewed manifest. The
+attribute therefore classifies declarations without defining audit coverage.
+-/
+run_cmd do
+  let env ← Lean.getEnv
+  let declarations := env.constants.map₁.toList ++ env.constants.map₂.toList
+  let markerOptions ← declarations.mapM (utf16TheoremEnvironmentMarker env)
+  let markers := markerOptions.filterMap id
+  markers.forM fun marker => do
+    Lean.logInfo m!"{marker}"
+    pure PUnit.unit

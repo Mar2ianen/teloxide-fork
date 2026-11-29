@@ -1,0 +1,17 @@
+[package]
+name = "teloxide-utf16-verification"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[features]
+default = ["lean-verification"]
+lean-verification = ["dep:lean-rust", "dep:lean-rust-build"]
+
+[dependencies]
+lean-rust = { version = "=0.5.0", optional = true, default-features = false }
+
+[build-dependencies]
+lean-rust-build = { version = "=0.5.0", optional = true }
+
+[workspace]

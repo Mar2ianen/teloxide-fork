@@ -1,0 +1,43 @@
+unicode_version = "17.0.0"
+emoji_version = "17.0"
+unicode_license = "https://www.unicode.org/license.txt"
+
+[[file]]
+name = "Scripts.txt"
+url = "https://www.unicode.org/Public/17.0.0/ucd/Scripts.txt"
+sha256 = "9f5e50d3abaee7d6ce09480f325c706f485ae3240912527e651954d2d6b035bf"
+
+[[file]]
+name = "ScriptExtensions.txt"
+url = "https://www.unicode.org/Public/17.0.0/ucd/ScriptExtensions.txt"
+sha256 = "ec2107e58825a1586acee8e0911ce18260394ac8b87e535ca325f1ccbeb06bc6"
+
+[[file]]
+name = "UnicodeData.txt"
+url = "https://www.unicode.org/Public/17.0.0/ucd/UnicodeData.txt"
+sha256 = "2e1efc1dcb59c575eedf5ccae60f95229f706ee6d031835247d843c11d96470c"
+
+[[file]]
+name = "GraphemeBreakTest.txt"
+url = "https://www.unicode.org/Public/17.0.0/ucd/auxiliary/GraphemeBreakTest.txt"
+sha256 = "e2d134d2c52919bace503ebb6a551c1855fe1a1faec18478c78fff254a1793ec"
+
+[[file]]
+name = "NormalizationTest.txt"
+url = "https://www.unicode.org/Public/17.0.0/ucd/NormalizationTest.txt"
+sha256 = "5019ffd530751a741900c849c0e010332f142a3612234639bd200b82138a87db"
+
+[[file]]
+name = "BidiCharacterTest.txt"
+url = "https://www.unicode.org/Public/17.0.0/ucd/BidiCharacterTest.txt"
+sha256 = "a3e6e905ab5afbe318a96df5401d0372a04cd73ef139ab5e3cf0ae241c255488"
+
+[[file]]
+name = "emoji-test.txt"
+url = "https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt"
+sha256 = "1d8a944f88d7952f7ef7c5167fef3c67995bcae24543949710231b03a201acda"
+
+[[file]]
+name = "LICENSE.txt"
+url = "https://www.unicode.org/license.txt"
+sha256 = "e7a93b009565cfce55919a381437ac4db883e9da2126fa28b91d12732bc53d96"

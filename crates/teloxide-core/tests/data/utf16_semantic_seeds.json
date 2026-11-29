@@ -1,0 +1,272 @@
+{
+  "format_version": 1,
+  "unicode_version": "17.0.0",
+  "note": "Fixed semantic regressions kept outside the coverage-minimized fuzz corpus; codepoints are authoritative.",
+  "cases": [
+    {
+      "id": "latin-cyrillic-combining",
+      "codepoints": [
+        "0041",
+        "0436",
+        "0301"
+      ]
+    },
+    {
+      "id": "hebrew-niqqud",
+      "codepoints": [
+        "05D0",
+        "05B7",
+        "05D1",
+        "05B4"
+      ]
+    },
+    {
+      "id": "arabic-harakat",
+      "codepoints": [
+        "0628",
+        "064E",
+        "062A",
+        "0651"
+      ]
+    },
+    {
+      "id": "cjk-bmp-extension",
+      "codepoints": [
+        "4E2D",
+        "9AD9",
+        "20000"
+      ]
+    },
+    {
+      "id": "japanese",
+      "codepoints": [
+        "3042",
+        "30AB",
+        "30BF",
+        "30AB",
+        "306A"
+      ]
+    },
+    {
+      "id": "hangul-jamo",
+      "codepoints": [
+        "1100",
+        "1161",
+        "11A8",
+        "AC01"
+      ]
+    },
+    {
+      "id": "bengali",
+      "codepoints": [
+        "0995",
+        "09BF",
+        "09CD",
+        "09B7"
+      ]
+    },
+    {
+      "id": "devanagari",
+      "codepoints": [
+        "0915",
+        "093F",
+        "094D",
+        "0937"
+      ]
+    },
+    {
+      "id": "gujarati",
+      "codepoints": [
+        "0A95",
+        "0ABF",
+        "0ACD",
+        "0AB7"
+      ]
+    },
+    {
+      "id": "kannada",
+      "codepoints": [
+        "0C95",
+        "0CBF",
+        "0CCD",
+        "0CB7"
+      ]
+    },
+    {
+      "id": "malayalam",
+      "codepoints": [
+        "0D15",
+        "0D3F",
+        "0D4D",
+        "0D37"
+      ]
+    },
+    {
+      "id": "tamil",
+      "codepoints": [
+        "0BA4",
+        "0BBF",
+        "0BCD",
+        "0BB0"
+      ]
+    },
+    {
+      "id": "thai",
+      "codepoints": [
+        "0E01",
+        "0E48",
+        "0E33"
+      ]
+    },
+    {
+      "id": "telugu",
+      "codepoints": [
+        "0C15",
+        "0C3F",
+        "0C4D",
+        "0C37"
+      ]
+    },
+    {
+      "id": "combining-stack",
+      "codepoints": [
+        "0061",
+        "0301",
+        "0327",
+        "1AB0"
+      ]
+    },
+    {
+      "id": "nfc",
+      "codepoints": [
+        "00E9"
+      ]
+    },
+    {
+      "id": "nfd",
+      "codepoints": [
+        "0065",
+        "0301"
+      ]
+    },
+    {
+      "id": "variation-selector",
+      "codepoints": [
+        "2764",
+        "FE0F"
+      ]
+    },
+    {
+      "id": "zwj",
+      "codepoints": [
+        "1F469",
+        "200D",
+        "1F4BB"
+      ]
+    },
+    {
+      "id": "zwnj",
+      "codepoints": [
+        "0915",
+        "200C",
+        "0937"
+      ]
+    },
+    {
+      "id": "emoji-modifier",
+      "codepoints": [
+        "1F44D",
+        "1F3FD"
+      ]
+    },
+    {
+      "id": "flag",
+      "codepoints": [
+        "1F1FA",
+        "1F1F8"
+      ]
+    },
+    {
+      "id": "keycap",
+      "codepoints": [
+        "0031",
+        "FE0F",
+        "20E3"
+      ]
+    },
+    {
+      "id": "emoji-tag",
+      "codepoints": [
+        "1F3F4",
+        "E0067",
+        "E0062",
+        "E007F"
+      ]
+    },
+    {
+      "id": "supplementary-math",
+      "codepoints": [
+        "1D538",
+        "1D56B"
+      ]
+    },
+    {
+      "id": "private-use",
+      "codepoints": [
+        "E000",
+        "F0000",
+        "100000"
+      ]
+    },
+    {
+      "id": "noncharacters",
+      "codepoints": [
+        "FDD0",
+        "FDEF",
+        "FFFE",
+        "FFFF",
+        "10FFFF"
+      ]
+    },
+    {
+      "id": "controls",
+      "codepoints": [
+        "0000",
+        "FEFF",
+        "200B",
+        "200C",
+        "200D"
+      ]
+    },
+    {
+      "id": "bidi-controls",
+      "codepoints": [
+        "2066",
+        "05D0",
+        "202E",
+        "0061",
+        "2069"
+      ]
+    },
+    {
+      "id": "cr-lf",
+      "codepoints": [
+        "000D",
+        "000A",
+        "000D",
+        "000A"
+      ]
+    },
+    {
+      "id": "rtl-ltr-mix",
+      "codepoints": [
+        "05D0",
+        "05B7",
+        "0020",
+        "0628",
+        "064E",
+        "0041"
+      ]
+    }
+  ]
+}

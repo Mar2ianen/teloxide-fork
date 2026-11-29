@@ -5,6 +5,8 @@ on:
     branches: [master, next]
   push:
     branches: [next]
+  schedule:
+    - cron: "47 3 * * 0"
   workflow_dispatch:
 
 permissions:
@@ -51,6 +53,7 @@ jobs:
             python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" \
               "$GITHUB_WORKSPACE"
             LEAN_RUST_REQUIRE=proved cargo build --locked
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
 
             cd "$GITHUB_WORKSPACE"
             if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
@@ -72,6 +75,22 @@ jobs:
         run: |
           cargo test --locked -p teloxide-core --features full \
             --test utf16_lean_differential -- --ignored
+      - name: Exhaustive Unicode scalar-space verification
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full --lib \
+            -- --ignored types::message_entity::tests::exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges
+      - name: Multi-seed deep Lean differential
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          TELOXIDE_DEEP_TESTING: "1"
+          TELOXIDE_UTF16_SEEDS: "0x55544631365f4c4e,0x0123456789abcdef,0xfeedfacecafebeef"
+          TELOXIDE_UTF16_LEAN_ORACLE: ${{ github.workspace }}/verification/utf16/oracle/.lake/build/bin/utf16Oracle
+        run: |
+          cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full \
+            --test utf16_lean_differential -- --ignored
+      - name: Published crate package preflight
+        run: scripts/check_utf16_package_preflight.sh
       - name: Run negative proof-gate scenarios
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '

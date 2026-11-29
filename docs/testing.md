@@ -69,11 +69,11 @@ TELOXIDE_DEEP_TESTING=1 TMPDIR="$PWD/target/tmp" \
   types::message_entity::tests::offset_map_and_parsers_match_independent_oracle
 
 cd fuzz
-mkdir -p target/tmp target/message_entity_utf16-inputs
-cp -a corpus/message_entity_utf16/. target/message_entity_utf16-inputs/
-cp -a seeds/message_entity_utf16/. target/message_entity_utf16-inputs/
+mkdir -p target/tmp target/test-tmp/message_entity_utf16-inputs
+cp -a corpus/message_entity_utf16/. target/test-tmp/message_entity_utf16-inputs/
+cp -a seeds/message_entity_utf16/. target/test-tmp/message_entity_utf16-inputs/
 TMPDIR="$PWD/target/tmp" \
-  cargo fuzz run message_entity_utf16 target/message_entity_utf16-inputs \
+  cargo fuzz run message_entity_utf16 target/test-tmp/message_entity_utf16-inputs \
   -- -max_total_time=60 -max_len=16384
 ```
 
@@ -81,24 +81,53 @@ The tracked corpus can be coverage-minimized without overwriting it first:
 
 ```sh
 cd fuzz
-mkdir -p target/message_entity_utf16-cmin
-cp -a corpus/message_entity_utf16/. target/message_entity_utf16-cmin/
+mkdir -p target/test-tmp/message_entity_utf16-cmin
+cp -a corpus/message_entity_utf16/. target/test-tmp/message_entity_utf16-cmin/
 cargo +nightly-2025-06-12 fuzz cmin message_entity_utf16 \
-  target/message_entity_utf16-cmin -- -max_len=16384
+  target/test-tmp/message_entity_utf16-cmin -- -max_len=16384
 find corpus/message_entity_utf16 -type f | wc -l
-find target/message_entity_utf16-cmin -type f | wc -l
+find target/test-tmp/message_entity_utf16-cmin -type f | wc -l
 ```
 
 `cmin` minimizes the corpus passed as its optional directory argument in place;
-copy the tracked seeds first, then review the result before replacing them. The
-tracked UTF-16 corpus was reduced from 390 inputs / 1.6 MiB to 274 inputs /
-1.1 MiB while retaining all 656 coverage edges from the original set. The
-fixed semantic seeds are stored separately under `fuzz/seeds/` and are merged
-into a disposable fuzz input directory by the workflow, so coverage
-minimization cannot discard them. The UTF-16 fuzz target uses a 16-bit split
-selector (covering the configured 16 KiB input budget) and has a fixed seed
-that generates a valid 1,000-byte Unicode string without lossy UTF-8 decoding.
-The deep-testing workflow runs the UTF-16 property, mutation, and fuzz targets.
+copy the tracked corpus first and review the result before replacing it. On the
+2026-11-29 run, libFuzzer reduced 274 corpus files / 84,665 logical bytes to
+203 files / 67,794 logical bytes while retaining 696 instrumented coverage
+edges. The 31 fixed Unicode 17 semantic inputs are generated from
+`utf16_semantic_seeds.json` and stored separately under `fuzz/seeds/`; the
+workflow copies them into a disposable input directory before fuzzing, so
+`cmin` cannot discard them. Their generated inputs total 2,777 bytes. The
+UTF-16 target uses a 16-bit text split selector (covering the configured 16 KiB
+input budget), includes a fixed valid long-Unicode case, and does not conflate
+invalid transport bytes with Rust `str`.
+
+The UTF-16 verification workflow runs the exhaustive scalar-space and three
+fixed-seed deep differential profiles on schedule or manual dispatch. The
+separate deep-testing workflow runs bounded fuzzing and the production-helper
+mutation target. To reproduce the multi-seed differential locally:
+
+```sh
+TELOXIDE_DEEP_TESTING=1 \
+TELOXIDE_UTF16_SEEDS=0x55544631365f4c4e,0x0123456789abcdef,0xfeedfacecafebeef \
+TELOXIDE_UTF16_LEAN_ORACLE="$PWD/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
+TMPDIR="$PWD/target/tmp" \
+  cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full \
+    --test utf16_lean_differential -- --ignored
+
+TMPDIR="$PWD/target/tmp" \
+  cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full --lib \
+    -- --ignored types::message_entity::tests::exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges
+```
+
+On a differential mismatch, the harness records the seed, full original
+request, bounded minimized request, Lean expected output, Rust actual output,
+and shrink-attempt count as JSON under
+`target/test-tmp/utf16-differential-failures` (override with
+`TELOXIDE_UTF16_REGRESSION_DIR`). Replay a saved case with
+`TELOXIDE_UTF16_REPLAY_JSON=/path/to/regression.json` and the same oracle path.
+Shrinking is a deterministic candidate-deletion/range-reduction pass with
+bounded oracle calls and time; Proptest's initial `current()` value is not
+treated as a shrunk counterexample.
 
 The Aeneas extraction harness is an isolated Cargo workspace. It imports the
 production lookup helper through a source symlink and keeps Lean/Charon/Aeneas
@@ -115,9 +144,16 @@ LEAN_RUST_REQUIRE=proved cargo build --locked
 ```
 
 `expected-obligations.toml` is the reviewed allowlist for extracted models,
-their source items, proof specifications, statuses, and kernel-reported axioms.
-The source-link check ensures Aeneas translates the production helper rather
-than a copied implementation.
+their source items, proof specifications, statuses, and kernel-reported
+axioms. `crates/teloxide-core/lean/Proofs/AxiomAudit.lean` and
+`verification/utf16/expected-lean-axioms.toml` separately enumerate all public
+UTF-16 theorems; `scripts/check_utf16_lean_axioms.py` checks Lean's
+kernel-reported dependencies and the transitively used private proof helpers.
+Generated `core.result.Result.ok` and
+`core.slice.Slice.binary_search_by_key` declarations are recorded as unused
+external axioms, not approved theorem dependencies. The source-link check
+ensures Aeneas translates the production helper rather than a copied
+implementation.
 
 The executable Lean oracle is a separate, `Std`-only Lake project so it does
 not change the Aeneas extraction project's pinned Lake configuration:
@@ -133,10 +169,13 @@ TELOXIDE_DEEP_TESTING=1 \
   cargo test -p teloxide-core --features full --test utf16_lean_differential -- --ignored
 ```
 
-The end-to-end UTF-16 parser benchmark checks output equality before comparing
-the public production parser with the former parser. Its runner resolves the
-executable from Cargo's JSON artifact output and saves raw per-process CSV,
-combined CSV, and toolchain/host/source-hash metadata under `target/`:
+The end-to-end UTF-16 parser benchmark checks full output equivalence before
+comparing the public production parser with the parser at the pinned legacy
+base SHA. Timing uses the default system allocator; a separate executable
+counts allocation calls and requested bytes. The runner resolves both
+executables from Cargo's JSON artifact output and saves alternating paired
+samples, raw per-process CSV, combined CSV, summary statistics, allocation
+counts, and toolchain/host/source-hash metadata:
 
 ```sh
 scripts/run_utf16_parser_benchmark.sh
@@ -146,13 +185,23 @@ Set `UTF16_BENCH_RUNS` or `UTF16_BENCH_CPU` to change the default 15 runs or
 CPU 2 pin. An optional output-directory argument selects a new destination;
 the runner refuses to overwrite an existing directory. The recorded raw CSV
 and metadata are checked in under
-[`benchmarks/utf16-entity-parse/2026-11-29`](benchmarks/utf16-entity-parse/2026-11-29).
+[`benchmarks/utf16-entity-parse/2026-11-29-ab-final`](benchmarks/utf16-entity-parse/2026-11-29-ab-final).
+
+The crate package preflight verifies both `cargo package --list` and the
+generated `.crate` archive, ensures the production helper, benches and Unicode
+fixtures remain included, and rejects verification-only sources:
+
+```sh
+scripts/check_utf16_package_preflight.sh
+```
 
 The dedicated `UTF-16 formal verification` workflow pins the lean-rs/Aeneas
 toolchain by flake revision and checks extraction, proof status, the strict
 `LEAN_RUST_REQUIRE=proved` build, and the executable differential test from a
-clean checkout. It also checks the exact obligation manifest and production
-source symlink.
+clean checkout. It also checks the exact obligation and theorem/axiom manifests,
+the production source symlink, and the package preflight. Scheduled and manual
+runs additionally execute the full Unicode scalar-space test and a
+three-seed deep Lean differential.
 
 For the fuller local negative-gate suite (stale lock, unexpected model,
 wrong source symlink, missing range theorem, transitively injected axiom,
@@ -180,19 +229,26 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The extraction lock records the Aeneas theorems'
-  kernel-reported axioms.
+  specification level. The kernel audit covers 31 public UTF-16 theorems and
+  four private helpers used transitively by the Aeneas refinements; the
+  reviewed standard-kernel axiom set is exactly `Classical.choice`,
+  `Quot.sound`, and `propext`. The extraction lock records the Aeneas
+  refinement theorem dependencies.
 - **TESTED:** the Rust offset map and both entity parsers are compared with an
-  independent scalar-encoding oracle and the compiled Lean oracle. Generated
-  tests include UTF-8/UTF-16 scalar thresholds, every offset in each text,
-  surrogate-interior endpoints, empty/overflow/invalid-boundary batches,
-  original error indices, and payload-bearing entity kinds. Fuzzing exercises
-  the same kind of boundary and range behaviors.
+  independent scalar-encoding oracle and the compiled Lean oracle. The pinned
+  Unicode 17 corpus contains 5,968 unique source sequences and 31 separate
+  semantic seeds. Exhaustive testing visited all 1,112,064 Unicode scalars,
+  including all 1,048,576 supplementary scalars and their surrogate-interior
+  offsets. Generated tests include UTF-8 byte thresholds, empty/overflow/
+  invalid-boundary batches, original error indices, and payload-bearing
+  entities; fuzzing exercises the same behaviors.
 - **ASSUMED:** the Aeneas lookup precondition is that the table's UTF-16
   coordinates are strictly increasing. Refinement to a concrete text also
-  requires the explicit `RepresentsTextBoundaries` equality. The proofs use
-  Lean's standard kernel axioms recorded in `verification/utf16/lean-rust.lock`;
-  no new axioms or `sorry` declarations are introduced.
+  requires the explicit `RepresentsTextBoundaries` equality. Kernel-reported
+  dependencies are checked against
+  `verification/utf16/expected-lean-axioms.toml`; the generated external
+  `Result.ok` and `Slice.binary_search_by_key` axioms are not in the audited
+  theorem dependencies. No new axioms or `sorry` declarations are introduced.
 - **UNVERIFIED:** Aeneas does not prove that Rust's `str::chars`,
   `char::len_utf8`, and `char::len_utf16` construct the represented graph.
   Constructing the concrete boundary table and parser behavior remain tested

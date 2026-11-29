@@ -3,6 +3,7 @@ set -euo pipefail
 
 repo="$(git rev-parse --show-toplevel)"
 proof="$repo/crates/teloxide-core/lean/Proofs/Utf16.lean"
+spec="$repo/crates/teloxide-core/lean/Spec/Utf16.lean"
 lock="$repo/verification/utf16/lean-rust.lock"
 production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
 verification="$repo/verification/utf16"
@@ -12,14 +13,17 @@ tmp_root="$repo/target/utf16-formal-gate"
 mkdir -p "$tmp_root"
 tmp="$(mktemp -d "$tmp_root/mutation.XXXXXX")"
 cp -p "$proof" "$tmp/Utf16.lean"
+cp -p "$spec" "$tmp/Spec.Utf16.lean"
 cp -p "$lock" "$tmp/lean-rust.lock"
 cp -p "$production" "$tmp/utf16_offset.rs"
 
 restore_files() {
   cp -p "$tmp/Utf16.lean" "$proof"
+  cp -p "$tmp/Spec.Utf16.lean" "$spec"
   cp -p "$tmp/lean-rust.lock" "$lock"
   cp -p "$tmp/utf16_offset.rs" "$production"
   cmp -s "$proof" "$tmp/Utf16.lean"
+  cmp -s "$spec" "$tmp/Spec.Utf16.lean"
   cmp -s "$lock" "$tmp/lean-rust.lock"
   cmp -s "$production" "$tmp/utf16_offset.rs"
 }
@@ -87,6 +91,10 @@ obligation_manifest_check() {
   python3 "$repo/scripts/check_utf16_obligations.py" "$lock"
 }
 
+lean_axiom_audit() {
+  python3 "$repo/scripts/check_utf16_lean_axioms.py"
+}
+
 source_link_check() {
   python3 "$repo/scripts/check_utf16_source_link.py" "$repo"
 }
@@ -101,6 +109,24 @@ run_success baseline-check lean_check
 run_success baseline-obligation-manifest obligation_manifest_check
 run_success baseline-production-source-link source_link_check
 run_success baseline-strict-build strict_build
+run_success baseline-lean-axiom-audit lean_axiom_audit
+
+# A mathematical theorem that is independent of the two extracted Rust
+# obligations must still be rejected if it is replaced with `sorry`.
+restore_files
+python3 - "$spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+start = text.index("theorem utf8Len_le_four")
+proof_end = text.index(" := by", start) + len(" := by")
+next_declaration = text.index("\ntheorem utf16Len_pos", proof_end)
+replacement = text[:proof_end] + "\n  sorry\n" + text[next_declaration:]
+path.write_text(replacement)
+PY
+expect_failure auxiliary-mathematical-sorry 'sorryAx|axiom mismatch' lean_axiom_audit
 
 # A lockfile with a stale spec fingerprint must be rejected before proof status
 # is considered.
@@ -289,7 +315,9 @@ run_success restored-final-check lean_check
 run_success restored-final-obligation-manifest obligation_manifest_check
 run_success restored-final-production-source-link source_link_check
 run_success restored-final-strict-build strict_build
+run_success restored-final-lean-axiom-audit lean_axiom_audit
 cmp -s "$proof" "$tmp/Utf16.lean"
+cmp -s "$spec" "$tmp/Spec.Utf16.lean"
 cmp -s "$lock" "$tmp/lean-rust.lock"
 cmp -s "$production" "$tmp/utf16_offset.rs"
 printf 'Finished: %s\n' "$(date --iso-8601=seconds)" >>"$summary"

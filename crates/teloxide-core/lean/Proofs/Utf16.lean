@@ -303,6 +303,26 @@ theorem model_byte_range_in.proof.refines :
   have hresult := result_eq_ok_of_spec_eq hwp
   simpa [utf16_spec.byte_range] using hresult
 
+/-- The extracted range helper refines the mathematical scalar-boundary
+    range contract. The representation predicate supplies the concrete
+    Unicode boundary graph; all strict range errors are observed as `none`. -/
+theorem model_byte_range_in.proof.refines_text
+    (boundaries : Slice (Usize × Usize)) (offset length : Usize)
+    (text : List Char)
+    (hrepresented : Teloxide.Utf16.RepresentsTextBoundaries text boundaries) :
+    model_byte_range_in boundaries offset length =
+        ok (Teloxide.Utf16.byteRange boundaries offset length) ∧
+      (Teloxide.Utf16.byteRange boundaries offset length).map
+          (fun range => (range.1.val, range.2.val)) =
+        Teloxide.Utf16.checkedRangeOption
+          (Teloxide.Utf16.CheckedRange (Teloxide.Utf16.Boundaries text)
+            Usize.max offset.val length.val) := by
+  have hsorted := Teloxide.Utf16.representsTextBoundaries_strictlyIncreasing
+    hrepresented
+  constructor
+  · exact model_byte_range_in.proof.refines boundaries offset length hsorted
+  · rw [Teloxide.Utf16.byteRange_val_eq_checkedRangeOption, hrepresented]
+
 /-- Compose the Aeneas refinement with the `Nat` representation bridge.
 
     `hrepresented` is deliberately explicit: Aeneas proves the lookup helper

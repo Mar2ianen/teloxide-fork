@@ -118,6 +118,16 @@ TELOXIDE_DEEP_TESTING=1 \
   cargo test -p teloxide-core --features full --test utf16_lean_differential -- --ignored
 ```
 
+The end-to-end UTF-16 parser benchmark checks output equality before comparing
+the public production parser with the former parser:
+
+```sh
+mkdir -p target/tmp
+TMPDIR="$PWD/target/tmp" \
+  cargo +stable bench --locked -p teloxide-core --features full \
+  --bench utf16_entity_parse
+```
+
 The dedicated `UTF-16 formal verification` workflow pins the lean-rs/Aeneas
 toolchain by flake revision and checks extraction, proof status, the strict
 `LEAN_RUST_REQUIRE=proved` build, and the executable differential test from a
@@ -128,7 +138,8 @@ For the fuller local negative-gate suite (stale lock, missing proof, injected
 axiom, changed production lookup, broken termination measure, and `sorry`),
 run `bash scripts/check_utf16_formal_gate.sh` inside the pinned lean-rust
 environment. The reproducible outcomes and lookup benchmark are recorded in
-[`utf16-verification-report.md`](utf16-verification-report.md).
+[`utf16-verification-report.md`](utf16-verification-report.md), including
+paired end-to-end parser performance results.
 
 ### Proof and evidence boundary
 

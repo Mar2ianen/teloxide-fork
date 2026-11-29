@@ -145,3 +145,7 @@ required-features = [
     "erased",
     "trace_adaptor",
 ]
+
+[[bench]]
+name = "utf16_entity_parse"
+harness = false

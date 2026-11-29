@@ -58,7 +58,15 @@ impl Utf16OffsetMap {
     /// Builds an offset map for `text`.
     #[must_use]
     pub fn new(text: &str) -> Self {
-        let mut boundaries = Vec::with_capacity(text.chars().count().saturating_add(1));
+        // For short strings, byte length is a cheap upper bound and avoids a
+        // separate character-count pass. Keep long-string allocation exact so
+        // non-ASCII text does not cause disproportionate over-allocation.
+        let boundary_capacity = if text.len() <= 64 {
+            text.len().saturating_add(1)
+        } else {
+            text.chars().count().saturating_add(1)
+        };
+        let mut boundaries = Vec::with_capacity(boundary_capacity);
         let (mut utf16, mut utf8) = (0, 0);
         for character in text.chars() {
             boundaries.push((utf16, utf8));

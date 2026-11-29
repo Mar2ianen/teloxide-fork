@@ -134,32 +134,63 @@ cargo docs
 `crates/teloxide-core/src/types/utf16_offset.rs` is byte-for-byte unchanged
 from its parent proof commit (`cf133a33`; SHA-256
 `c346621143dcbd78b901cd41a2b4fc5ca953f71bc416c40be2c55abbc00f7dbe`). The
-benchmark compares it both with an exact copy of that parent helper and with
-the former `origin/next` `binary_search_by_key` lookup. The tracked
-reproducer uses 11 internal samples per run and rotates measurement order:
+isolated lookup benchmark compares it both with an exact copy of that parent
+helper and with the former `origin/next` `binary_search_by_key` lookup. It
+showed small, workload-dependent differences for 2- and 8-entry mixed-query
+tables (including the previously reported 2.01 ns vs 1.63 ns and 2.53 ns vs
+2.22 ns). That microbenchmark excludes table construction and parser
+allocations, so it was followed by an end-to-end paired parser benchmark.
+
+The first parser-level run found a real regression for a one-scalar text:
+33.32 ns vs 24.99 ns for the previous parser (median of seven process runs).
+The cause was a separate `text.chars().count()` pass used only to reserve the
+boundary vector. The production map now uses UTF-8 byte length as a cheap
+capacity upper bound for texts up to 64 bytes, avoiding that extra pass; for
+longer texts it retains the exact scalar count to avoid large non-ASCII
+over-allocation. The short-text reserve is bounded by 65 boundary entries
+(1,040 bytes).
+
+The tracked end-to-end benchmark compares the public production parser with
+the prior `origin/next` parser implementation, including boundary construction,
+per-entity lookup, and result-vector construction. It checks ranges for equality
+before timing. Workloads include short, typical, caption-sized and long
+messages, with both mixed ASCII/Unicode and emoji-only text:
 
 ```sh
 mkdir -p target/tmp
-TMPDIR="$PWD/target/tmp" rustc --edition=2021 -C opt-level=3 \
-  scripts/benchmark_utf16_lookup.rs -o target/utf16-lookup-benchmark
-for run in 1 2 3 4 5; do
-  target/utf16-lookup-benchmark
+TMPDIR="$PWD/target/tmp" \
+  cargo +stable bench --locked -p teloxide-core --features full \
+  --bench utf16_entity_parse
+
+BENCH="$(find target/release/build/teloxide-core -type f \
+  -path '*/out/utf16_entity_parse-*' -executable -print -quit)"
+for run in $(seq 1 15); do
+  taskset -c 2 "$BENCH"
 done
 ```
 
-Across five runs, the parent-helper comparison was effectively flat at 8,192
-entries: 7.27 ns versus 7.30 ns for valid hits (0.989 ratio), and 7.48 ns
-versus 7.50 ns for a 50/50 hit/miss profile (0.995 ratio). Against the old
-lookup, the current helper was faster at larger tables: at 8,192 entries,
-7.27 ns versus 12.34 ns for valid hits (0.584 ratio), and 7.48 ns versus
-12.07 ns for mixed queries (0.619 ratio).
+Recorded results use 15 process runs pinned to CPU 2, each with nine paired
+samples of 50,000 parses. Values below are median nanoseconds per parse; ratio
+is the median paired current/legacy ratio. Every workload improved in the
+median, and 14/15 or 15/15 process runs were faster:
 
-Small-table timings are noisier and expose a sub-nanosecond trade-off: at two
-entries, the mixed profile measured 2.01 ns for the current helper versus
-1.63 ns for the old lookup, while the parent-helper comparison remained
-effectively even. No optional fast path was retained; the production helper
-and its algorithm remain unchanged from the parent commit. These microbench
-results are host/compiler-specific, not an end-to-end latency guarantee.
+| Workload (scalars / entities) | Current | Legacy | Ratio | Faster runs |
+| --- | ---: | ---: | ---: | ---: |
+| Tiny text (1 / 1) | 24.41 ns | 25.92 ns | 0.941 | 14/15 |
+| Tiny mixed (7 / 3) | 36.85 ns | 71.62 ns | 0.518 | 15/15 |
+| Short message (32 / 4) | 74.74 ns | 146.71 ns | 0.510 | 15/15 |
+| Typical message (128 / 5) | 231.17 ns | 362.35 ns | 0.652 | 15/15 |
+| Caption-sized (256 / 5) | 388.59 ns | 497.40 ns | 0.769 | 15/15 |
+| Long message (1,024 / 10) | 1,303.15 ns | 1,586.38 ns | 0.838 | 15/15 |
+| Emoji-only short (7 / 3) | 40.94 ns | 82.35 ns | 0.500 | 15/15 |
+| Emoji-only long (1,024 / 10) | 2,125.35 ns | 2,261.08 ns | 0.951 | 14/15 |
+
+Thus the earlier tiny-lookup slowdown did not persist in actual parsing. The
+reproducible end-to-end benchmark found no production parser regression after
+removing the extra short-text scan. The lookup algorithm itself is unchanged;
+no optional search fast path was retained. Absolute timings and spread are
+host/compiler-specific and are not an end-to-end application latency
+guarantee.
 
 ## Scope boundary
 

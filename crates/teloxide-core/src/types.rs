@@ -400,6 +400,9 @@ mod user_chat_boosts;
 mod user_profile_photos;
 mod users_shared;
 mod utf16_offset;
+#[cfg(test)]
+#[path = "types/utf16_offset_tests.rs"]
+mod utf16_offset_tests;
 mod venue;
 mod video;
 mod video_chat_ended;

@@ -58,12 +58,45 @@ def utf16_offset.byte_offset_in
   utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high
 
 /-- [teloxide_utf16_verification::model_byte_offset_in]:
-    Source: 'src/lib.rs', lines 22:0-27:1
+    Source: 'src/lib.rs', lines 27:0-32:1
     Visibility: public -/
 def model_byte_offset_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
   Result (Option Std.Usize)
   := do
   utf16_offset.byte_offset_in boundaries utf16
+
+/-- [teloxide_utf16_verification::utf16_offset::byte_range_in]:
+    Source: 'src/utf16_offset.rs', lines 26:0-47:1 -/
+def utf16_offset.byte_range_in
+  (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
+  (length : Std.Usize) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  if length = 0#usize
+  then ok none
+  else
+    let o ← lift (Usize.checked_add offset length)
+    match o with
+    | none => ok none
+    | some «end» =>
+      let o1 ← utf16_offset.byte_offset_in boundaries offset
+      match o1 with
+      | none => ok none
+      | some start =>
+        let o2 ← utf16_offset.byte_offset_in boundaries «end»
+        match o2 with
+        | none => ok none
+        | some stop => ok (some (start, stop))
+
+/-- [teloxide_utf16_verification::model_byte_range_in]:
+    Source: 'src/lib.rs', lines 39:0-45:1
+    Visibility: public -/
+def model_byte_range_in
+  (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
+  (length : Std.Usize) :
+  Result (Option (Std.Usize × Std.Usize))
+  := do
+  utf16_offset.byte_range_in boundaries offset length
 
 end teloxide_utf16_verification

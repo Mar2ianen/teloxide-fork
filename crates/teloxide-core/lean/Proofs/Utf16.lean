@@ -41,7 +41,7 @@ private theorem byteOffset_eq_some_of_index
       rw [hcoord] at hlt
       exact hlt
     simp [ne_of_lt hlt']
-  simp [Teloxide.Utf16.byteOffset, hfind]
+  simp [Teloxide.Utf16.byteOffset, Teloxide.Utf16.byteOffsetAt, hfind]
 
 private theorem byteOffset_eq_none_of_no_index
     (boundaries : Slice (Usize × Usize)) (utf16 : Usize)
@@ -57,7 +57,7 @@ private theorem byteOffset_eq_none_of_no_index
     have hcoord : (boundaries.val[i]'hi).1.val = utf16.val :=
       of_decide_eq_true hpred
     exact hneq i hi hcoord
-  simp [Teloxide.Utf16.byteOffset, hfind]
+  simp [Teloxide.Utf16.byteOffset, Teloxide.Utf16.byteOffsetAt, hfind]
 
 unseal Result in
 private theorem result_eq_ok_of_spec_eq {α : Type} {m : Result α} {value : α}
@@ -187,6 +187,88 @@ theorem utf16_offset.byte_offset_in_loop.spec
       | (rw [middle_post, Nat.add_sub_cancel_left, ← i_post]; exact hhalf_lt)
       | scalar_decr_tac
 
+@[step]
+theorem utf16_offset.byte_offset_in.spec
+    (boundaries : Slice (Usize × Usize)) (utf16 : Usize)
+    (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16) :
+    utf16_offset.byte_offset_in boundaries utf16
+      ⦃ result => result = Teloxide.Utf16.byteOffset boundaries utf16 ⦄ := by
+  unfold utf16_offset.byte_offset_in
+  have hwp :
+      WP.spec
+        (have high := boundaries.len;
+          utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high)
+        (fun result => result = Teloxide.Utf16.byteOffset boundaries utf16) := by
+    refine utf16_offset.byte_offset_in_loop.spec boundaries utf16
+      0#usize boundaries.len hsorted ?_ ?_ ?_ ?_
+    · simp
+    · simp
+    · intro i hi hlow
+      exact False.elim (Nat.not_lt_zero i hlow)
+    · intro i hi hhigh
+      have hindex : boundaries.length ≤ i := by
+        simpa [Slice.len_val] using hhigh
+      exact False.elim (Nat.not_lt_of_ge hindex hi)
+  exact hwp
+
+@[step]
+theorem utf16_offset.byte_range_in.spec
+    (boundaries : Slice (Usize × Usize)) (offset length : Usize)
+    (hsorted : Teloxide.Utf16.strictlyIncreasingRange boundaries offset length) :
+    utf16_offset.byte_range_in boundaries offset length
+      ⦃ result =>
+        result = Teloxide.Utf16.byteRange boundaries offset length ⦄ := by
+  unfold utf16_offset.byte_range_in
+  step*
+  · simp [Teloxide.Utf16.byteRange]
+  · rename_i h_nonzero h_result
+    have h_overflow : Usize.max < offset.val + length.val := by
+      simpa [h_result] using o_post
+    simp [Teloxide.Utf16.byteRange, h_nonzero, h_overflow]
+  · simpa [Teloxide.Utf16.strictlyIncreasingRange, Teloxide.Utf16.strictlyIncreasing]
+      using hsorted
+  · rename_i h_nonzero h_add_marker h_end h_lookup_none
+    have h_post : offset.val + length.val ≤ Usize.max ∧
+        «end».val = offset.val + length.val ∧
+        «end».bv = offset.bv + length.bv := by
+      simpa [h_end] using o_post
+    simp [Teloxide.Utf16.byteRange, h_nonzero,
+      Nat.not_lt_of_ge h_post.1, ← o1_post, h_lookup_none]
+  · simpa [Teloxide.Utf16.strictlyIncreasingRange, Teloxide.Utf16.strictlyIncreasing]
+      using hsorted
+  · rename_i h_nonzero h_add_marker h_end h_first_marker h_start h_stop
+    have h_post : offset.val + length.val ≤ Usize.max ∧
+        «end».val = offset.val + length.val ∧
+        «end».bv = offset.bv + length.bv := by
+      simpa [h_end] using o_post
+    have h_lookup_end :
+        Teloxide.Utf16.byteOffset boundaries «end» =
+          Teloxide.Utf16.byteOffsetAt boundaries (offset.val + length.val) := by
+      simp [Teloxide.Utf16.byteOffset, h_post.2.1]
+    have h_first : Teloxide.Utf16.byteOffset boundaries offset = some start := by
+      rw [← o1_post, h_start]
+    have h_second_none :
+        Teloxide.Utf16.byteOffsetAt boundaries (offset.val + length.val) = none := by
+      rw [← h_lookup_end, ← o2_post, h_stop]
+    simp [Teloxide.Utf16.byteRange, h_nonzero, Nat.not_lt_of_ge h_post.1,
+      h_first, h_second_none]
+  · rename_i h_nonzero h_add_marker h_end h_first_marker h_start h_stop
+    have h_post : offset.val + length.val ≤ Usize.max ∧
+        «end».val = offset.val + length.val ∧
+        «end».bv = offset.bv + length.bv := by
+      simpa [h_end] using o_post
+    have h_lookup_end :
+        Teloxide.Utf16.byteOffset boundaries «end» =
+          Teloxide.Utf16.byteOffsetAt boundaries (offset.val + length.val) := by
+      simp [Teloxide.Utf16.byteOffset, h_post.2.1]
+    have h_first : Teloxide.Utf16.byteOffset boundaries offset = some start := by
+      rw [← o1_post, h_start]
+    have h_second : Teloxide.Utf16.byteOffsetAt boundaries (offset.val + length.val) =
+        some stop := by
+      rw [← h_lookup_end, ← o2_post, h_stop]
+    simp [Teloxide.Utf16.byteRange, h_nonzero, Nat.not_lt_of_ge h_post.1,
+      h_first, h_second]
+
 theorem model_byte_offset_in.proof.refines :
     model_byte_offset_in.obligation.refines := by
   intro boundaries utf16 hsorted
@@ -208,6 +290,18 @@ theorem model_byte_offset_in.proof.refines :
       exact False.elim (Nat.not_lt_of_ge hindex hi)
   have hresult := result_eq_ok_of_spec_eq hwp
   simpa [utf16_spec.byte_offset] using hresult
+
+theorem model_byte_range_in.proof.refines :
+    model_byte_range_in.obligation.refines := by
+  intro boundaries offset length hsorted
+  unfold model_byte_range_in
+  have hwp :
+      WP.spec
+        (utf16_offset.byte_range_in boundaries offset length)
+        (fun result => result = Teloxide.Utf16.byteRange boundaries offset length) :=
+    utf16_offset.byte_range_in.spec boundaries offset length hsorted
+  have hresult := result_eq_ok_of_spec_eq hwp
+  simpa [utf16_spec.byte_range] using hresult
 
 /-- Compose the Aeneas refinement with the `Nat` representation bridge.
 

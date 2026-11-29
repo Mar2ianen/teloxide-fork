@@ -4,3 +4,6 @@ open Aeneas Aeneas.Std Result
 
 @[extern "rs:crate::model_byte_offset_in(&,_)"]
 def teloxide_utf16_verification.model_byte_offset_in.rs : type_of% @teloxide_utf16_verification.model_byte_offset_in := @teloxide_utf16_verification.model_byte_offset_in
+
+@[extern "rs:crate::model_byte_range_in(&,_,_)"]
+def teloxide_utf16_verification.model_byte_range_in.rs : type_of% @teloxide_utf16_verification.model_byte_range_in := @teloxide_utf16_verification.model_byte_range_in

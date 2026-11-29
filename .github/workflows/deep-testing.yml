@@ -108,6 +108,9 @@ jobs:
       - name: Mutate UTF-16 entity range handling
         run: |
           cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/types/message_entity.rs --timeout 180 -- --lib --features full types::message_entity::tests::
+      - name: Mutate UTF-16 offset and range helpers
+        run: |
+          cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/types/utf16_offset.rs --timeout 240 -- --lib --features full types::utf16_offset_tests::helpers_match_sorted_table_contract
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
@@ -134,8 +137,15 @@ jobs:
         run: cargo +nightly fuzz run updates -- -max_total_time=20 -max_len=16384
       - name: Fuzz getMe and rich responses
         run: cargo +nightly fuzz run bot_info_and_rich -- -max_total_time=60 -max_len=16384
+      - name: Add fixed semantic UTF-16 seeds
+        working-directory: fuzz
+        run: |
+          mkdir -p target/message_entity_utf16-inputs
+          cp -a corpus/message_entity_utf16/. target/message_entity_utf16-inputs/
+          cp -a seeds/message_entity_utf16/. target/message_entity_utf16-inputs/
       - name: Fuzz UTF-16 message entities
-        run: cargo +nightly fuzz run message_entity_utf16 -- -max_total_time=60 -max_len=16384
+        working-directory: fuzz
+        run: cargo +nightly fuzz run message_entity_utf16 target/message_entity_utf16-inputs -- -max_total_time=60 -max_len=16384
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:

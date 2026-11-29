@@ -181,10 +181,6 @@ fn run_workload_with_text(label: &str, text: &str, entity_count: usize) {
 }
 
 fn main() {
-    println!(
-        "UTF-16 entity parse benchmark: {ITERATIONS} parses/sample, {SAMPLES} paired samples; \
-         public production parser vs pre-offset-map parser"
-    );
     println!("workload,scalars,entities,current_ns,legacy_ns,ratio");
     run_workload("tiny-one", 1, 1);
     run_workload("tiny-seven", 7, 3);

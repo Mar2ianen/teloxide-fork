@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
-use super::utf16_offset::byte_offset_in;
+use super::utf16_offset::{byte_offset_in, byte_range_in};
 use crate::types::{CustomEmojiId, User, UserId};
 
 /// This object represents one special entity in a text message.
@@ -89,11 +89,8 @@ impl Utf16OffsetMap {
     /// offsets inside a surrogate pair.
     #[must_use]
     pub fn range(&self, offset: usize, length: usize) -> Option<Range<usize>> {
-        if length == 0 {
-            return None;
-        }
-        let end = offset.checked_add(length)?;
-        Some(self.byte_offset(offset)?..self.byte_offset(end)?)
+        let (start, end) = byte_range_in(&self.boundaries, offset, length)?;
+        Some(start..end)
     }
 }
 

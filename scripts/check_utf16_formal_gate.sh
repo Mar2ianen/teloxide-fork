@@ -83,6 +83,14 @@ strict_build() (
   LEAN_RUST_REQUIRE=proved cargo build --locked
 )
 
+obligation_manifest_check() {
+  python3 "$repo/scripts/check_utf16_obligations.py" "$lock"
+}
+
+source_link_check() {
+  python3 "$repo/scripts/check_utf16_source_link.py" "$repo"
+}
+
 lake_proof_build() (
   cd "$verification/lean"
   lake build Proofs
@@ -90,6 +98,8 @@ lake_proof_build() (
 
 restore_files
 run_success baseline-check lean_check
+run_success baseline-obligation-manifest obligation_manifest_check
+run_success baseline-production-source-link source_link_check
 run_success baseline-strict-build strict_build
 
 # A lockfile with a stale spec fingerprint must be rejected before proof status
@@ -97,19 +107,67 @@ run_success baseline-strict-build strict_build
 restore_files
 python3 - "$lock" <<'PY'
 from pathlib import Path
+import re
 import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-old = 'spec_hash = "sha256:165217524dc356dc9ad7381529cd6cd6d3a07d915e508fabd150c52dc7aca5c9"'
-new = 'spec_hash = "sha256:' + ('0' * 64) + '"'
-if text.count(old) != 1:
-    raise SystemExit("expected exactly one recorded UTF-16 spec hash")
-path.write_text(text.replace(old, new, 1))
+model_start = text.index('rust = "crate::model_byte_range_in"')
+match = re.search(r'spec_hash = "sha256:[0-9a-f]{64}"', text[model_start:])
+if match is None:
+    raise SystemExit("expected a recorded byte-range spec hash")
+start = model_start + match.start()
+end = model_start + match.end()
+path.write_text(text[:start] + 'spec_hash = "sha256:' + ('0' * 64) + '"' + text[end:])
 PY
 expect_failure stale-lockfile 'source changed since.*extract|stale' lean_check
 
-# A missing refinement theorem is distinct from an unfinished `sorry` proof.
+# The reviewed manifest rejects both unlisted models and extra obligations in
+# an otherwise reviewed model.
+restore_files
+python3 - "$lock" "$tmp/unexpected-model.lock" <<'PY'
+from pathlib import Path
+import sys
+
+source, destination = map(Path, sys.argv[1:])
+destination.write_text(
+    source.read_text()
+    + '\n[[model]]\n'
+    + 'rust = "crate::unexpected_model"\n'
+    + 'lean = "teloxide_utf16_verification.unexpected_model"\n'
+)
+PY
+expect_failure unexpected-model-manifest 'model set mismatch' \
+  python3 "$repo/scripts/check_utf16_obligations.py" "$tmp/unexpected-model.lock"
+python3 - "$lock" "$tmp/unexpected-obligation.lock" <<'PY'
+from pathlib import Path
+import sys
+
+source, destination = map(Path, sys.argv[1:])
+destination.write_text(
+    source.read_text()
+    + '\n[[model.obligation]]\n'
+    + 'label = "unexpected"\n'
+    + 'spec = "utf16_spec.unexpected"\n'
+)
+PY
+expect_failure unexpected-obligation-manifest 'obligation set mismatch' \
+  python3 "$repo/scripts/check_utf16_obligations.py" "$tmp/unexpected-obligation.lock"
+
+# Test the stale-link guard against an isolated fixture, not by replacing the
+# reviewed symlink in the working tree.
+restore_files
+stale_link_root="$tmp/stale-link-root"
+mkdir -p "$stale_link_root/verification/utf16/src" \
+  "$stale_link_root/crates/teloxide-core/src/types"
+printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/utf16_offset.rs"
+printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/message_entity.rs"
+ln -s ../../../crates/teloxide-core/src/types/message_entity.rs \
+  "$stale_link_root/verification/utf16/src/utf16_offset.rs"
+expect_failure stale-production-source-link 'expected link target|resolves to' \
+  python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
+
+# A missing range refinement theorem is distinct from an unfinished `sorry` proof.
 restore_files
 python3 - "$proof" <<'PY'
 from pathlib import Path
@@ -117,20 +175,21 @@ import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-start = text.index("theorem model_byte_offset_in.proof.refines :")
+start = text.index("theorem model_byte_range_in.proof.refines :")
 end = text.index("/-- Compose the Aeneas refinement", start)
 path.write_text(text[:start] + text[end:])
 PY
-run_success missing-proof-check lean_check
+run_success missing-range-proof-check lean_check
 if ! grep -Eq 'status = "(missing|failed)"' "$lock"; then
-  cat "$report_dir/missing-proof-check.log"
-  echo "FAIL: removed theorem was not recorded as missing or failed" >&2
+  cat "$report_dir/missing-range-proof-check.log"
+  echo "FAIL: removed range theorem was not recorded as missing or failed" >&2
   exit 1
 fi
-expect_failure missing-proof-strict-build 'not proved|missing|failed' strict_build
+expect_failure missing-range-proof-manifest 'status|obligation' obligation_manifest_check
+expect_failure missing-range-proof-strict-build 'not proved|missing|failed' strict_build
 
-# An explicit project axiom used to discharge the refinement must not be
-# classified as a kernel-checked proof.
+# An axiom hidden in an auxiliary theorem must propagate to the dependent range
+# refinement's kernel axiom report and fail the reviewed manifest.
 restore_files
 python3 - "$proof" <<'PY'
 from pathlib import Path
@@ -138,28 +197,34 @@ import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-marker = "theorem model_byte_offset_in.proof.refines :"
-if text.count(marker) != 1:
-    raise SystemExit("expected exactly one refinement theorem")
-text = text.replace(
-    marker,
-    "axiom utf16_formal_gate_injected_axiom : "
-    "model_byte_offset_in.obligation.refines\n\n" + marker,
-    1,
-)
+marker = "theorem utf16_offset.byte_offset_in.spec"
+end_marker = "\n@[step]\ntheorem utf16_offset.byte_range_in.spec"
+if text.count(marker) != 1 or text.count(end_marker) != 1:
+    raise SystemExit("expected one offset helper spec before the range helper spec")
+axiom = """axiom utf16_formal_gate_injected_auxiliary_axiom
+    (boundaries : Slice (Usize × Usize)) (utf16 : Usize)
+    (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16) :
+    utf16_offset.byte_offset_in boundaries utf16
+      ⦃ result => result = Teloxide.Utf16.byteOffset boundaries utf16 ⦄
+
+"""
+text = text.replace(marker, axiom + marker, 1)
 start = text.index(marker)
 proof_start = text.index(" := by", start) + len(" := by")
-end = text.index("/-- Compose the Aeneas refinement", proof_start)
-text = text[:proof_start] + "\n  exact utf16_formal_gate_injected_axiom\n\n" + text[end:]
+end = text.index(end_marker, proof_start)
+text = text[:proof_start] + (
+    "\n  exact utf16_formal_gate_injected_auxiliary_axiom boundaries utf16 hsorted\n"
+) + text[end:]
 path.write_text(text)
 PY
-run_success extra-axiom-check lean_check
-if ! grep -Fq 'utf16_formal_gate_injected_axiom' "$lock"; then
-  cat "$report_dir/extra-axiom-check.log"
-  echo "FAIL: injected axiom was not recorded in the lockfile" >&2
+run_success transitive-axiom-check lean_check
+if ! grep -Fq 'utf16_formal_gate_injected_auxiliary_axiom' "$lock"; then
+  cat "$report_dir/transitive-axiom-check.log"
+  echo "FAIL: transitive injected axiom was not recorded in the lockfile" >&2
   exit 1
 fi
-expect_failure extra-axiom-strict-build 'not proved|axiom' strict_build
+expect_failure transitive-axiom-manifest 'axiom mismatch|status.*axioms' obligation_manifest_check
+expect_failure transitive-axiom-strict-build 'not proved|axiom' strict_build
 
 # The lock records the production lookup body. A semantic change to that body
 # must invalidate the extraction before the strict build can accept it.
@@ -194,7 +259,7 @@ expect_failure termination-violation-lake-build 'termination|decreasing|not well
 run_success termination-violation-check lean_check
 expect_failure termination-violation-strict-build 'not proved|failed' strict_build
 
-# Keep the unfinished-proof case as a separate regression check.
+# Keep the unfinished range-proof case as a separate regression check.
 restore_files
 python3 - "$proof" <<'PY'
 from pathlib import Path
@@ -202,7 +267,7 @@ import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-start = text.index("theorem model_byte_offset_in.proof.refines :")
+start = text.index("theorem model_byte_range_in.proof.refines :")
 end = text.index("/-- Compose the Aeneas refinement", start)
 declaration = text[start:end]
 marker = " := by"
@@ -210,16 +275,19 @@ proof_start = declaration.index(marker)
 mutated = declaration[: proof_start + len(marker)] + "\n  sorry\n\n"
 path.write_text(text[:start] + mutated + text[end:])
 PY
-run_success sorry-proof-check lean_check
+run_success sorry-range-proof-check lean_check
 if ! grep -Fq 'status = "sorry"' "$lock"; then
-  cat "$report_dir/sorry-proof-check.log"
-  echo "FAIL: `sorry` mutation was not recorded" >&2
+  cat "$report_dir/sorry-range-proof-check.log"
+  echo "FAIL: range `sorry` mutation was not recorded" >&2
   exit 1
 fi
-expect_failure sorry-proof-strict-build 'sorry|unproved|not proved' strict_build
+expect_failure sorry-range-proof-manifest 'status|obligation' obligation_manifest_check
+expect_failure sorry-range-proof-strict-build 'sorry|unproved|not proved' strict_build
 
 restore_files
 run_success restored-final-check lean_check
+run_success restored-final-obligation-manifest obligation_manifest_check
+run_success restored-final-production-source-link source_link_check
 run_success restored-final-strict-build strict_build
 cmp -s "$proof" "$tmp/Utf16.lean"
 cmp -s "$lock" "$tmp/lean-rust.lock"

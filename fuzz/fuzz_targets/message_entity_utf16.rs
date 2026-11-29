@@ -84,13 +84,35 @@ fn kind(tag: u8) -> MessageEntityKind {
     }
 }
 
+fn generated_valid_text(bytes: &[u8]) -> String {
+    bytes
+        .chunks(4)
+        .map(|chunk| {
+            let mut scalar_bytes = [0; 4];
+            scalar_bytes[..chunk.len()].copy_from_slice(chunk);
+            let scalar = u32::from_le_bytes(scalar_bytes) % 0x11_0000;
+            char::from_u32(scalar).unwrap_or('\u{fffd}')
+        })
+        .collect()
+}
+
 fuzz_target!(|data: &[u8]| {
-    let Some((&split_seed, payload)) = data.split_first() else {
+    let Some((&text_mode, data)) = data.split_first() else {
         let _ = MessageEntityRef::parse_lossy("", &[]);
         return;
     };
-    let text_len = usize::from(split_seed) % (payload.len() + 1);
-    let text = String::from_utf8_lossy(&payload[..text_len]).into_owned();
+    let Some(seed_bytes) = data.get(..2) else {
+        return;
+    };
+    let split_seed = u16::from_le_bytes([seed_bytes[0], seed_bytes[1]]);
+    let payload = &data[2..];
+    let text_len = usize::from(split_seed) % payload.len().saturating_add(1);
+    let text_payload = &payload[..text_len];
+    let text = if text_mode & 1 == 0 {
+        String::from_utf8_lossy(text_payload).into_owned()
+    } else {
+        generated_valid_text(text_payload)
+    };
     let entity_bytes = &payload[text_len..];
     let boundaries = oracle_boundaries(&text);
     let utf16_len = boundaries.last().expect("end boundary").0;

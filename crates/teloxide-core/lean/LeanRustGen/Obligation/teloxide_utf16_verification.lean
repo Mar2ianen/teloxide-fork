@@ -8,3 +8,7 @@ open utf16_spec
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
   ∀ boundaries utf16, Teloxide.Utf16.strictlyIncreasing boundaries utf16 → teloxide_utf16_verification.model_byte_offset_in boundaries utf16 = ok (_root_.utf16_spec.byte_offset boundaries utf16)
+
+/-- `refines` of `crate::model_byte_range_in`. -/
+def teloxide_utf16_verification.model_byte_range_in.obligation.refines : Prop :=
+  ∀ boundaries offset length, Teloxide.Utf16.strictlyIncreasingRange boundaries offset length → teloxide_utf16_verification.model_byte_range_in boundaries offset length = ok (_root_.utf16_spec.byte_range boundaries offset length)

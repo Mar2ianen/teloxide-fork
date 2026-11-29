@@ -209,4 +209,22 @@ theorem model_byte_offset_in.proof.refines :
   have hresult := result_eq_ok_of_spec_eq hwp
   simpa [utf16_spec.byte_offset] using hresult
 
+/-- Compose the Aeneas refinement with the `Nat` representation bridge.
+
+    `hrepresented` is deliberately explicit: Aeneas proves the lookup helper
+    for arbitrary `Usize` tables, but does not prove that Rust's `str::chars`
+    and `char::len_*` construction creates the Unicode boundary graph. -/
+theorem model_byte_offset_in.proof.refines_text
+    (boundaries : Slice (Usize × Usize)) (utf16 : Usize) (text : List Char)
+    (hsorted : Teloxide.Utf16.strictlyIncreasing boundaries utf16)
+    (hrepresented : Teloxide.Utf16.RepresentsTextBoundaries text boundaries) :
+    model_byte_offset_in boundaries utf16 =
+        ok (Teloxide.Utf16.byteOffset boundaries utf16) ∧
+      (Teloxide.Utf16.byteOffset boundaries utf16).map
+          (fun byte => byte.val) =
+        Teloxide.Utf16.Lookup (Teloxide.Utf16.Boundaries text) utf16.val := by
+  constructor
+  · exact model_byte_offset_in.proof.refines boundaries utf16 hsorted
+  · rw [Teloxide.Utf16.byteOffset_val_eq_lookup, hrepresented]
+
 end teloxide_utf16_verification

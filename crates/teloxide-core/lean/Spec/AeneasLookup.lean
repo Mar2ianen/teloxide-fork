@@ -1,4 +1,5 @@
 import Aeneas
+import Spec.Utf16
 
 /-!
   Aeneas-facing specification for the production binary-search helper.
@@ -25,5 +26,37 @@ def byteOffset (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize)
   match boundaries.val.find? fun boundary => boundary.1.val = utf16.val with
   | some boundary => some boundary.2
   | none => none
+
+/-- The Aeneas table viewed through the mathematical `Nat` representation. -/
+def natTable (boundaries : Slice (Std.Usize × Std.Usize)) : List (Nat × Nat) :=
+  boundaries.val.map fun boundary => (boundary.1.val, boundary.2.val)
+
+/-- Projecting Aeneas `Usize`s to `Nat` commutes with exact table lookup. -/
+theorem byteOffset_val_eq_lookup
+    (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
+    (byteOffset boundaries utf16).map (fun byte => byte.val) =
+      Lookup (natTable boundaries) utf16.val := by
+  unfold byteOffset
+  simp only [Lookup, natTable, List.find?_map, Function.comp_def]
+  cases hfind : boundaries.val.find? (fun entry => entry.1.val = utf16.val) <;>
+    simp
+
+/-- A representation predicate connecting an Aeneas table with the abstract
+    graph of Unicode scalar boundaries. Equality here includes every UTF-16
+    and UTF-8 coordinate after the `Usize.val : Usize → Nat` projection. -/
+def RepresentsTextBoundaries
+    (s : List Char) (boundaries : Slice (Std.Usize × Std.Usize)) : Prop :=
+  natTable boundaries = Boundaries s
+
+/-- Under an explicit table representation, the Aeneas lookup result is the
+    mathematical UTF-16/UTF-8 relation in both directions. -/
+theorem byteOffset_refines_text
+    {s : List Char} (boundaries : Slice (Std.Usize × Std.Usize))
+    (utf16 : Std.Usize) (hrep : RepresentsTextBoundaries s boundaries)
+    (byte : Nat) :
+    (byteOffset boundaries utf16).map (fun b => b.val) = some byte ↔
+      ByteOffset s utf16.val byte := by
+  rw [byteOffset_val_eq_lookup, hrep]
+  exact lookup_boundaries_eq_some_iff_byteOffset
 
 end Teloxide.Utf16

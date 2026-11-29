@@ -1,0 +1,66 @@
+name: UTF-16 formal verification
+
+on:
+  pull_request:
+    branches: [master, next]
+  push:
+    branches: [next]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: utf16-formal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  formal-and-executable-oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - name: Extract, check and require the pinned Aeneas proof
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            rustc --version
+
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            cargo lean-rust check
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+
+            cd "$GITHUB_WORKSPACE"
+            if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+              git status --short --untracked-files=all
+              echo "A clean checkout changed during extraction/check/build" >&2
+              exit 1
+            fi
+
+            cd verification/utf16/oracle
+            lean --version
+            lake build utf16Oracle
+            cd "$GITHUB_WORKSPACE"
+            TELOXIDE_UTF16_LEAN_ORACLE="$GITHUB_WORKSPACE/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
+              cargo test --locked -p teloxide-core --features full \
+              --test utf16_lean_differential -- --ignored
+
+            test -z "$(git status --porcelain --untracked-files=all)"
+            bash scripts/check_utf16_formal_gate.sh
+            test -z "$(git status --porcelain --untracked-files=all)"
+          '

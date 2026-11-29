@@ -30,6 +30,9 @@ jobs:
           extra_nix_config: |
             experimental-features = nix-command flakes
             accept-flake-config = true
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
       - name: Extract, check and require the pinned Aeneas proof
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
@@ -51,16 +54,27 @@ jobs:
               echo "A clean checkout changed during extraction/check/build" >&2
               exit 1
             fi
-
-            cd verification/utf16/oracle
+          '
+      - name: Build the executable Lean oracle
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            cd "$GITHUB_WORKSPACE/verification/utf16/oracle"
             lean --version
             lake build utf16Oracle
-            cd "$GITHUB_WORKSPACE"
-            TELOXIDE_UTF16_LEAN_ORACLE="$GITHUB_WORKSPACE/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
-              cargo test --locked -p teloxide-core --features full \
-              --test utf16_lean_differential -- --ignored
-
-            test -z "$(git status --porcelain --untracked-files=all)"
-            bash scripts/check_utf16_formal_gate.sh
-            test -z "$(git status --porcelain --untracked-files=all)"
           '
+      - name: Differential test against the Lean oracle
+        env:
+          TELOXIDE_UTF16_LEAN_ORACLE: ${{ github.workspace }}/verification/utf16/oracle/.lake/build/bin/utf16Oracle
+        run: |
+          cargo test --locked -p teloxide-core --features full \
+            --test utf16_lean_differential -- --ignored
+      - name: Run negative proof-gate scenarios
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            bash scripts/check_utf16_formal_gate.sh
+          '
+      - name: Verify the checkout remains clean
+        run: test -z "$(git status --porcelain --untracked-files=all)"

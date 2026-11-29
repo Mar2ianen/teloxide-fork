@@ -42,6 +42,9 @@ buttons, force-reply flags, stopped-generation updates and new service
 messages. See the repository's
 [`MIGRATION_GUIDE.md`](../../MIGRATION_GUIDE.md) for upgrade notes.
 
+The next planned `teloxide-core` release candidate is `0.17.0-rc.3` for Bot API
+10.5, after the UTF-16 entity-offset verification is complete.
+
 [`teloxide`]: https://docs.rs/teloxide
 [Telegram Bot API]: https://core.telegram.org/bots/api
 [`tokio`]: https://tokio.rs

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check kernel-reported axioms for every tagged UTF-16 Lean theorem."""
+"""Check kernel axioms and completeness of the UTF-16 Lean theorem audit."""
 
 from __future__ import annotations
 
@@ -29,6 +29,11 @@ ENV_THEOREM = re.compile(
     r"(?P<name>[A-Za-z0-9_.]+)"
 )
 ENV_NOT_THEOREM = re.compile(r"UTF16_ENV_NOT_THEOREM (?P<name>[A-Za-z0-9_.]+)")
+ENV_UNTAGGED_THEOREM = re.compile(
+    r"UTF16_ENV_UNTAGGED_THEOREM (?P<visibility>public|private) "
+    r"(?P<name>[A-Za-z0-9_.]+)"
+)
+ENV_NO_SOURCE_RANGE = re.compile(r"UTF16_ENV_NO_SOURCE_RANGE (?P<name>[A-Za-z0-9_.]+)")
 
 
 def fail(message: str) -> None:
@@ -99,6 +104,23 @@ def main() -> None:
         fail(
             "Lean audit attribute was applied to non-theorem declarations: "
             f"{non_theorem_markers!r}"
+        )
+
+    declarations_without_source_ranges = ENV_NO_SOURCE_RANGE.findall(output)
+    if declarations_without_source_ranges:
+        fail(
+            "Lean audit attribute was applied to theorem declarations without "
+            f"a source range: {declarations_without_source_ranges!r}"
+        )
+
+    untagged_declarations = [
+        (match.group("visibility"), match.group("name"))
+        for match in ENV_UNTAGGED_THEOREM.finditer(output)
+    ]
+    if untagged_declarations:
+        fail(
+            "Lean environment found relevant theorem declarations without "
+            f"the `utf16_audit` attribute: {untagged_declarations!r}\n{output}"
         )
 
     environment_declarations = [

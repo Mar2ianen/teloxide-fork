@@ -122,11 +122,34 @@ path = Path(sys.argv[1])
 text = path.read_text()
 start = text.index("theorem utf8Len_le_four")
 proof_end = text.index(" := by", start) + len(" := by")
-next_declaration = text.index("\ntheorem utf16Len_pos", proof_end)
+next_declaration = text.index(
+    "\n@[utf16_audit]\ntheorem utf16Len_pos", proof_end
+)
 replacement = text[:proof_end] + "\n  sorry\n" + text[next_declaration:]
 path.write_text(replacement)
 PY
 expect_failure auxiliary-mathematical-sorry 'sorryAx|axiom mismatch' lean_axiom_audit
+
+# The environment scan must reject source theorems in audited modules even if
+# they are accidentally added without the audit attribute.
+restore_files
+python3 - "$spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+marker = "@[utf16_audit]\ntheorem utf8Len_pos"
+if text.count(marker) != 1:
+    raise SystemExit("expected one tagged UTF-8 length theorem")
+untagged = """theorem utf16_formal_gate_untagged_theorem : True := by
+  trivial
+
+"""
+path.write_text(text.replace(marker, untagged + marker, 1))
+PY
+expect_failure untagged-theorem-rejected \
+  'untagged.*theorem|without.*utf16_audit' lean_axiom_audit
 
 # A lockfile with a stale spec fingerprint must be rejected before proof status
 # is considered.
@@ -203,6 +226,11 @@ path = Path(sys.argv[1])
 text = path.read_text()
 start = text.index("theorem model_byte_range_in.proof.refines :")
 end = text.index("/-- Compose the Aeneas refinement", start)
+line_start = text.rfind("\n", 0, start) + 1
+attribute_line_start = text.rfind("\n", 0, line_start - 1) + 1
+if text[attribute_line_start:line_start].strip() != "@[utf16_audit]":
+    raise SystemExit("expected the range theorem audit attribute before deletion")
+start = attribute_line_start
 path.write_text(text[:start] + text[end:])
 PY
 run_success missing-range-proof-check lean_check
@@ -223,8 +251,8 @@ import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-marker = "theorem utf16_offset.byte_offset_in.spec"
-end_marker = "\n@[step]\ntheorem utf16_offset.byte_range_in.spec"
+marker = "@[step, utf16_audit]\ntheorem utf16_offset.byte_offset_in.spec"
+end_marker = "\n@[step, utf16_audit]\ntheorem utf16_offset.byte_range_in.spec"
 if text.count(marker) != 1 or text.count(end_marker) != 1:
     raise SystemExit("expected one offset helper spec before the range helper spec")
 axiom = """axiom utf16_formal_gate_injected_auxiliary_axiom
@@ -235,12 +263,14 @@ axiom = """axiom utf16_formal_gate_injected_auxiliary_axiom
 
 """
 text = text.replace(marker, axiom + marker, 1)
-start = text.index(marker)
+start = text.index("theorem utf16_offset.byte_offset_in.spec")
 proof_start = text.index(" := by", start) + len(" := by")
 end = text.index(end_marker, proof_start)
 text = text[:proof_start] + (
     "\n  exact utf16_formal_gate_injected_auxiliary_axiom boundaries utf16 hsorted\n"
 ) + text[end:]
+if "@[step, utf16_audit]\ntheorem utf16_offset.byte_offset_in.spec" not in text:
+    raise SystemExit("body replacement did not preserve the theorem audit attributes")
 path.write_text(text)
 PY
 run_success transitive-axiom-check lean_check

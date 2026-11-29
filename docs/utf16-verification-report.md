@@ -12,7 +12,7 @@ targets `next`. No merge or phase-C work is included.
 
 | Finding | Result | Evidence and limit |
 | --- | --- | --- |
-| Theorem axioms were not exhaustively allowlisted | Closed | Kernel-reported audit of 31 public UTF-16 theorems and four transitively used private helpers; only the reviewed standard axioms remain. |
+| Theorem axioms were not exhaustively allowlisted | Closed | Kernel-reported audit of 34 public UTF-16 theorems and four transitively used private helpers; only the reviewed standard axioms remain. |
 | Range translation lacked a formal bridge | Closed | `byteRange_val_eq_checkedRangeOption` connects the extracted `Usize` range result to the mathematical `CheckedRange`; the extracted production range helper has a proved refinement obligation. |
 | Fuzz splitting truncated text lengths | Closed | UTF-16 target uses a 16-bit split selector and has a fixed valid long-Unicode case; invalid transport bytes are not described as valid Rust `str`. |
 | Differential failures were not shrinkable/replayable | Closed | Bounded batch/timeout handling, JSON mismatch records, deterministic shrink pass, and replay path were exercised with an intentionally incorrect test oracle. |
@@ -32,7 +32,7 @@ reported two production functions and two obligations:
 extracted 2 functions, 2 obligations
 PASS: 2 expected UTF-16 models and 2 proved obligations match expected-obligations.toml
 PASS: verification/utf16/src/utf16_offset.rs is the exact production-source symlink
-PASS: kernel-reported axioms match the allowlist for 31 public UTF-16 theorems; 4 private proof helpers are transitively covered
+PASS: kernel-reported axioms match the allowlist for 34 public UTF-16 theorems; 4 private proof helpers are transitively covered
 PASS: generated External.lean axioms are declared, but none occur in an audited theorem's kernel dependency set
 ```
 

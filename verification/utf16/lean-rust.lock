@@ -18,7 +18,7 @@ spec_hash = "sha256:5f4b69d6dcbd066aafeb4b0027b936c398cafe6525b535275da0a542348f
 hash = "sha256:adb44e702a6c0a1593351db0bef4a50c3361cef16a89be21c1abb418412927ff"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/Utf16.lean:272"
+proof = "lean/Proofs/Utf16.lean:284"
 
 [[model]]
 rust = "crate::model_byte_range_in"
@@ -37,4 +37,4 @@ spec_hash = "sha256:5f4b69d6dcbd066aafeb4b0027b936c398cafe6525b535275da0a542348f
 hash = "sha256:669489359c8d8b3e06b6919be7f2befbc2a692fa34d9ae2291394dbea3922c70"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/Utf16.lean:294"
+proof = "lean/Proofs/Utf16.lean:307"

@@ -151,9 +151,10 @@ LEAN_RUST_REQUIRE=proved cargo build --locked
 
 `expected-obligations.toml` is the reviewed allowlist for extracted models,
 their source items, proof specifications, statuses, and kernel-reported
-axioms. Each public theorem and transitively audited private helper is tagged
-with the Lean `utf16_audit` attribute. The environment-derived tagged
-declaration set is cross-checked against
+axioms. Lean discovers source theorem declarations by their defining module
+and source range, independently of `utf16_audit`; the attribute classifies
+those declarations and untagged theorems are rejected. The environment-derived
+tagged declaration set is cross-checked against
 `verification/utf16/expected-lean-axioms.toml`, while
 `crates/teloxide-core/lean/Proofs/AxiomAudit.lean` queries each public theorem's
 kernel axioms. `scripts/check_utf16_lean_axioms.py` checks both sets and the
@@ -240,7 +241,7 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The kernel audit covers 31 public UTF-16 theorems and
+  specification level. The kernel audit covers 34 public UTF-16 theorems and
   four private helpers used transitively by the Aeneas refinements; the
   reviewed standard-kernel axiom set is exactly `Classical.choice`,
   `Quot.sound`, and `propext`. The extraction lock records the Aeneas

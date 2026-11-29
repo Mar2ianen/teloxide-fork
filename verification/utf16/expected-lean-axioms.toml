@@ -144,3 +144,15 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_byte_range_in.proof.refines_text"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_offset_in.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

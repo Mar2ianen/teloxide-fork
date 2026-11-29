@@ -274,6 +274,13 @@ theorem utf16_offset.byte_range_in.spec
     simp [Teloxide.Utf16.byteRange, h_nonzero, Nat.not_lt_of_ge h_post.1,
       h_first, h_second]
 
+-- Audit the Aeneas-generated theorem declarations as well as their source
+-- specifications; they belong to this module's elaborated environment.
+attribute [utf16_audit]
+  utf16_offset.byte_offset_in_loop.spec.mvcgen_spec
+  utf16_offset.byte_offset_in.spec.mvcgen_spec
+  utf16_offset.byte_range_in.spec.mvcgen_spec
+
 @[utf16_audit]
 theorem model_byte_offset_in.proof.refines :
     model_byte_offset_in.obligation.refines := by

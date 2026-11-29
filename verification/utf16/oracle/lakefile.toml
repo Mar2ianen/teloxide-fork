@@ -4,7 +4,7 @@ defaultTargets = ["utf16Oracle"]
 [[lean_lib]]
 name = "Spec"
 srcDir = "../lean"
-roots = ["Spec.Utf16"]
+roots = ["Spec.AxiomAudit", "Spec.Utf16"]
 
 [[lean_exe]]
 name = "utf16Oracle"

@@ -4,7 +4,8 @@ use std::ops::Range;
 
 use libfuzzer_sys::fuzz_target;
 use teloxide_core::types::{
-    EntityParseError, EntityRangeError, MessageEntity, MessageEntityKind, MessageEntityRef,
+    CustomEmojiId, EntityParseError, EntityRangeError, MessageEntity, MessageEntityKind,
+    MessageEntityRef, User, UserId,
 };
 
 fn oracle_boundaries(text: &str) -> Vec<(usize, usize)> {
@@ -52,11 +53,34 @@ fn oracle_checked_range(
 }
 
 fn kind(tag: u8) -> MessageEntityKind {
-    match tag % 4 {
+    match tag % 9 {
         0 => MessageEntityKind::Bold,
         1 => MessageEntityKind::Italic,
         2 => MessageEntityKind::Code,
-        _ => MessageEntityKind::Unknown,
+        3 => MessageEntityKind::Unknown,
+        4 => MessageEntityKind::Pre { language: Some("rust".to_owned()) },
+        5 => MessageEntityKind::TextLink {
+            url: "https://example.com/fuzz".parse().expect("static URL is valid"),
+        },
+        6 => MessageEntityKind::TextMention {
+            user: User {
+                id: UserId(987_654_321),
+                is_bot: false,
+                first_name: "fuzz".to_owned(),
+                last_name: Some("payload".to_owned()),
+                username: Some("utf16_fuzz".to_owned()),
+                language_code: Some("en".to_owned()),
+                is_premium: true,
+                added_to_attachment_menu: false,
+            },
+        },
+        7 => MessageEntityKind::CustomEmoji {
+            custom_emoji_id: CustomEmojiId("fuzz-emoji".to_owned()),
+        },
+        _ => MessageEntityKind::DateTime {
+            unix_time: Some(-123_456),
+            date_time_format: Some("r".to_owned()),
+        },
     }
 }
 
@@ -79,13 +103,16 @@ fuzz_target!(|data: &[u8]| {
             let tag = chunk[16];
             let offset_seed = usize::try_from(offset_seed).unwrap_or(usize::MAX);
             let length_seed = usize::try_from(length_seed).unwrap_or(usize::MAX);
-            let offset = match tag % 8 {
+            // Offset and length modes are derived independently of the kind
+            // selector, so one payload-bearing kind does not imply a range
+            // category.
+            let offset = match offset_seed % 8 {
                 0..=3 => offset_seed % (utf16_len + 2),
                 4 => usize::MAX,
                 5 => usize::MAX - offset_seed % 4,
                 _ => offset_seed,
             };
-            let length = match (tag / 2) % 8 {
+            let length = match length_seed % 8 {
                 0 => 0,
                 1..=4 => length_seed % (utf16_len + 2),
                 5 => usize::MAX,

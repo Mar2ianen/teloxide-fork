@@ -52,6 +52,21 @@ cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/self_chec
 cargo +nightly fuzz run updates -- -max_total_time=60
 ```
 
+The update corpus also contains sanitized P0 message regressions for missing
+MIME, opaque unknown content, common extras, decoded duplicate keys, conflicting
+media discriminators, and a missing reaction actor. To run a bounded smoke test
+without letting libFuzzer modify the tracked corpus, copy it to a disposable
+directory:
+
+```sh
+cd fuzz
+mkdir -p target/tmp target/test-tmp/nedobot-unblock-updates
+cp -a corpus/updates/. target/test-tmp/nedobot-unblock-updates/
+TMPDIR="$PWD/target/tmp" \
+  cargo fuzz run updates target/test-tmp/nedobot-unblock-updates \
+  -- -max_total_time=20 -max_len=8192
+```
+
 ### UTF-16 message-entity verification
 
 The UTF-16 entity range properties have a separate deep profile with 10,000

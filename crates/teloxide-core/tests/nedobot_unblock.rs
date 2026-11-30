@@ -5,8 +5,9 @@ use serde::{
     Deserialize, Deserializer,
 };
 use teloxide_core::types::{
-    Animation, Audio, MediaKind, Message, MessageKind, MessageReactionUpdated, PollAnswer,
-    RichBlock, RichBlockKind, RichMessage, SuggestedPostInfo, Update, UpdateKind, Video, Voice,
+    Animation, Audio, MediaKind, Message, MessageApiKwargs, MessageKind, MessageReactionUpdated,
+    PollAnswer, RichBlock, RichBlockKind, RichMessage, SuggestedPostInfo, Update, UpdateKind,
+    Video, Voice,
 };
 
 const CHAT: &str = r#"{"id":-1000000000042,"type":"supergroup","title":"Fixture"}"#;
@@ -255,20 +256,35 @@ fn nb02_malformed_known_actors_are_not_ignored_when_a_sibling_is_valid() {
 #[test]
 fn nb03_unknown_message_content_is_preserved_without_becoming_typed_text() {
     let wire = format!(
-        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"future_content":{{"opaque":true}}}}"#
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"future_content":{{"opaque":"private-unknown-value"}}}}"#
     );
     let message: Message = serde_json::from_str(&wire)
         .expect("unknown message content should have an explicit preservation state");
     assert!(matches!(&message.kind, MessageKind::Unknown(_)));
     assert_eq!(message.text(), None);
     assert_eq!(message.caption(), None);
+    let debug = format!("{message:?}");
+    assert!(
+        !debug.contains("future_content") && !debug.contains("private-unknown-value"),
+        "default Debug must not reveal opaque unknown payloads"
+    );
 
     let encoded = serde_json::to_string(&message).unwrap();
     serde_json::from_str::<NoDuplicateKeys>(&encoded).unwrap();
     let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
-    assert_eq!(value["future_content"]["opaque"], true);
+    assert_eq!(value["future_content"]["opaque"], "private-unknown-value");
     let decoded: Message = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, message);
+
+    let unknown_with_common_metadata = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"author_signature":"anonymous","future_content":{{"opaque":"private-unknown-value"}}}}"#
+    );
+    let message_with_metadata: Message =
+        serde_json::from_str(&unknown_with_common_metadata).unwrap();
+    assert!(matches!(message_with_metadata.kind, MessageKind::Unknown(_)));
+    let metadata_roundtrip: Message =
+        serde_json::from_str(&serde_json::to_string(&message_with_metadata).unwrap()).unwrap();
+    assert_eq!(metadata_roundtrip, message_with_metadata);
 
     let update_wire = format!(r#"{{"update_id":123,"message":{wire}}}"#);
     let update: Update = serde_json::from_str(&update_wire).unwrap();
@@ -277,6 +293,9 @@ fn nb03_unknown_message_content_is_preserved_without_becoming_typed_text() {
         UpdateKind::Message(message) if matches!(message.kind, MessageKind::Unknown(_))
     ));
     assert_eq!(update.id.0, 123);
+    let update_roundtrip: Update =
+        serde_json::from_str(&serde_json::to_string(&update).unwrap()).unwrap();
+    assert_eq!(update_roundtrip, update);
 
     let mut manually_unknown: Message = serde_json::from_str(&wire).unwrap();
     manually_unknown.kind = MessageKind::Unknown(serde_json::Map::from_iter([
@@ -289,6 +308,55 @@ fn nb03_unknown_message_content_is_preserved_without_becoming_typed_text() {
         serde_json::to_string(&manually_unknown).is_err(),
         "manual unknown content must not serialize over known Telegram fields"
     );
+}
+
+#[test]
+fn nb03_media_discriminators_are_explicit_and_reject_conflicts() {
+    let video =
+        r#"{"file_id":"file","file_unique_id":"unique","width":10,"height":10,"duration":1}"#;
+    let conflicting = [
+        format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"text":"body","video":{video}}}"#
+        ),
+        format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"video":{video},"text":"body"}}"#
+        ),
+    ];
+    for wire in conflicting {
+        assert!(
+            serde_json::from_slice::<Message>(wire.as_bytes()).is_err(),
+            "multiple unrelated media discriminators must not be resolved by enum order"
+        );
+    }
+
+    let animation_document = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"animation":{{"file_id":"animation","file_unique_id":"unique","width":10,"height":10,"duration":1}},"document":{{"file_id":"document","file_unique_id":"unique"}}}}"#
+    );
+    let animation: Message = serde_json::from_str(&animation_document).unwrap();
+    assert!(matches!(
+        &animation.kind,
+        MessageKind::Common(common) if matches!(common.media_kind, MediaKind::Animation(_))
+    ));
+    let animation_value = serde_json::to_value(&animation).unwrap();
+    assert!(animation_value.get("animation").is_some());
+    assert!(animation_value.get("document").is_none());
+
+    let venue_location = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"venue":{{"location":{{"latitude":1.0,"longitude":2.0}},"title":"title","address":"address"}},"location":{{"latitude":1.0,"longitude":2.0}}}}"#
+    );
+    let venue: Message = serde_json::from_str(&venue_location).unwrap();
+    assert!(matches!(
+        &venue.kind,
+        MessageKind::Common(common) if matches!(common.media_kind, MediaKind::Venue(_))
+    ));
+    let venue_value = serde_json::to_value(&venue).unwrap();
+    assert!(venue_value.get("venue").is_some());
+    assert!(venue_value.get("location").is_none());
+
+    let conflicting_migration = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"migrate_to_chat_id":-1001,"migrate_from_chat_id":-1002}}"#
+    );
+    assert!(serde_json::from_str::<Message>(&conflicting_migration).is_err());
 }
 
 #[test]
@@ -308,19 +376,31 @@ fn nb03_empty_shell_and_known_malformed_media_keep_distinct_states() {
         matches!(&update.kind, UpdateKind::Error(raw) if raw.get("message").is_some()),
         "known malformed media is quarantined, never decoded as Unknown"
     );
+
+    let orphan_known_field = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"caption":"orphaned","future_content":{{"value":true}}}}"#
+    );
+    assert!(
+        serde_json::from_slice::<Message>(orphan_known_field.as_bytes()).is_err(),
+        "an unknown field must not turn a malformed known media field into Unknown"
+    );
 }
 
 #[test]
 fn nb04_unknown_common_fields_are_preserved_with_known_text() {
     let wire = format!(
-        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"text":"visible","future_meta":{{"x":1}}}}"#
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"text":"visible","entities":[{{"type":"bold","offset":0,"length":7}}],"future_meta":{{"x":"private-extension-value"}}}}"#
     );
     let message: Message = serde_json::from_str(&wire).unwrap();
     assert_eq!(message.text(), Some("visible"));
     let MessageKind::Common(common) = &message.kind else {
         panic!("expected known text content");
     };
-    assert_eq!(common.api_kwargs.get("future_meta"), Some(&serde_json::json!({"x": 1})));
+    assert_eq!(
+        common.api_kwargs.get("future_meta"),
+        Some(&serde_json::json!({"x": "private-extension-value"}))
+    );
+    assert_eq!(common.api_kwargs.get("entities"), None);
     assert!(
         !common.api_kwargs.iter().any(|(key, _)| key == "text"),
         "known media fields must have one typed owner, not a duplicate extension copy"
@@ -330,12 +410,18 @@ fn nb04_unknown_common_fields_are_preserved_with_known_text() {
     serde_json::from_str::<NoDuplicateKeys>(&encoded).unwrap();
     let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
     assert_eq!(value["text"], "visible");
-    assert_eq!(value["future_meta"]["x"], 1);
+    assert_eq!(value["entities"], serde_json::json!([{"type": "bold", "offset": 0, "length": 7}]));
+    assert_eq!(value["future_meta"]["x"], "private-extension-value");
+    let debug = format!("{message:?}");
+    assert!(
+        !debug.contains("private-extension-value") && !debug.contains("future_meta"),
+        "default Debug must not reveal opaque common extension fields"
+    );
     let decoded: Message = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, message);
 
     let reversed_wire = format!(
-        r#"{{"future_meta":{{"x":1}},"text":"visible","from":{USER},"chat":{CHAT},"date":1700000000,"message_id":7}}"#
+        r#"{{"future_meta":{{"x":"private-extension-value"}},"entities":[{{"type":"bold","offset":0,"length":7}}],"text":"visible","from":{USER},"chat":{CHAT},"date":1700000000,"message_id":7}}"#
     );
     let reversed: Message = serde_json::from_str(&reversed_wire).unwrap();
     assert_eq!(reversed, message, "field order does not change typed ownership");
@@ -345,25 +431,45 @@ fn nb04_unknown_common_fields_are_preserved_with_known_text() {
 }
 
 #[test]
+fn nb04_extension_owner_rejects_every_message_schema_field() {
+    let schema: serde_json::Value =
+        serde_json::from_str(include_str!("../custom_v2.json")).unwrap();
+    let message = schema["objects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|object| object["name"] == "Message")
+        .expect("custom schema must include the Message object");
+
+    for property in message["properties"].as_array().unwrap() {
+        let field = property["name"].as_str().unwrap();
+        assert!(
+            MessageApiKwargs::default().try_insert(field, serde_json::Value::Null).is_err(),
+            "schema field {field:?} must have a typed owner, not an extension owner"
+        );
+    }
+}
+
+#[test]
 fn nb04_duplicate_decoded_keys_are_rejected_at_the_message_boundary() {
     let duplicated = format!(
         r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"text":"a","\u0074ext":"b"}}"#
     );
     assert!(
-        serde_json::from_str::<Message>(&duplicated).is_err(),
+        serde_json::from_slice::<Message>(duplicated.as_bytes()).is_err(),
         "escaped aliases of a known key are duplicates after JSON decoding"
     );
 
     let nested_duplicate = format!(
         r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"future_meta":{{"x":1,"\u0078":2}}}}"#
     );
-    assert!(serde_json::from_str::<Message>(&nested_duplicate).is_err());
+    assert!(serde_json::from_slice::<Message>(nested_duplicate.as_bytes()).is_err());
 
     let update_duplicate = format!(
         r#"{{"update_id":123,"message":{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"text":"a","\u0074ext":"b"}}}}"#
     );
     assert!(
-        serde_json::from_str::<Update>(&update_duplicate).is_err(),
+        serde_json::from_slice::<Update>(update_duplicate.as_bytes()).is_err(),
         "the Update entry point must reject duplicates before materializing a Value"
     );
 }

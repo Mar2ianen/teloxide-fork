@@ -11,9 +11,9 @@
   MCP handlers, SQL, or production data were changed. PR #80 and unrelated
   backlog work are untouched.
 - Local-path Cargo patches established compatibility, but are not the final
-  dependency cutover. After this branch has an immutable commit SHA, NedoBot's
-  main and fuzz dependency roots must both be tested against that exact Git
-  revision. Keep the RC1 compatibility harness on its existing older core.
+  dependency cutover. The immutable-SHA attempt exposed a downstream dependency
+  split described below; resolve that in a separate NedoBot/dependency change.
+  Keep the RC1 compatibility harness on its existing older core.
 
 ## NB-01…07 disposition
 
@@ -62,18 +62,36 @@
   verification artifacts.
 - The exact NedoBot #193 head previously passed downstream all-target check,
   Clippy, and tests with local-path patches (804 passed, 16 ignored). This is
-  compatibility evidence only; immutable-SHA verification of the final
-  candidate is still required.
+  compatibility evidence only; it does not establish an immutable Git
+  dependency cutover.
+- In a disposable exact-head checkout, locked Cargo metadata resolved
+  `teloxide`, `teloxide-core`, and `teloxide-macros` from candidate commit
+  `c9c2f55289415cf5556298725b1d8461cf260730` in both the main and fuzz roots.
+  However, `cargo check --workspace --all-targets --locked` and
+  `cargo check --manifest-path fuzz/Cargo.toml --locked --all-targets` failed:
+  the candidate `teloxide` brings `teloxide-core 0.17.0-rc.3`, while the pinned
+  `teloxide-url` from `teloxide-antispam` commit `c1e00f5` still depends on
+  `teloxide` commit `76591fdf626974fac492f1f8eb411b3e4f4d7601` and its
+  `teloxide-core 0.17.0-rc.2`. NedoBot call sites then pass the RC3
+  `Message` to `teloxide-url`, which expects the distinct RC2 type. Clippy and
+  downstream tests were not run against this immutable graph because it does
+  not compile. Errors include `src/db/telegram.rs:371,433-434`,
+  `src/db/url_evidence.rs:427,507`, `src/features/url_relations.rs:681`, and
+  `src/telegram/url_targets.rs:7`. Aligning that transitive pin is outside this
+  teloxide-only PR.
+- The separate `testing/rc1-compat` manifest and lockfile were left unchanged;
+  the harness still pins `teloxide-core 0.17.0-rc.1` at
+  `84c3bc444676c94b29d4983cfc62621a974a818e`.
 
-## Required immutable-SHA cutover checks
+## Remaining downstream cutover work
 
-1. Commit this candidate and record its full Git SHA in the draft PR.
-2. In the disposable exact-head NedoBot checkout, point both the main workspace
-   and standalone fuzz workspace at that same immutable teloxide Git SHA. Do
-   not leave local-path patches in the handoff evidence.
-3. Run locked metadata/tree checks, all-target check, Clippy, and tests in both
-   dependency roots. Keep the RC1 compatibility harness on its old core.
-4. Report the no-default-features baseline failure and ignored PostgreSQL tests
-   separately; do not mask either with the candidate dependency patch.
-5. Do not edit NedoBot, merge either PR, publish a crate, or make a deployment
-   claim as part of this cutover.
+1. Coordinate a compatible `teloxide-url`/`teloxide` revision so NedoBot does
+   not compile the same Telegram `Message` against both core RC2 and RC3.
+2. In a separately authorized NedoBot dependency update, pin the main and fuzz
+   roots to the same immutable candidate SHA and verify locked metadata/tree,
+   all-target check, Clippy, and tests. Keep the RC1 compatibility harness on
+   its older core.
+3. Report the no-default-features baseline failure and ignored PostgreSQL tests
+   separately; do not mask either with a local-path patch.
+4. Do not edit NedoBot, merge either PR, publish a crate, or make a deployment
+   claim as part of this teloxide PR.

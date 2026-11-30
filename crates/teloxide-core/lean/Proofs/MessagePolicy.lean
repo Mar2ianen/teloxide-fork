@@ -35,6 +35,9 @@ theorem message_policy.classify_candidate.spec
     Teloxide.MessagePolicy.animation, Teloxide.MessagePolicy.document,
     Teloxide.MessagePolicy.venue, Teloxide.MessagePolicy.location]
 
+-- The extracted match over owned-field pairs has one arm per discriminator/field
+-- pair; `step*` needs more than the default heartbeat budget to split it.
+set_option maxHeartbeats 300000 in
 unseal Result in
 @[step, utf16_audit]
 theorem message_policy.field_is_owned.spec

@@ -19,6 +19,10 @@ fields and remains available through the corresponding getters; only the
 unrecognized content is opaque. The default `Debug` output redacts both the
 opaque payload and its metadata.
 
+Known content-level auxiliary fields that accompany an unknown content
+discriminator remain opaque with it; they do not populate text or caption
+getters. An auxiliary field without any content discriminator is rejected.
+
 `MessageCommon` now has an `api_kwargs: MessageApiKwargs` field. Struct literals
 must initialize it, typically with `MessageApiKwargs::default()`. Use
 `get`, `iter`, and `try_insert` to inspect or add extension fields;
@@ -33,6 +37,10 @@ Message-content and `Update` deserialization now reject duplicate object keys
 after JSON escape decoding. `serde_json::Value` cannot retain duplicate keys
 or original byte spelling, so roundtrip guarantees are semantic JSON
 roundtrips only, not byte-for-byte preservation.
+
+`MediaPaid` now carries `caption`, `caption_entities`, and
+`show_caption_above_media`. Struct literals must initialize them; use `None`,
+`Vec::new()`, and `false` for paid media without a caption.
 
 ### teloxide-core 0.17.0-rc.3 — checked UTF-16 entity offsets
 

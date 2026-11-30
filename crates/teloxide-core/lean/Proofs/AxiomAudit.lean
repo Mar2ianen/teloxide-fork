@@ -86,6 +86,8 @@ narrow coverage.
 #print axioms Teloxide.MessagePolicy.text_does_not_own_caption_entities
 #print axioms Teloxide.MessagePolicy.animation_owns_caption_entities
 #print axioms Teloxide.MessagePolicy.animation_does_not_own_media_group_id
+#print axioms Teloxide.MessagePolicy.paid_media_and_widget_ownership
+#print axioms Teloxide.MessagePolicy.classifyDiscriminators_perm_of_valid
 #print axioms teloxide_utf16_verification.message_policy.classify_candidate.spec
 #print axioms teloxide_utf16_verification.message_policy.field_is_owned.spec
 #print axioms teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec

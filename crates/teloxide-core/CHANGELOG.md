@@ -11,12 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Preserve unknown message content as opaque `MessageKind::Unknown` data and
   retain unrecognized top-level fields on common messages through
-  `MessageCommon::api_kwargs`.
+  `MessageCommon::api_kwargs`. Known auxiliary fields accompanying future
+  content discriminators remain opaque with that content.
+- Support paid-media captions, caption entities, and caption positioning through
+  `MediaPaid` and the message getters.
 
 ### Changed
 
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
+- [**BC**] Add `caption`, `caption_entities`, and
+  `show_caption_above_media` to `MediaPaid`; direct struct literals must
+  initialize these fields.
 - Reject duplicate decoded JSON object keys while deserializing message
   content and updates, before extension-field ownership is assigned.
 

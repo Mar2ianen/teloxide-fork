@@ -674,7 +674,10 @@ fn classify_message_content(value: &Value) -> Result<Option<u8>, &'static str> {
         return Err("message content has conflicting service or media discriminators");
     }
     if selected == NO_DISCRIMINATOR {
-        if object.keys().any(|field| is_message_media_auxiliary_field(field)) {
+        let has_auxiliary = object.keys().any(|field| is_message_media_auxiliary_field(field));
+        let has_unknown_content =
+            object.keys().any(|field| is_unknown_message_content_field(field));
+        if has_auxiliary && !has_unknown_content {
             return Err("message content has a known media field without its owning discriminator");
         }
         return Ok(None);
@@ -738,6 +741,14 @@ fn message_content_field_code(field: &str) -> Option<u8> {
 
 fn is_message_media_auxiliary_field(field: &str) -> bool {
     MESSAGE_MEDIA_AUXILIARY_FIELDS.contains(&field)
+}
+
+/// A field that is not part of the known header, common, or content schema can
+/// be a discriminator introduced by a future Bot API version. If one is
+/// present, known auxiliary fields may accompany it and must remain opaque
+/// instead of turning the message into a typed variant.
+fn is_unknown_message_content_field(field: &str) -> bool {
+    !is_known_message_field(field)
 }
 
 fn validate_compatibility_aliases(
@@ -1493,11 +1504,24 @@ pub struct MediaDocument {
     pub media_group_id: Option<MediaGroupId>,
 }
 
+#[serde_with::skip_serializing_none]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MediaPaid {
     /// Message contains paid media; information about the paid media.
     pub paid_media: PaidMediaInfo,
+
+    /// Caption for the paid media, 0-1024 characters.
+    pub caption: Option<String>,
+
+    /// For messages with a caption, special entities like usernames, URLs,
+    /// bot commands, etc. that appear in the caption.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub caption_entities: Vec<MessageEntity>,
+
+    /// `true`, if the caption must be shown above the paid media.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub show_caption_above_media: bool,
 }
 
 #[serde_with::skip_serializing_none]
@@ -2298,6 +2322,10 @@ mod getters {
                     ..
                 })
                 | Common(MessageCommon {
+                    media_kind: MediaKind::PaidMedia(MediaPaid { caption_entities, .. }),
+                    ..
+                })
+                | Common(MessageCommon {
                     media_kind: MediaKind::Photo(MediaPhoto { caption_entities, .. }),
                     ..
                 })
@@ -2323,15 +2351,19 @@ mod getters {
 
         /// Returns `true` if the caption must be shown above the message media.
         ///
-        /// Getter for [`MediaPhoto::show_caption_above_media`],
+        /// Getter for [`MediaAnimation::show_caption_above_media`],
+        /// [`MediaLivePhoto::show_caption_above_media`],
+        /// [`MediaPaid::show_caption_above_media`],
+        /// [`MediaPhoto::show_caption_above_media`],
         /// [`MediaVideo::show_caption_above_media`] and
-        /// [`MediaAnimation::show_caption_above_media`].
+        /// [`MediaWidget::show_caption_above_media`].
         #[must_use]
         pub fn show_caption_above_media(&self) -> bool {
             self.common()
                 .map(|m| match m.media_kind {
                     MediaKind::Animation(MediaAnimation { show_caption_above_media, .. })
                     | MediaKind::LivePhoto(MediaLivePhoto { show_caption_above_media, .. })
+                    | MediaKind::PaidMedia(MediaPaid { show_caption_above_media, .. })
                     | MediaKind::Photo(MediaPhoto { show_caption_above_media, .. })
                     | MediaKind::Widget(MediaWidget { show_caption_above_media, .. })
                     | MediaKind::Video(MediaVideo { show_caption_above_media, .. }) => {
@@ -2340,7 +2372,6 @@ mod getters {
                     MediaKind::Audio(_)
                     | MediaKind::Contact(_)
                     | MediaKind::Document(_)
-                    | MediaKind::PaidMedia(_)
                     | MediaKind::Game(_)
                     | MediaKind::Venue(_)
                     | MediaKind::Location(_)
@@ -2360,9 +2391,10 @@ mod getters {
         /// Returns `true` if the message media is covered by a spoiler
         /// animation.
         ///
-        /// Getter for [`MediaPhoto::has_media_spoiler`],
-        /// [`MediaVideo::has_media_spoiler`] and
-        /// [`MediaAnimation::has_media_spoiler`].
+        /// Getter for [`MediaAnimation::has_media_spoiler`],
+        /// [`MediaLivePhoto::has_media_spoiler`],
+        /// [`MediaPhoto::has_media_spoiler`] and
+        /// [`MediaVideo::has_media_spoiler`].
         #[must_use]
         pub fn has_media_spoiler(&self) -> bool {
             self.common()
@@ -2533,6 +2565,7 @@ mod getters {
                         | MediaKind::Audio(MediaAudio { caption, .. })
                         | MediaKind::Document(MediaDocument { caption, .. })
                         | MediaKind::LivePhoto(MediaLivePhoto { caption, .. })
+                        | MediaKind::PaidMedia(MediaPaid { caption, .. })
                         | MediaKind::Photo(MediaPhoto { caption, .. })
                         | MediaKind::Video(MediaVideo { caption, .. })
                         | MediaKind::Voice(MediaVoice { caption, .. })

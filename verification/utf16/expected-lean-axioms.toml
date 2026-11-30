@@ -15,6 +15,12 @@ generated_external_axioms = [
 # refinement theorems below; their axiom dependencies therefore flow into
 # those theorem results.
 transitively_audited_private_theorems = [
+  "Teloxide.MessagePolicy.classifyStep_animation",
+  "Teloxide.MessagePolicy.classifyStep_document",
+  "Teloxide.MessagePolicy.classifyStep_location",
+  "Teloxide.MessagePolicy.classifyStep_pair",
+  "Teloxide.MessagePolicy.classifyStep_swap_of_compatible",
+  "Teloxide.MessagePolicy.classifyStep_venue",
   "teloxide_utf16_verification.byteOffset_eq_none_of_no_index",
   "teloxide_utf16_verification.byteOffset_eq_some_of_index",
   "teloxide_utf16_verification.coordinate_strict",
@@ -220,6 +226,14 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.MessagePolicy.animation_does_not_own_media_group_id"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.paid_media_and_widget_ownership"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.classifyDiscriminators_perm_of_valid"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]

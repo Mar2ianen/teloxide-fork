@@ -21,11 +21,18 @@
 |---|---|
 | NB-01 — Optional fields and adapters | **Closed in teloxide.** Missing, `null`, valid, and malformed MIME values are covered for Animation, Audio, Video, and Voice; `SuggestedPostInfo::send_date` covers missing, `null`, valid, and malformed values. The optional URL adapter distinguishes `null`/empty, valid, and malformed values. Regressions: `nb01_optional_media_mime_states`, `nb01_omitted_media_mime_survives_message_and_update_decoding`, and `nb01_optional_custom_adapters_have_omission_and_malformed_value_coverage` in `crates/teloxide-core/tests/nedobot_unblock.rs`, plus the URL adapter unit test in `crates/teloxide-core/src/types.rs`. |
 | NB-02 — Reaction/poll actor wire shape | **Closed in teloxide.** Missing actors and malformed known actor values are errors, never panics or silently ignored siblings. Serialization uses the context-specific `user`/`actor_chat` and `user`/`voter_chat` wrappers; chat wrappers keep their established precedence if both are supplied. Regressions: `nb02_missing_reaction_actor_is_an_error_not_a_panic`, `nb02_reaction_actor_uses_contextual_wire_wrappers_and_roundtrips`, `nb02_poll_voter_uses_contextual_wire_wrappers_and_roundtrips`, and `nb02_malformed_known_actors_are_not_ignored_when_a_sibling_is_valid`. |
-| NB-03 — Future, empty, and malformed message content | **In progress; do not close yet.** The candidate preserves unknown content opaquely, stores recognized common metadata separately as typed data, keeps an empty shell distinct from unknown content, rejects malformed known content, and classifies service/media conflicts and compatibility aliases before decoding. Ownership policy includes the typed widget caption fields. Regressions include `nb03_unknown_message_content_is_preserved_without_becoming_typed_text`, `nb03_service_and_media_dispatch_rejects_mixed_discriminators_before_decode`, `nb03_known_fields_must_be_owned_by_the_selected_variant`, `nb03_compatibility_aliases_are_validated_in_both_directions`, `nb03_unknown_content_keeps_known_common_metadata_typed_and_observable`, and `nb03_empty_shell_and_known_malformed_media_keep_distinct_states`; `widget_message_captions_and_inline_contents_are_preserved` covers the widget wire shape. The pure production dispatch policy is source-linked and formally proved; Serde/parser glue remains Rust-tested, not Lean-verified. The immutable consumer cutover has not been performed; keep NB-03 open. |
+| NB-03 — Future, empty, and malformed message content | **In progress; do not close yet.** The candidate preserves unknown content opaquely, stores recognized common metadata separately as typed data, keeps an empty shell distinct from unknown content, rejects malformed known content, and classifies service/media conflicts and compatibility aliases before decoding. An unknown content discriminator keeps accompanying known auxiliary fields opaque instead of promoting them to typed text or caption, while an auxiliary field with no content discriminator is still rejected. Ownership policy includes the typed paid-media and widget caption fields and rejects `has_media_spoiler` on widgets, which have no such field. Regressions include `nb03_unknown_message_content_is_preserved_without_becoming_typed_text`, `nb03_service_and_media_dispatch_rejects_mixed_discriminators_before_decode`, `nb03_known_fields_must_be_owned_by_the_selected_variant`, `nb03_future_content_with_known_auxiliary_fields_stays_opaque`, `nb03_auxiliary_field_ownership_matches_serde_roundtrip`, `nb03_compatibility_aliases_are_validated_in_both_directions`, `nb03_unknown_content_keeps_known_common_metadata_typed_and_observable`, and `nb03_empty_shell_and_known_malformed_media_keep_distinct_states`; `widget_message_captions_and_inline_contents_are_preserved` covers the widget wire shape. The pure production dispatch policy is source-linked and formally proved; Serde/parser glue remains Rust-tested, not Lean-verified. The immutable consumer cutover has not been performed; keep NB-03 open. |
 | NB-04 — Additive common fields, duplicate keys, and ownership | **In progress; do not close yet.** The candidate preserves unrecognized top-level fields on known common messages through `MessageCommon::api_kwargs`, rejects collisions with schema-known fields, and rejects duplicate decoded keys at Message/Update boundaries. Regressions cover typed-text ownership, extension-map mutation rejection, all Message schema keys, duplicate escaped keys, and semantic roundtrips: `nb04_unknown_common_fields_are_preserved_with_known_text`, `nb04_extension_owner_rejects_every_message_schema_field`, and `nb04_duplicate_decoded_keys_are_rejected_at_the_message_boundary`. The field-ownership policy helper is source-linked and formally proved, but the Serde/duplicate-key boundary is runtime-tested only. Immutable consumer verification remains blocked; keep NB-04 open. |
 | NB-05 — Rich content and nested message roundtrips | **Closed in teloxide.** Expandable blockquotes (including nested blocks), rich content in a full message, and a nested reply retain typed semantics through a canonical serialize/deserialize roundtrip. If legacy `text` and canonical `blocks` coexist, typed `blocks` wins; the core does not claim to retain the application-owned legacy projection. Regression: `nb05_expandable_quotes_and_nested_messages_roundtrip_at_the_core_boundary`. |
-| NB-06 — Preserve RC3 UTF-16 owner/API | **Preserved; no new UTF-16 implementation.** The RC3 `src/types/message_entity.rs` implementation and UTF-16 specification are unchanged. The six Aeneas obligations cover the existing UTF-16 models plus source-linked actor/message-policy selectors. Extraction and `cargo lean-rust check` proved all six; strict build, 55-public-theorem axiom audit, source-link checks, and the full negative-mutation gate passed. The generated EOF normalizer now runs after `lean-rust check`, which otherwise reintroduces an extra blank line in `LeanRustGen/Csimp.lean`. New Serde/parser glue is not formally verified. |
+| NB-06 — Preserve RC3 UTF-16 owner/API | **Preserved; no new UTF-16 implementation.** The RC3 `src/types/message_entity.rs` implementation and UTF-16 specification are unchanged. The six Aeneas obligations cover the existing UTF-16 models plus source-linked actor/message-policy selectors. Extraction and `cargo lean-rust check` proved all six; strict build, 57-public-theorem axiom audit, source-link checks, and the full negative-mutation gate passed. The generated EOF normalizer now runs after `lean-rust check`, which otherwise reintroduces an extra blank line in `LeanRustGen/Csimp.lean`. New Serde/parser glue is not formally verified. |
 | NB-07 — Immutable dependency/delta/release evidence | **19-file audit complete; immutable consumer cutover remains open.** See [`nedobot-vendor-delta-audit.md`](nedobot-vendor-delta-audit.md) for canonical/vendor/candidate blob IDs, semantic classifications, and evidence. Antispam revision [`5d5efce7f73dd107eca2381fe88a969616ff0112`](https://github.com/Mar2ianen/teloxide-antispam/commit/5d5efce7f73dd107eca2381fe88a969616ff0112) is pushed on `fix/teloxide-url-core-rc3`; it pins `teloxide-url 0.1.0` to teloxide-fork SHA `80f652aa037a5fd48ad7b0972b5b44a1d665d122`. The exact lock identities are `teloxide 0.21.0-rc.2` and `teloxide-core 0.17.0-rc.3`, both from that same SHA; RC3 is the core package version, not the `teloxide` package version. The antispam feature matrix, Clippy, fuzz-manifest check, Python tests, and GitHub CI run `46505269362` pass. NedoBot still points at antispam `c1e00f5`, so its immutable dependency graph has not been cut over. No NedoBot change or release action was made. |
+
+The paid-media/widget ownership corrections were checked against the actual
+Serde model structs and the official Bot API `Message` and `sendPaidMedia`
+fields. The discriminator-by-auxiliary-field matrix is covered by
+`field_ownership_matrix_is_explicit` and
+`nb03_auxiliary_field_ownership_matches_serde_roundtrip`; the paid-media
+caption getters have a separate regression.
 
 ## Compatibility and preservation contract
 
@@ -43,6 +50,10 @@
 - Media selection uses explicit discriminators. The documented
   `animation`/`document` and `venue`/`location` pairs are accepted with the
   first member selected; other conflicting media discriminators are rejected.
+  A field that is not part of the known schema is treated as a possible future
+  discriminator: known auxiliary fields that accompany it stay inside the
+  opaque content, while an auxiliary field with no discriminator at all is an
+  error.
 - Message and update object duplicate keys are rejected after JSON escape
   decoding. Roundtrip guarantees are semantic JSON roundtrips, not byte-for-byte
   preservation.
@@ -53,7 +64,7 @@
 
 ## Verification and proof scope
 
-- The focused `nedobot_unblock` integration suite passed: 20 tests, including
+- The focused `nedobot_unblock` integration suite passed: 23 tests, including
   the two semantic properties `property_unknown_content_roundtrips_semantically`
   and `property_conflicting_service_media_dispatch_is_order_invariant`. The
   separate unit regression
@@ -73,7 +84,7 @@
   and Lean 4.35.0. The current extraction has six reviewed obligations; all six
   are proved. The obligation manifest and three exact production-source links
   pass, as do the strict `LEAN_RUST_REQUIRE=proved` build and kernel audit
-  (55 public declarations, five transitively covered private helpers; only
+  (57 public declarations, eleven transitively covered private helpers; only
   `Classical.choice`, `Quot.sound`, and `propext`). The complete negative gate
   passed: each expected mutation was rejected and the restored final check,
   manifest, source links, strict build, and axiom audit all passed. The
@@ -90,10 +101,13 @@
   first obligation proves the pure order-independent discriminator fold,
   including rejection of incompatible service/media selections and the two
   accepted alias pairs. The second proves the pure ownership table for selected
-  variants and their auxiliary fields. `message.rs` string-to-code mapping,
-  JSON duplicate checking, alias payload validation, Serde decoding, and
-  `MessageKind` dispatch glue are outside these obligations; they are covered
-  by focused Rust regressions and semantic properties.
+  variants and their auxiliary fields. A general theorem,
+  `classifyDiscriminators_perm_of_valid`, proves that any permutation of a
+  pairwise-compatible discriminator list classifies identically, rather than
+  checking only the two documented alias orders. `message.rs` string-to-code
+  mapping, JSON duplicate checking, alias payload validation, Serde decoding,
+  and `MessageKind` dispatch glue are outside these obligations; they are
+  covered by focused Rust regressions and semantic properties.
 - The clean-checkout workflow does not use `git restore` or checkout to conceal
   generated changes. Its order is extract, `cargo lean-rust check`, normalize,
   verify manifests/source links/proofs, then fail if tracked or untracked

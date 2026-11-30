@@ -95,13 +95,13 @@ spec_hash = "sha256:45dd77e4587fd187754f92a310e93fcb3bb5a5e81b6186f05738461bf2b1
 hash = "sha256:066bb8474d771687b691ca1e16a11abfbb04ffd094bdd780c96184613633a95b"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/MessagePolicy.lean:109"
+proof = "lean/Proofs/MessagePolicy.lean:112"
 
 [[model]]
 rust = "crate::model_message_field_is_owned"
 lean = "teloxide_utf16_verification.model_message_field_is_owned"
 items = [
-  { rust = "crate::message_policy::field_is_owned", hash = "sha256:759e899a6082eaf008b898855f87b542c004aa0f2fc7086355cdb58269f4a3f3" },
+  { rust = "crate::message_policy::field_is_owned", hash = "sha256:027b429edcc21c5debb9625e9a24a596ecde2259aa62143949efd3ee8946c29c" },
   { rust = "crate::model_message_field_is_owned", hash = "sha256:251be6b52361e8aaf9e8a6ec673c648b6ca9220f61320a3ac9c2a178429b4a20" },
 ]
 
@@ -113,4 +113,4 @@ spec_hash = "sha256:45dd77e4587fd187754f92a310e93fcb3bb5a5e81b6186f05738461bf2b1
 hash = "sha256:9ecfadea73aa157cbfb0494bfa5f0cc126898505cd22cc34e7d7e579ed53eea5"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/MessagePolicy.lean:152"
+proof = "lean/Proofs/MessagePolicy.lean:155"

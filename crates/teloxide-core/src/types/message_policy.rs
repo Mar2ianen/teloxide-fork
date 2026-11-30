@@ -115,14 +115,190 @@ pub(crate) fn field_is_owned(selected: u8, field: u8) -> bool {
         CAPTION | CAPTION_ENTITIES => {
             matches!(
                 selected,
-                ANIMATION | AUDIO | DOCUMENT | PHOTO | LIVE_PHOTO | WIDGET | VIDEO | VOICE
+                ANIMATION
+                    | AUDIO
+                    | DOCUMENT
+                    | PAID_MEDIA
+                    | PHOTO
+                    | LIVE_PHOTO
+                    | WIDGET
+                    | VIDEO
+                    | VOICE
             )
         }
         ENTITIES | LINK_PREVIEW_OPTIONS => selected == TEXT,
         MEDIA_GROUP_ID => matches!(selected, AUDIO | DOCUMENT | PHOTO | LIVE_PHOTO | VIDEO),
-        SHOW_CAPTION_ABOVE_MEDIA | HAS_MEDIA_SPOILER => {
-            matches!(selected, ANIMATION | PHOTO | LIVE_PHOTO | WIDGET | VIDEO)
+        SHOW_CAPTION_ABOVE_MEDIA => {
+            matches!(selected, ANIMATION | PAID_MEDIA | PHOTO | LIVE_PHOTO | WIDGET | VIDEO)
         }
+        HAS_MEDIA_SPOILER => matches!(selected, ANIMATION | PHOTO | LIVE_PHOTO | VIDEO),
         _ => false,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const AUXILIARY_FIELDS: &[u8] = &[
+        CAPTION,
+        CAPTION_ENTITIES,
+        ENTITIES,
+        LINK_PREVIEW_OPTIONS,
+        MEDIA_GROUP_ID,
+        SHOW_CAPTION_ABOVE_MEDIA,
+        HAS_MEDIA_SPOILER,
+    ];
+
+    /// The complete policy matrix. Keeping it explicit catches accidental
+    /// widening or narrowing of ownership independently of the Serde structs.
+    #[test]
+    fn field_ownership_matrix_is_explicit() {
+        let media = [
+            (
+                ANIMATION,
+                &[CAPTION, CAPTION_ENTITIES, SHOW_CAPTION_ABOVE_MEDIA, HAS_MEDIA_SPOILER][..],
+            ),
+            (AUDIO, &[CAPTION, CAPTION_ENTITIES, MEDIA_GROUP_ID][..]),
+            (CONTACT, &[][..]),
+            (DOCUMENT, &[CAPTION, CAPTION_ENTITIES, MEDIA_GROUP_ID][..]),
+            (PAID_MEDIA, &[CAPTION, CAPTION_ENTITIES, SHOW_CAPTION_ABOVE_MEDIA][..]),
+            (GAME, &[][..]),
+            (VENUE, &[][..]),
+            (LOCATION, &[][..]),
+            (
+                PHOTO,
+                &[
+                    CAPTION,
+                    CAPTION_ENTITIES,
+                    MEDIA_GROUP_ID,
+                    SHOW_CAPTION_ABOVE_MEDIA,
+                    HAS_MEDIA_SPOILER,
+                ][..],
+            ),
+            (
+                LIVE_PHOTO,
+                &[
+                    CAPTION,
+                    CAPTION_ENTITIES,
+                    MEDIA_GROUP_ID,
+                    SHOW_CAPTION_ABOVE_MEDIA,
+                    HAS_MEDIA_SPOILER,
+                ][..],
+            ),
+            (RICH_MESSAGE, &[][..]),
+            (WIDGET, &[CAPTION, CAPTION_ENTITIES, SHOW_CAPTION_ABOVE_MEDIA][..]),
+            (POLL, &[][..]),
+            (CHECKLIST, &[][..]),
+            (STICKER, &[][..]),
+            (STORY, &[][..]),
+            (TEXT, &[ENTITIES, LINK_PREVIEW_OPTIONS][..]),
+            (
+                VIDEO,
+                &[
+                    CAPTION,
+                    CAPTION_ENTITIES,
+                    MEDIA_GROUP_ID,
+                    SHOW_CAPTION_ABOVE_MEDIA,
+                    HAS_MEDIA_SPOILER,
+                ][..],
+            ),
+            (VIDEO_NOTE, &[][..]),
+            (VOICE, &[CAPTION, CAPTION_ENTITIES][..]),
+            (MIGRATION_TO, &[][..]),
+            (MIGRATION_FROM, &[][..]),
+        ];
+
+        for (selected, owned) in media {
+            for &field in AUXILIARY_FIELDS {
+                assert_eq!(
+                    field_is_owned(selected, field),
+                    owned.contains(&field),
+                    "unexpected ownership for selected={selected}, field={field}"
+                );
+            }
+        }
+
+        for selected in FIRST_SERVICE_DISCRIMINATOR..100 {
+            for &field in AUXILIARY_FIELDS {
+                assert!(
+                    !field_is_owned(selected, field),
+                    "service discriminator {selected} must not own auxiliary field {field}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn compatibility_pairs_are_the_only_multi_discriminator_sets() {
+        for left in [
+            ANIMATION,
+            AUDIO,
+            CONTACT,
+            DOCUMENT,
+            PAID_MEDIA,
+            GAME,
+            VENUE,
+            LOCATION,
+            PHOTO,
+            LIVE_PHOTO,
+            RICH_MESSAGE,
+            WIDGET,
+            POLL,
+            CHECKLIST,
+            STICKER,
+            STORY,
+            TEXT,
+            VIDEO,
+            VIDEO_NOTE,
+            VOICE,
+            MIGRATION_TO,
+            MIGRATION_FROM,
+        ] {
+            for right in [
+                ANIMATION,
+                AUDIO,
+                CONTACT,
+                DOCUMENT,
+                PAID_MEDIA,
+                GAME,
+                VENUE,
+                LOCATION,
+                PHOTO,
+                LIVE_PHOTO,
+                RICH_MESSAGE,
+                WIDGET,
+                POLL,
+                CHECKLIST,
+                STICKER,
+                STORY,
+                TEXT,
+                VIDEO,
+                VIDEO_NOTE,
+                VOICE,
+                MIGRATION_TO,
+                MIGRATION_FROM,
+            ] {
+                let expected = if left == right {
+                    left
+                } else if matches!((left, right), (ANIMATION, DOCUMENT) | (DOCUMENT, ANIMATION)) {
+                    ANIMATION
+                } else if matches!((left, right), (VENUE, LOCATION) | (LOCATION, VENUE)) {
+                    VENUE
+                } else {
+                    CONFLICTING_DISCRIMINATORS
+                };
+                assert_eq!(
+                    classify_discriminators(&[left, right]),
+                    expected,
+                    "unexpected classification for {left} then {right}"
+                );
+                assert_eq!(
+                    classify_discriminators(&[right, left]),
+                    expected,
+                    "classification must be order-invariant for {left} and {right}"
+                );
+            }
+        }
     }
 }

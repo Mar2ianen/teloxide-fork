@@ -327,7 +327,7 @@ def model_classify_message_discriminators
 @[global_simps, irreducible] def message_policy.TEXT : Std.U8 := 17#u8
 
 /-- [teloxide_utf16_verification::message_policy::field_is_owned]:
-    Source: 'src/message_policy.rs', lines 102:0-128:1 -/
+    Source: 'src/message_policy.rs', lines 102:0-137:1 -/
 def message_policy.field_is_owned
   (selected : Std.U8) (field : Std.U8) : Result Bool := do
   if selected = field
@@ -357,6 +357,7 @@ def message_policy.field_is_owned
         | 1#uscalar => ok true
         | 2#uscalar => ok true
         | 4#uscalar => ok true
+        | 5#uscalar => ok true
         | 9#uscalar => ok true
         | 10#uscalar => ok true
         | 12#uscalar => ok true
@@ -368,6 +369,7 @@ def message_policy.field_is_owned
         | 1#uscalar => ok true
         | 2#uscalar => ok true
         | 4#uscalar => ok true
+        | 5#uscalar => ok true
         | 9#uscalar => ok true
         | 10#uscalar => ok true
         | 12#uscalar => ok true
@@ -387,6 +389,7 @@ def message_policy.field_is_owned
       | 105#uscalar =>
         match selected with
         | 1#uscalar => ok true
+        | 5#uscalar => ok true
         | 9#uscalar => ok true
         | 10#uscalar => ok true
         | 12#uscalar => ok true
@@ -397,7 +400,6 @@ def message_policy.field_is_owned
         | 1#uscalar => ok true
         | 9#uscalar => ok true
         | 10#uscalar => ok true
-        | 12#uscalar => ok true
         | 18#uscalar => ok true
         | _ => ok false
       | _ => ok false

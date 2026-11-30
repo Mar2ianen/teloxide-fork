@@ -398,7 +398,6 @@ fn nb03_known_fields_must_be_owned_by_the_selected_variant() {
         r#""text":"hello","caption_entities":[] "#,
         r#""video":{"file_id":"file","file_unique_id":"unique","width":10,"height":10,"duration":1},"entities":[] "#,
         r#""new_chat_title":"test","caption":"orphan""#,
-        r#""future_content":{"x":1},"caption_entities":[] "#,
     ] {
         let wire = format!(
             r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},{kind_fields}}}"#
@@ -408,6 +407,185 @@ fn nb03_known_fields_must_be_owned_by_the_selected_variant() {
             "known fields without an owner in the selected variant must be rejected: {wire}"
         );
     }
+}
+
+#[test]
+fn nb03_future_content_with_known_auxiliary_fields_stays_opaque() {
+    let wire = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"future_media":{{"id":"123"}},"caption":"Example","caption_entities":[{{"type":"bold","offset":0,"length":7}}],"entities":[{{"type":"italic","offset":0,"length":7}}],"link_preview_options":{{"is_disabled":true}},"media_group_id":"future-group","show_caption_above_media":true,"has_media_spoiler":true}}"#
+    );
+    let message: Message = serde_json::from_str(&wire)
+        .expect("future content must preserve known auxiliary fields opaquely");
+    assert!(matches!(message.kind, MessageKind::Unknown(_)));
+    assert_eq!(message.text(), None);
+    assert_eq!(message.caption(), None);
+    assert_eq!(message.caption_entities(), None);
+    assert_eq!(message.entities(), None);
+    assert_eq!(message.link_preview_options(), None);
+    assert_eq!(message.media_group_id(), None);
+    assert!(!message.show_caption_above_media());
+    assert!(!message.has_media_spoiler());
+
+    let encoded = serde_json::to_value(&message).unwrap();
+    assert_eq!(encoded["future_media"]["id"], "123");
+    assert_eq!(encoded["caption"], "Example");
+    assert_eq!(encoded["caption_entities"][0]["type"], "bold");
+    assert_eq!(encoded["entities"][0]["type"], "italic");
+    assert_eq!(encoded["link_preview_options"]["is_disabled"], true);
+    assert_eq!(encoded["media_group_id"], "future-group");
+    assert_eq!(encoded["show_caption_above_media"], true);
+    assert_eq!(encoded["has_media_spoiler"], true);
+
+    let decoded: Message = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded, message);
+}
+
+#[test]
+fn nb03_auxiliary_field_ownership_matches_serde_roundtrip() {
+    const AUXILIARY: &[(&str, &str)] = &[
+        ("caption", r#""matrix-caption""#),
+        ("caption_entities", r#"[{"type":"bold","offset":0,"length":6}]"#),
+        ("entities", r#"[{"type":"italic","offset":0,"length":6}]"#),
+        ("link_preview_options", r#"{"is_disabled":true}"#),
+        ("media_group_id", r#""matrix-group""#),
+        ("show_caption_above_media", "true"),
+        ("has_media_spoiler", "true"),
+    ];
+
+    const MEDIA: &[(&str, &str, &[&str])] = &[
+        (
+            "animation",
+            r#"{"file_id":"f","file_unique_id":"u","width":1,"height":1,"duration":1}"#,
+            &["caption", "caption_entities", "show_caption_above_media", "has_media_spoiler"],
+        ),
+        (
+            "audio",
+            r#"{"file_id":"f","file_unique_id":"u","duration":1}"#,
+            &["caption", "caption_entities", "media_group_id"],
+        ),
+        ("contact", r#"{"phone_number":"+1","first_name":"F"}"#, &[]),
+        (
+            "document",
+            r#"{"file_id":"f","file_unique_id":"u"}"#,
+            &["caption", "caption_entities", "media_group_id"],
+        ),
+        (
+            "paid_media",
+            r#"{"star_count":1,"paid_media":[]}"#,
+            &["caption", "caption_entities", "show_caption_above_media"],
+        ),
+        ("game", r#"{"title":"t","description":"d","photo":[]}"#, &[]),
+        (
+            "venue",
+            r#"{"location":{"latitude":1.0,"longitude":2.0},"title":"t","address":"a"}"#,
+            &[],
+        ),
+        ("location", r#"{"latitude":1.0,"longitude":2.0}"#, &[]),
+        (
+            "photo",
+            r#"[{"file_id":"f","file_unique_id":"u","width":1,"height":1}]"#,
+            &[
+                "caption",
+                "caption_entities",
+                "media_group_id",
+                "show_caption_above_media",
+                "has_media_spoiler",
+            ],
+        ),
+        (
+            "live_photo",
+            r#"{"file_id":"f","file_unique_id":"u","width":1,"height":1,"duration":1}"#,
+            &[
+                "caption",
+                "caption_entities",
+                "media_group_id",
+                "show_caption_above_media",
+                "has_media_spoiler",
+            ],
+        ),
+        ("rich_message", r#"{"blocks":[]}"#, &[]),
+        (
+            "widget",
+            r#"{"html":"<p>w</p>"}"#,
+            &["caption", "caption_entities", "show_caption_above_media"],
+        ),
+        (
+            "poll",
+            r#"{"id":"p","question":"q","options":[],"is_closed":false,"total_voter_count":0,"is_anonymous":true,"type":"regular","allows_multiple_answers":false}"#,
+            &[],
+        ),
+        ("checklist", r#"{"title":"t","tasks":[]}"#, &[]),
+        (
+            "sticker",
+            r#"{"file_id":"f","file_unique_id":"u","type":"regular","width":1,"height":1,"is_animated":false,"is_video":false}"#,
+            &[],
+        ),
+        (
+            "story",
+            r#"{"chat":{"id":-1000000000042,"type":"supergroup","title":"Fixture"},"id":2}"#,
+            &[],
+        ),
+        ("text", r#""hello""#, &["entities", "link_preview_options"]),
+        (
+            "video",
+            r#"{"file_id":"f","file_unique_id":"u","width":1,"height":1,"duration":1}"#,
+            &[
+                "caption",
+                "caption_entities",
+                "media_group_id",
+                "show_caption_above_media",
+                "has_media_spoiler",
+            ],
+        ),
+        ("video_note", r#"{"file_id":"f","file_unique_id":"u","length":1,"duration":1}"#, &[]),
+        (
+            "voice",
+            r#"{"file_id":"f","file_unique_id":"u","duration":1}"#,
+            &["caption", "caption_entities"],
+        ),
+        ("migrate_to_chat_id", "-1001", &[]),
+        ("migrate_from_chat_id", "-1002", &[]),
+    ];
+
+    for &(discriminator, base, owned) in MEDIA {
+        for &(field, value) in AUXILIARY {
+            let wire = format!(
+                r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"{discriminator}":{base},"{field}":{value}}}"#
+            );
+            let decoded = serde_json::from_str::<Message>(&wire);
+            if owned.contains(&field) {
+                let message = decoded.unwrap_or_else(|error| {
+                    panic!("owned field {field} failed for {discriminator}: {error}: {wire}")
+                });
+                let encoded = serde_json::to_value(&message).unwrap();
+                let expected: serde_json::Value = serde_json::from_str(value).unwrap();
+                assert_eq!(
+                    encoded[field], expected,
+                    "owned field {field} lost its value for {discriminator}"
+                );
+                let roundtrip: Message = serde_json::from_value(encoded).unwrap();
+                assert_eq!(roundtrip, message);
+            } else {
+                assert!(
+                    decoded.is_err(),
+                    "unowned field {field} was accepted for {discriminator}: {wire}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn nb03_paid_media_caption_getters_expose_owned_fields() {
+    let wire = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"paid_media":{{"star_count":1,"paid_media":[]}},"caption":"Paid caption","caption_entities":[{{"type":"bold","offset":0,"length":12}}],"show_caption_above_media":true}}"#
+    );
+    let message: Message = serde_json::from_str(&wire).unwrap();
+
+    assert_eq!(message.caption(), Some("Paid caption"));
+    assert_eq!(message.caption_entities().unwrap().len(), 1);
+    assert!(message.show_caption_above_media());
+    assert!(!message.has_media_spoiler());
 }
 
 #[test]
@@ -552,11 +730,11 @@ fn nb03_empty_shell_and_known_malformed_media_keep_distinct_states() {
     );
 
     let orphan_known_field = format!(
-        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"caption":"orphaned","future_content":{{"value":true}}}}"#
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"caption":"orphaned"}}"#
     );
     assert!(
         serde_json::from_slice::<Message>(orphan_known_field.as_bytes()).is_err(),
-        "an unknown field must not turn a malformed known media field into Unknown"
+        "an auxiliary field without any content discriminator must stay rejected"
     );
 }
 

@@ -18,8 +18,9 @@
 </div>
 
 This repository is a maintained fork of [`teloxide`](https://github.com/teloxide/teloxide).
-Bot API 10.5 is already supported in the current development line. After the
-UTF-16 entity-offset verification is complete, the next planned
+The 0.21.0-rc.1 release candidate introduced Bot API 10.4 support. Bot API
+10.5 is supported in the `next` development line and the `teloxide 0.21.0-rc.2`
+candidate. Following UTF-16 entity-offset verification, the next planned
 `teloxide-core` candidate is `0.17.0-rc.3`. Fork-specific runtime layers remain
 opt-in features documented below.
 
@@ -79,7 +80,7 @@ parser landmarks, not safe message-segmentation boundaries.
 Enable only the layer an application needs:
 
 ```toml
-teloxide = { version = "0.21.0-rc.1", features = ["macros", "drafter", "rich-text"] }
+teloxide = { version = "0.21.0-rc.2", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The Drafter example requires the feature explicitly:
@@ -99,7 +100,7 @@ module rustdoc and the time renderer API docs.
 
 ### Telegram Bot API 10.5
 
-The development line now includes Bot API 10.5: bot settings via `setMySettings`,
+The 0.21.0-rc.2 candidate includes Bot API 10.5: bot settings via `setMySettings`,
 the `BotFullInfo` response from `getMe`, invited-user write-access events and
 expandable rich quotes containing arbitrary blocks. See the
 [official-source audit](docs/bot-api-10.5/README.md) and

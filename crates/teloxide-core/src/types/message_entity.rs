@@ -1282,6 +1282,19 @@ mod tests {
 
         let parsed = MessageEntityRef::parse_checked("😀a", &entities[..1]).unwrap();
         assert_eq!(parsed[0].text(), "😀");
+
+        let invalid_first = [
+            MessageEntity { kind: Bold, offset: 99, length: 1 },
+            MessageEntity { kind: Italic, offset: 2, length: 1 },
+        ];
+        let err = MessageEntityRef::parse_checked("😀a", &invalid_first).unwrap_err();
+        assert_eq!(
+            err,
+            EntityParseError { entity_index: 0, reason: EntityRangeError::InvalidBoundary }
+        );
+
+        let parsed = MessageEntityRef::parse_checked("😀a", &invalid_first[1..]).unwrap();
+        assert_eq!(parsed[0].text(), "a");
     }
 
     #[test]

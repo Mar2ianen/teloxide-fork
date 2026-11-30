@@ -30,7 +30,7 @@ jobs:
         run: |
           set -euo pipefail
           grep -q '^version = "0.21.0-rc.2"$' crates/teloxide/Cargo.toml
-          grep -q '^version = "0.17.0-rc.2"$' crates/teloxide-core/Cargo.toml
+          grep -q '^version = "0.17.0-rc.3"$' crates/teloxide-core/Cargo.toml
           grep -q '^version = "0.11.2-rc.1"$' crates/teloxide-macros/Cargo.toml
           cargo metadata --locked --no-deps --format-version=1 > /dev/null
           cargo package --list --locked -p teloxide-core > /tmp/core-package-files.txt

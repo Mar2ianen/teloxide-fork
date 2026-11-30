@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.17.0-rc.3 - 2026-11-30
+
+### Added
+
+- Add `Utf16OffsetMap` and strict `MessageEntityRef::parse_checked` for checked
+  conversion of Telegram UTF-16 entity ranges to UTF-8 byte ranges, with
+  indexed diagnostics for malformed ranges.
+
+### Changed
+
+- Preserve the existing best-effort behavior of `MessageEntityRef::parse`;
+  callers can opt into strict validation with `parse_checked`.
+
 ## 0.17.0-rc.2 - 2026-11-23
 
 ### Added

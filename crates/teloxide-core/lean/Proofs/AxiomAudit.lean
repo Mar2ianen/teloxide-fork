@@ -1,8 +1,9 @@
 import Lean
 import Proofs.Utf16
+import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
-  #[`Spec.Utf16, `Spec.AeneasLookup, `Proofs.Utf16]
+  #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Proofs.Utf16]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -29,12 +30,18 @@ private def utf16TheoremEnvironmentMarker
   return some ("UTF16_ENV_UNTAGGED_THEOREM " ++ visibility ++ " " ++ userName.toString)
 
 /-!
-Kernel-reported axiom audit for every public theorem in the UTF-16
-specification, Aeneas bridge, and production refinement proof. Keep this list
-in sync with verification/utf16/expected-lean-axioms.toml; the Python gate
-checks both sets so deleting an audit command cannot silently narrow coverage.
+Kernel-reported axiom audit for every public theorem in the UTF-16 and NedoBot
+wire-policy specifications, Aeneas bridge, and production refinement proofs.
+Keep this list in sync with verification/utf16/expected-lean-axioms.toml; the
+Python gate checks both sets so deleting an audit command cannot silently
+narrow coverage.
 -/
 
+#print axioms Handoff.NedoBotUnblock.actorShapeCode_missing
+#print axioms Handoff.NedoBotUnblock.actorShapeCode_user
+#print axioms Handoff.NedoBotUnblock.actorShapeCode_chat_precedence
+#print axioms Handoff.NedoBotUnblock.actorWireKeyCode_user_context_independent
+#print axioms Handoff.NedoBotUnblock.actorWireKeyCode_chat_contextual
 #print axioms Teloxide.Utf16.utf8Len_pos
 #print axioms Teloxide.Utf16.utf8Len_le_four
 #print axioms Teloxide.Utf16.utf16Len_pos
@@ -66,6 +73,8 @@ checks both sets so deleting an audit command cannot silently narrow coverage.
 #print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines
 #print axioms teloxide_utf16_verification.model_byte_offset_in.proof.refines_text
 #print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines_text
+#print axioms teloxide_utf16_verification.model_select_actor_shape.proof.refines
+#print axioms teloxide_utf16_verification.model_actor_wire_key.proof.refines
 #print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec

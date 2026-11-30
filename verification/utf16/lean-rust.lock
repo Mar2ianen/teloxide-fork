@@ -38,3 +38,42 @@ hash = "sha256:669489359c8d8b3e06b6919be7f2befbc2a692fa34d9ae2291394dbea3922c70"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/Utf16.lean:307"
+
+[[model]]
+rust = "crate::model_select_actor_shape"
+lean = "teloxide_utf16_verification.model_select_actor_shape"
+items = [
+  { rust = "crate::model_select_actor_shape", hash = "sha256:4269864c9c1cb7a33b9ad78b6175cd87c308e4beee65be140907f969629905e8" },
+  { rust = "crate::wire_policy::ActorShape", hash = "sha256:486212c6b192ec5b8fe833f5910af6dcb8ea3899f3cbc194cdbee457517be410" },
+  { rust = "crate::wire_policy::select_actor_shape", hash = "sha256:6834d110f8d9a0be4c4529da12ee59931975911634f160a20ff358b40a817886" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "nedobot_spec.actor_shape"
+spec_block = "crate::nedobot_spec"
+spec_hash = "sha256:b52c480c50bee3eef94e2bbca67ed64126394f426e8ba7a2c27406ca2b2503ef"
+hash = "sha256:2d254140454db49e8c086adbe0be302521043b743317d0df70fc950be9a4701c"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/Utf16.lean:367"
+
+[[model]]
+rust = "crate::model_actor_wire_key"
+lean = "teloxide_utf16_verification.model_actor_wire_key"
+items = [
+  { rust = "crate::model_actor_wire_key", hash = "sha256:298eb4b7714fb1d58ca728c0e3917340b6a3a3b1a8d5fc85372a6853373c719c" },
+  { rust = "crate::wire_policy::ActorContext", hash = "sha256:596a28e6a34d1db8b8e30524ba3db76126eb49da779988640892a37516a82c63" },
+  { rust = "crate::wire_policy::ActorWireKey", hash = "sha256:ed33e3a1a60a382aaba4e469c0f38b605ca74f1a4bf6987a0387026fee841aba" },
+  { rust = "crate::wire_policy::actor_wire_key", hash = "sha256:96cd526fd301ff9a93e85394f13ad0c79ab9849050a06b246f260e5b0ad5f59d" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "nedobot_spec.actor_wire_key"
+spec_block = "crate::nedobot_spec"
+spec_hash = "sha256:b52c480c50bee3eef94e2bbca67ed64126394f426e8ba7a2c27406ca2b2503ef"
+hash = "sha256:d174b29c068f7c20c9a7a679c4d27ffd798848699244e9e0d0347ea5b226cb46"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/Utf16.lean:377"

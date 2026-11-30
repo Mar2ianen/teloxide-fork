@@ -20,7 +20,7 @@ pub struct SuggestedPostInfo {
     /// Proposed send date of the post. If the field is omitted, then the post
     /// can be published at any time within 30 days at the sole discretion of
     /// the user or administrator who approves it.
-    #[serde(with = "crate::types::serde_opt_date_from_unix_timestamp")]
+    #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
     #[cfg_attr(test, schemars(with = "Option<i64>"))]
     pub send_date: Option<DateTime<Utc>>,
 }

@@ -1,9 +1,11 @@
 use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
-use crate::types::{Chat, MaybeAnonymousUser, PollId, User};
+use crate::types::{
+    wire_policy::ActorContext, Chat, MaybeAnonymousUser, MaybeAnonymousUserWire, PollId, User,
+};
 
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PollAnswer {
     /// Unique poll identifier.
@@ -43,10 +45,33 @@ struct VoterDe {
 
 fn deserialize_voter<'d, D: Deserializer<'d>>(d: D) -> Result<MaybeAnonymousUser, D::Error> {
     let VoterDe { voter_chat, user } = VoterDe::deserialize(d)?;
-    voter_chat
-        .map(MaybeAnonymousUser::Chat)
-        .or_else(|| user.map(MaybeAnonymousUser::User))
+    MaybeAnonymousUser::from_options(user, voter_chat)
         .ok_or_else(|| D::Error::custom("poll answer has neither `voter_chat` nor `user`"))
+}
+
+#[derive(Serialize)]
+struct PollAnswerWire<'a> {
+    poll_id: &'a PollId,
+    #[serde(flatten)]
+    voter: MaybeAnonymousUserWire<'a>,
+    option_ids: &'a [u8],
+    #[serde(skip_serializing_if = "<[String]>::is_empty")]
+    option_persistent_ids: &'a [String],
+}
+
+impl Serialize for PollAnswer {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        PollAnswerWire {
+            poll_id: &self.poll_id,
+            voter: MaybeAnonymousUserWire::new(&self.voter, ActorContext::Poll),
+            option_ids: &self.option_ids,
+            option_persistent_ids: &self.option_persistent_ids,
+        }
+        .serialize(serializer)
+    }
 }
 
 #[cfg(test)]

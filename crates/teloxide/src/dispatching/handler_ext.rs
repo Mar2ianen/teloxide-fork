@@ -241,6 +241,7 @@ mod tests {
                     sender_boost_count: None,
                     is_from_offline: false,
                     business_connection_id: None,
+                    api_kwargs: Default::default(),
                 }),
             }),
         }

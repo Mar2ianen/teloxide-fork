@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- [**BC**] Add opaque preservation for unknown message content and
+  common-message extension fields in `teloxide-core`; see the core changelog
+  and `MIGRATION_GUIDE.md`.
+
 ## 0.21.0-rc.2 - 2026-11-23
 
 ### Added

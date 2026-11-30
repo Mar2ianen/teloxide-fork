@@ -58,7 +58,7 @@ def utf16_offset.byte_offset_in
   utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high
 
 /-- [teloxide_utf16_verification::model_byte_offset_in]:
-    Source: 'src/lib.rs', lines 27:0-32:1
+    Source: 'src/lib.rs', lines 43:0-48:1
     Visibility: public -/
 def model_byte_offset_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
@@ -90,7 +90,7 @@ def utf16_offset.byte_range_in
         | some stop => ok (some (start, stop))
 
 /-- [teloxide_utf16_verification::model_byte_range_in]:
-    Source: 'src/lib.rs', lines 39:0-45:1
+    Source: 'src/lib.rs', lines 55:0-61:1
     Visibility: public -/
 def model_byte_range_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
@@ -98,5 +98,58 @@ def model_byte_range_in
   Result (Option (Std.Usize × Std.Usize))
   := do
   utf16_offset.byte_range_in boundaries offset length
+
+/-- [teloxide_utf16_verification::wire_policy::select_actor_shape]:
+    Source: 'src/wire_policy.rs', lines 26:0-34:1 -/
+def wire_policy.select_actor_shape
+  (user_present : Bool) (chat_present : Bool) :
+  Result wire_policy.ActorShape
+  := do
+  if chat_present
+  then ok wire_policy.ActorShape.Chat
+  else
+    if user_present
+    then ok wire_policy.ActorShape.User
+    else ok wire_policy.ActorShape.Missing
+
+/-- [teloxide_utf16_verification::model_select_actor_shape]:
+    Source: 'src/lib.rs', lines 66:0-75:1
+    Visibility: public -/
+def model_select_actor_shape
+  (user_present : Bool) (chat_present : Bool) : Result Std.U8 := do
+  let «as» ← wire_policy.select_actor_shape user_present chat_present
+  match «as» with
+  | wire_policy.ActorShape.Missing => ok 0#u8
+  | wire_policy.ActorShape.User => ok 1#u8
+  | wire_policy.ActorShape.Chat => ok 2#u8
+
+/-- [teloxide_utf16_verification::wire_policy::actor_wire_key]:
+    Source: 'src/wire_policy.rs', lines 38:0-47:1 -/
+def wire_policy.actor_wire_key
+  (context : wire_policy.ActorContext) (is_chat : Bool) :
+  Result wire_policy.ActorWireKey
+  := do
+  if is_chat
+  then
+    match context with
+    | wire_policy.ActorContext.Poll => ok wire_policy.ActorWireKey.VoterChat
+    | wire_policy.ActorContext.Reaction =>
+      ok wire_policy.ActorWireKey.ActorChat
+  else ok wire_policy.ActorWireKey.User
+
+/-- [teloxide_utf16_verification::model_actor_wire_key]:
+    Source: 'src/lib.rs', lines 80:0-94:1
+    Visibility: public -/
+def model_actor_wire_key
+  (is_poll : Bool) (is_chat : Bool) : Result Std.U8 := do
+  let context ←
+    if is_poll
+    then ok wire_policy.ActorContext.Poll
+    else ok wire_policy.ActorContext.Reaction
+  let awk ← wire_policy.actor_wire_key context is_chat
+  match awk with
+  | wire_policy.ActorWireKey.User => ok 0#u8
+  | wire_policy.ActorWireKey.VoterChat => ok 1#u8
+  | wire_policy.ActorWireKey.ActorChat => ok 2#u8
 
 end teloxide_utf16_verification

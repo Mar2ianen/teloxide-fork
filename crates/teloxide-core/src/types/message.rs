@@ -2,7 +2,12 @@
 
 use chrono::{DateTime, Utc};
 use derive_more::derive::From;
-use serde::{de, Deserialize, Deserializer, Serialize};
+use serde::{
+    de,
+    ser::{Error as _, SerializeMap},
+    Deserialize, Deserializer, Serialize,
+};
+use serde_json::{Map, Value};
 use url::Url;
 
 use crate::types::{
@@ -19,8 +24,9 @@ use crate::types::{
     PollOptionDeleted, ProximityAlertTriggered, RefundedPayment, RichMessage, Sticker, Story,
     SuccessfulPayment, SuggestedPostApprovalFailed, SuggestedPostApproved, SuggestedPostDeclined,
     SuggestedPostInfo, SuggestedPostPaid, SuggestedPostRefunded, TextQuote, ThreadId, True,
-    UniqueGiftInfo, User, UsersShared, Venue, Video, VideoChatEnded, VideoChatParticipantsInvited,
-    VideoChatScheduled, VideoChatStarted, VideoNote, Voice, WebAppData, WriteAccessAllowed,
+    UniqueGiftInfo, UniqueJsonValue, User, UsersShared, Venue, Video, VideoChatEnded,
+    VideoChatParticipantsInvited, VideoChatScheduled, VideoChatStarted, VideoNote, Voice,
+    WebAppData, WriteAccessAllowed,
 };
 
 /// This object represents a message.
@@ -164,6 +170,33 @@ pub enum MessageKind {
     /// An empty, content-less message, that can appear in callback queries
     /// attached to old messages.
     Empty {},
+    /// Message content that this version of teloxide does not recognize.
+    ///
+    /// The content fields are preserved as JSON values, not original bytes.
+    /// They are opaque: typed content getters such as [`Message::text`] and
+    /// [`Message::caption`] return `None` for this variant. This variant is not
+    /// a validation or authorization decision for forwarding the content
+    /// elsewhere.
+    Unknown(#[serde(serialize_with = "serialize_unknown_message_content")] Map<String, Value>),
+}
+
+fn serialize_unknown_message_content<S>(
+    fields: &Map<String, Value>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    let mut map = serializer.serialize_map(Some(fields.len()))?;
+    for (key, value) in fields {
+        if is_known_message_field(key) {
+            return Err(S::Error::custom(format!(
+                "unknown message content key `{key}` collides with a known Bot API field"
+            )));
+        }
+        map.serialize_entry(key, value)?;
+    }
+    map.end()
 }
 
 impl<'de> Deserialize<'de> for MessageKind {
@@ -171,7 +204,7 @@ impl<'de> Deserialize<'de> for MessageKind {
     where
         D: Deserializer<'de>,
     {
-        let value = serde_json::Value::deserialize(deserializer)?;
+        let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
 
         macro_rules! deserialize_variant {
             ($field:literal, $variant:ident, $ty:ty) => {
@@ -306,8 +339,186 @@ impl<'de> Deserialize<'de> for MessageKind {
             return Ok(Self::Empty {});
         }
 
-        serde_json::from_value::<MessageCommon>(value).map(Self::Common).map_err(de::Error::custom)
+        if contains_known_media_field(&value) || contains_only_known_message_fields(&value) {
+            return serde_json::from_value::<MessageCommon>(value)
+                .map(Self::Common)
+                .map_err(de::Error::custom);
+        }
+
+        match value {
+            Value::Object(fields) => Ok(Self::Unknown(fields)),
+            _ => Err(de::Error::custom("message content must be a JSON object")),
+        }
     }
+}
+
+const MESSAGE_MEDIA_FIELDS: &[&str] = &[
+    "animation",
+    "audio",
+    "contact",
+    "document",
+    "paid_media",
+    "game",
+    "venue",
+    "location",
+    "photo",
+    "live_photo",
+    "rich_message",
+    "widget",
+    "poll",
+    "checklist",
+    "sticker",
+    "story",
+    "text",
+    "video",
+    "video_note",
+    "voice",
+    "migrate_to_chat_id",
+    "migrate_from_chat_id",
+];
+
+const KNOWN_MESSAGE_FIELDS: &[&str] = &[
+    // Message fields outside MessageKind.
+    "message_id",
+    "message_thread_id",
+    "direct_messages_topic",
+    "from",
+    "sender_chat",
+    "sender_tag",
+    "date",
+    "chat",
+    "is_topic_message",
+    "suggested_post_info",
+    "is_paid_post",
+    "via_bot",
+    "sender_business_bot",
+    "receiver_user",
+    "ephemeral_message_id",
+    // MessageCommon fields.
+    "author_signature",
+    "paid_star_count",
+    "effect_id",
+    "forward_origin",
+    "reply_to_message",
+    "external_reply",
+    "quote",
+    "reply_to_story",
+    "reply_to_checklist_task_id",
+    "reply_to_poll_option_id",
+    "guest_query_id",
+    "guest_bot_caller_user",
+    "guest_bot_caller_chat",
+    "sender_boost_count",
+    "edit_date",
+    "reply_markup",
+    "is_automatic_forward",
+    "has_protected_content",
+    "is_from_offline",
+    "business_connection_id",
+    // MediaKind discriminators and fields flattened alongside them.
+    "animation",
+    "audio",
+    "contact",
+    "document",
+    "paid_media",
+    "game",
+    "venue",
+    "location",
+    "photo",
+    "live_photo",
+    "rich_message",
+    "widget",
+    "poll",
+    "checklist",
+    "sticker",
+    "story",
+    "text",
+    "video",
+    "video_note",
+    "voice",
+    "migrate_to_chat_id",
+    "migrate_from_chat_id",
+    "caption",
+    "caption_entities",
+    "media_group_id",
+    "link_preview_options",
+    "show_caption_above_media",
+    "has_media_spoiler",
+    // Message service fields.
+    "new_chat_members",
+    "left_chat_member",
+    "new_chat_title",
+    "new_chat_photo",
+    "delete_chat_photo",
+    "group_chat_created",
+    "supergroup_chat_created",
+    "channel_chat_created",
+    "message_auto_delete_timer_changed",
+    "pinned_message",
+    "chat_shared",
+    "users_shared",
+    "invoice",
+    "successful_payment",
+    "refunded_payment",
+    "connected_website",
+    "write_access_allowed",
+    "passport_data",
+    "dice",
+    "proximity_alert_triggered",
+    "boost_added",
+    "chat_background_set",
+    "checklist_tasks_done",
+    "checklist_tasks_added",
+    "ton_wallet_transfer",
+    "paid_messages_waived",
+    "community_chat_added",
+    "community_chat_joined",
+    "community_chat_removed",
+    "direct_message_price_changed",
+    "forum_topic_created",
+    "forum_topic_edited",
+    "forum_topic_closed",
+    "forum_topic_reopened",
+    "general_forum_topic_hidden",
+    "general_forum_topic_unhidden",
+    "giveaway",
+    "giveaway_completed",
+    "giveaway_created",
+    "giveaway_winners",
+    "paid_message_price_changed",
+    "suggested_post_approved",
+    "suggested_post_approval_failed",
+    "suggested_post_declined",
+    "suggested_post_paid",
+    "suggested_post_refunded",
+    "gift",
+    "unique_gift",
+    "chat_owner_left",
+    "chat_owner_changed",
+    "managed_bot_created",
+    "poll_option_added",
+    "poll_option_deleted",
+    "video_chat_scheduled",
+    "video_chat_started",
+    "video_chat_ended",
+    "video_chat_participants_invited",
+    "web_app_data",
+];
+
+fn contains_known_media_field(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.keys().any(|key| MESSAGE_MEDIA_FIELDS.contains(&key.as_str())))
+}
+
+fn contains_only_known_message_fields(value: &Value) -> bool {
+    value
+        .as_object()
+        .is_some_and(|object| object.keys().all(|key| KNOWN_MESSAGE_FIELDS.contains(&key.as_str())))
+}
+
+fn is_known_message_field(key: &str) -> bool {
+    KNOWN_MESSAGE_FIELDS.contains(&key)
 }
 
 /// Unique identifier of the message effect added to the message
@@ -327,6 +538,101 @@ impl<'de> Deserialize<'de> for MessageKind {
 #[serde(transparent)]
 #[from(&'static str, String)]
 pub struct EffectId(pub String);
+
+/// Additional top-level fields preserved from a message parsed as
+/// [`MessageCommon`] when this version of teloxide does not recognize them.
+///
+/// Values are retained as JSON values, not as their original bytes. Known
+/// Bot API message fields cannot be inserted into this map or serialized from
+/// it, preventing extension data from overriding typed fields. This does not
+/// preserve unknown fields inside nested media, service-message payloads, or
+/// message-header fields; an otherwise unrecognized content object is instead
+/// represented by [`MessageKind::Unknown`].
+#[derive(Clone, Debug, Default, PartialEq)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct MessageApiKwargs(Map<String, Value>);
+
+impl MessageApiKwargs {
+    /// Returns the preserved value for `key`, if present.
+    #[must_use]
+    pub fn get(&self, key: &str) -> Option<&Value> {
+        self.0.get(key)
+    }
+
+    /// Returns the preserved fields.
+    pub fn iter(&self) -> impl Iterator<Item = (&String, &Value)> {
+        self.0.iter()
+    }
+
+    /// Returns whether there are no preserved fields.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Inserts an unrecognized field.
+    ///
+    /// Inserting a key already used by a typed Bot API message field returns
+    /// an error rather than allowing it to shadow the typed value.
+    pub fn try_insert(
+        &mut self,
+        key: impl Into<String>,
+        value: Value,
+    ) -> Result<Option<Value>, MessageApiKwargsError> {
+        let key = key.into();
+        if is_known_message_field(&key) {
+            return Err(MessageApiKwargsError { field: key });
+        }
+        Ok(self.0.insert(key, value))
+    }
+}
+
+/// Error returned when a `MessageApiKwargs` key collides with a known field.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MessageApiKwargsError {
+    field: String,
+}
+
+impl std::fmt::Display for MessageApiKwargsError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "message extension field `{}` is a known Bot API field", self.field)
+    }
+}
+
+impl std::error::Error for MessageApiKwargsError {}
+
+impl Serialize for MessageApiKwargs {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for (key, value) in &self.0 {
+            if is_known_message_field(key) {
+                return Err(S::Error::custom(format!(
+                    "message extension field `{key}` is a known Bot API field"
+                )));
+            }
+            map.serialize_entry(key, value)?;
+        }
+        map.end()
+    }
+}
+
+impl<'de> Deserialize<'de> for MessageApiKwargs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        // `MessageCommon` has two flattened consumers: `MediaKind` and this
+        // extension map. Serde's untagged `MediaKind` does not claim fields
+        // from the flattened stream, so discard its recognized keys here to
+        // keep them owned solely by the typed media representation.
+        let mut fields = Map::<String, Value>::deserialize(deserializer)?;
+        fields.retain(|key, _| !is_known_message_field(key));
+        Ok(Self(fields))
+    }
+}
 
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -415,6 +721,12 @@ pub struct MessageCommon {
     /// corresponding business account that is independent from any potential
     /// bot chat which might share the same identifier.
     pub business_connection_id: Option<BusinessConnectionId>,
+
+    /// Extra top-level fields on a common message, retained as opaque JSON.
+    ///
+    /// This does not capture nested media, service-message, or header fields.
+    #[serde(default, flatten)]
+    pub api_kwargs: MessageApiKwargs,
 }
 
 #[serde_with::skip_serializing_none]

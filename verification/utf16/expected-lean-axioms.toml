@@ -22,6 +22,26 @@ transitively_audited_private_theorems = [
 ]
 
 [[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_missing"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_user"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_chat_precedence"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorWireKeyCode_user_context_independent"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorWireKeyCode_chat_contextual"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "Teloxide.Utf16.utf8Len_pos"
 axioms = ["propext"]
 
@@ -143,6 +163,14 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_byte_range_in.proof.refines_text"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_select_actor_shape.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_actor_wire_key.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]

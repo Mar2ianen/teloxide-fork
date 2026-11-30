@@ -3,6 +3,31 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — forward-compatible message decoding
+
+`MessageKind` now has an `Unknown` variant for unrecognized message content.
+Exhaustive matches must handle it. The variant preserves the content object as
+JSON values (not original JSON bytes); it does not claim that the payload is
+safe or valid to forward. `Message::text()` and `Message::caption()` return
+`None` for opaque content, including manually constructed `Unknown` values.
+Malformed payloads for a recognized content field remain deserialization
+errors rather than falling back to `Unknown`. An empty content object remains
+distinct as `MessageKind::Empty`.
+
+`MessageCommon` now has an `api_kwargs: MessageApiKwargs` field. Struct literals
+must initialize it, typically with `MessageApiKwargs::default()`. Use
+`get`, `iter`, and `try_insert` to inspect or add extension fields;
+`try_insert` rejects keys owned by known Bot API message fields. The map
+preserves only unrecognized top-level fields when the message is decoded as
+`MessageKind::Common`. It does not capture fields inside nested media,
+service-message payloads, or message headers. Unknown content that does not
+decode as common content is represented by `MessageKind::Unknown` instead.
+
+Message-content and `Update` deserialization now reject duplicate object keys
+after JSON escape decoding. `serde_json::Value` cannot retain duplicate keys
+or original byte spelling, so roundtrip guarantees are semantic JSON
+roundtrips only, not byte-for-byte preservation.
+
 ### teloxide-core 0.17.0-rc.3 — checked UTF-16 entity offsets
 
 Telegram entity offsets and lengths are UTF-16 code units, while Rust string

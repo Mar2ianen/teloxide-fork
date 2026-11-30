@@ -155,7 +155,9 @@ jobs:
   mutants-offset-helpers:
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # The full 26-mutant suite completed all outcomes at about 44 minutes;
+    # leave room for cargo-mutants to write its final summary and exit.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

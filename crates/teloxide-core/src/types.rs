@@ -337,6 +337,7 @@ mod message_entity;
 mod message_generation_stopped;
 mod message_id;
 mod message_origin;
+mod message_policy;
 mod message_reaction_count_updated;
 mod message_reaction_updated;
 mod order_info;

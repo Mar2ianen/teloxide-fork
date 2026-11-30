@@ -112,14 +112,15 @@ def main() -> None:
             )
 
         proof = obligation.get("proof", "")
-        match = re.fullmatch(r"lean/Proofs/Utf16\.lean:(\d+)", proof)
-        if not match or int(match.group(1)) < 1:
+        match = re.fullmatch(r"(lean/Proofs/[A-Za-z0-9_-]+\.lean):(\d+)", proof)
+        if not match or int(match.group(2)) < 1:
             fail(f"{name} has missing or malformed proof location {proof!r}")
-        if not (lock_path.parent / "lean/Proofs/Utf16.lean").is_file():
+        proof_source = lock_path.parent / match.group(1)
+        if not proof_source.is_file():
             fail(f"{name} proof source does not exist at {proof!r}")
 
     print(
-        f"PASS: {len(actual_models)} expected UTF-16 models and "
+        f"PASS: {len(actual_models)} expected models and "
         f"{len(actual_obligations)} proved obligations match {manifest_path.name}"
     )
 

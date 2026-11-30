@@ -6,6 +6,7 @@ proof="$repo/crates/teloxide-core/lean/Proofs/Utf16.lean"
 spec="$repo/crates/teloxide-core/lean/Spec/Utf16.lean"
 lock="$repo/verification/utf16/lean-rust.lock"
 production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
+message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -16,16 +17,19 @@ cp -p "$proof" "$tmp/Utf16.lean"
 cp -p "$spec" "$tmp/Spec.Utf16.lean"
 cp -p "$lock" "$tmp/lean-rust.lock"
 cp -p "$production" "$tmp/utf16_offset.rs"
+cp -p "$message_policy" "$tmp/message_policy.rs"
 
 restore_files() {
   cp -p "$tmp/Utf16.lean" "$proof"
   cp -p "$tmp/Spec.Utf16.lean" "$spec"
   cp -p "$tmp/lean-rust.lock" "$lock"
   cp -p "$tmp/utf16_offset.rs" "$production"
+  cp -p "$tmp/message_policy.rs" "$message_policy"
   cmp -s "$proof" "$tmp/Utf16.lean"
   cmp -s "$spec" "$tmp/Spec.Utf16.lean"
   cmp -s "$lock" "$tmp/lean-rust.lock"
   cmp -s "$production" "$tmp/utf16_offset.rs"
+  cmp -s "$message_policy" "$tmp/message_policy.rs"
 }
 
 cleanup() {
@@ -79,7 +83,10 @@ expect_failure() {
 
 lean_check() (
   cd "$verification"
-  cargo lean-rust check
+  local status=0
+  cargo lean-rust check || status=$?
+  python3 "$repo/scripts/normalize_utf16_lean_generated.py"
+  return "$status"
 )
 
 strict_build() (
@@ -111,7 +118,7 @@ run_success baseline-production-source-link source_link_check
 run_success baseline-strict-build strict_build
 run_success baseline-lean-axiom-audit lean_axiom_audit
 
-# A mathematical theorem that is independent of the two extracted Rust
+# A mathematical theorem that is independent of the extracted Rust
 # obligations must still be rejected if it is replaced with `sorry`.
 restore_files
 python3 - "$spec" <<'PY'
@@ -297,6 +304,23 @@ if text.count(old) != 1:
 path.write_text(text.replace(old, "return Some(boundary);", 1))
 PY
 expect_failure production-lookup-change 'source changed since.*extract|stale' lean_check
+
+# The message dispatch/ownership obligations must be linked to the production
+# helper; changing its alias policy invalidates the extraction lock.
+restore_files
+python3 - "$message_policy" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "(ANIMATION, conflicting)"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical animation alias result")
+path.write_text(text.replace(old, "(DOCUMENT, conflicting)", 1))
+PY
+expect_failure message-policy-source-change \
+  'source changed since.*extract|stale' lean_check
 
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files

@@ -64,6 +64,8 @@ pub enum Kind {
         default: Option<bool>,
     },
     Float,
+    /// An arbitrary JSON object, such as a map whose values are opaque JSON.
+    Object,
     AnyOf {
         any_of: Vec<KindWrapper>,
     },

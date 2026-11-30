@@ -1,9 +1,11 @@
 import Lean
 import Proofs.Utf16
+import Proofs.MessagePolicy
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
-  #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Proofs.Utf16]
+  #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
+    `Proofs.Utf16, `Proofs.MessagePolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -78,6 +80,20 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec
+#print axioms Teloxide.MessagePolicy.animation_document_alias_order
+#print axioms Teloxide.MessagePolicy.venue_location_alias_order
+#print axioms Teloxide.MessagePolicy.service_media_conflict_order
+#print axioms Teloxide.MessagePolicy.text_does_not_own_caption_entities
+#print axioms Teloxide.MessagePolicy.animation_owns_caption_entities
+#print axioms Teloxide.MessagePolicy.animation_does_not_own_media_group_id
+#print axioms teloxide_utf16_verification.message_policy.classify_candidate.spec
+#print axioms teloxide_utf16_verification.message_policy.field_is_owned.spec
+#print axioms teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec
+#print axioms teloxide_utf16_verification.message_policy.classify_candidate.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.message_policy.field_is_owned.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.model_classify_message_discriminators.proof.refines
+#print axioms teloxide_utf16_verification.model_message_field_is_owned.proof.refines
 
 /-!
 Discover source theorems by their defining module and declaration range,

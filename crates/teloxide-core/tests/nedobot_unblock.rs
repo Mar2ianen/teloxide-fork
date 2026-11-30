@@ -1,13 +1,14 @@
 use std::collections::HashSet;
 
+use proptest::prelude::*;
 use serde::{
     de::{Error as _, MapAccess, SeqAccess, Visitor},
     Deserialize, Deserializer,
 };
 use teloxide_core::types::{
     Animation, Audio, MediaKind, Message, MessageApiKwargs, MessageKind, MessageReactionUpdated,
-    PollAnswer, RichBlock, RichBlockKind, RichMessage, SuggestedPostInfo, Update, UpdateKind,
-    Video, Voice,
+    PollAnswer, RichBlock, RichBlockKind, RichMessage, SuggestedPostInfo, UnknownMessageContent,
+    Update, UpdateKind, Video, Voice,
 };
 
 const CHAT: &str = r#"{"id":-1000000000042,"type":"supergroup","title":"Fixture"}"#;
@@ -298,15 +299,24 @@ fn nb03_unknown_message_content_is_preserved_without_becoming_typed_text() {
     assert_eq!(update_roundtrip, update);
 
     let mut manually_unknown: Message = serde_json::from_str(&wire).unwrap();
-    manually_unknown.kind = MessageKind::Unknown(serde_json::Map::from_iter([
-        ("text".to_owned(), serde_json::Value::String("opaque".to_owned())),
-        ("caption".to_owned(), serde_json::Value::String("opaque".to_owned())),
-    ]));
+    manually_unknown.kind = MessageKind::Unknown(
+        UnknownMessageContent::try_new(serde_json::Map::from_iter([(
+            "future_content".to_owned(),
+            serde_json::json!({"opaque": "still opaque"}),
+        )]))
+        .unwrap(),
+    );
     assert_eq!(manually_unknown.text(), None);
     assert_eq!(manually_unknown.caption(), None);
+    assert!(serde_json::to_string(&manually_unknown).is_ok());
+    assert!(UnknownMessageContent::try_new(serde_json::Map::new()).is_err());
     assert!(
-        serde_json::to_string(&manually_unknown).is_err(),
-        "manual unknown content must not serialize over known Telegram fields"
+        UnknownMessageContent::try_new(serde_json::Map::from_iter([(
+            "text".to_owned(),
+            serde_json::json!("opaque"),
+        )]))
+        .is_err(),
+        "manual unknown content must not shadow known Telegram fields"
     );
 }
 
@@ -357,6 +367,170 @@ fn nb03_media_discriminators_are_explicit_and_reject_conflicts() {
         r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"migrate_to_chat_id":-1001,"migrate_from_chat_id":-1002}}"#
     );
     assert!(serde_json::from_str::<Message>(&conflicting_migration).is_err());
+}
+
+#[test]
+fn nb03_service_and_media_dispatch_rejects_mixed_discriminators_before_decode() {
+    let content_pairs = [
+        [r#""new_chat_title":"test""#, r#""video":null"#],
+        [r#""new_chat_title":"test""#, r#""new_chat_members":[] "#],
+    ];
+
+    for pair in content_pairs {
+        for reverse in [false, true] {
+            let fields = if reverse { [pair[1], pair[0]] } else { pair };
+            let wire = format!(
+                r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},{},{}}}"#,
+                fields[0], fields[1]
+            );
+            assert!(
+                serde_json::from_str::<Message>(&wire).is_err(),
+                "service/media conflicts must be rejected before selecting a decoder: {wire}"
+            );
+        }
+    }
+}
+
+#[test]
+fn nb03_known_fields_must_be_owned_by_the_selected_variant() {
+    for kind_fields in [
+        r#""text":"hello","caption_entities":17"#,
+        r#""text":"hello","caption_entities":[] "#,
+        r#""video":{"file_id":"file","file_unique_id":"unique","width":10,"height":10,"duration":1},"entities":[] "#,
+        r#""new_chat_title":"test","caption":"orphan""#,
+        r#""future_content":{"x":1},"caption_entities":[] "#,
+    ] {
+        let wire = format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},{kind_fields}}}"#
+        );
+        assert!(
+            serde_json::from_str::<Message>(&wire).is_err(),
+            "known fields without an owner in the selected variant must be rejected: {wire}"
+        );
+    }
+}
+
+#[test]
+fn nb03_compatibility_aliases_are_validated_in_both_directions() {
+    let animation =
+        r#"{"file_id":"animation","file_unique_id":"unique","width":10,"height":10,"duration":1}"#;
+    let document = r#"{"file_id":"document","file_unique_id":"unique"}"#;
+    let venue =
+        r#"{"location":{"latitude":1.0,"longitude":2.0},"title":"title","address":"address"}"#;
+    let location = r#"{"latitude":1.0,"longitude":2.0}"#;
+
+    for fields in [
+        format!(r#""animation":{animation},"document":17"#),
+        format!(r#""document":{document},"animation":17"#),
+        format!(r#""venue":{venue},"location":17"#),
+        format!(r#""location":{location},"venue":17"#),
+    ] {
+        let wire =
+            format!(r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},{fields}}}"#);
+        assert!(
+            serde_json::from_str::<Message>(&wire).is_err(),
+            "malformed members of an allowed compatibility pair must not be ignored: {wire}"
+        );
+    }
+}
+
+#[test]
+fn nb03_unknown_content_keeps_known_common_metadata_typed_and_observable() {
+    let wire = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"future_content":{{"opaque":"private-content"}},"has_protected_content":true,"business_connection_id":"business-42","forward_origin":{{"type":"hidden_user","date":1699999999,"sender_user_name":"source"}},"reply_to_message":{{"message_id":6,"date":1699999998,"chat":{CHAT},"text":"private-reply"}},"is_automatic_forward":true,"is_from_offline":true}}"#
+    );
+    let message: Message = serde_json::from_str(&wire).unwrap();
+    assert!(matches!(message.kind, MessageKind::Unknown(_)));
+    assert_eq!(message.text(), None);
+    assert!(message.has_protected_content());
+    assert!(message.is_automatic_forward());
+    assert!(message.is_from_offline());
+    assert_eq!(message.business_connection_id().unwrap().to_string(), "business-42");
+    assert_eq!(message.forward_from_sender_name(), Some("source"));
+    assert_eq!(message.reply_to_message().and_then(Message::text), Some("private-reply"));
+    assert!(matches!(
+        &message.kind,
+        MessageKind::Unknown(content)
+            if content.common_metadata().has_protected_content
+                && content.common_metadata().reply_to_message.is_some()
+    ));
+
+    let debug = format!("{message:?}");
+    assert!(
+        !debug.contains("private-content")
+            && !debug.contains("private-reply")
+            && !debug.contains("future_content"),
+        "unknown payload and metadata must remain opaque in Debug"
+    );
+
+    let encoded = serde_json::to_value(&message).unwrap();
+    assert_eq!(encoded["future_content"]["opaque"], "private-content");
+    assert_eq!(encoded["has_protected_content"], true);
+    assert_eq!(encoded["business_connection_id"], "business-42");
+    assert_eq!(encoded["forward_origin"]["sender_user_name"], "source");
+    assert_eq!(encoded["reply_to_message"]["text"], "private-reply");
+    let decoded: Message = serde_json::from_value(encoded).unwrap();
+    assert_eq!(decoded, message);
+
+    for malformed in [
+        format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"future_content":{{"x":1}},"has_protected_content":"true"}}"#
+        ),
+        format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"future_content":{{"x":1}},"business_connection_id":17}}"#
+        ),
+    ] {
+        assert!(
+            serde_json::from_str::<Message>(&malformed).is_err(),
+            "malformed known metadata must not be retained as opaque content"
+        );
+    }
+}
+
+proptest! {
+    #[test]
+    fn property_unknown_content_roundtrips_semantically(
+        opaque in "[a-zA-Z0-9_-]{1,32}",
+        protected in any::<bool>(),
+        sequence in any::<u32>(),
+    ) {
+        let wire = format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"future_payload":{{"opaque":"{opaque}","sequence":{sequence}}},"has_protected_content":{protected}}}"#
+        );
+        let message: Message = serde_json::from_str(&wire).unwrap();
+        prop_assert!(matches!(message.kind, MessageKind::Unknown(_)));
+        prop_assert_eq!(message.has_protected_content(), protected);
+
+        let encoded = serde_json::to_string(&message).unwrap();
+        let decoded: Message = serde_json::from_str(&encoded).unwrap();
+        prop_assert_eq!(decoded, message);
+
+        let value: serde_json::Value = serde_json::from_str(&encoded).unwrap();
+        prop_assert_eq!(
+            value["future_payload"]["opaque"].as_str(),
+            Some(opaque.as_str())
+        );
+        prop_assert_eq!(
+            value["future_payload"]["sequence"].as_u64(),
+            Some(u64::from(sequence))
+        );
+        prop_assert_eq!(
+            value["has_protected_content"].as_bool().unwrap_or(false),
+            protected
+        );
+    }
+
+    #[test]
+    fn property_conflicting_service_media_dispatch_is_order_invariant(reverse in any::<bool>()) {
+        let service = r#""new_chat_title":"test""#;
+        let media = r#""video":null"#;
+        let fields = if reverse { [media, service] } else { [service, media] };
+        let wire = format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},{},{}}}"#,
+            fields[0], fields[1]
+        );
+        prop_assert!(serde_json::from_str::<Message>(&wire).is_err());
+    }
 }
 
 #[test]

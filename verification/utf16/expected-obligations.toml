@@ -47,3 +47,26 @@ items = [
 label = "refines"
 spec = "nedobot_spec.actor_wire_key"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_classify_message_discriminators"
+lean_model = "teloxide_utf16_verification.model_classify_message_discriminators"
+items = [
+  "crate::model_classify_message_discriminators",
+  "crate::message_policy::classify_discriminators",
+  "crate::message_policy::classify_candidate",
+]
+label = "refines"
+spec = "message_policy_spec.classify_discriminators"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_message_field_is_owned"
+lean_model = "teloxide_utf16_verification.model_message_field_is_owned"
+items = [
+  "crate::model_message_field_is_owned",
+  "crate::message_policy::field_is_owned",
+]
+label = "refines"
+spec = "message_policy_spec.field_is_owned"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

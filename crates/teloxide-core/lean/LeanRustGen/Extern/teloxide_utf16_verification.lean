@@ -13,3 +13,9 @@ def teloxide_utf16_verification.model_select_actor_shape.rs : type_of% @teloxide
 
 @[extern "rs:crate::model_actor_wire_key(_,_)"]
 def teloxide_utf16_verification.model_actor_wire_key.rs : type_of% @teloxide_utf16_verification.model_actor_wire_key := @teloxide_utf16_verification.model_actor_wire_key
+
+@[extern "rs:crate::model_classify_message_discriminators(&)"]
+def teloxide_utf16_verification.model_classify_message_discriminators.rs : type_of% @teloxide_utf16_verification.model_classify_message_discriminators := @teloxide_utf16_verification.model_classify_message_discriminators
+
+@[extern "rs:crate::model_message_field_is_owned(_,_)"]
+def teloxide_utf16_verification.model_message_field_is_owned.rs : type_of% @teloxide_utf16_verification.model_message_field_is_owned := @teloxide_utf16_verification.model_message_field_is_owned

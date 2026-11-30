@@ -48,8 +48,8 @@ jobs:
 
             cd "$GITHUB_WORKSPACE/verification/utf16"
             cargo lean-rust extract
-            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
             cargo lean-rust check
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
             python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" \
               "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
             python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" \

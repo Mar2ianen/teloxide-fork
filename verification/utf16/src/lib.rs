@@ -2,6 +2,8 @@
 mod utf16_offset;
 #[path = "wire_policy.rs"]
 mod wire_policy;
+#[path = "message_policy.rs"]
+mod message_policy;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -32,6 +34,20 @@ lean_rust::lean! {
 
     def actor_wire_key (is_poll is_chat : Bool) : U8 :=
       Handoff.NedoBotUnblock.actorWireKeyCode is_poll is_chat
+    "#
+}
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MessagePolicy"])]
+    pub mod message_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def classify_discriminators (discriminators : Slice Std.U8) : Std.U8 :=
+      Teloxide.MessagePolicy.classifyDiscriminators discriminators.val
+
+    def field_is_owned (selected field : Std.U8) : Bool :=
+      Teloxide.MessagePolicy.fieldIsOwned selected field
     "#
 }
 
@@ -91,4 +107,18 @@ pub fn model_actor_wire_key(
         wire_policy::ActorWireKey::VoterChat => 1,
         wire_policy::ActorWireKey::ActorChat => 2,
     }
+}
+
+#[lean_rust::model(
+    refines = message_policy_spec::classify_discriminators
+)]
+pub fn model_classify_message_discriminators(discriminators: &[u8]) -> u8 {
+    message_policy::classify_discriminators(discriminators)
+}
+
+#[lean_rust::model(
+    refines = message_policy_spec::field_is_owned
+)]
+pub fn model_message_field_is_owned(selected: u8, field: u8) -> bool {
+    message_policy::field_is_owned(selected, field)
 }

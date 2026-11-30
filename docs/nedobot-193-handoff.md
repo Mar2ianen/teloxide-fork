@@ -21,20 +21,20 @@
 |---|---|
 | NB-01 — Optional fields and adapters | **Closed in teloxide.** Missing, `null`, valid, and malformed MIME values are covered for Animation, Audio, Video, and Voice; `SuggestedPostInfo::send_date` covers missing, `null`, valid, and malformed values. The optional URL adapter distinguishes `null`/empty, valid, and malformed values. Regressions: `nb01_optional_media_mime_states`, `nb01_omitted_media_mime_survives_message_and_update_decoding`, and `nb01_optional_custom_adapters_have_omission_and_malformed_value_coverage` in `crates/teloxide-core/tests/nedobot_unblock.rs`, plus the URL adapter unit test in `crates/teloxide-core/src/types.rs`. |
 | NB-02 — Reaction/poll actor wire shape | **Closed in teloxide.** Missing actors and malformed known actor values are errors, never panics or silently ignored siblings. Serialization uses the context-specific `user`/`actor_chat` and `user`/`voter_chat` wrappers; chat wrappers keep their established precedence if both are supplied. Regressions: `nb02_missing_reaction_actor_is_an_error_not_a_panic`, `nb02_reaction_actor_uses_contextual_wire_wrappers_and_roundtrips`, `nb02_poll_voter_uses_contextual_wire_wrappers_and_roundtrips`, and `nb02_malformed_known_actors_are_not_ignored_when_a_sibling_is_valid`. |
-| NB-03 — Future, empty, and malformed message content | **Closed in teloxide.** Unknown content is retained as opaque JSON and does not become typed text/caption. An empty shell remains `MessageKind::Empty`; malformed known media remains an error (and a malformed known update is quarantined as `UpdateKind::Error`), not `Unknown`. Manual unknown values cannot serialize over known fields. Regressions: `nb03_unknown_message_content_is_preserved_without_becoming_typed_text` and `nb03_empty_shell_and_known_malformed_media_keep_distinct_states`. |
-| NB-04 — Additive common fields, duplicate keys, and ownership | **Closed in teloxide.** Unrecognized top-level fields on common messages round-trip semantically through `MessageCommon::api_kwargs`; typed fields remain the sole owner of known keys, and extension insertion rejects collisions. Duplicate keys are rejected after escape decoding, including nested values and the `Update` entry point. Regression: `nb04_unknown_common_fields_are_preserved_with_known_text` and `nb04_duplicate_decoded_keys_are_rejected_at_the_message_boundary`. |
+| NB-03 — Future, empty, and malformed message content | **In progress; do not close yet.** The candidate preserves unknown content opaquely, stores recognized common metadata separately as typed data, keeps an empty shell distinct from unknown content, rejects malformed known content, and classifies service/media conflicts and compatibility aliases before decoding. Ownership policy includes the typed widget caption fields. Regressions include `nb03_unknown_message_content_is_preserved_without_becoming_typed_text`, `nb03_service_and_media_dispatch_rejects_mixed_discriminators_before_decode`, `nb03_known_fields_must_be_owned_by_the_selected_variant`, `nb03_compatibility_aliases_are_validated_in_both_directions`, `nb03_unknown_content_keeps_known_common_metadata_typed_and_observable`, and `nb03_empty_shell_and_known_malformed_media_keep_distinct_states`; `widget_message_captions_and_inline_contents_are_preserved` covers the widget wire shape. The pure production dispatch policy is source-linked and formally proved; Serde/parser glue remains Rust-tested, not Lean-verified. The immutable consumer cutover has not been performed; keep NB-03 open. |
+| NB-04 — Additive common fields, duplicate keys, and ownership | **In progress; do not close yet.** The candidate preserves unrecognized top-level fields on known common messages through `MessageCommon::api_kwargs`, rejects collisions with schema-known fields, and rejects duplicate decoded keys at Message/Update boundaries. Regressions cover typed-text ownership, extension-map mutation rejection, all Message schema keys, duplicate escaped keys, and semantic roundtrips: `nb04_unknown_common_fields_are_preserved_with_known_text`, `nb04_extension_owner_rejects_every_message_schema_field`, and `nb04_duplicate_decoded_keys_are_rejected_at_the_message_boundary`. The field-ownership policy helper is source-linked and formally proved, but the Serde/duplicate-key boundary is runtime-tested only. Immutable consumer verification remains blocked; keep NB-04 open. |
 | NB-05 — Rich content and nested message roundtrips | **Closed in teloxide.** Expandable blockquotes (including nested blocks), rich content in a full message, and a nested reply retain typed semantics through a canonical serialize/deserialize roundtrip. If legacy `text` and canonical `blocks` coexist, typed `blocks` wins; the core does not claim to retain the application-owned legacy projection. Regression: `nb05_expandable_quotes_and_nested_messages_roundtrip_at_the_core_boundary`. |
-| NB-06 — Preserve RC3 UTF-16 owner/API | **Preserved; no new UTF-16 implementation.** The RC3 `src/types/message_entity.rs` implementation and UTF-16 specification are unchanged. This PR adds Aeneas obligations for the pure actor-policy selectors alongside the existing UTF-16 models; it does not change UTF-16 behavior or API. On PR head `66bad50`, pinned CI extracted and proved all four reviewed obligations and passed strict build, axiom, and source-link checks, but failed its final clean-checkout guard because extraction changed generated `LeanRustGen/Csimp.lean`; the EOF normalizer now includes that file. A separate local rerun previously stopped before proof checking on `cargo-lean-rust` generated-block resolution; it is not a theorem failure. New Serde/parser glue is not formally verified. |
-| NB-07 — Immutable dependency/delta/release evidence | **19-file audit complete; immutable consumer cutover remains blocked.** See [`nedobot-vendor-delta-audit.md`](nedobot-vendor-delta-audit.md) for all canonical/vendor/candidate blob IDs, semantic classifications, and evidence. The immutable downstream graph still mixes RC2 and RC3 `teloxide-core` identities through `teloxide-url`; no NedoBot change or release action was made. |
+| NB-06 — Preserve RC3 UTF-16 owner/API | **Preserved; no new UTF-16 implementation.** The RC3 `src/types/message_entity.rs` implementation and UTF-16 specification are unchanged. The six Aeneas obligations cover the existing UTF-16 models plus source-linked actor/message-policy selectors. Extraction and `cargo lean-rust check` proved all six; strict build, 55-public-theorem axiom audit, source-link checks, and the full negative-mutation gate passed. The generated EOF normalizer now runs after `lean-rust check`, which otherwise reintroduces an extra blank line in `LeanRustGen/Csimp.lean`. New Serde/parser glue is not formally verified. |
+| NB-07 — Immutable dependency/delta/release evidence | **19-file audit complete; immutable consumer cutover remains open.** See [`nedobot-vendor-delta-audit.md`](nedobot-vendor-delta-audit.md) for canonical/vendor/candidate blob IDs, semantic classifications, and evidence. Antispam revision [`5d5efce7f73dd107eca2381fe88a969616ff0112`](https://github.com/Mar2ianen/teloxide-antispam/commit/5d5efce7f73dd107eca2381fe88a969616ff0112) is pushed on `fix/teloxide-url-core-rc3`; it pins `teloxide-url 0.1.0` to teloxide-fork SHA `80f652aa037a5fd48ad7b0972b5b44a1d665d122`. The exact lock identities are `teloxide 0.21.0-rc.2` and `teloxide-core 0.17.0-rc.3`, both from that same SHA; RC3 is the core package version, not the `teloxide` package version. The antispam feature matrix, Clippy, fuzz-manifest check, and Python tests pass. NedoBot still points at antispam `c1e00f5`, so its immutable dependency graph has not been cut over. No NedoBot change or release action was made. |
 
 ## Compatibility and preservation contract
 
-- `MessageKind::Unknown` stores a JSON object, not original JSON bytes. Its
-  content is opaque; `Message::text()` and `caption()` return `None`. It is not
-  a validation, authorization, or safe-forwarding decision. Its default
-  `Debug` output redacts the payload. Common metadata accompanying unknown
-  content remains opaque inside `Unknown`, rather than being reclassified into
-  `MessageCommon::api_kwargs`.
+- `MessageKind::Unknown` stores opaque content as a JSON object, not original
+  JSON bytes. Recognized common metadata accompanying that content is parsed
+  separately into typed metadata and remains inside `Unknown`; metadata getters
+  can observe it, while `Message::text()` and `caption()` return `None`. Unknown
+  content is not a validation, authorization, or safe-forwarding decision. Its
+  default `Debug` output redacts both payload and metadata.
 - `MessageCommon::api_kwargs` preserves only unrecognized top-level fields on
   common messages. It does not retain unknown fields nested in media,
   service-message payloads, or message headers. Known Bot API fields cannot be
@@ -53,7 +53,12 @@
 
 ## Verification and proof scope
 
-- The focused `nedobot_unblock` integration suite passed: 14 tests.
+- The focused `nedobot_unblock` integration suite passed: 20 tests, including
+  the two semantic properties `property_unknown_content_roundtrips_semantically`
+  and `property_conflicting_service_media_dispatch_is_order_invariant`. The
+  separate unit regression
+  `types::message::tests::empty_unknown_message_content_cannot_be_serialized`
+  also passed and rejects an internally empty `Unknown`.
 - The full workspace suite with `full nightly`, Clippy with warnings denied,
   formatting, examples, no-default-features, rustdoc, and the codegen/schema
   suite passed on the candidate worktree. The PR-head CI run on `66bad50`
@@ -64,17 +69,48 @@
 - The bounded `updates` libFuzzer smoke passed with the six sanitized P0 seeds
   in `fuzz/corpus/updates` (411,867 executions, no crash); it ran on a disposable
   copy and did not mutate the tracked corpus.
-- The PR-head pinned formal CI run used `cargo-lean-rust 0.5.0`,
-  `lean-rust 0.5.0`, and Lean 4.35.0. It extracted the four reviewed
-  obligations; all four were proved, and strict extracted-code build, kernel
-  axiom audit, and production-source-link checks passed. The job then failed
-  its clean-checkout guard on generated `LeanRustGen/Csimp.lean`, before the
-  executable-oracle and negative-mutation steps. The normalizer now covers that
-  generated file; a full rerun is still required. The proofs cover the
-  extracted UTF-16 and actor-policy functions, **not** Serde/parser glue, which
-  is covered by Rust tests.
+- The pinned formal workflow used `cargo-lean-rust 0.5.0`, `lean-rust 0.5.0`,
+  and Lean 4.35.0. The current extraction has six reviewed obligations; all six
+  are proved. The obligation manifest and three exact production-source links
+  pass, as do the strict `LEAN_RUST_REQUIRE=proved` build and kernel audit
+  (55 public declarations, five transitively covered private helpers; only
+  `Classical.choice`, `Quot.sound`, and `propext`). The complete negative gate
+  passed: each expected mutation was rejected and the restored final check,
+  manifest, source links, strict build, and axiom audit all passed. The
+  normalizer runs after `lean-rust check` to keep generated Lean output clean.
+  The proofs cover the extracted UTF-16 and pure message-policy helpers, **not**
+  Serde/parser glue, which is covered by Rust tests.
+- The two message-policy obligations are exactly:
+  `∀ discriminators, teloxide_utf16_verification.model_classify_message_discriminators discriminators = ok (_root_.message_policy_spec.classify_discriminators discriminators)`
+  and
+  `∀ selected field, teloxide_utf16_verification.model_message_field_is_owned selected field = ok (_root_.message_policy_spec.field_is_owned selected field)`.
+  Their wrappers are in `verification/utf16/src/lib.rs`; Aeneas extracts the
+  production helpers from `crates/teloxide-core/src/types/message_policy.rs`
+  through the exact symlink `verification/utf16/src/message_policy.rs`. The
+  first obligation proves the pure order-independent discriminator fold,
+  including rejection of incompatible service/media selections and the two
+  accepted alias pairs. The second proves the pure ownership table for selected
+  variants and their auxiliary fields. `message.rs` string-to-code mapping,
+  JSON duplicate checking, alias payload validation, Serde decoding, and
+  `MessageKind` dispatch glue are outside these obligations; they are covered
+  by focused Rust regressions and semantic properties.
+- The clean-checkout workflow does not use `git restore` or checkout to conceal
+  generated changes. Its order is extract, `cargo lean-rust check`, normalize,
+  verify manifests/source links/proofs, then fail if tracked or untracked
+  checkout state is dirty. The normalizer only strips trailing newline bytes in
+  four named generated Lean files, including `LeanRustGen/Csimp.lean`; it does
+  not alter generated declarations or imports. The negative-mutation script's
+  `restore_files` copies only its five saved proof/spec/lock/production inputs
+  back and byte-compares them; this is separate from the CI clean-checkout
+  assertion. The prior CI run on `4e8a43b4` repeatedly failed the clean-checkout
+  check on `Csimp.lean` because `cargo lean-rust check` ran after normalization;
+  this change moves normalization after that command. Re-running the full pinned
+  negative gate in the Nix toolchain
+  passed all baseline, mutation, and restored-final checks. Nix emitted a
+  non-blocking HTTP 401 warning for the optional `tg-owt` Cachix cache; the
+  required build and gate completed successfully.
 - `scripts/check_utf16_package_preflight.sh` passed: the `teloxide-core`
-  package archive contained 523 listed files and excluded Lean/Aeneas/UCD
+  package archive contained 525 listed files and excluded Lean/Aeneas/UCD
   verification artifacts.
 - The exact NedoBot #193 head previously passed downstream all-target check,
   Clippy, and tests with local-path patches (804 passed, 16 ignored). This is
@@ -83,10 +119,10 @@
 - In a disposable exact-head checkout, locked Cargo metadata resolved
   `teloxide`, `teloxide-core`, and `teloxide-macros` from candidate commit
   `c9c2f55289415cf5556298725b1d8461cf260730` in both the main and fuzz roots.
-  However, `cargo check --workspace --all-targets --locked` and
+   However, `cargo check --workspace --all-targets --locked` and
   `cargo check --manifest-path fuzz/Cargo.toml --locked --all-targets` failed:
-  the candidate `teloxide` brings `teloxide-core 0.17.0-rc.3`, while the pinned
-  `teloxide-url` from `teloxide-antispam` commit `c1e00f5` still depends on
+   the candidate `teloxide` brings `teloxide-core 0.17.0-rc.3`, while NedoBot's
+   then-pinned `teloxide-url` from antispam commit `c1e00f5` depends on
   `teloxide` commit `76591fdf626974fac492f1f8eb411b3e4f4d7601` and its
   `teloxide-core 0.17.0-rc.2`. NedoBot call sites then pass the RC3
   `Message` to `teloxide-url`, which expects the distinct RC2 type. Clippy and
@@ -98,16 +134,6 @@
 - The separate `testing/rc1-compat` manifest and lockfile were left unchanged;
   the harness still pins `teloxide-core 0.17.0-rc.1` at
   `84c3bc444676c94b29d4983cfc62621a974a818e`.
-- A separate local attempt to rerun the formal gate stopped at
-  `cargo lean-rust check` with “the lean! block `crate::utf16_spec` is not
-  generated; build the crate (`cargo build`) first,” including after the
-  pinned-flake extraction/build sequence. The generated cache contains a block
-  module header split over lines, while the installed 0.5.0 resolver matches
-  the module name on the first line. This is a cache-resolution blocker before
-  proof checking, not evidence of a failed theorem. The RC3 UTF-16
-  implementation/specification are unchanged; the added actor-policy proofs do
-  not verify the Serde/parser boundary. Those changes remain **TESTED**, not
-  formally verified.
 - Downstream `--no-default-features` and PostgreSQL integration are separate
   observations, not NB-06/NB-07 criteria: the former failed on pristine #193 at
   `catalog.rs:429,453`; 16 downstream tests were ignored and PostgreSQL
@@ -116,12 +142,14 @@
 
 ## Remaining downstream cutover work
 
-1. Coordinate a compatible `teloxide-url`/`teloxide` revision so NedoBot does
-   not compile the same Telegram `Message` against both core RC2 and RC3.
+1. Review the pushed antispam revision
+   `5d5efce7f73dd107eca2381fe88a969616ff0112` on
+   `fix/teloxide-url-core-rc3` and its exact Cargo identities above. It is
+   committed and pushed, but is not merged, released, or published as a crate.
 2. In a separately authorized NedoBot dependency update, pin the main and fuzz
-   roots to the same immutable candidate SHA and verify locked metadata/tree,
-   all-target check, Clippy, and tests. Keep the RC1 compatibility harness on
-   its older core.
+   roots to that same immutable antispam revision and verify locked
+   metadata/tree, all-target check, Clippy, and tests. Keep the RC1
+   compatibility harness on its older core.
 3. Report the no-default-features baseline failure and ignored PostgreSQL tests
    separately; do not mask either with a local-path patch. They are not proof of
    NB-06 or NB-07 completion.

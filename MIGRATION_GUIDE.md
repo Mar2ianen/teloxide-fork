@@ -14,14 +14,20 @@ Malformed payloads for a recognized content field remain deserialization
 errors rather than falling back to `Unknown`. An empty content object remains
 distinct as `MessageKind::Empty`.
 
+Recognized common metadata on an `Unknown` message is still decoded into typed
+fields and remains available through the corresponding getters; only the
+unrecognized content is opaque. The default `Debug` output redacts both the
+opaque payload and its metadata.
+
 `MessageCommon` now has an `api_kwargs: MessageApiKwargs` field. Struct literals
 must initialize it, typically with `MessageApiKwargs::default()`. Use
 `get`, `iter`, and `try_insert` to inspect or add extension fields;
 `try_insert` rejects keys owned by known Bot API message fields. The map
 preserves only unrecognized top-level fields when the message is decoded as
 `MessageKind::Common`. It does not capture fields inside nested media,
-service-message payloads, or message headers. Unknown content that does not
-decode as common content is represented by `MessageKind::Unknown` instead.
+service-message payloads, or message headers. Unknown content is represented by
+`MessageKind::Unknown`, with recognized common metadata stored separately from
+the opaque content.
 
 Message-content and `Update` deserialization now reject duplicate object keys
 after JSON escape decoding. `serde_json::Value` cannot retain duplicate keys

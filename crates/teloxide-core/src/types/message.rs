@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 use crate::types::{
+    message_policy::{self, CONFLICTING_DISCRIMINATORS, NO_DISCRIMINATOR},
     Animation, Audio, BareChatId, BusinessConnectionId, Chat, ChatBackground, ChatBoostAdded,
     ChatId, ChatOwnerChanged, ChatOwnerLeft, ChatShared, Checklist, ChecklistTaskId,
     ChecklistTasksAdded, ChecklistTasksDone, CommunityChatAdded, CommunityChatJoined,
@@ -176,9 +177,9 @@ pub enum MessageKind {
     /// They are opaque: typed content getters such as [`Message::text`] and
     /// [`Message::caption`] return `None` for this variant. This variant is not
     /// a validation or authorization decision for forwarding the content
-    /// elsewhere. Common message fields accompanying unknown content remain
-    /// opaque here as well.
-    Unknown(#[serde(serialize_with = "serialize_unknown_message_content")] Map<String, Value>),
+    /// elsewhere. Common metadata is retained as typed fields separately from
+    /// the opaque content.
+    Unknown(#[serde(serialize_with = "serialize_unknown_message_content")] UnknownMessageContent),
 }
 
 impl std::fmt::Debug for MessageKind {
@@ -261,26 +262,28 @@ impl std::fmt::Debug for MessageKind {
 }
 
 fn serialize_unknown_message_content<S>(
-    fields: &Map<String, Value>,
+    content: &UnknownMessageContent,
     serializer: S,
 ) -> Result<S::Ok, S::Error>
 where
     S: serde::Serializer,
 {
-    let has_unknown_content = fields.keys().any(|key| !is_known_message_field(key));
-    let mut map = serializer.serialize_map(Some(fields.len()))?;
-    for (key, value) in fields {
-        let collides_with_typed_owner = is_message_header_field(key)
-            || is_message_kind_field(key)
-            || (is_message_common_field(key) && !has_unknown_content);
-        if collides_with_typed_owner {
-            return Err(S::Error::custom(format!(
-                "unknown message content key `{key}` collides with a known Bot API field"
-            )));
-        }
-        map.serialize_entry(key, value)?;
+    if content.content.is_empty() {
+        return Err(S::Error::custom(
+            "unknown message content must contain at least one opaque field",
+        ));
     }
-    map.end()
+
+    #[derive(Serialize)]
+    struct UnknownMessageContentRef<'a> {
+        #[serde(flatten)]
+        content: &'a Map<String, Value>,
+        #[serde(flatten)]
+        metadata: &'a MessageCommonMetadata,
+    }
+
+    UnknownMessageContentRef { content: &content.content, metadata: &content.metadata }
+        .serialize(serializer)
 }
 
 impl<'de> Deserialize<'de> for MessageKind {
@@ -289,10 +292,12 @@ impl<'de> Deserialize<'de> for MessageKind {
         D: Deserializer<'de>,
     {
         let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
+        let selected = classify_message_content(&value).map_err(de::Error::custom)?;
+        let selected_field = selected.and_then(message_discriminator_field);
 
         macro_rules! deserialize_variant {
             ($field:literal, $variant:ident, $ty:ty) => {
-                if value.get($field).is_some() {
+                if selected_field == Some($field) {
                     return serde_json::from_value::<$ty>(value)
                         .map(Self::$variant)
                         .map_err(de::Error::custom);
@@ -419,22 +424,51 @@ impl<'de> Deserialize<'de> for MessageKind {
         );
         deserialize_variant!("web_app_data", WebAppData, MessageWebAppData);
 
-        if value.as_object().is_some_and(serde_json::Map::is_empty) {
-            return Ok(Self::Empty {});
+        if selected_field.is_some_and(|field| {
+            message_discriminator_code(field)
+                .is_some_and(|code| !message_policy::is_media_discriminator(code))
+        }) {
+            return Err(de::Error::custom(
+                "recognized service discriminator has no concrete message decoder",
+            ));
         }
 
-        let has_media_kind = classify_media_kind(&value).map_err(de::Error::custom)?.is_some();
-        if has_media_kind
-            || contains_known_media_auxiliary_field(&value)
-            || contains_only_known_message_fields(&value)
-        {
+        if selected_field.is_some_and(|field| {
+            message_discriminator_code(field).is_some_and(message_policy::is_media_discriminator)
+        }) {
             return serde_json::from_value::<MessageCommon>(value)
                 .map(Self::Common)
                 .map_err(de::Error::custom);
         }
 
         match value {
-            Value::Object(fields) => Ok(Self::Unknown(fields)),
+            Value::Object(mut fields) => {
+                let had_common_metadata =
+                    MESSAGE_COMMON_FIELDS.iter().any(|field| fields.contains_key(*field));
+                for field in MESSAGE_HEADER_FIELDS {
+                    fields.remove(*field);
+                }
+
+                let mut metadata_fields = Map::new();
+                for field in MESSAGE_COMMON_FIELDS {
+                    if let Some(value) = fields.remove(*field) {
+                        metadata_fields.insert((*field).to_owned(), value);
+                    }
+                }
+                let metadata = serde_json::from_value(Value::Object(metadata_fields))
+                    .map_err(de::Error::custom)?;
+
+                if fields.is_empty() {
+                    if had_common_metadata {
+                        return Err(de::Error::custom(
+                            "common message metadata requires recognized or unknown content",
+                        ));
+                    }
+                    return Ok(Self::Empty {});
+                }
+
+                Ok(Self::Unknown(UnknownMessageContent { content: fields, metadata }))
+            }
             _ => Err(de::Error::custom("message content must be a JSON object")),
         }
     }
@@ -491,6 +525,31 @@ const MESSAGE_MEDIA_FIELDS: &[(&str, MessageMediaKind)] = &[
     ("migrate_from_chat_id", MessageMediaKind::MigrationFrom),
 ];
 
+const MESSAGE_MEDIA_DISCRIMINATOR_CODES: &[u8] = &[
+    message_policy::ANIMATION,
+    message_policy::AUDIO,
+    message_policy::CONTACT,
+    message_policy::DOCUMENT,
+    message_policy::PAID_MEDIA,
+    message_policy::GAME,
+    message_policy::VENUE,
+    message_policy::LOCATION,
+    message_policy::PHOTO,
+    message_policy::LIVE_PHOTO,
+    message_policy::RICH_MESSAGE,
+    message_policy::WIDGET,
+    message_policy::POLL,
+    message_policy::CHECKLIST,
+    message_policy::STICKER,
+    message_policy::STORY,
+    message_policy::TEXT,
+    message_policy::VIDEO,
+    message_policy::VIDEO_NOTE,
+    message_policy::VOICE,
+    message_policy::MIGRATION_TO,
+    message_policy::MIGRATION_FROM,
+];
+
 const MESSAGE_MEDIA_AUXILIARY_FIELDS: &[&str] = &[
     "caption",
     "caption_entities",
@@ -500,31 +559,6 @@ const MESSAGE_MEDIA_AUXILIARY_FIELDS: &[&str] = &[
     "show_caption_above_media",
     "has_media_spoiler",
 ];
-
-fn classify_media_kind(value: &Value) -> Result<Option<MessageMediaKind>, &'static str> {
-    let object = value.as_object().ok_or("message content must be a JSON object")?;
-    let mut selected = None;
-
-    for &(field, kind) in MESSAGE_MEDIA_FIELDS {
-        let documented_overlap = (field == "document" && object.contains_key("animation"))
-            || (field == "location" && object.contains_key("venue"));
-        if !object.contains_key(field) || documented_overlap {
-            continue;
-        }
-
-        if selected.replace(kind).is_some() {
-            return Err("message content has conflicting media discriminators");
-        }
-    }
-
-    Ok(selected)
-}
-
-fn contains_known_media_auxiliary_field(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| {
-        object.keys().any(|key| MESSAGE_MEDIA_AUXILIARY_FIELDS.contains(&key.as_str()))
-    })
-}
 
 const MESSAGE_HEADER_FIELDS: &[&str] = &[
     "message_id",
@@ -628,8 +662,111 @@ const MESSAGE_SERVICE_FIELDS: &[&str] = &[
     "web_app_data",
 ];
 
-fn contains_only_known_message_fields(value: &Value) -> bool {
-    value.as_object().is_some_and(|object| object.keys().all(|key| is_known_message_field(key)))
+/// Applies the shared service/media discriminator and ownership policy before
+/// any concrete message type is deserialized.
+fn classify_message_content(value: &Value) -> Result<Option<u8>, &'static str> {
+    let object = value.as_object().ok_or("message content must be a JSON object")?;
+    let discriminators: Vec<u8> =
+        object.keys().filter_map(|field| message_discriminator_code(field)).collect();
+    let selected = message_policy::classify_discriminators(&discriminators);
+
+    if selected == CONFLICTING_DISCRIMINATORS {
+        return Err("message content has conflicting service or media discriminators");
+    }
+    if selected == NO_DISCRIMINATOR {
+        if object.keys().any(|field| is_message_media_auxiliary_field(field)) {
+            return Err("message content has a known media field without its owning discriminator");
+        }
+        return Ok(None);
+    }
+
+    for field in object.keys() {
+        if let Some(field_code) = message_content_field_code(field) {
+            if !message_policy::field_is_owned(selected, field_code) {
+                return Err("known message field is not owned by the selected content variant");
+            }
+        }
+    }
+
+    validate_compatibility_aliases(object)?;
+    Ok(Some(selected))
+}
+
+fn message_discriminator_code(field: &str) -> Option<u8> {
+    MESSAGE_MEDIA_FIELDS
+        .iter()
+        .position(|(candidate, _)| *candidate == field)
+        .map(|index| MESSAGE_MEDIA_DISCRIMINATOR_CODES[index])
+        .or_else(|| {
+            MESSAGE_SERVICE_FIELDS
+                .iter()
+                .position(|candidate| *candidate == field)
+                .map(|index| message_policy::FIRST_SERVICE_DISCRIMINATOR + index as u8)
+        })
+}
+
+fn message_discriminator_field(code: u8) -> Option<&'static str> {
+    if message_policy::is_media_discriminator(code) {
+        return MESSAGE_MEDIA_DISCRIMINATOR_CODES
+            .iter()
+            .position(|candidate| *candidate == code)
+            .and_then(|index| MESSAGE_MEDIA_FIELDS.get(index))
+            .map(|(field, _)| *field);
+    }
+
+    if code >= message_policy::FIRST_SERVICE_DISCRIMINATOR {
+        MESSAGE_SERVICE_FIELDS
+            .get(usize::from(code - message_policy::FIRST_SERVICE_DISCRIMINATOR))
+            .copied()
+    } else {
+        None
+    }
+}
+
+fn message_content_field_code(field: &str) -> Option<u8> {
+    message_discriminator_code(field).or_else(|| match field {
+        "caption" => Some(message_policy::CAPTION),
+        "caption_entities" => Some(message_policy::CAPTION_ENTITIES),
+        "entities" => Some(message_policy::ENTITIES),
+        "link_preview_options" => Some(message_policy::LINK_PREVIEW_OPTIONS),
+        "media_group_id" => Some(message_policy::MEDIA_GROUP_ID),
+        "show_caption_above_media" => Some(message_policy::SHOW_CAPTION_ABOVE_MEDIA),
+        "has_media_spoiler" => Some(message_policy::HAS_MEDIA_SPOILER),
+        _ => None,
+    })
+}
+
+fn is_message_media_auxiliary_field(field: &str) -> bool {
+    MESSAGE_MEDIA_AUXILIARY_FIELDS.contains(&field)
+}
+
+fn validate_compatibility_aliases(
+    object: &serde_json::Map<String, Value>,
+) -> Result<(), &'static str> {
+    if object.contains_key("animation") && object.contains_key("document") {
+        serde_json::from_value::<Document>(object["document"].clone())
+            .map_err(|_| "malformed document compatibility alias")?;
+    }
+    if object.contains_key("venue") && object.contains_key("location") {
+        serde_json::from_value::<Location>(object["location"].clone())
+            .map_err(|_| "malformed location compatibility alias")?;
+    }
+    Ok(())
+}
+
+fn classify_media_kind(value: &Value) -> Result<Option<MessageMediaKind>, &'static str> {
+    match classify_message_content(value)? {
+        None => Ok(None),
+        Some(code) if message_policy::is_media_discriminator(code) => {
+            MESSAGE_MEDIA_DISCRIMINATOR_CODES
+                .iter()
+                .position(|candidate| *candidate == code)
+                .and_then(|index| MESSAGE_MEDIA_FIELDS.get(index))
+                .map(|(_, kind)| Some(*kind))
+                .ok_or("invalid media discriminator")
+        }
+        Some(_) => Err("message content is a service message, not a media message"),
+    }
 }
 
 fn is_known_message_field(key: &str) -> bool {
@@ -767,6 +904,94 @@ impl<'de> Deserialize<'de> for MessageApiKwargs {
         let mut fields = Map::<String, Value>::deserialize(deserializer)?;
         fields.retain(|key, _| !is_known_message_field(key));
         Ok(Self(fields))
+    }
+}
+
+/// Typed fields shared by messages whose content kind is not recognized.
+///
+/// Unknown content stays opaque; these fields are parsed independently so
+/// callers can still observe protection, provenance, reply, and business
+/// metadata without treating the content as a known media type.
+#[serde_with::skip_serializing_none]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct MessageCommonMetadata {
+    pub author_signature: Option<String>,
+    pub paid_star_count: Option<u32>,
+    pub effect_id: Option<EffectId>,
+    pub forward_origin: Option<MessageOrigin>,
+    pub reply_to_message: Option<Box<Message>>,
+    pub external_reply: Option<ExternalReplyInfo>,
+    pub quote: Option<TextQuote>,
+    pub reply_to_story: Option<Story>,
+    pub reply_to_checklist_task_id: Option<ChecklistTaskId>,
+    pub reply_to_poll_option_id: Option<String>,
+    pub guest_query_id: Option<String>,
+    pub guest_bot_caller_user: Option<User>,
+    pub guest_bot_caller_chat: Option<Chat>,
+    pub sender_boost_count: Option<u16>,
+    #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
+    #[cfg_attr(test, schemars(with = "Option<i64>"))]
+    pub edit_date: Option<DateTime<Utc>>,
+    pub reply_markup: Option<InlineKeyboardMarkup>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_automatic_forward: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_protected_content: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_from_offline: bool,
+    pub business_connection_id: Option<BusinessConnectionId>,
+}
+
+/// Opaque future content and independently typed common metadata.
+///
+/// The content map is immutable after construction so known Bot API fields
+/// cannot shadow the separately stored metadata or an active content variant.
+#[derive(Clone, PartialEq)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct UnknownMessageContent {
+    // Mirror the custom serializer's wire-level flattening in test schemas.
+    #[cfg_attr(test, serde(flatten))]
+    content: Map<String, Value>,
+    #[cfg_attr(test, serde(flatten))]
+    metadata: MessageCommonMetadata,
+}
+
+impl std::fmt::Debug for UnknownMessageContent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("UnknownMessageContent")
+            .field("content_field_count", &self.content.len())
+            .field("has_common_metadata", &(self.metadata != MessageCommonMetadata::default()))
+            .finish()
+    }
+}
+
+impl UnknownMessageContent {
+    /// Constructs unknown content without common metadata.
+    ///
+    /// At least one opaque field is required. Known message fields are
+    /// rejected because they have separate typed owners.
+    pub fn try_new(content: Map<String, Value>) -> Result<Self, &'static str> {
+        if content.is_empty() {
+            return Err("unknown message content must not be empty");
+        }
+        if content.keys().any(|key| is_known_message_field(key)) {
+            return Err("unknown message content cannot contain a known message field");
+        }
+        Ok(Self { content, metadata: MessageCommonMetadata::default() })
+    }
+
+    /// Returns the retained opaque content fields.
+    #[must_use]
+    pub fn content(&self) -> &Map<String, Value> {
+        &self.content
+    }
+
+    /// Returns typed common metadata accompanying the unknown content.
+    #[must_use]
+    pub fn common_metadata(&self) -> &MessageCommonMetadata {
+        &self.metadata
     }
 }
 
@@ -1802,18 +2027,19 @@ mod getters {
     use std::ops::Deref;
 
     use crate::types::{
-        self, message::MessageKind::*, Chat, ChatId, ChatMigration, EffectId, LinkPreviewOptions,
-        MaybeInaccessibleMessage, MediaAnimation, MediaAudio, MediaChecklist, MediaContact,
-        MediaDocument, MediaGame, MediaKind, MediaLivePhoto, MediaLocation, MediaPaid, MediaPhoto,
-        MediaPoll, MediaSticker, MediaStory, MediaText, MediaVenue, MediaVideo, MediaVideoNote,
-        MediaVoice, MediaWidget, Message, MessageChannelChatCreated, MessageChatShared,
-        MessageChecklistTasksAdded, MessageChecklistTasksDone, MessageCommon,
-        MessageCommunityChatAdded, MessageCommunityChatRemoved, MessageConnectedWebsite,
-        MessageDeleteChatPhoto, MessageDice, MessageDirectMessagePriceChanged, MessageEntity,
-        MessageGroupChatCreated, MessageId, MessageInvoice, MessageLeftChatMember,
-        MessageNewChatMembers, MessageNewChatPhoto, MessageNewChatTitle, MessageOrigin,
-        MessagePassportData, MessagePinned, MessageProximityAlertTriggered,
-        MessageSuccessfulPayment, MessageSuggestedPostApprovalFailed, MessageSuggestedPostApproved,
+        self, message::MessageKind::*, BusinessConnectionId, Chat, ChatId, ChatMigration, EffectId,
+        ExternalReplyInfo, LinkPreviewOptions, MaybeInaccessibleMessage, MediaAnimation,
+        MediaAudio, MediaChecklist, MediaContact, MediaDocument, MediaGame, MediaKind,
+        MediaLivePhoto, MediaLocation, MediaPaid, MediaPhoto, MediaPoll, MediaSticker, MediaStory,
+        MediaText, MediaVenue, MediaVideo, MediaVideoNote, MediaVoice, MediaWidget, Message,
+        MessageChannelChatCreated, MessageChatShared, MessageChecklistTasksAdded,
+        MessageChecklistTasksDone, MessageCommon, MessageCommunityChatAdded,
+        MessageCommunityChatRemoved, MessageConnectedWebsite, MessageDeleteChatPhoto, MessageDice,
+        MessageDirectMessagePriceChanged, MessageEntity, MessageGroupChatCreated, MessageId,
+        MessageInvoice, MessageLeftChatMember, MessageNewChatMembers, MessageNewChatPhoto,
+        MessageNewChatTitle, MessageOrigin, MessagePassportData, MessagePinned,
+        MessageProximityAlertTriggered, MessageSuccessfulPayment,
+        MessageSuggestedPostApprovalFailed, MessageSuggestedPostApproved,
         MessageSuggestedPostDeclined, MessageSuggestedPostPaid, MessageSuggestedPostRefunded,
         MessageSupergroupChatCreated, MessageUsersShared, MessageVideoChatParticipantsInvited,
         PhotoSize, Story, TextQuote, User,
@@ -1846,6 +2072,7 @@ mod getters {
         pub fn author_signature(&self) -> Option<&str> {
             match &self.kind {
                 Common(MessageCommon { author_signature, .. }) => author_signature.as_deref(),
+                Unknown(content) => content.metadata.author_signature.as_deref(),
                 _ => None,
             }
         }
@@ -1854,6 +2081,7 @@ mod getters {
         pub fn effect_id(&self) -> Option<&EffectId> {
             match &self.kind {
                 Common(MessageCommon { effect_id, .. }) => effect_id.as_ref(),
+                Unknown(content) => content.metadata.effect_id.as_ref(),
                 _ => None,
             }
         }
@@ -1868,6 +2096,7 @@ mod getters {
         pub fn forward_origin(&self) -> Option<&MessageOrigin> {
             match &self.kind {
                 Common(MessageCommon { forward_origin, .. }) => forward_origin.as_ref(),
+                Unknown(content) => content.metadata.forward_origin.as_ref(),
                 _ => None,
             }
         }
@@ -1876,6 +2105,7 @@ mod getters {
         pub fn quote(&self) -> Option<&TextQuote> {
             match &self.kind {
                 Common(MessageCommon { quote, .. }) => quote.as_ref(),
+                Unknown(content) => content.metadata.quote.as_ref(),
                 _ => None,
             }
         }
@@ -1884,6 +2114,7 @@ mod getters {
         pub fn reply_to_story(&self) -> Option<&Story> {
             match &self.kind {
                 Common(MessageCommon { reply_to_story, .. }) => reply_to_story.as_ref(),
+                Unknown(content) => content.metadata.reply_to_story.as_ref(),
                 _ => None,
             }
         }
@@ -1892,6 +2123,7 @@ mod getters {
         pub fn sender_boost_count(&self) -> Option<u16> {
             match &self.kind {
                 Common(MessageCommon { sender_boost_count, .. }) => *sender_boost_count,
+                Unknown(content) => content.metadata.sender_boost_count,
                 _ => None,
             }
         }
@@ -1950,13 +2182,18 @@ mod getters {
 
         #[must_use]
         pub fn reply_to_message(&self) -> Option<&Message> {
-            self.common().and_then(|m| m.reply_to_message.as_deref())
+            match &self.kind {
+                Common(common) => common.reply_to_message.as_deref(),
+                Unknown(content) => content.metadata.reply_to_message.as_deref(),
+                _ => None,
+            }
         }
 
         #[must_use]
         pub fn edit_date(&self) -> Option<&DateTime<Utc>> {
             match &self.kind {
                 Common(MessageCommon { edit_date, .. }) => edit_date.as_ref(),
+                Unknown(content) => content.metadata.edit_date.as_ref(),
                 _ => None,
             }
         }
@@ -2941,6 +3178,27 @@ mod getters {
         pub fn reply_markup(&self) -> Option<&types::InlineKeyboardMarkup> {
             match &self.kind {
                 Common(MessageCommon { reply_markup, .. }) => reply_markup.as_ref(),
+                Unknown(content) => content.metadata.reply_markup.as_ref(),
+                _ => None,
+            }
+        }
+
+        #[must_use]
+        pub fn business_connection_id(&self) -> Option<&BusinessConnectionId> {
+            match &self.kind {
+                Common(MessageCommon { business_connection_id, .. }) => {
+                    business_connection_id.as_ref()
+                }
+                Unknown(content) => content.metadata.business_connection_id.as_ref(),
+                _ => None,
+            }
+        }
+
+        #[must_use]
+        pub fn external_reply(&self) -> Option<&ExternalReplyInfo> {
+            match &self.kind {
+                Common(MessageCommon { external_reply, .. }) => external_reply.as_ref(),
+                Unknown(content) => content.metadata.external_reply.as_ref(),
                 _ => None,
             }
         }
@@ -2949,6 +3207,7 @@ mod getters {
         pub fn is_automatic_forward(&self) -> bool {
             match &self.kind {
                 Common(MessageCommon { is_automatic_forward, .. }) => *is_automatic_forward,
+                Unknown(content) => content.metadata.is_automatic_forward,
                 _ => false,
             }
         }
@@ -2957,11 +3216,21 @@ mod getters {
         pub fn has_protected_content(&self) -> bool {
             match &self.kind {
                 Common(MessageCommon { has_protected_content, .. }) => *has_protected_content,
+                Unknown(content) => content.metadata.has_protected_content,
                 _ => false,
             }
         }
 
-        /// Common message (text, image, etc)
+        #[must_use]
+        pub fn is_from_offline(&self) -> bool {
+            match &self.kind {
+                Common(MessageCommon { is_from_offline, .. }) => *is_from_offline,
+                Unknown(content) => content.metadata.is_from_offline,
+                _ => false,
+            }
+        }
+
+        /// Common message (text, image, etc).
         fn common(&self) -> Option<&MessageCommon> {
             match &self.kind {
                 Common(message) => Some(message),
@@ -3261,6 +3530,20 @@ mod tests {
                 "production Message field {field:?} is missing from the ownership registry"
             );
         }
+    }
+
+    #[test]
+    fn empty_unknown_message_content_cannot_be_serialized() {
+        let unknown = UnknownMessageContent {
+            content: serde_json::Map::new(),
+            metadata: MessageCommonMetadata::default(),
+        };
+        let error = serde_json::to_string(&MessageKind::Unknown(unknown)).unwrap_err();
+
+        assert_eq!(
+            error.to_string(),
+            "unknown message content must contain at least one opaque field"
+        );
     }
 
     #[test]

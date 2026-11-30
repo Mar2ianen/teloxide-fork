@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check kernel axioms and completeness of the UTF-16 Lean theorem audit."""
+"""Check kernel axioms and completeness of the Lean theorem audit."""
 
 from __future__ import annotations
 
@@ -175,7 +175,7 @@ def main() -> None:
 
     print(
         f"PASS: kernel-reported axioms match the allowlist for "
-        f"{len(declared_public)} public UTF-16 theorems; "
+            f"{len(declared_public)} public audited Lean theorems; "
         f"{len(expected_private)} private proof helpers are transitively covered"
     )
     if manifest.get("generated_external_axioms"):

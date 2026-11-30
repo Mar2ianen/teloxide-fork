@@ -6,6 +6,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+## 0.21.0-rc.3 - 2026-11-30
+
+### Added
+
+- Expose the checked UTF-16 entity-offset mapping and strict entity parser from
+  `teloxide-core 0.17.0-rc.3` through the `teloxide` facade. The existing
+  best-effort parser behavior is unchanged.
+
 ## 0.21.0-rc.2 - 2026-11-23
 
 ### Added

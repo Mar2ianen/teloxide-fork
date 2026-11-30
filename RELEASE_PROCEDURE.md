@@ -62,6 +62,26 @@ of the crate names and availability of the macro/core dependencies before
 attempting registry publishing; otherwise distribute this RC as tagged Git
 source and document the exact rev.
 
+## Bot API 10.5: core-only third release candidate
+
+The `v0.21.0-rc.2` GitHub prerelease and `core-v0.17.0-rc.2` tag contain the
+Bot API 10.5 release candidate. The next candidate is limited to
+`teloxide-core 0.17.0-rc.3`; neither `teloxide` nor `teloxide-macros` receives a
+new version or tag. It adds checked UTF-16 entity-offset mapping and strict
+entity parsing while preserving the existing best-effort parser.
+
+After the versioned release PR has merged into `master` and all release checks
+have passed, create only this new annotated tag on the exact merge commit:
+
+```sh
+git tag -a core-v0.17.0-rc.3 <release-merge-sha> -m "Release teloxide-core 0.17.0-rc.3"
+git push origin core-v0.17.0-rc.3
+```
+
+Publish the GitHub prerelease from that tag. Crates.io publication is separate:
+verify publisher rights and dependency availability first; otherwise distribute
+the candidate from the immutable Git tag and document its exact revision.
+
 ## Publishing
 
 Publish only from the tagged release commit, in dependency order. The
@@ -71,7 +91,7 @@ Once the release tags are in place, publish `teloxide-core`, then
 Then dry-run and publish `teloxide`. Its manifest must contain versioned
 dependencies for the candidate core and macros packages.
 
-Publish the GitHub release as a prerelease with the root changelog entry and
-links to the matching crates.io versions. Keep the previous stable release
-available for rollback; enabling `Bot::outbound` in an application remains an
-explicit rollout decision.
+Publish the GitHub release as a prerelease with the changelog entry for each
+package in that release and links to matching crates.io versions when
+published. Keep the previous stable release available for rollback; enabling
+`Bot::outbound` in an application remains an explicit rollout decision.

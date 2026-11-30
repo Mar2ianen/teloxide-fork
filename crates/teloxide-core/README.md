@@ -25,7 +25,7 @@
 </div>
 
 ```toml
-teloxide-core = "0.17.0-rc.2"
+teloxide-core = "0.17.0-rc.3"
 ```
 _Compiler support: requires rustc 1.85+_.
 
@@ -42,8 +42,10 @@ buttons, force-reply flags, stopped-generation updates and new service
 messages. See the repository's
 [`MIGRATION_GUIDE.md`](../../MIGRATION_GUIDE.md) for upgrade notes.
 
-The next planned `teloxide-core` release candidate is `0.17.0-rc.3` for Bot API
-10.5, after the UTF-16 entity-offset verification is complete.
+The Bot API 10.5 core candidate `0.17.0-rc.3` adds a checked UTF-16 entity
+offset map and strict entity parsing with indexed diagnostics. The existing
+best-effort parser remains available. See the
+[release notes](../../docs/releases/core-0.17.0-rc.3.md).
 
 [`teloxide`]: https://docs.rs/teloxide
 [Telegram Bot API]: https://core.telegram.org/bots/api

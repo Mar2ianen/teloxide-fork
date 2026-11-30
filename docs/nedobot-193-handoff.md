@@ -51,15 +51,14 @@
   584 core tests and the 12 focused unblock tests. Formatting, Clippy, examples,
   no-default-features, rustdoc, workspace tests, UTF-16 differential/oracle
   checks, and bounded fuzz smoke also passed as recorded in the task evidence.
-- `scripts/check_utf16_formal_gate.sh` passed earlier on the candidate commit,
-  including its negative tests. On the final PR head, `lake build Proofs`
-  completed (1,814 jobs), the obligation-manifest check passed, the kernel axiom
-  audit passed for 41 public theorems and four transitively covered private
-  helpers, and both production-source-link checks passed. The full gate and
-  strict extracted-code build could not be rerun in this environment because
-  the `cargo-lean-rust` CLI is not installed (`cargo: no such command:
-  lean-rust`). The proofs cover the extracted UTF-16 and actor-policy
-  functions, **not** Serde/parser glue, which is covered by Rust tests.
+- The full `scripts/check_utf16_formal_gate.sh` passed on the final PR head
+  under the pinned CI Nix flake (`cargo-lean-rust 0.5.0`, `lean-rust 0.5.0`,
+  Lean 4.35.0), including its negative mutation scenarios and final restoration
+  checks. The preceding `cargo lean-rust extract` produced the same four
+  reviewed obligations; strict extracted-code build, kernel axiom audit, and
+  production-source-link checks passed. The proofs cover the extracted UTF-16
+  and actor-policy functions, **not** Serde/parser glue, which is covered by
+  Rust tests.
 - `scripts/check_utf16_package_preflight.sh` passed: the `teloxide-core`
   package archive contained 523 listed files and excluded Lean/Aeneas/UCD
   verification artifacts.

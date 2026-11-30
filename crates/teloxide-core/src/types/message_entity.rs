@@ -2,6 +2,7 @@ use std::ops::Range;
 
 use serde::{Deserialize, Serialize};
 
+use super::utf16_offset::{byte_offset_in, byte_range_in};
 use crate::types::{CustomEmojiId, User, UserId};
 
 /// This object represents one special entity in a text message.
@@ -57,7 +58,15 @@ impl Utf16OffsetMap {
     /// Builds an offset map for `text`.
     #[must_use]
     pub fn new(text: &str) -> Self {
-        let mut boundaries = Vec::with_capacity(text.chars().count().saturating_add(1));
+        // For short strings, byte length is a cheap upper bound and avoids a
+        // separate character-count pass. Keep long-string allocation exact so
+        // non-ASCII text does not cause disproportionate over-allocation.
+        let boundary_capacity = if text.len() <= 64 {
+            text.len().saturating_add(1)
+        } else {
+            text.chars().count().saturating_add(1)
+        };
+        let mut boundaries = Vec::with_capacity(boundary_capacity);
         let (mut utf16, mut utf8) = (0, 0);
         for character in text.chars() {
             boundaries.push((utf16, utf8));
@@ -72,10 +81,7 @@ impl Utf16OffsetMap {
     /// character boundary within the mapped text.
     #[must_use]
     pub fn byte_offset(&self, utf16: usize) -> Option<usize> {
-        self.boundaries
-            .binary_search_by_key(&utf16, |&(unit, _)| unit)
-            .ok()
-            .map(|index| self.boundaries[index].1)
+        byte_offset_in(&self.boundaries, utf16)
     }
 
     /// Converts a non-empty UTF-16 range to a UTF-8 byte range. Returns
@@ -83,11 +89,8 @@ impl Utf16OffsetMap {
     /// offsets inside a surrogate pair.
     #[must_use]
     pub fn range(&self, offset: usize, length: usize) -> Option<Range<usize>> {
-        if length == 0 {
-            return None;
-        }
-        let end = offset.checked_add(length)?;
-        Some(self.byte_offset(offset)?..self.byte_offset(end)?)
+        let (start, end) = byte_range_in(&self.boundaries, offset, length)?;
+        Some(start..end)
     }
 }
 
@@ -380,10 +383,676 @@ pub enum MessageEntityKind {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
     use cool_asserts::assert_matches;
-    use proptest::prelude::*;
+    use proptest::{prelude::*, test_runner::Config};
     use MessageEntityKind::*;
+
+    const PINNED_UCD_CASES: &str = include_str!("../../tests/data/utf16_unicode_17_0_0.tsv");
+    const SEMANTIC_CASES: &str = include_str!("../../tests/data/utf16_semantic_seeds.json");
+
+    fn oracle_boundaries(text: &str) -> Vec<(usize, usize)> {
+        let mut boundaries = Vec::with_capacity(text.chars().count() + 1);
+        let mut utf16 = 0;
+        for (byte, character) in text.char_indices() {
+            boundaries.push((utf16, byte));
+            let mut encoded = [0; 2];
+            utf16 += character.encode_utf16(&mut encoded).len();
+        }
+        boundaries.push((utf16, text.len()));
+        boundaries
+    }
+
+    fn oracle_offset(boundaries: &[(usize, usize)], utf16: usize) -> Option<usize> {
+        boundaries.iter().find(|(unit, _)| *unit == utf16).map(|(_, byte)| *byte)
+    }
+
+    fn oracle_lossy_range(
+        boundaries: &[(usize, usize)],
+        offset: usize,
+        length: usize,
+    ) -> Option<Range<usize>> {
+        let end = offset.checked_add(length)?;
+        if length == 0 {
+            let byte = oracle_offset(boundaries, offset)?;
+            Some(byte..byte)
+        } else {
+            Some(oracle_offset(boundaries, offset)?..oracle_offset(boundaries, end)?)
+        }
+    }
+
+    fn oracle_checked_range(
+        boundaries: &[(usize, usize)],
+        offset: usize,
+        length: usize,
+    ) -> Result<Range<usize>, EntityRangeError> {
+        if length == 0 {
+            return Err(EntityRangeError::Empty);
+        }
+        let end = offset.checked_add(length).ok_or(EntityRangeError::Overflow)?;
+        let start = oracle_offset(boundaries, offset).ok_or(EntityRangeError::InvalidBoundary)?;
+        let end = oracle_offset(boundaries, end).ok_or(EntityRangeError::InvalidBoundary)?;
+        Ok(start..end)
+    }
+
+    fn kind_strategy() -> impl Strategy<Value = MessageEntityKind> {
+        let user = User {
+            id: UserId(987_654_321),
+            is_bot: false,
+            first_name: "property".to_owned(),
+            last_name: Some("payload".to_owned()),
+            username: Some("utf16_property".to_owned()),
+            language_code: Some("en".to_owned()),
+            is_premium: true,
+            added_to_attachment_menu: false,
+        };
+        prop_oneof![
+            Just(Bold),
+            Just(Italic),
+            Just(Code),
+            Just(Unknown),
+            Just(Pre { language: Some("rust".to_owned()) }),
+            Just(TextLink {
+                url: "https://example.com/property".parse().expect("static URL is valid"),
+            }),
+            Just(TextMention { user }),
+            Just(CustomEmoji { custom_emoji_id: CustomEmojiId("property-emoji".to_owned()) }),
+            Just(DateTime { unix_time: Some(-123), date_time_format: Some("r".to_owned()) }),
+        ]
+    }
+
+    fn offset_strategy(utf16_len: usize) -> impl Strategy<Value = usize> {
+        prop_oneof![
+            6 => 0..=utf16_len.saturating_add(1),
+            1 => Just(usize::MAX),
+            1 => Just(usize::MAX.saturating_sub(1)),
+            1 => any::<u16>().prop_map(usize::from),
+        ]
+    }
+
+    fn length_strategy(utf16_len: usize) -> impl Strategy<Value = usize> {
+        prop_oneof![
+            5 => 0..=utf16_len.saturating_add(1),
+            1 => Just(0),
+            1 => Just(1),
+            1 => Just(usize::MAX),
+            1 => any::<u16>().prop_map(usize::from),
+        ]
+    }
+
+    fn edge_scalar_text() -> String {
+        [0x007F, 0x0080, 0x07FF, 0x0800, 0xD7FF, 0xE000, 0xFFFF, 0x10000, 0x10FFFF]
+            .into_iter()
+            .map(|scalar| char::from_u32(scalar).expect("listed value is a Unicode scalar"))
+            .collect()
+    }
+
+    fn script_scalar_groups() -> Vec<(String, Vec<char>)> {
+        let mut groups = BTreeMap::<String, Vec<char>>::new();
+        for (line_number, line) in PINNED_UCD_CASES.lines().enumerate() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (category, encoded) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("fixture line {} has no tab", line_number + 1));
+            let Some(script) = category.strip_prefix("script:") else {
+                continue;
+            };
+            let scalars = encoded.split_ascii_whitespace().map(|codepoint| {
+                let value = u32::from_str_radix(codepoint, 16)
+                    .unwrap_or_else(|error| panic!("invalid U+{codepoint}: {error}"));
+                char::from_u32(value)
+                    .unwrap_or_else(|| panic!("script fixture contains U+{value:04X}"))
+            });
+            groups.entry(script.to_owned()).or_default().extend(scalars);
+        }
+
+        let groups = groups.into_iter().collect::<Vec<_>>();
+        assert!(!groups.is_empty(), "pinned UCD fixture has no Script representatives");
+        assert!(
+            groups.iter().all(|(_, representatives)| !representatives.is_empty()),
+            "every sampled Script must have at least one scalar representative"
+        );
+        groups
+    }
+
+    fn script_scalar_strategy(groups: Vec<(String, Vec<char>)>) -> impl Strategy<Value = char> {
+        prop::sample::select(groups)
+            .prop_flat_map(|(_, representatives)| prop::sample::select(representatives))
+    }
+
+    fn script_aware_text_strategy() -> impl Strategy<Value = String> {
+        let groups = script_scalar_groups();
+        let mixed_script_groups = groups.clone();
+        prop_oneof![
+            3 => prop::sample::select(groups).prop_flat_map(|(_, representatives)| {
+                prop::collection::vec(prop::sample::select(representatives), 1..128)
+                    .prop_map(|characters| characters.into_iter().collect())
+            }),
+            1 => prop::collection::vec(script_scalar_strategy(mixed_script_groups), 1..128)
+                .prop_map(|characters| characters.into_iter().collect()),
+        ]
+    }
+
+    fn text_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![
+            2 => prop::collection::vec(any::<char>(), 1..128)
+                .prop_map(|characters| characters.into_iter().collect()),
+            3 => script_aware_text_strategy(),
+            1 => Just(edge_scalar_text()),
+        ]
+    }
+
+    fn maybe_text_strategy() -> impl Strategy<Value = String> {
+        prop_oneof![1 => Just(String::new()), 4 => text_strategy()]
+    }
+
+    fn entity_case_strategy() -> impl Strategy<Value = (String, Vec<MessageEntity>)> {
+        text_strategy().prop_flat_map(|text| {
+            let utf16_len = text.chars().map(char::len_utf16).sum::<usize>();
+            prop::collection::vec(
+                (kind_strategy(), offset_strategy(utf16_len), length_strategy(utf16_len)),
+                0..24,
+            )
+            .prop_map(move |specs| {
+                (
+                    text.clone(),
+                    specs
+                        .into_iter()
+                        .map(|(kind, offset, length)| MessageEntity { kind, offset, length })
+                        .collect(),
+                )
+            })
+        })
+    }
+
+    fn codepoint_diagnostic(text: &str) -> String {
+        text.chars()
+            .map(|character| format!("U+{:04X}", u32::from(character)))
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
+    fn fixture_cases() -> Vec<(String, String)> {
+        let mut cases = Vec::new();
+        for (line_number, line) in PINNED_UCD_CASES.lines().enumerate() {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (category, encoded) = line
+                .split_once('\t')
+                .unwrap_or_else(|| panic!("fixture line {} has no tab", line_number + 1));
+            let text = encoded
+                .split_ascii_whitespace()
+                .map(|codepoint| {
+                    let value = u32::from_str_radix(codepoint, 16)
+                        .unwrap_or_else(|error| panic!("invalid U+{codepoint}: {error}"));
+                    char::from_u32(value)
+                        .unwrap_or_else(|| panic!("fixture contains non-scalar U+{value:04X}"))
+                })
+                .collect::<String>();
+            assert!(
+                !text.is_empty(),
+                "fixture line {} ({category}) must contain a scalar",
+                line_number + 1
+            );
+            cases.push((category.to_owned(), text));
+        }
+        cases
+    }
+
+    fn semantic_cases() -> Vec<(String, String)> {
+        let json: serde_json::Value =
+            serde_json::from_str(SEMANTIC_CASES).expect("checked-in semantic JSON is valid");
+        assert_eq!(json["format_version"], 1);
+        assert_eq!(json["unicode_version"], "17.0.0");
+        json["cases"]
+            .as_array()
+            .expect("semantic cases are an array")
+            .iter()
+            .map(|case| {
+                let id = case["id"].as_str().expect("semantic case has an id").to_owned();
+                let text = case["codepoints"]
+                    .as_array()
+                    .expect("semantic case has codepoints")
+                    .iter()
+                    .map(|value| {
+                        let codepoint = value.as_str().expect("codepoint is a hexadecimal string");
+                        let scalar = u32::from_str_radix(codepoint, 16)
+                            .unwrap_or_else(|error| panic!("invalid U+{codepoint}: {error}"));
+                        char::from_u32(scalar)
+                            .unwrap_or_else(|| panic!("semantic seed contains U+{scalar:04X}"))
+                    })
+                    .collect::<String>();
+                assert!(!text.is_empty(), "semantic case {id} is not empty");
+                (format!("semantic:{id}"), text)
+            })
+            .collect()
+    }
+
+    fn check_unicode_fixture_case(category: &str, text: &str) {
+        let diagnostic = format!("{category} [{}]", codepoint_diagnostic(text));
+        let boundaries = oracle_boundaries(text);
+        let utf16_len = boundaries.last().expect("there is an end boundary").0;
+        let map = Utf16OffsetMap::new(text);
+
+        for utf16 in 0..=utf16_len {
+            assert_eq!(
+                map.byte_offset(utf16),
+                oracle_offset(&boundaries, utf16),
+                "offset {utf16} disagrees for {diagnostic}"
+            );
+        }
+        assert_eq!(map.byte_offset(utf16_len + 1), None, "out of bounds: {diagnostic}");
+        assert_eq!(map.byte_offset(usize::MAX), None, "usize::MAX: {diagnostic}");
+        if utf16_len == 0 {
+            assert_eq!(map.range(0, utf16_len), None, "empty full range: {diagnostic}");
+        } else {
+            assert_eq!(map.range(0, utf16_len), Some(0..text.len()), "full range: {diagnostic}");
+        }
+
+        let mut valid_entities = Vec::with_capacity(text.chars().count() + 3);
+        for (index, pair) in boundaries.windows(2).enumerate() {
+            let (offset, start) = pair[0];
+            let (end_offset, end) = pair[1];
+            valid_entities.push(MessageEntity::new(
+                if index % 2 == 0 { Bold } else { Italic },
+                offset,
+                end_offset - offset,
+            ));
+            assert_eq!(
+                map.range(offset, end_offset - offset),
+                Some(start..end),
+                "scalar range {index}: {diagnostic}"
+            );
+        }
+
+        // Preserve unsorted order, duplicate ranges, and overlapping ranges;
+        // this mapper deliberately does not impose entity-tree semantics.
+        if utf16_len != 0 {
+            let first_scalar = boundaries[1].0;
+            valid_entities.push(MessageEntity::new(Bold, 0, first_scalar));
+            valid_entities.push(MessageEntity::new(Code, 0, utf16_len));
+        }
+        valid_entities.reverse();
+
+        let checked = MessageEntityRef::parse_checked(text, &valid_entities)
+            .unwrap_or_else(|error| panic!("valid fixture batch failed ({diagnostic}): {error:?}"));
+        let lossy = MessageEntityRef::parse_lossy(text, &valid_entities);
+        assert_eq!(MessageEntityRef::parse(text, &valid_entities), lossy, "{diagnostic}");
+        assert_eq!(checked.len(), valid_entities.len(), "{diagnostic}");
+        for (entity, parsed) in valid_entities.iter().zip(&checked) {
+            let expected = oracle_checked_range(&boundaries, entity.offset, entity.length)
+                .expect("generated fixture entity uses valid endpoints");
+            assert_eq!(parsed.range(), expected, "{diagnostic}");
+            assert_eq!(parsed.kind(), &entity.kind, "{diagnostic}");
+            assert_eq!(parsed.text(), &text[expected], "{diagnostic}");
+        }
+
+        // Try a one-unit range at every offset. It is valid only if both
+        // endpoints are scalar boundaries; this includes each surrogate-pair
+        // interior and the out-of-bounds endpoint.
+        let offset_entities = (0..=utf16_len)
+            .map(|offset| MessageEntity::new(Underline, offset, 1))
+            .collect::<Vec<_>>();
+        let expected_lossy = offset_entities
+            .iter()
+            .filter_map(|entity| {
+                oracle_lossy_range(&boundaries, entity.offset, entity.length)
+                    .map(|range| (range, &entity.kind))
+            })
+            .collect::<Vec<_>>();
+        let actual_lossy = MessageEntityRef::parse_lossy(text, &offset_entities);
+        assert_eq!(actual_lossy.len(), expected_lossy.len(), "{diagnostic}");
+        for (actual, (range, kind)) in actual_lossy.iter().zip(expected_lossy) {
+            assert_eq!(actual.range(), range, "{diagnostic}");
+            assert_eq!(actual.kind(), kind, "{diagnostic}");
+            assert_eq!(actual.text(), &text[range], "{diagnostic}");
+        }
+        let expected_checked = offset_entities
+            .iter()
+            .enumerate()
+            .map(|(index, entity)| {
+                oracle_checked_range(&boundaries, entity.offset, entity.length)
+                    .map(|range| (range, &entity.kind))
+                    .map_err(|reason| EntityParseError { entity_index: index, reason })
+            })
+            .collect::<Result<Vec<_>, _>>();
+        match (MessageEntityRef::parse_checked(text, &offset_entities), expected_checked) {
+            (Ok(actual), Ok(expected)) => {
+                assert_eq!(actual.len(), expected.len(), "{diagnostic}");
+            }
+            (Err(actual), Err(expected)) => assert_eq!(actual, expected, "{diagnostic}"),
+            (actual, expected) => {
+                panic!("checked fixture mismatch ({diagnostic}): {actual:?} vs {expected:?}")
+            }
+        }
+
+        let empty_entities = boundaries
+            .iter()
+            .map(|(offset, _)| MessageEntity::new(Italic, *offset, 0))
+            .collect::<Vec<_>>();
+        let empty_lossy = MessageEntityRef::parse_lossy(text, &empty_entities);
+        assert_eq!(empty_lossy.len(), boundaries.len(), "{diagnostic}");
+        assert!(
+            empty_lossy.iter().all(|entity| entity.range().is_empty()),
+            "legacy lossy parsing must retain valid zero-length ranges ({diagnostic})"
+        );
+        assert_eq!(
+            MessageEntityRef::parse_checked(text, &empty_entities).unwrap_err(),
+            EntityParseError { entity_index: 0, reason: EntityRangeError::Empty },
+            "{diagnostic}"
+        );
+    }
+
+    #[test]
+    fn pinned_unicode_17_fixture_covers_all_script_and_sequence_cases() {
+        let cases = fixture_cases();
+        let semantic = semantic_cases();
+        assert_eq!(cases.len(), 5_968, "pinned UCD fixture count changed");
+        assert_eq!(semantic.len(), 31, "fixed semantic seeds changed");
+        let script_groups = script_scalar_groups();
+        assert_eq!(script_groups.len(), 174, "pinned Script profile count changed");
+        assert!(script_groups.iter().all(|(_, representatives)| !representatives.is_empty()));
+
+        let mut categories = std::collections::BTreeSet::new();
+        for (category, text) in &cases {
+            categories.insert(category.as_str());
+            check_unicode_fixture_case(category, text);
+        }
+        for (category, text) in &semantic {
+            check_unicode_fixture_case(category, text);
+        }
+
+        for required in [
+            "script:Common",
+            "script:Inherited",
+            "script:Latin",
+            "script:Cyrillic",
+            "script:Hebrew",
+            "script:Arabic",
+            "script:Han",
+            "script:Hangul",
+            "general-category:Cn",
+            "grapheme-break-vector",
+            "normalization:c1",
+            "bidi-character-vector",
+            "emoji:fully-qualified",
+            "emoji:component",
+        ] {
+            assert!(categories.contains(required), "pinned corpus lacks {required}");
+        }
+    }
+
+    #[test]
+    fn utf8_byte_thresholds_and_large_synthetic_texts_keep_exact_ranges() {
+        for byte_len in [0, 1, 2, 63, 64, 65] {
+            let text = match byte_len {
+                0 => String::new(),
+                1 => "a".to_owned(),
+                2 => "é".to_owned(),
+                63 => format!("{}é", "a".repeat(61)),
+                64 => format!("{}😀", "a".repeat(60)),
+                65 => format!("{}😀a", "a".repeat(60)),
+                _ => unreachable!(),
+            };
+            assert_eq!(text.len(), byte_len);
+            check_unicode_fixture_case("utf8-byte-threshold", &text);
+        }
+
+        for scalar_count in [1_024, 4_096, 16_384] {
+            let text = (0..scalar_count)
+                .map(|index| match index % 4 {
+                    0 => '🦀',
+                    1 => 'א',
+                    2 => '中',
+                    _ => 'a',
+                })
+                .collect::<String>();
+            let boundaries = oracle_boundaries(&text);
+            let map = Utf16OffsetMap::new(&text);
+            let (utf16_len, byte_len) = *boundaries.last().unwrap();
+            assert_eq!(map.byte_offset(0), Some(0));
+            assert_eq!(map.byte_offset(utf16_len), Some(byte_len));
+            assert_eq!(map.range(0, utf16_len), Some(0..byte_len));
+            assert_eq!(map.byte_offset(utf16_len + 1), None);
+        }
+    }
+
+    #[test]
+    fn prefix_and_suffix_concatenation_preserve_existing_scalar_boundaries() {
+        let prefix = "עברית😀";
+        let source = "e\u{0301}👩‍💻中";
+        let suffix = "\u{0000}العربية🧑🏽‍🚀";
+        let source_map = Utf16OffsetMap::new(source);
+        let prefix_map = Utf16OffsetMap::new(&format!("{prefix}{source}"));
+        let suffix_map = Utf16OffsetMap::new(&format!("{source}{suffix}"));
+        let prefix_utf16 = prefix.encode_utf16().count();
+        let prefix_bytes = prefix.len();
+
+        for (utf16, byte) in oracle_boundaries(source) {
+            assert_eq!(prefix_map.byte_offset(prefix_utf16 + utf16), Some(prefix_bytes + byte));
+            assert_eq!(suffix_map.byte_offset(utf16), Some(byte));
+            assert_eq!(source_map.byte_offset(utf16), Some(byte));
+        }
+    }
+
+    proptest! {
+        #![proptest_config(Config {
+            cases: if std::env::var_os("TELOXIDE_DEEP_TESTING").is_some() {
+                2_048
+            } else {
+                512
+            },
+            failure_persistence: None,
+            ..Config::default()
+        })]
+        #[test]
+        fn prefix_and_suffix_metamorphic_property(
+            prefix in maybe_text_strategy(),
+            source in maybe_text_strategy(),
+            suffix in maybe_text_strategy(),
+        ) {
+            let prefixed = format!("{prefix}{source}");
+            let suffixed = format!("{source}{suffix}");
+            let prefix_map = Utf16OffsetMap::new(&prefixed);
+            let suffix_map = Utf16OffsetMap::new(&suffixed);
+            let prefix_utf16 = prefix.encode_utf16().count();
+            let prefix_bytes = prefix.len();
+
+            for (utf16, byte) in oracle_boundaries(&source) {
+                prop_assert_eq!(
+                    prefix_map.byte_offset(prefix_utf16 + utf16),
+                    Some(prefix_bytes + byte),
+                );
+                prop_assert_eq!(suffix_map.byte_offset(utf16), Some(byte));
+                if utf16 != 0 {
+                    prop_assert_eq!(
+                        prefix_map.range(prefix_utf16, utf16),
+                        Some(prefix_bytes..prefix_bytes + byte),
+                    );
+                    prop_assert_eq!(suffix_map.range(0, utf16), Some(0..byte));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nfc_nfd_and_grapheme_internal_scalar_boundaries_are_not_normalized() {
+        let nfc = "é";
+        let nfd = "e\u{0301}";
+        assert_ne!(nfc, nfd);
+        assert_eq!(Utf16OffsetMap::new(nfc).byte_offset(1), Some(2));
+        assert_eq!(Utf16OffsetMap::new(nfd).byte_offset(1), Some(1));
+        assert_eq!(Utf16OffsetMap::new(nfd).byte_offset(2), Some(3));
+
+        let combining = "a\u{0301}";
+        let combining_entity = [MessageEntity::new(Bold, 1, 1)];
+        let parsed =
+            MessageEntityRef::parse_checked(combining, &combining_entity).expect("scalar edge");
+        assert_eq!(parsed[0].text(), "\u{0301}");
+
+        let zwj = "👩‍💻";
+        let zwj_entities = [
+            MessageEntity::new(Italic, 0, 2),
+            MessageEntity::new(Underline, 2, 1),
+            MessageEntity::new(Code, 3, 2),
+        ];
+        let parsed = MessageEntityRef::parse_checked(zwj, &zwj_entities)
+            .expect("boundaries inside a ZWJ grapheme are scalar boundaries");
+        assert_eq!(
+            parsed.iter().map(MessageEntityRef::text).collect::<Vec<_>>(),
+            ["👩", "\u{200D}", "💻"]
+        );
+    }
+
+    #[test]
+    #[ignore = "exhaustive Unicode scalar-space check; run in scheduled/manual deep testing"]
+    fn exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges() {
+        const SCALARS_PER_CHUNK: usize = 512;
+        const EXPECTED_SCALAR_COUNT: usize = 1_112_064;
+
+        let mut scalar_count = 0;
+        let mut supplementary_count = 0;
+        let mut scalar_chunk = Vec::with_capacity(SCALARS_PER_CHUNK);
+
+        let check_chunk =
+            |characters: &[char], scalar_count: &mut usize, supplementary_count: &mut usize| {
+                if characters.is_empty() {
+                    return;
+                }
+                let text = characters.iter().collect::<String>();
+                let map = Utf16OffsetMap::new(&text);
+                let mut utf16 = 0;
+                let mut byte = 0;
+
+                for character in characters {
+                    let codepoint = u32::from(*character);
+                    let expected_utf8 = if codepoint <= 0x7F {
+                        1
+                    } else if codepoint <= 0x7FF {
+                        2
+                    } else if codepoint <= 0xFFFF {
+                        3
+                    } else {
+                        4
+                    };
+                    let expected_utf16 = if codepoint <= 0xFFFF { 1 } else { 2 };
+
+                    assert_eq!(
+                        character.len_utf8(),
+                        expected_utf8,
+                        "UTF-8 length mismatch at U+{codepoint:04X}"
+                    );
+                    assert_eq!(
+                        character.len_utf16(),
+                        expected_utf16,
+                        "UTF-16 length mismatch at U+{codepoint:04X}"
+                    );
+                    assert_eq!(
+                        map.byte_offset(utf16),
+                        Some(byte),
+                        "start boundary mismatch at U+{codepoint:04X}"
+                    );
+                    assert_eq!(
+                        map.range(utf16, expected_utf16),
+                        Some(byte..byte + expected_utf8),
+                        "scalar range mismatch at U+{codepoint:04X}"
+                    );
+                    if expected_utf16 == 2 {
+                        assert_eq!(
+                            map.byte_offset(utf16 + 1),
+                            None,
+                            "surrogate interior accepted at U+{codepoint:04X}"
+                        );
+                        *supplementary_count += 1;
+                    }
+                    utf16 += expected_utf16;
+                    byte += expected_utf8;
+                    *scalar_count += 1;
+                }
+
+                assert_eq!(byte, text.len());
+                assert_eq!(map.byte_offset(utf16), Some(byte));
+                assert_eq!(map.byte_offset(utf16 + 1), None);
+                assert_eq!(map.byte_offset(usize::MAX), None);
+                assert_eq!(map.range(0, utf16), Some(0..byte));
+            };
+
+        for codepoint in 0..=0x10_FFFF {
+            let Some(character) = char::from_u32(codepoint) else {
+                continue;
+            };
+            scalar_chunk.push(character);
+            if scalar_chunk.len() == SCALARS_PER_CHUNK {
+                check_chunk(&scalar_chunk, &mut scalar_count, &mut supplementary_count);
+                scalar_chunk.clear();
+            }
+        }
+        check_chunk(&scalar_chunk, &mut scalar_count, &mut supplementary_count);
+
+        assert_eq!(scalar_count, EXPECTED_SCALAR_COUNT);
+        assert_eq!(supplementary_count, 1_048_576);
+    }
+
+    #[test]
+    fn message_entity_ref_accessors_report_utf8_range_and_original_text() {
+        let text = "ab😀z";
+        let entities = [MessageEntity::new(Bold, 2, 2)];
+        let parsed = MessageEntityRef::parse_checked(text, &entities).unwrap();
+        let parsed = &parsed[0];
+
+        assert_eq!(parsed.range(), 2..6);
+        assert_eq!(parsed.start(), 2);
+        assert_eq!(parsed.end(), 6);
+        assert_eq!(parsed.len(), 4);
+        assert_eq!(parsed.message_text(), text);
+        assert_eq!(parsed.text(), "😀");
+    }
+
+    fn guaranteed_valid_batch(text: &str) -> Vec<MessageEntity> {
+        let mut entities = Vec::new();
+        let mut offset = 0;
+        let mut kinds = [
+            Pre { language: Some("rust".to_owned()) },
+            TextLink { url: "https://example.com/valid".parse().expect("static URL is valid") },
+            TextMention {
+                user: User {
+                    id: UserId(1),
+                    is_bot: false,
+                    first_name: "valid".to_owned(),
+                    last_name: None,
+                    username: None,
+                    language_code: None,
+                    is_premium: false,
+                    added_to_attachment_menu: false,
+                },
+            },
+            CustomEmoji { custom_emoji_id: CustomEmojiId("valid-emoji".to_owned()) },
+            DateTime { unix_time: Some(0), date_time_format: Some("t".to_owned()) },
+        ]
+        .into_iter()
+        .cycle();
+        for character in text.chars() {
+            let length = character.len_utf16();
+            entities.push(MessageEntity {
+                kind: kinds.next().expect("cycled iterator is infinite"),
+                offset,
+                length,
+            });
+            offset += length;
+        }
+        entities
+    }
+
+    fn entity_proptest_config() -> Config {
+        let cases =
+            if std::env::var_os("TELOXIDE_DEEP_TESTING").is_some() { 10_000 } else { 2_048 };
+        Config { cases, ..Config::default() }
+    }
 
     #[test]
     fn recursive_kind() {
@@ -602,13 +1271,29 @@ mod tests {
     #[test]
     fn checked_parse_keeps_valid_ranges_and_reports_original_index() {
         let entities = [
+            MessageEntity { kind: Bold, offset: 0, length: 2 },
+            MessageEntity { kind: Italic, offset: 1, length: 1 },
+        ];
+        let err = MessageEntityRef::parse_checked("😀a", &entities).unwrap_err();
+        assert_eq!(
+            err,
+            EntityParseError { entity_index: 1, reason: EntityRangeError::InvalidBoundary }
+        );
+
+        let parsed = MessageEntityRef::parse_checked("😀a", &entities[..1]).unwrap();
+        assert_eq!(parsed[0].text(), "😀");
+
+        let invalid_first = [
             MessageEntity { kind: Bold, offset: 99, length: 1 },
             MessageEntity { kind: Italic, offset: 2, length: 1 },
         ];
-        let err = MessageEntityRef::parse_checked("😀a", &entities).unwrap_err();
-        assert_eq!(err.entity_index, 0);
+        let err = MessageEntityRef::parse_checked("😀a", &invalid_first).unwrap_err();
+        assert_eq!(
+            err,
+            EntityParseError { entity_index: 0, reason: EntityRangeError::InvalidBoundary }
+        );
 
-        let parsed = MessageEntityRef::parse_checked("😀a", &entities[1..]).unwrap();
+        let parsed = MessageEntityRef::parse_checked("😀a", &invalid_first[1..]).unwrap();
         assert_eq!(parsed[0].text(), "a");
     }
 
@@ -624,17 +1309,161 @@ mod tests {
         assert_eq!(map.range(0, 0), None);
     }
 
-    proptest::proptest! {
-        #![proptest_config(proptest::test_runner::Config::with_cases(2048))]
-        #[test]
-        fn offset_map_matches_rust_char_boundaries(text in ".*") {
-            let map = Utf16OffsetMap::new(&text);
-            let mut utf16 = 0usize;
-            for (byte, character) in text.char_indices() {
-                prop_assert_eq!(map.byte_offset(utf16), Some(byte));
-                utf16 += character.len_utf16();
-                prop_assert_eq!(map.byte_offset(utf16), Some(byte + character.len_utf8()));
+    #[test]
+    fn unicode_scalar_encoding_boundaries_and_every_surrogate_split() {
+        let cases = [
+            (0x007F, 1, 1),
+            (0x0080, 2, 1),
+            (0x07FF, 2, 1),
+            (0x0800, 3, 1),
+            (0xD7FF, 3, 1),
+            (0xE000, 3, 1),
+            (0xFFFF, 3, 1),
+            (0x10000, 4, 2),
+            (0x10FFFF, 4, 2),
+        ];
+        let text: String = cases
+            .iter()
+            .map(|(scalar, _, _)| {
+                char::from_u32(*scalar).expect("listed value is a Unicode scalar")
+            })
+            .collect();
+        let map = Utf16OffsetMap::new(&text);
+        let mut utf16 = 0;
+        let mut bytes = 0;
+        for (scalar, expected_utf8, expected_utf16) in cases {
+            let character = char::from_u32(scalar).expect("listed value is a Unicode scalar");
+            assert_eq!(character.len_utf8(), expected_utf8);
+            assert_eq!(character.len_utf16(), expected_utf16);
+            assert_eq!(map.byte_offset(utf16), Some(bytes));
+            if expected_utf16 == 2 {
+                assert_eq!(map.byte_offset(utf16 + 1), None);
             }
+            utf16 += expected_utf16;
+            bytes += expected_utf8;
+        }
+        assert_eq!(bytes, text.len());
+        assert_eq!(Utf16OffsetMap::new(&text).byte_offset(utf16), Some(bytes));
+    }
+
+    proptest! {
+        #![proptest_config(entity_proptest_config())]
+        #[test]
+        fn offset_map_and_parsers_match_independent_oracle(
+            (text, entities) in entity_case_strategy(),
+        ) {
+            let map = Utf16OffsetMap::new(&text);
+            let boundaries = oracle_boundaries(&text);
+            let utf16_len = boundaries.last().unwrap().0;
+
+            // Every integer offset is checked, so every interior position of
+            // every surrogate pair is covered deterministically per text.
+            for utf16 in 0..=utf16_len {
+                prop_assert_eq!(map.byte_offset(utf16), oracle_offset(&boundaries, utf16));
+            }
+            prop_assert_eq!(map.byte_offset(usize::MAX), oracle_offset(&boundaries, usize::MAX));
+
+            let mut scalar_offset = 0;
+            for character in text.chars() {
+                if character.len_utf16() == 2 {
+                    let middle = scalar_offset + 1;
+                    prop_assert_eq!(oracle_offset(&boundaries, middle), None);
+                    prop_assert_eq!(map.byte_offset(middle), None);
+                    for (offset, length) in [(middle, 1), (scalar_offset, 1)] {
+                        let split = [MessageEntity::new(Bold, offset, length)];
+                        prop_assert!(MessageEntityRef::parse_lossy(&text, &split).is_empty());
+                        prop_assert_eq!(
+                            MessageEntityRef::parse_checked(&text, &split).unwrap_err().reason,
+                            EntityRangeError::InvalidBoundary,
+                        );
+                    }
+                }
+                scalar_offset += character.len_utf16();
+            }
+
+            let expected_lossy: Vec<_> = entities
+                .iter()
+                .filter_map(|entity| {
+                    oracle_lossy_range(&boundaries, entity.offset, entity.length)
+                        .map(|range| (range, &entity.kind))
+                })
+                .collect();
+            let actual_lossy = MessageEntityRef::parse_lossy(&text, &entities);
+            let actual_legacy = MessageEntityRef::parse(&text, &entities);
+            prop_assert_eq!(&actual_lossy, &actual_legacy);
+            prop_assert_eq!(actual_lossy.len(), expected_lossy.len());
+            for (actual, (range, kind)) in actual_lossy.iter().zip(expected_lossy) {
+                prop_assert_eq!(actual.range.clone(), range.clone());
+                prop_assert_eq!(actual.kind, kind);
+                prop_assert_eq!(actual.text(), &text[range]);
+            }
+
+            let expected_checked = entities
+                .iter()
+                .enumerate()
+                .map(|(index, entity)| {
+                    oracle_checked_range(&boundaries, entity.offset, entity.length)
+                        .map(|range| (index, range, &entity.kind))
+                        .map_err(|reason| EntityParseError { entity_index: index, reason })
+                })
+                .collect::<Result<Vec<_>, _>>();
+            match (MessageEntityRef::parse_checked(&text, &entities), expected_checked) {
+                (Ok(actual), Ok(expected)) => {
+                    prop_assert_eq!(actual.len(), expected.len());
+                    for (actual, (_, range, kind)) in actual.iter().zip(expected) {
+                        prop_assert_eq!(actual.range.clone(), range.clone());
+                        prop_assert_eq!(actual.kind, kind);
+                        prop_assert_eq!(actual.text(), &text[range]);
+                    }
+                }
+                (Err(actual), Err(expected)) => prop_assert_eq!(actual, expected),
+                (actual, expected) => {
+                    prop_assert!(false, "checked parser mismatch: {actual:?} vs {expected:?}");
+                }
+            }
+
+            // A generated batch of adjacent scalar ranges is always valid,
+            // and exercises payload-bearing kinds independently of random
+            // offset/length choices.
+            let valid_entities = guaranteed_valid_batch(&text);
+            let valid = MessageEntityRef::parse_checked(&text, &valid_entities)
+                .expect("a scalar-by-scalar batch has valid boundaries");
+            prop_assert_eq!(valid.len(), valid_entities.len());
+            for (entity, expected) in valid.iter().zip(&valid_entities) {
+                let expected_range =
+                    oracle_checked_range(&boundaries, expected.offset, expected.length).unwrap();
+                prop_assert_eq!(&entity.range, &expected_range);
+                prop_assert_eq!(entity.text(), &text[expected_range]);
+                prop_assert_eq!(entity.kind(), &expected.kind);
+            }
+
+            // Every range error class is first in batches at several indexes.
+            // This also checks that strict parsing preserves the source index.
+            let first_length =
+                text.chars().next().expect("generated text is non-empty").len_utf16();
+            let valid_entity = MessageEntity::new(Italic, 0, first_length);
+            for (offset, length, reason) in [
+                (usize::MAX, 0, EntityRangeError::Empty),
+                (usize::MAX, 1, EntityRangeError::Overflow),
+                (utf16_len.saturating_add(1), 1, EntityRangeError::InvalidBoundary),
+            ] {
+                let invalid_entity = MessageEntity::new(Bold, offset, length);
+                for invalid_index in [0, 2, 4] {
+                    let batch = (0..5)
+                        .map(|index| {
+                            if index == invalid_index {
+                                invalid_entity.clone()
+                            } else {
+                                valid_entity.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>();
+                    let error = MessageEntityRef::parse_checked(&text, &batch).unwrap_err();
+                    prop_assert_eq!(error.entity_index, invalid_index);
+                    prop_assert_eq!(error.reason, reason);
+                }
+            }
+
             prop_assert_eq!(map.byte_offset(usize::MAX), None);
             prop_assert!(MessageEntityRef::parse_checked(&text, &[]).unwrap().is_empty());
         }

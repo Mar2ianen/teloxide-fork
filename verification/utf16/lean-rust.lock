@@ -1,0 +1,40 @@
+version = 1
+aeneas = "c5eb4a28cef65e0aa27743105308243e535a2a2b"
+charon = "0.1.313"
+
+[[model]]
+rust = "crate::model_byte_offset_in"
+lean = "teloxide_utf16_verification.model_byte_offset_in"
+items = [
+  { rust = "crate::model_byte_offset_in", hash = "sha256:4a749b6e21f766793ca88b96555b539d26da1660ad6fb00a9b7aa0fa46340dbf" },
+  { rust = "crate::utf16_offset::byte_offset_in", hash = "sha256:7a2a8f53c0ff0fbd7b5c4e527723fda628fc8ce3790aaa865723c808cbaf4896" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "utf16_spec.byte_offset"
+spec_block = "crate::utf16_spec"
+spec_hash = "sha256:5f4b69d6dcbd066aafeb4b0027b936c398cafe6525b535275da0a542348f6869"
+hash = "sha256:adb44e702a6c0a1593351db0bef4a50c3361cef16a89be21c1abb418412927ff"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/Utf16.lean:284"
+
+[[model]]
+rust = "crate::model_byte_range_in"
+lean = "teloxide_utf16_verification.model_byte_range_in"
+items = [
+  { rust = "crate::model_byte_range_in", hash = "sha256:4ef6035ec395ac90caf287ac9432c6f47e14b5801602cec9e4e89b6793a04ef5" },
+  { rust = "crate::utf16_offset::byte_offset_in", hash = "sha256:7a2a8f53c0ff0fbd7b5c4e527723fda628fc8ce3790aaa865723c808cbaf4896" },
+  { rust = "crate::utf16_offset::byte_range_in", hash = "sha256:ad139671f9ad6ea2b304cf1dd60960fe5dd85e7e4c23f1c7dda5ef0cfa2a8fa8" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "utf16_spec.byte_range"
+spec_block = "crate::utf16_spec"
+spec_hash = "sha256:5f4b69d6dcbd066aafeb4b0027b936c398cafe6525b535275da0a542348f6869"
+hash = "sha256:669489359c8d8b3e06b6919be7f2befbc2a692fa34d9ae2291394dbea3922c70"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/Utf16.lean:307"

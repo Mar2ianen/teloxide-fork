@@ -1,0 +1,11 @@
+name = "teloxide_utf16_oracle"
+defaultTargets = ["utf16Oracle"]
+
+[[lean_lib]]
+name = "Spec"
+srcDir = "../lean"
+roots = ["Spec.AxiomAudit", "Spec.Utf16"]
+
+[[lean_exe]]
+name = "utf16Oracle"
+root = "Utf16Oracle"

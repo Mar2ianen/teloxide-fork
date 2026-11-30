@@ -1,6 +1,6 @@
 [package]
 name = "teloxide-core"
-version = "0.17.0-rc.2"
+version = "0.17.0-rc.3"
 description = "Core part of the `teloxide` library - telegram bot API client"
 
 rust-version.workspace = true
@@ -8,6 +8,7 @@ edition.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
+exclude = ["lean/**"]
 
 documentation = "https://docs.rs/teloxide-core/"
 readme = "README.md"
@@ -145,3 +146,11 @@ required-features = [
     "erased",
     "trace_adaptor",
 ]
+
+[[bench]]
+name = "utf16_entity_parse"
+harness = false
+
+[[bench]]
+name = "utf16_entity_allocations"
+harness = false

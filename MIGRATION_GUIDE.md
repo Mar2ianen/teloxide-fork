@@ -3,6 +3,18 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core 0.17.0-rc.3 — checked UTF-16 entity offsets
+
+Telegram entity offsets and lengths are UTF-16 code units, while Rust string
+ranges use UTF-8 byte offsets. `MessageEntityRef::parse_checked(text, entities)`
+converts valid ranges and returns the first malformed range as an
+`EntityParseError` with the original entity index and reason. It rejects empty,
+overflowed, out-of-bounds, and surrogate-splitting ranges.
+
+The existing `MessageEntityRef::parse` remains best-effort: it skips ranges
+that cannot be mapped and retains its historical empty-entity behavior. Use
+`parse_checked` when malformed input must be reported rather than ignored.
+
 ## 0.21.0-rc.2 - 2026-11-23
 
 ### Bot API 10.5

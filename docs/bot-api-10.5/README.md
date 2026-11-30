@@ -29,6 +29,8 @@ coverage.
 | Invited users | Added optional `WriteAccessAllowed::inviter` for owner invitations. |
 | Expandable quotes | Replaced quote `text` with rich `blocks` in incoming and input quote models; nested input blocks use existing recursive request validation. |
 
-The 10.5 release candidate is prepared on `release/bot-api-10-5-rc2` and
-must pass release CI before immutable tags are created. This audit verifies
-the published API contract snapshot, not live Telegram behavior.
+The Bot API 10.5 facade/core candidate is tagged as `v0.21.0-rc.2` and
+`core-v0.17.0-rc.2`; its GitHub prerelease is separate from crates.io
+availability. A core-only `0.17.0-rc.3` candidate adds checked UTF-16 entity
+offset mapping. This audit verifies the frozen API contract snapshot, not live
+Telegram behavior or complete coverage of the inherited API surface.

@@ -25,7 +25,7 @@
 | NB-04 — Additive common fields, duplicate keys, and ownership | **In progress; do not close yet.** The candidate preserves unrecognized top-level fields on known common messages through `MessageCommon::api_kwargs`, rejects collisions with schema-known fields, and rejects duplicate decoded keys at Message/Update boundaries. Regressions cover typed-text ownership, extension-map mutation rejection, all Message schema keys, duplicate escaped keys, and semantic roundtrips: `nb04_unknown_common_fields_are_preserved_with_known_text`, `nb04_extension_owner_rejects_every_message_schema_field`, and `nb04_duplicate_decoded_keys_are_rejected_at_the_message_boundary`. The field-ownership policy helper is source-linked and formally proved, but the Serde/duplicate-key boundary is runtime-tested only. Immutable consumer verification remains blocked; keep NB-04 open. |
 | NB-05 — Rich content and nested message roundtrips | **Closed in teloxide.** Expandable blockquotes (including nested blocks), rich content in a full message, and a nested reply retain typed semantics through a canonical serialize/deserialize roundtrip. If legacy `text` and canonical `blocks` coexist, typed `blocks` wins; the core does not claim to retain the application-owned legacy projection. Regression: `nb05_expandable_quotes_and_nested_messages_roundtrip_at_the_core_boundary`. |
 | NB-06 — Preserve RC3 UTF-16 owner/API | **Preserved; no new UTF-16 implementation.** The RC3 `src/types/message_entity.rs` implementation and UTF-16 specification are unchanged. The six Aeneas obligations cover the existing UTF-16 models plus source-linked actor/message-policy selectors. Extraction and `cargo lean-rust check` proved all six; strict build, 55-public-theorem axiom audit, source-link checks, and the full negative-mutation gate passed. The generated EOF normalizer now runs after `lean-rust check`, which otherwise reintroduces an extra blank line in `LeanRustGen/Csimp.lean`. New Serde/parser glue is not formally verified. |
-| NB-07 — Immutable dependency/delta/release evidence | **19-file audit complete; immutable consumer cutover remains open.** See [`nedobot-vendor-delta-audit.md`](nedobot-vendor-delta-audit.md) for canonical/vendor/candidate blob IDs, semantic classifications, and evidence. Antispam revision [`5d5efce7f73dd107eca2381fe88a969616ff0112`](https://github.com/Mar2ianen/teloxide-antispam/commit/5d5efce7f73dd107eca2381fe88a969616ff0112) is pushed on `fix/teloxide-url-core-rc3`; it pins `teloxide-url 0.1.0` to teloxide-fork SHA `80f652aa037a5fd48ad7b0972b5b44a1d665d122`. The exact lock identities are `teloxide 0.21.0-rc.2` and `teloxide-core 0.17.0-rc.3`, both from that same SHA; RC3 is the core package version, not the `teloxide` package version. The antispam feature matrix, Clippy, fuzz-manifest check, and Python tests pass. NedoBot still points at antispam `c1e00f5`, so its immutable dependency graph has not been cut over. No NedoBot change or release action was made. |
+| NB-07 — Immutable dependency/delta/release evidence | **19-file audit complete; immutable consumer cutover remains open.** See [`nedobot-vendor-delta-audit.md`](nedobot-vendor-delta-audit.md) for canonical/vendor/candidate blob IDs, semantic classifications, and evidence. Antispam revision [`5d5efce7f73dd107eca2381fe88a969616ff0112`](https://github.com/Mar2ianen/teloxide-antispam/commit/5d5efce7f73dd107eca2381fe88a969616ff0112) is pushed on `fix/teloxide-url-core-rc3`; it pins `teloxide-url 0.1.0` to teloxide-fork SHA `80f652aa037a5fd48ad7b0972b5b44a1d665d122`. The exact lock identities are `teloxide 0.21.0-rc.2` and `teloxide-core 0.17.0-rc.3`, both from that same SHA; RC3 is the core package version, not the `teloxide` package version. The antispam feature matrix, Clippy, fuzz-manifest check, Python tests, and GitHub CI run `46505269362` pass. NedoBot still points at antispam `c1e00f5`, so its immutable dependency graph has not been cut over. No NedoBot change or release action was made. |
 
 ## Compatibility and preservation contract
 
@@ -108,10 +108,16 @@
   negative gate in the Nix toolchain
   passed all baseline, mutation, and restored-final checks. Nix emitted a
   non-blocking HTTP 401 warning for the optional `tg-owt` Cachix cache; the
-  required build and gate completed successfully.
+  required build and gate completed successfully. The exact clean-checkout
+  workflow sequence was also run on committed candidate `3aa20775` and left no
+  tracked or untracked changes. Its strict Lean build emits non-blocking
+  `dead_code` warnings for shared message-policy constants not referenced by
+  the smaller extraction harness.
 - `scripts/check_utf16_package_preflight.sh` passed: the `teloxide-core`
   package archive contained 525 listed files and excluded Lean/Aeneas/UCD
-  verification artifacts.
+  verification artifacts. Cargo also reported the existing locked
+  `chacha20 v0.10.1` yanked-version warning; the package preflight succeeded
+  without changing the lockfile.
 - The exact NedoBot #193 head previously passed downstream all-target check,
   Clippy, and tests with local-path patches (804 passed, 16 ignored). This is
   compatibility evidence only; it does not establish an immutable Git

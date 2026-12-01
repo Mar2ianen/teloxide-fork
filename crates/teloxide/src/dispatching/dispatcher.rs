@@ -532,16 +532,29 @@ where
             }
         };
 
-        if let UpdateKind::Error(err) = &upd.kind {
-            let raw_fields = err.as_object().map_or(0, serde_json::Map::len);
-            log::error!(
-                "Cannot parse update {:?} ({} raw fields retained; payload omitted from logs). \
-                 This may be a bug in teloxide-core; please open an issue here: \
-                 https://github.com/teloxide/teloxide/issues.",
-                upd.id,
-                raw_fields,
-            );
-            return;
+        match &upd.kind {
+            UpdateKind::Malformed(raw) => {
+                log::error!(
+                    "Cannot parse update {:?} ({} raw bytes quarantined; payload omitted from logs). \
+                     This may be a bug in teloxide-core; please open an issue here: \
+                     https://github.com/teloxide/teloxide/issues.",
+                    upd.id,
+                    raw.raw_len_bytes(),
+                );
+                return;
+            }
+            UpdateKind::Error(raw) => {
+                let raw_fields = raw.as_object().map_or(0, serde_json::Map::len);
+                log::error!(
+                    "Cannot parse update {:?} ({} raw fields retained; payload omitted from logs). \
+                     This may be a bug in teloxide-core; please open an issue here: \
+                     https://github.com/teloxide/teloxide/issues.",
+                    upd.id,
+                    raw_fields,
+                );
+                return;
+            }
+            _ => {}
         }
 
         let key = match std::panic::catch_unwind(AssertUnwindSafe(|| (self.distribution_f)(&upd))) {

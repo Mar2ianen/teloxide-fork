@@ -18,204 +18,156 @@ impl<'de> Deserialize<'de> for UniqueJsonValue {
     where
         D: Deserializer<'de>,
     {
-        Value::deserialize(UniqueJsonDeserializer(deserializer)).map(Self)
+        deserializer.deserialize_any(UniqueValueVisitor).map(Self)
     }
 }
 
-struct UniqueJsonDeserializer<D>(D);
+struct UniqueValueVisitor;
 
-impl<'de, D> Deserializer<'de> for UniqueJsonDeserializer<D>
-where
-    D: Deserializer<'de>,
-{
-    type Error = D::Error;
-
-    fn deserialize_any<V>(self, visitor: V) -> Result<V::Value, Self::Error>
-    where
-        V: Visitor<'de>,
-    {
-        self.0.deserialize_any(UniqueJsonVisitor(visitor))
-    }
-
-    serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
-        bytes byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct
-        map struct enum identifier ignored_any
-    }
-}
-
-struct UniqueJsonVisitor<V>(V);
-
-macro_rules! delegate_visit {
-    ($($method:ident($value_type:ty)),* $(,)?) => {
-        $(
-            fn $method<E>(self, value: $value_type) -> Result<Self::Value, E>
-            where
-                E: de::Error,
-            {
-                self.0.$method(value)
-            }
-        )*
-    };
-}
-
-impl<'de, V> Visitor<'de> for UniqueJsonVisitor<V>
-where
-    V: Visitor<'de>,
-{
-    type Value = V::Value;
+impl<'de> Visitor<'de> for UniqueValueVisitor {
+    type Value = Value;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.0.expecting(formatter)
+        formatter.write_str("a JSON value with unique decoded object keys")
     }
 
-    delegate_visit! {
-        visit_bool(bool),
-        visit_i8(i8),
-        visit_i16(i16),
-        visit_i32(i32),
-        visit_i64(i64),
-        visit_i128(i128),
-        visit_u8(u8),
-        visit_u16(u16),
-        visit_u32(u32),
-        visit_u64(u64),
-        visit_u128(u128),
-        visit_f32(f32),
-        visit_f64(f64),
-        visit_char(char),
-        visit_str(&str),
-        visit_string(String),
-        visit_bytes(&[u8]),
-        visit_byte_buf(Vec<u8>),
+    fn visit_bool<E>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(Value::Bool(value))
     }
 
-    fn visit_none<E>(self) -> Result<Self::Value, E>
+    fn visit_i64<E>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_i128<E>(self, value: i128) -> Result<Self::Value, E>
     where
         E: de::Error,
     {
-        self.0.visit_none()
+        serde_json::Number::deserialize(de::value::I128Deserializer::<E>::new(value))
+            .map(Value::Number)
+    }
+
+    fn visit_u64<E>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(Value::Number(value.into()))
+    }
+
+    fn visit_u128<E>(self, value: u128) -> Result<Self::Value, E>
+    where
+        E: de::Error,
+    {
+        serde_json::Number::deserialize(de::value::U128Deserializer::<E>::new(value))
+            .map(Value::Number)
+    }
+
+    fn visit_f64<E>(self, value: f64) -> Result<Self::Value, E> {
+        Ok(serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number))
+    }
+
+    fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        Ok(Value::String(value))
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(Value::Null)
     }
 
     fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
     where
         D: Deserializer<'de>,
     {
-        self.0.visit_some(UniqueJsonDeserializer(deserializer))
+        UniqueValueSeed.deserialize(deserializer)
     }
 
-    fn visit_unit<E>(self) -> Result<Self::Value, E>
-    where
-        E: de::Error,
-    {
-        self.0.visit_unit()
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(Value::Null)
     }
 
-    fn visit_newtype_struct<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        self.0.visit_newtype_struct(UniqueJsonDeserializer(deserializer))
-    }
-
-    fn visit_seq<A>(self, sequence: A) -> Result<Self::Value, A::Error>
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
     where
         A: SeqAccess<'de>,
     {
-        self.0.visit_seq(UniqueJsonSeqAccess(sequence))
+        let mut values = Vec::new();
+        while let Some(value) = sequence.next_element_seed(UniqueValueSeed)? {
+            values.push(value);
+        }
+        Ok(Value::Array(values))
     }
 
-    fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+    fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
     where
         A: MapAccess<'de>,
     {
-        self.0.visit_map(UniqueJsonMapAccess {
-            inner: map,
-            keys: HashSet::new(),
-            has_pending_value: false,
-        })
-    }
-}
-
-struct UniqueJsonSeqAccess<A>(A);
-
-impl<'de, A> SeqAccess<'de> for UniqueJsonSeqAccess<A>
-where
-    A: SeqAccess<'de>,
-{
-    type Error = A::Error;
-
-    fn next_element_seed<T>(&mut self, seed: T) -> Result<Option<T::Value>, Self::Error>
-    where
-        T: DeserializeSeed<'de>,
-    {
-        self.0.next_element_seed(UniqueJsonSeed(seed))
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        self.0.size_hint()
-    }
-}
-
-struct UniqueJsonMapAccess<A> {
-    inner: A,
-    keys: HashSet<String>,
-    has_pending_value: bool,
-}
-
-impl<'de, A> MapAccess<'de> for UniqueJsonMapAccess<A>
-where
-    A: MapAccess<'de>,
-{
-    type Error = A::Error;
-
-    fn next_key_seed<K>(&mut self, seed: K) -> Result<Option<K::Value>, Self::Error>
-    where
-        K: DeserializeSeed<'de>,
-    {
-        let Some(key) = self.inner.next_key::<String>()? else {
-            self.has_pending_value = false;
-            return Ok(None);
+        let Some(first_key) = object.next_key::<String>()? else {
+            return Ok(Value::Object(Default::default()));
         };
 
-        if !self.keys.insert(key.clone()) {
-            return Err(de::Error::custom(format!("duplicate decoded JSON key {key:?}")));
+        // serde_json may use this private one-entry map to deliver numbers
+        // outside the built-in integer/f64 range when `arbitrary_precision`
+        // is enabled. Round-trip just this map through Value so the dependency
+        // decides whether the marker is special under its compiled features.
+        // The RawValue marker is deliberately not special-cased: it is an
+        // ordinary JSON key here, so string contents cannot bypass recursive
+        // duplicate-key validation.
+        if first_key == "$serde_json::private::Number" {
+            let first_value = object.next_value_seed(UniqueValueSeed)?;
+            let mut singleton = serde_json::Map::new();
+            singleton.insert(first_key.clone(), first_value);
+            let singleton =
+                serde_json::to_string(&Value::Object(singleton)).map_err(de::Error::custom)?;
+            let first = serde_json::from_str::<Value>(&singleton).map_err(de::Error::custom)?;
+
+            if matches!(&first, Value::Number(_)) {
+                if object.next_key::<de::IgnoredAny>()?.is_some() {
+                    return Err(de::Error::custom("invalid arbitrary-precision JSON number"));
+                }
+                return Ok(first);
+            }
+
+            let Value::Object(mut values) = first else {
+                unreachable!("a single-field object deserializes as an object or special number");
+            };
+            let mut keys = HashSet::from([first_key]);
+            while let Some(key) = object.next_key::<String>()? {
+                if !keys.insert(key.clone()) {
+                    return Err(de::Error::custom("duplicate decoded JSON object key"));
+                }
+                let value = object.next_value_seed(UniqueValueSeed)?;
+                values.insert(key, value);
+            }
+            return Ok(Value::Object(values));
         }
 
-        self.has_pending_value = true;
-        seed.deserialize(de::value::StringDeserializer::<A::Error>::new(key)).map(Some)
-    }
+        let mut values = serde_json::Map::new();
+        let mut keys = HashSet::from([first_key.clone()]);
+        let first_value = object.next_value_seed(UniqueValueSeed)?;
+        values.insert(first_key, first_value);
 
-    fn next_value_seed<V>(&mut self, seed: V) -> Result<V::Value, Self::Error>
-    where
-        V: DeserializeSeed<'de>,
-    {
-        if !self.has_pending_value {
-            return Err(de::Error::custom("JSON map value requested without a key"));
+        while let Some(key) = object.next_key::<String>()? {
+            if !keys.insert(key.clone()) {
+                return Err(de::Error::custom("duplicate decoded JSON object key"));
+            }
+            let value = object.next_value_seed(UniqueValueSeed)?;
+            values.insert(key, value);
         }
 
-        self.has_pending_value = false;
-        self.inner.next_value_seed(UniqueJsonSeed(seed))
-    }
-
-    fn size_hint(&self) -> Option<usize> {
-        self.inner.size_hint()
+        Ok(Value::Object(values))
     }
 }
 
-struct UniqueJsonSeed<S>(S);
+struct UniqueValueSeed;
 
-impl<'de, S> DeserializeSeed<'de> for UniqueJsonSeed<S>
-where
-    S: DeserializeSeed<'de>,
-{
-    type Value = S::Value;
+impl<'de> DeserializeSeed<'de> for UniqueValueSeed {
+    type Value = Value;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
     where
         D: Deserializer<'de>,
     {
-        self.0.deserialize(UniqueJsonDeserializer(deserializer))
+        deserializer.deserialize_any(UniqueValueVisitor)
     }
 }
 
@@ -237,5 +189,25 @@ mod tests {
         assert!(
             serde_json::from_str::<UniqueJsonValue>(r#"{"nested":[{"x":1,"\u0078":2}]}"#).is_err()
         );
+    }
+
+    #[test]
+    fn raw_value_marker_is_an_ordinary_key_not_a_reparse_instruction() {
+        let wire = r#"{"future_content":{"$serde_json::private::RawValue":"{\"x\":1,\"x\":2}"}}"#;
+        let expected = serde_json::json!({
+            "future_content": {
+                "$serde_json::private::RawValue": "{\"x\":1,\"x\":2}"
+            }
+        });
+
+        assert_eq!(serde_json::from_str::<UniqueJsonValue>(wire).unwrap().0, expected);
+    }
+
+    #[test]
+    fn private_number_marker_matches_serde_json_feature_semantics() {
+        let wire = r#"{"$serde_json::private::Number":"123.5"}"#;
+        let expected = serde_json::from_str::<Value>(wire).unwrap();
+
+        assert_eq!(serde_json::from_str::<UniqueJsonValue>(wire).unwrap().0, expected);
     }
 }

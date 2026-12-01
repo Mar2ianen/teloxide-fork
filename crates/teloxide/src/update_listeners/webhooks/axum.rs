@@ -196,10 +196,10 @@ pub fn axum_no_setup(
             }
             Err(error) => {
                 log::error!(
-                    "Cannot parse update JSON body ({} bytes): {error}\n\
+                    "{}\n\
                      This may be a bug in teloxide-core; please open an issue here: \
                      https://github.com/teloxide/teloxide/issues.",
-                    input.len()
+                    update_parse_error_summary(&error, input.len())
                 );
             }
         };
@@ -228,6 +228,16 @@ pub fn axum_no_setup(
     );
 
     (listener, stop_flag, app)
+}
+
+fn update_parse_error_summary(error: &serde_json::Error, body_len: usize) -> String {
+    format!(
+        "Cannot parse update JSON body ({body_len} bytes; {:?} at line {}, column {}; payload \
+         omitted).",
+        error.classify(),
+        error.line(),
+        error.column()
+    )
 }
 
 fn restore_raw_update(update: &mut Update, input: &str) {
@@ -313,12 +323,27 @@ mod tests {
 
         restore_raw_update(&mut update, input);
 
-        let encoded = serde_json::to_value(update).unwrap();
-        assert_eq!(encoded["update_id"], 7);
-        assert_eq!(encoded["future_update"]["opaque"], 1);
+        let encoded = serde_json::to_vec(&update).unwrap();
+        let update_id = b"\"update_id\"";
         assert_eq!(
-            encoded.as_object().unwrap().keys().filter(|key| *key == "update_id").count(),
+            encoded.windows(update_id.len()).filter(|window| *window == update_id).count(),
             1
         );
+        let replayed: Update = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(replayed, update);
+        assert_eq!(replayed.id.0, 7);
+        assert!(matches!(replayed.kind, UpdateKind::Error(_)));
+    }
+
+    #[test]
+    fn webhook_parse_error_summary_redacts_source_contents() {
+        let private = "private message text";
+        let input = format!(r#"{{"update_id":{private:?}}}"#);
+        let error = serde_json::from_str::<Update>(&input).unwrap_err();
+        assert!(error.to_string().contains(private));
+
+        let summary = update_parse_error_summary(&error, input.len());
+        assert!(!summary.contains(private));
+        assert!(!summary.contains(&input));
     }
 }

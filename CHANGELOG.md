@@ -6,6 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
+  Add `photo: None` to existing struct literals that do not provide it.
+  `Message::photo()` and `filter_photo` now also match live-photo messages
+  containing a static photo.
+- [**BC**] `UpdateKind::Malformed` represents polling updates whose body is
+  invalid but whose `update_id` is unique and valid; exhaustive matches on
+  `UpdateKind` must handle this new quarantine variant.
+
 - [**BC**] Add opaque preservation for unknown message content and
   common-message extension fields in `teloxide-core`; see the core changelog
   and `MIGRATION_GUIDE.md`.

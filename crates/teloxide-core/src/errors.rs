@@ -10,32 +10,27 @@ use crate::{
 };
 
 /// An error caused by sending a request to Telegram.
-#[derive(Error, Clone)]
+#[derive(Clone)]
 pub enum RequestError {
     /// A request violated a statically known constraint before dispatch.
     ///
     /// This error is local: no HTTP request was sent to Telegram.
-    #[error("request validation failed: {0}")]
-    Validation(#[from] RequestValidationError),
+    Validation(RequestValidationError),
 
     /// A Telegram API error.
-    #[error("A Telegram's error: {0}")]
-    Api(#[from] ApiError),
+    Api(ApiError),
 
     /// The group has been migrated to a supergroup with the specified
     /// identifier.
-    #[error("The group has been migrated to a supergroup with ID #{0}")]
     MigrateToChatId(ChatId),
 
     /// In case of exceeding flood control, the number of seconds left to wait
     /// before the request can be repeated.
-    #[error("Retry after {0}")]
     RetryAfter(Seconds),
 
     /// Network error while sending a request to Telegram.
-    #[error("A network error: {0}")]
     // NOTE: this variant must not be created by anything except the explicit From impl
-    Network(#[source] Arc<reqwest::Error>),
+    Network(Arc<reqwest::Error>),
 
     /// Error while parsing a response from Telegram.
     ///
@@ -43,9 +38,10 @@ pub enum RequestError {
     /// description of the error.
     ///
     /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
-    #[error("An error while parsing JSON: {source} (raw response body omitted)")]
     InvalidJson {
-        #[source]
+        /// The parser error is available for explicit diagnostics. It is not
+        /// exposed through the standard error source chain because serde's
+        /// message may contain response contents.
         source: Arc<serde_json::Error>,
         /// Raw JSON that failed to parse. This is omitted from `Debug` and
         /// `Display` output to avoid logging response contents by default.
@@ -56,15 +52,54 @@ pub enum RequestError {
     ///
     /// Use [`Self::is_multipart_serialization_error`] to distinguish internal
     /// multipart serialization failures from file I/O errors.
-    #[error("An I/O error: {0}")]
-    Io(#[from] Arc<io::Error>),
+    Io(Arc<io::Error>),
 
     /// A request could not be serialized locally.
     ///
     /// No HTTP request was sent to Telegram: retrying the same payload will
     /// fail the same way, so fix the payload instead.
-    #[error("An error while serializing a request: {0}")]
-    Serialization(#[source] Arc<serde_json::Error>),
+    Serialization(Arc<serde_json::Error>),
+}
+
+impl fmt::Display for RequestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Validation(error) => write!(formatter, "request validation failed: {error}"),
+            Self::Api(error) => write!(formatter, "A Telegram's error: {error}"),
+            Self::MigrateToChatId(id) => {
+                write!(formatter, "The group has been migrated to a supergroup with ID #{id}")
+            }
+            Self::RetryAfter(seconds) => write!(formatter, "Retry after {seconds}"),
+            Self::Network(error) => write!(formatter, "A network error: {error}"),
+            Self::InvalidJson { source, raw } => write!(
+                formatter,
+                "An error while parsing JSON ({:?} at line {}, column {}; {} bytes; raw response \
+                 body omitted)",
+                source.classify(),
+                source.line(),
+                source.column(),
+                raw.len(),
+            ),
+            Self::Io(error) => write!(formatter, "An I/O error: {error}"),
+            Self::Serialization(error) => {
+                write!(formatter, "An error while serializing a request: {error}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for RequestError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Validation(error) => Some(error),
+            Self::Api(error) => Some(error),
+            Self::Network(error) => Some(error.as_ref()),
+            Self::InvalidJson { .. } => None,
+            Self::Io(error) => Some(error.as_ref()),
+            Self::Serialization(error) => Some(error.as_ref()),
+            Self::MigrateToChatId(_) | Self::RetryAfter(_) => None,
+        }
+    }
 }
 
 impl fmt::Debug for RequestError {
@@ -81,7 +116,9 @@ impl fmt::Debug for RequestError {
             Self::Network(error) => formatter.debug_tuple("Network").field(error).finish(),
             Self::InvalidJson { source, raw } => formatter
                 .debug_struct("InvalidJson")
-                .field("source", source)
+                .field("category", &source.classify())
+                .field("line", &source.line())
+                .field("column", &source.column())
                 .field("raw_len_bytes", &raw.len())
                 .finish(),
             Self::Io(error) => formatter.debug_tuple("Io").field(error).finish(),
@@ -89,6 +126,24 @@ impl fmt::Debug for RequestError {
                 formatter.debug_tuple("Serialization").field(error).finish()
             }
         }
+    }
+}
+
+impl From<RequestValidationError> for RequestError {
+    fn from(error: RequestValidationError) -> Self {
+        Self::Validation(error)
+    }
+}
+
+impl From<ApiError> for RequestError {
+    fn from(error: ApiError) -> Self {
+        Self::Api(error)
+    }
+}
+
+impl From<Arc<io::Error>> for RequestError {
+    fn from(error: Arc<io::Error>) -> Self {
+        Self::Io(error)
     }
 }
 
@@ -1139,12 +1194,21 @@ mod tests {
     fn invalid_json_formatting_redacts_raw_body() {
         let private = "private message text";
         let error = super::RequestError::InvalidJson {
-            source: std::sync::Arc::new(serde_json::from_str::<bool>("invalid").unwrap_err()),
+            source: std::sync::Arc::new(
+                serde_json::from_str::<bool>(r#""private message text""#).unwrap_err(),
+            ),
             raw: format!(r#"{{"text":{private:?}}}"#).into(),
         };
 
         assert!(!format!("{error}").contains(private));
         assert!(!format!("{error:?}").contains(private));
+        let mut source = std::error::Error::source(&error);
+        while let Some(error) = source {
+            assert!(!error.to_string().contains(private));
+            source = error.source();
+        }
+        assert!(std::error::Error::source(&error).is_none());
+
         let super::RequestError::InvalidJson { raw, .. } = error else {
             unreachable!();
         };

@@ -8,12 +8,15 @@ use reqwest::{
     header::{HeaderValue, CONTENT_TYPE},
     Client, Response,
 };
-use serde::de::DeserializeOwned;
+use serde::{
+    de::{DeserializeOwned, Error as _, IgnoredAny, MapAccess, Visitor},
+    Deserialize, Deserializer,
+};
 
 use crate::{
     net::TelegramResponse,
     requests::ResponseResult,
-    types::{False, ResponseParameters, True},
+    types::{False, QuarantinedUpdate, ResponseParameters, True},
     ApiError, RequestError,
 };
 
@@ -153,17 +156,18 @@ where
 fn deserialize_update_response(
     text: &str,
 ) -> serde_json::Result<TelegramResponse<Vec<crate::types::Update>>> {
-    use crate::types::{Update, UpdateId, UpdateKind};
+    use crate::types::{Update, UpdateKind};
 
-    #[derive(serde::Deserialize)]
-    struct RawUpdateResponse {
+    #[derive(Deserialize)]
+    struct RawUpdateResponse<'a> {
         ok: bool,
-        result: Option<Box<serde_json::value::RawValue>>,
+        #[serde(borrow)]
+        result: Option<&'a serde_json::value::RawValue>,
         description: Option<ApiError>,
         parameters: Option<ResponseParameters>,
     }
 
-    let response = serde_json::from_str::<RawUpdateResponse>(text)?;
+    let response = serde_json::from_str::<RawUpdateResponse<'_>>(text)?;
     if !response.ok {
         let Some(error) = response.description else {
             return Err(<serde_json::Error as serde::de::Error>::custom(
@@ -182,31 +186,63 @@ fn deserialize_update_response(
             "Telegram success response is missing `result`",
         ));
     };
-    let raw_updates = serde_json::from_str::<Vec<Box<serde_json::value::RawValue>>>(result.get())?;
+    let raw_updates = serde_json::from_str::<Vec<&serde_json::value::RawValue>>(result.get())?;
     let updates = raw_updates
         .into_iter()
         .map(|raw| match serde_json::from_str::<Update>(raw.get()) {
             Ok(update) => Ok(update),
-            Err(update_error) => {
-                let value = serde_json::from_str::<serde_json::Value>(raw.get())?;
-                let Some(object) = value.as_object() else {
-                    return Err(update_error);
-                };
-                let Some(id) = object.get("update_id") else {
-                    return Err(update_error);
-                };
-                let Ok(id) = serde_json::from_value::<UpdateId>(id.clone()) else {
-                    return Err(update_error);
-                };
-
-                let mut raw = object.clone();
-                raw.remove("update_id");
-                Ok(Update { id, kind: UpdateKind::Error(serde_json::Value::Object(raw)) })
+            Err(_) => {
+                // Recovery is safe only when the update has exactly one valid
+                // ID. Without one, the caller cannot advance the polling
+                // offset without risking loss of an update, so fail the
+                // response instead of dropping or guessing an ID.
+                let id = strict_update_id(raw)?;
+                Ok(Update {
+                    id,
+                    kind: UpdateKind::Malformed(QuarantinedUpdate::new(raw.to_owned())),
+                })
             }
         })
         .collect::<serde_json::Result<Vec<_>>>()?;
 
     Ok(TelegramResponse::Ok { ok: True, response: updates })
+}
+
+fn strict_update_id(
+    raw: &serde_json::value::RawValue,
+) -> serde_json::Result<crate::types::UpdateId> {
+    struct UpdateIdVisitor;
+
+    impl<'de> Visitor<'de> for UpdateIdVisitor {
+        type Value = crate::types::UpdateId;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("an update object with one valid update_id")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut id = None;
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "update_id" {
+                    if id.is_some() {
+                        return Err(A::Error::custom("duplicate update_id"));
+                    }
+                    id = Some(map.next_value()?);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            id.ok_or_else(|| A::Error::custom("missing update_id"))
+        }
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_str(raw.get());
+    let id = deserializer.deserialize_map(UpdateIdVisitor)?;
+    deserializer.end()?;
+    Ok(id)
 }
 
 fn deserialize_telegram_response<T>(text: &str) -> serde_json::Result<TelegramResponse<T>>
@@ -382,10 +418,56 @@ mod tests {
         assert_eq!(malformed.id, UpdateId(1));
         assert!(matches!(
             &malformed.kind,
-            UpdateKind::Error(raw) if raw["message"]["text"] == "second"
+            UpdateKind::Malformed(raw)
+                if raw.raw().contains(r#""text":"first""#)
+                    && raw.raw().contains(r#""text":"second""#)
         ));
+        let debug = format!("{malformed:?}");
+        assert!(!debug.contains("first"));
+        assert!(!debug.contains("second"));
         assert_eq!(last.id, UpdateId(2));
         assert!(matches!(&last.kind, UpdateKind::PollAnswer(_)));
+
+        let encoded = serde_json::to_string(malformed).unwrap();
+        let replayed = serde_json::from_str::<Update>(&encoded).unwrap();
+        assert_eq!(replayed, *malformed);
+        assert!(matches!(replayed.kind, UpdateKind::Malformed(_)));
+    }
+
+    #[test]
+    fn update_batch_fails_closed_when_an_item_has_no_trustworthy_id() {
+        for invalid_update in [
+            "null",
+            r#"{"future_update":{}}"#,
+            r#"{"update_id":"7","future_update":{}}"#,
+            r#"{"update_id":7,"update_id":700000,"future_update":{}}"#,
+            r#"{"update_id":7,"\u0075pdate_id":700000,"future_update":{}}"#,
+        ] {
+            let result = format!(
+                r#"[{{"update_id":1,"future_update":{{}}}},{invalid_update},{{"update_id":3,"future_update":{{}}}}]"#
+            );
+            assert!(
+                matches!(
+                    deserialize_response::<Vec<Update>>(response_json(result)),
+                    Err(RequestError::InvalidJson { .. })
+                ),
+                "must not recover an item without a unique valid ID: {invalid_update}"
+            );
+        }
+    }
+
+    #[test]
+    fn update_batch_recovers_payloads_without_normalizing_large_numbers() {
+        let raw_update = r#"{"update_id":7,"message":{"message_id":1e1000000,"message_id":1}}"#;
+        let updates =
+            deserialize_response::<Vec<Update>>(response_json(format!("[{raw_update}]"))).unwrap();
+        let [update] = updates.as_slice() else {
+            panic!("expected exactly one quarantined update");
+        };
+        assert!(matches!(
+            &update.kind,
+            UpdateKind::Malformed(value) if value.raw() == raw_update
+        ));
     }
 
     #[test]

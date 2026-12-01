@@ -3,7 +3,7 @@ use serde::{
     de::{Error as _, MapAccess},
     Deserialize, Serialize, Serializer,
 };
-use serde_json::Value;
+use serde_json::{value::RawValue, Value};
 
 use crate::types::{
     BotSubscriptionUpdated, BusinessConnection, BusinessMessagesDeleted, CallbackQuery, Chat,
@@ -183,7 +183,56 @@ pub enum UpdateKind {
     /// malformed payloads of known update kinds. In an `Update`, `update_id`
     /// remains stored in [`Update::id`] and is not duplicated in this value.
     Error(Value),
+
+    /// A malformed update recovered from an HTTP polling response.
+    ///
+    /// The original wire JSON is retained without decoding and is serialized
+    /// in a quarantine envelope. This variant is not a Telegram update kind.
+    Malformed(QuarantinedUpdate),
 }
+
+/// Original wire JSON for a malformed update with a trustworthy identifier.
+#[derive(Clone)]
+pub struct QuarantinedUpdate {
+    raw: Box<RawValue>,
+}
+
+impl PartialEq for QuarantinedUpdate {
+    fn eq(&self, other: &Self) -> bool {
+        self.raw.get() == other.raw.get()
+    }
+}
+
+impl Eq for QuarantinedUpdate {}
+
+impl QuarantinedUpdate {
+    pub(crate) fn new(raw: Box<RawValue>) -> Self {
+        Self { raw }
+    }
+
+    /// Returns the original JSON payload for this malformed update.
+    #[must_use]
+    pub fn raw(&self) -> &str {
+        self.raw.get()
+    }
+
+    /// Returns the size of the original JSON object in bytes.
+    #[must_use]
+    pub fn raw_len_bytes(&self) -> usize {
+        self.raw.get().len()
+    }
+}
+
+impl std::fmt::Debug for QuarantinedUpdate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("QuarantinedUpdate")
+            .field("raw_len_bytes", &self.raw_len_bytes())
+            .finish()
+    }
+}
+
+const QUARANTINED_UPDATE_MARKER: &str = "$teloxide::quarantined_update";
 
 impl Update {
     /// Returns the user that performed the action that caused this update, if
@@ -228,7 +277,8 @@ impl Update {
             | DeletedBusinessMessages(_)
             | Poll(_)
             | StoppedMessageGeneration(_)
-            | Error(_) => return None,
+            | Error(_)
+            | Malformed(_) => return None,
         };
 
         Some(from)
@@ -334,7 +384,8 @@ impl Update {
             UpdateKind::MessageReactionCount(_)
             | UpdateKind::DeletedBusinessMessages(_)
             | UpdateKind::StoppedMessageGeneration(_)
-            | UpdateKind::Error(_) => i5(direct_users([None, None])),
+            | UpdateKind::Error(_)
+            | UpdateKind::Malformed(_) => i5(direct_users([None, None])),
         }
     }
 
@@ -374,7 +425,8 @@ impl Update {
             | PurchasedPaidMedia(_)
             | Poll(_)
             | PollAnswer(_)
-            | Error(_) => return None,
+            | Error(_)
+            | Malformed(_) => return None,
         };
 
         Some(chat)
@@ -419,11 +471,16 @@ impl<'de> Deserialize<'de> for UpdateKind {
                     map.next_entry::<String, UniqueJsonValue>()?
                 {
                     if raw.contains_key(&key) {
-                        return Err(A::Error::custom(format!(
-                            "duplicate decoded update field {key:?}"
-                        )));
+                        return Err(A::Error::custom("duplicate decoded update field"));
                     }
                     raw.insert(key, value);
+                }
+
+                if raw.len() == 1 {
+                    if let Some(Value::String(wire)) = raw.get(QUARANTINED_UPDATE_MARKER) {
+                        let raw = RawValue::from_string(wire.clone()).map_err(A::Error::custom)?;
+                        return Ok(UpdateKind::Malformed(QuarantinedUpdate::new(raw)));
+                    }
                 }
 
                 if raw.keys().filter(|key| is_update_kind_key(key)).count() != 1 {
@@ -584,6 +641,14 @@ impl Serialize for UpdateKind {
                 s.serialize_newtype_variant(name, 28, "shared_widget_query", v)
             }
             UpdateKind::Error(v) => v.serialize(s),
+            UpdateKind::Malformed(v) => {
+                let mut envelope = serde_json::Map::new();
+                envelope.insert(
+                    QUARANTINED_UPDATE_MARKER.to_owned(),
+                    Value::String(v.raw().to_owned()),
+                );
+                Value::Object(envelope).serialize(s)
+            }
         }
     }
 }
@@ -1400,6 +1465,16 @@ mod test {
         let update: Update = serde_json::from_str(update).unwrap();
 
         assert_eq!(update.kind, UpdateKind::Error(serde_json::json!({"message": null})));
+    }
+
+    #[test]
+    fn duplicate_update_key_errors_do_not_echo_the_key() {
+        let error = serde_json::from_str::<Update>(
+            r#"{"update_id":1,"private message":1,"private message":2}"#,
+        )
+        .unwrap_err();
+
+        assert!(!error.to_string().contains("private message"));
     }
 
     #[test]

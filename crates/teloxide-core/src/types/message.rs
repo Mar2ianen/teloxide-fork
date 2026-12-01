@@ -2484,6 +2484,12 @@ mod getters {
             }
         }
 
+        /// Returns the available static photo sizes.
+        ///
+        /// For live photos, this returns the top-level compatibility `photo`
+        /// field when present, falling back to `live_photo.photo`. Therefore
+        /// teloxide's `filter_photo` filter also accepts live-photo messages
+        /// that contain a static photo.
         #[must_use]
         pub fn photo(&self) -> Option<&[PhotoSize]> {
             match &self.kind {

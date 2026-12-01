@@ -189,18 +189,17 @@ pub fn axum_no_setup(
         match serde_json::from_str::<Update>(&input) {
             Ok(mut update) => {
                 // See HACK comment in
-                // `teloxide_core::net::request::process_response::{closure#0}`
-                if let UpdateKind::Error(value) = &mut update.kind {
-                    *value = serde_json::from_str(&input).unwrap_or_default();
-                }
+                // `teloxide_core::net::request::deserialize_update_response`.
+                restore_raw_update(&mut update, &input);
 
                 tx.send(Ok(update)).expect("Cannot send an incoming update from the webhook")
             }
             Err(error) => {
                 log::error!(
-                    "Cannot parse an update.\nError: {error:?}\nValue: {input}\n\
-                     This is a bug in teloxide-core, please open an issue here: \
-                     https://github.com/teloxide/teloxide/issues."
+                    "Cannot parse update JSON body ({} bytes): {error}\n\
+                     This may be a bug in teloxide-core; please open an issue here: \
+                     https://github.com/teloxide/teloxide/issues.",
+                    input.len()
                 );
             }
         };
@@ -229,6 +228,17 @@ pub fn axum_no_setup(
     );
 
     (listener, stop_flag, app)
+}
+
+fn restore_raw_update(update: &mut Update, input: &str) {
+    if let UpdateKind::Error(value) = &mut update.kind {
+        *value = serde_json::from_str(input).unwrap_or_default();
+        if let Some(fields) = value.as_object_mut() {
+            // `update_id` is already stored in `Update::id` and serialized by
+            // the flattened `UpdateKind`.
+            fields.remove("update_id");
+        }
+    }
 }
 
 type UpdateSender = mpsc::UnboundedSender<Result<Update, std::convert::Infallible>>;
@@ -289,5 +299,26 @@ impl<S> FromRequestParts<S> for XTelegramBotApiSecretToken {
             .map(Self);
 
         async { res }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_error_update_keeps_payload_without_duplicating_id() {
+        let input = r#"{"update_id":7,"future_update":{"opaque":1}}"#;
+        let mut update: Update = serde_json::from_str(input).unwrap();
+
+        restore_raw_update(&mut update, input);
+
+        let encoded = serde_json::to_value(update).unwrap();
+        assert_eq!(encoded["update_id"], 7);
+        assert_eq!(encoded["future_update"]["opaque"], 1);
+        assert_eq!(
+            encoded.as_object().unwrap().keys().filter(|key| *key == "update_id").count(),
+            1
+        );
     }
 }

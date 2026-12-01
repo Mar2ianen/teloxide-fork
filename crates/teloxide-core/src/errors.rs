@@ -1,6 +1,6 @@
 //! Possible error types.
 
-use std::{io, sync::Arc};
+use std::{fmt, io, sync::Arc};
 
 use thiserror::Error;
 
@@ -10,7 +10,7 @@ use crate::{
 };
 
 /// An error caused by sending a request to Telegram.
-#[derive(Debug, Error, Clone)]
+#[derive(Error, Clone)]
 pub enum RequestError {
     /// A request violated a statically known constraint before dispatch.
     ///
@@ -43,11 +43,12 @@ pub enum RequestError {
     /// description of the error.
     ///
     /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
-    #[error("An error while parsing JSON: {source} (raw: {raw:?})")]
+    #[error("An error while parsing JSON: {source} (raw response body omitted)")]
     InvalidJson {
         #[source]
         source: Arc<serde_json::Error>,
-        /// The raw string JSON that couldn't been parsed
+        /// Raw JSON that failed to parse. This is omitted from `Debug` and
+        /// `Display` output to avoid logging response contents by default.
         raw: Box<str>,
     },
 
@@ -64,6 +65,31 @@ pub enum RequestError {
     /// fail the same way, so fix the payload instead.
     #[error("An error while serializing a request: {0}")]
     Serialization(#[source] Arc<serde_json::Error>),
+}
+
+impl fmt::Debug for RequestError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Validation(error) => formatter.debug_tuple("Validation").field(error).finish(),
+            Self::Api(error) => formatter.debug_tuple("Api").field(error).finish(),
+            Self::MigrateToChatId(id) => {
+                formatter.debug_tuple("MigrateToChatId").field(id).finish()
+            }
+            Self::RetryAfter(seconds) => {
+                formatter.debug_tuple("RetryAfter").field(seconds).finish()
+            }
+            Self::Network(error) => formatter.debug_tuple("Network").field(error).finish(),
+            Self::InvalidJson { source, raw } => formatter
+                .debug_struct("InvalidJson")
+                .field("source", source)
+                .field("raw_len_bytes", &raw.len())
+                .finish(),
+            Self::Io(error) => formatter.debug_tuple("Io").field(error).finish(),
+            Self::Serialization(error) => {
+                formatter.debug_tuple("Serialization").field(error).finish()
+            }
+        }
+    }
 }
 
 /// An error caused by downloading a file.
@@ -1107,5 +1133,21 @@ mod tests {
             };
             assert_eq!(parsed.to_string(), expected_error_message);
         }
+    }
+
+    #[test]
+    fn invalid_json_formatting_redacts_raw_body() {
+        let private = "private message text";
+        let error = super::RequestError::InvalidJson {
+            source: std::sync::Arc::new(serde_json::from_str::<bool>("invalid").unwrap_err()),
+            raw: format!(r#"{{"text":{private:?}}}"#).into(),
+        };
+
+        assert!(!format!("{error}").contains(private));
+        assert!(!format!("{error:?}").contains(private));
+        let super::RequestError::InvalidJson { raw, .. } = error else {
+            unreachable!();
+        };
+        assert!(raw.contains(private));
     }
 }

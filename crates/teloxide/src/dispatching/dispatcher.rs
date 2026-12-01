@@ -532,11 +532,14 @@ where
             }
         };
 
-        if let UpdateKind::Error(err) = upd.kind {
+        if let UpdateKind::Error(err) = &upd.kind {
+            let raw_fields = err.as_object().map_or(0, serde_json::Map::len);
             log::error!(
-                "Cannot parse an update.\nError: {err:?}\n\
-                            This is a bug in teloxide-core, please open an issue here: \
-                            https://github.com/teloxide/teloxide/issues.",
+                "Cannot parse update {:?} ({} raw fields retained; payload omitted from logs). \
+                 This may be a bug in teloxide-core; please open an issue here: \
+                 https://github.com/teloxide/teloxide/issues.",
+                upd.id,
+                raw_fields,
             );
             return;
         }

@@ -180,7 +180,8 @@ pub enum UpdateKind {
     /// kinds of updates.
     ///
     /// The raw value is preserved for genuinely unknown update kinds and for
-    /// malformed payloads of known update kinds.
+    /// malformed payloads of known update kinds. In an `Update`, `update_id`
+    /// remains stored in [`Update::id`] and is not duplicated in this value.
     Error(Value),
 }
 

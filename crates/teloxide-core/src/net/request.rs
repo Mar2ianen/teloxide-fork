@@ -8,10 +8,7 @@ use reqwest::{
     header::{HeaderValue, CONTENT_TYPE},
     Client, Response,
 };
-use serde::{
-    de::{DeserializeOwned, Error as _, IgnoredAny, MapAccess, Visitor},
-    Deserialize, Deserializer,
-};
+use serde::{de::DeserializeOwned, Deserialize};
 
 use crate::{
     net::TelegramResponse,
@@ -196,53 +193,13 @@ fn deserialize_update_response(
                 // ID. Without one, the caller cannot advance the polling
                 // offset without risking loss of an update, so fail the
                 // response instead of dropping or guessing an ID.
-                let id = strict_update_id(raw)?;
-                Ok(Update {
-                    id,
-                    kind: UpdateKind::Malformed(QuarantinedUpdate::new(raw.to_owned())),
-                })
+                let quarantined = QuarantinedUpdate::new(raw.to_owned())?;
+                Ok(Update { id: quarantined.id(), kind: UpdateKind::Malformed(quarantined) })
             }
         })
         .collect::<serde_json::Result<Vec<_>>>()?;
 
     Ok(TelegramResponse::Ok { ok: True, response: updates })
-}
-
-fn strict_update_id(
-    raw: &serde_json::value::RawValue,
-) -> serde_json::Result<crate::types::UpdateId> {
-    struct UpdateIdVisitor;
-
-    impl<'de> Visitor<'de> for UpdateIdVisitor {
-        type Value = crate::types::UpdateId;
-
-        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-            formatter.write_str("an update object with one valid update_id")
-        }
-
-        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-        where
-            A: MapAccess<'de>,
-        {
-            let mut id = None;
-            while let Some(key) = map.next_key::<String>()? {
-                if key == "update_id" {
-                    if id.is_some() {
-                        return Err(A::Error::custom("duplicate update_id"));
-                    }
-                    id = Some(map.next_value()?);
-                } else {
-                    map.next_value::<IgnoredAny>()?;
-                }
-            }
-            id.ok_or_else(|| A::Error::custom("missing update_id"))
-        }
-    }
-
-    let mut deserializer = serde_json::Deserializer::from_str(raw.get());
-    let id = deserializer.deserialize_map(UpdateIdVisitor)?;
-    deserializer.end()?;
-    Ok(id)
 }
 
 fn deserialize_telegram_response<T>(text: &str) -> serde_json::Result<TelegramResponse<T>>
@@ -258,7 +215,7 @@ mod tests {
 
     use crate::{
         net::request::deserialize_response,
-        types::{ChatId, Message, Seconds, True, Update, UpdateId, UpdateKind},
+        types::{ChatId, Message, Seconds, StoredUpdate, True, Update, UpdateId, UpdateKind},
         ApiError, RequestError,
     };
 
@@ -428,10 +385,14 @@ mod tests {
         assert_eq!(last.id, UpdateId(2));
         assert!(matches!(&last.kind, UpdateKind::PollAnswer(_)));
 
-        let encoded = serde_json::to_string(malformed).unwrap();
-        let replayed = serde_json::from_str::<Update>(&encoded).unwrap();
+        let stored = StoredUpdate::try_from_update(malformed.clone()).unwrap();
+        let encoded = serde_json::to_string(&stored).unwrap();
+        assert!(encoded.contains(r#""format":"teloxide.stored-update""#));
+        assert!(encoded.contains(r#""kind":"quarantined""#));
+        let replayed = serde_json::from_str::<StoredUpdate>(&encoded).unwrap().into_update();
         assert_eq!(replayed, *malformed);
         assert!(matches!(replayed.kind, UpdateKind::Malformed(_)));
+        assert!(serde_json::to_string(malformed).is_err());
     }
 
     #[test]

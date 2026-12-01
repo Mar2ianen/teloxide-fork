@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] `UpdateKind::Malformed` represents polling updates whose body is
   invalid but whose `update_id` is unique and valid; exhaustive matches on
   `UpdateKind` must handle this new quarantine variant.
+- `StoredUpdate` provides a separate versioned persistence format for updates
+  and quarantined payloads. The Telegram `Update` decoder does not accept that
+  storage format; the default dispatcher logs and drops malformed polling
+  updates without invoking the update handler, and requires no custom handler
+  or WAL. Consumers needing retention should persist them before dispatch.
 
 - [**BC**] Add opaque preservation for unknown message content and
   common-message extension fields in `teloxide-core`; see the core changelog

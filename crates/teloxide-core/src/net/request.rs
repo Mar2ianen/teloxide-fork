@@ -386,10 +386,19 @@ mod tests {
         assert!(matches!(&last.kind, UpdateKind::PollAnswer(_)));
 
         let stored = StoredUpdate::try_from_update(malformed.clone()).unwrap();
-        let encoded = serde_json::to_string(&stored).unwrap();
-        assert!(encoded.contains(r#""format":"teloxide.stored-update""#));
-        assert!(encoded.contains(r#""kind":"quarantined""#));
-        let replayed = serde_json::from_str::<StoredUpdate>(&encoded).unwrap().into_update();
+        let value = serde_json::to_value(&stored).unwrap();
+        assert_eq!(value["format"], "teloxide.stored-update");
+        assert_eq!(value["kind"], "quarantined");
+        assert_eq!(
+            value["raw"].as_str(),
+            Some(match &malformed.kind {
+                UpdateKind::Malformed(raw) => raw.raw(),
+                _ => unreachable!("the test update was verified as malformed above"),
+            })
+        );
+        let jsonb_roundtrip = serde_json::to_string(&value).unwrap();
+        let value = serde_json::from_str::<serde_json::Value>(&jsonb_roundtrip).unwrap();
+        let replayed = serde_json::from_value::<StoredUpdate>(value).unwrap().into_update();
         assert_eq!(replayed, *malformed);
         assert!(matches!(replayed.kind, UpdateKind::Malformed(_)));
         assert!(serde_json::to_string(malformed).is_err());

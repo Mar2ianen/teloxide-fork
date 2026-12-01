@@ -11,7 +11,7 @@ use crate::types::{
     ChatBoostRemoved, ChatBoostUpdated, ChatJoinRequest, ChatMemberUpdated, ChosenInlineResult,
     InlineQuery, ManagedBotUpdated, Message, MessageGenerationStopped, MessageReactionCountUpdated,
     MessageReactionUpdated, PaidMediaPurchased, Poll, PollAnswer, PreCheckoutQuery,
-    SharedWidgetQuery, ShippingQuery, User, WidgetQuery,
+    SharedWidgetQuery, ShippingQuery, UniqueJsonValue, User, WidgetQuery,
 };
 
 /// This [object] represents an incoming update.
@@ -43,8 +43,8 @@ impl<'de> Deserialize<'de> for Update {
     {
         stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
             let raw = Box::<RawValue>::deserialize(deserializer)?;
-            let value = crate::types::unique_json_value::parse_unique_json(raw.get())
-                .map_err(D::Error::custom)?;
+            let UniqueJsonValue(value) =
+                serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
             let Value::Object(mut fields) = value else {
                 return Err(D::Error::custom("an update must be a JSON object"));
             };
@@ -270,12 +270,13 @@ impl std::fmt::Debug for QuarantinedUpdate {
     }
 }
 
-/// A versioned persistence representation for updates.
+/// A versioned JSON persistence representation for updates.
 ///
 /// Unlike [`Update`], this type is not a Telegram Bot API wire format. Its
 /// serialized representation has an explicit format name, version, and
 /// discriminator so quarantined payloads cannot be mistaken for Telegram
-/// updates.
+/// updates. Quarantined JSON is stored as a string so JSONB normalization of
+/// the surrounding envelope cannot change the original payload.
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredUpdate(StoredUpdateKind);
 
@@ -329,7 +330,7 @@ struct StoredUpdateSerialize<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     update_id: Option<UpdateId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    raw: Option<&'a RawValue>,
+    raw: Option<&'a str>,
 }
 
 #[derive(Deserialize)]
@@ -343,7 +344,7 @@ struct StoredUpdateDeserialize {
     #[serde(default)]
     update_id: Option<UpdateId>,
     #[serde(default)]
-    raw: Option<Box<RawValue>>,
+    raw: Option<String>,
 }
 
 impl Serialize for StoredUpdate {
@@ -367,7 +368,7 @@ impl Serialize for StoredUpdate {
                 kind: "quarantined",
                 update: None,
                 update_id: Some(*id),
-                raw: Some(update.raw.as_ref()),
+                raw: Some(update.raw()),
             }
             .serialize(serializer),
         }
@@ -397,7 +398,8 @@ impl<'de> Deserialize<'de> for StoredUpdate {
                     && stored.raw.is_some() =>
             {
                 let update_id = stored.update_id.expect("checked above");
-                let raw = stored.raw.expect("checked above");
+                let raw = RawValue::from_string(stored.raw.expect("checked above"))
+                    .map_err(D::Error::custom)?;
                 let update = QuarantinedUpdate::new(raw).map_err(D::Error::custom)?;
                 if update.id() != update_id {
                     return Err(D::Error::custom(
@@ -677,8 +679,8 @@ impl<'de> Deserialize<'de> for UpdateKind {
     {
         stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
             let raw = Box::<RawValue>::deserialize(deserializer)?;
-            let value = crate::types::unique_json_value::parse_unique_json(raw.get())
-                .map_err(D::Error::custom)?;
+            let UniqueJsonValue(value) =
+                serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
             let Value::Object(raw) = value else {
                 return Err(D::Error::custom("an update kind must be a JSON object"));
             };
@@ -876,7 +878,7 @@ mod test {
 
     use chrono::DateTime;
     use pretty_assertions::assert_eq;
-    use serde_json::value::RawValue;
+    use serde_json::{value::RawValue, Value};
 
     #[test]
     fn update_id_as_offset_never_wraps() {
@@ -1685,11 +1687,13 @@ mod test {
         for raw in [
             "null",
             "[]",
+            r#"{"update_id":42"#,
             r#"{"future_update":{}}"#,
             r#"{"update_id":"42"}"#,
             r#"{"update_id":42,"update_id":43}"#,
             r#"{"update_id":42,"\u0075pdate_id":43}"#,
         ] {
+            let raw = serde_json::to_string(raw).unwrap();
             let stored = format!(
                 r#"{{"format":"teloxide.stored-update","version":1,"kind":"quarantined","update_id":42,"raw":{raw}}}"#
             );
@@ -1699,22 +1703,24 @@ mod test {
             );
         }
 
-        let mismatched = r#"{
-            "format":"teloxide.stored-update",
-            "version":1,
-            "kind":"quarantined",
-            "update_id":1000000,
-            "raw":{"update_id":42,"message":null}
-        }"#;
-        assert!(serde_json::from_str::<StoredUpdate>(mismatched).is_err());
+        let mismatched_raw = r#"{"update_id":42,"message":null}"#;
+        let mismatched = serde_json::json!({
+            "format": "teloxide.stored-update",
+            "version": 1,
+            "kind": "quarantined",
+            "update_id": 1000000,
+            "raw": mismatched_raw,
+        })
+        .to_string();
+        assert!(serde_json::from_str::<StoredUpdate>(&mismatched).is_err());
     }
 
     #[test]
     fn stored_update_requires_a_known_versioned_format_and_discriminator() {
         for stored in [
-            r#"{"format":"other","version":1,"kind":"quarantined","update_id":42,"raw":{"update_id":42}}"#,
-            r#"{"format":"teloxide.stored-update","version":2,"kind":"quarantined","update_id":42,"raw":{"update_id":42}}"#,
-            r#"{"format":"teloxide.stored-update","version":1,"kind":"quarantined","update_id":42,"raw":{"update_id":42},"extra":true}"#,
+            r#"{"format":"other","version":1,"kind":"quarantined","update_id":42,"raw":"{\"update_id\":42}"}"#,
+            r#"{"format":"teloxide.stored-update","version":2,"kind":"quarantined","update_id":42,"raw":"{\"update_id\":42}"}"#,
+            r#"{"format":"teloxide.stored-update","version":1,"kind":"quarantined","update_id":42,"raw":"{\"update_id\":42}","extra":true}"#,
         ] {
             assert!(serde_json::from_str::<StoredUpdate>(stored).is_err());
         }
@@ -1731,6 +1737,32 @@ mod test {
         assert_eq!(encoded["kind"], "update");
         let decoded = serde_json::from_value::<StoredUpdate>(encoded).unwrap();
         assert_eq!(decoded.into_update(), update);
+    }
+
+    #[test]
+    fn stored_quarantine_raw_string_survives_value_roundtrip_exactly() {
+        let raw = r#"{ "update_id" : 42, "message" : { "n" : 1.2300e+04, "n" : 2 } }"#;
+        let raw = RawValue::from_string(raw.to_owned()).unwrap();
+        let quarantined = QuarantinedUpdate::new(raw).unwrap();
+        let update = Update { id: quarantined.id(), kind: UpdateKind::Malformed(quarantined) };
+        let stored = StoredUpdate::try_from_update(update).unwrap();
+
+        let value = serde_json::to_value(&stored).unwrap();
+        let raw = value["raw"].as_str().expect("quarantined JSON is stored as a string");
+        assert_eq!(raw, r#"{ "update_id" : 42, "message" : { "n" : 1.2300e+04, "n" : 2 } }"#);
+
+        // A JSONB-like Value round-trip can normalize the outer storage
+        // envelope, but must not parse or normalize the payload string.
+        let jsonb_roundtrip = serde_json::to_string(&value).unwrap();
+        let value = serde_json::from_str::<Value>(&jsonb_roundtrip).unwrap();
+        let restored = serde_json::from_value::<StoredUpdate>(value).unwrap().into_update();
+        let UpdateKind::Malformed(restored) = restored.kind else {
+            panic!("quarantined updates must remain malformed after restoration");
+        };
+        assert_eq!(
+            restored.raw(),
+            r#"{ "update_id" : 42, "message" : { "n" : 1.2300e+04, "n" : 2 } }"#
+        );
     }
 
     #[test]

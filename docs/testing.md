@@ -12,6 +12,10 @@ tri-state optional settings and independent self-capability flags. Proptest's
 regression files should be committed when a new shrinking counterexample is
 found, so future runs reproduce the exact issue.
 
+The feature-unification limitations and baseline comparison for
+`serde_json/arbitrary_precision` are documented in
+[`serde-json-limitations.md`](serde-json-limitations.md).
+
 ## Generator
 
 The code generator is intentionally **check-only by default**: stale files

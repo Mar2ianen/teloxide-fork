@@ -1,0 +1,121 @@
+#![cfg(feature = "cbor-serializer")]
+
+use serde_cbor::Value as CborValue;
+use teloxide::types::{Update, UpdateKind};
+
+fn object<const N: usize>(entries: [(&'static str, CborValue); N]) -> CborValue {
+    CborValue::Map(
+        entries.into_iter().map(|(key, value)| (CborValue::Text(key.to_owned()), value)).collect(),
+    )
+}
+
+fn known_update() -> CborValue {
+    object([
+        ("update_id", CborValue::Integer(42)),
+        (
+            "poll_answer",
+            object([
+                ("poll_id", CborValue::Text("poll".to_owned())),
+                (
+                    "user",
+                    object([
+                        ("id", CborValue::Integer(7)),
+                        ("is_bot", CborValue::Bool(false)),
+                        ("first_name", CborValue::Text("Ada".to_owned())),
+                    ]),
+                ),
+                ("option_ids", CborValue::Array(vec![CborValue::Integer(0)])),
+            ]),
+        ),
+    ])
+}
+
+fn unknown_update() -> CborValue {
+    object([
+        ("update_id", CborValue::Integer(43)),
+        (
+            "future_update",
+            object([(
+                "extension",
+                CborValue::Array(vec![
+                    CborValue::Integer(1),
+                    CborValue::Bool(true),
+                    CborValue::Null,
+                ]),
+            )]),
+        ),
+    ])
+}
+
+fn known_kind() -> CborValue {
+    let CborValue::Map(mut update) = known_update() else { unreachable!() };
+    update.remove(&CborValue::Text("update_id".to_owned()));
+    CborValue::Map(update)
+}
+
+fn unknown_kind() -> CborValue {
+    let CborValue::Map(mut update) = unknown_update() else { unreachable!() };
+    update.remove(&CborValue::Text("update_id".to_owned()));
+    CborValue::Map(update)
+}
+
+fn assert_update_formats(fixture: CborValue) {
+    let json = serde_json::to_string(&fixture).expect("encode JSON");
+    let expected = serde_json::from_str::<Update>(&json).expect("JSON Update");
+    let value = serde_json::from_str::<serde_json::Value>(&json).expect("JSON Value");
+    let from_value = serde_json::from_value::<Update>(value).expect("Value Update");
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode CBOR");
+    let from_cbor = serde_cbor::from_slice::<Update>(&cbor).expect("CBOR Update");
+
+    assert_eq!(from_value, expected);
+    assert_eq!(from_cbor, expected);
+}
+
+fn assert_kind_formats(fixture: CborValue) {
+    let json = serde_json::to_string(&fixture).expect("encode JSON");
+    let expected = serde_json::from_str::<UpdateKind>(&json).expect("JSON UpdateKind");
+    let value = serde_json::from_str::<serde_json::Value>(&json).expect("JSON Value");
+    let from_value = serde_json::from_value::<UpdateKind>(value).expect("Value UpdateKind");
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode CBOR");
+    let from_cbor = serde_cbor::from_slice::<UpdateKind>(&cbor).expect("CBOR UpdateKind");
+
+    assert_eq!(from_value, expected);
+    assert_eq!(from_cbor, expected);
+}
+
+#[test]
+fn update_known_and_unknown_fixtures_match_json_value_and_cbor() {
+    assert_update_formats(known_update());
+    assert_update_formats(unknown_update());
+}
+
+#[test]
+fn update_kind_known_and_unknown_fixtures_match_json_value_and_cbor() {
+    assert_kind_formats(known_kind());
+    assert_kind_formats(unknown_kind());
+}
+
+#[test]
+fn update_id_requires_an_unsigned_integer() {
+    let valid = r#"{"update_id":42,"future_update":{}}"#;
+    assert_eq!(serde_json::from_str::<Update>(valid).unwrap().id.0, 42);
+
+    for id in [r#""42""#, "42.0", "true", "null", "-1", "4294967296"] {
+        let fixture = format!(r#"{{"update_id":{id},"future_update":{{}}}}"#);
+        assert!(
+            serde_json::from_str::<Update>(&fixture).is_err(),
+            "Update must reject non-u32 update_id {id}"
+        );
+    }
+}
+
+#[test]
+fn cbor_unknown_content_rejects_recursively_duplicated_keys() {
+    let mut wire = vec![0xa2, 0x69];
+    wire.extend_from_slice(b"update_id");
+    wire.extend_from_slice(&[0x18, 42, 0x6d]);
+    wire.extend_from_slice(b"future_update");
+    wire.extend_from_slice(&[0xa2, 0x61, b'x', 1, 0x61, b'x', 2]);
+
+    assert!(serde_cbor::from_slice::<Update>(&wire).is_err());
+}

@@ -42,9 +42,7 @@ impl<'de> Deserialize<'de> for Update {
         D: serde::Deserializer<'de>,
     {
         stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
-            let raw = Box::<RawValue>::deserialize(deserializer)?;
-            let UniqueJsonValue(value) =
-                serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+            let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
             let Value::Object(mut fields) = value else {
                 return Err(D::Error::custom("an update must be a JSON object"));
             };
@@ -678,9 +676,7 @@ impl<'de> Deserialize<'de> for UpdateKind {
         D: serde::Deserializer<'de>,
     {
         stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
-            let raw = Box::<RawValue>::deserialize(deserializer)?;
-            let UniqueJsonValue(value) =
-                serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+            let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
             let Value::Object(raw) = value else {
                 return Err(D::Error::custom("an update kind must be a JSON object"));
             };

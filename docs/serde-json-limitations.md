@@ -25,6 +25,13 @@ hard-code private marker strings. If exact preservation of such an object is
 required, existing Serde/serde_json APIs do not provide a stable distinction
 from the arbitrary-precision number representation.
 
+`Update::id` still requires a `u32`-compatible number and rejects ordinary
+JSON strings, floats, negative values, and out-of-range integers. With
+`arbitrary_precision`, however, an object matching the private `Number`
+representation can be interpreted by `serde_json` as a number. This is the
+same upstream marker ambiguity described above; the decoder does not recognize
+or special-case that private representation.
+
 ## Baseline comparison
 
 The full `teloxide-core` library tests were run on baseline

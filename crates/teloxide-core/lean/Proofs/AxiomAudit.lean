@@ -82,6 +82,7 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec
 #print axioms Teloxide.MessagePolicy.animation_document_alias_order
 #print axioms Teloxide.MessagePolicy.venue_location_alias_order
+#print axioms Teloxide.MessagePolicy.photo_live_photo_alias_order
 #print axioms Teloxide.MessagePolicy.service_media_conflict_order
 #print axioms Teloxide.MessagePolicy.text_does_not_own_caption_entities
 #print axioms Teloxide.MessagePolicy.animation_owns_caption_entities

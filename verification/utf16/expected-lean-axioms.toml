@@ -17,8 +17,11 @@ generated_external_axioms = [
 transitively_audited_private_theorems = [
   "Teloxide.MessagePolicy.classifyStep_animation",
   "Teloxide.MessagePolicy.classifyStep_document",
+  "Teloxide.MessagePolicy.classifyStep_livePhoto",
   "Teloxide.MessagePolicy.classifyStep_location",
+  "Teloxide.MessagePolicy.classifyStep_photo",
   "Teloxide.MessagePolicy.classifyStep_pair",
+  "Teloxide.MessagePolicy.classifyStep_swap_of_photo_livePhoto",
   "Teloxide.MessagePolicy.classifyStep_swap_of_compatible",
   "Teloxide.MessagePolicy.classifyStep_venue",
   "teloxide_utf16_verification.byteOffset_eq_none_of_no_index",
@@ -210,6 +213,10 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.MessagePolicy.venue_location_alias_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.photo_live_photo_alias_order"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]

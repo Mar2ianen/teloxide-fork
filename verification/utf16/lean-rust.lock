@@ -82,7 +82,7 @@ proof = "lean/Proofs/Utf16.lean:377"
 rust = "crate::model_classify_message_discriminators"
 lean = "teloxide_utf16_verification.model_classify_message_discriminators"
 items = [
-  { rust = "crate::message_policy::classify_candidate", hash = "sha256:a5236e64c72cdd66edce2253a9f33e24def3d1a18619f99eacf9ab1bf7ad24f9" },
+  { rust = "crate::message_policy::classify_candidate", hash = "sha256:3e614c58fbc6afc97cdd498d4967aca4996c29186abc3707b78032abd58b75af" },
   { rust = "crate::message_policy::classify_discriminators", hash = "sha256:d36bdce61f69f718204493071882660cb5f0639375e3dd627d50ed5de0a7dec2" },
   { rust = "crate::model_classify_message_discriminators", hash = "sha256:7499ab63c242c2a6bf2dfdc7813909cd6642985e3f511980389164c2add1a79b" },
 ]
@@ -95,13 +95,13 @@ spec_hash = "sha256:45dd77e4587fd187754f92a310e93fcb3bb5a5e81b6186f05738461bf2b1
 hash = "sha256:066bb8474d771687b691ca1e16a11abfbb04ffd094bdd780c96184613633a95b"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/MessagePolicy.lean:112"
+proof = "lean/Proofs/MessagePolicy.lean:115"
 
 [[model]]
 rust = "crate::model_message_field_is_owned"
 lean = "teloxide_utf16_verification.model_message_field_is_owned"
 items = [
-  { rust = "crate::message_policy::field_is_owned", hash = "sha256:027b429edcc21c5debb9625e9a24a596ecde2259aa62143949efd3ee8946c29c" },
+  { rust = "crate::message_policy::field_is_owned", hash = "sha256:02baee07b1132c1e0cc5e3aee4494840e260fad258162ec81f48b858b1aed9ee" },
   { rust = "crate::model_message_field_is_owned", hash = "sha256:251be6b52361e8aaf9e8a6ec673c648b6ca9220f61320a3ac9c2a178429b4a20" },
 ]
 
@@ -113,4 +113,4 @@ spec_hash = "sha256:45dd77e4587fd187754f92a310e93fcb3bb5a5e81b6186f05738461bf2b1
 hash = "sha256:9ecfadea73aa157cbfb0494bfa5f0cc126898505cd22cc34e7d7e579ed53eea5"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/MessagePolicy.lean:155"
+proof = "lean/Proofs/MessagePolicy.lean:158"

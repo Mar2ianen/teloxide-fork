@@ -596,12 +596,15 @@ fn nb03_compatibility_aliases_are_validated_in_both_directions() {
     let venue =
         r#"{"location":{"latitude":1.0,"longitude":2.0},"title":"title","address":"address"}"#;
     let location = r#"{"latitude":1.0,"longitude":2.0}"#;
+    let live_photo = r#"{"file_id":"video","file_unique_id":"video-unique","width":10,"height":10,"duration":1}"#;
 
     for fields in [
         format!(r#""animation":{animation},"document":17"#),
         format!(r#""document":{document},"animation":17"#),
         format!(r#""venue":{venue},"location":17"#),
         format!(r#""location":{location},"venue":17"#),
+        format!(r#""live_photo":{live_photo},"photo":17"#),
+        r#""live_photo":17,"photo":[]"#.to_owned(),
     ] {
         let wire =
             format!(r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},{fields}}}"#);
@@ -610,6 +613,43 @@ fn nb03_compatibility_aliases_are_validated_in_both_directions() {
             "malformed members of an allowed compatibility pair must not be ignored: {wire}"
         );
     }
+}
+
+#[test]
+fn nb04_live_photo_with_legacy_photo_parses_and_roundtrips_as_message_and_update() {
+    let photo = r#"[{"file_id":"photo","file_unique_id":"photo-unique","file_size":512,"width":320,"height":240}]"#;
+    let live_photo_photo = r#"[{"file_id":"live-photo","file_unique_id":"live-photo-unique","file_size":256,"width":320,"height":240}]"#;
+    let wire = format!(
+        r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"live_photo":{{"photo":{live_photo_photo},"file_id":"video","file_unique_id":"video-unique","width":320,"height":240,"duration":2}},"photo":{photo}}}"#
+    );
+    let expected_photo: serde_json::Value = serde_json::from_str(photo).unwrap();
+    let expected_live_photo_photo: serde_json::Value =
+        serde_json::from_str(live_photo_photo).unwrap();
+
+    let message: Message = serde_json::from_str(&wire).unwrap();
+    assert_eq!(serde_json::to_value(message.photo().unwrap()).unwrap(), expected_photo);
+    let encoded_message = serde_json::to_value(&message).unwrap();
+    assert_eq!(encoded_message["photo"], expected_photo);
+    assert_eq!(encoded_message["live_photo"]["photo"], expected_live_photo_photo);
+    assert_eq!(serde_json::from_value::<Message>(encoded_message.clone()).unwrap(), message);
+
+    let nested_only_wire = wire.replace(&format!(r#","photo":{photo}"#), "");
+    let nested_only_message: Message = serde_json::from_str(&nested_only_wire).unwrap();
+    assert_eq!(
+        serde_json::to_value(nested_only_message.photo().unwrap()).unwrap(),
+        expected_live_photo_photo
+    );
+
+    let update_wire = format!(r#"{{"update_id":7,"message":{wire}}}"#);
+    let update: Update = serde_json::from_str(&update_wire).unwrap();
+    let UpdateKind::Message(update_message) = &update.kind else {
+        panic!("live-photo update should decode as a message");
+    };
+    assert_eq!(serde_json::to_value(update_message.photo().unwrap()).unwrap(), expected_photo);
+    let encoded_update = serde_json::to_value(&update).unwrap();
+    assert_eq!(encoded_update["message"]["photo"], expected_photo);
+    assert_eq!(encoded_update["message"]["live_photo"]["photo"], expected_live_photo_photo);
+    assert_eq!(serde_json::from_value::<Update>(encoded_update).unwrap(), update);
 }
 
 #[test]

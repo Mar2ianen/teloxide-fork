@@ -30,10 +30,13 @@ theorem message_policy.classify_candidate.spec
   unfold message_policy.classify_candidate Teloxide.MessagePolicy.classifyStep
     Teloxide.MessagePolicy.animationDocumentPair
     Teloxide.MessagePolicy.venueLocationPair
+    Teloxide.MessagePolicy.photoLivePhotoPair
   step* <;> simp_all [message_policy.NO_DISCRIMINATOR, message_policy.ANIMATION,
     message_policy.DOCUMENT, message_policy.VENUE, message_policy.LOCATION,
+    message_policy.PHOTO, message_policy.LIVE_PHOTO,
     Teloxide.MessagePolicy.animation, Teloxide.MessagePolicy.document,
-    Teloxide.MessagePolicy.venue, Teloxide.MessagePolicy.location]
+    Teloxide.MessagePolicy.venue, Teloxide.MessagePolicy.location,
+    Teloxide.MessagePolicy.photo, Teloxide.MessagePolicy.livePhoto]
 
 -- The extracted match over owned-field pairs has one arm per discriminator/field
 -- pair; `step*` needs more than the default heartbeat budget to split it.

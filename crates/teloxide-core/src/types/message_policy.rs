@@ -51,9 +51,9 @@ pub(crate) const HAS_MEDIA_SPOILER: u8 = 106;
 
 /// Selects a single content discriminator, independent of input-key order.
 ///
-/// Animation/document and venue/location are the only accepted pairs. Their
-/// canonical selections are animation and venue respectively. Every other
-/// multi-discriminator set is rejected.
+/// Animation/document, venue/location, and photo/live-photo are the accepted
+/// compatibility pairs. Their canonical selections are animation, venue, and
+/// live photo respectively. Every other multi-discriminator set is rejected.
 #[must_use]
 pub(crate) fn classify_discriminators(discriminators: &[u8]) -> u8 {
     let mut selected = NO_DISCRIMINATOR;
@@ -88,6 +88,10 @@ fn classify_candidate(selected: u8, conflicting: bool, candidate: u8) -> (u8, bo
         || (selected == LOCATION && candidate == VENUE)
     {
         (VENUE, conflicting)
+    } else if (selected == PHOTO && candidate == LIVE_PHOTO)
+        || (selected == LIVE_PHOTO && candidate == PHOTO)
+    {
+        (LIVE_PHOTO, conflicting)
     } else {
         (selected, true)
     }
@@ -106,7 +110,12 @@ pub(crate) fn field_is_owned(selected: u8, field: u8) -> bool {
 
     if matches!(
         (selected, field),
-        (ANIMATION, DOCUMENT) | (DOCUMENT, ANIMATION) | (VENUE, LOCATION) | (LOCATION, VENUE)
+        (ANIMATION, DOCUMENT)
+            | (DOCUMENT, ANIMATION)
+            | (VENUE, LOCATION)
+            | (LOCATION, VENUE)
+            | (PHOTO, LIVE_PHOTO)
+            | (LIVE_PHOTO, PHOTO)
     ) {
         return true;
     }
@@ -285,6 +294,8 @@ mod tests {
                     ANIMATION
                 } else if matches!((left, right), (VENUE, LOCATION) | (LOCATION, VENUE)) {
                     VENUE
+                } else if matches!((left, right), (PHOTO, LIVE_PHOTO) | (LIVE_PHOTO, PHOTO)) {
+                    LIVE_PHOTO
                 } else {
                     CONFLICTING_DISCRIMINATORS
                 };
@@ -300,5 +311,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn photo_and_live_photo_select_live_photo_in_either_order() {
+        assert_eq!(classify_discriminators(&[PHOTO, LIVE_PHOTO]), LIVE_PHOTO);
+        assert_eq!(classify_discriminators(&[LIVE_PHOTO, PHOTO]), LIVE_PHOTO);
+        assert!(field_is_owned(LIVE_PHOTO, PHOTO));
+        assert!(field_is_owned(PHOTO, LIVE_PHOTO));
     }
 }

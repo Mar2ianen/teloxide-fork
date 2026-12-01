@@ -1293,9 +1293,10 @@ pub struct MessagePassportData {
 
 /// The recognized content kind selected by its explicit top-level field.
 ///
-/// The documented `animation`/`document` and `venue`/`location` compatibility
-/// pairs select the first member; other combinations of multiple media fields
-/// are rejected during deserialization.
+/// The documented `animation`/`document`, `venue`/`location`, and
+/// `live_photo`/`photo` compatibility pairs select the canonical content
+/// member; other combinations of multiple media fields are rejected during
+/// deserialization.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -1577,6 +1578,10 @@ pub struct MediaPhoto {
 pub struct MediaLivePhoto {
     /// Message is a live photo.
     pub live_photo: LivePhoto,
+
+    /// Available sizes of the corresponding static photo. This top-level
+    /// compatibility field is also set when a message contains a live photo.
+    pub photo: Option<Vec<PhotoSize>>,
 
     /// Caption for the live photo, 0-1024 characters.
     pub caption: Option<String>,
@@ -2486,6 +2491,10 @@ mod getters {
                     media_kind: MediaKind::Photo(MediaPhoto { photo, .. }),
                     ..
                 }) => Some(photo),
+                Common(MessageCommon {
+                    media_kind: MediaKind::LivePhoto(MediaLivePhoto { live_photo, photo, .. }),
+                    ..
+                }) => photo.as_deref().or(live_photo.photo.as_deref()),
                 _ => None,
             }
         }

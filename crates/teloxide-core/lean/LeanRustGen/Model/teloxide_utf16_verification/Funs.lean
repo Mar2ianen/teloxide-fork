@@ -152,6 +152,14 @@ def model_actor_wire_key
   | wire_policy.ActorWireKey.VoterChat => ok 1#u8
   | wire_policy.ActorWireKey.ActorChat => ok 2#u8
 
+/-- [teloxide_utf16_verification::message_policy::LIVE_PHOTO]
+    Source: 'src/message_policy.rs', lines 21:0-21:37 -/
+@[global_simps, irreducible] def message_policy.LIVE_PHOTO : Std.U8 := 10#u8
+
+/-- [teloxide_utf16_verification::message_policy::PHOTO]
+    Source: 'src/message_policy.rs', lines 20:0-20:31 -/
+@[global_simps, irreducible] def message_policy.PHOTO : Std.U8 := 9#u8
+
 /-- [teloxide_utf16_verification::message_policy::LOCATION]
     Source: 'src/message_policy.rs', lines 19:0-19:34 -/
 @[global_simps, irreducible] def message_policy.LOCATION : Std.U8 := 8#u8
@@ -174,7 +182,7 @@ def model_actor_wire_key
 def message_policy.NO_DISCRIMINATOR : Std.U8 := 0#u8
 
 /-- [teloxide_utf16_verification::message_policy::classify_candidate]:
-    Source: 'src/message_policy.rs', lines 76:0-94:1 -/
+    Source: 'src/message_policy.rs', lines 76:0-98:1 -/
 def message_policy.classify_candidate
   (selected : Std.U8) (conflicting : Bool) (candidate : Std.U8) :
   Result (Std.U8 × Bool)
@@ -204,15 +212,87 @@ def message_policy.classify_candidate
                   then
                     if candidate = message_policy.VENUE
                     then ok (message_policy.VENUE, conflicting)
-                    else ok (selected, true)
-                  else ok (selected, true)
+                    else
+                      if selected = message_policy.PHOTO
+                      then
+                        if candidate = message_policy.LIVE_PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else
+                          if selected = message_policy.LIVE_PHOTO
+                          then
+                            if candidate = message_policy.PHOTO
+                            then ok (message_policy.LIVE_PHOTO, conflicting)
+                            else ok (selected, true)
+                          else ok (selected, true)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
               else
                 if selected = message_policy.LOCATION
                 then
                   if candidate = message_policy.VENUE
                   then ok (message_policy.VENUE, conflicting)
-                  else ok (selected, true)
-                else ok (selected, true)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
           else
             if selected = message_policy.VENUE
             then
@@ -223,15 +303,87 @@ def message_policy.classify_candidate
                 then
                   if candidate = message_policy.VENUE
                   then ok (message_policy.VENUE, conflicting)
-                  else ok (selected, true)
-                else ok (selected, true)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
             else
               if selected = message_policy.LOCATION
               then
                 if candidate = message_policy.VENUE
                 then ok (message_policy.VENUE, conflicting)
-                else ok (selected, true)
-              else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
       else
         if selected = message_policy.DOCUMENT
         then
@@ -247,15 +399,87 @@ def message_policy.classify_candidate
                 then
                   if candidate = message_policy.VENUE
                   then ok (message_policy.VENUE, conflicting)
-                  else ok (selected, true)
-                else ok (selected, true)
+                  else
+                    if selected = message_policy.PHOTO
+                    then
+                      if candidate = message_policy.LIVE_PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else
+                        if selected = message_policy.LIVE_PHOTO
+                        then
+                          if candidate = message_policy.PHOTO
+                          then ok (message_policy.LIVE_PHOTO, conflicting)
+                          else ok (selected, true)
+                        else ok (selected, true)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
             else
               if selected = message_policy.LOCATION
               then
                 if candidate = message_policy.VENUE
                 then ok (message_policy.VENUE, conflicting)
-                else ok (selected, true)
-              else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
         else
           if selected = message_policy.VENUE
           then
@@ -266,15 +490,87 @@ def message_policy.classify_candidate
               then
                 if candidate = message_policy.VENUE
                 then ok (message_policy.VENUE, conflicting)
-                else ok (selected, true)
-              else ok (selected, true)
+                else
+                  if selected = message_policy.PHOTO
+                  then
+                    if candidate = message_policy.LIVE_PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else
+                      if selected = message_policy.LIVE_PHOTO
+                      then
+                        if candidate = message_policy.PHOTO
+                        then ok (message_policy.LIVE_PHOTO, conflicting)
+                        else ok (selected, true)
+                      else ok (selected, true)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
           else
             if selected = message_policy.LOCATION
             then
               if candidate = message_policy.VENUE
               then ok (message_policy.VENUE, conflicting)
-              else ok (selected, true)
-            else ok (selected, true)
+              else
+                if selected = message_policy.PHOTO
+                then
+                  if candidate = message_policy.LIVE_PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else
+                    if selected = message_policy.LIVE_PHOTO
+                    then
+                      if candidate = message_policy.PHOTO
+                      then ok (message_policy.LIVE_PHOTO, conflicting)
+                      else ok (selected, true)
+                    else ok (selected, true)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+            else
+              if selected = message_policy.PHOTO
+              then
+                if candidate = message_policy.LIVE_PHOTO
+                then ok (message_policy.LIVE_PHOTO, conflicting)
+                else
+                  if selected = message_policy.LIVE_PHOTO
+                  then
+                    if candidate = message_policy.PHOTO
+                    then ok (message_policy.LIVE_PHOTO, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+              else
+                if selected = message_policy.LIVE_PHOTO
+                then
+                  if candidate = message_policy.PHOTO
+                  then ok (message_policy.LIVE_PHOTO, conflicting)
+                  else ok (selected, true)
+                else ok (selected, true)
 
 /-- [teloxide_utf16_verification::message_policy::CONFLICTING_DISCRIMINATORS]
     Source: 'src/message_policy.rs', lines 10:0-10:58 -/
@@ -327,7 +623,7 @@ def model_classify_message_discriminators
 @[global_simps, irreducible] def message_policy.TEXT : Std.U8 := 17#u8
 
 /-- [teloxide_utf16_verification::message_policy::field_is_owned]:
-    Source: 'src/message_policy.rs', lines 102:0-137:1 -/
+    Source: 'src/message_policy.rs', lines 106:0-146:1 -/
 def message_policy.field_is_owned
   (selected : Std.U8) (field : Std.U8) : Result Bool := do
   if selected = field
@@ -347,6 +643,12 @@ def message_policy.field_is_owned
       | 8#uscalar => match field with
                      | 7#uscalar => ok true
                      | _ => ok false
+      | 9#uscalar => match field with
+                     | 10#uscalar => ok true
+                     | _ => ok false
+      | 10#uscalar => match field with
+                      | 9#uscalar => ok true
+                      | _ => ok false
       | _ => ok false
     if b
     then ok true

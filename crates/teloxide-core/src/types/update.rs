@@ -1,5 +1,8 @@
 #![allow(clippy::large_enum_variant)]
-use serde::{de::MapAccess, Deserialize, Serialize, Serializer};
+use serde::{
+    de::{Error as _, MapAccess},
+    Deserialize, Serialize, Serializer,
+};
 use serde_json::Value;
 
 use crate::types::{
@@ -7,7 +10,7 @@ use crate::types::{
     ChatBoostRemoved, ChatBoostUpdated, ChatJoinRequest, ChatMemberUpdated, ChosenInlineResult,
     InlineQuery, ManagedBotUpdated, Message, MessageGenerationStopped, MessageReactionCountUpdated,
     MessageReactionUpdated, PaidMediaPurchased, Poll, PollAnswer, PreCheckoutQuery,
-    SharedWidgetQuery, ShippingQuery, User, WidgetQuery,
+    SharedWidgetQuery, ShippingQuery, UniqueJsonValue, User, WidgetQuery,
 };
 
 /// This [object] represents an incoming update.
@@ -411,7 +414,14 @@ impl<'de> Deserialize<'de> for UpdateKind {
                 A: MapAccess<'de>,
             {
                 let mut raw = serde_json::Map::new();
-                while let Some((key, value)) = map.next_entry::<String, Value>()? {
+                while let Some((key, UniqueJsonValue(value))) =
+                    map.next_entry::<String, UniqueJsonValue>()?
+                {
+                    if raw.contains_key(&key) {
+                        return Err(A::Error::custom(format!(
+                            "duplicate decoded update field {key:?}"
+                        )));
+                    }
                     raw.insert(key, value);
                 }
 
@@ -739,6 +749,7 @@ mod test {
                     has_protected_content: false,
                     is_from_offline: false,
                     business_connection_id: None,
+                    api_kwargs: Default::default(),
                 }),
             }),
         };

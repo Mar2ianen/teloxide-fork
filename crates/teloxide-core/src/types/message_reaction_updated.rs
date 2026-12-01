@@ -1,12 +1,15 @@
 use chrono::{DateTime, Utc};
-use serde::{Deserialize, Deserializer, Serialize};
+use serde::{de::Error as _, Deserialize, Deserializer, Serialize};
 
-use crate::types::{Chat, MaybeAnonymousUser, MessageId, ReactionType, User};
+use crate::types::{
+    wire_policy::ActorContext, Chat, MaybeAnonymousUser, MaybeAnonymousUserWire, MessageId,
+    ReactionType, User,
+};
 
 /// This object represents a change of a reaction on a message performed by a
 /// user.
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MessageReactionUpdated {
     /// The chat containing the message the user reacted to
@@ -58,7 +61,39 @@ struct ActorDe {
 fn deserialize_actor<'d, D: Deserializer<'d>>(d: D) -> Result<MaybeAnonymousUser, D::Error> {
     let ActorDe { user, actor_chat } = ActorDe::deserialize(d)?;
 
-    Ok(actor_chat.map(MaybeAnonymousUser::Chat).or(user.map(MaybeAnonymousUser::User)).unwrap())
+    MaybeAnonymousUser::from_options(user, actor_chat).ok_or_else(|| {
+        D::Error::custom("message reaction update has neither `actor_chat` nor `user`")
+    })
+}
+
+#[derive(Serialize)]
+struct MessageReactionUpdatedWire<'a> {
+    chat: &'a Chat,
+    #[serde(flatten)]
+    message_id: &'a MessageId,
+    #[serde(flatten)]
+    actor: MaybeAnonymousUserWire<'a>,
+    #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
+    date: &'a DateTime<Utc>,
+    old_reaction: &'a [ReactionType],
+    new_reaction: &'a [ReactionType],
+}
+
+impl Serialize for MessageReactionUpdated {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        MessageReactionUpdatedWire {
+            chat: &self.chat,
+            message_id: &self.message_id,
+            actor: MaybeAnonymousUserWire::new(&self.actor, ActorContext::Reaction),
+            date: &self.date,
+            old_reaction: &self.old_reaction,
+            new_reaction: &self.new_reaction,
+        }
+        .serialize(serializer)
+    }
 }
 
 #[cfg(test)]

@@ -1258,7 +1258,7 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
 name = "teloxide-core"
-version = "0.17.0-rc.1"
+version = "0.17.0-rc.3"
 dependencies = [
  "bitflags",
  "bytes",

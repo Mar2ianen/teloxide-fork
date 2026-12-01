@@ -15,11 +15,38 @@ generated_external_axioms = [
 # refinement theorems below; their axiom dependencies therefore flow into
 # those theorem results.
 transitively_audited_private_theorems = [
+  "Teloxide.MessagePolicy.classifyStep_animation",
+  "Teloxide.MessagePolicy.classifyStep_document",
+  "Teloxide.MessagePolicy.classifyStep_location",
+  "Teloxide.MessagePolicy.classifyStep_pair",
+  "Teloxide.MessagePolicy.classifyStep_swap_of_compatible",
+  "Teloxide.MessagePolicy.classifyStep_venue",
   "teloxide_utf16_verification.byteOffset_eq_none_of_no_index",
   "teloxide_utf16_verification.byteOffset_eq_some_of_index",
   "teloxide_utf16_verification.coordinate_strict",
+  "teloxide_utf16_verification.result_eq_ok_of_message_policy_spec",
   "teloxide_utf16_verification.result_eq_ok_of_spec_eq",
 ]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_missing"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_user"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorShapeCode_chat_precedence"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorWireKeyCode_user_context_independent"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Handoff.NedoBotUnblock.actorWireKeyCode_chat_contextual"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.Utf16.utf8Len_pos"
@@ -146,6 +173,14 @@ name = "teloxide_utf16_verification.model_byte_range_in.proof.refines_text"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "teloxide_utf16_verification.model_select_actor_shape.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_actor_wire_key.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
@@ -155,4 +190,68 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_candidate.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.field_is_owned.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.animation_document_alias_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.venue_location_alias_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.service_media_conflict_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.text_does_not_own_caption_entities"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.animation_owns_caption_entities"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.animation_does_not_own_media_group_id"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.paid_media_and_widget_ownership"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.classifyDiscriminators_perm_of_valid"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_candidate.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.field_is_owned.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_classify_message_discriminators.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_message_field_is_owned.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]

@@ -58,7 +58,7 @@ def utf16_offset.byte_offset_in
   utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high
 
 /-- [teloxide_utf16_verification::model_byte_offset_in]:
-    Source: 'src/lib.rs', lines 27:0-32:1
+    Source: 'src/lib.rs', lines 59:0-64:1
     Visibility: public -/
 def model_byte_offset_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
@@ -90,7 +90,7 @@ def utf16_offset.byte_range_in
         | some stop => ok (some (start, stop))
 
 /-- [teloxide_utf16_verification::model_byte_range_in]:
-    Source: 'src/lib.rs', lines 39:0-45:1
+    Source: 'src/lib.rs', lines 71:0-77:1
     Visibility: public -/
 def model_byte_range_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
@@ -98,5 +98,317 @@ def model_byte_range_in
   Result (Option (Std.Usize × Std.Usize))
   := do
   utf16_offset.byte_range_in boundaries offset length
+
+/-- [teloxide_utf16_verification::wire_policy::select_actor_shape]:
+    Source: 'src/wire_policy.rs', lines 26:0-34:1 -/
+def wire_policy.select_actor_shape
+  (user_present : Bool) (chat_present : Bool) :
+  Result wire_policy.ActorShape
+  := do
+  if chat_present
+  then ok wire_policy.ActorShape.Chat
+  else
+    if user_present
+    then ok wire_policy.ActorShape.User
+    else ok wire_policy.ActorShape.Missing
+
+/-- [teloxide_utf16_verification::model_select_actor_shape]:
+    Source: 'src/lib.rs', lines 82:0-91:1
+    Visibility: public -/
+def model_select_actor_shape
+  (user_present : Bool) (chat_present : Bool) : Result Std.U8 := do
+  let «as» ← wire_policy.select_actor_shape user_present chat_present
+  match «as» with
+  | wire_policy.ActorShape.Missing => ok 0#u8
+  | wire_policy.ActorShape.User => ok 1#u8
+  | wire_policy.ActorShape.Chat => ok 2#u8
+
+/-- [teloxide_utf16_verification::wire_policy::actor_wire_key]:
+    Source: 'src/wire_policy.rs', lines 38:0-47:1 -/
+def wire_policy.actor_wire_key
+  (context : wire_policy.ActorContext) (is_chat : Bool) :
+  Result wire_policy.ActorWireKey
+  := do
+  if is_chat
+  then
+    match context with
+    | wire_policy.ActorContext.Poll => ok wire_policy.ActorWireKey.VoterChat
+    | wire_policy.ActorContext.Reaction =>
+      ok wire_policy.ActorWireKey.ActorChat
+  else ok wire_policy.ActorWireKey.User
+
+/-- [teloxide_utf16_verification::model_actor_wire_key]:
+    Source: 'src/lib.rs', lines 96:0-110:1
+    Visibility: public -/
+def model_actor_wire_key
+  (is_poll : Bool) (is_chat : Bool) : Result Std.U8 := do
+  let context ←
+    if is_poll
+    then ok wire_policy.ActorContext.Poll
+    else ok wire_policy.ActorContext.Reaction
+  let awk ← wire_policy.actor_wire_key context is_chat
+  match awk with
+  | wire_policy.ActorWireKey.User => ok 0#u8
+  | wire_policy.ActorWireKey.VoterChat => ok 1#u8
+  | wire_policy.ActorWireKey.ActorChat => ok 2#u8
+
+/-- [teloxide_utf16_verification::message_policy::LOCATION]
+    Source: 'src/message_policy.rs', lines 19:0-19:34 -/
+@[global_simps, irreducible] def message_policy.LOCATION : Std.U8 := 8#u8
+
+/-- [teloxide_utf16_verification::message_policy::VENUE]
+    Source: 'src/message_policy.rs', lines 18:0-18:31 -/
+@[global_simps, irreducible] def message_policy.VENUE : Std.U8 := 7#u8
+
+/-- [teloxide_utf16_verification::message_policy::DOCUMENT]
+    Source: 'src/message_policy.rs', lines 15:0-15:34 -/
+@[global_simps, irreducible] def message_policy.DOCUMENT : Std.U8 := 4#u8
+
+/-- [teloxide_utf16_verification::message_policy::ANIMATION]
+    Source: 'src/message_policy.rs', lines 12:0-12:35 -/
+@[global_simps, irreducible] def message_policy.ANIMATION : Std.U8 := 1#u8
+
+/-- [teloxide_utf16_verification::message_policy::NO_DISCRIMINATOR]
+    Source: 'src/message_policy.rs', lines 8:0-8:42 -/
+@[global_simps, irreducible]
+def message_policy.NO_DISCRIMINATOR : Std.U8 := 0#u8
+
+/-- [teloxide_utf16_verification::message_policy::classify_candidate]:
+    Source: 'src/message_policy.rs', lines 76:0-94:1 -/
+def message_policy.classify_candidate
+  (selected : Std.U8) (conflicting : Bool) (candidate : Std.U8) :
+  Result (Std.U8 × Bool)
+  := do
+  if selected = message_policy.NO_DISCRIMINATOR
+  then ok (candidate, conflicting)
+  else
+    if candidate = selected
+    then ok (selected, conflicting)
+    else
+      if selected = message_policy.ANIMATION
+      then
+        if candidate = message_policy.DOCUMENT
+        then ok (message_policy.ANIMATION, conflicting)
+        else
+          if selected = message_policy.DOCUMENT
+          then
+            if candidate = message_policy.ANIMATION
+            then ok (message_policy.ANIMATION, conflicting)
+            else
+              if selected = message_policy.VENUE
+              then
+                if candidate = message_policy.LOCATION
+                then ok (message_policy.VENUE, conflicting)
+                else
+                  if selected = message_policy.LOCATION
+                  then
+                    if candidate = message_policy.VENUE
+                    then ok (message_policy.VENUE, conflicting)
+                    else ok (selected, true)
+                  else ok (selected, true)
+              else
+                if selected = message_policy.LOCATION
+                then
+                  if candidate = message_policy.VENUE
+                  then ok (message_policy.VENUE, conflicting)
+                  else ok (selected, true)
+                else ok (selected, true)
+          else
+            if selected = message_policy.VENUE
+            then
+              if candidate = message_policy.LOCATION
+              then ok (message_policy.VENUE, conflicting)
+              else
+                if selected = message_policy.LOCATION
+                then
+                  if candidate = message_policy.VENUE
+                  then ok (message_policy.VENUE, conflicting)
+                  else ok (selected, true)
+                else ok (selected, true)
+            else
+              if selected = message_policy.LOCATION
+              then
+                if candidate = message_policy.VENUE
+                then ok (message_policy.VENUE, conflicting)
+                else ok (selected, true)
+              else ok (selected, true)
+      else
+        if selected = message_policy.DOCUMENT
+        then
+          if candidate = message_policy.ANIMATION
+          then ok (message_policy.ANIMATION, conflicting)
+          else
+            if selected = message_policy.VENUE
+            then
+              if candidate = message_policy.LOCATION
+              then ok (message_policy.VENUE, conflicting)
+              else
+                if selected = message_policy.LOCATION
+                then
+                  if candidate = message_policy.VENUE
+                  then ok (message_policy.VENUE, conflicting)
+                  else ok (selected, true)
+                else ok (selected, true)
+            else
+              if selected = message_policy.LOCATION
+              then
+                if candidate = message_policy.VENUE
+                then ok (message_policy.VENUE, conflicting)
+                else ok (selected, true)
+              else ok (selected, true)
+        else
+          if selected = message_policy.VENUE
+          then
+            if candidate = message_policy.LOCATION
+            then ok (message_policy.VENUE, conflicting)
+            else
+              if selected = message_policy.LOCATION
+              then
+                if candidate = message_policy.VENUE
+                then ok (message_policy.VENUE, conflicting)
+                else ok (selected, true)
+              else ok (selected, true)
+          else
+            if selected = message_policy.LOCATION
+            then
+              if candidate = message_policy.VENUE
+              then ok (message_policy.VENUE, conflicting)
+              else ok (selected, true)
+            else ok (selected, true)
+
+/-- [teloxide_utf16_verification::message_policy::CONFLICTING_DISCRIMINATORS]
+    Source: 'src/message_policy.rs', lines 10:0-10:58 -/
+@[global_simps, irreducible]
+def message_policy.CONFLICTING_DISCRIMINATORS : Std.U8 := core.num.U8.MAX
+
+/-- [teloxide_utf16_verification::message_policy::classify_discriminators]: loop 0:
+    Source: 'src/message_policy.rs', lines 63:4-67:5 -/
+@[rust_loop]
+def message_policy.classify_discriminators_loop
+  (discriminators : Slice Std.U8) (selected : Std.U8) (conflicting : Bool)
+  (index : Std.Usize) :
+  Result (Std.U8 × Bool)
+  := do
+  let i := Slice.len discriminators
+  if index < i
+  then
+    let candidate ← Slice.index_usize discriminators index
+    let (selected1, conflicting1) ←
+      message_policy.classify_candidate selected conflicting candidate
+    let index1 ← index + 1#usize
+    message_policy.classify_discriminators_loop discriminators selected1
+      conflicting1 index1
+  else ok (selected, conflicting)
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::message_policy::classify_discriminators]:
+    Source: 'src/message_policy.rs', lines 58:0-74:1 -/
+def message_policy.classify_discriminators
+  (discriminators : Slice Std.U8) : Result Std.U8 := do
+  let (selected, conflicting) ←
+    message_policy.classify_discriminators_loop discriminators
+      message_policy.NO_DISCRIMINATOR false 0#usize
+  if conflicting
+  then ok message_policy.CONFLICTING_DISCRIMINATORS
+  else
+    if selected = message_policy.CONFLICTING_DISCRIMINATORS
+    then ok message_policy.CONFLICTING_DISCRIMINATORS
+    else ok selected
+
+/-- [teloxide_utf16_verification::model_classify_message_discriminators]:
+    Source: 'src/lib.rs', lines 115:0-117:1
+    Visibility: public -/
+def model_classify_message_discriminators
+  (discriminators : Slice Std.U8) : Result Std.U8 := do
+  message_policy.classify_discriminators discriminators
+
+/-- [teloxide_utf16_verification::message_policy::TEXT]
+    Source: 'src/message_policy.rs', lines 28:0-28:31 -/
+@[global_simps, irreducible] def message_policy.TEXT : Std.U8 := 17#u8
+
+/-- [teloxide_utf16_verification::message_policy::field_is_owned]:
+    Source: 'src/message_policy.rs', lines 102:0-137:1 -/
+def message_policy.field_is_owned
+  (selected : Std.U8) (field : Std.U8) : Result Bool := do
+  if selected = field
+  then ok true
+  else
+    let b ←
+      match selected with
+      | 1#uscalar => match field with
+                     | 4#uscalar => ok true
+                     | _ => ok false
+      | 4#uscalar => match field with
+                     | 1#uscalar => ok true
+                     | _ => ok false
+      | 7#uscalar => match field with
+                     | 8#uscalar => ok true
+                     | _ => ok false
+      | 8#uscalar => match field with
+                     | 7#uscalar => ok true
+                     | _ => ok false
+      | _ => ok false
+    if b
+    then ok true
+    else
+      match field with
+      | 100#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 2#uscalar => ok true
+        | 4#uscalar => ok true
+        | 5#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 12#uscalar => ok true
+        | 18#uscalar => ok true
+        | 20#uscalar => ok true
+        | _ => ok false
+      | 101#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 2#uscalar => ok true
+        | 4#uscalar => ok true
+        | 5#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 12#uscalar => ok true
+        | 18#uscalar => ok true
+        | 20#uscalar => ok true
+        | _ => ok false
+      | 102#uscalar => ok (selected = message_policy.TEXT)
+      | 103#uscalar => ok (selected = message_policy.TEXT)
+      | 104#uscalar =>
+        match selected with
+        | 2#uscalar => ok true
+        | 4#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 18#uscalar => ok true
+        | _ => ok false
+      | 105#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 5#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 12#uscalar => ok true
+        | 18#uscalar => ok true
+        | _ => ok false
+      | 106#uscalar =>
+        match selected with
+        | 1#uscalar => ok true
+        | 9#uscalar => ok true
+        | 10#uscalar => ok true
+        | 18#uscalar => ok true
+        | _ => ok false
+      | _ => ok false
+
+/-- [teloxide_utf16_verification::model_message_field_is_owned]:
+    Source: 'src/lib.rs', lines 122:0-124:1
+    Visibility: public -/
+def model_message_field_is_owned
+  (selected : Std.U8) (field : Std.U8) : Result Bool := do
+  message_policy.field_is_owned selected field
 
 end teloxide_utf16_verification

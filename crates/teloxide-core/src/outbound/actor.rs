@@ -1746,13 +1746,19 @@ mod tests {
     }
 
     async fn wait_for_events(observer: &RecordingObserver, count: usize) {
-        for _ in 0..1_000 {
-            if observer.events.lock().unwrap().len() >= count {
-                return;
+        let received = tokio::time::timeout(Duration::from_secs(1), async {
+            loop {
+                if observer.events.lock().unwrap().len() >= count {
+                    return;
+                }
+                // The observer runs on a separate OS thread. Yielding the
+                // current-thread Tokio runtime alone can exhaust a fixed
+                // number of polls before that thread is scheduled.
+                tokio::time::sleep(Duration::from_millis(1)).await;
             }
-            tokio::task::yield_now().await;
-        }
-        panic!("observer did not receive {count} events");
+        })
+        .await;
+        assert!(received.is_ok(), "observer did not receive {count} events");
     }
 
     struct PanickingObserver {

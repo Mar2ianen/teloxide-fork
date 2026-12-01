@@ -206,6 +206,7 @@ pub use thread_id::*;
 pub use transaction_partner::*;
 pub use unique_gift::*;
 pub use unique_gift_info::*;
+pub(crate) use unique_json_value::UniqueJsonValue;
 pub use unit_false::*;
 pub use unit_true::*;
 pub use update::*;
@@ -336,6 +337,7 @@ mod message_entity;
 mod message_generation_stopped;
 mod message_id;
 mod message_origin;
+mod message_policy;
 mod message_reaction_count_updated;
 mod message_reaction_updated;
 mod order_info;
@@ -392,6 +394,7 @@ mod thread_id;
 mod transaction_partner;
 mod unique_gift;
 mod unique_gift_info;
+mod unique_json_value;
 mod unit_false;
 mod unit_true;
 mod update;
@@ -415,6 +418,7 @@ mod voice;
 mod web_app_data;
 mod web_app_info;
 mod webhook_info;
+mod wire_policy;
 mod write_access_allowed;
 
 mod chat_boost_added;
@@ -550,7 +554,7 @@ pub(crate) mod serde_date_from_unix_timestamp {
 
 pub(crate) mod option_url_from_string {
     use reqwest::Url;
-    use serde::{Deserialize, Deserializer, Serialize, Serializer};
+    use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
     pub(crate) fn serialize<S>(this: &Option<Url>, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -566,7 +570,11 @@ pub(crate) mod option_url_from_string {
     where
         D: Deserializer<'de>,
     {
-        Ok(reqwest::Url::deserialize(deserializer).ok())
+        match Option::<String>::deserialize(deserializer)? {
+            None => Ok(None),
+            Some(raw) if raw.is_empty() => Ok(None),
+            Some(raw) => Url::parse(&raw).map(Some).map_err(de::Error::custom),
+        }
     }
 
     #[test]
@@ -584,10 +592,22 @@ pub(crate) mod option_url_from_string {
             assert_eq!(url.url, None);
             assert_eq!(serde_json::to_string(&url).unwrap(), json.to_owned());
 
+            let url: Struct = serde_json::from_str(r#"{"url":null}"#).unwrap();
+            assert_eq!(url.url, None);
+        }
+
+        {
             let json = r#"{"url":"https://github.com/token"}"#;
             let url: Struct = serde_json::from_str(json).unwrap();
             assert_eq!(url.url, Some(Url::from_str("https://github.com/token").unwrap()));
             assert_eq!(serde_json::to_string(&url).unwrap(), json.to_owned());
+        }
+
+        for malformed in [r#"{"url":"not a url"}"#, r#"{"url":17}"#] {
+            assert!(
+                serde_json::from_str::<Struct>(malformed).is_err(),
+                "malformed URL must remain an error: {malformed}"
+            );
         }
     }
 }

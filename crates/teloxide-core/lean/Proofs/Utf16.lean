@@ -357,4 +357,30 @@ theorem model_byte_offset_in.proof.refines_text
   · exact model_byte_offset_in.proof.refines boundaries utf16 hsorted
   · rw [Teloxide.Utf16.byteOffset_val_eq_lookup, hrepresented]
 
+/-!
+The actor policy is a small, pure portion of the Serde boundary. Aeneas
+extracts the production selector and context-key function through the source
+symlink; these refinements do not claim to prove Serde parsing or JSON output.
+-/
+
+unseal Result in
+@[utf16_audit]
+theorem model_select_actor_shape.proof.refines :
+    model_select_actor_shape.obligation.refines := by
+  intro user_present chat_present
+  unfold teloxide_utf16_verification.model_select_actor_shape
+  unfold teloxide_utf16_verification.wire_policy.select_actor_shape
+  unfold nedobot_spec.actor_shape Handoff.NedoBotUnblock.actorShapeCode
+  cases user_present <;> cases chat_present <;> simp
+
+unseal Result in
+@[utf16_audit]
+theorem model_actor_wire_key.proof.refines :
+    model_actor_wire_key.obligation.refines := by
+  intro is_poll is_chat
+  unfold teloxide_utf16_verification.model_actor_wire_key
+  unfold teloxide_utf16_verification.wire_policy.actor_wire_key
+  unfold nedobot_spec.actor_wire_key Handoff.NedoBotUnblock.actorWireKeyCode
+  cases is_poll <;> cases is_chat <;> simp
+
 end teloxide_utf16_verification

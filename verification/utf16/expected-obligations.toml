@@ -22,3 +22,51 @@ items = [
 label = "refines"
 spec = "utf16_spec.byte_range"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_select_actor_shape"
+lean_model = "teloxide_utf16_verification.model_select_actor_shape"
+items = [
+  "crate::model_select_actor_shape",
+  "crate::wire_policy::ActorShape",
+  "crate::wire_policy::select_actor_shape",
+]
+label = "refines"
+spec = "nedobot_spec.actor_shape"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_actor_wire_key"
+lean_model = "teloxide_utf16_verification.model_actor_wire_key"
+items = [
+  "crate::model_actor_wire_key",
+  "crate::wire_policy::ActorContext",
+  "crate::wire_policy::ActorWireKey",
+  "crate::wire_policy::actor_wire_key",
+]
+label = "refines"
+spec = "nedobot_spec.actor_wire_key"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_classify_message_discriminators"
+lean_model = "teloxide_utf16_verification.model_classify_message_discriminators"
+items = [
+  "crate::model_classify_message_discriminators",
+  "crate::message_policy::classify_discriminators",
+  "crate::message_policy::classify_candidate",
+]
+label = "refines"
+spec = "message_policy_spec.classify_discriminators"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_message_field_is_owned"
+lean_model = "teloxide_utf16_verification.model_message_field_is_owned"
+items = [
+  "crate::model_message_field_is_owned",
+  "crate::message_policy::field_is_owned",
+]
+label = "refines"
+spec = "message_policy_spec.field_is_owned"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

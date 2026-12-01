@@ -8,7 +8,11 @@ import sys
 from pathlib import Path
 
 
-EXPECTED_LINK = "../../../crates/teloxide-core/src/types/utf16_offset.rs"
+EXPECTED_LINKS = {
+    "utf16_offset.rs": "../../../crates/teloxide-core/src/types/utf16_offset.rs",
+    "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
+    "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
+}
 
 
 def fail(message: str) -> None:
@@ -20,23 +24,24 @@ def main() -> None:
         fail("usage: check_utf16_source_link.py <repository-root>")
 
     root = Path(sys.argv[1]).resolve()
-    source_link = root / "verification/utf16/src/utf16_offset.rs"
-    production = root / "crates/teloxide-core/src/types/utf16_offset.rs"
+    for name, expected_link in EXPECTED_LINKS.items():
+        source_link = root / "verification/utf16/src" / name
+        production = root / "crates/teloxide-core/src/types" / name
 
-    if not source_link.is_symlink():
-        fail(f"{source_link} is not a symlink")
-    target = os.readlink(source_link)
-    if target != EXPECTED_LINK:
-        fail(f"expected link target {EXPECTED_LINK!r}, found {target!r}")
-    try:
-        resolved_link = source_link.resolve(strict=True)
-        resolved_production = production.resolve(strict=True)
-    except OSError as error:
-        fail(f"cannot resolve production source: {error}")
-    if resolved_link != resolved_production:
-        fail(f"{source_link} resolves to {resolved_link}, not {resolved_production}")
+        if not source_link.is_symlink():
+            fail(f"{source_link} is not a symlink")
+        target = os.readlink(source_link)
+        if target != expected_link:
+            fail(f"expected link target {expected_link!r}, found {target!r}")
+        try:
+            resolved_link = source_link.resolve(strict=True)
+            resolved_production = production.resolve(strict=True)
+        except OSError as error:
+            fail(f"cannot resolve production source: {error}")
+        if resolved_link != resolved_production:
+            fail(f"{source_link} resolves to {resolved_link}, not {resolved_production}")
 
-    print(f"PASS: {source_link.relative_to(root)} is the exact production-source symlink")
+        print(f"PASS: {source_link.relative_to(root)} is the exact production-source symlink")
 
 
 if __name__ == "__main__":

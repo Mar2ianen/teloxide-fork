@@ -1,0 +1,335 @@
+import Aeneas
+import Spec.AxiomAudit
+
+/-!
+Executable policy specification for message discriminator selection and
+variant-specific ownership. The Rust helpers extracted into this file are
+used by the production `MessageKind` parser; string-to-code mapping and Serde
+payload parsing remain outside this pure policy boundary.
+-/
+
+namespace Teloxide.MessagePolicy
+
+open Aeneas Aeneas.Std
+
+def animation : U8 := 1#u8
+def audio : U8 := 2#u8
+def document : U8 := 4#u8
+def paidMedia : U8 := 5#u8
+def venue : U8 := 7#u8
+def location : U8 := 8#u8
+def photo : U8 := 9#u8
+def livePhoto : U8 := 10#u8
+def widget : U8 := 12#u8
+def text : U8 := 17#u8
+def video : U8 := 18#u8
+def voice : U8 := 20#u8
+
+def animationDocumentPair (left right : U8) : Bool :=
+  (left == animation && right == document) ||
+    (left == document && right == animation)
+
+def venueLocationPair (left right : U8) : Bool :=
+  (left == venue && right == location) ||
+    (left == location && right == venue)
+
+def classifyStep (state : U8 × Bool) (candidate : U8) : U8 × Bool :=
+  let (selected, conflicting) := state
+  if selected == 0#u8 then
+    (candidate, conflicting)
+  else if candidate == selected then
+    state
+  else if animationDocumentPair selected candidate then
+    (animation, conflicting)
+  else if venueLocationPair selected candidate then
+    (venue, conflicting)
+  else
+    (selected, true)
+
+def classifyList (discriminators : List U8) : U8 :=
+  let (selected, conflicting) :=
+    discriminators.foldl classifyStep (0#u8, false)
+  if conflicting then 255#u8 else if selected = 255#u8 then 255#u8 else selected
+
+def classifyDiscriminators (discriminators : List U8) : U8 :=
+  classifyList discriminators
+
+def aliasPair (selected field : U8) : Bool :=
+  match selected with
+  | 1#8#uscalar => match field with | 4#8#uscalar => true | _ => false
+  | 4#8#uscalar => match field with | 1#8#uscalar => true | _ => false
+  | 7#8#uscalar => match field with | 8#8#uscalar => true | _ => false
+  | 8#8#uscalar => match field with | 7#8#uscalar => true | _ => false
+  | _ => false
+
+def fieldIsOwned (selected field : U8) : Bool :=
+  if selected == field then
+    true
+  else if aliasPair selected field then
+    true
+  else
+    match field with
+    | 100#8#uscalar =>
+      match selected with
+      | 1#8#uscalar | 2#8#uscalar | 4#8#uscalar | 5#8#uscalar |
+          9#8#uscalar | 10#8#uscalar | 12#8#uscalar | 18#8#uscalar |
+          20#8#uscalar => true
+      | _ => false
+    | 101#8#uscalar =>
+      match selected with
+      | 1#8#uscalar | 2#8#uscalar | 4#8#uscalar | 5#8#uscalar |
+          9#8#uscalar | 10#8#uscalar | 12#8#uscalar | 18#8#uscalar |
+          20#8#uscalar => true
+      | _ => false
+    | 102#8#uscalar | 103#8#uscalar => decide (selected = 17#u8)
+    | 104#8#uscalar =>
+      match selected with
+      | 2#8#uscalar | 4#8#uscalar | 9#8#uscalar | 10#8#uscalar |
+          18#8#uscalar => true
+      | _ => false
+    | 105#8#uscalar =>
+      match selected with
+      | 1#8#uscalar | 5#8#uscalar | 9#8#uscalar | 10#8#uscalar |
+          12#8#uscalar | 18#8#uscalar => true
+      | _ => false
+    | 106#8#uscalar =>
+      match selected with
+      | 1#8#uscalar | 9#8#uscalar | 10#8#uscalar | 18#8#uscalar => true
+      | _ => false
+    | _ => false
+
+@[utf16_audit]
+theorem animation_document_alias_order :
+    classifyList [animation, document] = animation ∧
+      classifyList [document, animation] = animation := by
+  decide
+
+@[utf16_audit]
+theorem venue_location_alias_order :
+    classifyList [venue, location] = venue ∧
+      classifyList [location, venue] = venue := by
+  decide
+
+@[utf16_audit]
+theorem service_media_conflict_order :
+    classifyList [32#u8, video] = 255#u8 ∧
+      classifyList [video, 32#u8] = 255#u8 := by
+  decide
+
+@[utf16_audit]
+theorem text_does_not_own_caption_entities :
+    fieldIsOwned text 101#u8 = false := by
+  decide
+
+@[utf16_audit]
+theorem animation_owns_caption_entities :
+    fieldIsOwned animation 101#u8 = true := by
+  decide
+
+@[utf16_audit]
+theorem animation_does_not_own_media_group_id :
+    fieldIsOwned animation 104#u8 = false := by
+  decide
+
+@[utf16_audit]
+theorem paid_media_and_widget_ownership :
+    fieldIsOwned paidMedia 100#u8 = true ∧
+      fieldIsOwned paidMedia 101#u8 = true ∧
+      fieldIsOwned paidMedia 105#u8 = true ∧
+      fieldIsOwned paidMedia 106#u8 = false ∧
+      fieldIsOwned widget 100#u8 = true ∧
+      fieldIsOwned widget 101#u8 = true ∧
+      fieldIsOwned widget 105#u8 = true ∧
+      fieldIsOwned widget 106#u8 = false := by
+  decide
+
+/-- Two discriminator codes are compatible when they are equal or form one of
+the two Bot API compatibility pairs. -/
+def compatible (left right : U8) : Bool :=
+  (left == right) || animationDocumentPair left right || venueLocationPair left right
+
+/-- A discriminator list is valid when every pair of its elements is compatible,
+i.e. the list cannot produce a conflict regardless of element order. -/
+def validDiscriminators (discriminators : List U8) : Prop :=
+  ∀ left ∈ discriminators, ∀ right ∈ discriminators, compatible left right = true
+
+@[utf16_audit]
+private theorem classifyStep_pair (state : U8 × Bool) (candidate : U8) :
+    classifyStep state candidate =
+      if state.1 == 0#u8 then (candidate, state.2)
+      else if candidate == state.1 then state
+      else if animationDocumentPair state.1 candidate then (animation, state.2)
+      else if venueLocationPair state.1 candidate then (venue, state.2)
+      else (state.1, true) := by
+  rcases state with ⟨s, c⟩
+  rfl
+
+@[utf16_audit]
+private theorem classifyStep_animation (state : U8 × Bool) :
+    classifyStep state animation =
+      if state.1 == 0#u8 then (animation, state.2)
+      else if animation == state.1 then state
+      else if state.1 == document then (animation, state.2)
+      else (state.1, true) := by
+  rw [classifyStep_pair]
+  unfold animationDocumentPair venueLocationPair
+  simp only [animation, document, venue, location]
+  split_ifs <;> simp_all [beq_iff_eq]
+
+@[utf16_audit]
+private theorem classifyStep_document (state : U8 × Bool) :
+    classifyStep state document =
+      if state.1 == 0#u8 then (document, state.2)
+      else if document == state.1 then state
+      else if state.1 == animation then (animation, state.2)
+      else (state.1, true) := by
+  rw [classifyStep_pair]
+  unfold animationDocumentPair venueLocationPair
+  simp only [animation, document, venue, location]
+  split_ifs <;> simp_all [beq_iff_eq]
+
+@[utf16_audit]
+private theorem classifyStep_venue (state : U8 × Bool) :
+    classifyStep state venue =
+      if state.1 == 0#u8 then (venue, state.2)
+      else if venue == state.1 then state
+      else if state.1 == location then (venue, state.2)
+      else (state.1, true) := by
+  rw [classifyStep_pair]
+  unfold animationDocumentPair venueLocationPair
+  simp only [animation, document, venue, location]
+  split_ifs <;> simp_all [beq_iff_eq]
+
+@[utf16_audit]
+private theorem classifyStep_location (state : U8 × Bool) :
+    classifyStep state location =
+      if state.1 == 0#u8 then (location, state.2)
+      else if location == state.1 then state
+      else if state.1 == venue then (venue, state.2)
+      else (state.1, true) := by
+  rw [classifyStep_pair]
+  unfold animationDocumentPair venueLocationPair
+  simp only [animation, document, venue, location]
+  split_ifs <;> simp_all [beq_iff_eq]
+
+@[utf16_audit]
+private theorem classifyStep_swap_of_compatible (x y : U8)
+    (hxy : compatible x y = true) (z : U8 × Bool) :
+    classifyStep (classifyStep z x) y = classifyStep (classifyStep z y) x := by
+  rcases z with ⟨s, conf⟩
+  rw [compatible, Bool.or_eq_true, Bool.or_eq_true] at hxy
+  rcases hxy with (hxy | hpair) | hpair
+  · have h : x = y := beq_iff_eq.mp hxy
+    subst y
+    rfl
+  · rw [animationDocumentPair, Bool.or_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hpair
+    rcases hpair with (⟨hx, hy⟩ | ⟨hx, hy⟩)
+    · have hx' : x = animation := beq_iff_eq.mp hx
+      have hy' : y = document := beq_iff_eq.mp hy
+      subst x; subst y
+      cases conf
+      · simp only [classifyStep_animation, classifyStep_document]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases ha : s = animation
+        · subst s; decide
+        by_cases hd : s = document
+        · subst s; decide
+        · have ha' : ¬ animation = s := fun h => ha h.symm
+          have hd' : ¬ document = s := fun h => hd h.symm
+          simp only [h0, ha, ha', hd, hd', beq_iff_eq, reduceIte]
+      · simp only [classifyStep_animation, classifyStep_document]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases ha : s = animation
+        · subst s; decide
+        by_cases hd : s = document
+        · subst s; decide
+        · have ha' : ¬ animation = s := fun h => ha h.symm
+          have hd' : ¬ document = s := fun h => hd h.symm
+          simp only [h0, ha, ha', hd, hd', beq_iff_eq, reduceIte]
+    · have hx' : x = document := beq_iff_eq.mp hx
+      have hy' : y = animation := beq_iff_eq.mp hy
+      subst x; subst y
+      cases conf
+      · simp only [classifyStep_animation, classifyStep_document]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases ha : s = animation
+        · subst s; decide
+        by_cases hd : s = document
+        · subst s; decide
+        · have ha' : ¬ animation = s := fun h => ha h.symm
+          have hd' : ¬ document = s := fun h => hd h.symm
+          simp only [h0, ha, ha', hd, hd', beq_iff_eq, reduceIte]
+      · simp only [classifyStep_animation, classifyStep_document]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases ha : s = animation
+        · subst s; decide
+        by_cases hd : s = document
+        · subst s; decide
+        · have ha' : ¬ animation = s := fun h => ha h.symm
+          have hd' : ¬ document = s := fun h => hd h.symm
+          simp only [h0, ha, ha', hd, hd', beq_iff_eq, reduceIte]
+  · rw [venueLocationPair, Bool.or_eq_true, Bool.and_eq_true, Bool.and_eq_true] at hpair
+    rcases hpair with (⟨hx, hy⟩ | ⟨hx, hy⟩)
+    · have hx' : x = venue := beq_iff_eq.mp hx
+      have hy' : y = location := beq_iff_eq.mp hy
+      subst x; subst y
+      cases conf
+      · simp only [classifyStep_venue, classifyStep_location]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases hv : s = venue
+        · subst s; decide
+        by_cases hl : s = location
+        · subst s; decide
+        · have hv' : ¬ venue = s := fun h => hv h.symm
+          have hl' : ¬ location = s := fun h => hl h.symm
+          simp only [h0, hv, hv', hl, hl', beq_iff_eq, reduceIte]
+      · simp only [classifyStep_venue, classifyStep_location]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases hv : s = venue
+        · subst s; decide
+        by_cases hl : s = location
+        · subst s; decide
+        · have hv' : ¬ venue = s := fun h => hv h.symm
+          have hl' : ¬ location = s := fun h => hl h.symm
+          simp only [h0, hv, hv', hl, hl', beq_iff_eq, reduceIte]
+    · have hx' : x = location := beq_iff_eq.mp hx
+      have hy' : y = venue := beq_iff_eq.mp hy
+      subst x; subst y
+      cases conf
+      · simp only [classifyStep_venue, classifyStep_location]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases hv : s = venue
+        · subst s; decide
+        by_cases hl : s = location
+        · subst s; decide
+        · have hv' : ¬ venue = s := fun h => hv h.symm
+          have hl' : ¬ location = s := fun h => hl h.symm
+          simp only [h0, hv, hv', hl, hl', beq_iff_eq, reduceIte]
+      · simp only [classifyStep_venue, classifyStep_location]
+        by_cases h0 : s = 0#u8
+        · subst s; decide
+        by_cases hv : s = venue
+        · subst s; decide
+        by_cases hl : s = location
+        · subst s; decide
+        · have hv' : ¬ venue = s := fun h => hv h.symm
+          have hl' : ¬ location = s := fun h => hl h.symm
+          simp only [h0, hv, hv', hl, hl', beq_iff_eq, reduceIte]
+
+@[utf16_audit]
+theorem classifyDiscriminators_perm_of_valid {l₁ l₂ : List U8}
+    (h : l₁.Perm l₂) (hv : validDiscriminators l₁) :
+    classifyDiscriminators l₁ = classifyDiscriminators l₂ := by
+  unfold classifyDiscriminators classifyList
+  rw [List.Perm.foldl_eq' h
+    (fun x hx y hy z => classifyStep_swap_of_compatible x y (hv x hx y hy) z)
+    (0#u8, false)]
+
+end Teloxide.MessagePolicy

@@ -1,8 +1,11 @@
 import Lean
 import Proofs.Utf16
+import Proofs.MessagePolicy
+import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
-  #[`Spec.Utf16, `Spec.AeneasLookup, `Proofs.Utf16]
+  #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
+    `Proofs.Utf16, `Proofs.MessagePolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -29,12 +32,18 @@ private def utf16TheoremEnvironmentMarker
   return some ("UTF16_ENV_UNTAGGED_THEOREM " ++ visibility ++ " " ++ userName.toString)
 
 /-!
-Kernel-reported axiom audit for every public theorem in the UTF-16
-specification, Aeneas bridge, and production refinement proof. Keep this list
-in sync with verification/utf16/expected-lean-axioms.toml; the Python gate
-checks both sets so deleting an audit command cannot silently narrow coverage.
+Kernel-reported axiom audit for every public theorem in the UTF-16 and NedoBot
+wire-policy specifications, Aeneas bridge, and production refinement proofs.
+Keep this list in sync with verification/utf16/expected-lean-axioms.toml; the
+Python gate checks both sets so deleting an audit command cannot silently
+narrow coverage.
 -/
 
+#print axioms Handoff.NedoBotUnblock.actorShapeCode_missing
+#print axioms Handoff.NedoBotUnblock.actorShapeCode_user
+#print axioms Handoff.NedoBotUnblock.actorShapeCode_chat_precedence
+#print axioms Handoff.NedoBotUnblock.actorWireKeyCode_user_context_independent
+#print axioms Handoff.NedoBotUnblock.actorWireKeyCode_chat_contextual
 #print axioms Teloxide.Utf16.utf8Len_pos
 #print axioms Teloxide.Utf16.utf8Len_le_four
 #print axioms Teloxide.Utf16.utf16Len_pos
@@ -66,9 +75,27 @@ checks both sets so deleting an audit command cannot silently narrow coverage.
 #print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines
 #print axioms teloxide_utf16_verification.model_byte_offset_in.proof.refines_text
 #print axioms teloxide_utf16_verification.model_byte_range_in.proof.refines_text
+#print axioms teloxide_utf16_verification.model_select_actor_shape.proof.refines
+#print axioms teloxide_utf16_verification.model_actor_wire_key.proof.refines
 #print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in_loop.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.utf16_offset.byte_offset_in.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.utf16_offset.byte_range_in.spec.mvcgen_spec
+#print axioms Teloxide.MessagePolicy.animation_document_alias_order
+#print axioms Teloxide.MessagePolicy.venue_location_alias_order
+#print axioms Teloxide.MessagePolicy.service_media_conflict_order
+#print axioms Teloxide.MessagePolicy.text_does_not_own_caption_entities
+#print axioms Teloxide.MessagePolicy.animation_owns_caption_entities
+#print axioms Teloxide.MessagePolicy.animation_does_not_own_media_group_id
+#print axioms Teloxide.MessagePolicy.paid_media_and_widget_ownership
+#print axioms Teloxide.MessagePolicy.classifyDiscriminators_perm_of_valid
+#print axioms teloxide_utf16_verification.message_policy.classify_candidate.spec
+#print axioms teloxide_utf16_verification.message_policy.field_is_owned.spec
+#print axioms teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec
+#print axioms teloxide_utf16_verification.message_policy.classify_candidate.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.message_policy.field_is_owned.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.model_classify_message_discriminators.proof.refines
+#print axioms teloxide_utf16_verification.model_message_field_is_owned.proof.refines
 
 /-!
 Discover source theorems by their defining module and declaration range,

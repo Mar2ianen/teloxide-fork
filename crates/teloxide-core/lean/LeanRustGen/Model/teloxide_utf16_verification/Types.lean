@@ -20,4 +20,27 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::wire_policy::ActorShape]
+    Source: 'src/wire_policy.rs', lines 3:0-7:1 -/
+@[discriminant isize]
+inductive wire_policy.ActorShape where
+| Missing : wire_policy.ActorShape
+| User : wire_policy.ActorShape
+| Chat : wire_policy.ActorShape
+
+/-- [teloxide_utf16_verification::wire_policy::ActorWireKey]
+    Source: 'src/wire_policy.rs', lines 18:0-22:1 -/
+@[discriminant isize]
+inductive wire_policy.ActorWireKey where
+| User : wire_policy.ActorWireKey
+| VoterChat : wire_policy.ActorWireKey
+| ActorChat : wire_policy.ActorWireKey
+
+/-- [teloxide_utf16_verification::wire_policy::ActorContext]
+    Source: 'src/wire_policy.rs', lines 11:0-14:1 -/
+@[discriminant isize]
+inductive wire_policy.ActorContext where
+| Poll : wire_policy.ActorContext
+| Reaction : wire_policy.ActorContext
+
 end teloxide_utf16_verification

@@ -308,6 +308,7 @@ fn get_type(prop: &Value, initial_object_name: String) -> (bool, Kind) {
             enumeration: string_enumeration,
         },
         (Some(Type::Number), None) => Kind::Float,
+        (Some(Type::Object), None) => Kind::Object,
         (Some(Type::Null), None) => Kind::Null,
         (Some(Type::Boolean), None) => Kind::Bool { default: None },
         (Some(Type::Reference { reference }), None) => Kind::Reference { reference },
@@ -920,6 +921,16 @@ mod tests {
                 "custom_v2.json does not match the rust types. The errors are:\n\n{errors_string}",
             );
         }
+    }
+
+    #[test]
+    fn get_type_accepts_opaque_json_objects() {
+        let schema = serde_json::json!({
+            "type": "object",
+            "additionalProperties": true
+        });
+
+        assert_eq!(get_type(&schema, "Message".to_owned()), (true, Kind::Object));
     }
 
     #[test]

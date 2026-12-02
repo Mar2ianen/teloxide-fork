@@ -279,6 +279,7 @@ mod tests {
     fn update_request_errors_keep_telegram_error_mapping() {
         let json = r#"{
             "ok":false,
+            "result":{"ignored_even_when_not_an_array":[1,true]},
             "description":"this string is ignored",
             "parameters":{"migrate_to_chat_id":123456}
         }"#

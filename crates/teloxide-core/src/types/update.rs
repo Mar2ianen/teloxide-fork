@@ -697,9 +697,9 @@ fn decode_update_kind(raw: serde_json::Map<String, Value>) -> UpdateKind {
 
     macro_rules! decode {
         ($ty:ty, $variant:path) => {
-            match serde_json::from_value::<$ty>(value.clone()) {
+            match <$ty>::deserialize(value) {
                 Ok(value) => $variant(value),
-                Err(_) => UpdateKind::Error(Value::Object(raw.clone())),
+                Err(_) => UpdateKind::Error(Value::Object(raw)),
             }
         };
     }
@@ -874,7 +874,63 @@ mod test {
 
     use chrono::DateTime;
     use pretty_assertions::assert_eq;
+    use proptest::prelude::*;
     use serde_json::{value::RawValue, Value};
+
+    fn arbitrary_json_value() -> impl Strategy<Value = Value> {
+        let leaf = prop_oneof![
+            Just(Value::Null),
+            any::<bool>().prop_map(Value::Bool),
+            any::<i64>().prop_map(|number| Value::Number(number.into())),
+            ".*".prop_map(Value::String),
+        ];
+        leaf.prop_recursive(3, 48, 4, |inner| {
+            prop_oneof![
+                prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
+                prop::collection::btree_map("[a-zA-Z0-9_]{1,8}", inner, 0..4)
+                    .prop_map(|fields| Value::Object(fields.into_iter().collect())),
+            ]
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn update_json_and_value_decoders_agree(
+            id in any::<u32>(),
+            future_payload in arbitrary_json_value(),
+        ) {
+            let wire = serde_json::json!({
+                "update_id": id,
+                "future_update": future_payload,
+            });
+            let text = serde_json::to_vec(&wire).expect("encode generated update");
+            let from_text = serde_json::from_slice::<Update>(&text)
+                .expect("generated update text must decode");
+            let from_value = serde_json::from_value::<Update>(wire)
+                .expect("generated update Value must decode");
+
+            prop_assert_eq!(from_text, from_value);
+        }
+
+        #[test]
+        fn update_id_deserialization_never_narrows(id in any::<u64>()) {
+            let wire = format!(r#"{{"update_id":{id},"future_update":{{}}}}"#);
+            let decoded = serde_json::from_str::<Update>(&wire);
+
+            match u32::try_from(id) {
+                Ok(expected) => {
+                    prop_assert_eq!(
+                        decoded.expect("in-range update_id must decode").id,
+                        UpdateId(expected)
+                    );
+                }
+                Err(_) => prop_assert!(
+                    decoded.is_err(),
+                    "out-of-range update_id {id} must be rejected"
+                ),
+            }
+        }
+    }
 
     #[test]
     fn update_id_as_offset_never_wraps() {

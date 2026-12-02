@@ -21,10 +21,10 @@
 
 This repository is a maintained fork of [`teloxide`](https://github.com/teloxide/teloxide).
 The 0.21.0-rc.1 release candidate introduced Bot API 10.4 support. Bot API
-10.5 is supported in the `next` development line and the `teloxide 0.21.0-rc.2`
-candidate. A separate, core-only `teloxide-core 0.17.0-rc.3` candidate is being
-prepared with checked UTF-16 entity-offset mapping; see the
-[core release notes](docs/releases/core-0.17.0-rc.3.md). Fork-specific runtime
+10.5 is supported by `teloxide 0.21.0-rc.3` and
+`teloxide-core 0.17.0-rc.3`. The facade re-exports the core's checked UTF-16
+entity-offset mapping and strict entity parser; see the
+[teloxide release notes](docs/releases/0.21.0-rc.3.md). Fork-specific runtime
 layers remain opt-in features documented below.
 
 ## Highlights
@@ -83,7 +83,7 @@ parser landmarks, not safe message-segmentation boundaries.
 Enable only the layer an application needs:
 
 ```toml
-teloxide = { version = "0.21.0-rc.2", features = ["macros", "drafter", "rich-text"] }
+teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", tag = "v0.21.0-rc.3", package = "teloxide", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The Drafter example requires the feature explicitly:
@@ -103,11 +103,13 @@ module rustdoc and the time renderer API docs.
 
 ### Telegram Bot API 10.5
 
-The 0.21.0-rc.2 candidate includes Bot API 10.5: bot settings via `setMySettings`,
+The 0.21.0-rc.3 candidate includes Bot API 10.5: bot settings via `setMySettings`,
 the `BotFullInfo` response from `getMe`, invited-user write-access events and
 expandable rich quotes containing arbitrary blocks. See the
 [official-source audit](docs/bot-api-10.5/README.md) and
 [migration notes](MIGRATION_GUIDE.md#bot-api-105).
+It also exposes `MessageEntityRef::parse_checked` and `Utf16OffsetMap` from
+`teloxide-core 0.17.0-rc.3`.
 
 ### Telegram Bot API 10.4
 

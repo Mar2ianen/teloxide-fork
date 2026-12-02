@@ -20,10 +20,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   storage format; the default dispatcher logs and drops malformed polling
   updates without invoking the update handler, and requires no custom handler
   or WAL. Consumers needing retention should persist them before dispatch.
-
+- [**BC**] `RequestError` now redacts `InvalidJson` response bodies from
+  `Display`/`Debug` and omits the parser error from the standard source chain.
+  Inspect the `source` and `raw` fields directly when diagnostics require them.
 - [**BC**] Add opaque preservation for unknown message content and
   common-message extension fields in `teloxide-core`; see the core changelog
   and `MIGRATION_GUIDE.md`.
+
+### Fixed
+
+- Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
+  marker-shaped objects such as
+  `{"$serde_json::private::Number":"42"}` are rejected with and without
+  `serde_json/arbitrary_precision`. An already-normalized
+  `serde_json::Value` still cannot recover the original marker shape; see
+  `docs/serde-json-limitations.md`.
+- Restore polling HTTP response compatibility: success responses ignore
+  error-only `description` and `parameters` fields, while error responses
+  still validate them.
 
 ## 0.21.0-rc.2 - 2026-11-23
 

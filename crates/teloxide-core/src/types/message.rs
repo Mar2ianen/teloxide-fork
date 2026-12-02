@@ -672,8 +672,14 @@ fn classify_message_content(value: &Value) -> Result<Option<u8>, &'static str> {
     let mut discriminator_count = 0;
     for field in object.keys() {
         if let Some(discriminator) = message_discriminator_code(field) {
-            discriminators[discriminator_count] = discriminator;
-            discriminator_count += 1;
+            let Some(next_count) = message_policy::push_discriminator(
+                &mut discriminators,
+                discriminator_count,
+                discriminator,
+            ) else {
+                return Err("message content has too many discriminator fields");
+            };
+            discriminator_count = next_count;
         }
     }
     let selected = message_policy::classify_discriminators(&discriminators[..discriminator_count]);

@@ -25,6 +25,10 @@ def text : U8 := 17#u8
 def video : U8 := 18#u8
 def voice : U8 := 20#u8
 
+/-- The slot a discriminator may be written to, or `none` for a full buffer. -/
+def discriminatorSlot (bufferLen count : Usize) : Option Usize :=
+  if count < bufferLen then some count else none
+
 def animationDocumentPair (left right : U8) : Bool :=
   (left == animation && right == document) ||
     (left == document && right == animation)

@@ -7,6 +7,7 @@ spec="$repo/crates/teloxide-core/lean/Spec/Utf16.lean"
 lock="$repo/verification/utf16/lean-rust.lock"
 production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
 message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
+update_policy="$repo/crates/teloxide-core/src/types/update_policy.rs"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -18,6 +19,7 @@ cp -p "$spec" "$tmp/Spec.Utf16.lean"
 cp -p "$lock" "$tmp/lean-rust.lock"
 cp -p "$production" "$tmp/utf16_offset.rs"
 cp -p "$message_policy" "$tmp/message_policy.rs"
+cp -p "$update_policy" "$tmp/update_policy.rs"
 
 restore_files() {
   cp -p "$tmp/Utf16.lean" "$proof"
@@ -25,11 +27,13 @@ restore_files() {
   cp -p "$tmp/lean-rust.lock" "$lock"
   cp -p "$tmp/utf16_offset.rs" "$production"
   cp -p "$tmp/message_policy.rs" "$message_policy"
+  cp -p "$tmp/update_policy.rs" "$update_policy"
   cmp -s "$proof" "$tmp/Utf16.lean"
   cmp -s "$spec" "$tmp/Spec.Utf16.lean"
   cmp -s "$lock" "$tmp/lean-rust.lock"
   cmp -s "$production" "$tmp/utf16_offset.rs"
   cmp -s "$message_policy" "$tmp/message_policy.rs"
+  cmp -s "$update_policy" "$tmp/update_policy.rs"
 }
 
 cleanup() {
@@ -320,6 +324,24 @@ if text.count(old) != 1:
 path.write_text(text.replace(old, "(DOCUMENT, conflicting)", 1))
 PY
 expect_failure message-policy-source-change \
+  'source changed since.*extract|stale' lean_check
+
+# The update policy obligations are linked to the production helper as well.
+restore_files
+python3 - "$update_policy" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "UpdateIdState::Missing => UpdateIdState::Unique(value),"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one unique update-id transition")
+path.write_text(
+    text.replace(old, "UpdateIdState::Missing => UpdateIdState::Duplicate,", 1)
+)
+PY
+expect_failure update-policy-source-change \
   'source changed since.*extract|stale' lean_check
 
 # Break the recursive measure itself, rather than merely replacing its proof.

@@ -2,10 +2,11 @@
 import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -30,3 +31,27 @@ def teloxide_utf16_verification.model_classify_message_discriminators.obligation
 /-- `refines` of `crate::model_message_field_is_owned`. -/
 def teloxide_utf16_verification.model_message_field_is_owned.obligation.refines : Prop :=
   ∀ selected field, teloxide_utf16_verification.model_message_field_is_owned selected field = ok (_root_.message_policy_spec.field_is_owned selected field)
+
+/-- `refines` of `crate::model_discriminator_slot`. -/
+def teloxide_utf16_verification.model_discriminator_slot.obligation.refines : Prop :=
+  ∀ buffer_len count, teloxide_utf16_verification.model_discriminator_slot buffer_len count = ok (_root_.message_policy_spec.discriminator_slot buffer_len count)
+
+/-- `refines` of `crate::model_update_id_may_be_set`. -/
+def teloxide_utf16_verification.model_update_id_may_be_set.obligation.refines : Prop :=
+  ∀ state, teloxide_utf16_verification.model_update_id_may_be_set state = ok (_root_.update_policy_spec.update_id_may_be_set state)
+
+/-- `refines` of `crate::model_observe_update_id`. -/
+def teloxide_utf16_verification.model_observe_update_id.obligation.refines : Prop :=
+  ∀ state value, teloxide_utf16_verification.model_observe_update_id state value = ok (_root_.update_policy_spec.observe_update_id state value)
+
+/-- `refines` of `crate::model_update_id_value`. -/
+def teloxide_utf16_verification.model_update_id_value.obligation.refines : Prop :=
+  ∀ state value, teloxide_utf16_verification.model_update_id_value state value = ok (_root_.update_policy_spec.update_id_value state value)
+
+/-- `refines` of `crate::model_stored_update_action`. -/
+def teloxide_utf16_verification.model_stored_update_action.obligation.refines : Prop :=
+  ∀ header_valid kind has_update has_update_id has_raw, teloxide_utf16_verification.model_stored_update_action header_valid kind has_update has_update_id has_raw = ok (_root_.update_policy_spec.stored_update_action header_valid kind has_update has_update_id has_raw)
+
+/-- `refines` of `crate::model_quarantine_ids_match`. -/
+def teloxide_utf16_verification.model_quarantine_ids_match.obligation.refines : Prop :=
+  ∀ stored_id payload_id, teloxide_utf16_verification.model_quarantine_ids_match stored_id payload_id = ok (_root_.update_policy_spec.quarantine_ids_match stored_id payload_id)

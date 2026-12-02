@@ -110,6 +110,35 @@ fn update_id_requires_an_unsigned_integer() {
 }
 
 #[test]
+fn raw_marker_shaped_update_id_is_not_a_typed_id() {
+    let wire = r#"{"update_id":{"$serde_json::private::Number":"42"},"future_update":{}}"#;
+    assert!(
+        serde_json::from_str::<Update>(wire).is_err(),
+        "raw object-shaped update_id must be rejected, including with arbitrary_precision"
+    );
+}
+
+#[test]
+fn normalized_value_cannot_recover_marker_shaped_id_input() {
+    let wire = r#"{"update_id":{"$serde_json::private::Number":"42"},"future_update":{}}"#;
+    let value = serde_json::from_str::<serde_json::Value>(wire).expect("parse JSON Value");
+    let normalized_id = &value["update_id"];
+
+    if normalized_id.as_u64() == Some(42) {
+        // With arbitrary_precision, serde_json has already normalized the
+        // private marker-shaped object to a Number. A Value deserializer
+        // cannot recover the original wire shape.
+        assert_eq!(serde_json::from_value::<Update>(value).unwrap().id.0, 42);
+    } else {
+        assert!(
+            normalized_id.is_object(),
+            "without marker normalization, the source object remains visible"
+        );
+        assert!(serde_json::from_value::<Update>(value).is_err());
+    }
+}
+
+#[test]
 fn update_id_range_rejection_is_preserved_for_cbor() {
     for id in [-1, 4_294_967_296] {
         let fixture =

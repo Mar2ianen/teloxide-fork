@@ -160,22 +160,25 @@ fn deserialize_update_response(
         ok: bool,
         #[serde(borrow)]
         result: Option<&'a serde_json::value::RawValue>,
-        description: Option<ApiError>,
-        parameters: Option<ResponseParameters>,
+        #[serde(borrow)]
+        description: Option<&'a serde_json::value::RawValue>,
+        #[serde(borrow)]
+        parameters: Option<&'a serde_json::value::RawValue>,
     }
 
     let response = serde_json::from_str::<RawUpdateResponse<'_>>(text)?;
     if !response.ok {
-        let Some(error) = response.description else {
+        let Some(description) = response.description else {
             return Err(<serde_json::Error as serde::de::Error>::custom(
                 "Telegram error response is missing `description`",
             ));
         };
-        return Ok(TelegramResponse::Err {
-            ok: False,
-            error,
-            response_parameters: response.parameters,
-        });
+        let error = serde_json::from_str::<ApiError>(description.get())?;
+        let parameters = response
+            .parameters
+            .map(|raw| serde_json::from_str::<ResponseParameters>(raw.get()))
+            .transpose()?;
+        return Ok(TelegramResponse::Err { ok: False, error, response_parameters: parameters });
     }
 
     let Some(result) = response.result else {
@@ -289,6 +292,29 @@ mod tests {
             deserialize_response::<Vec<Update>>(json),
             Err(RequestError::MigrateToChatId(ChatId(123456)))
         );
+    }
+
+    #[test]
+    fn update_success_ignores_error_only_fields() {
+        for json in [
+            r#"{"ok":true,"result":[],"description":123}"#,
+            r#"{"ok":true,"result":[],"parameters":false}"#,
+            r#"{"ok":true,"result":[],"description":123,"parameters":false}"#,
+        ] {
+            assert!(
+                deserialize_response::<Vec<Update>>(json.to_owned()).is_ok(),
+                "success responses must ignore error-only fields: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn update_error_still_validates_error_only_fields() {
+        let json = r#"{"ok":false,"description":123,"parameters":false}"#;
+        assert!(matches!(
+            deserialize_response::<Vec<Update>>(json.to_owned()),
+            Err(RequestError::InvalidJson { .. })
+        ));
     }
 
     /// Check that `get_updates` can work with malformed updates.

@@ -49,6 +49,32 @@ pub(crate) const MEDIA_GROUP_ID: u8 = 104;
 pub(crate) const SHOW_CAPTION_ABOVE_MEDIA: u8 = 105;
 pub(crate) const HAS_MEDIA_SPOILER: u8 = 106;
 
+/// Returns the slot that [`push_discriminator`] may write, or `None` when the
+/// buffer has no free slot at `count`.
+#[must_use]
+pub(crate) fn discriminator_slot(buffer_len: usize, count: usize) -> Option<usize> {
+    if count < buffer_len {
+        Some(count)
+    } else {
+        None
+    }
+}
+
+/// Appends one discriminator without indexing beyond the supplied buffer.
+///
+/// The returned count is the next free index; `None` leaves the buffer
+/// unchanged when `count` is outside its bounds.
+#[must_use]
+pub(crate) fn push_discriminator(
+    buffer: &mut [u8],
+    count: usize,
+    discriminator: u8,
+) -> Option<usize> {
+    let slot = discriminator_slot(buffer.len(), count)?;
+    buffer[slot] = discriminator;
+    Some(slot + 1)
+}
+
 /// Selects a single content discriminator, independent of input-key order.
 ///
 /// Animation/document, venue/location, and photo/live-photo are the accepted
@@ -158,6 +184,29 @@ mod tests {
         SHOW_CAPTION_ABOVE_MEDIA,
         HAS_MEDIA_SPOILER,
     ];
+
+    #[test]
+    fn discriminator_slot_never_exceeds_the_buffer() {
+        assert_eq!(discriminator_slot(2, 0), Some(0));
+        assert_eq!(discriminator_slot(2, 1), Some(1));
+        assert_eq!(discriminator_slot(2, 2), None);
+        assert_eq!(discriminator_slot(2, usize::MAX), None);
+        assert_eq!(discriminator_slot(0, 0), None);
+    }
+
+    #[test]
+    fn discriminator_buffer_push_checks_bounds_before_writing() {
+        let mut buffer = [0; 2];
+        assert_eq!(push_discriminator(&mut buffer, 0, ANIMATION), Some(1));
+        assert_eq!(buffer, [ANIMATION, 0]);
+        assert_eq!(push_discriminator(&mut buffer, 1, DOCUMENT), Some(2));
+        assert_eq!(buffer, [ANIMATION, DOCUMENT]);
+
+        assert_eq!(push_discriminator(&mut buffer, 2, VIDEO), None);
+        assert_eq!(buffer, [ANIMATION, DOCUMENT]);
+        assert_eq!(push_discriminator(&mut buffer, usize::MAX, VIDEO), None);
+        assert_eq!(buffer, [ANIMATION, DOCUMENT]);
+    }
 
     /// The complete policy matrix. Keeping it explicit catches accidental
     /// widening or narrowing of ownership independently of the Serde structs.

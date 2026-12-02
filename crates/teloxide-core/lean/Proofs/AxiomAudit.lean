@@ -1,11 +1,12 @@
 import Lean
 import Proofs.Utf16
 import Proofs.MessagePolicy
+import Proofs.UpdatePolicy
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
   #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
-    `Proofs.Utf16, `Proofs.MessagePolicy]
+    `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -97,6 +98,12 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.model_classify_message_discriminators.proof.refines
 #print axioms teloxide_utf16_verification.model_message_field_is_owned.proof.refines
+#print axioms teloxide_utf16_verification.model_discriminator_slot.proof.refines
+#print axioms teloxide_utf16_verification.model_update_id_may_be_set.proof.refines
+#print axioms teloxide_utf16_verification.model_observe_update_id.proof.refines
+#print axioms teloxide_utf16_verification.model_update_id_value.proof.refines
+#print axioms teloxide_utf16_verification.model_stored_update_action.proof.refines
+#print axioms teloxide_utf16_verification.model_quarantine_ids_match.proof.refines
 
 /-!
 Discover source theorems by their defining module and declaration range,

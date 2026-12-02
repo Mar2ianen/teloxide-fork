@@ -25,12 +25,20 @@ hard-code private marker strings. If exact preservation of such an object is
 required, existing Serde/serde_json APIs do not provide a stable distinction
 from the arbitrary-precision number representation.
 
-`Update::id` still requires a `u32`-compatible number and rejects ordinary
-JSON strings, floats, negative values, and out-of-range integers. With
-`arbitrary_precision`, however, an object matching the private `Number`
-representation can be interpreted by `serde_json` as a number. This is the
-same upstream marker ambiguity described above; the decoder does not recognize
-or special-case that private representation.
+`Update::id` requires a `u32`-compatible number and rejects ordinary JSON
+strings, floats, negative values, out-of-range integers, and objects matching
+`serde_json`'s private `Number` representation. The typed wire decoder reads
+the identifier with `next_value::<UpdateId>()`, so the marker-shaped object is
+rejected in both the ordinary and `arbitrary_precision` configurations; the
+decoder does not parse or special-case private marker strings.
+
+This guarantee applies to the original JSON text, including polling responses.
+An already-normalized `serde_json::Value` cannot recover the original wire
+shape: with `arbitrary_precision`, `serde_json` normalizes
+`{"$serde_json::private::Number":"42"}` to the number `42`, so
+`serde_json::from_value::<Update>` cannot distinguish it from a genuine numeric
+identifier. Decode from text (or construct a typed `UpdateId`) when the
+original representation matters.
 
 ## Baseline comparison
 

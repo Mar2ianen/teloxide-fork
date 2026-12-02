@@ -58,7 +58,7 @@ def utf16_offset.byte_offset_in
   utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high
 
 /-- [teloxide_utf16_verification::model_byte_offset_in]:
-    Source: 'src/lib.rs', lines 59:0-64:1
+    Source: 'src/lib.rs', lines 90:0-95:1
     Visibility: public -/
 def model_byte_offset_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
@@ -90,7 +90,7 @@ def utf16_offset.byte_range_in
         | some stop => ok (some (start, stop))
 
 /-- [teloxide_utf16_verification::model_byte_range_in]:
-    Source: 'src/lib.rs', lines 71:0-77:1
+    Source: 'src/lib.rs', lines 102:0-108:1
     Visibility: public -/
 def model_byte_range_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
@@ -113,7 +113,7 @@ def wire_policy.select_actor_shape
     else ok wire_policy.ActorShape.Missing
 
 /-- [teloxide_utf16_verification::model_select_actor_shape]:
-    Source: 'src/lib.rs', lines 82:0-91:1
+    Source: 'src/lib.rs', lines 113:0-122:1
     Visibility: public -/
 def model_select_actor_shape
   (user_present : Bool) (chat_present : Bool) : Result Std.U8 := do
@@ -138,7 +138,7 @@ def wire_policy.actor_wire_key
   else ok wire_policy.ActorWireKey.User
 
 /-- [teloxide_utf16_verification::model_actor_wire_key]:
-    Source: 'src/lib.rs', lines 96:0-110:1
+    Source: 'src/lib.rs', lines 127:0-141:1
     Visibility: public -/
 def model_actor_wire_key
   (is_poll : Bool) (is_chat : Bool) : Result Std.U8 := do
@@ -182,7 +182,7 @@ def model_actor_wire_key
 def message_policy.NO_DISCRIMINATOR : Std.U8 := 0#u8
 
 /-- [teloxide_utf16_verification::message_policy::classify_candidate]:
-    Source: 'src/message_policy.rs', lines 76:0-98:1 -/
+    Source: 'src/message_policy.rs', lines 102:0-124:1 -/
 def message_policy.classify_candidate
   (selected : Std.U8) (conflicting : Bool) (candidate : Std.U8) :
   Result (Std.U8 × Bool)
@@ -578,7 +578,7 @@ def message_policy.classify_candidate
 def message_policy.CONFLICTING_DISCRIMINATORS : Std.U8 := core.num.U8.MAX
 
 /-- [teloxide_utf16_verification::message_policy::classify_discriminators]: loop 0:
-    Source: 'src/message_policy.rs', lines 63:4-67:5 -/
+    Source: 'src/message_policy.rs', lines 89:4-93:5 -/
 @[rust_loop]
 def message_policy.classify_discriminators_loop
   (discriminators : Slice Std.U8) (selected : Std.U8) (conflicting : Bool)
@@ -598,7 +598,7 @@ def message_policy.classify_discriminators_loop
 partial_fixpoint
 
 /-- [teloxide_utf16_verification::message_policy::classify_discriminators]:
-    Source: 'src/message_policy.rs', lines 58:0-74:1 -/
+    Source: 'src/message_policy.rs', lines 84:0-100:1 -/
 def message_policy.classify_discriminators
   (discriminators : Slice Std.U8) : Result Std.U8 := do
   let (selected, conflicting) ←
@@ -612,7 +612,7 @@ def message_policy.classify_discriminators
     else ok selected
 
 /-- [teloxide_utf16_verification::model_classify_message_discriminators]:
-    Source: 'src/lib.rs', lines 115:0-117:1
+    Source: 'src/lib.rs', lines 146:0-148:1
     Visibility: public -/
 def model_classify_message_discriminators
   (discriminators : Slice Std.U8) : Result Std.U8 := do
@@ -623,7 +623,7 @@ def model_classify_message_discriminators
 @[global_simps, irreducible] def message_policy.TEXT : Std.U8 := 17#u8
 
 /-- [teloxide_utf16_verification::message_policy::field_is_owned]:
-    Source: 'src/message_policy.rs', lines 106:0-146:1 -/
+    Source: 'src/message_policy.rs', lines 132:0-172:1 -/
 def message_policy.field_is_owned
   (selected : Std.U8) (field : Std.U8) : Result Bool := do
   if selected = field
@@ -707,10 +707,186 @@ def message_policy.field_is_owned
       | _ => ok false
 
 /-- [teloxide_utf16_verification::model_message_field_is_owned]:
-    Source: 'src/lib.rs', lines 122:0-124:1
+    Source: 'src/lib.rs', lines 153:0-155:1
     Visibility: public -/
 def model_message_field_is_owned
   (selected : Std.U8) (field : Std.U8) : Result Bool := do
   message_policy.field_is_owned selected field
+
+/-- [teloxide_utf16_verification::message_policy::discriminator_slot]:
+    Source: 'src/message_policy.rs', lines 55:0-61:1 -/
+def message_policy.discriminator_slot
+  (buffer_len : Std.Usize) (count : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  if count < buffer_len
+  then ok (some count)
+  else ok none
+
+/-- [teloxide_utf16_verification::model_discriminator_slot]:
+    Source: 'src/lib.rs', lines 160:0-162:1
+    Visibility: public -/
+def model_discriminator_slot
+  (buffer_len : Std.Usize) (count : Std.Usize) :
+  Result (Option Std.Usize)
+  := do
+  message_policy.discriminator_slot buffer_len count
+
+/-- [teloxide_utf16_verification::update_id_state_from_code]:
+    Source: 'src/lib.rs', lines 167:0-175:1 -/
+def update_id_state_from_code
+  (code : Std.U8) (value : Std.U32) : Result update_policy.UpdateIdState := do
+  if code = 0#u8
+  then ok update_policy.UpdateIdState.Missing
+  else
+    if code = 1#u8
+    then ok (update_policy.UpdateIdState.Unique value)
+    else ok update_policy.UpdateIdState.Duplicate
+
+/-- [teloxide_utf16_verification::update_id_state_code]:
+    Source: 'src/lib.rs', lines 177:0-183:1 -/
+def update_id_state_code
+  (state : update_policy.UpdateIdState) : Result Std.U8 := do
+  match state with
+  | update_policy.UpdateIdState.Missing => ok 0#u8
+  | update_policy.UpdateIdState.Unique _ => ok 1#u8
+  | update_policy.UpdateIdState.Duplicate => ok 2#u8
+
+/-- [teloxide_utf16_verification::stored_update_kind_from_code]:
+    Source: 'src/lib.rs', lines 185:0-193:1 -/
+def stored_update_kind_from_code
+  (code : Std.U8) : Result update_policy.StoredUpdateWireKind := do
+  if code = 0#u8
+  then ok update_policy.StoredUpdateWireKind.Update
+  else
+    if code = 1#u8
+    then ok update_policy.StoredUpdateWireKind.Quarantined
+    else ok update_policy.StoredUpdateWireKind.Other
+
+/-- [teloxide_utf16_verification::stored_update_action_code]:
+    Source: 'src/lib.rs', lines 195:0-201:1 -/
+def stored_update_action_code
+  (action : update_policy.StoredUpdateAction) : Result Std.U8 := do
+  match action with
+  | update_policy.StoredUpdateAction.DecodeUpdate => ok 0#u8
+  | update_policy.StoredUpdateAction.DecodeQuarantined => ok 1#u8
+  | update_policy.StoredUpdateAction.Reject => ok 2#u8
+
+/-- [teloxide_utf16_verification::update_policy::update_id_may_be_set]:
+    Source: 'src/update_policy.rs', lines 15:0-17:1 -/
+def update_policy.update_id_may_be_set
+  (state : update_policy.UpdateIdState) : Result Bool := do
+  match state with
+  | update_policy.UpdateIdState.Missing => ok true
+  | update_policy.UpdateIdState.Unique _ => ok false
+  | update_policy.UpdateIdState.Duplicate => ok false
+
+/-- [teloxide_utf16_verification::model_update_id_may_be_set]:
+    Source: 'src/lib.rs', lines 206:0-208:1
+    Visibility: public -/
+def model_update_id_may_be_set (state : Std.U8) : Result Bool := do
+  let uis ← update_id_state_from_code state 0#u32
+  update_policy.update_id_may_be_set uis
+
+/-- [teloxide_utf16_verification::update_policy::observe_update_id]:
+    Source: 'src/update_policy.rs', lines 20:0-25:1 -/
+def update_policy.observe_update_id
+  (state : update_policy.UpdateIdState) (value : Std.U32) :
+  Result update_policy.UpdateIdState
+  := do
+  match state with
+  | update_policy.UpdateIdState.Missing =>
+    ok (update_policy.UpdateIdState.Unique value)
+  | update_policy.UpdateIdState.Unique _ =>
+    ok update_policy.UpdateIdState.Duplicate
+  | update_policy.UpdateIdState.Duplicate =>
+    ok update_policy.UpdateIdState.Duplicate
+
+/-- [teloxide_utf16_verification::model_observe_update_id]:
+    Source: 'src/lib.rs', lines 213:0-218:1
+    Visibility: public -/
+def model_observe_update_id
+  (state : Std.U8) (value : Std.U32) : Result Std.U8 := do
+  let uis ← update_id_state_from_code state value
+  let uis1 ← update_policy.observe_update_id uis value
+  update_id_state_code uis1
+
+/-- [teloxide_utf16_verification::update_policy::update_id_value]:
+    Source: 'src/update_policy.rs', lines 28:0-33:1 -/
+def update_policy.update_id_value
+  (state : update_policy.UpdateIdState) : Result (Option Std.U32) := do
+  match state with
+  | update_policy.UpdateIdState.Missing => ok none
+  | update_policy.UpdateIdState.Unique value => ok (some value)
+  | update_policy.UpdateIdState.Duplicate => ok none
+
+/-- [teloxide_utf16_verification::model_update_id_value]:
+    Source: 'src/lib.rs', lines 223:0-225:1
+    Visibility: public -/
+def model_update_id_value
+  (state : Std.U8) (value : Std.U32) : Result (Option Std.U32) := do
+  let uis ← update_id_state_from_code state value
+  update_policy.update_id_value uis
+
+/-- [teloxide_utf16_verification::update_policy::stored_update_action]:
+    Source: 'src/update_policy.rs', lines 57:0-79:1 -/
+def update_policy.stored_update_action
+  (header_valid : Bool) (kind : update_policy.StoredUpdateWireKind)
+  (has_update : Bool) (has_update_id : Bool) (has_raw : Bool) :
+  Result update_policy.StoredUpdateAction
+  := do
+  if header_valid
+  then
+    match kind with
+    | update_policy.StoredUpdateWireKind.Update =>
+      if has_update
+      then
+        if has_update_id
+        then ok update_policy.StoredUpdateAction.Reject
+        else
+          if has_raw
+          then ok update_policy.StoredUpdateAction.Reject
+          else ok update_policy.StoredUpdateAction.DecodeUpdate
+      else ok update_policy.StoredUpdateAction.Reject
+    | update_policy.StoredUpdateWireKind.Quarantined =>
+      if has_update
+      then ok update_policy.StoredUpdateAction.Reject
+      else
+        if has_update_id
+        then
+          if has_raw
+          then ok update_policy.StoredUpdateAction.DecodeQuarantined
+          else ok update_policy.StoredUpdateAction.Reject
+        else ok update_policy.StoredUpdateAction.Reject
+    | update_policy.StoredUpdateWireKind.Other =>
+      ok update_policy.StoredUpdateAction.Reject
+  else ok update_policy.StoredUpdateAction.Reject
+
+/-- [teloxide_utf16_verification::model_stored_update_action]:
+    Source: 'src/lib.rs', lines 230:0-244:1
+    Visibility: public -/
+def model_stored_update_action
+  (header_valid : Bool) (kind : Std.U8) (has_update : Bool)
+  (has_update_id : Bool) (has_raw : Bool) :
+  Result Std.U8
+  := do
+  let suwk ← stored_update_kind_from_code kind
+  let sua ←
+    update_policy.stored_update_action header_valid suwk has_update
+      has_update_id has_raw
+  stored_update_action_code sua
+
+/-- [teloxide_utf16_verification::update_policy::quarantine_ids_match]:
+    Source: 'src/update_policy.rs', lines 82:0-84:1 -/
+def update_policy.quarantine_ids_match
+  (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
+  ok (stored_id = payload_id)
+
+/-- [teloxide_utf16_verification::model_quarantine_ids_match]:
+    Source: 'src/lib.rs', lines 249:0-251:1
+    Visibility: public -/
+def model_quarantine_ids_match
+  (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
+  update_policy.quarantine_ids_match stored_id payload_id
 
 end teloxide_utf16_verification

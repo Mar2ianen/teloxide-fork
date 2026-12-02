@@ -2,6 +2,7 @@
 import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 open Aeneas Aeneas.Std Result
 
 /-- `nedobot_spec.actor_shape` runs the Rust function `crate::model_select_actor_shape`: `teloxide_utf16_verification.model_select_actor_shape.proof.refines` proves that it computes the spec. -/
@@ -27,3 +28,39 @@ def teloxide_utf16_verification.model_classify_message_discriminators.impl : typ
 def teloxide_utf16_verification.model_message_field_is_owned.impl : type_of% @message_policy_spec.field_is_owned := @message_policy_spec.field_is_owned
 
 @[csimp] theorem teloxide_utf16_verification.model_message_field_is_owned.csimp : @message_policy_spec.field_is_owned = @teloxide_utf16_verification.model_message_field_is_owned.impl := rfl
+
+/-- `message_policy_spec.discriminator_slot` runs the Rust function `crate::model_discriminator_slot`: `teloxide_utf16_verification.model_discriminator_slot.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_discriminator_slot(_,_)"]
+def teloxide_utf16_verification.model_discriminator_slot.impl : type_of% @message_policy_spec.discriminator_slot := @message_policy_spec.discriminator_slot
+
+@[csimp] theorem teloxide_utf16_verification.model_discriminator_slot.csimp : @message_policy_spec.discriminator_slot = @teloxide_utf16_verification.model_discriminator_slot.impl := rfl
+
+/-- `update_policy_spec.update_id_may_be_set` runs the Rust function `crate::model_update_id_may_be_set`: `teloxide_utf16_verification.model_update_id_may_be_set.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_update_id_may_be_set(_)"]
+def teloxide_utf16_verification.model_update_id_may_be_set.impl : type_of% @update_policy_spec.update_id_may_be_set := @update_policy_spec.update_id_may_be_set
+
+@[csimp] theorem teloxide_utf16_verification.model_update_id_may_be_set.csimp : @update_policy_spec.update_id_may_be_set = @teloxide_utf16_verification.model_update_id_may_be_set.impl := rfl
+
+/-- `update_policy_spec.observe_update_id` runs the Rust function `crate::model_observe_update_id`: `teloxide_utf16_verification.model_observe_update_id.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_observe_update_id(_,_)"]
+def teloxide_utf16_verification.model_observe_update_id.impl : type_of% @update_policy_spec.observe_update_id := @update_policy_spec.observe_update_id
+
+@[csimp] theorem teloxide_utf16_verification.model_observe_update_id.csimp : @update_policy_spec.observe_update_id = @teloxide_utf16_verification.model_observe_update_id.impl := rfl
+
+/-- `update_policy_spec.update_id_value` runs the Rust function `crate::model_update_id_value`: `teloxide_utf16_verification.model_update_id_value.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_update_id_value(_,_)"]
+def teloxide_utf16_verification.model_update_id_value.impl : type_of% @update_policy_spec.update_id_value := @update_policy_spec.update_id_value
+
+@[csimp] theorem teloxide_utf16_verification.model_update_id_value.csimp : @update_policy_spec.update_id_value = @teloxide_utf16_verification.model_update_id_value.impl := rfl
+
+/-- `update_policy_spec.stored_update_action` runs the Rust function `crate::model_stored_update_action`: `teloxide_utf16_verification.model_stored_update_action.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_stored_update_action(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_stored_update_action.impl : type_of% @update_policy_spec.stored_update_action := @update_policy_spec.stored_update_action
+
+@[csimp] theorem teloxide_utf16_verification.model_stored_update_action.csimp : @update_policy_spec.stored_update_action = @teloxide_utf16_verification.model_stored_update_action.impl := rfl
+
+/-- `update_policy_spec.quarantine_ids_match` runs the Rust function `crate::model_quarantine_ids_match`: `teloxide_utf16_verification.model_quarantine_ids_match.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_quarantine_ids_match(_,_)"]
+def teloxide_utf16_verification.model_quarantine_ids_match.impl : type_of% @update_policy_spec.quarantine_ids_match := @update_policy_spec.quarantine_ids_match
+
+@[csimp] theorem teloxide_utf16_verification.model_quarantine_ids_match.csimp : @update_policy_spec.quarantine_ids_match = @teloxide_utf16_verification.model_quarantine_ids_match.impl := rfl

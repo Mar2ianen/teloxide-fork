@@ -1,11 +1,12 @@
 #![allow(clippy::large_enum_variant)]
 use serde::{
-    de::{Error as _, IgnoredAny, MapAccess},
+    de::{Error as _, IgnoredAny, MapAccess, Visitor},
     ser::Error as _,
     Deserialize, Deserializer as _, Serialize, Serializer,
 };
 use serde_json::{value::RawValue, Value};
 
+use super::update_policy::{self, StoredUpdateAction, StoredUpdateWireKind, UpdateIdState};
 use crate::types::{
     BotSubscriptionUpdated, BusinessConnection, BusinessMessagesDeleted, CallbackQuery, Chat,
     ChatBoostRemoved, ChatBoostUpdated, ChatJoinRequest, ChatMemberUpdated, ChosenInlineResult,
@@ -41,18 +42,44 @@ impl<'de> Deserialize<'de> for Update {
     where
         D: serde::Deserializer<'de>,
     {
-        stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
-            let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
-            let Value::Object(mut fields) = value else {
-                return Err(D::Error::custom("an update must be a JSON object"));
-            };
-            let id = fields
-                .remove("update_id")
-                .ok_or_else(|| D::Error::custom("an update is missing update_id"))?;
-            let id = serde_json::from_value(id).map_err(D::Error::custom)?;
+        struct UpdateVisitor;
 
-            Ok(Self { id, kind: decode_update_kind(fields) })
-        })
+        impl<'de> Visitor<'de> for UpdateVisitor {
+            type Value = Update;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an update object with one valid update_id")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut id_state = UpdateIdState::Missing;
+                let mut fields = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "update_id" {
+                        if !update_policy::update_id_may_be_set(id_state) {
+                            return Err(A::Error::custom("duplicate decoded JSON object key"));
+                        }
+                        let id = map.next_value::<UpdateId>()?;
+                        id_state = update_policy::observe_update_id(id_state, id.0);
+                    } else {
+                        if fields.contains_key(&key) {
+                            return Err(A::Error::custom("duplicate decoded JSON object key"));
+                        }
+                        let UniqueJsonValue(value) = map.next_value::<UniqueJsonValue>()?;
+                        fields.insert(key, value);
+                    }
+                }
+
+                let id = update_policy::update_id_value(id_state)
+                    .ok_or_else(|| A::Error::custom("an update is missing update_id"))?;
+                Ok(Update { id: UpdateId(id), kind: decode_update_kind(fields) })
+            }
+        }
+
+        stacker::maybe_grow(256 * 1024, 1024 * 1024, || deserializer.deserialize_map(UpdateVisitor))
     }
 }
 
@@ -293,7 +320,9 @@ impl StoredUpdate {
     pub fn try_from_update(update: Update) -> Result<Self, Box<Update>> {
         let Update { id, kind } = update;
         match kind {
-            UpdateKind::Malformed(quarantined) if id == quarantined.id() => {
+            UpdateKind::Malformed(quarantined)
+                if update_policy::quarantine_ids_match(id.0, quarantined.id().0) =>
+            {
                 Ok(Self(StoredUpdateKind::Quarantined { id, update: quarantined }))
             }
             UpdateKind::Malformed(quarantined) => {
@@ -379,46 +408,40 @@ impl<'de> Deserialize<'de> for StoredUpdate {
         D: serde::Deserializer<'de>,
     {
         let stored = StoredUpdateDeserialize::deserialize(deserializer)?;
-        validate_stored_update_header(&stored.format, stored.version).map_err(D::Error::custom)?;
-        match stored.kind.as_str() {
-            "update"
-                if stored.update.is_some()
-                    && stored.update_id.is_none()
-                    && stored.raw.is_none() =>
-            {
+        let kind = match stored.kind.as_str() {
+            "update" => StoredUpdateWireKind::Update,
+            "quarantined" => StoredUpdateWireKind::Quarantined,
+            _ => StoredUpdateWireKind::Other,
+        };
+        match update_policy::stored_update_action(
+            update_policy::stored_update_header_valid(stored.format.as_bytes(), stored.version),
+            kind,
+            stored.update.is_some(),
+            stored.update_id.is_some(),
+            stored.raw.is_some(),
+        ) {
+            StoredUpdateAction::DecodeUpdate => {
                 let raw = stored.update.expect("checked above");
                 let update = serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
                 Ok(Self(StoredUpdateKind::Update(update)))
             }
-            "quarantined"
-                if stored.update.is_none()
-                    && stored.update_id.is_some()
-                    && stored.raw.is_some() =>
-            {
+            StoredUpdateAction::DecodeQuarantined => {
                 let update_id = stored.update_id.expect("checked above");
                 let raw = RawValue::from_string(stored.raw.expect("checked above"))
                     .map_err(D::Error::custom)?;
                 let update = QuarantinedUpdate::new(raw).map_err(D::Error::custom)?;
-                if update.id() != update_id {
+                if !update_policy::quarantine_ids_match(update.id().0, update_id.0) {
                     return Err(D::Error::custom(
                         "stored update_id does not match quarantined payload",
                     ));
                 }
                 Ok(Self(StoredUpdateKind::Quarantined { id: update_id, update }))
             }
-            _ => Err(D::Error::custom("invalid stored update discriminator or fields")),
+            StoredUpdateAction::Reject => {
+                Err(D::Error::custom("invalid stored update discriminator or fields"))
+            }
         }
     }
-}
-
-fn validate_stored_update_header(format: &str, version: u8) -> Result<(), &'static str> {
-    if format != STORED_UPDATE_FORMAT {
-        return Err("unsupported stored update format");
-    }
-    if version != STORED_UPDATE_VERSION {
-        return Err("unsupported stored update version");
-    }
-    Ok(())
 }
 
 fn strict_update_id(raw: &RawValue) -> serde_json::Result<UpdateId> {
@@ -435,18 +458,21 @@ fn strict_update_id(raw: &RawValue) -> serde_json::Result<UpdateId> {
         where
             A: MapAccess<'de>,
         {
-            let mut id = None;
+            let mut id_state = UpdateIdState::Missing;
             while let Some(key) = map.next_key::<String>()? {
                 if key == "update_id" {
-                    if id.is_some() {
+                    if !update_policy::update_id_may_be_set(id_state) {
                         return Err(A::Error::custom("duplicate update_id"));
                     }
-                    id = Some(map.next_value()?);
+                    let id = map.next_value::<UpdateId>()?;
+                    id_state = update_policy::observe_update_id(id_state, id.0);
                 } else {
                     map.next_value::<IgnoredAny>()?;
                 }
             }
-            id.ok_or_else(|| A::Error::custom("missing update_id"))
+            update_policy::update_id_value(id_state)
+                .map(UpdateId)
+                .ok_or_else(|| A::Error::custom("missing update_id"))
         }
     }
 

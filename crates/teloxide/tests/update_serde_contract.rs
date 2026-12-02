@@ -110,6 +110,35 @@ fn update_id_requires_an_unsigned_integer() {
 }
 
 #[test]
+fn update_id_range_rejection_is_preserved_for_cbor() {
+    for id in [-1, 4_294_967_296] {
+        let fixture =
+            object([("update_id", CborValue::Integer(id)), ("future_update", object([]))]);
+        let cbor = serde_cbor::to_vec(&fixture).expect("encode CBOR");
+
+        assert!(
+            serde_cbor::from_slice::<Update>(&cbor).is_err(),
+            "Update must reject out-of-range CBOR update_id {id}"
+        );
+    }
+}
+
+#[test]
+fn duplicate_update_ids_are_rejected_for_json_and_cbor() {
+    for json in [r#"{"update_id":42,"update_id":43}"#, r#"{"update_id":42,"\u0075pdate_id":43}"#] {
+        assert!(serde_json::from_str::<Update>(json).is_err());
+    }
+
+    let mut cbor = vec![0xa2, 0x69];
+    cbor.extend_from_slice(b"update_id");
+    cbor.extend_from_slice(&[0x18, 42, 0x69]);
+    cbor.extend_from_slice(b"update_id");
+    cbor.extend_from_slice(&[0x18, 43]);
+
+    assert!(serde_cbor::from_slice::<Update>(&cbor).is_err());
+}
+
+#[test]
 fn cbor_unknown_content_rejects_recursively_duplicated_keys() {
     let mut wire = vec![0xa2, 0x69];
     wire.extend_from_slice(b"update_id");

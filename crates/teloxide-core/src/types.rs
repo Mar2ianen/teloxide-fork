@@ -398,6 +398,7 @@ mod unique_json_value;
 mod unit_false;
 mod unit_true;
 mod update;
+mod update_policy;
 mod user;
 mod user_chat_boosts;
 mod user_profile_photos;

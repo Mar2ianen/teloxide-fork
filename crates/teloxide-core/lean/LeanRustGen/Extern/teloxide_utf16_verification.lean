@@ -19,3 +19,21 @@ def teloxide_utf16_verification.model_classify_message_discriminators.rs : type_
 
 @[extern "rs:crate::model_message_field_is_owned(_,_)"]
 def teloxide_utf16_verification.model_message_field_is_owned.rs : type_of% @teloxide_utf16_verification.model_message_field_is_owned := @teloxide_utf16_verification.model_message_field_is_owned
+
+@[extern "rs:crate::model_discriminator_slot(_,_)"]
+def teloxide_utf16_verification.model_discriminator_slot.rs : type_of% @teloxide_utf16_verification.model_discriminator_slot := @teloxide_utf16_verification.model_discriminator_slot
+
+@[extern "rs:crate::model_update_id_may_be_set(_)"]
+def teloxide_utf16_verification.model_update_id_may_be_set.rs : type_of% @teloxide_utf16_verification.model_update_id_may_be_set := @teloxide_utf16_verification.model_update_id_may_be_set
+
+@[extern "rs:crate::model_observe_update_id(_,_)"]
+def teloxide_utf16_verification.model_observe_update_id.rs : type_of% @teloxide_utf16_verification.model_observe_update_id := @teloxide_utf16_verification.model_observe_update_id
+
+@[extern "rs:crate::model_update_id_value(_,_)"]
+def teloxide_utf16_verification.model_update_id_value.rs : type_of% @teloxide_utf16_verification.model_update_id_value := @teloxide_utf16_verification.model_update_id_value
+
+@[extern "rs:crate::model_stored_update_action(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_stored_update_action.rs : type_of% @teloxide_utf16_verification.model_stored_update_action := @teloxide_utf16_verification.model_stored_update_action
+
+@[extern "rs:crate::model_quarantine_ids_match(_,_)"]
+def teloxide_utf16_verification.model_quarantine_ids_match.rs : type_of% @teloxide_utf16_verification.model_quarantine_ids_match := @teloxide_utf16_verification.model_quarantine_ids_match

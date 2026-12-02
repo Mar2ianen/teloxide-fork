@@ -17,8 +17,11 @@ generated_external_axioms = [
 transitively_audited_private_theorems = [
   "Teloxide.MessagePolicy.classifyStep_animation",
   "Teloxide.MessagePolicy.classifyStep_document",
+  "Teloxide.MessagePolicy.classifyStep_livePhoto",
   "Teloxide.MessagePolicy.classifyStep_location",
+  "Teloxide.MessagePolicy.classifyStep_photo",
   "Teloxide.MessagePolicy.classifyStep_pair",
+  "Teloxide.MessagePolicy.classifyStep_swap_of_photo_livePhoto",
   "Teloxide.MessagePolicy.classifyStep_swap_of_compatible",
   "Teloxide.MessagePolicy.classifyStep_venue",
   "teloxide_utf16_verification.byteOffset_eq_none_of_no_index",
@@ -213,6 +216,10 @@ name = "Teloxide.MessagePolicy.venue_location_alias_order"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.MessagePolicy.photo_live_photo_alias_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "Teloxide.MessagePolicy.service_media_conflict_order"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
@@ -255,3 +262,27 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_message_field_is_owned.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_discriminator_slot.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_update_id_may_be_set.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_observe_update_id.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_update_id_value.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_stored_update_action.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_quarantine_ids_match.proof.refines"
+axioms = ["Quot.sound", "propext"]

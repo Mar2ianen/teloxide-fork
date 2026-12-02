@@ -31,7 +31,9 @@ preserves only unrecognized top-level fields when the message is decoded as
 `MessageKind::Common`. It does not capture fields inside nested media,
 service-message payloads, or message headers. Unknown content is represented by
 `MessageKind::Unknown`, with recognized common metadata stored separately from
-the opaque content.
+the opaque content. The corresponding public types are
+`UnknownMessageContent`, `MessageApiKwargs`/`MessageApiKwargsError`, and
+`MessageCommonMetadata`.
 
 Message-content and `Update` deserialization now reject duplicate object keys
 after JSON escape decoding. `serde_json::Value` cannot retain duplicate keys
@@ -41,6 +43,41 @@ roundtrips only, not byte-for-byte preservation.
 `MediaPaid` now carries `caption`, `caption_entities`, and
 `show_caption_above_media`. Struct literals must initialize them; use `None`,
 `Vec::new()`, and `false` for paid media without a caption.
+
+### teloxide-core (next integration) — update quarantine, persistence and wire decoding
+
+`UpdateKind` now has a `Malformed` variant for polling updates whose body is
+invalid but whose `update_id` is unique and valid. Exhaustive matches must
+handle it. The variant carries a `QuarantinedUpdate`; the default dispatcher
+logs and drops malformed polling updates without invoking the update handler,
+so no custom handler or write-ahead log is required.
+
+`StoredUpdate` is a separate versioned persistence format for updates and
+quarantined payloads. It is not accepted by the Telegram `Update` decoder.
+Consumers that need retention should persist a `StoredUpdate` before dispatch
+and decode it explicitly; the versioned envelope rejects mismatched formats
+and identifiers that do not match the stored payload.
+
+`MediaLivePhoto` now preserves the legacy top-level `photo` field. Add
+`photo: None` to existing struct literals. `Message::photo()` and
+`filter_photo` now also match live-photo messages containing a static photo.
+
+`RequestError` now uses a manual `Display`/`Debug`/`Error` implementation.
+`InvalidJson` omits the raw response body from formatting and does not expose
+the parser error through the standard source chain, so response contents are
+not logged by default. Inspect the `source` and `raw` fields directly when
+diagnostics require them.
+
+`Update::id` is decoded through a typed `UpdateId`. Ordinary strings, floats,
+negative values, out-of-range integers, and objects matching `serde_json`'s
+private `Number` representation are rejected both with and without
+`serde_json/arbitrary_precision`. An already-normalized `serde_json::Value`
+cannot recover the original marker shape, because `arbitrary_precision`
+normalizes such an object to a number; decode from JSON text (or construct a
+typed `UpdateId`) when the original representation matters. Polling success
+responses again ignore error-only `description` and `parameters` fields, while
+error responses still validate them. See
+`docs/serde-json-limitations.md` for the complete Serde boundary description.
 
 ### teloxide-core 0.17.0-rc.3 — checked UTF-16 entity offsets
 

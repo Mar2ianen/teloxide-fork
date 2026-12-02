@@ -49,11 +49,37 @@ pub(crate) const MEDIA_GROUP_ID: u8 = 104;
 pub(crate) const SHOW_CAPTION_ABOVE_MEDIA: u8 = 105;
 pub(crate) const HAS_MEDIA_SPOILER: u8 = 106;
 
+/// Returns the slot that [`push_discriminator`] may write, or `None` when the
+/// buffer has no free slot at `count`.
+#[must_use]
+pub(crate) fn discriminator_slot(buffer_len: usize, count: usize) -> Option<usize> {
+    if count < buffer_len {
+        Some(count)
+    } else {
+        None
+    }
+}
+
+/// Appends one discriminator without indexing beyond the supplied buffer.
+///
+/// The returned count is the next free index; `None` leaves the buffer
+/// unchanged when `count` is outside its bounds.
+#[must_use]
+pub(crate) fn push_discriminator(
+    buffer: &mut [u8],
+    count: usize,
+    discriminator: u8,
+) -> Option<usize> {
+    let slot = discriminator_slot(buffer.len(), count)?;
+    buffer[slot] = discriminator;
+    Some(slot + 1)
+}
+
 /// Selects a single content discriminator, independent of input-key order.
 ///
-/// Animation/document and venue/location are the only accepted pairs. Their
-/// canonical selections are animation and venue respectively. Every other
-/// multi-discriminator set is rejected.
+/// Animation/document, venue/location, and photo/live-photo are the accepted
+/// compatibility pairs. Their canonical selections are animation, venue, and
+/// live photo respectively. Every other multi-discriminator set is rejected.
 #[must_use]
 pub(crate) fn classify_discriminators(discriminators: &[u8]) -> u8 {
     let mut selected = NO_DISCRIMINATOR;
@@ -88,6 +114,10 @@ fn classify_candidate(selected: u8, conflicting: bool, candidate: u8) -> (u8, bo
         || (selected == LOCATION && candidate == VENUE)
     {
         (VENUE, conflicting)
+    } else if (selected == PHOTO && candidate == LIVE_PHOTO)
+        || (selected == LIVE_PHOTO && candidate == PHOTO)
+    {
+        (LIVE_PHOTO, conflicting)
     } else {
         (selected, true)
     }
@@ -106,7 +136,12 @@ pub(crate) fn field_is_owned(selected: u8, field: u8) -> bool {
 
     if matches!(
         (selected, field),
-        (ANIMATION, DOCUMENT) | (DOCUMENT, ANIMATION) | (VENUE, LOCATION) | (LOCATION, VENUE)
+        (ANIMATION, DOCUMENT)
+            | (DOCUMENT, ANIMATION)
+            | (VENUE, LOCATION)
+            | (LOCATION, VENUE)
+            | (PHOTO, LIVE_PHOTO)
+            | (LIVE_PHOTO, PHOTO)
     ) {
         return true;
     }
@@ -149,6 +184,29 @@ mod tests {
         SHOW_CAPTION_ABOVE_MEDIA,
         HAS_MEDIA_SPOILER,
     ];
+
+    #[test]
+    fn discriminator_slot_never_exceeds_the_buffer() {
+        assert_eq!(discriminator_slot(2, 0), Some(0));
+        assert_eq!(discriminator_slot(2, 1), Some(1));
+        assert_eq!(discriminator_slot(2, 2), None);
+        assert_eq!(discriminator_slot(2, usize::MAX), None);
+        assert_eq!(discriminator_slot(0, 0), None);
+    }
+
+    #[test]
+    fn discriminator_buffer_push_checks_bounds_before_writing() {
+        let mut buffer = [0; 2];
+        assert_eq!(push_discriminator(&mut buffer, 0, ANIMATION), Some(1));
+        assert_eq!(buffer, [ANIMATION, 0]);
+        assert_eq!(push_discriminator(&mut buffer, 1, DOCUMENT), Some(2));
+        assert_eq!(buffer, [ANIMATION, DOCUMENT]);
+
+        assert_eq!(push_discriminator(&mut buffer, 2, VIDEO), None);
+        assert_eq!(buffer, [ANIMATION, DOCUMENT]);
+        assert_eq!(push_discriminator(&mut buffer, usize::MAX, VIDEO), None);
+        assert_eq!(buffer, [ANIMATION, DOCUMENT]);
+    }
 
     /// The complete policy matrix. Keeping it explicit catches accidental
     /// widening or narrowing of ownership independently of the Serde structs.
@@ -285,6 +343,8 @@ mod tests {
                     ANIMATION
                 } else if matches!((left, right), (VENUE, LOCATION) | (LOCATION, VENUE)) {
                     VENUE
+                } else if matches!((left, right), (PHOTO, LIVE_PHOTO) | (LIVE_PHOTO, PHOTO)) {
+                    LIVE_PHOTO
                 } else {
                     CONFLICTING_DISCRIMINATORS
                 };
@@ -300,5 +360,13 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn photo_and_live_photo_select_live_photo_in_either_order() {
+        assert_eq!(classify_discriminators(&[PHOTO, LIVE_PHOTO]), LIVE_PHOTO);
+        assert_eq!(classify_discriminators(&[LIVE_PHOTO, PHOTO]), LIVE_PHOTO);
+        assert!(field_is_owned(LIVE_PHOTO, PHOTO));
+        assert!(field_is_owned(PHOTO, LIVE_PHOTO));
     }
 }

@@ -1,12 +1,21 @@
-use std::{any::TypeId, sync::Arc, time::Duration};
+use std::{
+    any::{Any, TypeId},
+    sync::Arc,
+    time::Duration,
+};
 
 use reqwest::{
     header::{HeaderValue, CONTENT_TYPE},
     Client, Response,
 };
-use serde::de::DeserializeOwned;
+use serde::{de::DeserializeOwned, Deserialize};
 
-use crate::{net::TelegramResponse, requests::ResponseResult, RequestError};
+use crate::{
+    net::TelegramResponse,
+    requests::ResponseResult,
+    types::{False, QuarantinedUpdate, ResponseParameters, True},
+    ApiError, RequestError,
+};
 
 const DELAY_ON_SERVER_ERROR: Duration = Duration::from_secs(10);
 const RESPONSE_DESERIALIZATION_RED_ZONE: usize = 2 * 1024 * 1024;
@@ -119,59 +128,81 @@ fn deserialize_response_impl<T>(text: String) -> Result<T, RequestError>
 where
     T: DeserializeOwned + 'static,
 {
-    deserialize_telegram_response::<T>(&text)
-        .map(|mut response| {
-            use crate::types::{Update, UpdateKind};
-            use std::{any::Any, iter::zip};
+    deserialize_response_body::<T>(&text).map(Into::into).map_err(|source| {
+        RequestError::InvalidJson { source: Arc::new(source), raw: text.into() }
+    })?
+}
 
-            // HACK: Fill-in error information into `UpdateKind::Error`.
-            //
-            //       Why? Well, we need `Update` deserialization to be reliable,
-            //       even if Telegram breaks something in their Bot API, we want
-            //       1. Deserialization to """succeed"""
-            //       2. Get the `update.id`
-            //
-            //       Both of these points are required for `get_updates(...) -> Vec<Update>`
-            //       to behave well after Telegram introduces updates that we can't parse.
-            //       (1.) makes it so only some of the updates in a butch need to be skipped
-            //       (otherwise serde'll stop on the first error). (2.) allows us to issue
-            //       the next `get_updates` call with the right offset, even if the last
-            //       update in the batch didn't deserialize well.
-            //
-            //       serde's interface doesn't allows us to implement `Deserialize` in such
-            //       a way, that we could keep the data we couldn't parse, so our
-            //       `Deserialize` impl for `UpdateKind` just returns
-            //       `UpdateKind::Error(/* some empty-ish value */)`. Here, through some
-            //       terrible hacks and downcasting, we fill-in the data we couldn't parse
-            //       so that our users can make actionable bug reports.
-            //
-            //       We specifically handle `Vec<Update>` here, because that's the return
-            //       type of the only method that returns updates.
-            if TypeId::of::<T>() == TypeId::of::<Vec<Update>>() {
-                if let TelegramResponse::Ok { response, .. } = &mut response {
-                    if let Some(updates) =
-                        (response as &mut T as &mut dyn Any).downcast_mut::<Vec<Update>>()
-                    {
-                        if updates.iter().any(|u| matches!(u.kind, UpdateKind::Error(_))) {
-                            let re_parsed =
-                                deserialize_telegram_response::<Vec<serde_json::Value>>(&text);
+fn deserialize_response_body<T>(text: &str) -> serde_json::Result<TelegramResponse<T>>
+where
+    T: DeserializeOwned + 'static,
+{
+    if TypeId::of::<T>() == TypeId::of::<Vec<crate::types::Update>>() {
+        let response = deserialize_update_response(text)?;
+        let response: Box<dyn Any> = Box::new(response);
+        return Ok(*response
+            .downcast::<TelegramResponse<T>>()
+            .unwrap_or_else(|_| unreachable!("the response type was checked above")));
+    }
 
-                            if let Ok(TelegramResponse::Ok { response: values, .. }) = re_parsed {
-                                for (update, value) in zip::<_, Vec<_>>(updates, values) {
-                                    if let UpdateKind::Error(dest) = &mut update.kind {
-                                        *dest = value;
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+    deserialize_telegram_response::<T>(text)
+}
+
+/// Parses updates separately so a malformed update does not invalidate its
+/// siblings in the `getUpdates` response.
+fn deserialize_update_response(
+    text: &str,
+) -> serde_json::Result<TelegramResponse<Vec<crate::types::Update>>> {
+    use crate::types::{Update, UpdateKind};
+
+    #[derive(Deserialize)]
+    struct RawUpdateResponse<'a> {
+        ok: bool,
+        #[serde(borrow)]
+        result: Option<&'a serde_json::value::RawValue>,
+        #[serde(borrow)]
+        description: Option<&'a serde_json::value::RawValue>,
+        #[serde(borrow)]
+        parameters: Option<&'a serde_json::value::RawValue>,
+    }
+
+    let response = serde_json::from_str::<RawUpdateResponse<'_>>(text)?;
+    if !response.ok {
+        let Some(description) = response.description else {
+            return Err(<serde_json::Error as serde::de::Error>::custom(
+                "Telegram error response is missing `description`",
+            ));
+        };
+        let error = serde_json::from_str::<ApiError>(description.get())?;
+        let parameters = response
+            .parameters
+            .map(|raw| serde_json::from_str::<ResponseParameters>(raw.get()))
+            .transpose()?;
+        return Ok(TelegramResponse::Err { ok: False, error, response_parameters: parameters });
+    }
+
+    let Some(result) = response.result else {
+        return Err(<serde_json::Error as serde::de::Error>::custom(
+            "Telegram success response is missing `result`",
+        ));
+    };
+    let raw_updates = serde_json::from_str::<Vec<&serde_json::value::RawValue>>(result.get())?;
+    let updates = raw_updates
+        .into_iter()
+        .map(|raw| match serde_json::from_str::<Update>(raw.get()) {
+            Ok(update) => Ok(update),
+            Err(_) => {
+                // Recovery is safe only when the update has exactly one valid
+                // ID. Without one, the caller cannot advance the polling
+                // offset without risking loss of an update, so fail the
+                // response instead of dropping or guessing an ID.
+                let quarantined = QuarantinedUpdate::new(raw.to_owned())?;
+                Ok(Update { id: quarantined.id(), kind: UpdateKind::Malformed(quarantined) })
             }
-
-            response
         })
-        .map_err(|source| RequestError::InvalidJson { source: Arc::new(source), raw: text.into() })?
-        .into()
+        .collect::<serde_json::Result<Vec<_>>>()?;
+
+    Ok(TelegramResponse::Ok { ok: True, response: updates })
 }
 
 fn deserialize_telegram_response<T>(text: &str) -> serde_json::Result<TelegramResponse<T>>
@@ -187,7 +218,7 @@ mod tests {
 
     use crate::{
         net::request::deserialize_response,
-        types::{ChatId, Message, Seconds, True, Update, UpdateId, UpdateKind},
+        types::{ChatId, Message, Seconds, StoredUpdate, True, Update, UpdateId, UpdateKind},
         ApiError, RequestError,
     };
 
@@ -247,6 +278,45 @@ mod tests {
         assert_matches!(res, [Update { id: UpdateId(0), kind: UpdateKind::PollAnswer(_) }]);
     }
 
+    #[test]
+    fn update_request_errors_keep_telegram_error_mapping() {
+        let json = r#"{
+            "ok":false,
+            "result":{"ignored_even_when_not_an_array":[1,true]},
+            "description":"this string is ignored",
+            "parameters":{"migrate_to_chat_id":123456}
+        }"#
+        .to_owned();
+
+        assert_matches!(
+            deserialize_response::<Vec<Update>>(json),
+            Err(RequestError::MigrateToChatId(ChatId(123456)))
+        );
+    }
+
+    #[test]
+    fn update_success_ignores_error_only_fields() {
+        for json in [
+            r#"{"ok":true,"result":[],"description":123}"#,
+            r#"{"ok":true,"result":[],"parameters":false}"#,
+            r#"{"ok":true,"result":[],"description":123,"parameters":false}"#,
+        ] {
+            assert!(
+                deserialize_response::<Vec<Update>>(json.to_owned()).is_ok(),
+                "success responses must ignore error-only fields: {json}"
+            );
+        }
+    }
+
+    #[test]
+    fn update_error_still_validates_error_only_fields() {
+        let json = r#"{"ok":false,"description":123,"parameters":false}"#;
+        assert!(matches!(
+            deserialize_response::<Vec<Update>>(json.to_owned()),
+            Err(RequestError::InvalidJson { .. })
+        ));
+    }
+
     /// Check that `get_updates` can work with malformed updates.
     #[test]
     fn update_err() {
@@ -286,6 +356,139 @@ mod tests {
             res,
             [Update { id: UpdateId(0), kind: UpdateKind::PollAnswer(_) }, Update { id: UpdateId(1), kind: UpdateKind::Error(v) } if v.is_object(), Update { id: UpdateId(2), kind: UpdateKind::PollAnswer(_) }, Update { id: UpdateId(3), kind: UpdateKind::Error(v) } if v.is_object()]
         );
+    }
+
+    #[test]
+    fn duplicate_key_in_one_update_does_not_invalidate_its_batch() {
+        let json = r#"{
+            "ok":true,
+            "result":[
+                {
+                    "update_id":0,
+                    "poll_answer":{
+                        "poll_id":"POLL_ID",
+                        "user":{"id":42,"is_bot":false,"first_name":"blah"},
+                        "option_ids":[]
+                    }
+                },
+                {
+                    "update_id":1,
+                    "message":{
+                        "message_id":7,
+                        "date":1700000000,
+                        "chat":{"id":42,"type":"private"},
+                        "text":"first",
+                        "text":"second"
+                    }
+                },
+                {
+                    "update_id":2,
+                    "poll_answer":{
+                        "poll_id":"POLL_ID",
+                        "user":{"id":42,"is_bot":false,"first_name":"blah"},
+                        "option_ids":[]
+                    }
+                }
+            ]
+        }"#
+        .to_owned();
+
+        let updates = deserialize_response::<Vec<Update>>(json).unwrap();
+        let [first, malformed, last] = updates.as_slice() else {
+            panic!("a malformed update must not discard its batch siblings");
+        };
+        assert_eq!(first.id, UpdateId(0));
+        assert!(matches!(&first.kind, UpdateKind::PollAnswer(_)));
+        assert_eq!(malformed.id, UpdateId(1));
+        assert!(matches!(
+            &malformed.kind,
+            UpdateKind::Malformed(raw)
+                if raw.raw().contains(r#""text":"first""#)
+                    && raw.raw().contains(r#""text":"second""#)
+        ));
+        let debug = format!("{malformed:?}");
+        assert!(!debug.contains("first"));
+        assert!(!debug.contains("second"));
+        assert_eq!(last.id, UpdateId(2));
+        assert!(matches!(&last.kind, UpdateKind::PollAnswer(_)));
+
+        let stored = StoredUpdate::try_from_update(malformed.clone()).unwrap();
+        let value = serde_json::to_value(&stored).unwrap();
+        assert_eq!(value["format"], "teloxide.stored-update");
+        assert_eq!(value["kind"], "quarantined");
+        assert_eq!(
+            value["raw"].as_str(),
+            Some(match &malformed.kind {
+                UpdateKind::Malformed(raw) => raw.raw(),
+                _ => unreachable!("the test update was verified as malformed above"),
+            })
+        );
+        let jsonb_roundtrip = serde_json::to_string(&value).unwrap();
+        let value = serde_json::from_str::<serde_json::Value>(&jsonb_roundtrip).unwrap();
+        let replayed = serde_json::from_value::<StoredUpdate>(value).unwrap().into_update();
+        assert_eq!(replayed, *malformed);
+        assert!(matches!(replayed.kind, UpdateKind::Malformed(_)));
+        assert!(serde_json::to_string(malformed).is_err());
+    }
+
+    #[test]
+    fn update_batch_fails_closed_when_an_item_has_no_trustworthy_id() {
+        for invalid_update in [
+            "null",
+            r#"{"future_update":{}}"#,
+            r#"{"update_id":"7","future_update":{}}"#,
+            r#"{"update_id":7,"update_id":700000,"future_update":{}}"#,
+            r#"{"update_id":7,"\u0075pdate_id":700000,"future_update":{}}"#,
+        ] {
+            let result = format!(
+                r#"[{{"update_id":1,"future_update":{{}}}},{invalid_update},{{"update_id":3,"future_update":{{}}}}]"#
+            );
+            assert!(
+                matches!(
+                    deserialize_response::<Vec<Update>>(response_json(result)),
+                    Err(RequestError::InvalidJson { .. })
+                ),
+                "must not recover an item without a unique valid ID: {invalid_update}"
+            );
+        }
+    }
+
+    #[test]
+    fn update_batch_recovers_payloads_without_normalizing_large_numbers() {
+        let raw_update = r#"{"update_id":7,"message":{"message_id":1e1000000,"message_id":1}}"#;
+        let updates =
+            deserialize_response::<Vec<Update>>(response_json(format!("[{raw_update}]"))).unwrap();
+        let [update] = updates.as_slice() else {
+            panic!("expected exactly one quarantined update");
+        };
+        assert!(matches!(
+            &update.kind,
+            UpdateKind::Malformed(value) if value.raw() == raw_update
+        ));
+    }
+
+    #[test]
+    fn malformed_update_roundtrips_without_duplicate_update_id() {
+        let json = r#"{
+            "ok":true,
+            "result":[
+                {
+                    "update_id":3,
+                    "message":{"some fields are missing":true}
+                }
+            ]
+        }"#
+        .to_owned();
+
+        let updates = deserialize_response::<Vec<Update>>(json).unwrap();
+        let [update] = updates.as_slice() else {
+            panic!("expected exactly one update");
+        };
+        assert!(matches!(&update.kind, UpdateKind::Error(_)));
+
+        let encoded = serde_json::to_string(update).unwrap();
+        assert_eq!(encoded.matches("\"update_id\"").count(), 1);
+        assert_eq!(serde_json::from_str::<Update>(&encoded).unwrap(), *update);
     }
 
     #[test]

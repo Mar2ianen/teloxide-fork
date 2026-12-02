@@ -12,6 +12,10 @@ tri-state optional settings and independent self-capability flags. Proptest's
 regression files should be committed when a new shrinking counterexample is
 found, so future runs reproduce the exact issue.
 
+The feature-unification limitations and baseline comparison for
+`serde_json/arbitrary_precision` are documented in
+[`serde-json-limitations.md`](serde-json-limitations.md).
+
 ## Generator
 
 The code generator is intentionally **check-only by default**: stale files
@@ -156,6 +160,15 @@ through source symlinks and keeps Lean/Charon/Aeneas dependencies out of normal
 Teloxide builds. Its six reviewed refinements cover UTF-16 offset/range lookup,
 actor-shape and wire-key selection, discriminator classification, and message
 field ownership. The Serde/parser boundary itself remains outside the proof:
+the source-linked C04 proof covers the pure message-policy helpers (including
+discriminator selection and variant field ownership), but not `Update`/`Message`
+deserialization, `UpdateId`, duplicate-key rejection, or quarantine persistence.
+The existing Aeneas extraction workflow does not model Serde's generic
+`MapAccess` visitors or serde_json/CBOR format behavior. Proving those would
+require extracting or duplicating a format parser rather than proving the
+production pure helpers, so this pass stops at that boundary. JSON text versus
+`serde_json::Value` property tests, JSON/CBOR contract fixtures, duplicate-key
+regressions, and the `updates` fuzz target exercise the external boundary.
 
 ```sh
 cd verification/utf16
@@ -259,8 +272,8 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The kernel audit covers 55 public UTF-16, actor-wire,
-  and message-policy declarations plus five private helpers used transitively
+  specification level. The kernel audit covers 58 public UTF-16, actor-wire,
+  and message-policy declarations plus 14 private helpers used transitively
   by the refinements. The UTF-16 subset includes 34 public theorems and four of
   those private helpers. The reviewed standard-kernel axiom set is exactly
   `Classical.choice`, `Quot.sound`, and `propext`. The extraction lock records

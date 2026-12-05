@@ -29,8 +29,10 @@ coverage.
 | Invited users | Added optional `WriteAccessAllowed::inviter` for owner invitations. |
 | Expandable quotes | Replaced quote `text` with rich `blocks` in incoming and input quote models; nested input blocks use existing recursive request validation. |
 
-The Bot API 10.5 facade/core candidate is tagged as `v0.21.0-rc.2` and
-`core-v0.17.0-rc.2`; its GitHub prerelease is separate from crates.io
-availability. A core-only `0.17.0-rc.3` candidate adds checked UTF-16 entity
-offset mapping. This audit verifies the frozen API contract snapshot, not live
+The Bot API 10.5 facade/core candidates are `teloxide 0.21.0-rc.3` (tag
+`v0.21.0-rc.3`) and `teloxide-core 0.17.0-rc.3` (tag
+`core-v0.17.0-rc.3`). The core tag is published; the facade candidate has its
+own versioned tag. GitHub prereleases are separate from crates.io availability.
+The core RC3 adds checked UTF-16 entity-offset mapping, exposed through the
+facade RC3. This audit verifies the frozen API contract snapshot, not live
 Telegram behavior or complete coverage of the inherited API surface.

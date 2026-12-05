@@ -1,7 +1,7 @@
 This document describes breaking changes of `teloxide` crate, as well as the ways to update code.
 Note that the list of required changes is not fully exhaustive and it may lack something in rare cases.
 
-## Unreleased
+## 0.21.0-rc.3 - 2026-11-30
 
 ### teloxide-core 0.17.0-rc.3 — checked UTF-16 entity offsets
 
@@ -11,6 +11,8 @@ converts valid ranges and returns the first malformed range as an
 `EntityParseError` with the original entity index and reason. It rejects empty,
 overflowed, out-of-bounds, and surrogate-splitting ranges.
 
+These APIs are available from the facade as `teloxide::types::Utf16OffsetMap`
+and `teloxide::types::MessageEntityRef::parse_checked`.
 The existing `MessageEntityRef::parse` remains best-effort: it skips ranges
 that cannot be mapped and retains its historical empty-entity behavior. Use
 `parse_checked` when malformed input must be reported rather than ignored.

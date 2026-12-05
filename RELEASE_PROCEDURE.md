@@ -62,34 +62,43 @@ of the crate names and availability of the macro/core dependencies before
 attempting registry publishing; otherwise distribute this RC as tagged Git
 source and document the exact rev.
 
-## Bot API 10.5: core-only third release candidate
+## Bot API 10.5: core-only third release candidate (completed)
 
-The `v0.21.0-rc.2` GitHub prerelease and `core-v0.17.0-rc.2` tag contain the
-Bot API 10.5 release candidate. The next candidate is limited to
-`teloxide-core 0.17.0-rc.3`; neither `teloxide` nor `teloxide-macros` receives a
-new version or tag. It adds checked UTF-16 entity-offset mapping and strict
-entity parsing while preserving the existing best-effort parser.
+The `v0.21.0-rc.2` GitHub prerelease and `core-v0.17.0-rc.2` tag contained the
+Bot API 10.5 candidate before the core follow-up. The core-only
+`teloxide-core 0.17.0-rc.3` release is now tagged and available as a GitHub
+prerelease. It added checked UTF-16 entity-offset mapping and strict entity
+parsing while preserving the existing best-effort parser. No facade or macros
+tag was created as part of that core release.
 
-After the versioned release PR has merged into `master` and all release checks
+## Bot API 10.5: facade follow-up third release candidate
+
+The core-only `teloxide-core 0.17.0-rc.3` release is already tagged and
+available as a GitHub prerelease. The follow-up candidate releases the facade
+as `teloxide 0.21.0-rc.3`, depending on that exact core version. It exposes the
+checked UTF-16 entity-offset API through the facade's existing core re-exports.
+`teloxide-macros 0.11.2-rc.1` remains unchanged.
+
+After the versioned facade release PR has merged into `master` and all checks
 have passed, create only this new annotated tag on the exact merge commit:
 
 ```sh
-git tag -a core-v0.17.0-rc.3 <release-merge-sha> -m "Release teloxide-core 0.17.0-rc.3"
-git push origin core-v0.17.0-rc.3
+git tag -a v0.21.0-rc.3 <release-merge-sha> -m "Release teloxide 0.21.0-rc.3"
+git push origin v0.21.0-rc.3
 ```
 
-Publish the GitHub prerelease from that tag. Crates.io publication is separate:
-verify publisher rights and dependency availability first; otherwise distribute
-the candidate from the immutable Git tag and document its exact revision.
+Publish the GitHub prerelease from that tag. Do not create a new core or macros
+tag for this facade-only release. Crates.io publication remains separate and
+requires verified publisher rights and available registry dependencies.
 
 ## Publishing
 
-Publish only from the tagged release commit, in dependency order. The
-`cargo publish --dry-run` checks validate packages without uploading them.
-Once the release tags are in place, publish `teloxide-core`, then
-`teloxide-macros`, waiting for each dependency to become available on crates.io.
-Then dry-run and publish `teloxide`. Its manifest must contain versioned
-dependencies for the candidate core and macros packages.
+If crates.io publication is authorized, publish only affected packages from
+their tagged release commits and in dependency order. Confirm publisher rights
+and dependency availability first; `cargo publish --dry-run` validates package
+contents but does not upload them. A facade-only release does not require a new
+core or macros publication. Do not attempt registry publication without
+confirmed access; distribute from the immutable Git tag instead.
 
 Publish the GitHub release as a prerelease with the changelog entry for each
 package in that release and links to matching crates.io versions when

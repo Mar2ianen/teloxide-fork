@@ -13,6 +13,7 @@ use teloxide_core::{
         check_bot, check_delivery, BotDeliveryMode, ExpectedBotCapabilities, ExpectedBotDelivery,
     },
     types::{CallbackQueryMode, UpdateKind, UserId},
+    RequestError,
 };
 
 fn mock_response(
@@ -102,6 +103,23 @@ async fn long_polling_decodes_internal_channel_bot_update() {
     };
     assert!(message.from.as_ref().unwrap().is_channel());
     assert_ne!(message.sender_chat.as_ref().unwrap().id.0, 136817688);
+    assert!(handler.join().unwrap().to_ascii_lowercase().contains("/getupdates"));
+}
+
+#[tokio::test]
+async fn long_polling_rejects_marker_shaped_update_id() {
+    let (url, handler) = mock_response(
+        "200 OK",
+        json!({
+            "ok": true,
+            "result": [{
+                "update_id": {"$serde_json::private::Number": "42"},
+                "future_update": {}
+            }]
+        }),
+    );
+    let bot = Bot::new("123:offline").set_api_url(url);
+    assert!(matches!(bot.get_updates().await, Err(RequestError::InvalidJson { .. })));
     assert!(handler.join().unwrap().to_ascii_lowercase().contains("/getupdates"));
 }
 

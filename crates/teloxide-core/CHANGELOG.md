@@ -11,10 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Preserve unknown message content as opaque `MessageKind::Unknown` data and
   retain unrecognized top-level fields on common messages through
-  `MessageCommon::api_kwargs`. Known auxiliary fields accompanying future
-  content discriminators remain opaque with that content.
+  `MessageCommon::api_kwargs`. The new `UnknownMessageContent`,
+  `MessageApiKwargs`/`MessageApiKwargsError` and `MessageCommonMetadata` types
+  expose the opaque payload, extension fields and recognized metadata. Known
+  auxiliary fields accompanying future content discriminators remain opaque
+  with that content.
 - Support paid-media captions, caption entities, and caption positioning through
   `MediaPaid` and the message getters.
+- Add `UpdateKind::Malformed` and `QuarantinedUpdate` for polling updates whose
+  body is invalid but whose `update_id` is unique and valid. `StoredUpdate`
+  provides a separate versioned persistence format for updates and
+  quarantined payloads; the Telegram `Update` decoder does not accept it.
+- Preserve the legacy top-level `photo` field on `MediaLivePhoto`.
 
 ### Changed
 
@@ -23,8 +31,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] Add `caption`, `caption_entities`, and
   `show_caption_above_media` to `MediaPaid`; direct struct literals must
   initialize these fields.
+- [**BC**] Add `photo` to `MediaLivePhoto`; struct literals must initialize it
+  (use `None` when no legacy static photo is present). `Message::photo()` and
+  `filter_photo` now also match live-photo messages containing a static photo.
+- [**BC**] `RequestError` uses a manual `Display`/`Debug`/`Error`
+  implementation. `InvalidJson` redacts the raw response body from formatting
+  and does not expose the parser error through the standard source chain.
 - Reject duplicate decoded JSON object keys while deserializing message
   content and updates, before extension-field ownership is assigned.
+
+### Fixed
+
+- Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
+  marker-shaped objects such as
+  `{"$serde_json::private::Number":"42"}` are rejected with and without
+  `serde_json/arbitrary_precision`. An already-normalized
+  `serde_json::Value` still cannot recover the original marker shape; see the
+  repository's `docs/serde-json-limitations.md`.
+- Restore polling HTTP response compatibility: success responses ignore
+  error-only `description` and `parameters` fields, while error responses
+  still validate them.
 
 ## 0.17.0-rc.3 - 2026-11-30
 

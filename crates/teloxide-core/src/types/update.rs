@@ -1,10 +1,12 @@
 #![allow(clippy::large_enum_variant)]
 use serde::{
-    de::{Error as _, MapAccess},
-    Deserialize, Serialize, Serializer,
+    de::{Error as _, IgnoredAny, MapAccess, Visitor},
+    ser::Error as _,
+    Deserialize, Deserializer as _, Serialize, Serializer,
 };
-use serde_json::Value;
+use serde_json::{value::RawValue, Value};
 
+use super::update_policy::{self, StoredUpdateAction, StoredUpdateWireKind, UpdateIdState};
 use crate::types::{
     BotSubscriptionUpdated, BusinessConnection, BusinessMessagesDeleted, CallbackQuery, Chat,
     ChatBoostRemoved, ChatBoostUpdated, ChatJoinRequest, ChatMemberUpdated, ChosenInlineResult,
@@ -19,7 +21,7 @@ use crate::types::{
 ///
 /// [object]: https://core.telegram.org/bots/api#available-types
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Update {
     /// The update‘s unique identifier. Update identifiers start from a certain
     /// positive number and increase sequentially. This ID becomes especially
@@ -33,6 +35,52 @@ pub struct Update {
 
     #[serde(flatten)]
     pub kind: UpdateKind,
+}
+
+impl<'de> Deserialize<'de> for Update {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        struct UpdateVisitor;
+
+        impl<'de> Visitor<'de> for UpdateVisitor {
+            type Value = Update;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an update object with one valid update_id")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: MapAccess<'de>,
+            {
+                let mut id_state = UpdateIdState::Missing;
+                let mut fields = serde_json::Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if key == "update_id" {
+                        if !update_policy::update_id_may_be_set(id_state) {
+                            return Err(A::Error::custom("duplicate decoded JSON object key"));
+                        }
+                        let id = map.next_value::<UpdateId>()?;
+                        id_state = update_policy::observe_update_id(id_state, id.0);
+                    } else {
+                        if fields.contains_key(&key) {
+                            return Err(A::Error::custom("duplicate decoded JSON object key"));
+                        }
+                        let UniqueJsonValue(value) = map.next_value::<UniqueJsonValue>()?;
+                        fields.insert(key, value);
+                    }
+                }
+
+                let id = update_policy::update_id_value(id_state)
+                    .ok_or_else(|| A::Error::custom("an update is missing update_id"))?;
+                Ok(Update { id: UpdateId(id), kind: decode_update_kind(fields) })
+            }
+        }
+
+        stacker::maybe_grow(256 * 1024, 1024 * 1024, || deserializer.deserialize_map(UpdateVisitor))
+    }
 }
 
 /// An identifier of a telegram update.
@@ -180,8 +228,258 @@ pub enum UpdateKind {
     /// kinds of updates.
     ///
     /// The raw value is preserved for genuinely unknown update kinds and for
-    /// malformed payloads of known update kinds.
+    /// malformed payloads of known update kinds. In an `Update`, `update_id`
+    /// remains stored in [`Update::id`] and is not duplicated in this value.
     Error(Value),
+
+    /// A malformed update recovered from an HTTP polling response.
+    ///
+    /// The original wire JSON is retained without decoding. This is not a
+    /// Telegram update kind and cannot be serialized as an [`Update`]; use
+    /// [`StoredUpdate`] to persist and restore it.
+    ///
+    /// The default dispatcher logs and drops this variant without invoking the
+    /// update handler; no custom handler or WAL is required. Consumers that
+    /// need durable retention should consume updates through the polling API
+    /// and persist them as [`StoredUpdate`] before dispatching.
+    Malformed(QuarantinedUpdate),
+}
+
+/// Original wire JSON for a malformed update with a trustworthy identifier.
+#[derive(Clone)]
+pub struct QuarantinedUpdate {
+    id: UpdateId,
+    raw: Box<RawValue>,
+}
+
+impl PartialEq for QuarantinedUpdate {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.raw.get() == other.raw.get()
+    }
+}
+
+impl Eq for QuarantinedUpdate {}
+
+impl QuarantinedUpdate {
+    pub(crate) fn new(raw: Box<RawValue>) -> serde_json::Result<Self> {
+        let id = strict_update_id(&raw)?;
+        Ok(Self { id, raw })
+    }
+
+    /// Returns the identifier found in the original update payload.
+    #[must_use]
+    pub fn id(&self) -> UpdateId {
+        self.id
+    }
+
+    /// Returns the original JSON payload for this malformed update.
+    #[must_use]
+    pub fn raw(&self) -> &str {
+        self.raw.get()
+    }
+
+    /// Returns the size of the original JSON object in bytes.
+    #[must_use]
+    pub fn raw_len_bytes(&self) -> usize {
+        self.raw.get().len()
+    }
+}
+
+impl std::fmt::Debug for QuarantinedUpdate {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("QuarantinedUpdate")
+            .field("id", &self.id)
+            .field("raw_len_bytes", &self.raw_len_bytes())
+            .finish()
+    }
+}
+
+/// A versioned JSON persistence representation for updates.
+///
+/// Unlike [`Update`], this type is not a Telegram Bot API wire format. Its
+/// serialized representation has an explicit format name, version, and
+/// discriminator so quarantined payloads cannot be mistaken for Telegram
+/// updates. Quarantined JSON is stored as a string so JSONB normalization of
+/// the surrounding envelope cannot change the original payload.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StoredUpdate(StoredUpdateKind);
+
+#[derive(Clone, Debug, PartialEq)]
+enum StoredUpdateKind {
+    Update(Update),
+    Quarantined { id: UpdateId, update: QuarantinedUpdate },
+}
+
+impl StoredUpdate {
+    /// Converts an update to its persistence representation.
+    ///
+    /// Returns the original update in a `Box` if a manually constructed
+    /// malformed update has an identifier that differs from its payload.
+    #[must_use = "persist or handle the returned update"]
+    pub fn try_from_update(update: Update) -> Result<Self, Box<Update>> {
+        let Update { id, kind } = update;
+        match kind {
+            UpdateKind::Malformed(quarantined)
+                if update_policy::quarantine_ids_match(id.0, quarantined.id().0) =>
+            {
+                Ok(Self(StoredUpdateKind::Quarantined { id, update: quarantined }))
+            }
+            UpdateKind::Malformed(quarantined) => {
+                Err(Box::new(Update { id, kind: UpdateKind::Malformed(quarantined) }))
+            }
+            kind => Ok(Self(StoredUpdateKind::Update(Update { id, kind }))),
+        }
+    }
+
+    /// Restores the update represented by this persistence value.
+    #[must_use]
+    pub fn into_update(self) -> Update {
+        match self.0 {
+            StoredUpdateKind::Update(update) => update,
+            StoredUpdateKind::Quarantined { id, update } => {
+                Update { id, kind: UpdateKind::Malformed(update) }
+            }
+        }
+    }
+}
+
+const STORED_UPDATE_FORMAT: &str = "teloxide.stored-update";
+const STORED_UPDATE_VERSION: u8 = 1;
+
+#[derive(Serialize)]
+struct StoredUpdateSerialize<'a> {
+    format: &'static str,
+    version: u8,
+    kind: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<&'a Update>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update_id: Option<UpdateId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    raw: Option<&'a str>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct StoredUpdateDeserialize {
+    format: String,
+    version: u8,
+    kind: String,
+    #[serde(default)]
+    update: Option<Box<RawValue>>,
+    #[serde(default)]
+    update_id: Option<UpdateId>,
+    #[serde(default)]
+    raw: Option<String>,
+}
+
+impl Serialize for StoredUpdate {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: Serializer,
+    {
+        match &self.0 {
+            StoredUpdateKind::Update(update) => StoredUpdateSerialize {
+                format: STORED_UPDATE_FORMAT,
+                version: STORED_UPDATE_VERSION,
+                kind: "update",
+                update: Some(update),
+                update_id: None,
+                raw: None,
+            }
+            .serialize(serializer),
+            StoredUpdateKind::Quarantined { id, update } => StoredUpdateSerialize {
+                format: STORED_UPDATE_FORMAT,
+                version: STORED_UPDATE_VERSION,
+                kind: "quarantined",
+                update: None,
+                update_id: Some(*id),
+                raw: Some(update.raw()),
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for StoredUpdate {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let stored = StoredUpdateDeserialize::deserialize(deserializer)?;
+        let kind = match stored.kind.as_str() {
+            "update" => StoredUpdateWireKind::Update,
+            "quarantined" => StoredUpdateWireKind::Quarantined,
+            _ => StoredUpdateWireKind::Other,
+        };
+        match update_policy::stored_update_action(
+            update_policy::stored_update_header_valid(stored.format.as_bytes(), stored.version),
+            kind,
+            stored.update.is_some(),
+            stored.update_id.is_some(),
+            stored.raw.is_some(),
+        ) {
+            StoredUpdateAction::DecodeUpdate => {
+                let raw = stored.update.expect("checked above");
+                let update = serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+                Ok(Self(StoredUpdateKind::Update(update)))
+            }
+            StoredUpdateAction::DecodeQuarantined => {
+                let update_id = stored.update_id.expect("checked above");
+                let raw = RawValue::from_string(stored.raw.expect("checked above"))
+                    .map_err(D::Error::custom)?;
+                let update = QuarantinedUpdate::new(raw).map_err(D::Error::custom)?;
+                if !update_policy::quarantine_ids_match(update.id().0, update_id.0) {
+                    return Err(D::Error::custom(
+                        "stored update_id does not match quarantined payload",
+                    ));
+                }
+                Ok(Self(StoredUpdateKind::Quarantined { id: update_id, update }))
+            }
+            StoredUpdateAction::Reject => {
+                Err(D::Error::custom("invalid stored update discriminator or fields"))
+            }
+        }
+    }
+}
+
+fn strict_update_id(raw: &RawValue) -> serde_json::Result<UpdateId> {
+    struct UpdateIdVisitor;
+
+    impl<'de> serde::de::Visitor<'de> for UpdateIdVisitor {
+        type Value = UpdateId;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("an update object with one valid update_id")
+        }
+
+        fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+        where
+            A: MapAccess<'de>,
+        {
+            let mut id_state = UpdateIdState::Missing;
+            while let Some(key) = map.next_key::<String>()? {
+                if key == "update_id" {
+                    if !update_policy::update_id_may_be_set(id_state) {
+                        return Err(A::Error::custom("duplicate update_id"));
+                    }
+                    let id = map.next_value::<UpdateId>()?;
+                    id_state = update_policy::observe_update_id(id_state, id.0);
+                } else {
+                    map.next_value::<IgnoredAny>()?;
+                }
+            }
+            update_policy::update_id_value(id_state)
+                .map(UpdateId)
+                .ok_or_else(|| A::Error::custom("missing update_id"))
+        }
+    }
+
+    let mut deserializer = serde_json::Deserializer::from_str(raw.get());
+    let id = deserializer.deserialize_map(UpdateIdVisitor)?;
+    deserializer.end()?;
+    Ok(id)
 }
 
 impl Update {
@@ -227,7 +525,8 @@ impl Update {
             | DeletedBusinessMessages(_)
             | Poll(_)
             | StoppedMessageGeneration(_)
-            | Error(_) => return None,
+            | Error(_)
+            | Malformed(_) => return None,
         };
 
         Some(from)
@@ -333,7 +632,8 @@ impl Update {
             UpdateKind::MessageReactionCount(_)
             | UpdateKind::DeletedBusinessMessages(_)
             | UpdateKind::StoppedMessageGeneration(_)
-            | UpdateKind::Error(_) => i5(direct_users([None, None])),
+            | UpdateKind::Error(_)
+            | UpdateKind::Malformed(_) => i5(direct_users([None, None])),
         }
     }
 
@@ -373,7 +673,8 @@ impl Update {
             | PurchasedPaidMedia(_)
             | Poll(_)
             | PollAnswer(_)
-            | Error(_) => return None,
+            | Error(_)
+            | Malformed(_) => return None,
         };
 
         Some(chat)
@@ -400,111 +701,72 @@ impl<'de> Deserialize<'de> for UpdateKind {
     where
         D: serde::Deserializer<'de>,
     {
-        struct Visitor;
+        stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
+            let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
+            let Value::Object(raw) = value else {
+                return Err(D::Error::custom("an update kind must be a JSON object"));
+            };
+            Ok(decode_update_kind(raw))
+        })
+    }
+}
 
-        impl<'de> serde::de::Visitor<'de> for Visitor {
-            type Value = UpdateKind;
+fn decode_update_kind(raw: serde_json::Map<String, Value>) -> UpdateKind {
+    if raw.keys().filter(|key| is_update_kind_key(key)).count() != 1 {
+        return UpdateKind::Error(Value::Object(raw));
+    }
 
-            fn expecting(&self, formatter: &mut std::fmt::Formatter) -> std::fmt::Result {
-                formatter.write_str("a map")
+    let (key, value) = raw
+        .iter()
+        .find(|(key, _)| is_update_kind_key(key))
+        .expect("exactly one known update kind key");
+
+    macro_rules! decode {
+        ($ty:ty, $variant:path) => {
+            match <$ty>::deserialize(value) {
+                Ok(value) => $variant(value),
+                Err(_) => UpdateKind::Error(Value::Object(raw)),
             }
+        };
+    }
 
-            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
-            where
-                A: MapAccess<'de>,
-            {
-                let mut raw = serde_json::Map::new();
-                while let Some((key, UniqueJsonValue(value))) =
-                    map.next_entry::<String, UniqueJsonValue>()?
-                {
-                    if raw.contains_key(&key) {
-                        return Err(A::Error::custom(format!(
-                            "duplicate decoded update field {key:?}"
-                        )));
-                    }
-                    raw.insert(key, value);
-                }
-
-                if raw.keys().filter(|key| is_update_kind_key(key)).count() != 1 {
-                    return Ok(UpdateKind::Error(Value::Object(raw)));
-                }
-
-                let (key, value) = raw
-                    .iter()
-                    .find(|(key, _)| is_update_kind_key(key))
-                    .expect("exactly one known update kind key");
-
-                macro_rules! decode {
-                    ($ty:ty, $variant:path) => {
-                        match serde_json::from_value::<$ty>(value.clone()) {
-                            Ok(value) => $variant(value),
-                            Err(_) => UpdateKind::Error(Value::Object(raw.clone())),
-                        }
-                    };
-                }
-
-                let this = match key.as_str() {
-                    "message" => decode!(Message, UpdateKind::Message),
-                    "edited_message" => decode!(Message, UpdateKind::EditedMessage),
-                    "channel_post" => decode!(Message, UpdateKind::ChannelPost),
-                    "edited_channel_post" => decode!(Message, UpdateKind::EditedChannelPost),
-                    "guest_message" => decode!(Message, UpdateKind::GuestMessage),
-                    "business_connection" => {
-                        decode!(BusinessConnection, UpdateKind::BusinessConnection)
-                    }
-                    "business_message" => decode!(Message, UpdateKind::BusinessMessage),
-                    "edited_business_message" => {
-                        decode!(Message, UpdateKind::EditedBusinessMessage)
-                    }
-                    "deleted_business_messages" => {
-                        decode!(BusinessMessagesDeleted, UpdateKind::DeletedBusinessMessages)
-                    }
-                    "managed_bot" => decode!(ManagedBotUpdated, UpdateKind::ManagedBot),
-                    "subscription" => decode!(BotSubscriptionUpdated, UpdateKind::Subscription),
-                    "message_reaction" => {
-                        decode!(MessageReactionUpdated, UpdateKind::MessageReaction)
-                    }
-                    "message_reaction_count" => {
-                        decode!(MessageReactionCountUpdated, UpdateKind::MessageReactionCount)
-                    }
-                    "inline_query" => decode!(InlineQuery, UpdateKind::InlineQuery),
-                    "chosen_inline_result" => {
-                        decode!(ChosenInlineResult, UpdateKind::ChosenInlineResult)
-                    }
-                    "callback_query" => decode!(CallbackQuery, UpdateKind::CallbackQuery),
-                    "shipping_query" => decode!(ShippingQuery, UpdateKind::ShippingQuery),
-                    "pre_checkout_query" => {
-                        decode!(PreCheckoutQuery, UpdateKind::PreCheckoutQuery)
-                    }
-                    "purchased_paid_media" => {
-                        decode!(PaidMediaPurchased, UpdateKind::PurchasedPaidMedia)
-                    }
-                    "poll" => decode!(Poll, UpdateKind::Poll),
-                    "poll_answer" => decode!(PollAnswer, UpdateKind::PollAnswer),
-                    "my_chat_member" => decode!(ChatMemberUpdated, UpdateKind::MyChatMember),
-                    "chat_member" => decode!(ChatMemberUpdated, UpdateKind::ChatMember),
-                    "chat_join_request" => {
-                        decode!(ChatJoinRequest, UpdateKind::ChatJoinRequest)
-                    }
-                    "chat_boost" => decode!(ChatBoostUpdated, UpdateKind::ChatBoost),
-                    "removed_chat_boost" => {
-                        decode!(ChatBoostRemoved, UpdateKind::RemovedChatBoost)
-                    }
-                    "widget_query" => decode!(WidgetQuery, UpdateKind::WidgetQuery),
-                    "shared_widget_query" => {
-                        decode!(SharedWidgetQuery, UpdateKind::SharedWidgetQuery)
-                    }
-                    "stopped_message_generation" => {
-                        decode!(MessageGenerationStopped, UpdateKind::StoppedMessageGeneration)
-                    }
-                    _ => UpdateKind::Error(Value::Object(raw)),
-                };
-
-                Ok(this)
-            }
+    match key.as_str() {
+        "message" => decode!(Message, UpdateKind::Message),
+        "edited_message" => decode!(Message, UpdateKind::EditedMessage),
+        "channel_post" => decode!(Message, UpdateKind::ChannelPost),
+        "edited_channel_post" => decode!(Message, UpdateKind::EditedChannelPost),
+        "guest_message" => decode!(Message, UpdateKind::GuestMessage),
+        "business_connection" => decode!(BusinessConnection, UpdateKind::BusinessConnection),
+        "business_message" => decode!(Message, UpdateKind::BusinessMessage),
+        "edited_business_message" => decode!(Message, UpdateKind::EditedBusinessMessage),
+        "deleted_business_messages" => {
+            decode!(BusinessMessagesDeleted, UpdateKind::DeletedBusinessMessages)
         }
-
-        stacker::maybe_grow(256 * 1024, 1024 * 1024, || deserializer.deserialize_any(Visitor))
+        "managed_bot" => decode!(ManagedBotUpdated, UpdateKind::ManagedBot),
+        "subscription" => decode!(BotSubscriptionUpdated, UpdateKind::Subscription),
+        "message_reaction" => decode!(MessageReactionUpdated, UpdateKind::MessageReaction),
+        "message_reaction_count" => {
+            decode!(MessageReactionCountUpdated, UpdateKind::MessageReactionCount)
+        }
+        "inline_query" => decode!(InlineQuery, UpdateKind::InlineQuery),
+        "chosen_inline_result" => decode!(ChosenInlineResult, UpdateKind::ChosenInlineResult),
+        "callback_query" => decode!(CallbackQuery, UpdateKind::CallbackQuery),
+        "shipping_query" => decode!(ShippingQuery, UpdateKind::ShippingQuery),
+        "pre_checkout_query" => decode!(PreCheckoutQuery, UpdateKind::PreCheckoutQuery),
+        "purchased_paid_media" => decode!(PaidMediaPurchased, UpdateKind::PurchasedPaidMedia),
+        "poll" => decode!(Poll, UpdateKind::Poll),
+        "poll_answer" => decode!(PollAnswer, UpdateKind::PollAnswer),
+        "my_chat_member" => decode!(ChatMemberUpdated, UpdateKind::MyChatMember),
+        "chat_member" => decode!(ChatMemberUpdated, UpdateKind::ChatMember),
+        "chat_join_request" => decode!(ChatJoinRequest, UpdateKind::ChatJoinRequest),
+        "chat_boost" => decode!(ChatBoostUpdated, UpdateKind::ChatBoost),
+        "removed_chat_boost" => decode!(ChatBoostRemoved, UpdateKind::RemovedChatBoost),
+        "widget_query" => decode!(WidgetQuery, UpdateKind::WidgetQuery),
+        "shared_widget_query" => decode!(SharedWidgetQuery, UpdateKind::SharedWidgetQuery),
+        "stopped_message_generation" => {
+            decode!(MessageGenerationStopped, UpdateKind::StoppedMessageGeneration)
+        }
+        _ => UpdateKind::Error(Value::Object(raw)),
     }
 }
 
@@ -583,6 +845,9 @@ impl Serialize for UpdateKind {
                 s.serialize_newtype_variant(name, 28, "shared_widget_query", v)
             }
             UpdateKind::Error(v) => v.serialize(s),
+            UpdateKind::Malformed(_) => {
+                Err(S::Error::custom("malformed updates can only be serialized as StoredUpdate"))
+            }
         }
     }
 }
@@ -629,12 +894,69 @@ mod test {
         ChatBoostUpdated, ChatId, ChatKind, ChatPrivate, ChatPublic, LinkPreviewOptions,
         MaybeAnonymousUser, MediaKind, MediaText, Message, MessageCommon, MessageId, MessageKind,
         MessageReactionCountUpdated, MessageReactionUpdated, PublicChatChannel, PublicChatKind,
-        PublicChatSupergroup, ReactionCount, ReactionType, Update, UpdateId, UpdateKind, User,
-        UserId,
+        PublicChatSupergroup, QuarantinedUpdate, ReactionCount, ReactionType, StoredUpdate, Update,
+        UpdateId, UpdateKind, User, UserId,
     };
 
     use chrono::DateTime;
     use pretty_assertions::assert_eq;
+    use proptest::prelude::*;
+    use serde_json::{value::RawValue, Value};
+
+    fn arbitrary_json_value() -> impl Strategy<Value = Value> {
+        let leaf = prop_oneof![
+            Just(Value::Null),
+            any::<bool>().prop_map(Value::Bool),
+            any::<i64>().prop_map(|number| Value::Number(number.into())),
+            ".*".prop_map(Value::String),
+        ];
+        leaf.prop_recursive(3, 48, 4, |inner| {
+            prop_oneof![
+                prop::collection::vec(inner.clone(), 0..4).prop_map(Value::Array),
+                prop::collection::btree_map("[a-zA-Z0-9_]{1,8}", inner, 0..4)
+                    .prop_map(|fields| Value::Object(fields.into_iter().collect())),
+            ]
+        })
+    }
+
+    proptest! {
+        #[test]
+        fn update_json_and_value_decoders_agree(
+            id in any::<u32>(),
+            future_payload in arbitrary_json_value(),
+        ) {
+            let wire = serde_json::json!({
+                "update_id": id,
+                "future_update": future_payload,
+            });
+            let text = serde_json::to_vec(&wire).expect("encode generated update");
+            let from_text = serde_json::from_slice::<Update>(&text)
+                .expect("generated update text must decode");
+            let from_value = serde_json::from_value::<Update>(wire)
+                .expect("generated update Value must decode");
+
+            prop_assert_eq!(from_text, from_value);
+        }
+
+        #[test]
+        fn update_id_deserialization_never_narrows(id in any::<u64>()) {
+            let wire = format!(r#"{{"update_id":{id},"future_update":{{}}}}"#);
+            let decoded = serde_json::from_str::<Update>(&wire);
+
+            match u32::try_from(id) {
+                Ok(expected) => {
+                    prop_assert_eq!(
+                        decoded.expect("in-range update_id must decode").id,
+                        UpdateId(expected)
+                    );
+                }
+                Err(_) => prop_assert!(
+                    decoded.is_err(),
+                    "out-of-range update_id {id} must be rejected"
+                ),
+            }
+        }
+    }
 
     #[test]
     fn update_id_as_offset_never_wraps() {
@@ -1399,6 +1721,135 @@ mod test {
         let update: Update = serde_json::from_str(update).unwrap();
 
         assert_eq!(update.kind, UpdateKind::Error(serde_json::json!({"message": null})));
+    }
+
+    #[test]
+    fn duplicate_update_key_errors_do_not_echo_the_key() {
+        let error = serde_json::from_str::<Update>(
+            r#"{"update_id":1,"private message":1,"private message":2}"#,
+        )
+        .unwrap_err();
+
+        assert!(!error.to_string().contains("private message"));
+    }
+
+    #[test]
+    fn telegram_update_decoder_treats_storage_discriminator_as_unknown_wire_data() {
+        let update = serde_json::from_str::<Update>(
+            r#"{"update_id":1000000,"$teloxide::quarantined_update":"{\"update_id\":42,\"message\":null}"}"#,
+        )
+        .unwrap();
+
+        assert!(matches!(
+            update.kind,
+            UpdateKind::Error(value)
+                if value["$teloxide::quarantined_update"]
+                    == r#"{"update_id":42,"message":null}"#
+        ));
+
+        let raw = RawValue::from_string(r#"{"update_id":42,"message":null}"#.to_owned()).unwrap();
+        let quarantined = QuarantinedUpdate::new(raw).unwrap();
+        let stored = StoredUpdate::try_from_update(Update {
+            id: quarantined.id(),
+            kind: UpdateKind::Malformed(quarantined),
+        })
+        .unwrap();
+        let stored_json = serde_json::to_string(&stored).unwrap();
+        let decoded_as_telegram = serde_json::from_str::<Update>(&stored_json).unwrap();
+
+        assert!(matches!(decoded_as_telegram.kind, UpdateKind::Error(_)));
+    }
+
+    #[test]
+    fn stored_quarantine_rejects_invalid_or_mismatched_payload_ids() {
+        for raw in [
+            "null",
+            "[]",
+            r#"{"update_id":42"#,
+            r#"{"future_update":{}}"#,
+            r#"{"update_id":"42"}"#,
+            r#"{"update_id":42,"update_id":43}"#,
+            r#"{"update_id":42,"\u0075pdate_id":43}"#,
+        ] {
+            let raw = serde_json::to_string(raw).unwrap();
+            let stored = format!(
+                r#"{{"format":"teloxide.stored-update","version":1,"kind":"quarantined","update_id":42,"raw":{raw}}}"#
+            );
+            assert!(
+                serde_json::from_str::<StoredUpdate>(&stored).is_err(),
+                "storage decoder must reject invalid raw update: {raw}"
+            );
+        }
+
+        let mismatched_raw = r#"{"update_id":42,"message":null}"#;
+        let mismatched = serde_json::json!({
+            "format": "teloxide.stored-update",
+            "version": 1,
+            "kind": "quarantined",
+            "update_id": 1000000,
+            "raw": mismatched_raw,
+        })
+        .to_string();
+        assert!(serde_json::from_str::<StoredUpdate>(&mismatched).is_err());
+    }
+
+    #[test]
+    fn stored_update_requires_a_known_versioned_format_and_discriminator() {
+        for stored in [
+            r#"{"format":"other","version":1,"kind":"quarantined","update_id":42,"raw":"{\"update_id\":42}"}"#,
+            r#"{"format":"teloxide.stored-update","version":2,"kind":"quarantined","update_id":42,"raw":"{\"update_id\":42}"}"#,
+            r#"{"format":"teloxide.stored-update","version":1,"kind":"quarantined","update_id":42,"raw":"{\"update_id\":42}","extra":true}"#,
+        ] {
+            assert!(serde_json::from_str::<StoredUpdate>(stored).is_err());
+        }
+    }
+
+    #[test]
+    fn stored_update_roundtrips_regular_updates() {
+        let update =
+            serde_json::from_str::<Update>(r#"{"update_id":42,"future_update":{"answer":42}}"#)
+                .unwrap();
+        let stored = StoredUpdate::try_from_update(update.clone()).unwrap();
+
+        let encoded = serde_json::to_value(&stored).unwrap();
+        assert_eq!(encoded["kind"], "update");
+        let decoded = serde_json::from_value::<StoredUpdate>(encoded).unwrap();
+        assert_eq!(decoded.into_update(), update);
+    }
+
+    #[test]
+    fn stored_quarantine_raw_string_survives_value_roundtrip_exactly() {
+        let raw = r#"{ "update_id" : 42, "message" : { "n" : 1.2300e+04, "n" : 2 } }"#;
+        let raw = RawValue::from_string(raw.to_owned()).unwrap();
+        let quarantined = QuarantinedUpdate::new(raw).unwrap();
+        let update = Update { id: quarantined.id(), kind: UpdateKind::Malformed(quarantined) };
+        let stored = StoredUpdate::try_from_update(update).unwrap();
+
+        let value = serde_json::to_value(&stored).unwrap();
+        let raw = value["raw"].as_str().expect("quarantined JSON is stored as a string");
+        assert_eq!(raw, r#"{ "update_id" : 42, "message" : { "n" : 1.2300e+04, "n" : 2 } }"#);
+
+        // A JSONB-like Value round-trip can normalize the outer storage
+        // envelope, but must not parse or normalize the payload string.
+        let jsonb_roundtrip = serde_json::to_string(&value).unwrap();
+        let value = serde_json::from_str::<Value>(&jsonb_roundtrip).unwrap();
+        let restored = serde_json::from_value::<StoredUpdate>(value).unwrap().into_update();
+        let UpdateKind::Malformed(restored) = restored.kind else {
+            panic!("quarantined updates must remain malformed after restoration");
+        };
+        assert_eq!(
+            restored.raw(),
+            r#"{ "update_id" : 42, "message" : { "n" : 1.2300e+04, "n" : 2 } }"#
+        );
+    }
+
+    #[test]
+    fn stored_update_rejects_a_mismatched_in_memory_update_id() {
+        let raw = RawValue::from_string(r#"{"update_id":42,"message":null}"#.to_owned()).unwrap();
+        let malformed = QuarantinedUpdate::new(raw).unwrap();
+        let update = Update { id: UpdateId(1000000), kind: UpdateKind::Malformed(malformed) };
+
+        assert!(StoredUpdate::try_from_update(update).is_err());
     }
 
     #[test]

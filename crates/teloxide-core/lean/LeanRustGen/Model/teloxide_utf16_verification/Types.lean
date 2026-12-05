@@ -43,4 +43,28 @@ inductive wire_policy.ActorContext where
 | Poll : wire_policy.ActorContext
 | Reaction : wire_policy.ActorContext
 
+/-- [teloxide_utf16_verification::update_policy::UpdateIdState]
+    Source: 'src/update_policy.rs', lines 8:0-12:1 -/
+@[discriminant isize]
+inductive update_policy.UpdateIdState where
+| Missing : update_policy.UpdateIdState
+| Unique : Std.U32 → update_policy.UpdateIdState
+| Duplicate : update_policy.UpdateIdState
+
+/-- [teloxide_utf16_verification::update_policy::StoredUpdateWireKind]
+    Source: 'src/update_policy.rs', lines 36:0-40:1 -/
+@[discriminant isize]
+inductive update_policy.StoredUpdateWireKind where
+| Update : update_policy.StoredUpdateWireKind
+| Quarantined : update_policy.StoredUpdateWireKind
+| Other : update_policy.StoredUpdateWireKind
+
+/-- [teloxide_utf16_verification::update_policy::StoredUpdateAction]
+    Source: 'src/update_policy.rs', lines 43:0-47:1 -/
+@[discriminant isize]
+inductive update_policy.StoredUpdateAction where
+| DecodeUpdate : update_policy.StoredUpdateAction
+| DecodeQuarantined : update_policy.StoredUpdateAction
+| Reject : update_policy.StoredUpdateAction
+
 end teloxide_utf16_verification

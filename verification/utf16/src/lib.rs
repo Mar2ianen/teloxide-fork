@@ -4,6 +4,8 @@ mod utf16_offset;
 mod wire_policy;
 #[path = "message_policy.rs"]
 mod message_policy;
+#[path = "update_policy.rs"]
+mod update_policy;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -48,6 +50,35 @@ lean_rust::lean! {
 
     def field_is_owned (selected field : Std.U8) : Bool :=
       Teloxide.MessagePolicy.fieldIsOwned selected field
+
+    def discriminator_slot (buffer_len count : Std.Usize) : Option Std.Usize :=
+      Teloxide.MessagePolicy.discriminatorSlot buffer_len count
+    "#
+}
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.UpdatePolicy"])]
+    pub mod update_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def update_id_may_be_set (state : Std.U8) : Bool :=
+      Teloxide.UpdatePolicy.updateIdMayBeSet state
+
+    def observe_update_id (state : Std.U8) (value : Std.U32) : Std.U8 :=
+      Teloxide.UpdatePolicy.observeUpdateId state value
+
+    def update_id_value (state : Std.U8) (value : Std.U32) : Option Std.U32 :=
+      Teloxide.UpdatePolicy.updateIdValue state value
+
+    def stored_update_action
+        (header_valid : Bool) (kind : Std.U8)
+        (has_update has_update_id has_raw : Bool) : Std.U8 :=
+      Teloxide.UpdatePolicy.storedUpdateAction header_valid kind
+        has_update has_update_id has_raw
+
+    def quarantine_ids_match (stored_id payload_id : Std.U32) : Bool :=
+      Teloxide.UpdatePolicy.quarantineIdsMatch stored_id payload_id
     "#
 }
 
@@ -121,4 +152,100 @@ pub fn model_classify_message_discriminators(discriminators: &[u8]) -> u8 {
 )]
 pub fn model_message_field_is_owned(selected: u8, field: u8) -> bool {
     message_policy::field_is_owned(selected, field)
+}
+
+#[lean_rust::model(
+    refines = message_policy_spec::discriminator_slot
+)]
+pub fn model_discriminator_slot(buffer_len: usize, count: usize) -> Option<usize> {
+    message_policy::discriminator_slot(buffer_len, count)
+}
+
+// The verification crate encodes policy enums as small integers so the Lean
+// specifications stay independent of the extracted Rust enum representation.
+// The production functions below still receive and return the real enums.
+fn update_id_state_from_code(code: u8, value: u32) -> update_policy::UpdateIdState {
+    if code == 0 {
+        update_policy::UpdateIdState::Missing
+    } else if code == 1 {
+        update_policy::UpdateIdState::Unique(value)
+    } else {
+        update_policy::UpdateIdState::Duplicate
+    }
+}
+
+fn update_id_state_code(state: update_policy::UpdateIdState) -> u8 {
+    match state {
+        update_policy::UpdateIdState::Missing => 0,
+        update_policy::UpdateIdState::Unique(_) => 1,
+        update_policy::UpdateIdState::Duplicate => 2,
+    }
+}
+
+fn stored_update_kind_from_code(code: u8) -> update_policy::StoredUpdateWireKind {
+    if code == 0 {
+        update_policy::StoredUpdateWireKind::Update
+    } else if code == 1 {
+        update_policy::StoredUpdateWireKind::Quarantined
+    } else {
+        update_policy::StoredUpdateWireKind::Other
+    }
+}
+
+fn stored_update_action_code(action: update_policy::StoredUpdateAction) -> u8 {
+    match action {
+        update_policy::StoredUpdateAction::DecodeUpdate => 0,
+        update_policy::StoredUpdateAction::DecodeQuarantined => 1,
+        update_policy::StoredUpdateAction::Reject => 2,
+    }
+}
+
+#[lean_rust::model(
+    refines = update_policy_spec::update_id_may_be_set
+)]
+pub fn model_update_id_may_be_set(state: u8) -> bool {
+    update_policy::update_id_may_be_set(update_id_state_from_code(state, 0))
+}
+
+#[lean_rust::model(
+    refines = update_policy_spec::observe_update_id
+)]
+pub fn model_observe_update_id(state: u8, value: u32) -> u8 {
+    update_id_state_code(update_policy::observe_update_id(
+        update_id_state_from_code(state, value),
+        value,
+    ))
+}
+
+#[lean_rust::model(
+    refines = update_policy_spec::update_id_value
+)]
+pub fn model_update_id_value(state: u8, value: u32) -> Option<u32> {
+    update_policy::update_id_value(update_id_state_from_code(state, value))
+}
+
+#[lean_rust::model(
+    refines = update_policy_spec::stored_update_action
+)]
+pub fn model_stored_update_action(
+    header_valid: bool,
+    kind: u8,
+    has_update: bool,
+    has_update_id: bool,
+    has_raw: bool,
+) -> u8 {
+    stored_update_action_code(update_policy::stored_update_action(
+        header_valid,
+        stored_update_kind_from_code(kind),
+        has_update,
+        has_update_id,
+        has_raw,
+    ))
+}
+
+#[lean_rust::model(
+    refines = update_policy_spec::quarantine_ids_match
+)]
+pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
+    update_policy::quarantine_ids_match(stored_id, payload_id)
 }

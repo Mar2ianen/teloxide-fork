@@ -70,3 +70,80 @@ items = [
 label = "refines"
 spec = "message_policy_spec.field_is_owned"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_discriminator_slot"
+lean_model = "teloxide_utf16_verification.model_discriminator_slot"
+items = [
+  "crate::model_discriminator_slot",
+  "crate::message_policy::discriminator_slot",
+]
+label = "refines"
+spec = "message_policy_spec.discriminator_slot"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_update_id_may_be_set"
+lean_model = "teloxide_utf16_verification.model_update_id_may_be_set"
+items = [
+  "crate::model_update_id_may_be_set",
+  "crate::update_id_state_from_code",
+  "crate::update_policy::UpdateIdState",
+  "crate::update_policy::update_id_may_be_set",
+]
+label = "refines"
+spec = "update_policy_spec.update_id_may_be_set"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_observe_update_id"
+lean_model = "teloxide_utf16_verification.model_observe_update_id"
+items = [
+  "crate::model_observe_update_id",
+  "crate::update_id_state_code",
+  "crate::update_id_state_from_code",
+  "crate::update_policy::UpdateIdState",
+  "crate::update_policy::observe_update_id",
+]
+label = "refines"
+spec = "update_policy_spec.observe_update_id"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_update_id_value"
+lean_model = "teloxide_utf16_verification.model_update_id_value"
+items = [
+  "crate::model_update_id_value",
+  "crate::update_id_state_from_code",
+  "crate::update_policy::UpdateIdState",
+  "crate::update_policy::update_id_value",
+]
+label = "refines"
+spec = "update_policy_spec.update_id_value"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_stored_update_action"
+lean_model = "teloxide_utf16_verification.model_stored_update_action"
+items = [
+  "crate::model_stored_update_action",
+  "crate::stored_update_action_code",
+  "crate::stored_update_kind_from_code",
+  "crate::update_policy::StoredUpdateAction",
+  "crate::update_policy::StoredUpdateWireKind",
+  "crate::update_policy::stored_update_action",
+]
+label = "refines"
+spec = "update_policy_spec.stored_update_action"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_quarantine_ids_match"
+lean_model = "teloxide_utf16_verification.model_quarantine_ids_match"
+items = [
+  "crate::model_quarantine_ids_match",
+  "crate::update_policy::quarantine_ids_match",
+]
+label = "refines"
+spec = "update_policy_spec.quarantine_ids_match"
+axioms = ["Quot.sound", "propext"]

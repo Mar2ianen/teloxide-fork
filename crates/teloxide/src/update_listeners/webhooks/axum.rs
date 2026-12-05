@@ -189,18 +189,17 @@ pub fn axum_no_setup(
         match serde_json::from_str::<Update>(&input) {
             Ok(mut update) => {
                 // See HACK comment in
-                // `teloxide_core::net::request::process_response::{closure#0}`
-                if let UpdateKind::Error(value) = &mut update.kind {
-                    *value = serde_json::from_str(&input).unwrap_or_default();
-                }
+                // `teloxide_core::net::request::deserialize_update_response`.
+                restore_raw_update(&mut update, &input);
 
                 tx.send(Ok(update)).expect("Cannot send an incoming update from the webhook")
             }
             Err(error) => {
                 log::error!(
-                    "Cannot parse an update.\nError: {error:?}\nValue: {input}\n\
-                     This is a bug in teloxide-core, please open an issue here: \
-                     https://github.com/teloxide/teloxide/issues."
+                    "{}\n\
+                     This may be a bug in teloxide-core; please open an issue here: \
+                     https://github.com/teloxide/teloxide/issues.",
+                    update_parse_error_summary(&error, input.len())
                 );
             }
         };
@@ -229,6 +228,27 @@ pub fn axum_no_setup(
     );
 
     (listener, stop_flag, app)
+}
+
+fn update_parse_error_summary(error: &serde_json::Error, body_len: usize) -> String {
+    format!(
+        "Cannot parse update JSON body ({body_len} bytes; {:?} at line {}, column {}; payload \
+         omitted).",
+        error.classify(),
+        error.line(),
+        error.column()
+    )
+}
+
+fn restore_raw_update(update: &mut Update, input: &str) {
+    if let UpdateKind::Error(value) = &mut update.kind {
+        *value = serde_json::from_str(input).unwrap_or_default();
+        if let Some(fields) = value.as_object_mut() {
+            // `update_id` is already stored in `Update::id` and serialized by
+            // the flattened `UpdateKind`.
+            fields.remove("update_id");
+        }
+    }
 }
 
 type UpdateSender = mpsc::UnboundedSender<Result<Update, std::convert::Infallible>>;
@@ -289,5 +309,41 @@ impl<S> FromRequestParts<S> for XTelegramBotApiSecretToken {
             .map(Self);
 
         async { res }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn restored_error_update_keeps_payload_without_duplicating_id() {
+        let input = r#"{"update_id":7,"future_update":{"opaque":1}}"#;
+        let mut update: Update = serde_json::from_str(input).unwrap();
+
+        restore_raw_update(&mut update, input);
+
+        let encoded = serde_json::to_vec(&update).unwrap();
+        let update_id = b"\"update_id\"";
+        assert_eq!(
+            encoded.windows(update_id.len()).filter(|window| *window == update_id).count(),
+            1
+        );
+        let replayed: Update = serde_json::from_slice(&encoded).unwrap();
+        assert_eq!(replayed, update);
+        assert_eq!(replayed.id.0, 7);
+        assert!(matches!(replayed.kind, UpdateKind::Error(_)));
+    }
+
+    #[test]
+    fn webhook_parse_error_summary_redacts_source_contents() {
+        let private = "private message text";
+        let input = format!(r#"{{"update_id":{private:?}}}"#);
+        let error = serde_json::from_str::<Update>(&input).unwrap_err();
+        assert!(error.to_string().contains(private));
+
+        let summary = update_parse_error_summary(&error, input.len());
+        assert!(!summary.contains(private));
+        assert!(!summary.contains(&input));
     }
 }

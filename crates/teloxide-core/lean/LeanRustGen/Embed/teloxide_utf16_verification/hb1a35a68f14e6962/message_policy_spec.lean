@@ -9,4 +9,7 @@ def classify_discriminators (discriminators : Slice Std.U8) : Std.U8 :=
 def field_is_owned (selected field : Std.U8) : Bool :=
   Teloxide.MessagePolicy.fieldIsOwned selected field
 
+def discriminator_slot (buffer_len count : Std.Usize) : Option Std.Usize :=
+  Teloxide.MessagePolicy.discriminatorSlot buffer_len count
+
 end message_policy_spec

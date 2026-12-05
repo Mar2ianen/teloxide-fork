@@ -666,9 +666,23 @@ const MESSAGE_SERVICE_FIELDS: &[&str] = &[
 /// any concrete message type is deserialized.
 fn classify_message_content(value: &Value) -> Result<Option<u8>, &'static str> {
     let object = value.as_object().ok_or("message content must be a JSON object")?;
-    let discriminators: Vec<u8> =
-        object.keys().filter_map(|field| message_discriminator_code(field)).collect();
-    let selected = message_policy::classify_discriminators(&discriminators);
+    // Each object key is unique, and every recognized discriminator belongs to
+    // one of these tables.
+    let mut discriminators = [0; MESSAGE_MEDIA_FIELDS.len() + MESSAGE_SERVICE_FIELDS.len()];
+    let mut discriminator_count = 0;
+    for field in object.keys() {
+        if let Some(discriminator) = message_discriminator_code(field) {
+            let Some(next_count) = message_policy::push_discriminator(
+                &mut discriminators,
+                discriminator_count,
+                discriminator,
+            ) else {
+                return Err("message content has too many discriminator fields");
+            };
+            discriminator_count = next_count;
+        }
+    }
+    let selected = message_policy::classify_discriminators(&discriminators[..discriminator_count]);
 
     if selected == CONFLICTING_DISCRIMINATORS {
         return Err("message content has conflicting service or media discriminators");
@@ -755,11 +769,11 @@ fn validate_compatibility_aliases(
     object: &serde_json::Map<String, Value>,
 ) -> Result<(), &'static str> {
     if object.contains_key("animation") && object.contains_key("document") {
-        serde_json::from_value::<Document>(object["document"].clone())
+        Document::deserialize(&object["document"])
             .map_err(|_| "malformed document compatibility alias")?;
     }
     if object.contains_key("venue") && object.contains_key("location") {
-        serde_json::from_value::<Location>(object["location"].clone())
+        Location::deserialize(&object["location"])
             .map_err(|_| "malformed location compatibility alias")?;
     }
     Ok(())
@@ -908,13 +922,39 @@ impl<'de> Deserialize<'de> for MessageApiKwargs {
     where
         D: Deserializer<'de>,
     {
+        struct MessageApiKwargsVisitor;
+
+        impl<'de> de::Visitor<'de> for MessageApiKwargsVisitor {
+            type Value = MessageApiKwargs;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a map of message extension fields")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut fields = Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if is_known_message_field(&key) {
+                        // The MessageKind boundary checks decoded duplicates
+                        // before this flattened map is deserialized.
+                        map.next_value::<de::IgnoredAny>()?;
+                    } else {
+                        let value = map.next_value::<Value>()?;
+                        fields.insert(key, value);
+                    }
+                }
+                Ok(MessageApiKwargs(fields))
+            }
+        }
+
         // `MessageCommon` has two flattened consumers: `MediaKind` and this
         // extension map. Serde's untagged `MediaKind` does not claim fields
         // from the flattened stream, so discard its recognized keys here to
         // keep them owned solely by the typed media representation.
-        let mut fields = Map::<String, Value>::deserialize(deserializer)?;
-        fields.retain(|key, _| !is_known_message_field(key));
-        Ok(Self(fields))
+        deserializer.deserialize_map(MessageApiKwargsVisitor)
     }
 }
 
@@ -1293,9 +1333,10 @@ pub struct MessagePassportData {
 
 /// The recognized content kind selected by its explicit top-level field.
 ///
-/// The documented `animation`/`document` and `venue`/`location` compatibility
-/// pairs select the first member; other combinations of multiple media fields
-/// are rejected during deserialization.
+/// The documented `animation`/`document`, `venue`/`location`, and
+/// `live_photo`/`photo` compatibility pairs select the canonical content
+/// member; other combinations of multiple media fields are rejected during
+/// deserialization.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(untagged)]
@@ -1577,6 +1618,10 @@ pub struct MediaPhoto {
 pub struct MediaLivePhoto {
     /// Message is a live photo.
     pub live_photo: LivePhoto,
+
+    /// Available sizes of the corresponding static photo. This top-level
+    /// compatibility field is also set when a message contains a live photo.
+    pub photo: Option<Vec<PhotoSize>>,
 
     /// Caption for the live photo, 0-1024 characters.
     pub caption: Option<String>,
@@ -2479,6 +2524,12 @@ mod getters {
             }
         }
 
+        /// Returns the available static photo sizes.
+        ///
+        /// For live photos, this returns the top-level compatibility `photo`
+        /// field when present, falling back to `live_photo.photo`. Therefore
+        /// teloxide's `filter_photo` filter also accepts live-photo messages
+        /// that contain a static photo.
         #[must_use]
         pub fn photo(&self) -> Option<&[PhotoSize]> {
             match &self.kind {
@@ -2486,6 +2537,10 @@ mod getters {
                     media_kind: MediaKind::Photo(MediaPhoto { photo, .. }),
                     ..
                 }) => Some(photo),
+                Common(MessageCommon {
+                    media_kind: MediaKind::LivePhoto(MediaLivePhoto { live_photo, photo, .. }),
+                    ..
+                }) => photo.as_deref().or(live_photo.photo.as_deref()),
                 _ => None,
             }
         }

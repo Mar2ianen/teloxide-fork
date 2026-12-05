@@ -1,0 +1,3 @@
+# Repository instructions
+
+Read and follow the root `AGENTS.md`, applicable nested `AGENTS.md` files, and the runbooks applicable to the task. They are authoritative; this file is only a discovery bridge. Do not expand scope, reinvent existing infrastructure, weaken gates, mutate unrelated PRs, or merge without explicit maintainer authorization. Agent-authored production-code changes require source-linked Lean formal-verification evidence before readiness. Human contributions may receive the missing proof work from a maintainer. Historical compatibility is measured against the latest applicable released package SHA, and meaningful divergences require review rather than blind equality. Follow the evidence and reporting requirements in `AGENTS.md`.

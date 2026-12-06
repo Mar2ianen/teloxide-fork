@@ -113,7 +113,10 @@ use std::{fmt::Debug, marker::PhantomData, sync::Arc};
 use super::DpHandlerDescription;
 
 mod get_chat_id;
+mod get_or_default;
 mod storage;
+
+use get_or_default::{decide, Lookup};
 
 const TELOXIDE_DIALOGUE_BEHAVIOUR: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 
@@ -197,7 +200,10 @@ where
     ///
     /// If there is no dialogue, a fresh `D::default()` is stored and the same
     /// value is returned, so the returned state always matches the persisted
-    /// one even if `Default::default` is nondeterministic.
+    /// one even if `Default::default` is nondeterministic. The decision itself
+    /// is the formally verified pure core in
+    /// [`get_or_default`](self::get_or_default); this method only applies the
+    /// storage effects it requests.
     ///
     /// Initialization is not atomic: two concurrent `get_or_default` calls on
     /// an empty storage may both store a (possibly different) default, last
@@ -208,12 +214,11 @@ where
     where
         D: Default + Clone,
     {
-        match self.get().await? {
-            Some(d) => Ok(d),
-            None => {
-                let default = D::default();
-                self.storage.clone().update_dialogue(self.chat_id, default.clone()).await?;
-                Ok(default)
+        match decide(self.get().await?, D::default()) {
+            Lookup::Existing(d) => Ok(d),
+            Lookup::Fresh(fresh) => {
+                self.storage.clone().update_dialogue(self.chat_id, fresh.clone()).await?;
+                Ok(fresh)
             }
         }
     }

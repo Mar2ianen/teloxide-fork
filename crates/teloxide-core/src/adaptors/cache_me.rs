@@ -1,5 +1,4 @@
 use std::{
-    cell::Cell,
     future::IntoFuture,
     pin::Pin,
     sync::{Arc, RwLock},
@@ -408,20 +407,15 @@ where
     type SendRef = InvalidateOnSuccess<R::SendRef>;
 
     fn send(self) -> Self::Send {
-        InvalidateOnSuccess {
-            inner: self.0.send(),
-            cache: self.1,
-            started: Cell::new(false),
-            resolved: Cell::new(false),
-        }
+        InvalidateOnSuccess { inner: self.0.send(), cache: self.1, started: false, resolved: false }
     }
 
     fn send_ref(&self) -> Self::SendRef {
         InvalidateOnSuccess {
             inner: self.0.send_ref(),
             cache: Arc::clone(&self.1),
-            started: Cell::new(false),
-            resolved: Cell::new(false),
+            started: false,
+            resolved: false,
         }
     }
 }
@@ -455,8 +449,12 @@ pub struct InvalidateOnSuccess<F> {
     #[pin]
     inner: F,
     cache: Arc<RwLock<Arc<OnceCell<Me>>>>,
-    started: Cell<bool>,
-    resolved: Cell<bool>,
+    // Plain bools, not Cell<bool>: Cell is not Sync, which would remove Sync
+    // from this publicly named future where the inner future was Sync. The
+    // fields are only accessed through the pin projection, which yields
+    // exclusive &mut access in poll and drop.
+    started: bool,
+    resolved: bool,
 }
 
 impl<F, T, E> Future for InvalidateOnSuccess<F>
@@ -467,17 +465,17 @@ where
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
-        this.started.set(true);
+        *this.started = true;
         match this.inner.poll(cx) {
             Poll::Ready(Ok(result)) => {
-                this.resolved.set(true);
+                *this.resolved = true;
                 if invalidates_cache(MutationDisposition::Applied) {
                     swap_generation(this.cache);
                 }
                 Poll::Ready(Ok(result))
             }
             Poll::Ready(Err(error)) => {
-                this.resolved.set(true);
+                *this.resolved = true;
                 // The future's error type is the bot's arbitrary `Err`, which
                 // the adaptor cannot classify without a trait bound on every
                 // `Requester` user (an API break). Every error outcome is
@@ -503,7 +501,7 @@ fn swap_generation(cache: &RwLock<Arc<OnceCell<Me>>>) {
 impl<F> PinnedDrop for InvalidateOnSuccess<F> {
     fn drop(self: Pin<&mut Self>) {
         let this = self.project();
-        if invalidates_cache(drop_disposition(this.started.get(), this.resolved.get())) {
+        if invalidates_cache(drop_disposition(*this.started, *this.resolved)) {
             swap_generation(this.cache);
         }
     }
@@ -512,6 +510,15 @@ impl<F> PinnedDrop for InvalidateOnSuccess<F> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `InvalidateOnSuccess` must not lose `Sync` where the inner future has
+    /// it: the started/resolved flags are plain bools behind the pin
+    /// projection, not `Cell<bool>` (which is not `Sync`).
+    #[test]
+    fn invalidate_on_success_stays_sync() {
+        fn assert_sync<T: Sync>() {}
+        assert_sync::<InvalidateOnSuccess<std::future::Ready<Result<u8, std::io::Error>>>>();
+    }
 
     #[test]
     fn error_outcomes_are_treated_as_indeterminate() {

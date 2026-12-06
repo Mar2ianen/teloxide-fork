@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `Message::filter_reply_to_message` now injects the replied message
+  as a typed `ReplyToMessage` wrapper instead of a bare `Message`. Injecting
+  it under the `Message` key silently overwrote the update's own message in
+  the dependency map, so endpoints chained after the filter observed the
+  wrong object. Handlers now bind both: `Message` for the original message
+  and `ReplyToMessage` for the replied one. The filter still matches exactly
+  the same updates.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
   Add `photo: None` to existing struct literals that do not provide it.
   `Message::photo()` and `filter_photo` now also match live-photo messages

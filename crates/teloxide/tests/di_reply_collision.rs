@@ -110,8 +110,32 @@ async fn reply_filter_does_not_shadow_the_original_message() {
             async move { *handler_seen.lock().unwrap() = Some(msg) }
         });
 
-    handler.dispatch(dptree::deps![update]).await;
+    let _ = handler.dispatch(dptree::deps![update]).await;
 
     let seen = seen.lock().unwrap().clone().expect("the endpoint must run");
     assert_eq!(seen.id, original_id, "the endpoint must receive the original message");
+}
+
+/// Both objects must be injectable at once: the original message under
+/// `Message` and the replied message under the typed `ReplyToMessage`
+/// wrapper.
+#[tokio::test]
+async fn reply_filter_injects_both_messages_under_distinct_types() {
+    let replied = message(50, None);
+    let update = update_from_message(message(100, Some(replied.clone())));
+
+    let seen: Arc<Mutex<Option<(i32, i32)>>> = Arc::default();
+    let handler_seen = seen.clone();
+    let handler = dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_reply_to_message())
+        .endpoint(move |msg: Message, reply: teloxide::dispatching::ReplyToMessage| {
+            let handler_seen = handler_seen.clone();
+            async move { *handler_seen.lock().unwrap() = Some((msg.id.0, reply.0.id.0)) }
+        });
+
+    let _ = handler.dispatch(dptree::deps![update]).await;
+
+    let seen = *seen.lock().unwrap();
+    assert_eq!(seen, Some((100, 50)), "original under Message, replied under ReplyToMessage");
 }

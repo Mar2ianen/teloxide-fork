@@ -599,6 +599,34 @@ where
     .await
 }
 
+async fn update_status_preview<R>(
+    bot: &R,
+    chat_id: ChatId,
+    preview_message_id: &mut Option<MessageId>,
+    preview: String,
+    preview_send_options: &TelegramSendOptions,
+    edit_options: &TelegramEditOptions,
+    context: &mut Option<DrafterRequestContext>,
+) -> Result<PreviewAck, DrafterRequestError>
+where
+    R: Requester<Err = RequestError>,
+    R::SendMessage: Send,
+    R::EditMessageText: Send,
+{
+    let result = if let Some(message_id) = *preview_message_id {
+        edit_text(bot, chat_id, message_id, preview, edit_options, context).await
+    } else {
+        let message = send_text(bot, chat_id, preview, preview_send_options, context).await?;
+        *preview_message_id = Some(message.id);
+        Ok(message)
+    };
+    match result {
+        Ok(_) => Ok(PreviewAck),
+        Err(error) if is_message_not_modified(&error) => Ok(PreviewAck),
+        Err(error) => Err(error),
+    }
+}
+
 async fn delete_message<R>(
     bot: &R,
     chat_id: ChatId,
@@ -1066,33 +1094,16 @@ where
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
         let mut context = self.request_context.take();
-        let message_id = if let Some(message_id) = self.preview_message_id {
-            edit_text(
-                &self.bot,
-                self.chat_id,
-                message_id,
-                preview,
-                &self.edit_options,
-                &mut context,
-            )
-            .await
-        } else {
-            let message = send_text(
-                &self.bot,
-                self.chat_id,
-                preview,
-                &self.preview_send_options,
-                &mut context,
-            )
-            .await?;
-            self.preview_message_id = Some(message.id);
-            Ok(message)
-        };
-        match message_id {
-            Ok(_) => Ok(PreviewAck),
-            Err(error) if is_message_not_modified(&error) => Ok(PreviewAck),
-            Err(error) => Err(error),
-        }
+        update_status_preview(
+            &self.bot,
+            self.chat_id,
+            &mut self.preview_message_id,
+            preview,
+            &self.preview_send_options,
+            &self.edit_options,
+            &mut context,
+        )
+        .await
     }
 
     async fn commit_segment(
@@ -1326,36 +1337,16 @@ where
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
         let mut context = self.request_context.take();
-        if let Some(message_id) = self.preview_message_id {
-            edit_text(
-                &self.bot,
-                self.chat_id,
-                message_id,
-                preview,
-                &self.edit_options,
-                &mut context,
-            )
-            .await
-            .map(|_| PreviewAck)
-            .or_else(|error| {
-                if is_message_not_modified(&error) {
-                    Ok(PreviewAck)
-                } else {
-                    Err(error)
-                }
-            })
-        } else {
-            let message = send_text(
-                &self.bot,
-                self.chat_id,
-                preview,
-                &self.preview_send_options,
-                &mut context,
-            )
-            .await?;
-            self.preview_message_id = Some(message.id);
-            Ok(PreviewAck)
-        }
+        update_status_preview(
+            &self.bot,
+            self.chat_id,
+            &mut self.preview_message_id,
+            preview,
+            &self.preview_send_options,
+            &self.edit_options,
+            &mut context,
+        )
+        .await
     }
 
     async fn commit_segment(
@@ -2211,12 +2202,161 @@ impl TelegramDrafter {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        io::{Read, Write},
+        net::{TcpListener, TcpStream},
+        thread,
+        time::Duration,
+    };
+
     use teloxide_core::{
         requests::Requester,
         types::{InlineKeyboardButton, MessageId, ThreadId},
     };
 
     use super::*;
+
+    fn read_mock_request(stream: &mut TcpStream) -> Vec<u8> {
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        loop {
+            let count = stream.read(&mut buffer).unwrap();
+            assert_ne!(count, 0, "mock client closed before the request was complete");
+            request.extend_from_slice(&buffer[..count]);
+            assert!(request.len() <= 64 * 1024, "oversize mock request");
+            let Some(header_end) = request.windows(4).position(|part| part == b"\r\n\r\n") else {
+                continue;
+            };
+            let header_end = header_end + 4;
+            let headers = std::str::from_utf8(&request[..header_end]).unwrap();
+            let content_length = headers
+                .lines()
+                .find_map(|line| {
+                    let (name, value) = line.split_once(':')?;
+                    name.eq_ignore_ascii_case("content-length")
+                        .then(|| value.trim().parse::<usize>().unwrap())
+                })
+                .expect("mock request uses Content-Length");
+            if request.len() >= header_end + content_length {
+                request.truncate(header_end + content_length);
+                return request;
+            }
+        }
+    }
+
+    fn status_test_server() -> (String, thread::JoinHandle<Vec<Vec<u8>>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for index in 0..6 {
+                let deadline = std::time::Instant::now() + Duration::from_secs(5);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                            assert!(std::time::Instant::now() < deadline, "missing mock request");
+                            thread::sleep(Duration::from_millis(5));
+                        }
+                        Err(err) => panic!("mock accept failed: {err}"),
+                    }
+                };
+                stream.set_nonblocking(false).unwrap();
+                stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
+                requests.push(read_mock_request(&mut stream));
+                let body = match index {
+                    0 => {
+                        r#"{"ok":true,"result":{"message_id":42,"date":0,"chat":{"id":1,"type":"private","first_name":"Test"},"text":"preview"}}"#
+                    }
+                    3 => {
+                        r#"{"ok":true,"result":{"message_id":43,"date":0,"chat":{"id":1,"type":"private","first_name":"Test"},"text":"preview"}}"#
+                    }
+                    _ => {
+                        r#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}"#
+                    }
+                };
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+                .unwrap();
+            }
+            requests
+        });
+        (format!("http://{address}"), server)
+    }
+
+    fn request_field(request: &[u8], field: &str) -> String {
+        let body_start = request.windows(4).position(|part| part == b"\r\n\r\n").unwrap() + 4;
+        if let Ok(body) = serde_json::from_slice::<serde_json::Value>(&request[body_start..]) {
+            let value = &body[field];
+            return value
+                .as_str()
+                .map(str::to_owned)
+                .or_else(|| value.as_i64().map(|number| number.to_string()))
+                .expect("JSON request field is a string or integer");
+        }
+        let request = String::from_utf8_lossy(request);
+        let marker = format!("name=\"{field}\"\r\n\r\n");
+        let start = request
+            .find(&marker)
+            .unwrap_or_else(|| panic!("multipart field {field} absent from request: {request}"))
+            + marker.len();
+        request[start..].split("\r\n").next().unwrap().to_owned()
+    }
+
+    #[tokio::test]
+    async fn status_text_and_rich_preview_send_then_edit_the_same_message() {
+        let (api_url, server) = status_test_server();
+        let bot = Bot::new("123:test").set_api_url(api_url.parse().unwrap());
+
+        let mut text = StatusThenTextBackend::new(bot.clone(), ChatId(1));
+        text.update("text preview".to_owned()).await.unwrap();
+        assert_eq!(text.preview_message_id, Some(MessageId(42)));
+        text.update("text preview edited".to_owned()).await.unwrap();
+        assert_eq!(text.preview_message_id, Some(MessageId(42)));
+        let mut text_first_send = StatusThenTextBackend::new(bot.clone(), ChatId(1));
+        let error = text_first_send.update("first send".to_owned()).await.unwrap_err();
+        assert!(is_message_not_modified(&error));
+        assert_eq!(text_first_send.preview_message_id, None);
+
+        let mut rich = StatusThenRichBackend::new(bot.clone(), ChatId(1));
+        rich.update("rich preview".to_owned()).await.unwrap();
+        assert_eq!(rich.preview_message_id, Some(MessageId(43)));
+        rich.update("rich preview edited".to_owned()).await.unwrap();
+        assert_eq!(rich.preview_message_id, Some(MessageId(43)));
+        let mut rich_first_send = StatusThenRichBackend::new(bot, ChatId(1));
+        let error = rich_first_send.update("first send".to_owned()).await.unwrap_err();
+        assert!(is_message_not_modified(&error));
+        assert_eq!(rich_first_send.preview_message_id, None);
+
+        let requests = server.join().unwrap();
+        let paths: Vec<_> = requests
+            .iter()
+            .map(|request| {
+                String::from_utf8_lossy(request).lines().next().unwrap().to_ascii_lowercase()
+            })
+            .collect();
+        assert!(paths[0].contains("/sendmessage "));
+        assert!(paths[1].contains("/editmessagetext "));
+        assert!(paths[2].contains("/sendmessage "));
+        assert!(paths[3].contains("/sendmessage "));
+        assert!(paths[4].contains("/editmessagetext "));
+        assert!(paths[5].contains("/sendmessage "));
+        assert_eq!(request_field(&requests[1], "message_id"), "42");
+        assert_eq!(request_field(&requests[4], "message_id"), "43");
+        assert_eq!(request_field(&requests[0], "text"), "text preview");
+        assert_eq!(request_field(&requests[1], "text"), "text preview edited");
+        assert_eq!(request_field(&requests[2], "text"), "first send");
+        assert_eq!(request_field(&requests[3], "text"), "rich preview");
+        assert_eq!(request_field(&requests[4], "text"), "rich preview edited");
+        assert_eq!(request_field(&requests[5], "text"), "first send");
+    }
 
     #[test]
     fn text_send_options_are_applied_to_typed_request() {

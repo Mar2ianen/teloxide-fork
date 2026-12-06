@@ -14,6 +14,37 @@ pub struct EphemeralMessageParameters {
     pub replace_callback_query_message: Option<bool>,
 }
 
+/// The addressing cases shared by request validation and Outbound.
+pub(crate) enum EphemeralSendMode {
+    Chat,
+    EmptyParameters,
+    CallbackReply,
+    Receiver,
+}
+
+impl EphemeralSendMode {
+    pub(crate) fn classify(parameters: Option<&EphemeralMessageParameters>) -> Self {
+        match parameters {
+            None => Self::Chat,
+            Some(EphemeralMessageParameters {
+                receiver_user_id: None,
+                callback_query_id: None,
+                replace_callback_query_message: _,
+            }) => Self::EmptyParameters,
+            Some(EphemeralMessageParameters {
+                receiver_user_id: None,
+                callback_query_id: Some(_),
+                replace_callback_query_message: _,
+            }) => Self::CallbackReply,
+            Some(EphemeralMessageParameters {
+                receiver_user_id: Some(_),
+                callback_query_id: _,
+                replace_callback_query_message: _,
+            }) => Self::Receiver,
+        }
+    }
+}
+
 impl EphemeralMessageParameters {
     /// Replies only to the user who pressed the button. The chat ID is ignored.
     /// The callback query must still be answered with `answer_callback_query`.

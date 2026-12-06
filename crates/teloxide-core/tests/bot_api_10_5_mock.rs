@@ -297,3 +297,32 @@ async fn cache_me_invalidates_all_clones_after_successful_settings_update() {
     assert_eq!(calls.iter().filter(|request| request.contains("/setmysettings ")).count(), 2);
     assert_eq!(calls.iter().filter(|request| request.contains("/setmyname ")).count(), 1);
 }
+
+#[tokio::test]
+async fn get_file_and_upload_sticker_file_decode_optional_paths() {
+    use teloxide_core::types::{FileId, InputFile, StickerFormat};
+
+    for (method, path) in
+        [("getfile", None), ("getfile", Some("documents/report.txt")), ("uploadstickerfile", None)]
+    {
+        let mut result = json!({"file_id": "file", "file_unique_id": "unique", "file_size": 42});
+        if let Some(path) = path {
+            result["file_path"] = json!(path);
+        }
+        let (url, handler) = mock_response("200 OK", json!({"ok": true, "result": result}));
+        let bot = Bot::new("123:offline").set_api_url(url);
+        let file = if method == "getfile" {
+            bot.get_file(FileId("file".to_owned())).await.unwrap()
+        } else {
+            bot.upload_sticker_file(UserId(1), InputFile::memory("offline"), StickerFormat::Static)
+                .await
+                .unwrap()
+        };
+        assert_eq!(file.path.as_deref(), path);
+        assert!(handler
+            .join()
+            .unwrap()
+            .to_ascii_lowercase()
+            .starts_with(&format!("post /bot123:offline/{method} http/1.1")));
+    }
+}

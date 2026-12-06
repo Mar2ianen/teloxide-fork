@@ -40,6 +40,26 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/Utf16.lean:307"
 
 [[model]]
+rust = "crate::model_decide_u64"
+lean = "teloxide_utf16_verification.model_decide_u64"
+items = [
+  { rust = "crate::Decision", hash = "sha256:04075007c4b06b0585d9bc9bbf9f5f18b53f42789c213c5e642c31e5a695cf5b" },
+  { rust = "crate::get_or_default::Lookup", hash = "sha256:509e568243dfb6b94e1e371e869d03089574494e9ecca8bda861ebdea2a4d3f2" },
+  { rust = "crate::get_or_default::decide", hash = "sha256:0534b0a4146bf2006ddd8e6016d1ccc256aa18f6b8825c11cdbdb9ec82d646da" },
+  { rust = "crate::model_decide_u64", hash = "sha256:9eec76eae6f8cf75388f4882b5d5deb0ef4e17729d8807184d698ec0aa92b2d8" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "get_or_default_spec.resolve"
+spec_block = "crate::get_or_default_spec"
+spec_hash = "sha256:b9a4ce267ee058556d14a750f28f9e97b98147197a241dc63f25914d72aa0a22"
+hash = "sha256:b7cdd055e4ef08940c7cd0daccbb8222b241918e02631d1ab3bdd0b2cff247b7"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/GetOrDefault.lean:26"
+
+[[model]]
 rust = "crate::model_select_actor_shape"
 lean = "teloxide_utf16_verification.model_select_actor_shape"
 items = [

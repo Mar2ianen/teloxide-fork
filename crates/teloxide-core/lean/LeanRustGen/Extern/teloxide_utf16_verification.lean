@@ -8,6 +8,9 @@ def teloxide_utf16_verification.model_byte_offset_in.rs : type_of% @teloxide_utf
 @[extern "rs:crate::model_byte_range_in(&,_,_)"]
 def teloxide_utf16_verification.model_byte_range_in.rs : type_of% @teloxide_utf16_verification.model_byte_range_in := @teloxide_utf16_verification.model_byte_range_in
 
+@[extern "rs:crate::model_decide_u64(_,_)"]
+def teloxide_utf16_verification.model_decide_u64.rs : type_of% @teloxide_utf16_verification.model_decide_u64 := @teloxide_utf16_verification.model_decide_u64
+
 @[extern "rs:crate::model_select_actor_shape(_,_)"]
 def teloxide_utf16_verification.model_select_actor_shape.rs : type_of% @teloxide_utf16_verification.model_select_actor_shape := @teloxide_utf16_verification.model_select_actor_shape
 

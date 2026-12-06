@@ -20,6 +20,22 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::get_or_default::Lookup]
+    Source: 'src/get_or_default.rs', lines 15:0-18:1
+    Visibility: public -/
+@[discriminant isize]
+inductive get_or_default.Lookup (D : Type _) where
+| Existing : D → get_or_default.Lookup D
+| Fresh : D → get_or_default.Lookup D
+
+/-- [teloxide_utf16_verification::Decision]
+    Source: 'src/lib.rs', lines 132:0-135:1
+    Visibility: public -/
+@[discriminant isize]
+inductive Decision where
+| Existing : Std.U64 → Decision
+| Fresh : Std.U64 → Decision
+
 /-- [teloxide_utf16_verification::wire_policy::ActorShape]
     Source: 'src/wire_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]

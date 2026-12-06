@@ -14,6 +14,7 @@ lock="$repo/verification/utf16/lean-rust.lock"
 production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
 message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
 update_policy="$repo/crates/teloxide-core/src/types/update_policy.rs"
+production_dialogue="$repo/crates/teloxide/src/dispatching/dialogue/get_or_default.rs"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -26,6 +27,7 @@ cp -p "$lock" "$tmp/lean-rust.lock"
 cp -p "$production" "$tmp/utf16_offset.rs"
 cp -p "$message_policy" "$tmp/message_policy.rs"
 cp -p "$update_policy" "$tmp/update_policy.rs"
+cp -p "$production_dialogue" "$tmp/get_or_default.rs"
 
 # Restores every tracked source from the recovery directory and verifies
 # each copy byte-for-byte. Every command's status is accumulated explicitly:
@@ -515,6 +517,24 @@ path.write_text(
 )
 PY
 expect_failure update-policy-source-change \
+  'source changed since.*extract|stale' lean_check
+
+# The dialogue get_or_default obligations are linked to the production helper
+# through the source-linked symlink; changing its body must invalidate the
+# extraction lock exactly like a UTF-16 source change.
+restore_files
+python3 - "$production_dialogue" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "        Some(d) => Lookup::Existing(d),"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one existing-dialogue passthrough arm")
+path.write_text(text.replace(old, "        Some(d) => Lookup::Fresh(d),", 1))
+PY
+expect_failure get-or-default-source-change \
   'source changed since.*extract|stale' lean_check
 
 # Break the recursive measure itself, rather than merely replacing its proof.

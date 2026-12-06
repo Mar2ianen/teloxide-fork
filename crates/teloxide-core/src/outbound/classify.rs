@@ -132,7 +132,14 @@ mod tests {
             })
         }));
         for ephemeral in cases {
-            for chat in [None, Some(Recipient::Id(ChatId(11)))] {
+            for (chat, expected_chat_scope) in [
+                (None, OutboundScope::Global),
+                (Some(Recipient::Id(ChatId(11))), OutboundScope::Chat(OutboundChatKey::id(11))),
+                (
+                    Some(Recipient::ChannelUsername("@ExampleChannel".into())),
+                    OutboundScope::Chat(OutboundChatKey::username("examplechannel")),
+                ),
+            ] {
                 let empty = ephemeral
                     .as_ref()
                     .is_some_and(|p| p.receiver_user_id.is_none() && p.callback_query_id.is_none());
@@ -152,11 +159,8 @@ mod tests {
                 } else {
                     Ok(())
                 };
-                let expected_scope = if callback_only {
-                    OutboundScope::Global
-                } else {
-                    chat.as_ref().map_or(OutboundScope::Global, scope_of_recipient)
-                };
+                let expected_scope =
+                    if callback_only { OutboundScope::Global } else { expected_chat_scope };
 
                 let mut payload = SendMessage::new("text");
                 payload.chat_id = chat;

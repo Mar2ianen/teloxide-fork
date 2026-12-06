@@ -1,44 +1,32 @@
-//! Pure decision core of
+//! Pure store/return policy of
 //! [`Dialogue::get_or_default`](super::Dialogue::get_or_default).
 //!
 //! The helper is kept free of storage effects (async calls, `Storage`,
-//! `ChatId`) so that the exact production source can be extracted and formally
-//! verified; see `verification/dialogue/`.
+//! `ChatId`) so that the exact production source can be extracted and
+//! formally verified; see `verification/utf16/`.
+//!
+//! Laziness is enforced by the call site, not here: `D::default()` is
+//! constructed by the caller exactly once and only after the lookup returned
+//! `None`, so a stored dialogue never triggers a `Default` invocation.
 
-/// The outcome of looking up a dialogue that may be absent.
+/// Store-and-return policy for a freshly initialized dialogue.
 ///
-/// `Existing` passes the stored state through and stores nothing; `Fresh`
-/// stores the newly generated state and returns the very same value, so the
-/// returned state always matches the persisted one even when `D::default` is
-/// nondeterministic.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Lookup<D> {
-    Existing(D),
-    Fresh(D),
-}
-
-/// Decides the outcome of `get_or_default` for a dialogue lookup.
-///
-/// This is the single canonical owner of the decision; the async wrapper in
-/// `Dialogue::get_or_default` only applies the storage effects it requests.
-pub fn decide<D>(existing: Option<D>, fresh: D) -> Lookup<D> {
-    match existing {
-        Some(d) => Lookup::Existing(d),
-        None => Lookup::Fresh(fresh),
-    }
+/// Receives the single `D::default()` value constructed by the caller in the
+/// missing branch and returns the value to persist and the value to return —
+/// the very same value, so the saved state always matches the returned one
+/// even when `Default::default` is nondeterministic.
+pub fn fresh_policy<D: Clone>(default: D) -> (D, D) {
+    (default.clone(), default)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{decide, Lookup};
+    use super::fresh_policy;
 
     #[test]
-    fn existing_passes_through_without_storing() {
-        assert_eq!(decide(Some(7), 42), Lookup::Existing(7));
-    }
-
-    #[test]
-    fn fresh_is_stored_and_returned() {
-        assert_eq!(decide(None::<u8>, 42), Lookup::Fresh(42));
+    fn fresh_policy_stores_and_returns_the_same_value() {
+        let (to_store, to_return) = fresh_policy(42u8);
+        assert_eq!(to_store, 42);
+        assert_eq!(to_return, 42);
     }
 }

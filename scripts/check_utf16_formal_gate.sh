@@ -9,6 +9,7 @@ production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
 message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
 update_policy="$repo/crates/teloxide-core/src/types/update_policy.rs"
 production_dialogue="$repo/crates/teloxide/src/dispatching/dialogue/get_or_default.rs"
+dialogue_spec="$repo/crates/teloxide-core/lean/Spec/GetOrDefault.lean"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -22,6 +23,7 @@ cp -p "$production" "$tmp/utf16_offset.rs"
 cp -p "$message_policy" "$tmp/message_policy.rs"
 cp -p "$update_policy" "$tmp/update_policy.rs"
 cp -p "$production_dialogue" "$tmp/get_or_default.rs"
+cp -p "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
 
 restore_files() {
   cp -p "$tmp/Utf16.lean" "$proof"
@@ -31,6 +33,7 @@ restore_files() {
   cp -p "$tmp/message_policy.rs" "$message_policy"
   cp -p "$tmp/update_policy.rs" "$update_policy"
   cp -p "$tmp/get_or_default.rs" "$production_dialogue"
+  cp -p "$tmp/Spec.GetOrDefault.lean" "$dialogue_spec"
   cmp -s "$proof" "$tmp/Utf16.lean"
   cmp -s "$spec" "$tmp/Spec.Utf16.lean"
   cmp -s "$lock" "$tmp/lean-rust.lock"
@@ -38,6 +41,7 @@ restore_files() {
   cmp -s "$message_policy" "$tmp/message_policy.rs"
   cmp -s "$update_policy" "$tmp/update_policy.rs"
   cmp -s "$production_dialogue" "$tmp/get_or_default.rs"
+  cmp -s "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
 }
 
 cleanup() {
@@ -349,8 +353,11 @@ expect_failure update-policy-source-change \
   'source changed since.*extract|stale' lean_check
 
 # The dialogue get_or_default obligations are linked to the production helper
-# through the source-linked symlink; changing its body must invalidate the
-# extraction lock exactly like a UTF-16 source change.
+# through the source-linked symlink. This mutation checks SOURCE FRESHNESS
+# only: changing the helper body invalidates the extraction lock, so the stale
+# extraction cannot pass the strict build. It is NOT a semantic rejection --
+# for the u64 instance the mutated tuple is observationally equivalent, and
+# rejection of the policy itself is covered by the spec-drift scenario below.
 restore_files
 python3 - "$production_dialogue" <<'PY'
 from pathlib import Path
@@ -365,6 +372,36 @@ path.write_text(text.replace(old, "    (default.clone(), default.clone())", 1))
 PY
 expect_failure get-or-default-source-change \
   'source changed since.*extract|stale' lean_check
+
+# The embedded u64 wrapper DELEGATES to the canonical independent spec
+# (Teloxide.GetOrDefault.freshPolicy), so a change to that spec must invalidate
+# the refinement itself. The drift renames the canonical definition while
+# keeping the spec file self-consistent: for a generic-a pair-identity policy
+# every same-signature body is semantically equal, so the decisive drift is
+# breaking the canonical link -- the delegating wrapper must fail to compile
+# (unknown constant) instead of quietly keeping a self-contained copy proven.
+restore_files
+python3 - "$dialogue_spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)"""
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical freshPolicy definition")
+text = text.replace(old, """def freshPolicyCanonicalDrift {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)""", 1)
+old_thm = "    freshPolicy fresh = (fresh, fresh) := rfl"
+if text.count(old_thm) != 1:
+    raise SystemExit("expected exactly one canonical pair-identity theorem")
+path.write_text(
+    text.replace(old_thm, "    freshPolicyCanonicalDrift fresh = (fresh, fresh) := rfl", 1)
+)
+PY
+expect_failure get-or-default-spec-drift \
+  'unknown constant.*GetOrDefault\.freshPolicy|Teloxide\.GetOrDefault\.freshPolicy' lean_check
 
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files

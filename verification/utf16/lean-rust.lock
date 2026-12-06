@@ -55,7 +55,7 @@ spec_hash = "sha256:25747722d40464c9455f83890e12f556d96007d17902eca7f1191e9a2884
 hash = "sha256:aef504e8c3b08772d1dbf17c4dbff5ba522060f81824fa63d91f524b9851a4f8"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/GetOrDefault.lean:23"
+proof = "lean/Proofs/GetOrDefault.lean:26"
 
 [[model]]
 rust = "crate::model_select_actor_shape"

@@ -861,33 +861,72 @@ pub(crate) fn validate_edit_message_text_inline(
     validate_rich_message_at(rich_message, RichMessageContext::EditInline, &mut path)
 }
 
-const INLINE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary"];
+const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary"];
+const REPLY_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
+
+#[derive(Clone, Copy)]
+enum NativeKeyboardLayout {
+    Inline,
+    Reply,
+}
+
+impl NativeKeyboardLayout {
+    fn styles(self) -> &'static [&'static str] {
+        match self {
+            Self::Inline => NATIVE_BUTTON_STYLES,
+            Self::Reply => REPLY_BUTTON_STYLES,
+        }
+    }
+
+    fn accepts_style(self, style: &str) -> bool {
+        match self {
+            Self::Inline => self.styles().contains(&style),
+            // Preserve ordinary reply-keyboard requests accepted by the server:
+            // ASCII case is ignored, and "" and "default" select default style.
+            Self::Reply => self.styles().iter().any(|allowed| allowed.eq_ignore_ascii_case(style)),
+        }
+    }
+}
+
+fn validate_native_keyboard_styles<B>(
+    keyboard: &[Vec<B>],
+    field: &'static str,
+    layout: NativeKeyboardLayout,
+    style_of: impl Fn(&B) -> Option<&str>,
+) -> Result<(), RequestValidationError> {
+    for (row_index, row) in keyboard.iter().enumerate() {
+        for (button_index, button) in row.iter().enumerate() {
+            if style_of(button).is_some_and(|style| !layout.accepts_style(style)) {
+                let mut path = RequestFieldPath::field(field);
+                match layout {
+                    NativeKeyboardLayout::Reply => path.push_field("keyboard"),
+                    NativeKeyboardLayout::Inline => {}
+                }
+                path.push_index(row_index);
+                path.push_index(button_index);
+                path.push_field("style");
+                return Err(RequestValidationError::InvalidValue {
+                    path,
+                    reason: InvalidValueReason::MustBeOneOf(layout.styles()),
+                });
+            }
+        }
+    }
+    Ok(())
+}
 
 /// Validates the Bot API's native styles on a regular inline keyboard.
 pub(crate) fn validate_inline_keyboard_markup(
     markup: &crate::types::InlineKeyboardMarkup,
     field: &'static str,
 ) -> Result<(), RequestValidationError> {
-    let mut path = RequestFieldPath::field(field);
-    for (row_index, row) in markup.inline_keyboard.iter().enumerate() {
-        path.push_index(row_index);
-        for (button_index, button) in row.iter().enumerate() {
-            path.push_index(button_index);
-            if let Some(style) = &button.style {
-                if !INLINE_BUTTON_STYLES.contains(&style.as_str()) {
-                    let mut style_path = path.clone();
-                    style_path.push_field("style");
-                    return Err(RequestValidationError::InvalidValue {
-                        path: style_path,
-                        reason: InvalidValueReason::MustBeOneOf(INLINE_BUTTON_STYLES),
-                    });
-                }
-            }
-            path.pop();
-        }
-        path.pop();
-    }
-    Ok(())
+    // Preserve the established inline-keyboard error path.
+    validate_native_keyboard_styles(
+        &markup.inline_keyboard,
+        field,
+        NativeKeyboardLayout::Inline,
+        |button| button.style.as_deref(),
+    )
 }
 
 /// Applies keyboard validation to payload fields without making the payload
@@ -912,15 +951,23 @@ pub(crate) fn validate_payload_field<T: 'static>(
     Ok(())
 }
 
-/// Validates an inline keyboard when it is wrapped in `ReplyMarkup`.
+/// Validates native keyboard styles on outgoing reply markup.
 pub(crate) fn validate_reply_markup(
     markup: &crate::types::ReplyMarkup,
     field: &'static str,
 ) -> Result<(), RequestValidationError> {
-    if let crate::types::ReplyMarkup::InlineKeyboard(markup) = markup {
-        validate_inline_keyboard_markup(markup, field)?;
+    use crate::types::ReplyMarkup;
+
+    match markup {
+        ReplyMarkup::InlineKeyboard(markup) => validate_inline_keyboard_markup(markup, field),
+        ReplyMarkup::Keyboard(markup) => validate_native_keyboard_styles(
+            &markup.keyboard,
+            field,
+            NativeKeyboardLayout::Reply,
+            |button| button.style.as_deref(),
+        ),
+        ReplyMarkup::KeyboardRemove(_) | ReplyMarkup::ForceReply(_) => Ok(()),
     }
-    Ok(())
 }
 
 const BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "link"];

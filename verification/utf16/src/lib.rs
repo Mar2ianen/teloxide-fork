@@ -124,10 +124,11 @@ lean_rust::lean! {
 }
 
 /// Pinned instance of the production store/return policy
-/// (`get_or_default::fresh_policy`, generic in the dialogue type): the value
-/// persisted and the value returned are the same single default. The
-/// production helper is type-agnostic; `u64` is the pinned verification
-/// instance.
+/// (`get_or_default::fresh_policy`, generic in the dialogue type): both
+/// result slots carry the same single default at the `u64` verification
+/// instance. This pins the pair identity of the policy only; persistence
+/// semantics for arbitrary production `D: Clone` (well-behaved `Clone`,
+/// storage round-trip effects) are outside the proved domain.
 #[lean_rust::model(
     refines = get_or_default_spec::fresh_policy
 )]

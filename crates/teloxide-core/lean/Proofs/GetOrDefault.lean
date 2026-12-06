@@ -15,9 +15,12 @@ theorem get_or_default_spec.fresh_policy.bridge :
       get_or_default_spec.freshPolicy fresh = (fresh, fresh) := by
   intro fresh; rfl
 
-/-! The extracted production `get_or_default::fresh_policy` computes the
-bridged independent specification: the value persisted and the value
-returned are the same single default. -/
+/-! At the `u64` extraction instance, the extracted production
+`get_or_default::fresh_policy` computes the bridged independent
+specification: both result slots carry the same single default.  This pins
+the pair identity of the policy only; persistence semantics for arbitrary
+production dialogue types (well-behaved `Clone`, storage round-trip
+effects) remain outside the proved domain. -/
 
 unseal Result in
 @[utf16_audit]

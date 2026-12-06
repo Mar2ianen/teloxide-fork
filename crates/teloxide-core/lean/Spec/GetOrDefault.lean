@@ -14,9 +14,17 @@
   production call site and pinned by the public regression tests
   (`tests/dialogue.rs`); they are outside this pure model.
 
-  The central contract (audit RUN-06): the value persisted equals the value
-  returned -- the saved state always coincides with the returned one, even
-  when `Default` is nondeterministic.
+  The central contract of this model (audit RUN-06): the policy puts the
+  same single value into both of its result slots -- the persistence slot
+  and the return slot.  Within this pure model that identity holds for
+  every `α` and is all the model claims.  Mapping it to Rust persistence
+  semantics for production dialogue types additionally assumes a
+  well-behaved `Clone` (one that preserves semantic value); identity in the
+  pointer sense and storage round-trip effects are outside the model, and
+  the extraction pins the `u64` instance only.  Laziness and the
+  single-construction property are enforced by the production call site and
+  pinned by the public regression tests (`tests/dialogue.rs`); they are
+  outside this pure model.
 -/
 import Std
 import Aeneas
@@ -24,13 +32,16 @@ import Spec.AxiomAudit
 
 namespace Teloxide.GetOrDefault
 
-/-- The store/return policy for a freshly initialized dialogue: the single
-generated default is both persisted and returned -- the very same value. -/
+/-- The store/return policy for a freshly initialized dialogue: both result
+slots (persistence, return) carry the same single generated default.  What
+the slots mean for production `Clone` semantics is outside this model. -/
 def freshPolicy {α : Type} (fresh : α) : α × α :=
   (fresh, fresh)
 
-/-- Central RUN-06 contract: on initialization the persisted value and the
-returned value are the same single default. -/
+/-- Central RUN-06 contract, scoped to this pure policy: both result slots
+carry the same single default.  This is a pair identity, type-agnostic by
+construction; it is not a persistence theorem for arbitrary production
+`D: Clone` (the extraction pins the `u64` instance). -/
 @[utf16_audit]
 theorem freshPolicy_stored_equals_returned {α : Type} (fresh : α) :
     freshPolicy fresh = (fresh, fresh) := rfl

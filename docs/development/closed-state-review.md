@@ -26,6 +26,25 @@ python3 scripts/check-mentioned-user-schema.py /path/to/typed-tba-projection.jso
 For an exact replay of the December 2 Bot API 10.5 capture, pass
 `--verify-pinned` to enforce the projection SHA-256 recorded alongside the
 capture SHA-256 in the review manifest. Omit it when reviewing a new export.
+Reconstruct the exporter from [tba-parser at `b28b23b9`][parser-pin]
+using the pinned [typed-parser replay handoff][projection-handoff]. The
+handoff records how to prepare the offline lock and apply the plain-text and
+typed DOM patches in order. With the prepared exporter and local capture:
+
+```sh
+# In the prepared exporter workspace:
+cargo +stable run --locked --offline -- "$TBA_DOCS_HTML" /tmp/tba-local-projection.json
+# In the Teloxide workspace:
+python3 scripts/check-mentioned-user-schema.py --verify-pinned /tmp/tba-local-projection.json
+```
+
+The handoff and original capture require access to the research inputs; this
+repository does not redistribute the capture or the projection. A fresh download
+of the live Bot API page is not guaranteed to match the pinned SHA-256.
+
+[parser-pin]: https://github.com/teloxide/tba-parser/tree/b28b23b983ddd9ae616e699f2b3792c833bc9868
+[projection-handoff]: https://github.com/Mar2ianen/tba-schema/blob/6b126f7c8db0829d4acfffab09fe0be028e9bda1/research/p0/docs/typed-parser-integration.md
+
 Run the self-contained regression fixture with
 `python3 -m unittest discover -s scripts -p 'test_mentioned_user_schema.py'`.
 

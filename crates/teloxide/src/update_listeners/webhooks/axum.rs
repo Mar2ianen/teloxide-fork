@@ -192,7 +192,13 @@ pub fn axum_no_setup(
                 // `teloxide_core::net::request::deserialize_update_response`.
                 restore_raw_update(&mut update, &input);
 
-                tx.send(Ok(update)).expect("Cannot send an incoming update from the webhook")
+                // A closed receiver (the listener was dropped) must not
+                // panic the handler: answering 503 lets Telegram retry the
+                // delivery once the bot is back.
+                if let Err(err) = tx.send(Ok(update)) {
+                    log::error!("Webhook update receiver is closed, update dropped: {err}");
+                    return StatusCode::SERVICE_UNAVAILABLE;
+                }
             }
             Err(error) => {
                 log::error!(

@@ -1697,6 +1697,78 @@ mod tests {
         Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
     }
 
+    /// Shared state of the gated handler used by the concurrency tests:
+    /// counts started and currently running handlers, records the order of
+    /// the updates that entered the handler.
+    #[derive(Default)]
+    struct GatedState {
+        started: usize,
+        running: usize,
+        max_running: usize,
+        entered: Vec<UpdateId>,
+    }
+
+    /// A handler that registers itself in `state` and then blocks until the
+    /// shared `gate` semaphore lets it through.
+    fn gated_handler(
+        state: Arc<Mutex<GatedState>>,
+        gate: Arc<tokio::sync::Semaphore>,
+    ) -> UpdateHandler<Infallible> {
+        dptree::entry().endpoint(move |update: Update| {
+            let state = Arc::clone(&state);
+            let gate = Arc::clone(&gate);
+            async move {
+                {
+                    let mut state = state.lock().expect("test mutex is not poisoned");
+                    state.started += 1;
+                    state.running += 1;
+                    state.max_running = state.max_running.max(state.running);
+                    state.entered.push(update.id);
+                }
+                let _permit = gate.acquire().await.expect("gate is never closed");
+                state.lock().expect("test mutex is not poisoned").running -= 1;
+                Ok(())
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn update_concurrency_is_unbounded_without_a_global_limit() {
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+
+        // All updates are unkeyed: they are all processed concurrently by the
+        // default worker, which is the unbounded path.
+        let mut dispatcher = Dispatcher::<_, Infallible, _>::builder(
+            Bot::new("test"),
+            gated_handler(Arc::clone(&state), Arc::clone(&gate)),
+        )
+        .distribution_function(|_| None::<()>)
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        for id in 1..=5 {
+            dispatcher
+                .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
+                .await;
+        }
+
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 5).await;
+
+        let state = state.lock().expect("test mutex is not poisoned");
+        // Documents the current behaviour: without a global limit, all five
+        // updates run inside handlers at the same time, regardless of the
+        // per-worker queue bound.
+        assert_eq!(state.max_running, 5);
+        assert_eq!(state.running, 5);
+        drop(state);
+
+        gate.add_permits(5);
+    }
+
     #[tokio::test]
     async fn undeliverable_update_is_reported_to_the_error_policy() {
         let policy_errors = Arc::new(Mutex::new(Vec::new()));

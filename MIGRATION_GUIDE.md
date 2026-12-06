@@ -3,6 +3,17 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — optional file sizes
+
+`FileMeta::size` and the corresponding dereferenced `File::size` are now
+`Option<u64>`. Use `Some(bytes)` in struct literals, and handle `None` if
+Telegram does not provide a size. JSON output omits the field when the size is
+missing. For tolerant decoding, explicit JSON `null` also maps to `None`
+even though the Bot API does not document it as a size value. An explicit
+zero remains `Some(0)`. Old stored updates that contain `4294967295` keep
+that exact value: there is no way to recover whether it was an actual size
+or a placeholder. Older readers cannot read sizes larger than `u32::MAX`.
+
 ### teloxide-core (next integration) — forward-compatible message decoding
 
 `MessageKind` now has an `Unknown` variant for unrecognized message content.

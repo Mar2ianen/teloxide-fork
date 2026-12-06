@@ -51,11 +51,11 @@ items = [
 label = "refines"
 spec = "get_or_default_spec.freshPolicy"
 spec_block = "crate::get_or_default_spec"
-spec_hash = "sha256:25747722d40464c9455f83890e12f556d96007d17902eca7f1191e9a2884b338"
-hash = "sha256:aef504e8c3b08772d1dbf17c4dbff5ba522060f81824fa63d91f524b9851a4f8"
+spec_hash = "sha256:9ca67dfc35fbf7b2342757f928cd43eb357f2550e5ca14db388aeff53a2183fc"
+hash = "sha256:32f2a449fbbbd7b12d304c091d9a47faa44955cd64f4297726c0cff4b20482de"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/GetOrDefault.lean:26"
+proof = "lean/Proofs/GetOrDefault.lean:29"
 
 [[model]]
 rust = "crate::model_select_actor_shape"

@@ -149,14 +149,12 @@ spec = "update_policy_spec.quarantine_ids_match"
 axioms = ["Quot.sound", "propext"]
 
 [[obligation]]
-rust_model = "crate::model_decide_u64"
-lean_model = "teloxide_utf16_verification.model_decide_u64"
+rust_model = "crate::model_fresh_policy_u64"
+lean_model = "teloxide_utf16_verification.model_fresh_policy_u64"
 items = [
-  "crate::model_decide_u64",
-  "crate::Decision",
-  "crate::get_or_default::Lookup",
-  "crate::get_or_default::decide",
+  "crate::model_fresh_policy_u64",
+  "crate::get_or_default::fresh_policy",
 ]
 label = "refines"
-spec = "get_or_default_spec.resolve"
+spec = "get_or_default_spec.freshPolicy"
 axioms = ["Classical.choice", "Quot.sound", "propext"]

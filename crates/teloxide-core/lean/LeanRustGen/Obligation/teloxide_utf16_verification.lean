@@ -17,9 +17,9 @@ def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :
 def teloxide_utf16_verification.model_byte_range_in.obligation.refines : Prop :=
   ∀ boundaries offset length, Teloxide.Utf16.strictlyIncreasingRange boundaries offset length → teloxide_utf16_verification.model_byte_range_in boundaries offset length = ok (_root_.utf16_spec.byte_range boundaries offset length)
 
-/-- `refines` of `crate::model_decide_u64`. -/
-def teloxide_utf16_verification.model_decide_u64.obligation.refines : Prop :=
-  ∀ existing fresh, teloxide_utf16_verification.model_decide_u64 existing fresh = ok (_root_.get_or_default_spec.resolve existing fresh)
+/-- `refines` of `crate::model_fresh_policy_u64`. -/
+def teloxide_utf16_verification.model_fresh_policy_u64.obligation.refines : Prop :=
+  ∀ default, teloxide_utf16_verification.model_fresh_policy_u64 default = ok (_root_.get_or_default_spec.freshPolicy default)
 
 /-- `refines` of `crate::model_select_actor_shape`. -/
 def teloxide_utf16_verification.model_select_actor_shape.obligation.refines : Prop :=

@@ -31,6 +31,12 @@ pub struct KeyboardButton {
     pub icon_custom_emoji_id: Option<CustomEmojiId>,
 
     /// Style of the button.
+    ///
+    /// The Bot API documents `danger`, `success`, and `primary`,
+    /// with the app-specific default when omitted. Outgoing reply-keyboard
+    /// validation also preserves the server's accepted spellings: ASCII
+    /// case variants, `"default"`, and the empty string. This does not
+    /// change the string on the wire or restrict what may be decoded.
     pub style: Option<String>,
 }
 

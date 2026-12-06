@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::types::{InputFile, InputFileLike, MessageEntity, ParseMode, Seconds};
 
@@ -112,10 +112,11 @@ impl InputFileLike for InputMediaDocument {
 ///
 /// [The official docs](https://core.telegram.org/bots/api#inputmediaphoto).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct InputMediaPhoto {
     /// File to send.
+    #[serde(deserialize_with = "super::input_file::deserialize_file_reference")]
     pub media: InputFile,
 
     /// Caption of the photo to be sent, 0-1024 characters.
@@ -284,10 +285,11 @@ pub struct InputMediaVenue {
 ///
 /// [The official docs](https://core.telegram.org/bots/api#inputmediavideo).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct InputMediaVideo {
     // File to send.
+    #[serde(deserialize_with = "super::input_file::deserialize_file_reference")]
     pub media: InputFile,
 
     /// Thumbnail of the file sent; can be ignored if thumbnail generation
@@ -295,6 +297,7 @@ pub struct InputMediaVideo {
     /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
     /// height should not exceed 320. Ignored if the file is not uploaded
     /// using multipart/form-data.
+    #[serde(default, deserialize_with = "super::input_file::deserialize_optional_file_reference")]
     pub thumbnail: Option<InputFile>,
 
     /// Cover for the video in the message. Pass a file_id to send a file that
@@ -302,6 +305,7 @@ pub struct InputMediaVideo {
     /// Telegram to get a file from the Internet, or pass
     /// “attach://<file_attach_name>” to upload a new one using
     /// multipart/form-data under <file_attach_name> name
+    #[serde(default, deserialize_with = "super::input_file::deserialize_optional_file_reference")]
     pub cover: Option<InputFile>,
 
     /// Start timestamp for the video in the message
@@ -442,10 +446,11 @@ impl InputMediaVideo {
 ///
 /// [The official docs](https://core.telegram.org/bots/api#inputmediaanimation).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct InputMediaAnimation {
     /// File to send.
+    #[serde(deserialize_with = "super::input_file::deserialize_file_reference")]
     pub media: InputFile,
 
     /// Thumbnail of the file sent; can be ignored if thumbnail generation
@@ -453,6 +458,7 @@ pub struct InputMediaAnimation {
     /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
     /// height should not exceed 320. Ignored if the file is not uploaded
     /// using multipart/form-data.
+    #[serde(default, deserialize_with = "super::input_file::deserialize_optional_file_reference")]
     pub thumbnail: Option<InputFile>,
 
     /// Caption of the animation to be sent, 0-1024 characters.
@@ -569,10 +575,11 @@ impl InputMediaAnimation {
 ///
 /// [The official docs](https://core.telegram.org/bots/api#inputmediaaudio).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct InputMediaAudio {
     /// File to send.
+    #[serde(deserialize_with = "super::input_file::deserialize_file_reference")]
     pub media: InputFile,
 
     /// Thumbnail of the file sent; can be ignored if thumbnail generation
@@ -580,6 +587,7 @@ pub struct InputMediaAudio {
     /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
     /// height should not exceed 320. Ignored if the file is not uploaded
     /// using multipart/form-data.
+    #[serde(default, deserialize_with = "super::input_file::deserialize_optional_file_reference")]
     pub thumbnail: Option<InputFile>,
 
     /// Caption of the audio to be sent, 0-1024 characters.
@@ -678,10 +686,11 @@ impl InputMediaAudio {
 ///
 /// [The official docs](https://core.telegram.org/bots/api#inputmediadocument).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct InputMediaDocument {
     /// File to send.
+    #[serde(deserialize_with = "super::input_file::deserialize_file_reference")]
     pub media: InputFile,
 
     /// Thumbnail of the file sent; can be ignored if thumbnail generation
@@ -689,6 +698,7 @@ pub struct InputMediaDocument {
     /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
     /// height should not exceed 320. Ignored if the file is not uploaded
     /// using multipart/form-data.
+    #[serde(default, deserialize_with = "super::input_file::deserialize_optional_file_reference")]
     pub thumbnail: Option<InputFile>,
 
     /// Caption of the document to be sent, 0-1024 characters.

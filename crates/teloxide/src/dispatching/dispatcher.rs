@@ -490,6 +490,17 @@ where
                         if let Some(token) = stop_token.take() {
                             log::debug!("Start shutting down dispatching...");
                             token.stop();
+                            // The stop has been requested; the listener winds
+                            // down from here. The rest of the stream is
+                            // awaited directly: the stop observation is
+                            // level-triggered, so re-selecting it would
+                            // resolve immediately on every remaining
+                            // iteration and spin this loop hot.
+                            while let Some(upd) = stream.next().await {
+                                self.process_update(upd, &update_listener_error_handler).await;
+                                self.remove_inactive_workers_if_needed().await;
+                            }
+                            break;
                         }
                     }
                 }
@@ -1828,112 +1839,163 @@ mod tests {
     /// information, `getUpdates` returns the first update during the first
     /// dispatch cycle and the second update once the test enables the second
     /// cycle, otherwise an empty list. One request per connection.
-    fn spawn_mock_api(state: Arc<Mutex<MockApiState>>) -> url::Url {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock api server");
+    /// A bounded mock server: the accept loop checks `stop` between
+    /// connections and the thread can be joined by the test.
+    struct MockApiServer {
+        url: url::Url,
+        stop: Arc<AtomicBool>,
+        handle: thread::JoinHandle<()>,
+    }
+
+    impl MockApiServer {
+        fn stop(self) {
+            self.stop.store(true, Ordering::Relaxed);
+            self.handle.join().expect("the mock api server thread panicked");
+        }
+    }
+
+    fn spawn_mock_api(state: Arc<Mutex<MockApiState>>) -> MockApiServer {
+        let listener = Arc::new(TcpListener::bind("127.0.0.1:0").expect("bind mock api server"));
         let addr = listener.local_addr().expect("mock api server address");
-        thread::spawn(move || {
-            for stream in listener.incoming() {
-                let mut stream = match stream {
-                    Ok(stream) => stream,
+        let stop = Arc::new(AtomicBool::new(false));
+        let stop_for_thread = Arc::clone(&stop);
+        let listener_for_thread = Arc::clone(&listener);
+        let handle = thread::spawn(move || {
+            listener_for_thread
+                .set_nonblocking(true)
+                .expect("set the mock api listener nonblocking");
+            loop {
+                if stop_for_thread.load(Ordering::Relaxed) {
+                    return;
+                }
+                let stream = match listener_for_thread.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(5));
+                        continue;
+                    }
                     Err(_) => continue,
                 };
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-
-                let mut buf = Vec::new();
-                let mut chunk = [0_u8; 4096];
-                let head_end = loop {
-                    match stream.read(&mut chunk) {
-                        Ok(0) | Err(_) => break None,
-                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                    }
-                    match buf.windows(4).position(|window| window == b"\r\n\r\n") {
-                        Some(pos) => break Some(pos + 4),
-                        None => continue,
-                    }
-                };
-                let head_end = match head_end {
-                    Some(head_end) => head_end,
-                    None => continue,
-                };
-                let headers = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
-                let content_length = headers
-                    .lines()
-                    .skip(1)
-                    .find_map(|line| {
-                        let (name, value) = line.split_once(':')?;
-                        name.trim()
-                            .eq_ignore_ascii_case("content-length")
-                            .then(|| value.trim().parse::<usize>().ok())?
-                    })
-                    .unwrap_or(0);
-                while buf.len() - head_end < content_length {
-                    match stream.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
-                    }
-                }
-
-                let request = String::from_utf8_lossy(&buf).into_owned();
-                let request_line = request.lines().next().unwrap_or("");
-                let path = request_line
-                    .split_whitespace()
-                    .nth(1)
-                    .unwrap_or_default()
-                    .split('?')
-                    .next()
-                    .unwrap_or_default()
-                    .to_ascii_lowercase();
-
-                let body = if path.ends_with("/getme") {
-                    serde_json::json!({
-                        "ok": true,
-                        "result": {
-                            "id": 42,
-                            "is_bot": true,
-                            "first_name": "Mock",
-                            "username": "mock_bot",
-                            "can_join_groups": false,
-                            "can_read_all_group_messages": false,
-                            "supports_inline_queries": false,
-                            "needs_inline_query_location": false,
-                            "can_connect_to_business": false,
-                            "supports_guest_queries": false,
-                            "supports_join_request_queries": false,
-                            "has_topics_enabled": false,
-                            "allows_users_to_create_topics": false,
-                            "has_topic_sidebar": false,
-                            "can_manage_bots": false,
-                            "has_main_web_app": false
-                        }
-                    })
-                } else if path.ends_with("/getupdates") {
-                    let mut state = state.lock().expect("mock api state is not poisoned");
-                    let updates: Vec<serde_json::Value> = if !state.first_cycle_update_sent {
-                        state.first_cycle_update_sent = true;
-                        vec![serde_json::to_value(update(1)).expect("the fixture update serializes")]
-                    } else if state.second_cycle_enabled && !state.second_cycle_update_sent {
-                        state.second_cycle_update_sent = true;
-                        vec![serde_json::to_value(update(2)).expect("the fixture update serializes")]
-                    } else {
-                        Vec::new()
-                    };
-                    serde_json::json!({ "ok": true, "result": updates })
-                } else {
-                    serde_json::json!({ "ok": true, "result": true })
-                };
-                let body = body.to_string();
-
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
-                     {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                let _ = stream.write_all(response.as_bytes());
-                let _ = stream.flush();
+                // Serve connections concurrently: the client may keep an
+                // idle pooled connection open, and a sequential accept loop
+                // would stall the next request on it. Each connection thread
+                // is bounded by the idle timeout in `serve_one_connection`.
+                let state = Arc::clone(&state);
+                thread::spawn(move || serve_one_connection(stream, state));
             }
         });
-        url::Url::parse(&format!("http://{addr}/")).expect("mock api url")
+        MockApiServer {
+            url: url::Url::parse(&format!("http://{addr}/")).expect("mock api url"),
+            stop,
+            handle,
+        }
+    }
+
+    fn serve_one_connection(mut stream: std::net::TcpStream, state: Arc<Mutex<MockApiState>>) {
+        // Short timeouts let the loop notice silence; the idle deadline
+        // below decides when a silent connection is actually dropped.
+        let _ = stream.set_read_timeout(Some(Duration::from_millis(100)));
+
+        let mut buf = Vec::new();
+        let mut chunk = [0_u8; 4096];
+        let opened = std::time::Instant::now();
+        let head_end = loop {
+            match stream.read(&mut chunk) {
+                Ok(0) => return,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Err(err)
+                    if err.kind() == std::io::ErrorKind::WouldBlock
+                        || err.kind() == std::io::ErrorKind::TimedOut =>
+                {
+                    // Give up on a connection that never sends anything: an
+                    // HTTP client may keep one pooled and idle.
+                    if buf.is_empty() && opened.elapsed() > Duration::from_secs(2) {
+                        return;
+                    }
+                    continue;
+                }
+                Err(_) => return,
+            }
+            if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
+                break pos + 4;
+            }
+        };
+        let headers = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+        let content_length = headers
+            .lines()
+            .skip(1)
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.trim()
+                    .eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().ok())?
+            })
+            .unwrap_or(0);
+        while buf.len() - head_end < content_length {
+            match stream.read(&mut chunk) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+            }
+        }
+
+        let request = String::from_utf8_lossy(&buf).into_owned();
+        let request_line = request.lines().next().unwrap_or("");
+        let path = request_line
+            .split_whitespace()
+            .nth(1)
+            .unwrap_or_default()
+            .split('?')
+            .next()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
+
+        let body = if path.ends_with("/getme") {
+            serde_json::json!({
+                "ok": true,
+                "result": {
+                    "id": 42,
+                    "is_bot": true,
+                    "first_name": "Mock",
+                    "username": "mock_bot",
+                    "can_join_groups": false,
+                    "can_read_all_group_messages": false,
+                    "supports_inline_queries": false,
+                    "needs_inline_query_location": false,
+                    "can_connect_to_business": false,
+                    "supports_guest_queries": false,
+                    "supports_join_request_queries": false,
+                    "has_topics_enabled": false,
+                    "allows_users_to_create_topics": false,
+                    "has_topic_sidebar": false,
+                    "can_manage_bots": false,
+                    "has_main_web_app": false
+                }
+            })
+        } else if path.ends_with("/getupdates") {
+            let mut state = state.lock().expect("mock api state is not poisoned");
+            let updates: Vec<serde_json::Value> = if !state.first_cycle_update_sent {
+                state.first_cycle_update_sent = true;
+                vec![serde_json::to_value(update(1)).expect("the fixture update serializes")]
+            } else if state.second_cycle_enabled && !state.second_cycle_update_sent {
+                state.second_cycle_update_sent = true;
+                vec![serde_json::to_value(update(2)).expect("the fixture update serializes")]
+            } else {
+                Vec::new()
+            };
+            serde_json::json!({ "ok": true, "result": updates })
+        } else {
+            serde_json::json!({ "ok": true, "result": true })
+        };
+        let body = body.to_string();
+
+        let response = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+             {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        let _ = stream.write_all(response.as_bytes());
+        let _ = stream.flush();
     }
 
     /// The dispatcher can be fully shut down and started again: both cycles
@@ -1948,7 +2010,8 @@ mod tests {
             second_cycle_enabled: false,
             second_cycle_update_sent: false,
         }));
-        let url = spawn_mock_api(Arc::clone(&state));
+        let server = spawn_mock_api(Arc::clone(&state));
+        let url = server.url.clone();
 
         let seen_updates = Arc::new(Mutex::new(Vec::new()));
         let bot = Bot::new("123:test").set_api_url(url);
@@ -1980,12 +2043,19 @@ mod tests {
         wait_until_io(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 1).await;
 
         // The shutdown future is not polled until after the shutdown has
-        // fully completed: it must still resolve.
+        // fully completed: it must still resolve. The dispatch task only
+        // finishes once `dispatch_with_listener` has returned, so its
+        // completion is a deterministic barrier for the full shutdown.
         let shutdown1 = token.shutdown().expect("the dispatcher is running");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        shutdown1.await;
+        wait_until_io(|| cycle1.is_finished()).await;
+        tokio::time::timeout(Duration::from_secs(5), shutdown1)
+            .await
+            .expect("the first shutdown future must resolve in time");
 
-        let mut dispatcher = cycle1.await.expect("the first dispatch task panicked");
+        let mut dispatcher = tokio::time::timeout(Duration::from_secs(5), cycle1)
+            .await
+            .expect("the first dispatch task must finish in time")
+            .expect("the first dispatch task panicked");
 
         // Cycle 2: the dispatcher restarts and processes the second update.
         state.lock().expect("mock api state is not poisoned").second_cycle_enabled = true;
@@ -2005,13 +2075,20 @@ mod tests {
         wait_until_io(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 2).await;
 
         let shutdown2 = token.shutdown().expect("the dispatcher runs again after restart");
-        tokio::time::sleep(Duration::from_millis(200)).await;
-        shutdown2.await;
-        cycle2.await.expect("the second dispatch task panicked");
+        wait_until_io(|| cycle2.is_finished()).await;
+        tokio::time::timeout(Duration::from_secs(5), shutdown2)
+            .await
+            .expect("the second shutdown future must resolve in time");
+        tokio::time::timeout(Duration::from_secs(5), cycle2)
+            .await
+            .expect("the second dispatch task must finish in time")
+            .expect("the second dispatch task panicked");
 
         assert_eq!(
             *seen_updates.lock().expect("test mutex is not poisoned"),
             vec![UpdateId(1), UpdateId(2)]
         );
+
+        server.stop();
     }
 }

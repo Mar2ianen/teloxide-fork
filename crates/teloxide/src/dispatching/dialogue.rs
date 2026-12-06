@@ -117,6 +117,27 @@ mod storage;
 
 const TELOXIDE_DIALOGUE_BEHAVIOUR: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 
+/// What [`enter`] does when [`Dialogue::get_or_default`] fails.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum BehaviourOnError {
+    /// `"default"`: store a fresh default dialogue and continue with it.
+    Default,
+    /// Unset or `"panic"` (a legacy name): log the error and drop the update.
+    LogAndSkip,
+    /// Any other value: panic.
+    Panic,
+}
+
+/// Pure decision core of the `TELOXIDE_DIALOGUE_BEHAVIOUR` lookup. `None`
+/// covers both a missing variable and a variable that is not valid Unicode.
+fn behaviour_on_error(var: Option<&str>) -> BehaviourOnError {
+    match var {
+        Some("default") => BehaviourOnError::Default,
+        None | Some("panic") => BehaviourOnError::LogAndSkip,
+        Some(_) => BehaviourOnError::Panic,
+    }
+}
+
 /// A handle for controlling dialogue state.
 #[derive(Debug)]
 pub struct Dialogue<D, S>
@@ -247,23 +268,52 @@ where
     .filter_map_async(|dialogue: Dialogue<D, S>| async move {
         match dialogue.get_or_default().await {
             Ok(dialogue) => Some(dialogue),
-            Err(err) => match std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).as_deref() {
-                Ok("default") => {
-                    let default = D::default();
-                    dialogue.update(default.clone()).await.ok()?;
-                    Some(default)
+            Err(err) => {
+                let behaviour =
+                    behaviour_on_error(std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).ok().as_deref());
+                match behaviour {
+                    BehaviourOnError::Default => {
+                        let default = D::default();
+                        dialogue.update(default.clone()).await.ok()?;
+                        Some(default)
+                    }
+                    BehaviourOnError::LogAndSkip => {
+                        log::error!("dialogue.get_or_default() failed: {err:?}");
+                        None
+                    }
+                    BehaviourOnError::Panic => {
+                        panic!(
+                            "`TELOXIDE_DIALOGUE_BEHAVIOUR` env variable should be one of: \
+                             default/panic"
+                        )
+                    }
                 }
-                Ok("panic") | Err(_) => {
-                    log::error!("dialogue.get_or_default() failed: {err:?}");
-                    None
-                }
-                Ok(_) => {
-                    panic!(
-                        "`TELOXIDE_DIALOGUE_BEHAVIOUR` env variable should be one of: \
-                         default/panic"
-                    )
-                }
-            },
+            }
         }
     })
+}
+
+#[cfg(test)]
+mod behaviour_on_error_tests {
+    use super::{behaviour_on_error, BehaviourOnError};
+
+    /// RUN-02: the `TELOXIDE_DIALOGUE_BEHAVIOUR` truth table, pinned as a pure
+    /// function so the branches are covered without mutating process state.
+    #[test]
+    fn pins_the_truth_table() {
+        use BehaviourOnError::{Default, LogAndSkip, Panic};
+
+        // Unset: log and skip (the historical behaviour, despite the legacy
+        // `panic` name suggesting otherwise).
+        assert_eq!(behaviour_on_error(None), LogAndSkip);
+        // `"panic"` is a legacy alias of unset.
+        assert_eq!(behaviour_on_error(Some("panic")), LogAndSkip);
+        // `"default"`: store a fresh default and continue.
+        assert_eq!(behaviour_on_error(Some("default")), Default);
+        // Anything else -- including a case change and an empty value --
+        // panics.
+        assert_eq!(behaviour_on_error(Some("bogus")), Panic);
+        assert_eq!(behaviour_on_error(Some("DEFAULT")), Panic);
+        assert_eq!(behaviour_on_error(Some("")), Panic);
+    }
 }

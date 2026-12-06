@@ -292,17 +292,13 @@ name = "teloxide_utf16_verification.model_should_apply_default.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
-name = "Teloxide.GetOrDefault.resolve_existing_passthrough"
+name = "Teloxide.GetOrDefault.freshPolicy_stored_equals_returned"
 axioms = []
 
 [[theorem]]
-name = "Teloxide.GetOrDefault.resolve_fresh_stored_and_returned"
-axioms = []
-
-[[theorem]]
-name = "teloxide_utf16_verification.model_decide_u64.proof.refines"
+name = "teloxide_utf16_verification.model_fresh_policy_u64.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
-name = "teloxide_utf16_verification.get_or_default_spec.resolve.bridge"
+name = "teloxide_utf16_verification.get_or_default_spec.fresh_policy.bridge"
 axioms = []

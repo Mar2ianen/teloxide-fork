@@ -110,41 +110,29 @@ pub fn model_byte_range_in(
 }
 
 lean_rust::lean! {
-    #[lean(imports = ["Spec.GetOrDefault", "LeanRustGen.Model.teloxide_utf16_verification.Types"])]
+    #[lean(imports = ["Spec.GetOrDefault"])]
     pub mod get_or_default_spec;
     r#"
     open Aeneas Aeneas.Std
 
-    /- The generic decision semantics live in `Teloxide.GetOrDefault.resolve`
+    /- The store/return policy lives in `Teloxide.GetOrDefault.freshPolicy`
        (Spec/GetOrDefault.lean). This wrapper bridges the independent spec to
        the extracted u64 model representation. -/
-    def resolve (existing : Option Std.U64) (fresh : Std.U64) :
-        teloxide_utf16_verification.Decision :=
-      match existing with
-      | some a => .Existing a
-      | none => .Fresh fresh
+    def freshPolicy (fresh : Std.U64) : Std.U64 × Std.U64 :=
+      (fresh, fresh)
     "#
 }
 
-/// Mirror of the production outcome with its payload, so the Lean
-/// specification can state the value-passthrough contract of RUN-06.
-#[derive(Clone, Debug, PartialEq, Eq, lean_rust::Model)]
-pub enum Decision {
-    Existing(u64),
-    Fresh(u64),
-}
-
+/// Pinned instance of the production store/return policy
+/// (`get_or_default::fresh_policy`, generic in the dialogue type): the value
+/// persisted and the value returned are the same single default. The
+/// production helper is type-agnostic; `u64` is the pinned verification
+/// instance.
 #[lean_rust::model(
-    refines = get_or_default_spec::resolve
+    refines = get_or_default_spec::fresh_policy
 )]
-pub fn model_decide_u64(
-    existing: Option<u64>,
-    fresh: u64,
-) -> Decision {
-    match get_or_default::decide(existing, fresh) {
-        get_or_default::Lookup::Existing(d) => Decision::Existing(d),
-        get_or_default::Lookup::Fresh(f) => Decision::Fresh(f),
-    }
+pub fn model_fresh_policy_u64(default: u64) -> (u64, u64) {
+    get_or_default::fresh_policy(default)
 }
 
 #[lean_rust::model(

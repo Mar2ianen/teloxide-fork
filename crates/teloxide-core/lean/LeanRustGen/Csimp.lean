@@ -7,11 +7,11 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mod
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 open Aeneas Aeneas.Std Result
 
-/-- `get_or_default_spec.resolve` runs the Rust function `crate::model_decide_u64`: `teloxide_utf16_verification.model_decide_u64.proof.refines` proves that it computes the spec. -/
-@[extern "rs:crate::model_decide_u64(_,_)"]
-def teloxide_utf16_verification.model_decide_u64.impl : type_of% @get_or_default_spec.resolve := @get_or_default_spec.resolve
+/-- `get_or_default_spec.freshPolicy` runs the Rust function `crate::model_fresh_policy_u64`: `teloxide_utf16_verification.model_fresh_policy_u64.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_fresh_policy_u64(_)"]
+def teloxide_utf16_verification.model_fresh_policy_u64.impl : type_of% @get_or_default_spec.freshPolicy := @get_or_default_spec.freshPolicy
 
-@[csimp] theorem teloxide_utf16_verification.model_decide_u64.csimp : @get_or_default_spec.resolve = @teloxide_utf16_verification.model_decide_u64.impl := rfl
+@[csimp] theorem teloxide_utf16_verification.model_fresh_policy_u64.csimp : @get_or_default_spec.freshPolicy = @teloxide_utf16_verification.model_fresh_policy_u64.impl := rfl
 
 /-- `nedobot_spec.actor_shape` runs the Rust function `crate::model_select_actor_shape`: `teloxide_utf16_verification.model_select_actor_shape.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_select_actor_shape(_,_)"]

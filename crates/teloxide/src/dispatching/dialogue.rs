@@ -116,7 +116,7 @@ mod get_chat_id;
 mod get_or_default;
 mod storage;
 
-use get_or_default::{decide, Lookup};
+use get_or_default::fresh_policy;
 
 const TELOXIDE_DIALOGUE_BEHAVIOUR: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 
@@ -198,12 +198,17 @@ where
     /// Like [`Dialogue::get`] but returns a default value if there is no
     /// dialogue.
     ///
-    /// If there is no dialogue, a fresh `D::default()` is stored and the same
-    /// value is returned, so the returned state always matches the persisted
-    /// one even if `Default::default` is nondeterministic. The decision itself
-    /// is the formally verified pure core in
-    /// [`get_or_default`](self::get_or_default); this method only applies the
-    /// storage effects it requests.
+    /// If there is no dialogue, `D::default()` is constructed exactly once
+    /// and only then — a stored dialogue never triggers a `Default`
+    /// invocation — and the very same value is stored and returned; the
+    /// store/return policy is the formally verified pure core in
+    /// [`get_or_default`](self::get_or_default).
+    ///
+    /// The persisted value is a `Clone` of the returned one: for a
+    /// well-behaved `Clone` the two are semantically equal, but identity
+    /// (e.g. pointer equality) is not guaranteed for arbitrary `Clone`
+    /// implementations, and storage round-trip effects are outside the
+    /// formal model.
     ///
     /// Initialization is not atomic: two concurrent `get_or_default` calls on
     /// an empty storage may both store a (possibly different) default, last
@@ -214,11 +219,12 @@ where
     where
         D: Default + Clone,
     {
-        match decide(self.get().await?, D::default()) {
-            Lookup::Existing(d) => Ok(d),
-            Lookup::Fresh(fresh) => {
-                self.storage.clone().update_dialogue(self.chat_id, fresh.clone()).await?;
-                Ok(fresh)
+        match self.get().await? {
+            Some(existing) => Ok(existing),
+            None => {
+                let (to_store, to_return) = fresh_policy(D::default());
+                self.storage.clone().update_dialogue(self.chat_id, to_store).await?;
+                Ok(to_return)
             }
         }
     }

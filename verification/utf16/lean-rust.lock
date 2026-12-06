@@ -40,24 +40,22 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/Utf16.lean:307"
 
 [[model]]
-rust = "crate::model_decide_u64"
-lean = "teloxide_utf16_verification.model_decide_u64"
+rust = "crate::model_fresh_policy_u64"
+lean = "teloxide_utf16_verification.model_fresh_policy_u64"
 items = [
-  { rust = "crate::Decision", hash = "sha256:04075007c4b06b0585d9bc9bbf9f5f18b53f42789c213c5e642c31e5a695cf5b" },
-  { rust = "crate::get_or_default::Lookup", hash = "sha256:509e568243dfb6b94e1e371e869d03089574494e9ecca8bda861ebdea2a4d3f2" },
-  { rust = "crate::get_or_default::decide", hash = "sha256:0534b0a4146bf2006ddd8e6016d1ccc256aa18f6b8825c11cdbdb9ec82d646da" },
-  { rust = "crate::model_decide_u64", hash = "sha256:9eec76eae6f8cf75388f4882b5d5deb0ef4e17729d8807184d698ec0aa92b2d8" },
+  { rust = "crate::get_or_default::fresh_policy", hash = "sha256:afc71f9aae0c5ed54b42dd3964c6067a464e0c5548826cdd8f495f6f15614912" },
+  { rust = "crate::model_fresh_policy_u64", hash = "sha256:b45f2371d5357d40f7cb4de778fe8f8c7709cf3fc88f3850686b00f33d91679e" },
 ]
 
 [[model.obligation]]
 label = "refines"
-spec = "get_or_default_spec.resolve"
+spec = "get_or_default_spec.freshPolicy"
 spec_block = "crate::get_or_default_spec"
-spec_hash = "sha256:b9a4ce267ee058556d14a750f28f9e97b98147197a241dc63f25914d72aa0a22"
-hash = "sha256:b7cdd055e4ef08940c7cd0daccbb8222b241918e02631d1ab3bdd0b2cff247b7"
+spec_hash = "sha256:25747722d40464c9455f83890e12f556d96007d17902eca7f1191e9a2884b338"
+hash = "sha256:aef504e8c3b08772d1dbf17c4dbff5ba522060f81824fa63d91f524b9851a4f8"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/GetOrDefault.lean:26"
+proof = "lean/Proofs/GetOrDefault.lean:23"
 
 [[model]]
 rust = "crate::model_select_actor_shape"

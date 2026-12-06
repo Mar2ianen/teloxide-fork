@@ -17,7 +17,7 @@ use futures::{
     stream::FuturesUnordered,
     FutureExt as _, StreamExt as _,
 };
-use tokio::sync::mpsc::error::SendError;
+use tokio::sync::{mpsc::error::SendError, OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
 
 use std::{
@@ -49,6 +49,7 @@ pub struct DispatcherBuilder<R, Err, Key> {
     ctrlc_handler: bool,
     distribution_f: fn(&Update) -> Option<Key>,
     worker_queue_size: usize,
+    update_queue_limit: Option<usize>,
 }
 
 impl<R, Err, Key> DispatcherBuilder<R, Err, Key>
@@ -134,6 +135,32 @@ where
         Self { worker_queue_size: size, ..self }
     }
 
+    /// Specifies a global limit on the number of updates that are queued in
+    /// worker channels or running inside handlers across all workers.
+    ///
+    /// Without a limit, the total number of such updates is unbounded: the
+    /// number of workers is not bounded (one is spawned per distribution
+    /// key on demand) and the default worker processes unkeyed updates
+    /// without a concurrency limit. The per-worker queue bound
+    /// ([`worker_queue_size`]) does not cap the total.
+    ///
+    /// When the limit is reached, the dispatching loop stops taking new
+    /// updates from the update source until already queued or running ones
+    /// finish, applying backpressure to the source. Updates for the same
+    /// distribution key keep their order.
+    ///
+    /// By default there is no global limit.
+    ///
+    /// [`worker_queue_size`]: DispatcherBuilder::worker_queue_size
+    ///
+    /// ## Panics
+    /// Panics if `limit` is 0: no update could ever be queued.
+    #[must_use]
+    pub fn update_queue_limit(self, limit: usize) -> Self {
+        assert!(limit > 0, "the update queue limit must be positive");
+        Self { update_queue_limit: Some(limit), ..self }
+    }
+
     /// Specifies the stack size available to the dispatcher.
     ///
     /// By default, it's 8 * 1024 * 1024 bytes (8 MiB).
@@ -216,6 +243,7 @@ where
             ctrlc_handler,
             distribution_f: _,
             worker_queue_size,
+            update_queue_limit,
         } = self;
 
         DispatcherBuilder {
@@ -228,6 +256,7 @@ where
             ctrlc_handler,
             distribution_f: f,
             worker_queue_size,
+            update_queue_limit,
         }
     }
 
@@ -247,6 +276,7 @@ where
             worker_error_handler,
             distribution_f,
             worker_queue_size,
+            update_queue_limit,
             ctrlc_handler,
         } = self;
 
@@ -275,6 +305,7 @@ where
             state: ShutdownToken::new(),
             distribution_f,
             worker_queue_size,
+            update_limit: update_queue_limit.map(|limit| Arc::new(Semaphore::new(limit))),
             workers: HashMap::new(),
             default_worker: None,
             current_number_of_active_workers: Default::default(),
@@ -315,6 +346,7 @@ pub struct Dispatcher<R, Err, Key> {
 
     distribution_f: fn(&Update) -> Option<Key>,
     worker_queue_size: usize,
+    update_limit: Option<Arc<Semaphore>>,
     current_number_of_active_workers: Arc<AtomicU32>,
     max_number_of_active_workers: Arc<AtomicU32>,
     // Tokio TX channel parts associated with chat IDs that consume updates sequentially.
@@ -330,8 +362,20 @@ pub struct Dispatcher<R, Err, Key> {
     state: ShutdownToken,
 }
 
+/// An update together with the permit that counts it against the global
+/// queued/running limit (see [`DispatcherBuilder::update_queue_limit`]).
+///
+/// The permit is released when the update is no longer queued or running:
+/// it is dropped after the handler completes (including a contained handler
+/// panic), when the worker task processing the update is cancelled, or when
+/// the update is reported undeliverable.
+struct UpdateWithPermit {
+    update: Update,
+    permit: Option<OwnedSemaphorePermit>,
+}
+
 struct Worker {
-    tx: tokio::sync::mpsc::Sender<Update>,
+    tx: tokio::sync::mpsc::Sender<UpdateWithPermit>,
     handle: tokio::task::JoinHandle<()>,
     is_waiting: Arc<AtomicBool>,
 }
@@ -369,6 +413,7 @@ where
             worker_error_handler: LoggingErrorHandler::new(),
             ctrlc_handler: false,
             worker_queue_size: DEFAULT_WORKER_QUEUE_SIZE,
+            update_queue_limit: None,
             distribution_f: default_distribution_function,
         }
     }
@@ -588,11 +633,28 @@ where
             }
         };
 
-        match self.try_dispatch_update(key.clone(), upd).await {
+        // Acquire the global queued/running permit before queueing the
+        // update. When the limit is reached this blocks the dispatching
+        // loop, applying backpressure to the update source. The permit
+        // travels with the update and is released when it is no longer
+        // queued or running.
+        let permit = match &self.update_limit {
+            Some(semaphore) => Some(
+                semaphore
+                    .clone()
+                    .acquire_owned()
+                    .await
+                    .expect("the update limit semaphore is never closed"),
+            ),
+            None => None,
+        };
+        let item = UpdateWithPermit { update: upd, permit };
+
+        match self.try_dispatch_update(key.clone(), item).await {
             Ok(()) => {}
-            Err((update, first_termination)) => {
+            Err((item, first_termination)) => {
                 // The worker task died; the retry below spawns a fresh worker.
-                match self.try_dispatch_update(key, update).await {
+                match self.try_dispatch_update(key, item).await {
                     Ok(()) => {
                         // The fresh worker accepted the update; report the
                         // death of the original worker through the dispatcher
@@ -603,10 +665,12 @@ where
                         )
                         .await;
                     }
-                    Err((update, retry_termination)) => {
+                    Err((item, retry_termination)) => {
                         // The replacement worker also stopped before accepting
                         // the update. Report the undeliverable update through
                         // the dispatcher error policy instead of panicking.
+                        // Dropping the item releases its queued/running permit.
+                        let UpdateWithPermit { update, permit } = item;
                         report_worker_error(
                             &self.worker_error_handler,
                             WorkerError::UpdateUndeliverable {
@@ -616,6 +680,7 @@ where
                             },
                         )
                         .await;
+                        drop(permit);
                     }
                 }
             }
@@ -631,8 +696,8 @@ where
     async fn try_dispatch_update(
         &mut self,
         key: Option<Key>,
-        update: Update,
-    ) -> Result<(), (Update, WorkerTermination)> {
+        item: UpdateWithPermit,
+    ) -> Result<(), (UpdateWithPermit, WorkerTermination)> {
         let worker = match key {
             Some(ref key) => {
                 if !self.workers.contains_key(key) {
@@ -648,7 +713,7 @@ where
             }
         };
 
-        match worker.tx.send(update).await {
+        match worker.tx.send(item).await {
             Ok(()) => {
                 // Put the worker back so that updates for the same key keep
                 // their order.
@@ -662,12 +727,15 @@ where
                 }
                 Ok(())
             }
-            Err(SendError(update)) => {
+            Err(SendError(item)) => {
                 // The channel is closed, which means the worker task has
                 // terminated. Learn why it stopped so that the caller can
-                // spawn a fresh worker and retry the dispatch.
+                // spawn a fresh worker and retry the dispatch. The item's
+                // permit is kept for the retry, so the update stays counted
+                // against the global limit until it is delivered or reported
+                // undeliverable.
                 let termination = await_worker_termination(worker.handle).await;
-                Err((update, termination))
+                Err((item, termination))
             }
         }
     }
@@ -838,14 +906,14 @@ fn spawn_worker<Err>(
 where
     Err: Send + Sync + 'static,
 {
-    let (tx, mut rx) = tokio::sync::mpsc::channel(queue_size);
+    let (tx, mut rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
     let is_waiting = Arc::new(AtomicBool::new(true));
     let is_waiting_local = Arc::clone(&is_waiting);
 
     let deps = Arc::new(deps);
 
     let handle = tokio::spawn(async move {
-        while let Some(update) = rx.recv().await {
+        while let Some(item) = rx.recv().await {
             is_waiting_local.store(false, Ordering::Relaxed);
             let _active_worker = ActiveWorkerGuard::new(
                 &current_number_of_active_workers,
@@ -860,6 +928,10 @@ where
 
             // Catch panics per update so that a panicking handler cannot
             // terminate the worker task together with the queued updates.
+            // The item's permit is held for the duration of processing and
+            // released afterwards; if this task is cancelled mid-processing,
+            // the permit is released when the task future is dropped.
+            let UpdateWithPermit { update, permit } = item;
             handle_update_catching_panics(
                 update,
                 Arc::clone(&deps.dependencies),
@@ -867,6 +939,7 @@ where
                 default_handler,
                 error_handler,
                 worker_error_handler,
+                permit,
             )
             .await;
 
@@ -881,11 +954,11 @@ fn spawn_default_worker<Err>(deps: WorkerDeps<Err>, queue_size: usize) -> Worker
 where
     Err: Send + Sync + 'static,
 {
-    let (tx, rx) = tokio::sync::mpsc::channel(queue_size);
+    let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
 
     let deps = Arc::new(deps);
 
-    let handle = tokio::spawn(ReceiverStream::new(rx).for_each_concurrent(None, move |update| {
+    let handle = tokio::spawn(ReceiverStream::new(rx).for_each_concurrent(None, move |item| {
         let deps = Arc::clone(&deps);
         let handler = Arc::clone(&deps.handler);
         let default_handler = Arc::clone(&deps.default_handler);
@@ -895,7 +968,9 @@ where
         async move {
             // Catch panics per update so that a panicking handler cannot
             // cancel the sibling updates processed concurrently by this
-            // worker.
+            // worker. The item's permit is held for the duration of
+            // processing and released afterwards.
+            let UpdateWithPermit { update, permit } = item;
             handle_update_catching_panics(
                 update,
                 Arc::clone(&deps.dependencies),
@@ -903,6 +978,7 @@ where
                 default_handler,
                 error_handler,
                 worker_error_handler,
+                permit,
             )
             .await;
         }
@@ -942,6 +1018,10 @@ async fn handle_update_catching_panics<Err>(
     default_handler: DefaultHandler,
     error_handler: Arc<dyn ErrorHandler<Err> + Send + Sync>,
     worker_error_handler: Arc<dyn ErrorHandler<WorkerError> + Send + Sync>,
+    // Counts the update against the global queued/running limit for as long
+    // as this future is alive; dropped together with it, including on a
+    // contained handler panic.
+    _permit: Option<OwnedSemaphorePermit>,
 ) where
     Err: Send + Sync + 'static,
 {
@@ -1140,6 +1220,8 @@ mod tests {
 
     use teloxide_core::Bot;
     use tokio::sync::Notify;
+
+    use std::time::Duration;
 
     use crate::types::UpdateId;
 
@@ -1691,7 +1773,7 @@ mod tests {
     /// A worker factory that produces workers with an already-closed channel,
     /// simulating a worker task that died right after being spawned.
     fn dead_worker_factory(_deps: WorkerDeps<Infallible>) -> Worker {
-        let (tx, rx) = tokio::sync::mpsc::channel::<Update>(1);
+        let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
         drop(rx);
         let handle = tokio::spawn(async {});
         Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
@@ -1767,6 +1849,173 @@ mod tests {
         drop(state);
 
         gate.add_permits(5);
+    }
+
+    #[tokio::test]
+    async fn update_queue_limit_bounds_concurrent_updates() {
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+
+        let mut dispatcher = Dispatcher::<_, Infallible, _>::builder(
+            Bot::new("test"),
+            gated_handler(Arc::clone(&state), Arc::clone(&gate)),
+        )
+        .distribution_function(|_| None::<()>)
+        .update_queue_limit(2)
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let dispatching = tokio::spawn(async move {
+            for id in 1..=5 {
+                dispatcher
+                    .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
+                    .await;
+            }
+        });
+
+        // The first two updates enter handlers; the third blocks the
+        // dispatching loop on the global limit (backpressure).
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 2).await;
+        tokio::task::yield_now().await;
+        {
+            let state = state.lock().expect("test mutex is not poisoned");
+            assert_eq!(state.started, 2);
+            assert_eq!(state.max_running, 2);
+            assert_eq!(state.running, 2);
+        }
+
+        // Release everything; the remaining updates must keep the global
+        // bound while flowing through.
+        gate.add_permits(5);
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 5).await;
+        gate.add_permits(5);
+        dispatching.await.expect("the dispatching task panicked");
+
+        let state = state.lock().expect("test mutex is not poisoned");
+        assert_eq!(
+            state.entered,
+            vec![UpdateId(1), UpdateId(2), UpdateId(3), UpdateId(4), UpdateId(5)]
+        );
+        assert_eq!(state.max_running, 2);
+        assert_eq!(state.running, 0);
+    }
+
+    #[tokio::test]
+    async fn update_queue_limit_is_released_on_handler_panic() {
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+
+        let mut dispatcher = Dispatcher::<_, Infallible, _>::builder(
+            Bot::new("test"),
+            dptree::entry().endpoint(dptree::di::Asyncify({
+                let seen_updates = Arc::clone(&seen_updates);
+                move |update: Update| -> Result<(), Infallible> {
+                    seen_updates.lock().expect("test mutex is not poisoned").push(update.id);
+                    if update.id == UpdateId(1) {
+                        panic!("test: handler panic under the global limit");
+                    }
+                    Ok(())
+                }
+            })),
+        )
+        .distribution_function(|_| None::<()>)
+        .update_queue_limit(1)
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+
+        // The limit is 1 and the first handler panicked: processing the
+        // second update must still acquire the released permit. With a leak,
+        // this would hang; the timeout turns the leak into a failure.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.process_update::<Infallible, _>(Ok(update(2)), &listener_error_handler),
+        )
+        .await
+        .expect("the global limit permit must be released after a handler panic");
+
+        wait_until(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 2).await;
+        assert_eq!(
+            *seen_updates.lock().expect("test mutex is not poisoned"),
+            vec![UpdateId(1), UpdateId(2)]
+        );
+    }
+
+    #[tokio::test]
+    async fn update_queue_limit_is_released_on_undeliverable_update() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+
+        let mut dispatcher =
+            Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), dptree::entry())
+                .worker_error_handler(test_policy(&policy_errors))
+                .update_queue_limit(1)
+                .build();
+        dispatcher.set_worker_factory(dead_worker_factory);
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        // Both the original and the replacement worker are dead on arrival,
+        // so the update is reported undeliverable, releasing its permit.
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+
+        // With a permit leak, this second dispatch would hang on the global
+        // limit; the timeout turns the leak into a failure.
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.process_update::<Infallible, _>(Ok(update(2)), &listener_error_handler),
+        )
+        .await
+        .expect("the global limit permit must be released after an undeliverable update");
+
+        let policy_errors = policy_errors.lock().expect("test mutex is not poisoned");
+        assert_eq!(policy_errors.len(), 2);
+        assert!(matches!(policy_errors[0], WorkerError::UpdateUndeliverable { .. }));
+        assert!(matches!(policy_errors[1], WorkerError::UpdateUndeliverable { .. }));
+    }
+
+    #[tokio::test]
+    async fn update_queue_limit_is_released_on_worker_cancellation() {
+        use tokio::sync::Semaphore;
+
+        let state = Arc::new(Mutex::new(GatedState::default()));
+        let gate = Arc::new(Semaphore::new(0));
+
+        let deps = WorkerDeps::<Infallible> {
+            dependencies: Arc::new(DependencyMap::new()),
+            handler: Arc::new(gated_handler(Arc::clone(&state), Arc::clone(&gate))),
+            default_handler: Arc::new(|_| Box::pin(async {})),
+            error_handler: LoggingErrorHandler::new(),
+            worker_error_handler: LoggingErrorHandler::new(),
+        };
+
+        let semaphore = Arc::new(Semaphore::new(1));
+        let worker =
+            spawn_worker(deps, Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)), 1);
+
+        let permit = semaphore.clone().acquire_owned().await.expect("semaphore is open");
+        worker
+            .tx
+            .send(UpdateWithPermit { update: update(1), permit: Some(permit) })
+            .await
+            .expect("the worker channel is open");
+
+        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 1).await;
+
+        // Cancelling the worker task mid-processing must release the update's
+        // permit; otherwise the global limit would leak a slot per cancel.
+        worker.handle.abort();
+
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while semaphore.available_permits() < 1 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("the permit must be released when the worker task is cancelled");
     }
 
     #[tokio::test]

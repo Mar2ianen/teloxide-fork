@@ -6,6 +6,13 @@ a decision. This does not imply replacing focused getters, open extension
 traits, or independent flags wholesale. Review the invariant before choosing
 an enum; keep public API and behavior unchanged in refactors.
 
+Compatibility applies to contracts that users and the protocol actually
+depend on, not every intermediate implementation choice. A temporary adapter
+introduced in this fork is not a permanent constraint. When a single clear
+implementation can replace parallel paths, remove the adapter after testing
+the affected public and wire contracts. If a necessary fix changes an
+observable contract, review that change separately from a refactor.
+
 ## Message user traversal
 
 An exhaustive Rust match checks variants. The separate schema check catches

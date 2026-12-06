@@ -21,6 +21,8 @@ pub enum InputMessageContent {
     Invoice(InputMessageContentInvoice),
     Widget(crate::types::InputWidgetMessageContent),
     SharedWidget(crate::types::InputSharedWidgetMessageContent),
+    /// Outgoing rich content. It can be serialized for a request, but the
+    /// rich-message shape is not supported by this enum's deserializer.
     Rich(InputRichMessageContent),
 }
 

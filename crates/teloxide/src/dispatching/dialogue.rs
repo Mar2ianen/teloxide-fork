@@ -198,6 +198,12 @@ where
     /// If there is no dialogue, a fresh `D::default()` is stored and the same
     /// value is returned, so the returned state always matches the persisted
     /// one even if `Default::default` is nondeterministic.
+    ///
+    /// Initialization is not atomic: two concurrent `get_or_default` calls on
+    /// an empty storage may both store a (possibly different) default, last
+    /// write wins, and each call returns the value it stored itself. Callers
+    /// that need a single initialization point must synchronize externally;
+    /// atomic initialization is planned for Storage v2.
     pub async fn get_or_default(&self) -> Result<D, S::Error>
     where
         D: Default + Clone,

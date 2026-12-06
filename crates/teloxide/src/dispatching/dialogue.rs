@@ -207,10 +207,19 @@ where
 
 /// Enters a dialogue context.
 ///
-/// If `TELOXIDE_DIALOGUE_BEHAVIOUR` environmental variable exists and is equal
-/// to "default", this function will not panic if it can't get the dialogue (if,
-/// for example, the state enum was updated). Setting the value to "panic" will
-/// return the initial behaviour.
+/// If [`Dialogue::get_or_default`] fails (e.g. because the storage is
+/// unavailable, or the state enum was updated and the stored state can no
+/// longer be decoded), the behaviour depends on the
+/// `TELOXIDE_DIALOGUE_BEHAVIOUR` environmental variable:
+///
+/// - unset or `"panic"`: the error is logged and the update is dropped;
+/// - `"default"`: a fresh default dialogue is stored and the update proceeds
+///   with it; if storing fails as well, the failure is swallowed and the update
+///   is dropped;
+/// - any other value: panics.
+///
+/// Note that `"panic"` is a legacy name: it currently logs and drops the update
+/// instead of panicking, mirroring the behaviour when the variable is unset.
 ///
 /// A call to this function is the same as `dptree::entry().enter_dialogue()`.
 ///

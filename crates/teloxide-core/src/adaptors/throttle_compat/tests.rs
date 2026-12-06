@@ -1203,6 +1203,33 @@ async fn compat_retry_after_penalizes_globally_and_retries() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn compat_no_retry_returns_error_but_globally_freezes_another_chat() {
+    let settings = Settings { limits: default_limits(), ..<_>::default() }.no_retry();
+    let (compat, actor) = ThrottleCompat::with_settings(
+        FakeBot::ok().failing_first(1, Duration::from_secs(3)),
+        settings,
+    );
+    let actor = tokio::spawn(actor);
+    let start = tokio::time::Instant::now();
+    let error = tokio::time::timeout(
+        Duration::from_secs(1),
+        compat.send_message("first").chat_id(ChatId(1)),
+    )
+    .await
+    .expect("retry-disabled request must complete before the freeze ends")
+    .unwrap_err();
+    assert!(matches!(error, RequestError::RetryAfter(_)));
+    assert_eq!(start.elapsed(), Duration::ZERO);
+
+    let next = compat.send_message("second").chat_id(ChatId(2)).into_future();
+    tokio::pin!(next);
+    assert!(tokio::time::timeout(Duration::from_secs(2), &mut next).await.is_err());
+    tokio::time::timeout(Duration::from_secs(2), &mut next).await.unwrap().unwrap();
+    assert_eq!(start.elapsed(), Duration::from_secs(3));
+    actor.abort();
+}
+
+#[tokio::test(start_paused = true)]
 async fn compat_on_queue_full_notifies_and_sends_everything() {
     let mut limits = default_limits();
     limits.messages_per_sec_chat = 30;

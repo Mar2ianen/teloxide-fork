@@ -96,7 +96,10 @@ fn test_rust_objects() {
             object: "MaybeInaccessibleMessage".to_owned(),
             field_name: "date".to_owned(),
         },
-        Exception::IgnoreFieldRequiredName { field_name: "file_size".to_owned() },
+        Exception::IgnoreFieldRequiredObjectName {
+            object: "PassportFile".to_owned(),
+            field_name: "file_size".to_owned(),
+        },
         Exception::IgnoreFieldName { field_name: "source".to_owned() },
         Exception::IgnoreFieldName { field_name: "sticker_type".to_owned() },
         Exception::IgnoreFieldName { field_name: "transaction_type".to_owned() },

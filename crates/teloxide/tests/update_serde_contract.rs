@@ -177,3 +177,30 @@ fn cbor_unknown_content_rejects_recursively_duplicated_keys() {
 
     assert!(serde_cbor::from_slice::<Update>(&wire).is_err());
 }
+
+#[test]
+fn native_cbor_file_metadata_preserves_wide_integers_and_missing_sizes() {
+    use teloxide::types::Document;
+
+    let fixture = object([
+        ("file_id", CborValue::Text("document".to_owned())),
+        ("file_unique_id", CborValue::Text("unique".to_owned())),
+        ("file_size", CborValue::Integer((1 << 52) - 1)),
+        (
+            "thumbnail",
+            object([
+                ("file_id", CborValue::Text("thumbnail".to_owned())),
+                ("file_unique_id", CborValue::Text("unique-thumb".to_owned())),
+                ("width", CborValue::Integer(1)),
+                ("height", CborValue::Integer(1)),
+            ]),
+        ),
+    ]);
+    let bytes = serde_cbor::to_vec(&fixture).unwrap();
+    let document: Document = serde_cbor::from_slice(&bytes).unwrap();
+    assert_eq!(document.file.size, Some((1 << 52) - 1));
+    assert_eq!(document.thumbnail.as_ref().unwrap().file.size, None);
+    let output: CborValue =
+        serde_cbor::from_slice(&serde_cbor::to_vec(&document).unwrap()).unwrap();
+    assert_eq!(output, fixture);
+}

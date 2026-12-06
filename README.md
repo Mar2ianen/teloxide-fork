@@ -27,6 +27,13 @@ entity-offset mapping and strict entity parser; see the
 [teloxide release notes](docs/releases/0.21.0-rc.3.md). Fork-specific runtime
 layers remain opt-in features documented below.
 
+## Platform support
+
+Native Rust is the primary supported environment. WebAssembly (WASM) is not
+currently an actively maintained target or a required CI gate. Existing
+compatibility is preserved where practical; see the
+[platform support policy](STABILITY.md#platform-support).
+
 ## Highlights
 
  - **Declarative design.** `teloxide` is based upon [`dptree`], a functional [chain of responsibility] pattern that allows you to express pipelines of message processing in a highly declarative and extensible style.

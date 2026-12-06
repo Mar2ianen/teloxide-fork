@@ -542,13 +542,16 @@ PY
 expect_failure get-or-default-source-change \
   'source changed since.*extract|stale' lean_check
 
-# The embedded u64 wrapper DELEGATES to the canonical independent spec
-# (Teloxide.GetOrDefault.freshPolicy), so a change to that spec must invalidate
-# the refinement itself. The drift renames the canonical definition while
-# keeping the spec file self-consistent: for a generic-a pair-identity policy
-# every same-signature body is semantically equal, so the decisive drift is
-# breaking the canonical link -- the delegating wrapper must fail to compile
-# (unknown constant) instead of quietly keeping a self-contained copy proven.
+# LINK-INTEGRITY negative test (scope: the canonical link, NOT semantics).
+# The embedded u64 wrapper delegates to the canonical independent spec
+# (Teloxide.GetOrDefault.freshPolicy). This drift renames the canonical
+# definition while keeping the spec file self-consistent: for a generic-α
+# pair-identity policy every same-signature body is semantically equal, so
+# this scenario does not demonstrate rejection of a wrong store/return
+# result. It proves only that the refinement cannot survive a broken
+# canonical link: some delegating proof site (wrapper or bridge) must fail
+# with an unknown-identifier diagnostic, instead of a self-contained copy
+# staying proven. Matcher is anchored to that diagnostic.
 restore_files
 python3 - "$dialogue_spec" <<'PY'
 from pathlib import Path
@@ -569,8 +572,94 @@ path.write_text(
     text.replace(old_thm, "    freshPolicyCanonicalDrift fresh = (fresh, fresh) := rfl", 1)
 )
 PY
-expect_failure get-or-default-spec-drift \
-  'unknown constant.*GetOrDefault\.freshPolicy|Teloxide\.GetOrDefault\.freshPolicy' lean_check
+expect_failure get-or-default-spec-link-drift \
+  'unknown (identifier|constant).*GetOrDefault\.freshPolicy' lean_check
+
+# SEMANTIC negative test: a well-typed canonical spec that is wrong for the
+# extracted model must fail the actual refinement proof -- not a stale hash
+# and not an unresolved name. The drift specializes the u64 behavior of the
+# canonical definition through a WrongSlot instance whose return slot is the
+# bit-complement of the stored slot (never equal to it). Everything else
+# stays untouched: the embedding wrapper keeps delegating (the instance
+# satisfies its elaboration), the bridge stays rfl, the extraction lock stays
+# fresh -- the only thing left to fail is the refinement proof itself.
+restore_files
+python3 - "$dialogue_spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)"""
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical freshPolicy definition")
+text = text.replace(old, """class WrongSlot (α : Type) where
+  twist : α → α
+
+instance : WrongSlot Aeneas.Std.U64 where
+  twist x := { bv := ~~~x.bv }
+
+def freshPolicy {α : Type} [WrongSlot α] (fresh : α) : α × α :=
+  (fresh, WrongSlot.twist fresh)""", 1)
+old_thm = """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} (fresh : α) :
+    freshPolicy fresh = (fresh, fresh) := rfl"""
+if old_thm not in text:
+    raise SystemExit("expected exactly one canonical pair-identity theorem")
+path.write_text(text.replace(old_thm, """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} [WrongSlot α] (fresh : α) :
+    freshPolicy fresh = (fresh, WrongSlot.twist fresh) := rfl""", 1))
+PY
+# The check records the failed proof state instead of exiting non-zero, so
+# the scenario asserts the record itself: exactly the drifted refinement is
+# "failed" in the lock, and the strict build then rejects the crate.
+restore_files
+python3 - "$dialogue_spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)"""
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical freshPolicy definition")
+text = text.replace(old, """class WrongSlot (α : Type) where
+  twist : α → α
+
+instance : WrongSlot Aeneas.Std.U64 where
+  twist x := { bv := ~~~x.bv }
+
+def freshPolicy {α : Type} [WrongSlot α] (fresh : α) : α × α :=
+  (fresh, WrongSlot.twist fresh)""", 1)
+old_thm = """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} (fresh : α) :
+    freshPolicy fresh = (fresh, fresh) := rfl"""
+if old_thm not in text:
+    raise SystemExit("expected exactly one canonical pair-identity theorem")
+path.write_text(text.replace(old_thm, """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} [WrongSlot α] (fresh : α) :
+    freshPolicy fresh = (fresh, WrongSlot.twist fresh) := rfl""", 1))
+PY
+run_success get-or-default-semantic-drift-check lean_check
+python3 - "$lock" <<'PY'
+from pathlib import Path
+import sys
+
+lock = Path(sys.argv[1]).read_text()
+for block in lock.split("[[model]]"):
+    if "crate::model_fresh_policy_u64" in block:
+        if 'status = "failed"' not in block:
+            raise SystemExit(
+                "expected the drifted refinement to be recorded as failed"
+            )
+        break
+else:
+    raise SystemExit("model_fresh_policy_u64 not found in the lock")
+PY
+expect_failure get-or-default-semantic-drift-strict-build \
+  'not proved|failed' strict_build
 
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files

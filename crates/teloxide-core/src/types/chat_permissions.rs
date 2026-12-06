@@ -407,27 +407,42 @@ mod tests {
 
     #[test]
     fn omitted_permissions_inherit_and_explicit_values_win() {
+        let options = [None, Some(false), Some(true)];
         for pin in [false, true] {
             for send in [false, true] {
-                for explicit in [None, Some(false), Some(true)] {
+                for (topics, tag, reactions) in options.into_iter().flat_map(|topics| {
+                    options.into_iter().flat_map(move |tag| {
+                        options.into_iter().map(move |reactions| (topics, tag, reactions))
+                    })
+                }) {
                     let mut wire = serde_json::json!({
                         "can_send_messages": send,
                         "can_pin_messages": pin,
                         "can_send_photos": true,
                     });
-                    if let Some(value) = explicit {
-                        wire["can_manage_topics"] = value.into();
-                        wire["can_edit_tag"] = value.into();
-                        wire["can_react_to_messages"] = value.into();
+                    for (field, value) in [
+                        ("can_manage_topics", topics),
+                        ("can_edit_tag", tag),
+                        ("can_react_to_messages", reactions),
+                    ] {
+                        if let Some(value) = value {
+                            wire[field] = value.into();
+                        }
                     }
                     let permissions: ChatPermissions =
                         serde_json::from_str(&wire.to_string()).unwrap();
                     assert_eq!(permissions.can_send_messages(), send);
                     assert_eq!(permissions.can_pin_messages(), pin);
                     assert!(permissions.can_send_photos());
-                    assert_eq!(permissions.can_manage_topics(), explicit.unwrap_or(pin));
-                    assert_eq!(permissions.can_edit_tag(), explicit.unwrap_or(pin));
-                    assert_eq!(permissions.can_react_to_messages(), explicit.unwrap_or(send));
+                    assert_eq!(
+                        [
+                            permissions.can_manage_topics(),
+                            permissions.can_edit_tag(),
+                            permissions.can_react_to_messages(),
+                        ],
+                        [topics.unwrap_or(pin), tag.unwrap_or(pin), reactions.unwrap_or(send)],
+                        "wire input: {wire}"
+                    );
 
                     let stored = serde_json::to_value(&permissions).unwrap();
                     assert_eq!(stored["can_manage_topics"], permissions.can_manage_topics());

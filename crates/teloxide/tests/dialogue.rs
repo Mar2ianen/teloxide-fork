@@ -24,7 +24,7 @@ use std::{
 
 use teloxide::{
     dispatching::{
-        dialogue::{enter, GetChatId, Storage},
+        dialogue::{enter, Dialogue, GetChatId, Storage},
         DpHandlerDescription,
     },
     dptree,
@@ -259,4 +259,32 @@ fn enter_dialogue_behaviour_on_storage_error() {
     run_scenario("default_recoverable", Some("default"));
     run_scenario("default_unrecoverable", Some("default"));
     run_scenario("bogus", Some("bogus"));
+}
+
+/// RUN-06 (red; the fix is pending an API decision): on an empty storage,
+/// `get_or_default` must return exactly the state it stored, even when
+/// `D::default()` is nondeterministic. Ignored until the owner picks between
+/// the candidate fixes (a public `D: Clone` bound vs. other options).
+#[tokio::test]
+#[ignore = "RUN-06 fix pending an API decision"]
+async fn get_or_default_returns_the_stored_default() {
+    let storage = Arc::new(FakeStorage::default());
+    let dialogue = Dialogue::new(storage.clone(), ChatId(42));
+
+    let returned = dialogue.get_or_default().await.unwrap();
+    let stored = storage.stored().expect("default dialogue must be stored");
+
+    assert_eq!(returned, stored);
+}
+
+/// RUN-06 (green): a write error while storing the default must be returned to
+/// the caller.
+#[tokio::test]
+async fn get_or_default_propagates_write_errors() {
+    let storage =
+        Arc::new(FakeStorage { fail_update: AtomicBool::new(true), ..Default::default() });
+    let dialogue = Dialogue::new(storage.clone(), ChatId(42));
+
+    assert!(dialogue.get_or_default().await.is_err());
+    assert!(storage.stored().is_none());
 }

@@ -6,6 +6,8 @@ mod wire_policy;
 mod message_policy;
 #[path = "update_policy.rs"]
 mod update_policy;
+#[path = "get_or_default.rs"]
+mod get_or_default;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -105,6 +107,44 @@ pub fn model_byte_range_in(
     length: usize,
 ) -> Option<(usize, usize)> {
     utf16_offset::byte_range_in(boundaries, offset, length)
+}
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.GetOrDefault", "LeanRustGen.Model.teloxide_utf16_verification.Types"])]
+    pub mod get_or_default_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    /- The generic decision semantics live in `Teloxide.GetOrDefault.resolve`
+       (Spec/GetOrDefault.lean). This wrapper bridges the independent spec to
+       the extracted u64 model representation. -/
+    def resolve (existing : Option Std.U64) (fresh : Std.U64) :
+        teloxide_utf16_verification.Decision :=
+      match existing with
+      | some a => .Existing a
+      | none => .Fresh fresh
+    "#
+}
+
+/// Mirror of the production outcome with its payload, so the Lean
+/// specification can state the value-passthrough contract of RUN-06.
+#[derive(Clone, Debug, PartialEq, Eq, lean_rust::Model)]
+pub enum Decision {
+    Existing(u64),
+    Fresh(u64),
+}
+
+#[lean_rust::model(
+    refines = get_or_default_spec::resolve
+)]
+pub fn model_decide_u64(
+    existing: Option<u64>,
+    fresh: u64,
+) -> Decision {
+    match get_or_default::decide(existing, fresh) {
+        get_or_default::Lookup::Existing(d) => Decision::Existing(d),
+        get_or_default::Lookup::Fresh(f) => Decision::Fresh(f),
+    }
 }
 
 #[lean_rust::model(

@@ -3,11 +3,13 @@ import Proofs.Utf16
 import Proofs.MessagePolicy
 import Proofs.UpdatePolicy
 import Proofs.ParseModePolicy
+import Proofs.GetOrDefault
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
   #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
-    `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.ParseModePolicy]
+    `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.ParseModePolicy,
+    `Spec.GetOrDefault, `Proofs.GetOrDefault]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -35,7 +37,7 @@ private def utf16TheoremEnvironmentMarker
 
 /-!
 Kernel-reported axiom audit for every public theorem in the UTF-16 and NedoBot
-wire-policy specifications, Aeneas bridge, and production refinement proofs.
+wire-policy specifications, dialogue get_or_default decision, Aeneas bridge, and production refinement proofs.
 Keep this list in sync with verification/utf16/expected-lean-axioms.toml; the
 Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
@@ -105,6 +107,10 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.model_update_id_value.proof.refines
 #print axioms teloxide_utf16_verification.model_stored_update_action.proof.refines
 #print axioms teloxide_utf16_verification.model_quarantine_ids_match.proof.refines
+#print axioms teloxide_utf16_verification.model_decide_u64.proof.refines
+#print axioms teloxide_utf16_verification.get_or_default_spec.resolve.bridge
+#print axioms Teloxide.GetOrDefault.resolve_fresh_stored_and_returned
+#print axioms Teloxide.GetOrDefault.resolve_existing_passthrough
 
 /-!
 Discover source theorems by their defining module and declaration range,

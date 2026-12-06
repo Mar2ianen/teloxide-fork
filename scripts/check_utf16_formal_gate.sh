@@ -526,7 +526,7 @@ expect_failure update-policy-source-change \
 # only: changing the helper body invalidates the extraction lock, so the stale
 # extraction cannot pass the strict build. It is NOT a semantic rejection --
 # for the u64 instance the mutated tuple is observationally equivalent, and
-# rejection of the policy itself is covered by the spec-drift scenario below.
+# rejection of the policy itself is covered by the semantic drift scenario below.
 restore_files
 python3 - "$production_dialogue" <<'PY'
 from pathlib import Path
@@ -584,6 +584,7 @@ expect_failure get-or-default-spec-link-drift \
 # satisfies its elaboration), the bridge stays rfl, the extraction lock stays
 # fresh -- the only thing left to fail is the refinement proof itself.
 restore_files
+cp -p "$lock" "$tmp/baseline.lock"
 python3 - "$dialogue_spec" <<'PY'
 from pathlib import Path
 import sys
@@ -614,49 +615,46 @@ PY
 # The check records the failed proof state instead of exiting non-zero, so
 # the scenario asserts the record itself: exactly the drifted refinement is
 # "failed" in the lock, and the strict build then rejects the crate.
-restore_files
-python3 - "$dialogue_spec" <<'PY'
-from pathlib import Path
-import sys
-
-path = Path(sys.argv[1])
-text = path.read_text()
-old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
-  (fresh, fresh)"""
-if text.count(old) != 1:
-    raise SystemExit("expected exactly one canonical freshPolicy definition")
-text = text.replace(old, """class WrongSlot (α : Type) where
-  twist : α → α
-
-instance : WrongSlot Aeneas.Std.U64 where
-  twist x := { bv := ~~~x.bv }
-
-def freshPolicy {α : Type} [WrongSlot α] (fresh : α) : α × α :=
-  (fresh, WrongSlot.twist fresh)""", 1)
-old_thm = """@[utf16_audit]
-theorem freshPolicy_stored_equals_returned {α : Type} (fresh : α) :
-    freshPolicy fresh = (fresh, fresh) := rfl"""
-if old_thm not in text:
-    raise SystemExit("expected exactly one canonical pair-identity theorem")
-path.write_text(text.replace(old_thm, """@[utf16_audit]
-theorem freshPolicy_stored_equals_returned {α : Type} [WrongSlot α] (fresh : α) :
-    freshPolicy fresh = (fresh, WrongSlot.twist fresh) := rfl""", 1))
-PY
 run_success get-or-default-semantic-drift-check lean_check
-python3 - "$lock" <<'PY'
-from pathlib import Path
+python3 - "$lock" "$tmp/baseline.lock" <<'PY'
 import sys
+import tomllib
+from pathlib import Path
 
-lock = Path(sys.argv[1]).read_text()
-for block in lock.split("[[model]]"):
-    if "crate::model_fresh_policy_u64" in block:
-        if 'status = "failed"' not in block:
-            raise SystemExit(
-                "expected the drifted refinement to be recorded as failed"
-            )
-        break
-else:
-    raise SystemExit("model_fresh_policy_u64 not found in the lock")
+def states(path):
+    data = tomllib.loads(Path(path).read_text())
+    out = {}
+    for model in data.get("model", []):
+        rust = model["rust"]
+        for obligation in model.get("obligation", []):
+            key = (rust, obligation["label"], obligation["spec"])
+            out[key] = obligation["status"]
+    return out
+
+baseline = states(sys.argv[2])
+current = states(sys.argv[1])
+if set(baseline) != set(current):
+    raise SystemExit("lock obligation identities drifted from the baseline")
+failed = [
+    key for key in baseline
+    if baseline[key] == "proved" and current[key] != "proved"
+]
+expected_failure = (
+    "crate::model_fresh_policy_u64",
+    "refines",
+    "get_or_default_spec.freshPolicy",
+)
+unexpected = [key for key in failed if key != expected_failure]
+if unexpected:
+    raise SystemExit(f"unexpected obligation failures: {unexpected}")
+if current[expected_failure] != "failed":
+    raise SystemExit(
+        f"expected {expected_failure} to be recorded as failed, "
+        f"found {current[expected_failure]!r}"
+    )
+for key, status in current.items():
+    if key != expected_failure and status != "proved":
+        raise SystemExit(f"obligation {key} is no longer proved: {status!r}")
 PY
 expect_failure get-or-default-semantic-drift-strict-build \
   'not proved|failed' strict_build

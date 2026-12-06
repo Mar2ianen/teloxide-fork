@@ -6,6 +6,8 @@ mod wire_policy;
 mod message_policy;
 #[path = "update_policy.rs"]
 mod update_policy;
+#[path = "get_or_default.rs"]
+mod get_or_default;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -105,6 +107,36 @@ pub fn model_byte_range_in(
     length: usize,
 ) -> Option<(usize, usize)> {
     utf16_offset::byte_range_in(boundaries, offset, length)
+}
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.GetOrDefault"])]
+    pub mod get_or_default_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    /- The store/return policy lives in `Teloxide.GetOrDefault.freshPolicy`
+       (Spec/GetOrDefault.lean). This wrapper DELEGATES to that canonical
+       definition (α instantiated to the extracted u64 model type) instead
+       of restating its body, so the refinement obligation below depends on
+       the exact canonical spec: a change to the independent spec changes
+       this wrapper and invalidates the refinement. -/
+    def freshPolicy (fresh : Std.U64) : Std.U64 × Std.U64 :=
+      Teloxide.GetOrDefault.freshPolicy (α := Std.U64) fresh
+    "#
+}
+
+/// Pinned instance of the production store/return policy
+/// (`get_or_default::fresh_policy`, generic in the dialogue type): both
+/// result slots carry the same single default at the `u64` verification
+/// instance. This pins the pair identity of the policy only; persistence
+/// semantics for arbitrary production `D: Clone` (well-behaved `Clone`,
+/// storage round-trip effects) are outside the proved domain.
+#[lean_rust::model(
+    refines = get_or_default_spec::fresh_policy
+)]
+pub fn model_fresh_policy_u64(default: u64) -> (u64, u64) {
+    get_or_default::fresh_policy(default)
 }
 
 #[lean_rust::model(

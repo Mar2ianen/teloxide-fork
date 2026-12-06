@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `Dialogue::get_or_default` now stores the same value it returns:
+  `D::default()` is constructed exactly once, so a nondeterministic
+  `Default` can no longer diverge between the saved and the handed-out
+  state. This requires `D: Clone`; derive `Clone` on your dialogue type (or
+  construct and clone the default yourself) to migrate.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
   Add `photo: None` to existing struct literals that do not provide it.
   `Message::photo()` and `filter_photo` now also match live-photo messages

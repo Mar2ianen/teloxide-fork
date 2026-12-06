@@ -40,6 +40,24 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/Utf16.lean:307"
 
 [[model]]
+rust = "crate::model_fresh_policy_u64"
+lean = "teloxide_utf16_verification.model_fresh_policy_u64"
+items = [
+  { rust = "crate::get_or_default::fresh_policy", hash = "sha256:afc71f9aae0c5ed54b42dd3964c6067a464e0c5548826cdd8f495f6f15614912" },
+  { rust = "crate::model_fresh_policy_u64", hash = "sha256:b45f2371d5357d40f7cb4de778fe8f8c7709cf3fc88f3850686b00f33d91679e" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "get_or_default_spec.freshPolicy"
+spec_block = "crate::get_or_default_spec"
+spec_hash = "sha256:9ca67dfc35fbf7b2342757f928cd43eb357f2550e5ca14db388aeff53a2183fc"
+hash = "sha256:32f2a449fbbbd7b12d304c091d9a47faa44955cd64f4297726c0cff4b20482de"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/GetOrDefault.lean:29"
+
+[[model]]
 rust = "crate::model_select_actor_shape"
 lean = "teloxide_utf16_verification.model_select_actor_shape"
 items = [

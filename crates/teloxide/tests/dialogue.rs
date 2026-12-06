@@ -96,6 +96,35 @@ impl GetChatId for Upd {
 
 const ENV: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 
+/// Sets `TELOXIDE_DIALOGUE_BEHAVIOUR` for the duration of a test and restores
+/// the previous value (present or absent) on drop, so the process-global
+/// environment is not leaked to unrelated tests. The `enter` branch selection
+/// itself is covered without any env mutation by the pure `behaviour_on_error`
+/// unit test in `src/dispatching/dialogue.rs`; this integration test is
+/// currently the only one touching the variable.
+struct EnvVarGuard(Option<std::ffi::OsString>);
+
+impl EnvVarGuard {
+    /// Creates the guard and sets the variable; `None` removes it.
+    fn set(value: Option<&str>) -> Self {
+        let previous = std::env::var_os(ENV);
+        match value {
+            Some(v) => std::env::set_var(ENV, v),
+            None => std::env::remove_var(ENV),
+        }
+        Self(previous)
+    }
+}
+
+impl Drop for EnvVarGuard {
+    fn drop(&mut self) {
+        match &self.0 {
+            Some(v) => std::env::set_var(ENV, v),
+            None => std::env::remove_var(ENV),
+        }
+    }
+}
+
 /// Builds the [`enter`] handler with an endpoint that records the state it was
 /// invoked with; `None` means the update was dropped.
 type Seen = Arc<Mutex<Option<State>>>;
@@ -120,6 +149,10 @@ async fn dispatch_enter(
 /// for every value of `TELOXIDE_DIALOGUE_BEHAVIOUR`.
 #[tokio::test]
 async fn enter_dialogue_behaviour_on_storage_error() {
+    // The test mutates the process-global env variable: restore the previous
+    // value on exit.
+    let _env = EnvVarGuard::set(None);
+
     // 1. Unset env (the default) and 2. "panic": the error is logged and the
     // update is dropped -- the handler does not run.
     for value in [None, Some("panic")] {
@@ -169,6 +202,4 @@ async fn enter_dialogue_behaviour_on_storage_error() {
         .await;
     let err = joined.expect_err("env bogus: the handler must panic");
     assert!(err.is_panic(), "env bogus: expected a panic, got {err:?}");
-
-    std::env::remove_var(ENV);
 }

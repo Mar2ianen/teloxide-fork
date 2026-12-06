@@ -261,12 +261,9 @@ fn enter_dialogue_behaviour_on_storage_error() {
     run_scenario("bogus", Some("bogus"));
 }
 
-/// RUN-06 (red; the fix is pending an API decision): on an empty storage,
-/// `get_or_default` must return exactly the state it stored, even when
-/// `D::default()` is nondeterministic. Ignored until the owner picks between
-/// the candidate fixes (a public `D: Clone` bound vs. other options).
+/// RUN-06: on an empty storage, `get_or_default` must return exactly the state
+/// it stored, even when `D::default()` is nondeterministic.
 #[tokio::test]
-#[ignore = "RUN-06 fix pending an API decision"]
 async fn get_or_default_returns_the_stored_default() {
     let storage = Arc::new(FakeStorage::default());
     let dialogue = Dialogue::new(storage.clone(), ChatId(42));

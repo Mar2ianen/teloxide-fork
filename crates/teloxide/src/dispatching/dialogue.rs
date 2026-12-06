@@ -195,18 +195,19 @@ where
     /// Like [`Dialogue::get`] but returns a default value if there is no
     /// dialogue.
     ///
-    /// Note: the returned value is a fresh `D::default()` that may differ from
-    /// the one stored, if `Default::default` is nondeterministic. See the
-    /// `dialogue` integration tests (audit RUN-06) for a reproducer.
+    /// If there is no dialogue, a fresh `D::default()` is stored and the same
+    /// value is returned, so the returned state always matches the persisted
+    /// one even if `Default::default` is nondeterministic.
     pub async fn get_or_default(&self) -> Result<D, S::Error>
     where
-        D: Default,
+        D: Default + Clone,
     {
         match self.get().await? {
             Some(d) => Ok(d),
             None => {
-                self.storage.clone().update_dialogue(self.chat_id, D::default()).await?;
-                Ok(D::default())
+                let default = D::default();
+                self.storage.clone().update_dialogue(self.chat_id, default.clone()).await?;
+                Ok(default)
             }
         }
     }

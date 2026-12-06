@@ -58,6 +58,13 @@ pub struct Options {
     ///
     /// Default - `teloxide` will generate a random token.
     pub secret_token: Option<String>,
+
+    /// Maximum number of updates buffered between the webhook server and the
+    /// update listener, before the server starts answering `503` to Telegram
+    /// (which makes it retry the delivery later).
+    ///
+    /// Default - 1024.
+    pub update_queue_capacity: usize,
 }
 
 impl Options {
@@ -73,6 +80,7 @@ impl Options {
             max_connections: None,
             drop_pending_updates: false,
             secret_token: None,
+            update_queue_capacity: 1024,
         }
     }
 
@@ -117,6 +125,13 @@ impl Options {
         check_secret(token.as_bytes()).expect("Invalid secret token");
 
         Self { secret_token: Some(token), ..self }
+    }
+
+    /// Set the maximum number of updates buffered between the webhook server
+    /// and the update listener. Once the buffer is full, the server answers
+    /// `503` to Telegram, which then retries the delivery later.
+    pub fn update_queue_capacity(self, v: usize) -> Self {
+        Self { update_queue_capacity: v, ..self }
     }
 
     /// Returns `self.secret_token`, generating a new one if it's `None`.

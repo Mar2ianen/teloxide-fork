@@ -160,10 +160,10 @@ pub fn axum_no_setup(
         update_listeners::{webhooks::tuple_first_mut, StatefulListener},
     };
     use axum::{response::IntoResponse, routing::post};
-    use tokio_stream::wrappers::UnboundedReceiverStream;
+    use tokio_stream::wrappers::ReceiverStream;
     use tower_http::trace::TraceLayer;
 
-    let (tx, rx): (UpdateSender, _) = mpsc::unbounded_channel();
+    let (tx, rx): (UpdateSender, _) = mpsc::channel(options.update_queue_capacity);
 
     async fn telegram_request(
         State(WebhookState { secret, flag, mut tx }): State<WebhookState>,
@@ -192,7 +192,21 @@ pub fn axum_no_setup(
                 // `teloxide_core::net::request::deserialize_update_response`.
                 restore_raw_update(&mut update, &input);
 
-                tx.send(Ok(update)).expect("Cannot send an incoming update from the webhook")
+                // The queue is bounded: a full queue answers 503 so that
+                // Telegram retries the delivery later instead of letting the
+                // bot's memory grow without a limit. A closed receiver (the
+                // listener was dropped) must not panic the handler either.
+                match tx.try_send(Ok(update)) {
+                    Ok(()) => {}
+                    Err(mpsc::error::TrySendError::Full(_)) => {
+                        log::warn!("Webhook update queue is full, asking Telegram to retry");
+                        return StatusCode::SERVICE_UNAVAILABLE;
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        log::error!("Webhook update receiver is closed, update dropped");
+                        return StatusCode::SERVICE_UNAVAILABLE;
+                    }
+                }
             }
             Err(error) => {
                 log::error!(
@@ -218,7 +232,7 @@ pub fn axum_no_setup(
             secret: options.secret_token,
         });
 
-    let stream = UnboundedReceiverStream::new(rx);
+    let stream = ReceiverStream::new(rx);
 
     // FIXME: this should support `hint_allowed_updates()`
     let listener = StatefulListener::new(
@@ -251,7 +265,7 @@ fn restore_raw_update(update: &mut Update, input: &str) {
     }
 }
 
-type UpdateSender = mpsc::UnboundedSender<Result<Update, std::convert::Infallible>>;
+type UpdateSender = mpsc::Sender<Result<Update, std::convert::Infallible>>;
 type UpdateCSender = ClosableSender<Result<Update, std::convert::Infallible>>;
 
 #[derive(Clone)]
@@ -263,7 +277,7 @@ struct WebhookState {
 
 /// A terrible workaround to drop axum extension
 struct ClosableSender<T> {
-    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::UnboundedSender<T>>>>,
+    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::Sender<T>>>>,
 }
 
 impl<T> Clone for ClosableSender<T> {
@@ -273,11 +287,11 @@ impl<T> Clone for ClosableSender<T> {
 }
 
 impl<T> ClosableSender<T> {
-    fn new(sender: mpsc::UnboundedSender<T>) -> Self {
+    fn new(sender: mpsc::Sender<T>) -> Self {
         Self { origin: std::sync::Arc::new(std::sync::RwLock::new(Some(sender))) }
     }
 
-    fn get(&self) -> Option<mpsc::UnboundedSender<T>> {
+    fn get(&self) -> Option<mpsc::Sender<T>> {
         self.origin.read().unwrap().clone()
     }
 

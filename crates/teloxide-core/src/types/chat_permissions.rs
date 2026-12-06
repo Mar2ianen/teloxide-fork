@@ -464,8 +464,10 @@ mod tests {
     fn historical_omissions_cannot_preserve_explicit_denials() {
         // Old serialization omitted false reaction and tag bits. The same bytes
         // can also be a Telegram object where those permissions inherit.
-        let historical = r#"{"can_send_messages":true,"can_pin_messages":true}"#;
+        let historical =
+            r#"{"can_send_messages":true,"can_pin_messages":true,"can_manage_topics":false}"#;
         let decoded: ChatPermissions = serde_json::from_str(historical).unwrap();
+        assert!(!decoded.can_manage_topics());
         assert!(decoded.can_react_to_messages());
         assert!(decoded.can_edit_tag());
 

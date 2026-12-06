@@ -461,6 +461,28 @@ mod tests {
     }
 
     #[test]
+    fn historical_omissions_cannot_preserve_explicit_denials() {
+        // Old serialization omitted false reaction and tag bits. The same bytes
+        // can also be a Telegram object where those permissions inherit.
+        let historical = r#"{"can_send_messages":true,"can_pin_messages":true}"#;
+        let decoded: ChatPermissions = serde_json::from_str(historical).unwrap();
+        assert!(decoded.can_react_to_messages());
+        assert!(decoded.can_edit_tag());
+
+        let explicit = r#"{
+            "can_send_messages":true,"can_pin_messages":true,
+            "can_react_to_messages":false,"can_edit_tag":false
+        }"#;
+        let denied: ChatPermissions = serde_json::from_str(explicit).unwrap();
+        assert!(!denied.can_react_to_messages());
+        assert!(!denied.can_edit_tag());
+        let serialized = serde_json::to_value(&denied).unwrap();
+        assert_eq!(serialized["can_react_to_messages"], false);
+        assert_eq!(serialized["can_edit_tag"], false);
+        assert_eq!(serde_json::from_value::<ChatPermissions>(serialized).unwrap(), denied);
+    }
+
+    #[test]
     fn null_is_not_an_omitted_permission() {
         for field in ["can_manage_topics", "can_edit_tag", "can_react_to_messages"] {
             let wire = serde_json::json!({(field): null});

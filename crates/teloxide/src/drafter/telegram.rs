@@ -2251,7 +2251,7 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let server = thread::spawn(move || {
             let mut requests = Vec::new();
-            for index in 0..6 {
+            for index in 0..10 {
                 let deadline = std::time::Instant::now() + Duration::from_secs(5);
                 let mut stream = loop {
                     match listener.accept() {
@@ -2266,20 +2266,37 @@ mod tests {
                 stream.set_nonblocking(false).unwrap();
                 stream.set_write_timeout(Some(Duration::from_secs(5))).unwrap();
                 requests.push(read_mock_request(&mut stream));
-                let body = match index {
-                    0 => {
-                        r#"{"ok":true,"result":{"message_id":42,"date":0,"chat":{"id":1,"type":"private","first_name":"Test"},"text":"preview"}}"#
+                let message_id = if index < 5 { 42 } else { 43 };
+                let (status, body) = match index % 5 {
+                    0 | 1 => {
+                        let text = if index % 5 == 0 { "preview" } else { "preview edited" };
+                        (
+                            "200 OK",
+                            serde_json::json!({
+                                "ok": true,
+                                "result": {
+                                    "message_id": message_id,
+                                    "date": 1700000000,
+                                    "chat": {"id": 1, "type": "private", "first_name": "Test"},
+                                    "text": text
+                                }
+                            })
+                            .to_string(),
+                        )
                     }
-                    3 => {
-                        r#"{"ok":true,"result":{"message_id":43,"date":0,"chat":{"id":1,"type":"private","first_name":"Test"},"text":"preview"}}"#
-                    }
-                    _ => {
-                        r#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}"#
-                    }
+                    3 => (
+                        "400 Bad Request",
+                        r#"{"ok":false,"error_code":400,"description":"Bad Request: message to edit not found"}"#.to_owned(),
+                    ),
+                    // Repeated edit, or deliberate fault injection on a fresh send.
+                    _ => (
+                        "400 Bad Request",
+                        r#"{"ok":false,"error_code":400,"description":"Bad Request: message is not modified: specified new message content and reply markup are exactly the same as a current content and reply markup of the message"}"#.to_owned(),
+                    ),
                 };
                 write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: \
                      {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
                     body
@@ -2310,52 +2327,68 @@ mod tests {
         request[start..].split("\r\n").next().unwrap().to_owned()
     }
 
+    async fn exercise_status_preview<B>(mut backend: B, mut fresh: B, id: MessageId)
+    where
+        B: DrafterBackend<Preview = String, Error = DrafterRequestError>,
+    {
+        backend.update("preview".to_owned()).await.unwrap();
+        assert_eq!(backend.preview_message_id(), Some(id));
+        backend.update("preview edited".to_owned()).await.unwrap();
+        assert_eq!(backend.preview_message_id(), Some(id));
+        backend.update("preview edited".to_owned()).await.unwrap();
+        assert_eq!(backend.preview_message_id(), Some(id));
+
+        let error = backend.update("missing preview".to_owned()).await.unwrap_err();
+        assert!(matches!(
+            error,
+            DrafterRequestError::Inner(RequestError::Api(ApiError::MessageToEditNotFound))
+        ));
+        assert_eq!(backend.preview_message_id(), Some(id));
+
+        // Synthetic first-send fault: only an edit may normalize this error.
+        let error = fresh.update("first send".to_owned()).await.unwrap_err();
+        assert!(is_message_not_modified(&error));
+        assert_eq!(fresh.preview_message_id(), None);
+    }
+
     #[tokio::test]
     async fn status_text_and_rich_preview_send_then_edit_the_same_message() {
         let (api_url, server) = status_test_server();
         let bot = Bot::new("123:test").set_api_url(api_url.parse().unwrap());
 
-        let mut text = StatusThenTextBackend::new(bot.clone(), ChatId(1));
-        text.update("text preview".to_owned()).await.unwrap();
-        assert_eq!(text.preview_message_id, Some(MessageId(42)));
-        text.update("text preview edited".to_owned()).await.unwrap();
-        assert_eq!(text.preview_message_id, Some(MessageId(42)));
-        let mut text_first_send = StatusThenTextBackend::new(bot.clone(), ChatId(1));
-        let error = text_first_send.update("first send".to_owned()).await.unwrap_err();
-        assert!(is_message_not_modified(&error));
-        assert_eq!(text_first_send.preview_message_id, None);
-
-        let mut rich = StatusThenRichBackend::new(bot.clone(), ChatId(1));
-        rich.update("rich preview".to_owned()).await.unwrap();
-        assert_eq!(rich.preview_message_id, Some(MessageId(43)));
-        rich.update("rich preview edited".to_owned()).await.unwrap();
-        assert_eq!(rich.preview_message_id, Some(MessageId(43)));
-        let mut rich_first_send = StatusThenRichBackend::new(bot, ChatId(1));
-        let error = rich_first_send.update("first send".to_owned()).await.unwrap_err();
-        assert!(is_message_not_modified(&error));
-        assert_eq!(rich_first_send.preview_message_id, None);
+        exercise_status_preview(
+            StatusThenTextBackend::new(bot.clone(), ChatId(1)),
+            StatusThenTextBackend::new(bot.clone(), ChatId(1)),
+            MessageId(42),
+        )
+        .await;
+        exercise_status_preview(
+            StatusThenRichBackend::new(bot.clone(), ChatId(1)),
+            StatusThenRichBackend::new(bot, ChatId(1)),
+            MessageId(43),
+        )
+        .await;
 
         let requests = server.join().unwrap();
-        let paths: Vec<_> = requests
-            .iter()
-            .map(|request| {
-                String::from_utf8_lossy(request).lines().next().unwrap().to_ascii_lowercase()
-            })
-            .collect();
-        assert!(paths[0].contains("/sendmessage "));
-        assert!(paths[1].contains("/editmessagetext "));
-        assert!(paths[2].contains("/sendmessage "));
-        assert!(paths[3].contains("/sendmessage "));
-        assert!(paths[4].contains("/editmessagetext "));
-        assert!(paths[5].contains("/sendmessage "));
-        assert_eq!(request_field(&requests[1], "message_id"), "42");
-        assert_eq!(request_field(&requests[4], "message_id"), "43");
-        assert_eq!(request_field(&requests[0], "text"), "text preview");
-        assert_eq!(request_field(&requests[1], "text"), "text preview edited");
-        assert_eq!(request_field(&requests[2], "text"), "first send");
-        assert_eq!(request_field(&requests[3], "text"), "rich preview");
-        assert_eq!(request_field(&requests[4], "text"), "rich preview edited");
-        assert_eq!(request_field(&requests[5], "text"), "first send");
+        assert_eq!(requests.len(), 10);
+        for (group, id) in requests.chunks_exact(5).zip(["42", "43"]) {
+            let expected = [
+                ("/sendmessage ", "preview"),
+                ("/editmessagetext ", "preview edited"),
+                ("/editmessagetext ", "preview edited"),
+                ("/editmessagetext ", "missing preview"),
+                ("/sendmessage ", "first send"),
+            ];
+            for (request, (method, text)) in group.iter().zip(expected) {
+                let path = String::from_utf8_lossy(request);
+                assert!(path.lines().next().unwrap().to_ascii_lowercase().contains(method));
+                assert_eq!(request_field(request, "chat_id"), "1");
+                assert_eq!(request_field(request, "text"), text);
+                if method == "/editmessagetext " {
+                    assert_eq!(request_field(request, "message_id"), id);
+                }
+            }
+        }
     }
 
     #[test]

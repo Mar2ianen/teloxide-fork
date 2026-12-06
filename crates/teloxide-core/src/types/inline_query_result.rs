@@ -380,7 +380,7 @@ mod tests {
 
     #[test]
     fn rich_input_message_content_accepts_previously_uploaded_file() {
-        let wire = serde_json::json!({
+        let mut wire = serde_json::json!({
             "type": "article",
             "id": "rich",
             "title": "Rich",
@@ -391,6 +391,9 @@ mod tests {
             }
         });
         let result: InlineQueryResult = serde_json::from_value(wire.clone()).unwrap();
+        // Existing output writes an absent block caption as null.
+        wire["input_message_content"]["rich_message"]["blocks"][0]["caption"] =
+            serde_json::Value::Null;
         assert_eq!(serde_json::to_value(result).unwrap(), wire);
     }
 

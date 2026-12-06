@@ -161,7 +161,20 @@ impl<'de> Deserialize<'de> for InputRichMessage {
             skip_entity_detection: Option<bool>,
         }
 
-        let wire = Wire::deserialize(deserializer)?;
+        struct WireMap;
+        impl<'de> de::Visitor<'de> for WireMap {
+            type Value = Wire;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a rich message object")
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Wire, A::Error> {
+                Wire::deserialize(de::value::MapAccessDeserializer::new(map))
+            }
+        }
+
+        let wire = deserializer.deserialize_map(WireMap)?;
         let mut message = match (wire.blocks, wire.html, wire.markdown) {
             (Some(blocks), None, None) => Self::blocks(blocks),
             (None, Some(html), None) => Self::html(html),
@@ -732,6 +745,7 @@ mod tests {
     fn rich_decoding_rejects_missing_or_conflicting_sources_and_invalid_tags() {
         for wire in [
             r#"{}"#,
+            r#"[null,"html",null,null,null,null]"#,
             r#"{"html":"text","blocks":[]}"#,
             r#"{"blocks":[{"type":"unrecognized"}]}"#,
             r#"{"blocks":[{"type":"paragraph","type":"paragraph","text":"text"}]}"#,

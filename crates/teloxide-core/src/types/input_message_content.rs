@@ -21,29 +21,8 @@ pub enum InputMessageContent {
     Invoice(InputMessageContentInvoice),
     Widget(crate::types::InputWidgetMessageContent),
     SharedWidget(crate::types::InputSharedWidgetMessageContent),
+    /// Rich content. Standalone JSON cannot resolve multipart attachment names.
     Rich(InputRichMessageContent),
-}
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum LegacyInputMessageContent {
-    Text(InputMessageContentText),
-    Location(InputMessageContentLocation),
-    Venue(InputMessageContentVenue),
-    Contact(InputMessageContentContact),
-    Invoice(InputMessageContentInvoice),
-}
-
-impl From<LegacyInputMessageContent> for InputMessageContent {
-    fn from(value: LegacyInputMessageContent) -> Self {
-        match value {
-            LegacyInputMessageContent::Text(value) => Self::Text(value),
-            LegacyInputMessageContent::Location(value) => Self::Location(value),
-            LegacyInputMessageContent::Venue(value) => Self::Venue(value),
-            LegacyInputMessageContent::Contact(value) => Self::Contact(value),
-            LegacyInputMessageContent::Invoice(value) => Self::Invoice(value),
-        }
-    }
 }
 
 impl<'de> Deserialize<'de> for InputMessageContent {
@@ -52,28 +31,50 @@ impl<'de> Deserialize<'de> for InputMessageContent {
         D: serde::Deserializer<'de>,
     {
         use serde::de::Error;
-        let value = serde_json::Value::deserialize(deserializer)?;
-        let html = value.get("html").is_some();
-        let shared = value.get("widget_id").is_some();
-        let legacy =
-            ["message_text", "latitude", "longitude", "phone_number", "prices", "rich_message"]
-                .iter()
-                .any(|key| value.get(key).is_some());
-        if (html && shared) || ((html || shared) && legacy) {
-            return Err(D::Error::custom("widget content must select exactly one message shape"));
+        use serde_json::Value;
+
+        // Buffer once for field-order independence and duplicate detection.
+        // Select a shape before invoking exactly one concrete typed decoder.
+        let crate::types::UniqueJsonValue(value) =
+            crate::types::UniqueJsonValue::deserialize(deserializer)?;
+        let fields = value
+            .as_object()
+            .ok_or_else(|| D::Error::custom("input message content must be an object"))?;
+        let has = |key| fields.contains_key(key);
+        let venue =
+            ["address", "foursquare_id", "foursquare_type", "google_place_id", "google_place_type"]
+                .into_iter()
+                .any(has)
+                || ((has("latitude") || has("longitude")) && has("title"));
+
+        type Decode = fn(Value) -> serde_json::Result<InputMessageContent>;
+        let shapes: [(bool, Decode); 8] = [
+            (has("message_text"), |v| serde_json::from_value(v).map(Self::Text)),
+            (!venue && (has("latitude") || has("longitude")), |v| {
+                serde_json::from_value(v).map(Self::Location)
+            }),
+            (venue, |v| serde_json::from_value(v).map(Self::Venue)),
+            (has("phone_number") || has("first_name"), |v| {
+                serde_json::from_value(v).map(Self::Contact)
+            }),
+            (["prices", "payload", "currency", "provider_token"].into_iter().any(has), |v| {
+                serde_json::from_value(v).map(Self::Invoice)
+            }),
+            (has("html"), |v| serde_json::from_value(v).map(Self::Widget)),
+            (has("widget_id"), |v| serde_json::from_value(v).map(Self::SharedWidget)),
+            (has("rich_message"), |v| serde_json::from_value(v).map(Self::Rich)),
+        ];
+        let mut selected =
+            shapes.into_iter().filter_map(|(present, decode)| present.then_some(decode));
+        let decode = selected
+            .next()
+            .ok_or_else(|| D::Error::custom("input message content has no recognized shape"))?;
+        if selected.next().is_some() {
+            return Err(D::Error::custom("input message content has conflicting shapes"));
         }
-        if html {
-            return serde_json::from_value(value).map(Self::Widget).map_err(D::Error::custom);
-        }
-        if shared {
-            return serde_json::from_value(value).map(Self::SharedWidget).map_err(D::Error::custom);
-        }
-        serde_json::from_value::<LegacyInputMessageContent>(value)
-            .map(Into::into)
-            .map_err(D::Error::custom)
+        decode(value).map_err(D::Error::custom)
     }
 }
-
 impl InputFileLike for InputMessageContent {
     fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
         if let Self::Rich(value) = self {
@@ -676,6 +677,83 @@ mod tests {
             ])));
 
         assert_eq!(content, content.clone());
+    }
+
+    #[test]
+    fn typed_input_message_core_shapes_decode_without_roundtrip_loss() {
+        let cases = [
+            r#"{"message_text":"text","future_field":1}"#,
+            r#"{"latitude":1.25,"longitude":2.5}"#,
+            r#"{"latitude":1.25,"longitude":2.5,"title":"Venue","address":"address"}"#,
+            r#"{"phone_number":"+123","first_name":"Name"}"#,
+            r#"{"title":"Title","description":"Description","payload":"pay","currency":"XTR","prices":[{"label":"item","amount":1}]}"#,
+            r#"{"html":"<p>Widget</p>","caption":"caption"}"#,
+            r#"{"widget_id":"id","chat_data":"data"}"#,
+        ];
+        for (index, wire) in cases.into_iter().enumerate() {
+            let expected: serde_json::Value = serde_json::from_str(wire).unwrap();
+            let content: InputMessageContent = serde_json::from_str(wire).unwrap();
+            let kind = match content {
+                InputMessageContent::Text(_) => 0,
+                InputMessageContent::Location(_) => 1,
+                InputMessageContent::Venue(_) => 2,
+                InputMessageContent::Contact(_) => 3,
+                InputMessageContent::Invoice(_) => 4,
+                InputMessageContent::Widget(_) => 5,
+                InputMessageContent::SharedWidget(_) => 6,
+                InputMessageContent::Rich(_) => 7,
+            };
+            assert_eq!(kind, index);
+            let mut expected = expected;
+            expected.as_object_mut().unwrap().remove("future_field");
+            assert_eq!(serde_json::to_value(content).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn typed_input_message_rich_is_the_eighth_shape() {
+        let wire = serde_json::json!({
+            "rich_message": {
+                "html": "<p>Example</p>",
+                "is_rtl": false
+            }
+        });
+        let content: InputMessageContent = serde_json::from_value(wire.clone()).unwrap();
+        assert!(matches!(content, InputMessageContent::Rich(_)));
+        assert_eq!(serde_json::to_value(content).unwrap(), wire);
+    }
+
+    #[test]
+    fn typed_input_message_shapes_do_not_fall_back() {
+        for wire in [
+            r#"{"html":"widget","widget_id":null}"#,
+            r#"{"rich_message":{"html":"rich"},"message_text":"legacy"}"#,
+            r#"{"phone_number":"+123","first_name":"user","message_text":"text"}"#,
+            r#"{"latitude":1.25,"longitude":2.5,"title":"incomplete venue"}"#,
+            r#"{"latitude":1.25,"longitude":2.5,"title":"invoice","prices":[]}"#,
+            r#"{"message_text":"first","message_text":"second"}"#,
+        ] {
+            assert!(serde_json::from_str::<InputMessageContent>(wire).is_err(), "{wire}");
+        }
+    }
+
+    #[test]
+    fn typed_input_message_location_and_venue_keep_fractional_fields() {
+        let wire = r#"{"longitude":2.5,"latitude":1.25,"horizontal_accuracy":3.75}"#;
+        let content: InputMessageContent = serde_json::from_str(wire).unwrap();
+        let InputMessageContent::Location(location) = content else {
+            panic!("expected Location");
+        };
+        assert_eq!((location.latitude, location.longitude), (1.25, 2.5));
+        assert_eq!(location.horizontal_accuracy, Some(3.75));
+
+        let wire = r#"{"address":"address","longitude":2.5,"latitude":1.25,"title":"Venue"}"#;
+        let content: InputMessageContent = serde_json::from_str(wire).unwrap();
+        let InputMessageContent::Venue(venue) = content else {
+            panic!("expected Venue");
+        };
+        assert_eq!((venue.latitude, venue.longitude), (1.25, 2.5));
+        assert_eq!(venue.address, "address");
     }
 
     #[test]

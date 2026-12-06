@@ -6,7 +6,7 @@ use futures::{
 use once_cell::sync::OnceCell;
 use rc_box::ArcBox;
 use reqwest::{multipart::Part, Body};
-use serde::Serialize;
+use serde::{de, Deserialize, Deserializer, Serialize};
 use takecell::TakeCell;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, ReadBuf},
@@ -47,6 +47,44 @@ enum InnerFile {
 }
 
 use InnerFile::*;
+
+/// Decodes the standalone JSON representation of a file reference. A
+/// multipart attachment name does not contain its bytes or identify a local
+/// path.
+pub(crate) fn deserialize_file_reference<'de, D>(deserializer: D) -> Result<InputFile, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    parse_file_reference(String::deserialize(deserializer)?)
+}
+
+pub(crate) fn deserialize_optional_file_reference<'de, D>(
+    deserializer: D,
+) -> Result<Option<InputFile>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    Option::<String>::deserialize(deserializer)?.map(parse_file_reference).transpose()
+}
+
+fn parse_file_reference<E: de::Error>(value: String) -> Result<InputFile, E> {
+    match url::Url::parse(&value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => {
+            Ok(InputFile::url(url))
+        }
+        Ok(url) if url.scheme() == "attach" => {
+            Err(E::custom("attach:// references require separately supplied multipart bytes"))
+        }
+        Err(url::ParseError::RelativeUrlWithoutBase)
+            if !value.is_empty()
+                && !value.contains(['/', '\\', ':'])
+                && !value.chars().any(|ch| ch.is_control() || ch.is_whitespace()) =>
+        {
+            Ok(InputFile::file_id(types::FileId(value)))
+        }
+        _ => Err(E::custom("expected a Telegram file ID or an HTTP(S) URL")),
+    }
+}
 
 /// The source category of an [`InputFile`].
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

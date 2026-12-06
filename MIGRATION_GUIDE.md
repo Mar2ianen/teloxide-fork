@@ -3,6 +3,19 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — persisted chat permissions
+
+Telegram objects with omitted `can_react_to_messages` or `can_edit_tag`
+now inherit `can_send_messages` or `can_pin_messages`, respectively. Explicit
+`false` still denies the permission. Older Teloxide versions also omitted
+those two fields when serializing explicit denials, so stored unversioned JSON
+can no longer distinguish denial from Telegram inheritance. The new decoder
+applies the Telegram contract; it does not guess the original intent.
+If your application persisted permissions itself, re-encode or migrate them
+with explicit booleans only when trusted provenance or the old effective
+permissions are available. Do not blanket-convert missing fields to `false`
+in data that may have come directly from Telegram.
+
 ### teloxide-core (next integration) — forward-compatible message decoding
 
 `MessageKind` now has an `Unknown` variant for unrecognized message content.

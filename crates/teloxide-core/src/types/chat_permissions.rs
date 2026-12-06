@@ -1,4 +1,4 @@
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Not;
 
 bitflags::bitflags! {
@@ -271,22 +271,29 @@ struct ChatPermissionsRaw {
     #[serde(default, skip_serializing_if = "Not::not")]
     can_pin_messages: bool,
 
-    // HACK: do not `skip_serializing_if = "Not::not"`, from tg docs:
-    //       > If omitted defaults to the value of `can_pin_messages`
-    //       but we don't have two different values for "absent" and "false"...
-    //       or did they mean that `can_pin_messages` implies `can_manage_topics`?..
-    #[serde(default)]
-    can_manage_topics: bool,
+    // Omission inherits the related permission; false overrides it.
+    #[serde(default, deserialize_with = "present_bool", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schemars(with = "bool"))]
+    can_manage_topics: Option<bool>,
+    #[serde(default, deserialize_with = "present_bool", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schemars(with = "bool"))]
+    can_react_to_messages: Option<bool>,
+    #[serde(default, deserialize_with = "present_bool", skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(test, schemars(with = "bool"))]
+    can_edit_tag: Option<bool>,
+}
 
-    #[serde(default, skip_serializing_if = "Not::not")]
-    can_react_to_messages: bool,
-
-    #[serde(default, skip_serializing_if = "Not::not")]
-    can_edit_tag: bool,
+// Called only for present fields. An explicit null is not a wire boolean.
+fn present_bool<'de, D>(deserializer: D) -> Result<Option<bool>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    bool::deserialize(deserializer).map(Some)
 }
 
 impl From<ChatPermissions> for ChatPermissionsRaw {
     fn from(this: ChatPermissions) -> Self {
+        // Keep the effective booleans explicit so Telegram cannot reapply defaults.
         Self {
             can_send_messages: this.can_send_messages(),
             can_send_audios: this.can_send_audios(),
@@ -301,9 +308,9 @@ impl From<ChatPermissions> for ChatPermissionsRaw {
             can_change_info: this.can_change_info(),
             can_invite_users: this.can_invite_users(),
             can_pin_messages: this.can_pin_messages(),
-            can_manage_topics: this.can_manage_topics(),
-            can_react_to_messages: this.can_react_to_messages(),
-            can_edit_tag: this.can_edit_tag(),
+            can_manage_topics: Some(this.can_manage_topics()),
+            can_react_to_messages: Some(this.can_react_to_messages()),
+            can_edit_tag: Some(this.can_edit_tag()),
         }
     }
 }
@@ -370,14 +377,13 @@ impl From<ChatPermissionsRaw> for ChatPermissions {
         if can_pin_messages {
             this |= Self::PIN_MESSAGES;
         }
-        // FIXME: should we do `|| can_pin_messages` here? (the same tg doc weirdness)
-        if can_manage_topics {
+        if can_manage_topics.unwrap_or(can_pin_messages) {
             this |= Self::MANAGE_TOPICS
         }
-        if can_react_to_messages {
+        if can_react_to_messages.unwrap_or(can_send_messages) {
             this |= Self::REACT_TO_MESSAGES
         }
-        if can_edit_tag {
+        if can_edit_tag.unwrap_or(can_pin_messages) {
             this |= Self::EDIT_TAG
         }
 
@@ -394,19 +400,106 @@ mod tests {
         let permissions = ChatPermissions::SEND_MESSAGES
             | ChatPermissions::SEND_AUDIOS
             | ChatPermissions::PIN_MESSAGES;
-        let expected = r#"{"can_send_messages":true,"can_send_audios":true,"can_pin_messages":true,"can_manage_topics":false}"#;
+        let expected = r#"{"can_send_messages":true,"can_send_audios":true,"can_pin_messages":true,"can_manage_topics":false,"can_react_to_messages":false,"can_edit_tag":false}"#;
         let actual = serde_json::to_string(&permissions).unwrap();
         assert_eq!(expected, actual);
     }
 
     #[test]
-    fn deserialization() {
-        let json = r#"{"can_send_messages":true,"can_send_photos":true,"can_pin_messages":true}"#;
-        let expected = ChatPermissions::SEND_MESSAGES
-            | ChatPermissions::SEND_PHOTOS
-            | ChatPermissions::PIN_MESSAGES;
-        let actual = serde_json::from_str(json).unwrap();
-        assert_eq!(expected, actual);
+    fn omitted_permissions_inherit_and_explicit_values_win() {
+        let options = [None, Some(false), Some(true)];
+        for pin in [false, true] {
+            for send in [false, true] {
+                for (topics, tag, reactions) in options.into_iter().flat_map(|topics| {
+                    options.into_iter().flat_map(move |tag| {
+                        options.into_iter().map(move |reactions| (topics, tag, reactions))
+                    })
+                }) {
+                    let mut wire = serde_json::json!({
+                        "can_send_messages": send,
+                        "can_pin_messages": pin,
+                        "can_send_photos": true,
+                    });
+                    for (field, value) in [
+                        ("can_manage_topics", topics),
+                        ("can_edit_tag", tag),
+                        ("can_react_to_messages", reactions),
+                    ] {
+                        if let Some(value) = value {
+                            wire[field] = value.into();
+                        }
+                    }
+                    let permissions: ChatPermissions =
+                        serde_json::from_str(&wire.to_string()).unwrap();
+                    assert_eq!(permissions.can_send_messages(), send);
+                    assert_eq!(permissions.can_pin_messages(), pin);
+                    assert!(permissions.can_send_photos());
+                    assert_eq!(
+                        [
+                            permissions.can_manage_topics(),
+                            permissions.can_edit_tag(),
+                            permissions.can_react_to_messages(),
+                        ],
+                        [topics.unwrap_or(pin), tag.unwrap_or(pin), reactions.unwrap_or(send)],
+                        "wire input: {wire}"
+                    );
+
+                    let stored = serde_json::to_value(&permissions).unwrap();
+                    assert_eq!(stored["can_manage_topics"], permissions.can_manage_topics());
+                    assert_eq!(stored["can_edit_tag"], permissions.can_edit_tag());
+                    assert_eq!(
+                        stored["can_react_to_messages"],
+                        permissions.can_react_to_messages()
+                    );
+                    assert_eq!(
+                        serde_json::from_value::<ChatPermissions>(stored).unwrap(),
+                        permissions
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn historical_omissions_cannot_preserve_explicit_denials() {
+        // Old serialization omitted false reaction and tag bits. The same bytes
+        // can also be a Telegram object where those permissions inherit.
+        let historical =
+            r#"{"can_send_messages":true,"can_pin_messages":true,"can_manage_topics":false}"#;
+        let decoded: ChatPermissions = serde_json::from_str(historical).unwrap();
+        assert!(!decoded.can_manage_topics());
+        assert!(decoded.can_react_to_messages());
+        assert!(decoded.can_edit_tag());
+
+        let explicit = r#"{
+            "can_send_messages":true,"can_pin_messages":true,
+            "can_react_to_messages":false,"can_edit_tag":false
+        }"#;
+        let denied: ChatPermissions = serde_json::from_str(explicit).unwrap();
+        assert!(!denied.can_react_to_messages());
+        assert!(!denied.can_edit_tag());
+        let serialized = serde_json::to_value(&denied).unwrap();
+        assert_eq!(serialized["can_react_to_messages"], false);
+        assert_eq!(serialized["can_edit_tag"], false);
+        assert_eq!(serde_json::from_value::<ChatPermissions>(serialized).unwrap(), denied);
+    }
+
+    #[test]
+    fn null_is_not_an_omitted_permission() {
+        for field in ["can_manage_topics", "can_edit_tag", "can_react_to_messages"] {
+            let wire = serde_json::json!({(field): null});
+            assert!(serde_json::from_value::<ChatPermissions>(wire).is_err());
+        }
+    }
+
+    #[test]
+    fn inherited_permissions_schema_fields_are_optional_booleans() {
+        let schema = serde_json::to_value(schemars::schema_for!(ChatPermissions)).unwrap();
+        for field in ["can_manage_topics", "can_edit_tag", "can_react_to_messages"] {
+            assert_eq!(schema["properties"][field]["type"], "boolean");
+            assert!(schema["properties"][field].get("default").is_none());
+            assert!(!schema["required"].as_array().into_iter().flatten().any(|name| name == field));
+        }
     }
 
     #[test]

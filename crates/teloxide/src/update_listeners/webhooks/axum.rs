@@ -83,6 +83,14 @@ where
 /// [`axum::Router`] in an [mod@axum] server that is bound to
 /// [`options.address`].
 ///
+/// ## Composing with an application router
+///
+/// The returned router has already been supplied with its internal webhook
+/// state. Axum's `Router<S>` represents a router still missing state of type
+/// `S`. To merge it into an application router with its own state, use
+/// `webhook_router.with_state::<AppState>(())` before merging. See
+/// [`axum_no_setup`] for an example.
+///
 /// It may also be desired to use [`with_graceful_shutdown`] with the returned
 /// future in order to shutdown the server with the [`stop`] of the listener.
 ///
@@ -140,6 +148,37 @@ where
 
 /// Webhook implementation based on the [mod@axum] framework that doesn't
 /// perform any setup work.
+///
+/// ## Composing with an application router
+///
+/// The webhook router has no remaining state requirements. Supply its unit
+/// state while selecting the application's missing state type, then merge
+/// the routers. This keeps the private webhook state independent of the
+/// application's state.
+///
+/// ```
+/// use axum::{extract::State, routing::get, Router};
+/// use teloxide::update_listeners::webhooks::{axum_no_setup, Options};
+///
+/// #[derive(Clone)]
+/// struct AppState {
+///     name: String,
+/// }
+///
+/// async fn health(State(state): State<AppState>) -> String {
+///     state.name
+/// }
+///
+/// let options = Options::new(
+///     "127.0.0.1:8080".parse().unwrap(),
+///     "https://example.com/telegram".parse().unwrap(),
+/// );
+/// let (_listener, _stop, webhook_router) = axum_no_setup(options);
+/// let app: Router<AppState> = Router::new()
+///     .route("/health", get(health))
+///     .merge(webhook_router.with_state::<AppState>(()));
+/// let _ready: Router = app.with_state(AppState { name: "ready".into() });
+/// ```
 ///
 /// ## Note about the stop-future
 ///
@@ -315,6 +354,36 @@ impl<S> FromRequestParts<S> for XTelegramBotApiSecretToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn webhook_router_merges_with_application_state() {
+        use axum::{body::Body, http::Request, routing::get, Router};
+        use tower::ServiceExt;
+
+        #[derive(Clone)]
+        struct AppState(&'static str);
+
+        async fn health(State(state): State<AppState>) -> &'static str {
+            state.0
+        }
+
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.com/telegram".parse().unwrap(),
+        );
+        let (_listener, _stop, webhook_router) = axum_no_setup(options);
+        let app: Router<AppState> = Router::new()
+            .route("/health", get(health))
+            .merge(webhook_router.with_state::<AppState>(()));
+        let app: Router = app.with_state(AppState("ready"));
+        let response = app
+            .oneshot(Request::builder().uri("/health").body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), 32).await.unwrap();
+        assert_eq!(&body[..], b"ready");
+    }
 
     #[test]
     fn restored_error_update_keeps_payload_without_duplicating_id() {

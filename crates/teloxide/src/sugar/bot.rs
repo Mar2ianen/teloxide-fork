@@ -1,9 +1,24 @@
 //! Additions to [`Bot`].
 //!
 //! [`Bot`]: crate::Bot
-use futures::stream::{self, Stream, StreamExt};
+use futures::{
+    future,
+    stream::{self, Stream, StreamExt},
+};
 
 use crate::{prelude::*, types::*};
+
+/// An error while iterating over a bot's Telegram Star transactions.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum StarTransactionStreamError<E> {
+    /// A page could not be fetched.
+    #[error("failed to fetch Star transactions: {0}")]
+    Request(#[source] E),
+    /// The next offset does not fit in the client's `u32` request field.
+    #[error("Star transaction offset exceeds u32::MAX")]
+    OffsetOverflow,
+}
 
 /// Syntax sugar for [`Message`] manipulations.
 ///
@@ -111,7 +126,21 @@ pub trait BotMessagesExt: Requester {
     where
         C: Into<Recipient>;
 
+    /// Streams Star transactions in the order returned by Telegram.
+    ///
+    /// The stream stops at the first empty page or error, without reporting the
+    /// error. Use [`Self::try_iter_star_transactions`] to distinguish an error
+    /// from normal completion.
     fn iter_star_transactions(&self) -> impl Stream<Item = StarTransaction>;
+
+    /// Streams Star transactions in the order returned by Telegram until an
+    /// empty page.
+    ///
+    /// After yielding any transactions from the last successful page, reports a
+    /// request error or offset overflow once and terminates without retrying.
+    fn try_iter_star_transactions(
+        &self,
+    ) -> impl Stream<Item = Result<StarTransaction, StarTransactionStreamError<Self::Err>>>;
 }
 
 impl<R> BotMessagesExt for R
@@ -185,15 +214,55 @@ where
     }
 
     fn iter_star_transactions(&self) -> impl Stream<Item = StarTransaction> {
-        stream::unfold(0, move |state| async move {
-            let transactions: Result<StarTransactions, <R as Requester>::Err> =
-                self.get_star_transactions().offset(state).await;
+        self.try_iter_star_transactions().filter_map(|result| future::ready(result.ok()))
+    }
 
-            match transactions {
-                Ok(transactions) => Some((stream::iter(transactions.transactions), state + 100)),
-                Err(_) => None,
-            }
+    fn try_iter_star_transactions(
+        &self,
+    ) -> impl Stream<Item = Result<StarTransaction, StarTransactionStreamError<Self::Err>>> {
+        stream::unfold(Some(0), move |offset| async move {
+            let offset = offset?;
+            let (transactions, next_offset, error) =
+                match self.get_star_transactions().offset(offset).await {
+                    Ok(page) if page.transactions.is_empty() => return None,
+                    Ok(page) => {
+                        match advance_star_transaction_offset(offset, page.transactions.len()) {
+                            Some(next) => (page.transactions, Some(next), None),
+                            None => (
+                                page.transactions,
+                                None,
+                                Some(StarTransactionStreamError::OffsetOverflow),
+                            ),
+                        }
+                    }
+                    Err(error) => {
+                        (Vec::new(), None, Some(StarTransactionStreamError::Request(error)))
+                    }
+                };
+            let items = transactions.into_iter().map(Ok).chain(error.map(Err));
+            Some((stream::iter(items), next_offset))
         })
         .flatten()
+        .fuse()
+    }
+}
+
+fn advance_star_transaction_offset(offset: u32, page_len: usize) -> Option<u32> {
+    offset.checked_add(u32::try_from(page_len).ok()?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::advance_star_transaction_offset;
+
+    #[test]
+    fn star_transaction_offset_advances_without_wrapping() {
+        assert_eq!(advance_star_transaction_offset(0, 2), Some(2));
+        assert_eq!(advance_star_transaction_offset(2, 1), Some(3));
+        assert_eq!(advance_star_transaction_offset(u32::MAX - 1, 1), Some(u32::MAX));
+        assert_eq!(advance_star_transaction_offset(u32::MAX - 1, 2), None);
+        if let Ok(too_many) = usize::try_from(u64::from(u32::MAX) + 1) {
+            assert_eq!(advance_star_transaction_offset(0, too_many), None);
+        }
     }
 }

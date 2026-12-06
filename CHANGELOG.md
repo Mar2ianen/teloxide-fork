@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- `BotMessagesExt::try_iter_star_transactions` reports pagination errors instead of treating them as the end of the stream.
+
+
 ### Changed
 
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
@@ -28,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Star transaction streams advance by the actual page length and finish at the first empty page.
+
 
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as

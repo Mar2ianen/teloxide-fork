@@ -56,6 +56,12 @@ pub struct Options {
     /// `a-z`, `0-9`, `_` and `-` are allowed. The header is useful to ensure
     /// that the request comes from a webhook set by you.
     ///
+    /// ## Authentication policy
+    ///
+    /// When a secret token is set, webhook requests must carry the matching
+    /// header, and everything else is rejected with `401 Unauthorized`. When
+    /// no secret is set, every request is accepted and a warning is logged.
+    ///
     /// Default - `teloxide` will generate a random token.
     pub secret_token: Option<String>,
 }

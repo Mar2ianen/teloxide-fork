@@ -1114,7 +1114,14 @@ fn either<L, R>(x: future::Either<L, R>) -> Either<L, R> {
 }
 #[cfg(test)]
 mod tests {
-    use std::{convert::Infallible, sync::Mutex};
+    use std::{
+        convert::Infallible,
+        io::{Read as _, Write as _},
+        net::TcpListener,
+        sync::Mutex,
+        thread,
+        time::Duration,
+    };
 
     use teloxide_core::Bot;
     use tokio::sync::Notify;
@@ -1227,6 +1234,23 @@ mod tests {
             tokio::task::yield_now().await;
         }
         panic!("the condition was not satisfied in time");
+    }
+
+    /// A time-based variant of [`wait_until`] for conditions that depend on
+    /// real I/O (socket round trips, spawned tasks) rather than
+    /// scheduler-visible state.
+    async fn wait_until_io(mut condition: impl FnMut() -> bool) {
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            if condition() {
+                return;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "the condition was not satisfied in time"
+            );
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
     }
 
     /// A policy that records the reported errors.
@@ -1791,5 +1815,203 @@ mod tests {
         let handle = tokio::spawn(async {});
         let termination = await_worker_termination(handle).await;
         assert!(matches!(termination, WorkerTermination::Finished));
+    }
+
+    /// State of the mock Bot API server used by the restart test.
+    struct MockApiState {
+        first_cycle_update_sent: bool,
+        second_cycle_enabled: bool,
+        second_cycle_update_sent: bool,
+    }
+
+    /// Spawns a minimal local Bot API server: `getMe` returns the bot
+    /// information, `getUpdates` returns the first update during the first
+    /// dispatch cycle and the second update once the test enables the second
+    /// cycle, otherwise an empty list. One request per connection.
+    fn spawn_mock_api(state: Arc<Mutex<MockApiState>>) -> url::Url {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock api server");
+        let addr = listener.local_addr().expect("mock api server address");
+        thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = match stream {
+                    Ok(stream) => stream,
+                    Err(_) => continue,
+                };
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+
+                let mut buf = Vec::new();
+                let mut chunk = [0_u8; 4096];
+                let head_end = loop {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break None,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                    match buf.windows(4).position(|window| window == b"\r\n\r\n") {
+                        Some(pos) => break Some(pos + 4),
+                        None => continue,
+                    }
+                };
+                let head_end = match head_end {
+                    Some(head_end) => head_end,
+                    None => continue,
+                };
+                let headers = String::from_utf8_lossy(&buf[..head_end]).to_lowercase();
+                let content_length = headers
+                    .lines()
+                    .skip(1)
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.trim()
+                            .eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())?
+                    })
+                    .unwrap_or(0);
+                while buf.len() - head_end < content_length {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    }
+                }
+
+                let request = String::from_utf8_lossy(&buf).into_owned();
+                let request_line = request.lines().next().unwrap_or("");
+                let path = request_line
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or_default()
+                    .split('?')
+                    .next()
+                    .unwrap_or_default()
+                    .to_ascii_lowercase();
+
+                let body = if path.ends_with("/getme") {
+                    serde_json::json!({
+                        "ok": true,
+                        "result": {
+                            "id": 42,
+                            "is_bot": true,
+                            "first_name": "Mock",
+                            "username": "mock_bot",
+                            "can_join_groups": false,
+                            "can_read_all_group_messages": false,
+                            "supports_inline_queries": false,
+                            "needs_inline_query_location": false,
+                            "can_connect_to_business": false,
+                            "supports_guest_queries": false,
+                            "supports_join_request_queries": false,
+                            "has_topics_enabled": false,
+                            "allows_users_to_create_topics": false,
+                            "has_topic_sidebar": false,
+                            "can_manage_bots": false,
+                            "has_main_web_app": false
+                        }
+                    })
+                } else if path.ends_with("/getupdates") {
+                    let mut state = state.lock().expect("mock api state is not poisoned");
+                    let updates: Vec<serde_json::Value> = if !state.first_cycle_update_sent {
+                        state.first_cycle_update_sent = true;
+                        vec![serde_json::to_value(update(1)).expect("the fixture update serializes")]
+                    } else if state.second_cycle_enabled && !state.second_cycle_update_sent {
+                        state.second_cycle_update_sent = true;
+                        vec![serde_json::to_value(update(2)).expect("the fixture update serializes")]
+                    } else {
+                        Vec::new()
+                    };
+                    serde_json::json!({ "ok": true, "result": updates })
+                } else {
+                    serde_json::json!({ "ok": true, "result": true })
+                };
+                let body = body.to_string();
+
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        url::Url::parse(&format!("http://{addr}/")).expect("mock api url")
+    }
+
+    /// The dispatcher can be fully shut down and started again: both cycles
+    /// process their updates, and each shutdown completes for its waiter —
+    /// including a waiter first polled after its shutdown has completed.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn dispatcher_restarts_after_full_shutdown() {
+        use crate::update_listeners::Polling;
+
+        let state = Arc::new(Mutex::new(MockApiState {
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        }));
+        let url = spawn_mock_api(Arc::clone(&state));
+
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let bot = Bot::new("123:test").set_api_url(url);
+
+        let dispatcher =
+            Dispatcher::builder(bot.clone(), recording_handler(Arc::clone(&seen_updates))).build();
+        let token = dispatcher.shutdown_token();
+
+        let listener_error_handler = Arc::new(|error: teloxide_core::RequestError| async move {
+            log::error!("update listener failed: {error}");
+        });
+
+        // Cycle 1: process the first update, then shut down.
+        let cycle1 = {
+            let bot = bot.clone();
+            let listener_error_handler = Arc::clone(&listener_error_handler);
+            tokio::spawn(async move {
+                let mut dispatcher = dispatcher;
+                dispatcher
+                    .dispatch_with_listener(
+                        Polling::builder(bot).timeout(Duration::from_secs(1)).build(),
+                        listener_error_handler,
+                    )
+                    .await;
+                dispatcher
+            })
+        };
+
+        wait_until_io(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 1).await;
+
+        // The shutdown future is not polled until after the shutdown has
+        // fully completed: it must still resolve.
+        let shutdown1 = token.shutdown().expect("the dispatcher is running");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        shutdown1.await;
+
+        let mut dispatcher = cycle1.await.expect("the first dispatch task panicked");
+
+        // Cycle 2: the dispatcher restarts and processes the second update.
+        state.lock().expect("mock api state is not poisoned").second_cycle_enabled = true;
+        let cycle2 = {
+            let bot = bot.clone();
+            let listener_error_handler = Arc::clone(&listener_error_handler);
+            tokio::spawn(async move {
+                dispatcher
+                    .dispatch_with_listener(
+                        Polling::builder(bot).timeout(Duration::from_secs(1)).build(),
+                        listener_error_handler,
+                    )
+                    .await;
+            })
+        };
+
+        wait_until_io(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 2).await;
+
+        let shutdown2 = token.shutdown().expect("the dispatcher runs again after restart");
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        shutdown2.await;
+        cycle2.await.expect("the second dispatch task panicked");
+
+        assert_eq!(
+            *seen_updates.lock().expect("test mutex is not poisoned"),
+            vec![UpdateId(1), UpdateId(2)]
+        );
     }
 }

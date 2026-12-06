@@ -23,7 +23,17 @@ Run it against the optional JSON projection from the existing typed TBA parser:
 python3 scripts/check-mentioned-user-schema.py /path/to/typed-tba-projection.json
 ```
 
-The review is anchored to the quoted capture in the manifest. The input is a
+For an exact replay of the December 2 Bot API 10.5 capture, pass
+`--verify-pinned` to enforce the projection SHA-256 recorded alongside the
+capture SHA-256 in the review manifest. Omit it when reviewing a new export.
+Run the self-contained regression fixture with
+`python3 -m unittest discover -s scripts -p 'test_mentioned_user_schema.py'`.
+
+The checker validates references from `Message` before filtering the graph
+for relevance. It rejects unresolved references and unknown reachable shapes
+unless the pinned documentation explicitly identifies the object as empty
+and its name appears in `reviewed_unknown_leaves`. A resolved shape for one
+of those names is traversed normally. The input is a
 local diagnostic artifact, not checked into this repository or consumed by the
 Rust generator. The check compares a type-level graph, following fields that
 can reach `User` or `Message`. It stops inside `User` and deduplicates cyclic

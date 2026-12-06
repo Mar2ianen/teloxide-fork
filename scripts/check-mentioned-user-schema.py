@@ -6,6 +6,7 @@ walk all relevant graph edges once rather than recursively expanding messages.
 """
 import argparse
 import difflib
+import hashlib
 import json
 from pathlib import Path
 import sys
@@ -24,7 +25,26 @@ def references(typ):
     raise ValueError(f"unrecognized typed schema node: {kind}")
 
 
-def edges(doc):
+def validate_reachable(objects, by_object, reviewed_leaves):
+    pending = [("Message", "Message")]
+    checked = set()
+    while pending:
+        name, via = pending.pop()
+        if name in checked or name == "User":
+            continue
+        if name not in objects:
+            raise ValueError(f"{via}: unresolved reference {name}")
+        checked.add(name)
+        if objects[name]["kind"] == "unknown":
+            if name not in reviewed_leaves:
+                raise ValueError(f"{via}: unknown object shape {name}")
+            continue
+        for field, typ in sorted(by_object[name].items(), reverse=True):
+            for target in sorted(references(typ), reverse=True):
+                pending.append((target, f"{name}.{field}"))
+
+
+def edges(doc, reviewed_leaves=()):
     objects = {}
     for obj in doc["objects"]:
         if obj["name"] in objects:
@@ -46,6 +66,7 @@ def edges(doc):
         elif obj["kind"] != "unknown":
             raise ValueError(f"unrecognized object shape {name}: {obj['kind']}")
         by_object[name] = fields
+    validate_reachable(objects, by_object, reviewed_leaves)
     forward = {
         name: {target for t in fields.values() for target in references(t)}
         for name, fields in by_object.items()
@@ -87,10 +108,20 @@ def main():
         "--review", type=Path,
         default=Path(__file__).resolve().parents[1] / "docs/bot-api-10.5/mentioned-user-coverage.json",
     )
+    parser.add_argument("--verify-pinned", action="store_true", help="require the reviewed export SHA-256")
     args = parser.parse_args()
-    typed = read(args.export)
-    review = read(args.review)
-    observed = edges(typed)
+    try:
+        review = read(args.review)
+        raw = args.export.read_bytes()
+        if args.verify_pinned:
+            expected = review["source_shape"]["local_diagnostic_projection_sha256"]
+            actual = hashlib.sha256(raw).hexdigest()
+            if actual != expected:
+                raise ValueError(f"projection SHA-256 mismatch: expected {expected}, got {actual}")
+        observed = edges(json.loads(raw), review["reviewed_unknown_leaves"])
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        print(f"Cannot audit Message schema: {error}", file=sys.stderr)
+        return 1
     roots = {path.removeprefix("Message.") for path in observed if path.startswith("Message.")}
     if roots != review["root_policy"].keys():
         print(f"Unreviewed Message fields: {sorted(roots - review['root_policy'].keys())}", file=sys.stderr)

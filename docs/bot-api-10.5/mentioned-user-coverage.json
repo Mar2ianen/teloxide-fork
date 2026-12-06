@@ -188,6 +188,17 @@
     "video_chat_participants_invited": "visited by current traversal",
     "write_access_allowed": "visited by current traversal"
   },
+  "reviewed_unknown_leaves": {
+    "CallbackGame": "Documented placeholder without fields (#callbackgame)",
+    "CommunityChatRemoved": "Documented as holding no information (#communitychatremoved)",
+    "DisabledButton": "Documented as holding no information (#disabledbutton)",
+    "ForumTopicClosed": "Documented as holding no information (#forumtopicclosed)",
+    "ForumTopicReopened": "Documented as holding no information (#forumtopicreopened)",
+    "GeneralForumTopicHidden": "Documented as holding no information (#generalforumtopichidden)",
+    "GeneralForumTopicUnhidden": "Documented as holding no information (#generalforumtopicunhidden)",
+    "PaidMessagesWaived": "Documented as holding no information (#paidmessageswaived)",
+    "VideoChatStarted": "Documented as holding no information (#videochatstarted)"
+  },
   "source_shape": {
     "api": "10.5",
     "local_diagnostic_projection_sha256": "ade4a52ff52090ce11bfd18113b918b9632a25104fabae66604e2ed1a63f60cf",

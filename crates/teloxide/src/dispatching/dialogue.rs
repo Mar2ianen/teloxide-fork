@@ -130,6 +130,14 @@ enum BehaviourOnError {
 
 /// Pure decision core of the `TELOXIDE_DIALOGUE_BEHAVIOUR` lookup. `None`
 /// covers both a missing variable and a variable that is not valid Unicode.
+///
+/// Formal boundary: the classifier is a total function over a finite literal
+/// domain (`None`, `"default"`, `"panic"`, any other value), so it is
+/// preserved at source level by the exhaustive truth-table unit test below
+/// plus the subprocess integration test in `tests/dialogue.rs`; it is
+/// deliberately kept out of the Lean extraction gate, whose domains do not
+/// include string parsing — extracting it would import string-equality axioms
+/// stronger than the property being verified.
 fn behaviour_on_error(var: Option<&str>) -> BehaviourOnError {
     match var {
         Some("default") => BehaviourOnError::Default,

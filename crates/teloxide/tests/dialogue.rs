@@ -1,9 +1,16 @@
 //! Regression tests for `Dialogue` storage-error semantics (audit RUN-02).
+//!
+//! The `TELOXIDE_DIALOGUE_BEHAVIOUR` scenarios are asserted in dedicated
+//! child processes: the parent test re-invokes this test binary with
+//! `--exact` and sets the environment variable only for the child. The
+//! process-global environment of the main test process is never mutated, so
+//! the scenarios stay isolated from other tests and threads.
 
 use std::{
     future::Future,
     ops::ControlFlow,
     pin::Pin,
+    process::Command,
     sync::{
         atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
@@ -96,34 +103,11 @@ impl GetChatId for Upd {
 
 const ENV: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 
-/// Sets `TELOXIDE_DIALOGUE_BEHAVIOUR` for the duration of a test and restores
-/// the previous value (present or absent) on drop, so the process-global
-/// environment is not leaked to unrelated tests. The `enter` branch selection
-/// itself is covered without any env mutation by the pure `behaviour_on_error`
-/// unit test in `src/dispatching/dialogue.rs`; this integration test is
-/// currently the only one touching the variable.
-struct EnvVarGuard(Option<std::ffi::OsString>);
-
-impl EnvVarGuard {
-    /// Creates the guard and sets the variable; `None` removes it.
-    fn set(value: Option<&str>) -> Self {
-        let previous = std::env::var_os(ENV);
-        match value {
-            Some(v) => std::env::set_var(ENV, v),
-            None => std::env::remove_var(ENV),
-        }
-        Self(previous)
-    }
-}
-
-impl Drop for EnvVarGuard {
-    fn drop(&mut self) {
-        match &self.0 {
-            Some(v) => std::env::set_var(ENV, v),
-            None => std::env::remove_var(ENV),
-        }
-    }
-}
+/// Marks a process spawned by [`enter_dialogue_behaviour_on_storage_error`].
+/// A `child_*` test executed directly by the harness (e.g. a plain
+/// `cargo test` run) sees no marker and returns immediately instead of
+/// touching the environment.
+const CHILD: &str = "TELOXIDE_DIALOGUE_TEST_CHILD";
 
 /// Builds the [`enter`] handler with an endpoint that records the state it was
 /// invoked with; `None` means the update was dropped.
@@ -145,41 +129,90 @@ async fn dispatch_enter(
     enter_handler(seen).dispatch(dptree::deps![Upd(ChatId(42)), storage]).await
 }
 
-/// RUN-02: pins the actual behaviour of [`enter`] when `get_or_default` fails,
-/// for every value of `TELOXIDE_DIALOGUE_BEHAVIOUR`.
+/// Returns `true` only inside a scenario child process; a direct harness run
+/// of a `child_*` test is a no-op.
+fn in_child_process() -> bool {
+    std::env::var_os(CHILD).is_some()
+}
+
+/// Runs `child` in a fresh process with `TELOXIDE_DIALOGUE_BEHAVIOUR` set to
+/// `value` (removed when `None`); the child asserts the scenario and its
+/// non-zero exit fails this assertion.
+fn run_child(child: &str, value: Option<&str>) {
+    let exe = std::env::current_exe().expect("failed to resolve the test binary");
+    let mut cmd = Command::new(exe);
+    cmd.args(["--exact", child, "--nocapture"]).env(CHILD, "1");
+    match value {
+        Some(v) => cmd.env(ENV, v),
+        None => cmd.env_remove(ENV),
+    };
+    let out = cmd.output().expect("failed to spawn the scenario child");
+    assert!(
+        out.status.success(),
+        "scenario {child} (env {value:?}) failed:\n{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+/// RUN-02 scenario (child process): unset env — the error is logged and the
+/// update is dropped; the handler does not run.
 #[tokio::test]
-async fn enter_dialogue_behaviour_on_storage_error() {
-    // The test mutates the process-global env variable: restore the previous
-    // value on exit.
-    let _env = EnvVarGuard::set(None);
-
-    // 1. Unset env (the default) and 2. "panic": the error is logged and the
-    // update is dropped -- the handler does not run.
-    for value in [None, Some("panic")] {
-        match value {
-            Some(v) => std::env::set_var(ENV, v),
-            None => std::env::remove_var(ENV),
-        }
-        let storage =
-            Arc::new(FakeStorage { fail_get: AtomicBool::new(true), ..Default::default() });
-        let seen: Seen = Arc::default();
-        let result = dispatch_enter(storage, seen.clone()).await;
-        assert!(result.is_continue(), "env {value:?}: the handler must not run");
-        assert!(seen.lock().unwrap().is_none(), "env {value:?}: the update must be dropped");
+async fn child_env_unset() {
+    if !in_child_process() {
+        return;
     }
+    assert!(std::env::var(ENV).is_err(), "the variable must be unset");
 
-    // 3. "default" with a recoverable error: a fresh default is stored and the
-    // same value is passed to the handler.
-    std::env::set_var(ENV, "default");
+    let storage = Arc::new(FakeStorage { fail_get: AtomicBool::new(true), ..Default::default() });
+    let seen: Seen = Arc::default();
+    let result = dispatch_enter(storage, seen.clone()).await;
+    assert!(result.is_continue(), "the handler must not run");
+    assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
+}
+
+/// RUN-02 scenario (child process): `panic` (a legacy name) behaves like an
+/// unset variable — log and drop.
+#[tokio::test]
+async fn child_env_panic_value() {
+    if !in_child_process() {
+        return;
+    }
+    assert_eq!(std::env::var(ENV).ok().as_deref(), Some("panic"));
+
+    let storage = Arc::new(FakeStorage { fail_get: AtomicBool::new(true), ..Default::default() });
+    let seen: Seen = Arc::default();
+    let result = dispatch_enter(storage, seen.clone()).await;
+    assert!(result.is_continue(), "the handler must not run");
+    assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
+}
+
+/// RUN-02 scenario (child process): `default` with a recoverable read error —
+/// a fresh default is stored and the same value is passed to the handler.
+#[tokio::test]
+async fn child_env_default_recoverable() {
+    if !in_child_process() {
+        return;
+    }
+    assert_eq!(std::env::var(ENV).ok().as_deref(), Some("default"));
+
     let storage = Arc::new(FakeStorage { fail_get: AtomicBool::new(true), ..Default::default() });
     let seen: Seen = Arc::default();
     let result = dispatch_enter(storage.clone(), seen.clone()).await;
-    assert!(result.is_break(), "env default: the handler must run");
+    assert!(result.is_break(), "the handler must run");
     let passed = seen.lock().unwrap().clone().expect("the handler must see a state");
     assert_eq!(passed, storage.stored().expect("the default must be stored"));
+}
 
-    // 4. "default" with an unrecoverable error (both get and update fail): the
-    // failure is swallowed and the update is dropped.
+/// RUN-02 scenario (child process): `default` with an unrecoverable error
+/// (both read and write fail) — the failure is swallowed and the update is
+/// dropped.
+#[tokio::test]
+async fn child_env_default_unrecoverable() {
+    if !in_child_process() {
+        return;
+    }
+    assert_eq!(std::env::var(ENV).ok().as_deref(), Some("default"));
+
     let storage = Arc::new(FakeStorage {
         fail_get: AtomicBool::new(true),
         fail_update: AtomicBool::new(true),
@@ -187,19 +220,38 @@ async fn enter_dialogue_behaviour_on_storage_error() {
     });
     let seen: Seen = Arc::default();
     let result = dispatch_enter(storage, seen.clone()).await;
-    assert!(result.is_continue(), "env default: the handler must not run");
-    assert!(seen.lock().unwrap().is_none(), "env default: the update must be dropped");
+    assert!(result.is_continue(), "the handler must not run");
+    assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
+}
 
-    // 5. Any other value panics. The panic is caught through a spawned task so
-    // that the env variable can be restored afterwards.
-    std::env::set_var(ENV, "bogus");
+/// RUN-02 scenario (child process): any other value panics; the panic is
+/// caught through a spawned task inside the child.
+#[tokio::test]
+async fn child_env_bogus() {
+    if !in_child_process() {
+        return;
+    }
+    assert_eq!(std::env::var(ENV).ok().as_deref(), Some("bogus"));
+
     let storage = Arc::new(FakeStorage { fail_get: AtomicBool::new(true), ..Default::default() });
     let handler = enter_handler(Arc::default());
-    let joined =
-        tokio::spawn(
-            async move { handler.dispatch(dptree::deps![Upd(ChatId(42)), storage]).await },
-        )
-        .await;
-    let err = joined.expect_err("env bogus: the handler must panic");
-    assert!(err.is_panic(), "env bogus: expected a panic, got {err:?}");
+    let joined = tokio::spawn(
+        async move { handler.dispatch(dptree::deps![Upd(ChatId(42)), storage]).await },
+    )
+    .await;
+    let err = joined.expect_err("the handler must panic");
+    assert!(err.is_panic(), "expected a panic, got {err:?}");
+}
+
+/// RUN-02: pins the actual behaviour of [`enter`] when `get_or_default` fails,
+/// for every value of `TELOXIDE_DIALOGUE_BEHAVIOUR`. Each scenario runs in an
+/// isolated child process, so the environment of this process is never
+/// mutated.
+#[test]
+fn enter_dialogue_behaviour_on_storage_error() {
+    run_child("child_env_unset", None);
+    run_child("child_env_panic_value", Some("panic"));
+    run_child("child_env_default_recoverable", Some("default"));
+    run_child("child_env_default_unrecoverable", Some("default"));
+    run_child("child_env_bogus", Some("bogus"));
 }

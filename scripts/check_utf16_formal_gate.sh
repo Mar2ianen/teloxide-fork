@@ -517,6 +517,30 @@ PY
 expect_failure update-policy-source-change \
   'source changed since.*extract|stale' lean_check
 
+# The cache invalidation obligations are linked to the production policy
+# module through the source-linked symlink; a semantic change to the
+# invalidation body must invalidate the extraction lock exactly like any
+# other production source change. The mutant is deliberately NOT equivalent
+# to the original: dropping Indeterminate from the invalidating set changes
+# the policy (in-flight unknown outcomes would stop invalidating), so this
+# scenario rejects a genuinely wrong policy, not merely a stale hash.
+restore_files
+python3 - "$cache_policy" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "    matches!(disposition, MutationDisposition::Applied | MutationDisposition::Indeterminate)"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one invalidates_cache match body")
+path.write_text(
+    text.replace(old, "    matches!(disposition, MutationDisposition::Applied)", 1)
+)
+PY
+expect_failure cache-invalidation-source-change \
+  'source changed since.*extract|stale' lean_check
+
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files
 python3 - "$proof" <<'PY'

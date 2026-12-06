@@ -39,8 +39,17 @@ def main() -> None:
             resolved_production = production.resolve(strict=True)
         except OSError as error:
             fail(f"cannot resolve production source: {error}")
-        if resolved_link != resolved_production:
-            fail(f"{source_link} resolves to {resolved_link}, not {resolved_production}")
+        # Pin the exact resolved production file, not merely any file under
+        # crates/: a symlink chain that ends somewhere else in the production
+        # tree must be rejected even though its textual target matches.
+        expected_resolved = (root / "verification/utf16/src" / expected_link).resolve()
+        if resolved_link != expected_resolved:
+            fail(
+                f"{source_link} resolves to {resolved_link}, "
+                f"not the expected production file {expected_resolved}"
+            )
+        if not resolved_link.is_file():
+            fail(f"{resolved_link} is not a regular production file")
 
         print(f"PASS: {source_link.relative_to(root)} is the exact production-source symlink")
 

@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cancelled reads from a cloned reader-backed `InputFile` now return an I/O
+  error to the other uploads instead of leaving them pending.
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without

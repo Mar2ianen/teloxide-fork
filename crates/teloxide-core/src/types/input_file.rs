@@ -286,21 +286,46 @@ impl InputFile {
     }
 }
 
-/// Adaptor for `AsyncRead` that allows clonning and converting to
-/// `multipart/form-data`
+/// Adaptor for `AsyncRead` that allows cloning and converting to
+/// `multipart/form-data`.
 #[derive(Clone)]
 struct Read {
     inner: Arc<TakeCell<dyn AsyncRead + Send + Unpin>>,
-    buf: Arc<OnceCell<Result<Vec<Bytes>, Arc<io::Error>>>>,
-    notify: Arc<watch::Sender<()>>,
-    wait: watch::Receiver<()>,
+    outcome: Arc<watch::Sender<Option<SharedReadOutcome>>>,
+}
+
+#[derive(Clone)]
+enum SharedReadOutcome {
+    Ready(Arc<Vec<Bytes>>),
+    Failed(Arc<io::Error>),
+    Cancelled,
+}
+
+/// The sole owner of the reader must publish an outcome even if dropped
+/// mid-read.
+struct PublishReadOutcome<'a>(Option<&'a watch::Sender<Option<SharedReadOutcome>>>);
+
+impl PublishReadOutcome<'_> {
+    fn finish(mut self, outcome: SharedReadOutcome) {
+        if let Some(sender) = self.0.take() {
+            sender.send_replace(Some(outcome));
+        }
+    }
+}
+
+impl Drop for PublishReadOutcome<'_> {
+    fn drop(&mut self) {
+        if let Some(sender) = self.0 {
+            sender.send_replace(Some(SharedReadOutcome::Cancelled));
+        }
+    }
 }
 
 impl Read {
     fn new(it: Arc<TakeCell<dyn AsyncRead + Send + Unpin>>) -> Self {
-        let (tx, rx) = watch::channel(());
+        let (tx, _) = watch::channel(None);
 
-        Self { inner: it, buf: Arc::default(), notify: Arc::new(tx), wait: rx }
+        Self { inner: it, outcome: Arc::new(tx) }
     }
 
     pub(crate) async fn into_part(mut self, filename: Cow<'static, str>) -> Part {
@@ -327,86 +352,58 @@ impl Read {
         Part::stream(body).file_name(filename)
     }
 
-    async fn into_shared_body(mut self) -> Body {
-        match self.inner.take() {
-            // Read `dyn AsyncRead` into a buffer
-            Some(mut read_ref) => {
-                // Chunk size, arbitrary chosen to be 1KiB
-                const CHUNK: usize = 1024;
-
-                let mut chunks = Vec::new();
-                let mut bytes = BytesMut::with_capacity(CHUNK);
-
-                let res = loop {
-                    match (&mut read_ref).read_buf(&mut bytes).await {
-                        // eof
-                        Ok(0) if bytes.len() < bytes.capacity() => {
-                            chunks.push(bytes.freeze());
-
-                            break Ok(chunks);
-                        }
-
-                        // No space left in bytes, allocate a new chunk
-                        Ok(0) => {
-                            chunks.push(bytes.freeze());
-                            bytes = BytesMut::with_capacity(CHUNK);
-                        }
-
-                        // keep reading into the same chunk
-                        Ok(_) => {}
-
-                        // i/o error
-                        Err(err) => break Err(Arc::new(err)),
-                    }
-                };
-
-                // Initialize `buf` with the result.
-                // Error indicates that the `buf` was already initialized, but this can't happen
-                // since we synchronize through other means.
-                let r = self.buf.set(res);
-                debug_assert!(r.is_ok());
-
-                // Notify other tasks that `buf` is initialized.
-                // Error indicates that there is no one to notify anymore, but we don't care.
-                let _ = self.notify.send(());
-            }
-
-            // Wait until `dyn AsyncRead` is read into a buffer, if it hasn't been read yet
-            None if self.buf.get().is_none() => {
-                // Error indicates that the sender was dropped, by we hold `Arc<Sender>`, so
-                // this can't happen
-                let _ = self.wait.changed().await;
-            }
-
-            // Someone else has already initialized the buffer
-            None => {}
-        };
-
-        let buf = self.buf;
-        // unwrap: `OnceCell` is initialized in the match above before sending
-        // notification, so at this point it's already initialized.
-        match buf.get().unwrap() {
-            Ok(_) => {
-                // We can't use `.iter()` here, because the iterator must capture `buf`
+    async fn into_shared_body(self) -> Body {
+        let error = match self.shared_outcome().await {
+            SharedReadOutcome::Ready(chunks) => {
                 let mut i = 0;
-                let iter = iter::from_fn(move || match buf.get().unwrap() {
-                    Ok(buf) if i >= buf.len() => None,
-                    Ok(buf) => {
-                        let res = buf[i].clone();
-                        i += 1;
-                        Some(Ok::<_, Infallible>(res))
-                    }
-                    // We've just checked in the above match, it's `Ok(_)`
-                    Err(_) => unreachable!(),
+                let iter = iter::from_fn(move || {
+                    let chunk = chunks.get(i)?.clone();
+                    i += 1;
+                    Some(Ok::<_, Infallible>(chunk))
                 });
-
-                Body::wrap_stream(stream::iter(iter))
+                return Body::wrap_stream(stream::iter(iter));
             }
-
-            Err(err) => {
-                let err = Err::<Bytes, _>(Arc::clone(err));
-                Body::wrap_stream(stream::iter(iter::once(err)))
+            SharedReadOutcome::Failed(err) => err,
+            SharedReadOutcome::Cancelled => {
+                Arc::new(io::Error::new(io::ErrorKind::Interrupted, "shared file read cancelled"))
             }
+        };
+        Body::wrap_stream(stream::iter([Err::<Bytes, _>(error)]))
+    }
+
+    async fn shared_outcome(self) -> SharedReadOutcome {
+        // Taking the reader is the exclusive transition from pending to reading.
+        // The channel holds only terminal outcomes, so a late clone sees the same
+        // result as a clone already waiting for it.
+        if let Some(mut reader) = self.inner.take() {
+            let publish = PublishReadOutcome(Some(&self.outcome));
+            const CHUNK: usize = 1024;
+
+            let mut chunks = Vec::new();
+            let mut bytes = BytesMut::with_capacity(CHUNK);
+            let outcome = loop {
+                match (&mut reader).read_buf(&mut bytes).await {
+                    Ok(0) if bytes.len() < bytes.capacity() => {
+                        chunks.push(bytes.freeze());
+                        break SharedReadOutcome::Ready(Arc::new(chunks));
+                    }
+                    Ok(0) => {
+                        chunks.push(bytes.freeze());
+                        bytes = BytesMut::with_capacity(CHUNK);
+                    }
+                    Ok(_) => {}
+                    Err(err) => break SharedReadOutcome::Failed(Arc::new(err)),
+                }
+            };
+            publish.finish(outcome.clone());
+            outcome
+        } else {
+            let mut receiver = self.outcome.subscribe();
+            let terminal = receiver
+                .wait_for(Option::is_some)
+                .await
+                .expect("the shared file keeps the outcome sender alive");
+            terminal.clone().expect("wait_for only returns a terminal outcome")
         }
     }
 }
@@ -500,5 +497,105 @@ impl InputFileLike for InputSticker {
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.sticker.move_into(into)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{future::poll_fn, task::Poll};
+    use tokio::io::AsyncWriteExt;
+
+    #[tokio::test]
+    async fn shared_reader_preserves_bytes_for_each_consumer() {
+        let (reader, mut writer) = tokio::io::duplex(64);
+        let shared = Read::new(Arc::new(TakeCell::new(reader)));
+        let payload: Vec<_> = (0..3073).map(|i| (i % 251) as u8).collect();
+        let (first, second, ()) =
+            tokio::join!(shared.clone().shared_outcome(), shared.clone().shared_outcome(), async {
+                writer.write_all(&payload).await.unwrap();
+                writer.shutdown().await.unwrap();
+            });
+
+        let SharedReadOutcome::Ready(first) = first else { panic!("first read failed") };
+        let SharedReadOutcome::Ready(second) = second else { panic!("second read failed") };
+        let SharedReadOutcome::Ready(late) = shared.shared_outcome().await else {
+            panic!("late read failed")
+        };
+        assert!(Arc::ptr_eq(&first, &second));
+        assert!(Arc::ptr_eq(&first, &late));
+        assert_eq!(first.concat(), payload);
+    }
+
+    #[tokio::test]
+    async fn reader_parts_preserve_binary_bytes_in_reqwest() {
+        use http_body_util::BodyExt as _;
+        use reqwest::multipart::Form;
+
+        let bytes = (0..(2 * 1024 + 17)).map(|i| (i % 251) as u8).collect::<Vec<_>>();
+        let single = InputFile::read(io::Cursor::new(bytes.clone())).file_name("single.bin");
+        let shared = InputFile::read(io::Cursor::new(bytes.clone())).file_name("shared.bin");
+        let (first, second) =
+            tokio::join!(shared.clone().into_part().unwrap(), shared.into_part().unwrap());
+        let form = Form::new()
+            .part("single", single.into_part().unwrap().await)
+            .part("first", first)
+            .part("second", second);
+        let mut request = reqwest::Client::new()
+            .post("http://localhost.invalid")
+            .multipart(form)
+            .build()
+            .unwrap();
+        let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        assert_eq!(body.windows(bytes.len()).filter(|window| *window == bytes).count(), 3);
+    }
+
+    #[tokio::test]
+    async fn shared_reader_publishes_one_io_error() {
+        struct BrokenReader;
+        impl AsyncRead for BrokenReader {
+            fn poll_read(
+                self: Pin<&mut Self>,
+                _: &mut task::Context<'_>,
+                _: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                Poll::Ready(Err(io::Error::new(io::ErrorKind::InvalidData, "test reader error")))
+            }
+        }
+
+        let shared = Read::new(Arc::new(TakeCell::new(BrokenReader)));
+        let (first, second) =
+            tokio::join!(shared.clone().shared_outcome(), shared.shared_outcome());
+
+        let SharedReadOutcome::Failed(first) = first else { panic!("missing I/O error") };
+        let SharedReadOutcome::Failed(second) = second else { panic!("missing shared I/O error") };
+        assert_eq!(first.kind(), io::ErrorKind::InvalidData);
+        assert!(Arc::ptr_eq(&first, &second));
+    }
+
+    #[tokio::test]
+    async fn cancelled_read_publishes_a_terminal_outcome() {
+        let (reader, _writer) = tokio::io::duplex(64);
+        let shared = Read::new(Arc::new(TakeCell::new(reader)));
+        let mut owner = Box::pin(shared.clone().shared_outcome());
+        let mut waiting = Box::pin(shared.clone().shared_outcome());
+
+        poll_fn(|cx| {
+            assert!(owner.as_mut().poll(cx).is_pending());
+            assert!(waiting.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        drop(owner);
+
+        // Drive the already registered observer and a newly subscribed clone.
+        let (already_waiting, late) =
+            tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                tokio::join!(waiting, shared.shared_outcome())
+            })
+            .await
+            .expect("shared file outcomes must not remain pending");
+        assert!(matches!(already_waiting, SharedReadOutcome::Cancelled));
+        assert!(matches!(late, SharedReadOutcome::Cancelled));
     }
 }

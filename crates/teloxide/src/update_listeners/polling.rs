@@ -49,8 +49,21 @@ where
     /// `timeout` should not be bigger than http client timeout, see
     /// [`default_reqwest_settings`] for default http client settings.
     ///
+    /// ## Panics
+    ///
+    /// If the timeout does not fit into `u32` seconds. This is checked here,
+    /// at the configuration site, instead of panicking later inside
+    /// [`as_stream`].
+    ///
     /// [`default_reqwest_settings`]: crate::net::default_reqwest_settings
+    /// [`as_stream`]: UpdateListener::as_stream
+    #[track_caller]
     pub fn timeout(self, timeout: Duration) -> Self {
+        assert!(
+            timeout.as_secs() <= u32::MAX as u64,
+            "timeout is too big, it must fit into u32 seconds"
+        );
+
         Self { timeout: Some(timeout), ..self }
     }
 
@@ -517,4 +530,19 @@ fn polling_is_send() {
     assert_send(&polling.stop_token());
 
     fn assert_send(_: &impl Send) {}
+}
+
+#[test]
+fn builder_accepts_u32_seconds_timeout() {
+    let _ =
+        Polling::builder(crate::Bot::new("TOKEN")).timeout(Duration::from_secs(u32::MAX as u64));
+}
+
+#[test]
+#[should_panic(expected = "timeout is too big")]
+fn builder_rejects_timeout_that_does_not_fit_u32_seconds() {
+    // The value used to be silently accepted here and only blew up later
+    // with a panic inside `as_stream`, far away from the configuration site.
+    let _ = Polling::builder(crate::Bot::new("TOKEN"))
+        .timeout(Duration::from_secs(u32::MAX as u64 + 1));
 }

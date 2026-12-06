@@ -358,10 +358,10 @@ import sys
 
 path = Path(sys.argv[1])
 text = path.read_text()
-old = "        Some(d) => Lookup::Existing(d),"
+old = "    (default.clone(), default)"
 if text.count(old) != 1:
-    raise SystemExit("expected exactly one existing-dialogue passthrough arm")
-path.write_text(text.replace(old, "        Some(d) => Lookup::Fresh(d),", 1))
+    raise SystemExit("expected exactly one fresh_policy store/return tuple")
+path.write_text(text.replace(old, "    (default.clone(), default.clone())", 1))
 PY
 expect_failure get-or-default-source-change \
   'source changed since.*extract|stale' lean_check

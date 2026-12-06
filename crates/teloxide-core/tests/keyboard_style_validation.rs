@@ -83,6 +83,32 @@ fn outgoing_styles_report_the_correct_button_path() {
 }
 
 #[test]
+fn native_reply_styles_report_the_first_invalid_button_in_row_major_order() {
+    let invalid = [(1, 1, "link"), (1, 2, "future_style"), (2, 0, " default")];
+    for start in 0..invalid.len() {
+        let mut rows = [
+            [button("danger"), KeyboardButton::new("plain"), button("success")],
+            [button("PRIMARY"), button("default"), button("")],
+            [button("primary"), KeyboardButton::new("plain"), button("danger")],
+        ];
+        for &(row, column, style) in &invalid[start..] {
+            rows[row][column] = button(style);
+        }
+        let payload = payload(ReplyMarkup::keyboard(rows));
+        let Err(RequestValidationError::InvalidValue {
+            path,
+            reason: InvalidValueReason::MustBeOneOf(styles),
+        }) = Payload::validate(&payload)
+        else {
+            panic!("expected invalid style with a precise reply keyboard path");
+        };
+        let (row, column, _) = invalid[start];
+        assert_eq!(path.to_string(), format!("reply_markup.keyboard[{row}][{column}].style"));
+        assert_eq!(styles, &["danger", "success", "primary", "default", ""]);
+    }
+}
+
+#[test]
 fn reply_compatibility_spellings_remain_exact_and_inline_stays_strict() {
     for style in ["", "default", "DeFaUlT", "DANGER", "SuCcEsS", "PRIMARY"] {
         let reply = payload(ReplyMarkup::keyboard([[button(style)]]));

@@ -194,6 +194,10 @@ where
 
     /// Like [`Dialogue::get`] but returns a default value if there is no
     /// dialogue.
+    ///
+    /// Note: the returned value is a fresh `D::default()` that may differ from
+    /// the one stored, if `Default::default` is nondeterministic. See the
+    /// `dialogue` integration tests (audit RUN-06) for a reproducer.
     pub async fn get_or_default(&self) -> Result<D, S::Error>
     where
         D: Default,

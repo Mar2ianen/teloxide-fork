@@ -200,15 +200,13 @@ where
     ///
     /// If there is no dialogue, `D::default()` is constructed exactly once
     /// and only then — a stored dialogue never triggers a `Default`
-    /// invocation — and the very same value is stored and returned; the
-    /// store/return policy is the formally verified pure core in
-    /// [`get_or_default`](self::get_or_default).
+    /// invocation — and a clone of that single value is stored while the
+    /// value itself is returned; the store/return policy is the formally
+    /// verified pure core in [`get_or_default`](self::get_or_default).
     ///
-    /// The persisted value is a `Clone` of the returned one: for a
-    /// well-behaved `Clone` the two are semantically equal, but identity
-    /// (e.g. pointer equality) is not guaranteed for arbitrary `Clone`
-    /// implementations, and storage round-trip effects are outside the
-    /// formal model.
+    /// Identity (e.g. pointer equality) between the stored and the returned
+    /// value is not guaranteed for arbitrary `Clone` implementations, and
+    /// storage round-trip effects are outside the formal model.
     ///
     /// Initialization is not atomic: two concurrent `get_or_default` calls on
     /// an empty storage may both store a (possibly different) default, last
@@ -303,9 +301,9 @@ where
                     behaviour_on_error(std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).ok().as_deref());
                 match behaviour {
                     BehaviourOnError::Default => {
-                        let default = D::default();
-                        dialogue.update(default.clone()).await.ok()?;
-                        Some(default)
+                        let (to_store, to_return) = fresh_policy(D::default());
+                        dialogue.update(to_store).await.ok()?;
+                        Some(to_return)
                     }
                     BehaviourOnError::LogAndSkip => {
                         log::error!("dialogue.get_or_default() failed: {err:?}");

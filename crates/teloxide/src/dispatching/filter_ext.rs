@@ -5,7 +5,7 @@
 use dptree::Handler;
 
 use crate::{
-    dispatching::DpHandlerDescription,
+    dispatching::{DpHandlerDescription, ReplyToMessage},
     types::{AllowedUpdate, Message, Update, UpdateKind},
 };
 
@@ -58,13 +58,32 @@ mod private {
 // FIXME: rewrite this macro to allow the usage of functions returning small
 // values without borrowing
 macro_rules! define_message_ext {
-    ($( ($func:ident, $fn_name:path) ,)*) => {
+    ($(($func:ident, $fn_name:path) ,)* $( wrapped ($w_func:ident, $w_fn_name:path, $wrap:ident, $w_doc:expr) ,)*) => {
+        define_message_wrapped_ext! {
+            $( ($func, $fn_name) ,)*
+            $( wrapped ($w_func, $w_fn_name, $wrap, $w_doc) ,)*
+        }
+    }
+}
+
+/// Extends the plain getters of [`define_message_ext!`] with `wrapped`
+/// entries: getters whose projected value must be injected under a dedicated
+/// type instead of `Message` itself. Injecting a projected `Message` under
+/// the `Message` key silently overwrites the original message in the
+/// dependency map.
+macro_rules! define_message_wrapped_ext {
+    ($(($func:ident, $fn_name:path) ,)* $( wrapped ($w_func:ident, $w_fn_name:path, $wrap:ident, $w_doc:expr) ,)*) => {
         define_ext! {
             MessageFilterExt, Message =>
             $((
                 $func,
                 (|x| $fn_name(&x).map(ToOwned::to_owned)),
                 concat!("Applies the [`", stringify!($fn_name), "`] filter.")
+            ),)*
+            $((
+                $w_func,
+                (|x| $w_fn_name(&x).cloned().map($wrap)),
+                $w_doc
             ),)*
         }
     }
@@ -96,7 +115,6 @@ define_message_ext! {
     (filter_migration, Message::chat_migration),
     (filter_migration_from, Message::migrate_from_chat_id),
     (filter_migration_to, Message::migrate_to_chat_id),
-    (filter_reply_to_message, Message::reply_to_message),
     (filter_forward_origin, Message::forward_origin),
     (filter_reply_to_story, Message::reply_to_story),
     // Rest variants of a MessageKind
@@ -151,6 +169,15 @@ define_message_ext! {
     (filter_video_chat_ended, Message::video_chat_ended),
     (filter_video_chat_participants_invited, Message::video_chat_participants_invited),
     (filter_web_app_data, Message::web_app_data),
+    // `wrapped` entries must come after all plain ones: once a repetition of
+    // a different shape starts, macro_rules cannot return to the plain one.
+        wrapped (
+        filter_reply_to_message,
+        Message::reply_to_message,
+        ReplyToMessage,
+        "Filters `Message`s that reply to another message and injects the replied message as \
+         [`ReplyToMessage`], keeping the original message under `Message`."
+    ),
 }
 
 macro_rules! define_update_ext {

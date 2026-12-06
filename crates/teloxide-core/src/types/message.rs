@@ -3528,22 +3528,26 @@ impl Message {
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
         use crate::util::{flatten, mentioned_users_from_entities};
 
-        // Lets just hope we didn't forget something here...
-
-        self.from
+        let sender_and_reply = self
+            .from
             .iter()
             .chain(self.via_bot.as_ref())
-            .chain(flatten(self.reply_to_message().map(Self::mentioned_users_rec)))
-            .chain(flatten(self.new_chat_members()))
+            .chain(flatten(self.reply_to_message().map(Self::mentioned_users_rec)));
+
+        let related_users = flatten(self.new_chat_members())
             .chain(self.left_chat_member())
             .chain(self.forward_from_user())
-            .chain(self.write_access_allowed().and_then(|access| access.inviter.as_ref()))
-            .chain(flatten(self.game().map(Game::mentioned_users)))
+            .chain(self.write_access_allowed().and_then(|access| access.inviter.as_ref()));
+
+        let mentioned_in_content = flatten(self.game().map(Game::mentioned_users))
             .chain(flatten(self.entities().map(mentioned_users_from_entities)))
-            .chain(flatten(self.caption_entities().map(mentioned_users_from_entities)))
-            .chain(flatten(self.poll().map(Poll::mentioned_users)))
+            .chain(flatten(self.caption_entities().map(mentioned_users_from_entities)));
+
+        let event_users = flatten(self.poll().map(Poll::mentioned_users))
             .chain(flatten(self.proximity_alert_triggered().map(|a| [&a.traveler, &a.watcher])))
-            .chain(flatten(self.video_chat_participants_invited().map(|i| &i.users)))
+            .chain(flatten(self.video_chat_participants_invited().map(|i| &i.users)));
+
+        sender_and_reply.chain(related_users).chain(mentioned_in_content).chain(event_users)
     }
 
     /// `Message::mentioned_users` is recursive (due to replies), as such we
@@ -3577,6 +3581,28 @@ mod tests {
 
     use super::is_known_message_field;
     use crate::types::*;
+
+    #[test]
+    fn mentioned_users_preserves_source_order_and_duplicates() {
+        let user = |id| serde_json::json!({ "id": id, "is_bot": false, "first_name": "User" });
+        let chat = serde_json::json!({ "id": 10, "type": "private", "first_name": "User" });
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "message_id": 1,
+            "date": 123,
+            "chat": chat,
+            "from": user(1),
+            "via_bot": { "id": 2, "is_bot": true, "first_name": "Bot" },
+            "reply_to_message": {
+                "message_id": 2, "date": 123, "chat": chat, "from": user(3), "text": "reply"
+            },
+            "text": "one",
+            "entities": [{ "type": "text_mention", "offset": 0, "length": 3, "user": user(1) }]
+        }))
+        .unwrap();
+
+        let ids: Vec<_> = message.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(ids, [UserId(1), UserId(2), UserId(3), UserId(1)]);
+    }
 
     fn collect_top_level_message_fields(
         schema: &Value,

@@ -3,6 +3,20 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide (next integration) — forked dptree
+
+Teloxide's Git distribution uses an immutable revision of
+[Mar2ianen/dptree](https://github.com/Mar2ianen/dptree). When constructing
+dispatch trees or passing handlers and dependencies to Teloxide, use its
+re-export (`use teloxide::dptree;`). A separate crates.io `dptree` dependency
+defines different Rust types even when its types have the same names. If a
+dependency must refer directly to `dptree`, match the Git source and exact
+revision in Teloxide's manifest so Cargo uses one crate identity.
+
+The `tagged-dependencies` feature of the fork is not enabled by this source
+migration. No new Teloxide feature or handler API is required to keep using
+ordinary dependency injection.
+
 ### teloxide-core (next integration) — forward-compatible message decoding
 
 `MessageKind` now has an `Unknown` variant for unrecognized message content.

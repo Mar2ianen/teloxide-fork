@@ -105,7 +105,7 @@ teloxide-macros = { path = "../teloxide-macros", version = "0.11.2-rc.1", option
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 
-dptree = "0.5.1"
+dptree = { git = "https://github.com/Mar2ianen/dptree.git", rev = "45d13c2e816923a0b97f4e8bb56217cf9d3c31be" }
 
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
 tokio-util = "0.7"

@@ -84,6 +84,15 @@ the candidate from the immutable Git tag and document its exact revision.
 
 ## Publishing
 
+Teloxide builds using the Git-only dptree dependency are distributed as
+tagged Git source. `cargo package --list` lists files but does not check that
+the dependencies can be packaged for crates.io. Cargo strips a Git source from
+a versioned dependency when producing a registry package, so do not add a
+registry version merely to make packaging pass: that would select a different
+dptree. Registry publication of Teloxide with this implementation requires an
+authorized registry release of the fork and verification of the actual
+packaged dependency resolution.
+
 Publish only from the tagged release commit, in dependency order. The
 `cargo publish --dry-run` checks validate packages without uploading them.
 Once the release tags are in place, publish `teloxide-core`, then

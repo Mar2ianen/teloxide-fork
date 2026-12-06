@@ -19,7 +19,9 @@ def references(typ):
         return references(typ["items"])
     if kind == "or":
         return {name for item in typ["items"] for name in references(item)}
-    return set()
+    if kind in {"integer", "string", "bool", "float"}:
+        return set()
+    raise ValueError(f"unrecognized typed schema node: {kind}")
 
 
 def edges(doc):
@@ -41,6 +43,8 @@ def edges(doc):
                 fields[field_name] = field["type"]
         elif obj["kind"] == "elements":
             fields["$variants"] = {"kind": "or", "items": obj["items"]}
+        elif obj["kind"] != "unknown":
+            raise ValueError(f"unrecognized object shape {name}: {obj['kind']}")
         by_object[name] = fields
     forward = {
         name: {target for t in fields.values() for target in references(t)}
@@ -72,8 +76,8 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def dump(value):
-    return json.dumps(value, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
+def edge_lines(value):
+    return [f"{path}: {json.dumps(shape, sort_keys=True)}" for path, shape in sorted(value.items())]
 
 
 def main():
@@ -93,8 +97,8 @@ def main():
         print(f"Stale policy entries: {sorted(review['root_policy'].keys() - roots)}", file=sys.stderr)
         return 1
     if observed != review["reachable_edges"]:
-        diff = difflib.unified_diff(dump(review["reachable_edges"]).splitlines(),
-                                    dump(observed).splitlines(), "reviewed", "observed", lineterm="")
+        diff = difflib.unified_diff(edge_lines(review["reachable_edges"]),
+                                    edge_lines(observed), "reviewed", "observed", lineterm="")
         print("\n".join(diff), file=sys.stderr)
         return 1
     print(f"{len(roots)} Message fields classified; {len(observed)} reachable typed edges unchanged.")

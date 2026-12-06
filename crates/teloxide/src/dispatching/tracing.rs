@@ -5,15 +5,19 @@ use dptree::{
     prelude::DependencyMap,
     HandlerDescription, HandlerSignature, Type,
 };
-use std::{collections::{BTreeMap, BTreeSet}, panic::Location, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    panic::Location,
+    sync::Arc,
+};
 use tracing::{Instrument, Span};
 
 pub trait UpdateHandlerTracingExt<E> {
     /// Returns an `UpdateHandler` wrapped in an async span.
     ///
     /// The span factory runs before the wrapped handler, including updates its
-    /// filters decline. Its dependencies and potential observations are included
-    /// in the wrapper metadata.
+    /// filters decline. Its dependencies and potential observations are
+    /// included in the wrapper metadata.
     fn instrument_with_async<F, FnArgs>(self, f: F) -> Self
     where
         F: Injectable<Span, FnArgs> + Send + Sync + 'static;
@@ -62,7 +66,6 @@ impl<E: 'static> UpdateHandlerTracingExt<E> for UpdateHandler<E> {
     }
 }
 
-
 // The factory executes first, does not alter dependency bindings, and cannot
 // consume the continuation. Keep the wrapped handler's public effects.
 fn prepend_factory_requirements(
@@ -98,9 +101,13 @@ fn prepend_factory_requirements(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dptree::deps;
-    use std::{ops::ControlFlow, panic::{catch_unwind, AssertUnwindSafe}, sync::atomic::{AtomicUsize, Ordering}};
     use crate::types::AllowedUpdate;
+    use dptree::deps;
+    use std::{
+        ops::ControlFlow,
+        panic::{catch_unwind, AssertUnwindSafe},
+        sync::atomic::{AtomicUsize, Ordering},
+    };
 
     #[tokio::test]
     async fn wrapper_requires_inner_and_factory_dependencies() {
@@ -109,7 +116,8 @@ mod tests {
         for env in [deps![], deps![true], deps![9_u32]] {
             assert!(catch_unwind(AssertUnwindSafe(|| {
                 dptree::type_check(handler.sig(), &env, &[]);
-            })).is_err());
+            }))
+            .is_err());
         }
         let env = deps![true, 9_u32];
         dptree::type_check(handler.sig(), &env, &[]);
@@ -120,14 +128,15 @@ mod tests {
     #[tokio::test]
     async fn wrapper_preserves_projected_dependencies_and_entry() {
         let handler: UpdateHandler<()> = dptree::map(|| 9_u32);
-        let handler = handler.instrument_with(Span::none)
-            .endpoint(|v: u32| async move { assert_eq!(v, 9); Ok(()) });
+        let handler = handler.instrument_with(Span::none).endpoint(|v: u32| async move {
+            assert_eq!(v, 9);
+            Ok(())
+        });
         dptree::type_check(handler.sig(), &deps![], &[]);
         assert_eq!(handler.dispatch(deps![]).await, ControlFlow::Break(Ok(())));
 
         let handler: UpdateHandler<()> = dptree::entry();
-        let handler = handler.instrument_with(|_: bool| Span::none())
-            .endpoint(|| async { Ok(()) });
+        let handler = handler.instrument_with(|_: bool| Span::none()).endpoint(|| async { Ok(()) });
         let env = deps![true];
         dptree::type_check(handler.sig(), &env, &[]);
         assert_eq!(handler.dispatch(env).await, ControlFlow::Break(Ok(())));
@@ -139,7 +148,8 @@ mod tests {
         let handler: UpdateHandler<()> = dptree::filter_with_description(
             DpHandlerDescription::of(AllowedUpdate::Message),
             || false,
-        ).endpoint(|| async { Ok(()) });
+        )
+        .endpoint(|| async { Ok(()) });
         assert_eq!(handler.description().allowed_updates(), vec![AllowedUpdate::Message]);
         let handler = handler.instrument_with({
             let calls = calls.clone();

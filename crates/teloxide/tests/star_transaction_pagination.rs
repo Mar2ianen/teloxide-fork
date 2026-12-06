@@ -2,11 +2,9 @@ use std::{future::Future, time::Duration};
 
 use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
-use teloxide::{
-    sugar::bot::{BotMessagesExt, StarTransactionStreamError},
-    types::StarTransaction,
-    Bot, RequestError,
-};
+use teloxide::{sugar::bot::BotMessagesExt, types::StarTransaction, Bot};
+#[cfg(feature = "star-transaction-stream")]
+use teloxide::{sugar::bot::StarTransactionStreamError, RequestError};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,
@@ -82,17 +80,15 @@ async fn star_transactions_follow_short_pages_until_empty() {
     with_star_api(
         vec![(0, page(&["a", "b"])), (2, page(&["c"])), (3, page(&[]))],
         |bot| async move {
-            let values = bot
-                .try_iter_star_transactions()
-                .map(|item| item.unwrap().id.0)
-                .collect::<Vec<_>>()
-                .await;
+            let values =
+                bot.iter_star_transactions().map(|item| item.id.0).collect::<Vec<_>>().await;
             assert_eq!(values, ["a", "b", "c"]);
         },
     )
     .await;
 }
 
+#[cfg(feature = "star-transaction-stream")]
 #[tokio::test]
 async fn fallible_star_transactions_report_request_error_once() {
     with_star_api(vec![(0, page(&["a"])), (1, failed_page())], |bot| async move {

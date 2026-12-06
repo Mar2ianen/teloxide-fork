@@ -363,7 +363,7 @@ mod tests {
     use url::Url;
 
     #[test]
-    fn rich_input_message_content_is_not_deserialized() {
+    fn rich_input_message_content_rejects_unresolved_upload() {
         let result = InlineQueryResult::Article(InlineQueryResultArticle::new(
             "rich",
             "Rich",
@@ -376,6 +376,22 @@ mod tests {
         ));
         let json = serde_json::to_value(result).unwrap();
         assert!(serde_json::from_value::<InlineQueryResult>(json).is_err());
+    }
+
+    #[test]
+    fn rich_input_message_content_accepts_previously_uploaded_file() {
+        let wire = serde_json::json!({
+            "type": "article",
+            "id": "rich",
+            "title": "Rich",
+            "input_message_content": {
+                "rich_message": {
+                    "blocks": [{"type": "photo", "photo": {"media": "existing-photo-id"}}]
+                }
+            }
+        });
+        let result: InlineQueryResult = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(serde_json::to_value(result).unwrap(), wire);
     }
 
     #[test]

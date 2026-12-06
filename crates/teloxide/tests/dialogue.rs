@@ -235,10 +235,11 @@ async fn child_env_bogus() {
 
     let storage = Arc::new(FakeStorage { fail_get: AtomicBool::new(true), ..Default::default() });
     let handler = enter_handler(Arc::default());
-    let joined = tokio::spawn(
-        async move { handler.dispatch(dptree::deps![Upd(ChatId(42)), storage]).await },
-    )
-    .await;
+    let joined =
+        tokio::spawn(
+            async move { handler.dispatch(dptree::deps![Upd(ChatId(42)), storage]).await },
+        )
+        .await;
     let err = joined.expect_err("the handler must panic");
     assert!(err.is_panic(), "expected a panic, got {err:?}");
 }

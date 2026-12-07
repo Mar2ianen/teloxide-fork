@@ -889,6 +889,45 @@ def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
 
+/-- [teloxide_utf16_verification::renderer_tag_order::shared_edge_order]:
+    Source: 'src/renderer_tag_order.rs', lines 5:0-27:1 -/
+def renderer_tag_order.shared_edge_order
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Ordering
+  := do
+  if left_extent > right_extent
+  then ok Ordering.lt
+  else
+    if left_extent < right_extent
+    then ok Ordering.gt
+    else
+      let (left, right) ←
+        if closing
+        then ok (right_index, left_index)
+        else ok (left_index, right_index)
+      if left < right
+      then ok Ordering.lt
+      else if left > right
+           then ok Ordering.gt
+           else ok Ordering.eq
+
+/-- [teloxide_utf16_verification::model_renderer_shared_edge_precedes]:
+    Source: 'src/lib.rs', lines 269:0-282:1
+    Visibility: public -/
+def model_renderer_shared_edge_precedes
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Bool
+  := do
+  let o ←
+    renderer_tag_order.shared_edge_order left_extent right_extent left_index
+      right_index closing
+  match o with
+  | Ordering.lt => ok true
+  | Ordering.eq => ok false
+  | Ordering.gt => ok false
+
 /-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
     Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
 def parse_mode_policy.should_apply_default
@@ -898,7 +937,7 @@ def parse_mode_policy.should_apply_default
   else ok (¬ has_mode)
 
 /-- [teloxide_utf16_verification::model_should_apply_default]:
-    Source: 'src/lib.rs', lines 268:0-270:1
+    Source: 'src/lib.rs', lines 298:0-300:1
     Visibility: public -/
 def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do

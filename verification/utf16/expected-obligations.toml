@@ -158,3 +158,14 @@ items = [
 label = "refines"
 spec = "parse_mode_policy_spec.should_apply_default"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_renderer_shared_edge_precedes"
+lean_model = "teloxide_utf16_verification.model_renderer_shared_edge_precedes"
+items = [
+  "crate::model_renderer_shared_edge_precedes",
+  "crate::renderer_tag_order::shared_edge_order",
+]
+label = "refines"
+spec = "renderer_tag_order_spec.shared_edge_precedes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

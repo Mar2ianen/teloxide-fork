@@ -275,8 +275,10 @@ async fn get_or_default_returns_the_stored_default() {
 
     let returned = dialogue.get_or_default().await.unwrap();
     let stored = storage.stored().expect("default dialogue must be stored");
+    let read_back = dialogue.get().await.unwrap().expect("default dialogue must be readable");
 
     assert_eq!(returned, stored);
+    assert_eq!(read_back, returned, "the public getter must observe the returned default");
 }
 
 /// RUN-06 (green): a write error while storing the default must be returned to

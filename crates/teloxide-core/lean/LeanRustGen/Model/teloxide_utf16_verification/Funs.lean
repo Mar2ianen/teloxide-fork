@@ -921,6 +921,45 @@ def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
 def model_link_url_escape (byte : Std.U8) : Result Bool := do
   markdown_link_policy.link_url_escape byte
 
+/-- [teloxide_utf16_verification::renderer_tag_order::shared_edge_order]:
+    Source: 'src/renderer_tag_order.rs', lines 5:0-27:1 -/
+def renderer_tag_order.shared_edge_order
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Ordering
+  := do
+  if left_extent > right_extent
+  then ok Ordering.lt
+  else
+    if left_extent < right_extent
+    then ok Ordering.gt
+    else
+      let (left, right) ←
+        if closing
+        then ok (right_index, left_index)
+        else ok (left_index, right_index)
+      if left < right
+      then ok Ordering.lt
+      else if left > right
+           then ok Ordering.gt
+           else ok Ordering.eq
+
+/-- [teloxide_utf16_verification::model_renderer_shared_edge_precedes]:
+    Source: 'src/lib.rs', lines 288:0-301:1
+    Visibility: public -/
+def model_renderer_shared_edge_precedes
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Bool
+  := do
+  let o ←
+    renderer_tag_order.shared_edge_order left_extent right_extent left_index
+      right_index closing
+  match o with
+  | Ordering.lt => ok true
+  | Ordering.eq => ok false
+  | Ordering.gt => ok false
+
 /-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
     Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
 def parse_mode_policy.should_apply_default
@@ -930,7 +969,7 @@ def parse_mode_policy.should_apply_default
   else ok (¬ has_mode)
 
 /-- [teloxide_utf16_verification::model_should_apply_default]:
-    Source: 'src/lib.rs', lines 286:0-288:1
+    Source: 'src/lib.rs', lines 317:0-319:1
     Visibility: public -/
 def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
@@ -943,13 +982,13 @@ def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
   Array.make 2#usize [ 123#u8, 125#u8 ]
 
 /-- [teloxide_utf16_verification::model_empty_json_object]:
-    Source: 'src/lib.rs', lines 307:0-309:1
+    Source: 'src/lib.rs', lines 338:0-340:1
     Visibility: public -/
 def model_empty_json_object : Result (Array Std.U8 2#usize) := do
   ok multipart_policy.EMPTY_JSON_OBJECT
 
 /-- [teloxide_utf16_verification::model_ephemeral_address]:
-    Source: 'src/lib.rs', lines 326:0-334:1
+    Source: 'src/lib.rs', lines 357:0-365:1
     Visibility: public -/
 def model_ephemeral_address
   (address : Option (Bool × Bool)) : Result Std.U8 := do

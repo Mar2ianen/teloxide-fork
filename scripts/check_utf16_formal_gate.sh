@@ -400,6 +400,22 @@ ln -s ../../../crates/teloxide-core/src/types/message_entity.rs \
 expect_failure stale-production-source-link 'expected link target|resolves to' \
   python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
 
+# The canonical production path itself must be a regular file: replacing it
+# with a symlink that points elsewhere is rejected even though the textual
+# link target still matches, because the resolved location no longer equals
+# the lexical production path.
+redirect_link_root="$tmp/redirect-link-root"
+mkdir -p "$redirect_link_root/verification/utf16/src" \
+  "$redirect_link_root/crates/teloxide-core/src/types"
+printf 'fixture\n' >"$redirect_link_root/crates/teloxide-core/src/types/message_entity.rs"
+ln -s message_entity.rs \
+  "$redirect_link_root/crates/teloxide-core/src/types/utf16_offset.rs"
+ln -s ../../../crates/teloxide-core/src/types/utf16_offset.rs \
+  "$redirect_link_root/verification/utf16/src/utf16_offset.rs"
+expect_failure redirected-production-source-link \
+  'canonical production path|regular production file' \
+  python3 "$repo/scripts/check_utf16_source_link.py" "$redirect_link_root"
+
 # A missing range refinement theorem is distinct from an unfinished `sorry` proof.
 restore_files
 python3 - "$proof" <<'PY'
@@ -522,8 +538,16 @@ expect_failure update-policy-source-change \
 # invalidation body must invalidate the extraction lock exactly like any
 # other production source change. The mutant is deliberately NOT equivalent
 # to the original: dropping Indeterminate from the invalidating set changes
-# the policy (in-flight unknown outcomes would stop invalidating), so this
-# scenario rejects a genuinely wrong policy, not merely a stale hash.
+# the policy (in-flight unknown outcomes would stop invalidating).
+#
+# What this scenario demonstrates is the freshness mechanism only: the
+# reviewed spec is defined over the extracted function
+# (`cache_invalidation_spec.invalidates` calls
+# `Teloxide.CacheInvalidation.invalidatesCache`), so a re-extraction makes
+# the mutant self-consistent and the refinement cannot reject it on
+# semantic grounds. The scenario therefore asserts extraction
+# invalidation ('source changed since extract'), not semantic rejection by
+# the refinement; no semantic-rejection claim is made for this mutant.
 restore_files
 python3 - "$cache_policy" <<'PY'
 from pathlib import Path
@@ -538,7 +562,7 @@ path.write_text(
     text.replace(old, "    matches!(disposition, MutationDisposition::Applied)", 1)
 )
 PY
-expect_failure cache-invalidation-source-change \
+expect_failure cache-invalidation-source-freshness \
   'source changed since.*extract|stale' lean_check
 
 # Break the recursive measure itself, rather than merely replacing its proof.

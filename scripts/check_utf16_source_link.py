@@ -34,22 +34,34 @@ def main() -> None:
         target = os.readlink(source_link)
         if target != expected_link:
             fail(f"expected link target {expected_link!r}, found {target!r}")
+
+        # The canonical production path, normalized lexically: `..` collapsed
+        # without following symlinks. The link must denote exactly this path;
+        # further redirection is not permitted by policy.
+        expected_path = Path(os.path.normpath(source_link.parent / expected_link))
+
         try:
             resolved_link = source_link.resolve(strict=True)
             resolved_production = production.resolve(strict=True)
         except OSError as error:
             fail(f"cannot resolve production source: {error}")
-        # Pin the exact resolved production file, not merely any file under
-        # crates/: a symlink chain that ends somewhere else in the production
-        # tree must be rejected even though its textual target matches.
-        expected_resolved = (root / "verification/utf16/src" / expected_link).resolve()
-        if resolved_link != expected_resolved:
+
+        # Resolving both sides of the same textual target would stay equal
+        # even when the production path was itself replaced by a symlink
+        # pointing elsewhere. Comparing against the lexical canonical path
+        # instead: any further symlink in the chain — at the production path
+        # or beyond it — changes the resolved location and must fail, because
+        # the verified content is the file at the canonical production path.
+        if resolved_link != expected_path:
             fail(
                 f"{source_link} resolves to {resolved_link}, "
-                f"not the expected production file {expected_resolved}"
+                f"not the canonical production path {expected_path}"
             )
-        if not resolved_link.is_file():
-            fail(f"{resolved_link} is not a regular production file")
+
+        # The canonical production path must itself be a regular file, not a
+        # symlink or any other stand-in for the production source.
+        if expected_path.is_symlink() or not expected_path.is_file():
+            fail(f"{expected_path} is not a regular production file")
 
         print(f"PASS: {source_link.relative_to(root)} is the exact production-source symlink")
 

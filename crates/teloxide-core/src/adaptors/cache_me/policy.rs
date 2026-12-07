@@ -1,12 +1,14 @@
 //! Pure invalidation policy for cached bot information after a self-mutating
 //! Bot API call.
 //!
-//! The mapping from concrete [`RequestError`] variants onto the dispositions
-//! below lives in the parent module: reqwest, serde and I/O error payloads
-//! are outside this module's domain. Everything else — the drop decision and
-//! the outcome decision — is expressed here as a total function over the
-//! disposition, and is formally specified in the source-linked verification
-//! workspace (see `Spec/CacheInvalidation.lean`).
+//! Error outcomes are not classified by [`RequestError`] variant: every
+//! error — reqwest, serde, I/O or a custom user error type — carries the same
+//! [`MutationDisposition::Indeterminate`] disposition, because the adaptor
+//! cannot classify arbitrary user error types without a trait bound on every
+//! `Requester` user. Everything else — the drop decision and the outcome
+//! decision — is expressed here as a total function over the disposition, and
+//! is formally specified in the source-linked verification workspace (see
+//! `Spec/CacheInvalidation.lean`).
 //!
 //! [`RequestError`]: crate::errors::RequestError
 

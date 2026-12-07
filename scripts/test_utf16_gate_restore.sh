@@ -30,10 +30,8 @@ cleanup_sandboxes() {
 trap cleanup_sandboxes EXIT
 sandbox_root="$(mktemp -d "${TMPDIR:-/tmp}/utf16-gate-harness.XXXXXX")"
 
-# One fixture per file the gate snapshots (the `cp -p` block at the top of
-# the gate script). The count assertion in `new_sandbox` fails the harness
-# when the gate starts guarding a file this list does not create, so the
-# fixture set cannot silently drift from the guarded set.
+# One fixture per file the gate snapshots. The count check in `new_sandbox`
+# keeps this list synchronized with the production recovery set.
 fixture_files=(
   "crates/teloxide-core/lean/Proofs/Utf16.lean"
   "crates/teloxide-core/lean/Spec/Utf16.lean"
@@ -58,7 +56,7 @@ new_sandbox() {
   snapshot_sources="$(sed -n '1,/^restore_files()/p' "$gate_script" |
     grep -c '^cp -p "\$[a-z_]*" "\$tmp/')"
   if [ "$snapshot_sources" -ne "${#fixture_files[@]}" ]; then
-    printf 'fixture drift: the gate snapshots %s files but the harness creates %s\n' \
+    printf 'fixture drift: gate snapshots %s files but harness creates %s\n' \
       "$snapshot_sources" "${#fixture_files[@]}" >&2
     exit 1
   fi
@@ -118,6 +116,77 @@ fi
 EOF
 }
 
+# R2: a failed cp must remain a failure even when the target already matches
+# its snapshot and the final cmp would succeed. Exercise both dialogue files
+# and prove cleanup retains the snapshots until a later verified restoration.
+scenario_r2_dialogue_restore_failures_accumulate() {
+  local dir
+  dir="$(new_sandbox)"
+  cd "$dir"
+  bash -s <<EOF || return 1
+set -uo pipefail
+source "$gate_script"
+
+mkdir -p "\$tmp/bin"
+export REAL_CP="\$(command -v cp)"
+cat >"\$tmp/bin/cp" <<'SHIM'
+#!/usr/bin/env bash
+if [[ "\${1:-}" == -p && "\${2:-}" == "\$FAIL_SOURCE" && "\${3:-}" == "\$FAIL_TARGET" ]]; then
+  exit 73
+fi
+exec "\$REAL_CP" "\$@"
+SHIM
+chmod +x "\$tmp/bin/cp"
+export PATH="\$tmp/bin:\$PATH"
+
+# The failed cp leaves an already-correct target unchanged, so every cmp
+# succeeds. restore_files must still report the failed restoration.
+export FAIL_SOURCE="\$tmp/get_or_default.rs"
+export FAIL_TARGET="\$production_dialogue"
+if restore_files; then
+  echo "restore_files masked a failed get_or_default.rs copy" >&2
+  exit 1
+fi
+cmp -s "\$production_dialogue" "\$tmp/get_or_default.rs" || {
+  echo "get_or_default.rs target should still match its snapshot" >&2
+  exit 1
+}
+if (cleanup); then
+  echo "cleanup accepted the failed get_or_default.rs copy" >&2
+  exit 1
+fi
+[ -d "\$tmp" ] || { echo "cleanup deleted snapshots after failed dialogue restore" >&2; exit 1; }
+
+export FAIL_SOURCE="\$tmp/Spec.GetOrDefault.lean"
+export FAIL_TARGET="\$dialogue_spec"
+if restore_files; then
+  echo "restore_files masked a failed Spec/GetOrDefault.lean copy" >&2
+  exit 1
+fi
+cmp -s "\$dialogue_spec" "\$tmp/Spec.GetOrDefault.lean" || {
+  echo "GetOrDefault spec target should still match its snapshot" >&2
+  exit 1
+}
+if (cleanup); then
+  echo "cleanup accepted the failed GetOrDefault spec copy" >&2
+  exit 1
+fi
+[ -d "\$tmp" ] || { echo "cleanup deleted snapshots after failed spec restore" >&2; exit 1; }
+
+unset FAIL_SOURCE FAIL_TARGET
+(cleanup) || { echo "cleanup failed after injection was disabled" >&2; exit 1; }
+[ ! -d "\$tmp" ] || { echo "recovery directory kept after verified cleanup" >&2; exit 1; }
+cmp -s "\$production_dialogue" <(printf 'fixture crates/teloxide/src/dispatching/dialogue/get_or_default.rs\n') || {
+  echo "dialogue production source changed after injected cleanup" >&2
+  exit 1
+}
+cmp -s "\$dialogue_spec" <(printf 'fixture crates/teloxide-core/lean/Spec/GetOrDefault.lean\n') || {
+  echo "dialogue spec changed after injected cleanup" >&2
+  exit 1
+}
+EOF
+}
+
 # R3: a normal restoration restores every tracked file byte-for-byte and a
 # successful cleanup removes the recovery directory.
 scenario_r3_normal_restoration() {
@@ -134,8 +203,10 @@ printf 'dirt\n' > "\$lock"
 printf 'dirt\n' > "\$production"
 printf 'dirt\n' > "\$message_policy"
 printf 'dirt\n' > "\$update_policy"
+printf 'dirt\n' > "\$production_dialogue"
+printf 'dirt\n' > "\$dialogue_spec"
 
-restore_files || { echo "restore_files failed on the normal path" >&2; exit 1; }
+restore_between_scenarios "harness normal-restoration scenario"
 
 cmp -s "\$proof" "\$tmp/Utf16.lean" || { echo "proof mismatch" >&2; exit 1; }
 cmp -s "\$spec" "\$tmp/Spec.Utf16.lean" || { echo "spec mismatch" >&2; exit 1; }
@@ -143,9 +214,19 @@ cmp -s "\$lock" "\$tmp/lean-rust.lock" || { echo "lock mismatch" >&2; exit 1; }
 cmp -s "\$production" "\$tmp/utf16_offset.rs" || { echo "production mismatch" >&2; exit 1; }
 cmp -s "\$message_policy" "\$tmp/message_policy.rs" || { echo "message policy mismatch" >&2; exit 1; }
 cmp -s "\$update_policy" "\$tmp/update_policy.rs" || { echo "update policy mismatch" >&2; exit 1; }
+cmp -s "\$production_dialogue" "\$tmp/get_or_default.rs" || { echo "dialogue production mismatch" >&2; exit 1; }
+cmp -s "\$dialogue_spec" "\$tmp/Spec.GetOrDefault.lean" || { echo "dialogue spec mismatch" >&2; exit 1; }
 
 (cleanup) || { echo "cleanup failed on the normal path" >&2; exit 1; }
 [ ! -d "\$tmp" ] || { echo "recovery directory kept after a successful cleanup" >&2; exit 1; }
+cmp -s "\$production_dialogue" <(printf 'fixture crates/teloxide/src/dispatching/dialogue/get_or_default.rs\n') || {
+  echo "dialogue production source changed after cleanup" >&2
+  exit 1
+}
+cmp -s "\$dialogue_spec" <(printf 'fixture crates/teloxide-core/lean/Spec/GetOrDefault.lean\n') || {
+  echo "dialogue spec changed after cleanup" >&2
+  exit 1
+}
 EOF
 }
 
@@ -215,6 +296,8 @@ scenario_i_interruption() {
     install_cleanup_traps
     printf "proof dirt\n" > "$proof"
     printf "spec dirt\n" > "$spec"
+    printf "dialogue production dirt\n" > "$production_dialogue"
+    printf "dialogue spec dirt\n" > "$dialogue_spec"
     gate_move_csimp_aside || exit 1
     sleep 30
   ' &
@@ -271,14 +354,14 @@ scenario_f_infra_status_dominates_semantic_rejection() {
 set -uo pipefail
 source "$gate_script"
 
-# A trivial normalizer so that `lean_check` reaches its final restoration.
+# A trivial normalizer so that lean_check reaches its final restoration.
 mkdir -p "\$repo/scripts"
 printf '#!/usr/bin/env python3\n' >"\$repo/scripts/normalize_utf16_lean_generated.py"
 
 target_dir="\$verification/lean/LeanRustGen"
 target="\$target_dir/Csimp.lean"
 
-# A cargo shim: the warm-up build succeeds; `cargo lean-rust check` is
+# A cargo shim: the warm-up build succeeds; the proof check is
 # rejected semantically and -- when the break flag exists -- makes the
 # restoration of the guarded file impossible before exiting, simulating an
 # environment failure between the guard and the final restoration.
@@ -289,10 +372,14 @@ if [ "\${1:-}" = "lean-rust" ]; then
   if [ -e "\$BREAK_FLAG" ]; then
     chmod 555 "\$TARGET_DIR"
   fi
-  echo "lean-rust check: proof rejected: sorryAx" >&2
-  exit 1
+elif [ "\${LEAN_RUST_REQUIRE:-}" != proved ]; then
+  exit 0
 fi
-exit 0
+echo "proof rejected: sorryAx" >&2
+if [ "\${COMMAND_STATUS:-1}" = signal ]; then
+  kill -TERM "\$\$"
+fi
+exit "\${COMMAND_STATUS:-1}"
 SHIM
 chmod +x "\$tmp/bin/cargo"
 export PATH="\$tmp/bin:\$PATH"
@@ -309,6 +396,34 @@ if [ -e "\$tmp/guarded-Csimp.lean" ]; then
   echo "recovery copy survived a successful restoration" >&2
   exit 1
 fi
+
+# Abnormal Cargo statuses cannot satisfy expect_failure even when Cargo
+# has already printed the expected diagnostic. Also exercise the actual
+# strict-build rejection code (101), not just the check subcommand's 1.
+summary="\$report_dir/test-summary"
+: >"\$summary"
+(
+  export COMMAND_STATUS=101
+  expect_failure strict-rejected 'sorryAx' strict_build
+)
+for gate in lean_check strict_build; do
+  for abnormal in 2 126 127 signal; do
+    rc=0
+    (
+      export COMMAND_STATUS="\$abnormal"
+      expect_failure "abnormal-\$gate-\$abnormal" 'sorryAx' "\$gate"
+    ) || rc=\$?
+    [ "\$rc" -eq 3 ] || {
+      echo "\$gate accepted or misclassified abnormal status \$abnormal: \$rc" >&2
+      exit 1
+    }
+    cmp -s "\$target" <(printf 'generated csimp\n') || exit 1
+  done
+done
+rc=0
+(expect_failure abnormal-direct 'sorryAx' bash -c 'echo sorryAx; exit 2') || rc=\$?
+[ "\$rc" -eq 3 ] || exit 1
+[ "\$(wc -l <"\$summary")" -eq 1 ] || exit 1
 
 # Phase 2: the same semantic rejection with broken restoration must surface
 # as infrastructure status 3, never as a passable semantic failure.
@@ -346,6 +461,8 @@ printf 'UTF-16 formal-gate restore/cleanup harness tests\n\n'
 
 check "R1: early restoration failure is not masked and cleanup fails closed" \
   scenario_r1_masked_early_failure
+check "R2: dialogue restoration failures are accumulated even when final comparisons match" \
+  scenario_r2_dialogue_restore_failures_accumulate
 check "R3: normal restoration verifies byte-for-byte and cleanup removes recovery" \
   scenario_r3_normal_restoration
 check "C1: generated Csimp.lean restoration is verified before the recovery copy is removed" \

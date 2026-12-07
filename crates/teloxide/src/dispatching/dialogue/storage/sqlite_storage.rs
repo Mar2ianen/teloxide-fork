@@ -159,9 +159,11 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            let bytes = self.serializer.serialize(&dialogue).map_err(SqliteStorageError::SerdeError)?;
+            let bytes =
+                self.serializer.serialize(&dialogue).map_err(SqliteStorageError::SerdeError)?;
             let result = sqlx::query(
-                "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES (?, ?) ON CONFLICT(chat_id) DO NOTHING",
+                "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES (?, ?) ON \
+                 CONFLICT(chat_id) DO NOTHING",
             )
             .bind(chat_id.0)
             .bind(bytes)

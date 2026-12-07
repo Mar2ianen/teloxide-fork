@@ -117,6 +117,35 @@ mod storage;
 
 const TELOXIDE_DIALOGUE_BEHAVIOUR: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 
+/// What [`enter`] does when [`Dialogue::get_or_default`] fails.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+enum BehaviourOnError {
+    /// `"default"`: store a fresh default dialogue and continue with it.
+    Default,
+    /// Unset or `"panic"` (a legacy name): log the error and drop the update.
+    LogAndSkip,
+    /// Any other value: panic.
+    Panic,
+}
+
+/// Pure decision core of the `TELOXIDE_DIALOGUE_BEHAVIOUR` lookup. `None`
+/// covers both a missing variable and a variable that is not valid Unicode.
+///
+/// Formal boundary: the classifier is a total function over a finite literal
+/// domain (`None`, `"default"`, `"panic"`, any other value), so it is
+/// preserved at source level by the exhaustive truth-table unit test below
+/// plus the subprocess integration test in `tests/dialogue.rs`; it is
+/// deliberately kept out of the Lean extraction gate, whose domains do not
+/// include string parsing — extracting it would import string-equality axioms
+/// stronger than the property being verified.
+fn behaviour_on_error(var: Option<&str>) -> BehaviourOnError {
+    match var {
+        Some("default") => BehaviourOnError::Default,
+        None | Some("panic") => BehaviourOnError::LogAndSkip,
+        Some(_) => BehaviourOnError::Panic,
+    }
+}
+
 /// A handle for controlling dialogue state.
 #[derive(Debug)]
 pub struct Dialogue<D, S>
@@ -235,11 +264,11 @@ where
     /// Returns the existing state or conditionally initializes a fresh default.
     ///
     /// A read hit never constructs a default. On a miss, the candidate is
-    /// constructed once per call; competing initializers may construct different
-    /// candidates, but only one can insert while the key remains present.
-    /// The winner returns its candidate (a clone was passed to storage); a
-    /// losing initializer reads the current state. This assumes ordinary
-    /// semantic-preserving Clone and serializer behavior.
+    /// constructed once per call; competing initializers may construct
+    /// different candidates, but only one can insert while the key remains
+    /// present. The winner returns its candidate (a clone was passed to
+    /// storage); a losing initializer reads the current state. This assumes
+    /// ordinary semantic-preserving Clone and serializer behavior.
     ///
     /// A concurrent removal between a lost insertion and the read is reported
     /// as [`AtomicInitError::ConcurrentRemoval`]. No automatic retries or
@@ -258,16 +287,28 @@ where
             return Ok(candidate);
         }
 
-        self.get().await.map_err(AtomicInitError::Storage)?.ok_or(AtomicInitError::ConcurrentRemoval)
+        self.get()
+            .await
+            .map_err(AtomicInitError::Storage)?
+            .ok_or(AtomicInitError::ConcurrentRemoval)
     }
 }
 
 /// Enters a dialogue context.
 ///
-/// If `TELOXIDE_DIALOGUE_BEHAVIOUR` environmental variable exists and is equal
-/// to "default", this function will not panic if it can't get the dialogue (if,
-/// for example, the state enum was updated). Setting the value to "panic" will
-/// return the initial behaviour.
+/// If [`Dialogue::get_or_default`] fails (e.g. because the storage is
+/// unavailable, or the state enum was updated and the stored state can no
+/// longer be decoded), the behaviour depends on the
+/// `TELOXIDE_DIALOGUE_BEHAVIOUR` environmental variable:
+///
+/// - unset or `"panic"`: the error is logged and the update is dropped;
+/// - `"default"`: a fresh default dialogue is stored and the update proceeds
+///   with it; if storing fails as well, the failure is swallowed and the update
+///   is dropped;
+/// - any other value: panics.
+///
+/// Note that `"panic"` is a legacy name: it currently logs and drops the update
+/// instead of panicking, mirroring the behaviour when the variable is unset.
 ///
 /// A call to this function is the same as `dptree::entry().enter_dialogue()`.
 ///
@@ -295,23 +336,52 @@ where
     .filter_map_async(|dialogue: Dialogue<D, S>| async move {
         match dialogue.get_or_default().await {
             Ok(dialogue) => Some(dialogue),
-            Err(err) => match std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).as_deref() {
-                Ok("default") => {
-                    let default = D::default();
-                    dialogue.update(default.clone()).await.ok()?;
-                    Some(default)
+            Err(err) => {
+                let behaviour =
+                    behaviour_on_error(std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).ok().as_deref());
+                match behaviour {
+                    BehaviourOnError::Default => {
+                        let default = D::default();
+                        dialogue.update(default.clone()).await.ok()?;
+                        Some(default)
+                    }
+                    BehaviourOnError::LogAndSkip => {
+                        log::error!("dialogue.get_or_default() failed: {err:?}");
+                        None
+                    }
+                    BehaviourOnError::Panic => {
+                        panic!(
+                            "`TELOXIDE_DIALOGUE_BEHAVIOUR` env variable should be one of: \
+                             default/panic"
+                        )
+                    }
                 }
-                Ok("panic") | Err(_) => {
-                    log::error!("dialogue.get_or_default() failed: {err:?}");
-                    None
-                }
-                Ok(_) => {
-                    panic!(
-                        "`TELOXIDE_DIALOGUE_BEHAVIOUR` env variable should be one of: \
-                         default/panic"
-                    )
-                }
-            },
+            }
         }
     })
+}
+
+#[cfg(test)]
+mod behaviour_on_error_tests {
+    use super::{behaviour_on_error, BehaviourOnError};
+
+    /// RUN-02: the `TELOXIDE_DIALOGUE_BEHAVIOUR` truth table, pinned as a pure
+    /// function so the branches are covered without mutating process state.
+    #[test]
+    fn pins_the_truth_table() {
+        use BehaviourOnError::{Default, LogAndSkip, Panic};
+
+        // Unset: log and skip (the historical behaviour, despite the legacy
+        // `panic` name suggesting otherwise).
+        assert_eq!(behaviour_on_error(None), LogAndSkip);
+        // `"panic"` is a legacy alias of unset.
+        assert_eq!(behaviour_on_error(Some("panic")), LogAndSkip);
+        // `"default"`: store a fresh default and continue.
+        assert_eq!(behaviour_on_error(Some("default")), Default);
+        // Anything else -- including a case change and an empty value --
+        // panics.
+        assert_eq!(behaviour_on_error(Some("bogus")), Panic);
+        assert_eq!(behaviour_on_error(Some("DEFAULT")), Panic);
+        assert_eq!(behaviour_on_error(Some("")), Panic);
+    }
 }

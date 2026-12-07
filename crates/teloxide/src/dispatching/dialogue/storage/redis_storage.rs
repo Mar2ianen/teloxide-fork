@@ -130,7 +130,8 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            let bytes = self.serializer.serialize(&dialogue).map_err(RedisStorageError::SerdeError)?;
+            let bytes =
+                self.serializer.serialize(&dialogue).map_err(RedisStorageError::SerdeError)?;
             let mut conn = self.pool.get().await?;
             let inserted = conn.set_nx::<_, _, bool>(chat_id.0, bytes).await?;
             Ok(inserted)

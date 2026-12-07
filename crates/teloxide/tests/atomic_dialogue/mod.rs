@@ -19,10 +19,16 @@ where
     drop(unpolled);
     assert_eq!(dialogue.get().await.unwrap(), None);
 
-    let (a, b) = tokio::join!(
-        dialogue.insert_if_absent("first".to_owned()),
-        dialogue.insert_if_absent("second".to_owned()),
-    );
+    let start = tokio::sync::Barrier::new(2);
+    let insert = |value: &'static str| {
+        let start = &start;
+        let dialogue = &dialogue;
+        async move {
+            start.wait().await;
+            dialogue.insert_if_absent(value.to_owned()).await
+        }
+    };
+    let (a, b) = tokio::join!(insert("first"), insert("second"));
     let (a, b) = (a.unwrap(), b.unwrap());
     assert_ne!(a, b, "exactly one conditional insertion must succeed");
     let winner = if a { "first" } else { "second" };

@@ -195,7 +195,10 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            Arc::clone(&self.0).insert_dialogue_if_absent(chat_id, dialogue).await.map_err(|e| e.into())
+            Arc::clone(&self.0)
+                .insert_dialogue_if_absent(chat_id, dialogue)
+                .await
+                .map_err(|e| e.into())
         })
     }
 }

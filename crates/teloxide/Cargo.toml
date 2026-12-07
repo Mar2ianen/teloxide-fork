@@ -82,7 +82,6 @@ full = [
     # "sqlite-storage-rustls" is explicitly ommited here,
     # since it conflicts with "sqlite-storage-nativetls"
     "redis-storage",
-    "atomic-dialogue-storage",
     "postgres-storage-nativetls",
     "cbor-serializer",
     "bincode-serializer",

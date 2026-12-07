@@ -1,3 +1,4 @@
+import Proofs.RendererTagOrder
 import Lean
 import Proofs.Utf16
 import Proofs.MessagePolicy
@@ -104,6 +105,13 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.model_update_id_value.proof.refines
 #print axioms teloxide_utf16_verification.model_stored_update_action.proof.refines
 #print axioms teloxide_utf16_verification.model_quarantine_ids_match.proof.refines
+
+#print axioms Teloxide.RendererTagOrder.outer_opens_first
+#print axioms Teloxide.RendererTagOrder.inner_closes_first
+#print axioms Teloxide.RendererTagOrder.equal_span_reverses_close
+#print axioms teloxide_utf16_verification.model_renderer_shared_edge_precedes.proof.refines
+#print axioms teloxide_utf16_verification.model_renderer_outer_opens_first
+#print axioms teloxide_utf16_verification.model_renderer_inner_closes_first
 
 /-!
 Discover source theorems by their defining module and declaration range,

@@ -10,6 +10,7 @@ mod helper;
 mod html;
 mod markdown;
 mod tag;
+mod tag_order;
 
 /// Parses text and message entities to produce the final formatted output.
 ///
@@ -103,7 +104,7 @@ impl<'a> Renderer<'a> {
             tags.push(Tag::end(kind, entity.offset + entity.length, index));
         }
 
-        tags.sort_unstable_by(Tag::cmp_position);
+        tags.sort_unstable_by(|left, right| left.cmp_position(right, entities));
 
         Self { text, tags, passthrough_entities }
     }

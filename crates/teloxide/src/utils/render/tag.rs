@@ -1,6 +1,8 @@
 use std::cmp::Ordering;
 
-use teloxide_core::types::CustomEmojiId;
+use teloxide_core::types::{CustomEmojiId, MessageEntity};
+
+use super::tag_order::shared_edge_order;
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Tag<'a> {
@@ -29,12 +31,25 @@ impl<'a> Tag<'a> {
 
 impl Tag<'_> {
     /// Orders rendering boundaries without comparing their formatting payloads.
-    pub(super) fn cmp_position(&self, other: &Self) -> Ordering {
+    pub(super) fn cmp_position(&self, other: &Self, entities: &[MessageEntity]) -> Ordering {
         self.offset.cmp(&other.offset).then_with(|| self.place.cmp(&other.place)).then_with(|| {
-            match other.place {
-                Place::Start => self.index.cmp(&other.index),
+            match self.place {
+                // Starts at the same offset: length orders the opposite (end) offset.
+                Place::Start => shared_edge_order(
+                    entities[self.index].length,
+                    entities[other.index].length,
+                    self.index,
+                    other.index,
+                    false,
+                ),
+                Place::End => shared_edge_order(
+                    entities[self.index].offset,
+                    entities[other.index].offset,
+                    self.index,
+                    other.index,
+                    true,
+                ),
                 Place::MidNewLine => self.index.cmp(&other.index),
-                Place::End => other.index.cmp(&self.index),
             }
         })
     }

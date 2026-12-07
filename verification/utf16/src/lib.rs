@@ -249,3 +249,34 @@ pub fn model_stored_update_action(
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
 }
+
+#[path = "renderer_tag_order.rs"]
+mod renderer_tag_order;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.RendererTagOrder"])]
+    pub mod renderer_tag_order_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def shared_edge_precedes (left_extent right_extent left_index right_index : Usize)
+        (closing : Bool) : Bool :=
+      Teloxide.RendererTagOrder.sharedEdgePrecedes left_extent right_extent left_index right_index closing
+    "#
+}
+
+#[lean_rust::model(refines = renderer_tag_order_spec::shared_edge_precedes)]
+pub fn model_renderer_shared_edge_precedes(
+    left_extent: usize,
+    right_extent: usize,
+    left_index: usize,
+    right_index: usize,
+    closing: bool,
+) -> bool {
+    matches!(
+        renderer_tag_order::shared_edge_order(
+            left_extent, right_extent, left_index, right_index, closing,
+        ),
+        std::cmp::Ordering::Less
+    )
+}

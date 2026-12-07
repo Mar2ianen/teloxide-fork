@@ -112,9 +112,24 @@ async fn updates_format_only_with_trace_and_log_only_success() {
     assert_eq!(formats.load(Relaxed), 0);
     assert!(LOGGER.records.lock().unwrap().is_empty());
 
-    storage.clone().update_dialogue(ChatId(1), Dialogue(formats.clone())).await.unwrap();
+    // Now reverse the transition: Teloxide prepares the record before the
+    // write, but the filtering logger discards it when the write completes.
+    let (release, wait) = oneshot::channel();
+    *backend.wait.lock().unwrap() = Some(wait);
+    let mut pending = storage.clone().update_dialogue(ChatId(4), Dialogue(formats.clone()));
+    assert!(futures::poll!(&mut pending).is_pending());
+    assert_eq!(backend.writes.load(Relaxed), 3);
     assert_eq!(formats.load(Relaxed), 1);
+    LOGGER.enabled.store(false, Relaxed);
+    release.send(()).unwrap();
+    pending.await.unwrap();
+    assert_eq!(formats.load(Relaxed), 1);
+    assert!(LOGGER.records.lock().unwrap().is_empty());
+
+    LOGGER.enabled.store(true, Relaxed);
+    storage.clone().update_dialogue(ChatId(1), Dialogue(formats.clone())).await.unwrap();
+    assert_eq!(formats.load(Relaxed), 2);
     assert_eq!(storage.update_dialogue(ChatId(2), Dialogue(formats)).await, Err("write failed"),);
-    assert_eq!(backend.writes.load(Relaxed), 4);
+    assert_eq!(backend.writes.load(Relaxed), 5);
     assert_eq!(*LOGGER.records.lock().unwrap(), ["Updated a dialogue #1: state\n  detail"]);
 }

@@ -2,6 +2,7 @@
 import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
@@ -78,3 +79,9 @@ def teloxide_utf16_verification.model_link_url_escape.impl : type_of% @markdown_
 def teloxide_utf16_verification.model_should_apply_default.impl : type_of% @parse_mode_policy_spec.should_apply_default := @parse_mode_policy_spec.should_apply_default
 
 @[csimp] theorem teloxide_utf16_verification.model_should_apply_default.csimp : @parse_mode_policy_spec.should_apply_default = @teloxide_utf16_verification.model_should_apply_default.impl := rfl
+
+/-- `multipart_policy_spec.empty_object_bytes` runs the Rust function `crate::model_empty_json_object`: `teloxide_utf16_verification.model_empty_json_object.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_empty_json_object()"]
+def teloxide_utf16_verification.model_empty_json_object.impl : type_of% @multipart_policy_spec.empty_object_bytes := @multipart_policy_spec.empty_object_bytes
+
+@[csimp] theorem teloxide_utf16_verification.model_empty_json_object.csimp : @multipart_policy_spec.empty_object_bytes = @teloxide_utf16_verification.model_empty_json_object.impl := rfl

@@ -192,6 +192,12 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }}
 
+      - name: Test opt-in typed reply filter
+        if: ${{ matrix.rust == 'stable' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide --features typed-reply-filter --test di_reply_collision
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide --features typed-reply-filter --doc dispatching::reply_to_message
+
       - name: Test documentation tests
         if: ${{ matrix.rust != 'msrv' }}
         run: |

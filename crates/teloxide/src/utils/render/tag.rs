@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use teloxide_core::types::CustomEmojiId;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Tag<'a> {
     pub place: Place,
     pub kind: Kind<'a>,
@@ -27,17 +27,9 @@ impl<'a> Tag<'a> {
     }
 }
 
-impl Eq for Tag<'_> {}
-
-impl PartialEq for Tag<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        // We don't check kind here
-        self.place == other.place && self.offset == other.offset && self.index == other.index
-    }
-}
-
-impl Ord for Tag<'_> {
-    fn cmp(&self, other: &Self) -> Ordering {
+impl Tag<'_> {
+    /// Orders rendering boundaries without comparing their formatting payloads.
+    pub(super) fn cmp_position(&self, other: &Self) -> Ordering {
         self.offset.cmp(&other.offset).then_with(|| self.place.cmp(&other.place)).then_with(|| {
             match other.place {
                 Place::Start => self.index.cmp(&other.index),
@@ -45,12 +37,6 @@ impl Ord for Tag<'_> {
                 Place::End => other.index.cmp(&self.index),
             }
         })
-    }
-}
-
-impl PartialOrd for Tag<'_> {
-    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
-        Some(self.cmp(other))
     }
 }
 

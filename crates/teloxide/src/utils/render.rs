@@ -12,6 +12,8 @@ mod markdown;
 mod tag;
 
 /// Parses text and message entities to produce the final formatted output.
+///
+/// Equality includes the formatting kind and payload of each rendered tag.
 #[derive(Clone, Eq, PartialEq)]
 pub struct Renderer<'a> {
     text: &'a str,
@@ -101,7 +103,7 @@ impl<'a> Renderer<'a> {
             tags.push(Tag::end(kind, entity.offset + entity.length, index));
         }
 
-        tags.sort_unstable();
+        tags.sort_unstable_by(Tag::cmp_position);
 
         Self { text, tags, passthrough_entities }
     }

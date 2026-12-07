@@ -39,7 +39,6 @@ jobs:
               export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
               test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
               rustc --version
-              lean --version
               cd "$GITHUB_WORKSPACE/verification/utf16"
               cargo lean-rust extract
               cargo lean-rust check
@@ -55,7 +54,7 @@ jobs:
           for file in verification/utf16/lean-rust.lock crates/teloxide-core/lean/LeanRustGen/Obligation/teloxide_utf16_verification.lean; do
             if [[ -f "$file" ]]; then
               cp "$file" "$RUNNER_TEMP/formal-proof-report/"
-              rg -n -A 18 -B 4 'model_empty_json_object|multipart_policy' "$file" | head -160 || true
+              grep -En -A 18 -B 4 'model_empty_json_object|multipart_policy' "$file" | head -160 || true
             fi
           done
       - name: Publish probe evidence (not a merge gate)

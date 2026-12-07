@@ -2,7 +2,7 @@ name: Multipart empty object source-linked proof probe
 
 on:
   push:
-    branches: [test/multipart-scalar-binding]
+    branches: [test/multipart-lean-binding]
 
 permissions:
   contents: read

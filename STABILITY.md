@@ -13,3 +13,21 @@ Teloxide is a development fork that aims to preserve documented Rust APIs and ob
 - Private implementation details, unspecified diagnostic text, and noncontractual representation/order may change, but this is not permission to change promised output or hide useful errors. Preserve documented guarantees; state known limits explicitly.
 
 See the [release policy](docs/development/release.md), [compatibility runbook](docs/development/compatibility.md), and [verification policy](docs/development/verification.md). The engineering proposal does not claim that every future compatibility check has already been implemented.
+
+## Platform support
+
+Native Rust is the primary supported environment of this fork. Existing WASM
+compatibility is preserved where practical; changes must not deliberately break
+it without a substantive, reviewed reason.
+
+Active WASM support requires both:
+
+- Actual downstream consumers with a concrete WASM use case.
+- A maintainer responsible for WASM compatibility, dedicated tests and CI,
+  regression triage, and maintenance of the supported target and feature matrix.
+
+Until both conditions are met, WASM compatibility is best-effort, not a release
+guarantee. This policy does not assert that any current crate or feature
+combination builds or works on WASM. Contributions improving compatibility
+without compromising native correctness are welcome. Native validation and
+existing formal verification requirements remain unchanged.

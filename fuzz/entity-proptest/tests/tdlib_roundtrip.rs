@@ -1,11 +1,17 @@
 #![cfg(feature = "tdlib-oracle")]
 
 use std::{
-    io::Write,
-    process::{Command, Stdio},
+    cell::RefCell,
+    io::{BufReader, Read, Write},
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    time::{Duration, Instant},
 };
 
-use proptest::{prelude::*, test_runner::RngSeed};
+use proptest::{
+    prelude::*,
+    strategy::ValueTree,
+    test_runner::{RngSeed, TestRunner},
+};
 use telegram_entity_proptest::FormattedText;
 use teloxide::utils::render::Renderer;
 use teloxide_core::types::{MessageEntity, MessageEntityKind as Kind};
@@ -185,101 +191,241 @@ impl Entity {
     }
 }
 
-fn parse_with_tdlib(
-    args: &[&str],
-    rendered: &str,
-    framed: bool,
-) -> Result<(String, Vec<Entity>), String> {
-    let binary = std::env::var_os("TDLIB_MARKDOWN_ORACLE").ok_or_else(|| {
-        "TDLIB_MARKDOWN_ORACLE must point to the TDLib oracle executable".to_owned()
-    })?;
-    if !framed && rendered.contains('\n') {
-        return Err("line-based TDLib oracle cannot receive embedded newlines".to_owned());
+type Parsed = (String, Vec<Entity>);
+
+#[derive(Debug, PartialEq, Eq)]
+enum OracleError {
+    Rejected(String),
+    Infrastructure(String),
+}
+
+impl From<std::io::Error> for OracleError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Infrastructure(error.to_string())
     }
-    let mut child = Command::new(binary)
-        .args(framed.then_some("--framed"))
-        .args(args)
+}
+
+fn oracle_command() -> Result<Command, OracleError> {
+    let binary = std::env::var_os("TDLIB_MARKDOWN_ORACLE").ok_or_else(|| {
+        OracleError::Infrastructure(
+            "TDLIB_MARKDOWN_ORACLE must point to the TDLib oracle executable".into(),
+        )
+    })?;
+    // The test oracle is Linux-only. Limit blocked I/O and pathological parser
+    // hangs.
+    let mut command = Command::new("timeout");
+    command.args(["-k", "1s", "15s"]).arg(binary);
+    Ok(command)
+}
+
+const MAX_REQUEST: usize = 64 * 1024;
+const MAX_RESPONSE: usize = 1024 * 1024;
+const REQUESTS_PER_WORKER: usize = 4096;
+// Rotate ahead of the hard timeout even when generating cases is the slow part.
+const ROTATE_AFTER: Duration = Duration::from_secs(5);
+
+struct Worker {
+    child: Child,
+    input: Option<ChildStdin>,
+    output: BufReader<ChildStdout>,
+    started: Instant,
+}
+
+impl Worker {
+    fn start(format: Format) -> Result<Self, OracleError> {
+        let mut child = oracle_command()?
+            .arg("--batch")
+            .args(format.args())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()?;
+        let input = child.stdin.take();
+        let output = BufReader::new(child.stdout.take().expect("piped oracle stdout"));
+        Ok(Self { child, input, output, started: Instant::now() })
+    }
+
+    fn request(&mut self, rendered: &str) -> Result<Parsed, OracleError> {
+        // Check before allocating or writing to the pipe.
+        if rendered.len() > MAX_REQUEST {
+            return Err(OracleError::Infrastructure("oversized oracle request".into()));
+        }
+        let input = self.input.as_mut().expect("live oracle input");
+        input.write_all(&(rendered.len() as u32).to_be_bytes())?;
+        input.write_all(rendered.as_bytes())?;
+        input.flush()?;
+
+        let mut header = [0; 5];
+        self.output.read_exact(&mut header)?;
+        let size = u32::from_be_bytes(header[1..].try_into().expect("four-byte size")) as usize;
+        if size > MAX_RESPONSE {
+            return Err(OracleError::Infrastructure("oversized oracle response".into()));
+        }
+        let mut payload = vec![0; size];
+        self.output.read_exact(&mut payload)?;
+        let payload = String::from_utf8(payload)
+            .map_err(|error| OracleError::Infrastructure(error.to_string()))?;
+        match header[0] {
+            0 => parse_framed_response(&payload).map_err(OracleError::Infrastructure),
+            1 => Err(OracleError::Rejected(payload)),
+            status => Err(OracleError::Infrastructure(format!("unknown oracle status {status}"))),
+        }
+    }
+
+    fn finish(mut self) -> Result<(), OracleError> {
+        self.input.take();
+        let status = self.child.wait()?;
+        if status.success() {
+            Ok(())
+        } else {
+            Err(OracleError::Infrastructure(format!("oracle worker exited with {status}")))
+        }
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        self.input.take();
+        // Normally exits on EOF; the external deadline also bounds panic/unwind
+        // cleanup.
+        let _ = self.child.wait();
+    }
+}
+
+struct Batch {
+    format: Format,
+    worker: Option<Worker>,
+    remaining: usize,
+}
+
+impl Batch {
+    fn new(format: Format) -> Self {
+        Self { format, worker: None, remaining: 0 }
+    }
+
+    fn request(&mut self, rendered: &str) -> Result<Parsed, OracleError> {
+        if self.remaining == 0
+            || self.worker.as_ref().is_some_and(|worker| worker.started.elapsed() >= ROTATE_AFTER)
+        {
+            self.finish()?;
+            self.worker = Some(Worker::start(self.format)?);
+            self.remaining = REQUESTS_PER_WORKER;
+        }
+        self.remaining -= 1;
+        self.worker.as_mut().expect("live oracle worker").request(rendered)
+    }
+
+    fn finish(&mut self) -> Result<(), OracleError> {
+        self.remaining = 0;
+        if let Some(worker) = self.worker.take() {
+            worker.finish()?;
+        }
+        Ok(())
+    }
+}
+
+fn one_shot(format: Format, rendered: &str) -> Result<Parsed, OracleError> {
+    let mut child = oracle_command()?
+        .arg("--framed")
+        .args(format.args())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|error| error.to_string())?;
-    let write = {
-        let mut stdin = child.stdin.take().expect("piped stdin");
-        if framed {
-            stdin.write_all(rendered.as_bytes())
-        } else {
-            writeln!(stdin, "{rendered}")
-        }
-    };
-    let output = child.wait_with_output().map_err(|error| error.to_string())?;
-    if !output.status.success() {
-        return Err(format!("{}: {}", output.status, String::from_utf8_lossy(&output.stderr)));
+        .spawn()?;
+    let write = child.stdin.take().expect("piped oracle input").write_all(rendered.as_bytes());
+    let output = child.wait_with_output()?;
+    if output.status.code() == Some(1) {
+        let error = String::from_utf8(output.stderr)
+            .map_err(|error| OracleError::Infrastructure(error.to_string()))?;
+        return Err(OracleError::Rejected(error.strip_suffix('\n').unwrap_or(&error).to_owned()));
     }
-    write.map_err(|error| error.to_string())?;
-    let stdout = String::from_utf8(output.stdout).map_err(|error| error.to_string())?;
+    if !output.status.success() {
+        return Err(OracleError::Infrastructure(format!(
+            "{}: {}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        )));
+    }
+    write?;
+    let stdout = String::from_utf8(output.stdout)
+        .map_err(|error| OracleError::Infrastructure(error.to_string()))?;
+    parse_framed_response(&stdout).map_err(OracleError::Infrastructure)
+}
+
+fn parse_framed_response(stdout: &str) -> Result<Parsed, String> {
     let mut lines = stdout.split_terminator('\n');
     let text_line = lines.next().ok_or_else(|| "empty TDLib oracle output".to_owned())?;
-    let text = if framed {
-        if text_line.len() % 2 != 0 || !text_line.is_ascii() {
-            return Err("invalid hex text from TDLib oracle".to_owned());
-        }
-        let bytes = (0..text_line.len())
-            .step_by(2)
-            .map(|index| u8::from_str_radix(&text_line[index..index + 2], 16))
-            .collect::<Result<Vec<_>, _>>()
-            .map_err(|error| error.to_string())?;
-        String::from_utf8(bytes).map_err(|error| error.to_string())?
-    } else {
-        text_line.to_owned()
-    };
+    if text_line.len() % 2 != 0 || !text_line.is_ascii() {
+        return Err("invalid hex text from TDLib oracle".to_owned());
+    }
+    let bytes = (0..text_line.len())
+        .step_by(2)
+        .map(|index| u8::from_str_radix(&text_line[index..index + 2], 16))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    let text = String::from_utf8(bytes).map_err(|error| error.to_string())?;
     let mut entities = lines.map(Entity::from_row).collect::<Result<Vec<_>, _>>()?;
     entities.sort_unstable();
     Ok((text, entities))
 }
 
-fn assert_roundtrip(format: Format, case: &FormattedText) -> Result<(), TestCaseError> {
+fn assert_roundtrip(batch: &mut Batch, case: &FormattedText) -> Result<(), TestCaseError> {
+    let format = batch.format;
     let renderer = Renderer::new(&case.text, &case.entities);
     let mut expected = case.entities.iter().map(Entity::expected).collect::<Vec<_>>();
     expected.sort_unstable();
     let rendered = format.render(&renderer);
-    let actual = parse_with_tdlib(format.args(), &rendered, false).map_err(|error| {
-        TestCaseError::fail(format!("{format:?}: {error}; rendered = {rendered:?}"))
-    })?;
+    let actual = match batch.request(&rendered) {
+        Ok(actual) => actual,
+        Err(OracleError::Rejected(error)) => {
+            return Err(TestCaseError::fail(format!(
+                "{format:?}: TDLib rejected {rendered:?}: {error}"
+            )))
+        }
+        Err(OracleError::Infrastructure(error)) => {
+            panic!("{format:?}: oracle infrastructure: {error}")
+        }
+    };
     prop_assert_eq!(&actual.0, &case.text, "{:?}: rendered {:?}", format, rendered);
     prop_assert_eq!(&actual.1, &expected, "{:?}: rendered {:?}", format, rendered);
     Ok(())
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 128,
-        rng_seed: RngSeed::Fixed(0x5444_4c49_4245_4e54),
-        // The seed is fixed; an actionable new failure belongs in a dedicated regression test.
+fn run_cases(
+    format: Format,
+    cases: u32,
+    seed: u64,
+    strategy: impl Strategy<Value = FormattedText>,
+) {
+    let cases = std::env::var("TDLIB_ORACLE_CASES").map_or(cases, |raw| {
+        raw.parse::<std::num::NonZeroU32>()
+            .expect("TDLIB_ORACLE_CASES must be a positive u32")
+            .get()
+    });
+    let seed = std::env::var("TDLIB_ORACLE_SEED")
+        .map_or(seed, |raw| raw.parse::<u64>().expect("TDLIB_ORACLE_SEED must be a decimal u64"));
+    eprintln!("{format:?}: {cases} cases with seed {seed}");
+    let batch = RefCell::new(Batch::new(format));
+    let mut runner = TestRunner::new(ProptestConfig {
+        cases,
+        rng_seed: RngSeed::Fixed(seed),
         failure_persistence: None,
         ..ProptestConfig::default()
-    })]
-
-    #[test]
-    fn tdlib_renderer_roundtrip_html(case in html_case()) {
-        assert_roundtrip(Format::Html, &case)?;
-    }
+    });
+    let result = runner.run(&strategy, |case| assert_roundtrip(&mut batch.borrow_mut(), &case));
+    batch.into_inner().finish().expect("close oracle worker");
+    result.expect("semantic round-trip");
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig {
-        cases: 1024,
-        rng_seed: RngSeed::Fixed(0x5444_4c49_4245_4d44),
-        failure_persistence: None,
-        ..ProptestConfig::default()
-    })]
+#[test]
+fn tdlib_renderer_roundtrip_html() {
+    run_cases(Format::Html, 128, 0x5444_4c49_4245_4e54, html_case());
+}
 
-    // Italic/Underline currently add visible CRs (#157); Pre adds a visible newline
-    // after its closing fence. Neither is included in this Markdown grammar.
-    #[test]
-    fn tdlib_renderer_roundtrip_markdown(case in markdown_case()) {
-        assert_roundtrip(Format::MarkdownV2, &case)?;
-    }
+// Italic/Underline currently add visible CRs (#157); Pre adds a visible newline
+// after its closing fence. Neither is included in this Markdown grammar.
+#[test]
+fn tdlib_renderer_roundtrip_markdown() {
+    run_cases(Format::MarkdownV2, 1024, 0x5444_4c49_4245_4d44, markdown_case());
 }
 
 #[test]
@@ -292,8 +438,9 @@ fn tdlib_renderer_roundtrip_html_pre() {
     let rendered = renderer.as_html();
     let mut expected = entities.iter().map(Entity::expected).collect::<Vec<_>>();
     expected.sort_unstable();
-    let actual = parse_with_tdlib(Format::Html.args(), &rendered, true)
-        .unwrap_or_else(|error| panic!("HTML: {error}; rendered = {rendered:?}"));
+    let actual = Batch::new(Format::Html)
+        .request(&rendered)
+        .unwrap_or_else(|error| panic!("HTML: {error:?}; rendered = {rendered:?}"));
     assert_eq!(actual.0, text, "HTML: rendered = {rendered:?}");
     assert_eq!(actual.1, expected, "HTML: rendered = {rendered:?}");
 }
@@ -307,9 +454,96 @@ fn tdlib_renderer_roundtrip_multiline() {
     let expected = entities.iter().map(Entity::expected).collect::<Vec<_>>();
     for format in [Format::MarkdownV2, Format::Html] {
         let rendered = format.render(&renderer);
-        let actual = parse_with_tdlib(format.args(), &rendered, true)
-            .unwrap_or_else(|error| panic!("{format:?}: {error}; rendered = {rendered:?}"));
+        let actual = Batch::new(format)
+            .request(&rendered)
+            .unwrap_or_else(|error| panic!("{format:?}: {error:?}; rendered = {rendered:?}"));
         assert_eq!(actual.0, text, "{format:?}: rendered = {rendered:?}");
         assert_eq!(actual.1, expected, "{format:?}: rendered = {rendered:?}");
     }
+}
+
+#[test]
+fn tdlib_batch_keeps_case_boundaries_after_rejection() {
+    let mut batch = Batch::new(Format::MarkdownV2);
+    for case in ["", "🦀*bold*\r\nsecond\n", "open *markup", "a\n\nb*ok*"] {
+        let actual = batch.request(case);
+        assert_eq!(actual, one_shot(Format::MarkdownV2, case), "{case:?}");
+        if case == "open *markup" {
+            assert!(matches!(actual, Err(OracleError::Rejected(_))));
+        } else {
+            assert!(actual.is_ok(), "{actual:?}");
+        }
+    }
+    batch.finish().unwrap();
+}
+
+#[test]
+fn tdlib_batch_rotates_worker_by_age_and_request_count() {
+    let mut batch = Batch::new(Format::MarkdownV2);
+    let parsed = batch.request("*abc*").unwrap();
+    assert_eq!(batch.remaining, REQUESTS_PER_WORKER - 1);
+
+    batch.remaining = 1;
+    batch.worker.as_mut().unwrap().started -= ROTATE_AFTER;
+    assert_eq!(batch.request("*abc*").unwrap(), parsed);
+    assert_eq!(batch.remaining, REQUESTS_PER_WORKER - 1);
+
+    batch.remaining = 0;
+    assert_eq!(batch.request("*abc*").unwrap(), parsed);
+    assert_eq!(batch.remaining, REQUESTS_PER_WORKER - 1);
+    batch.finish().unwrap();
+}
+
+#[test]
+fn tdlib_batch_rejects_malformed_transport() {
+    for frame in [&[0][..], &[0, 0, 0, 2, b'x'], &[0, 1, 0, 1]] {
+        let mut child = oracle_command()
+            .unwrap()
+            .arg("--batch")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        child.stdin.take().unwrap().write_all(frame).unwrap();
+        let result = child.wait_with_output().unwrap();
+        assert_eq!(result.status.code(), Some(2), "{frame:?}: {result:?}");
+        assert!(result.stdout.is_empty(), "{frame:?}: {result:?}");
+    }
+}
+
+#[test]
+#[ignore = "same-input throughput benchmark; run alone"]
+fn tdlib_batch_throughput() {
+    use std::time::Instant;
+
+    let format = Format::MarkdownV2;
+    let mut runner = TestRunner::new(ProptestConfig {
+        rng_seed: RngSeed::Fixed(0x5444_4c49_4245_4d44),
+        ..ProptestConfig::default()
+    });
+    let strategy = markdown_case();
+    let cases: Vec<_> = (0..1024)
+        .map(|_| {
+            let case = strategy.new_tree(&mut runner).unwrap().current();
+            format.render(&Renderer::new(&case.text, &case.entities))
+        })
+        .collect();
+    let start = Instant::now();
+    let expected: Vec<_> = cases.iter().map(|case| one_shot(format, case).unwrap()).collect();
+    let one_shot_elapsed = start.elapsed();
+    let start = Instant::now();
+    let mut batch = Batch::new(format);
+    for (case, expected) in cases.iter().zip(expected) {
+        assert_eq!(batch.request(case).unwrap(), expected);
+    }
+    batch.finish().unwrap();
+    let batch_elapsed = start.elapsed();
+    println!(
+        "{} identical cases: one-shot {:.3}s, batch {:.3}s, {:.1}x speedup",
+        cases.len(),
+        one_shot_elapsed.as_secs_f64(),
+        batch_elapsed.as_secs_f64(),
+        one_shot_elapsed.as_secs_f64() / batch_elapsed.as_secs_f64()
+    );
 }

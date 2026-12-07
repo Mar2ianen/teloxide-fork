@@ -85,6 +85,27 @@ CXX=g++ bash fuzz/entity-proptest/tdlib-oracle/upstream-markdown.sh \
   /path/to/pinned-tdlib /tmp/tdlib-oracle
 ```
 
+### Longer local runs
+
+The differential tests reuse a bounded native oracle worker instead of starting
+TDLib once per sample. Each request and reply is length-prefixed; syntax errors
+are per-case results, while broken pipes, transport errors or the worker deadline
+fail the test. The Linux probe uses GNU `timeout` and restarts the worker after
+4,096 requests or five seconds, whichever comes first. CI keeps the same
+fixed seeds and budgets. To explore the
+supported MarkdownV2 grammar with a larger reproducible sample:
+
+```sh
+TDLIB_ORACLE_CASES=100000 TDLIB_ORACLE_SEED=156159 \
+  TDLIB_MARKDOWN_ORACLE=/tmp/tdlib-oracle/render-oracle \
+  cargo test --manifest-path fuzz/entity-proptest/Cargo.toml --locked \
+  --features tdlib-oracle --test tdlib_roundtrip tdlib_renderer_roundtrip_markdown -- --nocapture
+```
+
+This checks generated cases in the current supported domain and stops after
+shrinking the first semantic failure. It is not a scanner of all Bot API markup
+and does not change the open issues listed below.
+
 ## Domain
 
 Based on the [Bot API nesting rules](https://core.telegram.org/bots/api#formatting-options):

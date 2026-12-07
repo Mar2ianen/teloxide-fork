@@ -41,6 +41,7 @@ pub mod throttle;
 pub mod throttle_compat;
 
 mod parse_mode;
+mod parse_mode_policy;
 pub(crate) mod requester_ext;
 
 #[cfg(feature = "cache_me")]

@@ -3,8 +3,6 @@
 //! The generator produces a conservative subset of Bot API entity structures,
 //! not arbitrary Markdown or HTML. See the README for the coverage boundary.
 
-use std::cmp::Reverse;
-
 use proptest::{collection::vec, prelude::*};
 use teloxide_core::types::{CustomEmojiId, MessageEntity, MessageEntityKind as Kind, User, UserId};
 
@@ -244,13 +242,14 @@ fn materialize(blocks: Vec<Block>) -> FormattedText {
         }
         out.block(block);
     }
-    // Outer spans first; stable order preserves the tree's order for ties.
-    out.case.entities.sort_by_key(|e| (e.offset, Reverse(e.length)));
+    // Preorder emits outer spans first; text offsets only move forward.
     out.case
 }
 
 #[cfg(test)]
 mod tests {
+    use std::cmp::Reverse;
+
     use proptest::{strategy::ValueTree, test_runner::TestRunner};
 
     use super::*;
@@ -285,10 +284,11 @@ mod tests {
             assert!(boundaries.binary_search(&a.offset).is_ok());
             assert!(boundaries.binary_search(&end).is_ok());
             for b in &case.entities[i + 1..] {
-                let b_end = b.offset + b.length;
-                if a.offset >= b_end || b.offset >= end {
-                    continue;
+                // Offsets are sorted; the rest of the suffix is disjoint too.
+                if b.offset >= end {
+                    break;
                 }
+                let b_end = b.offset + b.length;
                 assert!(
                     (a.offset <= b.offset && end >= b_end)
                         || (b.offset <= a.offset && b_end >= end),

@@ -54,29 +54,36 @@ impl Format {
     }
 }
 
+fn append_utf16(text: &mut String, offset: &mut usize, fragment: &str) {
+    text.push_str(fragment);
+    *offset += fragment.encode_utf16().count();
+}
+
 fn html_case() -> impl Strategy<Value = FormattedText> {
     let outer = prop_oneof![Just(Kind::Bold), Just(Kind::Italic), Just(Kind::Underline), link()];
     let inner = prop_oneof![Just(Kind::Italic), Just(Kind::Underline), link()];
     let run = (outer, text(), prop::option::of((inner, text())), text());
     (text(), prop::collection::vec(run, 1..4)).prop_map(|(prefix, runs)| {
         let mut text = format!("🦀{prefix}");
+        let mut offset = text.encode_utf16().count();
         let mut entities = Vec::new();
         for (outer, leading, inner, trailing) in runs {
             text.push(' ');
-            let start = text.encode_utf16().count();
-            text.push_str(&leading);
+            offset += 1;
+            let start = offset;
+            append_utf16(&mut text, &mut offset, &leading);
             let mut nested = None;
             if let Some((kind, body)) = inner {
-                let offset = text.encode_utf16().count();
-                nested = Some(MessageEntity::new(kind, offset, body.encode_utf16().count()));
-                text.push_str(&body);
+                let inner_start = offset;
+                append_utf16(&mut text, &mut offset, &body);
+                nested = Some(MessageEntity::new(kind, inner_start, offset - inner_start));
             }
-            text.push_str(&trailing);
+            append_utf16(&mut text, &mut offset, &trailing);
 
             // Nested runs use a bold parent so links never contain links and styles
             // are never nested inside another instance of the same style.
             let outer = if nested.is_some() { Kind::Bold } else { outer };
-            entities.push(MessageEntity::new(outer, start, text.encode_utf16().count() - start));
+            entities.push(MessageEntity::new(outer, start, offset - start));
             entities.extend(nested);
         }
         FormattedText { text, entities }
@@ -120,23 +127,26 @@ fn markdown_case() -> impl Strategy<Value = FormattedText> {
     )
         .prop_map(|(prefix, order, runs, (inner, inner_text, bold_suffix), link)| {
             let mut text = format!("🦀{prefix} ");
+            let mut offset = text.encode_utf16().count();
             let mut entities = Vec::new();
             for (run, (gap, body)) in order.into_iter().zip(&runs) {
                 if *gap {
                     text.push(' ');
+                    offset += 1;
                 }
-                let start = text.encode_utf16().count();
-                text.push_str(body);
+                let start = offset;
+                append_utf16(&mut text, &mut offset, body);
                 let mut nested = None;
                 let kind = match run {
                     Run::Bold => {
+                        let inner_start = offset;
+                        append_utf16(&mut text, &mut offset, &inner_text);
                         nested = Some(MessageEntity::new(
                             inner.clone(),
-                            text.encode_utf16().count(),
-                            inner_text.encode_utf16().count(),
+                            inner_start,
+                            offset - inner_start,
                         ));
-                        text.push_str(&inner_text);
-                        text.push_str(&bold_suffix);
+                        append_utf16(&mut text, &mut offset, &bold_suffix);
                         Kind::Bold
                     }
                     Run::Strikethrough => Kind::Strikethrough,
@@ -144,7 +154,7 @@ fn markdown_case() -> impl Strategy<Value = FormattedText> {
                     Run::Code => Kind::Code,
                     Run::Link => link.clone(),
                 };
-                entities.push(MessageEntity::new(kind, start, text.encode_utf16().count() - start));
+                entities.push(MessageEntity::new(kind, start, offset - start));
                 entities.extend(nested);
             }
             FormattedText { text, entities }

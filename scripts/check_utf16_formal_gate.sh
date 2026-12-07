@@ -402,6 +402,7 @@ expect_failure unexpected-obligation-manifest 'obligation set mismatch' \
 restore_files
 stale_link_root="$tmp/stale-link-root"
 mkdir -p "$stale_link_root/verification/utf16/src"
+# Preserve every reviewed link so the control is valid for new proof domains.
 for source_link in "$repo"/verification/utf16/src/*.rs; do
   [ -L "$source_link" ] || continue
   resolved="$(readlink -f "$source_link")"

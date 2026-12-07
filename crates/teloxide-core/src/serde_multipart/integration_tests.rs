@@ -243,3 +243,66 @@ async fn edit_story_attach_id_matches_multipart_file_part() {
     assert_eq!(attach_ids.len(), 1);
     assert_eq!(attach_ids.into_iter().collect::<BTreeSet<_>>(), files);
 }
+
+#[tokio::test]
+async fn multipart_preserves_empty_json_objects() {
+    use serde::Serialize;
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    #[derive(Serialize)]
+    struct Empty {}
+
+    #[derive(Serialize)]
+    struct Optional {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<u32>,
+    }
+
+    #[derive(Serialize)]
+    struct TestPayload {
+        empty: Empty,
+        skipped: Optional,
+        array: Vec<u32>,
+        populated: Optional,
+    }
+
+    impl Payload for TestPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for TestPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let mut payload = TestPayload {
+        empty: Empty {},
+        skipped: Optional { value: None },
+        array: Vec::new(),
+        populated: Optional { value: Some(7) },
+    };
+
+    for form in [to_form_ref(&payload).unwrap().await, super::to_form(&mut payload).unwrap().await]
+    {
+        let boundary = form.boundary().to_owned();
+        let mut request =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        let parts = multipart_parts(&body, &boundary);
+        assert_eq!(parts.len(), 4);
+        for (field, expected) in [
+            ("empty", serde_json::json!({})),
+            ("skipped", serde_json::json!({})),
+            ("array", serde_json::json!([])),
+            ("populated", serde_json::json!({"value": 7})),
+        ] {
+            let bytes = &parts[field];
+            let parsed = serde_json::from_slice::<Value>(bytes).unwrap_or_else(|error| {
+                panic!("{field}: {error}: {:?}", String::from_utf8_lossy(bytes))
+            });
+            assert_eq!(parsed, expected, "{field}");
+        }
+    }
+}

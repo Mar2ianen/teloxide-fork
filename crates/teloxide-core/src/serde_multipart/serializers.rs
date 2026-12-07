@@ -484,7 +484,7 @@ impl SerializeStruct for JsonPartSerializer {
         use PartSerializerStructState::*;
 
         match self.state {
-            Empty => Ok(Part::text("{{}}")),
+            Empty => Ok(Part::text("{}")),
             Rest => {
                 self.buf += "}";
 

@@ -14,7 +14,8 @@ class Fixture(BaseHTTPRequestHandler):
             if not 0 < length <= 4096:
                 raise ValueError("unexpected body length")
             payload = json.loads(self.rfile.read(length))
-            assert self.path.endswith("/sendChatAction")
+            # Bot API method names are case-insensitive.
+            assert self.path.rsplit("/", 1)[-1].lower() == "sendchataction"
             assert payload["chat_id"] == 1
             assert payload["action"] == "typing"
         except (ValueError, KeyError, AssertionError, TypeError):

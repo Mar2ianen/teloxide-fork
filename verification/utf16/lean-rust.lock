@@ -233,3 +233,21 @@ hash = "sha256:81bfd0bcf54e6a483e560ebfd0dad6cf17b29c92c2f7ea32e78b48698c6d9be2"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/UpdatePolicy.lean:91"
+
+[[model]]
+rust = "crate::model_link_url_escape"
+lean = "teloxide_utf16_verification.model_link_url_escape"
+items = [
+  { rust = "crate::markdown_link_policy::link_url_escape", hash = "sha256:749416578c8ccbc379ed3a9b8dcdc8d2d8c25e2cd56622d7133f4924465db512" },
+  { rust = "crate::model_link_url_escape", hash = "sha256:dd096bd0a895a323eda1cfbaa32eeb5fe95c095f36076b90f51489d105558719" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "markdown_link_spec.link_url_escape"
+spec_block = "crate::markdown_link_spec"
+spec_hash = "sha256:b2b32a883940dbb12d39b5bd0d08a025174526d8795310d18501efaf8dbfd03d"
+hash = "sha256:8cdbcb87ee468c54429e1a7ca5b1968c7489c095698cace1e8bcf24423ca82ee"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MarkdownLink.lean:9"

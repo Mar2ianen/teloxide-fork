@@ -889,4 +889,19 @@ def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
 
+/-- [teloxide_utf16_verification::markdown_link_policy::link_url_escape]:
+    Source: 'src/markdown_link_policy.rs', lines 2:0-4:1 -/
+def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
+  match byte with
+  | 96#uscalar => ok true
+  | 41#uscalar => ok true
+  | 92#uscalar => ok true
+  | _ => ok false
+
+/-- [teloxide_utf16_verification::model_link_url_escape]:
+    Source: 'src/lib.rs', lines 268:0-270:1
+    Visibility: public -/
+def model_link_url_escape (byte : Std.U8) : Result Bool := do
+  markdown_link_policy.link_url_escape byte
+
 end teloxide_utf16_verification

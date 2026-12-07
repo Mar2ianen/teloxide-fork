@@ -12,9 +12,11 @@ theorem model_link_url_escape.proof.refines :
   intro byte
   unfold model_link_url_escape markdown_link_policy.link_url_escape
     markdown_link_spec.link_url_escape Teloxide.MarkdownLink.linkUrlEscape
-  by_cases h41 : byte = 41#u8 <;>
-    by_cases h92 : byte = 92#u8 <;>
-      by_cases h96 : byte = 96#u8 <;>
-        simp_all
+  repeat' split
+  all_goals simp_all
+  all_goals
+    first
+    | decide
+    | tauto
 
 end teloxide_utf16_verification

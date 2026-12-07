@@ -14,6 +14,8 @@ here=$(cd -- "$(dirname -- "$0")" && pwd)
 [[ $(git -C "$td" rev-parse HEAD) == f10611ee1f03f91ddae8185483a1ccfd3d664668 ]]
 [[ $(git -C "$tba" rev-parse HEAD) == 5df614c91dab8662cfbb24a501ec89949fdcfebb ]]
 git -C "$td" diff --quiet HEAD --
+[[ $(sed -n 's/^CMAKE_HOME_DIRECTORY:INTERNAL=//p' "$build/CMakeCache.txt") == "$td" ]]
+[[ $(sed -n 's/^CMAKE_BUILD_TYPE:STRING=//p' "$build/CMakeCache.txt") == Release ]]
 # TBA converter read from immutable git object, not mutable checkout.
 python3 "$here/extract_tba.py" "$tba" "$out/tba-command.inc"
 # Reuse CMake graph, but rebuild native objects from the verified checkout.

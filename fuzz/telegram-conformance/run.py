@@ -1,5 +1,7 @@
 """Offline deterministic differential runner. No network or credentials."""
 import argparse
+import hashlib
+import platform
 import json
 import random
 import subprocess
@@ -23,7 +25,10 @@ def hx(s):
 
 
 def boundaries(s):
-    return [len(s[:i].encode("utf-16-le")) // 2 for i in range(len(s) + 1)]
+    offsets = [0]
+    for char in s:
+        offsets.append(offsets[-1] + (2 if ord(char) > 0xffff else 1))
+    return offsets
 
 
 def main():
@@ -34,6 +39,7 @@ def main():
     p.add_argument("--cases", type=int, default=256)
     p.add_argument("--timeout", type=int, default=120)
     p.add_argument("--benchmark", action="store_true")
+    p.add_argument("--baseline-rust", type=Path, help="same adapter built against a pinned release")
     p.add_argument("--report", type=Path, required=True)
     a = p.parse_args()
     if not 1 <= a.cases <= 100_000 or a.timeout <= 0:
@@ -66,9 +72,15 @@ def main():
 
     ids = [1, (1 << 40) - 1, -1, -999_999_999_999, -1_000_000_000_001]
     ids += [rng.randint(1, (1 << 40) - 1) for _ in range(a.cases)]
+    ids += [-rng.randint(1, 999_999_999_999) for _ in range(a.cases)]
+    ids += [-10**12 - rng.randint(1, 10**12 - (1 << 31) - 1)
+            for _ in range(a.cases)]
+    ids += [-10**12 - rng.randint(10**12 + (1 << 31) + 1, 3*10**12 - 1)
+            for _ in range(a.cases)]
     rows = [("id", i) for i in ids]
     compare("id", rows, run(a.rust, rows, a.timeout), run(a.native, rows, a.timeout))
-    edges = [("id", i) for i in (0, -10**12, -2*10**12, -(1<<63), 1<<40)]
+    edges = [("id", i) for i in (0, -10**12, -2*10**12, -(1<<63), 1<<40,
+                                -2*10**12 + (1<<31), -2*10**12 - (1<<31), -4*10**12)]
     compare("id-outside-common-domain", edges, run(a.rust, edges, a.timeout),
             run(a.native, edges, a.timeout), exploratory=True)
     users = [("user_url", i) for i in ids if i > 0]
@@ -110,7 +122,10 @@ def main():
                     row = ("bench_utf16", hx(text), 100, points)
                     # In-process computation times; discard warm-up sample.
                     samples = []
-                    for binary in (a.rust, a.native):
+                    binaries = [a.rust, a.native]
+                    if a.baseline_rust:
+                        binaries.append(a.baseline_rust)
+                    for binary in binaries:
                         results = run(binary, [row] * 6, a.timeout)
                         samples.append([list(map(int, x.split())) for x in results[1:]])
                     checks = {x[1] for group in samples for x in group}
@@ -118,9 +133,18 @@ def main():
                         raise RuntimeError(f"benchmark checksum mismatch: {row}")
                     benchmarks.append(dict(alphabet=unit, scalars=length, queries=n,
                                            repetitions=100, rust_ns=[x[0] for x in samples[0]],
-                                           native_ns=[x[0] for x in samples[1]], checksum=checks.pop()))
+                                           native_ns=[x[0] for x in samples[1]],
+                                           baseline_ns=[x[0] for x in samples[2]] if a.baseline_rust else None,
+                                           checksum=checks.pop()))
+    binaries = {"rust": a.rust, "native": a.native}
+    if a.baseline_rust:
+        binaries["baseline"] = a.baseline_rust
+    provenance = {name: {"path": str(path.resolve()),
+                         "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                  for name, path in binaries.items()}
     a.report.parent.mkdir(parents=True, exist_ok=True)
-    a.report.write_text(json.dumps(dict(seed=a.seed, counts=counts, differences=differences,
+    a.report.write_text(json.dumps(dict(seed=a.seed, system=platform.platform(), binaries=provenance,
+                                       counts=counts, differences=differences,
                                        discovery=discovery, benchmarks=benchmarks),
                                   ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     print(f"cases={counts}; differences={len(differences)}; exploratory={len(discovery)}")

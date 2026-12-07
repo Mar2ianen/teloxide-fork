@@ -18,9 +18,8 @@ directory). Obtain the two upstream checkouts separately, without credentials.
 Run from this directory:
 
 ```sh
-# First resolve and verify the isolated lockfile at MSRV; do not touch root lock.
-# Seed from the verified #156 lockfile if needed to avoid newer incompatible psm.
-cargo +1.85.1 generate-lockfile
+# Candidate isolated lockfile seeded from #156; verify it at MSRV.
+cargo +1.85.1 test --locked
 cargo +1.85.1 build --release --locked
 bash native/build.sh /path/td /path/telegram-bot-api /path/td-build native-build
 python3 run.py --rust target/release/telegram-conformance \
@@ -29,7 +28,10 @@ python3 run.py --rust target/release/telegram-conformance \
 
 Add --benchmark to collect raw UTF-16 workload samples. Use the same input seed,
 toolchain, CPU affinity and compiler settings on each candidate/release checkout.
-Record actual compiler versions and baseline SHA alongside the JSON. Benchmark
+Record actual compiler versions and baseline SHA alongside the JSON. The report
+includes executable SHA-256 fingerprints and raw timings. Optionally supply
+--baseline-rust with the same adapter built against a pinned historical release
+(if the release has the required public API). Benchmark
 includes Rust map construction once per workload and TDLib scans for the same
 endpoints, excludes IPC and input parsing, validates result checksums. No
 allocation instrumentation yet. No speedup claim.
@@ -61,12 +63,11 @@ upstream repository and its own toolchain/license as a separate executable.
 First reproduce its upstream offline baseline:
 
 ```sh
-cargo test --locked -p mtproto-engine
-cargo build --locked --release -p mtproto-testserver -p mtproto-bench
-./target/release/mtproto-bench run --suite weak --repeat 3 --out report
+bash mtproto/run-offline.sh /path/mtproto-engine /path/transport-report
 ```
 
-Do not use --real or live probes. Compare scenario semantics, not raw MTProto
+The launcher requires a clean pinned checkout, installed Rust 1.96.1 and
+prefetched dependencies (Cargo offline). Do not use --real or live probes. Compare scenario semantics, not raw MTProto
 latency against a Bot API request. For Teloxide, a separate local HTTP fixture
 or Bot API server bridge is required to exercise reconnect, backpressure,
 timeout, ambiguous send outcome and polling recovery under matching seeded
@@ -74,7 +75,8 @@ conditions. No claim that this bridge exists yet; no GPL code is copied or linke
 
 ## Validation state
 
-Rust/C++ compile, lock resolution, native linking, official oracle execution,
+The isolated lockfile is derived mechanically from the known #156 lockfile;
+Cargo acceptance is unverified. Rust/C++ compile, lock verification, native linking, official oracle execution,
 historical release replay, allocation counters and formal gate: NOT RUN.
 No existing test weakened. Review exact diff and fix any build issues before
 enabling CI. The generated inputs are synthetic and bounded; no live Telegram.

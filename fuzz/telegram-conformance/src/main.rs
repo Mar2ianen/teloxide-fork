@@ -114,3 +114,32 @@ fn main() -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #[test]
+        fn scalar_boundaries_survive_transport(chars in prop::collection::vec(any::<char>(), 0..128)) {
+            let text: String = chars.into_iter().collect();
+            let encoded = hex(&text);
+            prop_assert_eq!(decode(&encoded), text.as_str());
+            let mut utf16 = 0;
+            for (byte, ch) in text.char_indices() {
+                let offset = utf16.to_string();
+                let reply = execute(&["utf16", &encoded, &offset, &offset]);
+                prop_assert_eq!(reply, format!("{byte} {byte}"));
+                if ch.len_utf16() == 2 {
+                    let inside = (utf16 + 1).to_string();
+                    prop_assert_eq!(execute(&["utf16", &encoded, &inside, &inside]), "invalid");
+                }
+                utf16 += ch.len_utf16();
+            }
+            let end = utf16.to_string();
+            prop_assert_eq!(execute(&["utf16", &encoded, &end, &end]),
+                            format!("{0} {0}", text.len()));
+        }
+    }
+}

@@ -56,7 +56,7 @@ async fn file_uri_prefix_is_literal_in_a_relative_path() {
     let dir =
         TempDir(PathBuf::from(format!("file:teloxide-sqlite-{:016x}", rand::random::<u64>())));
     fs::create_dir(&dir.0).unwrap();
-    let path = dir.0.join("state.sqlite");
+    let path = dir.0.join("state%20?backup.sqlite");
     let storage = SqliteStorage::open(path.to_str().unwrap(), Json).await.unwrap();
     drop(storage);
     assert!(path.is_file(), "did not create the requested path: {path:?}");

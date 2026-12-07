@@ -249,3 +249,28 @@ pub fn model_stored_update_action(
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
 }
+
+#[path = "ephemeral_address_policy.rs"]
+mod ephemeral_address_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.EphemeralAddress"])]
+    pub mod ephemeral_address_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def address_code (address : Option (Bool × Bool)) : Std.U8 :=
+      Teloxide.EphemeralAddress.code address
+    "#
+}
+
+#[lean_rust::model(refines = ephemeral_address_spec::address_code)]
+pub fn model_ephemeral_address(address: Option<(bool, bool)>) -> u8 {
+    use ephemeral_address_policy::EphemeralSendMode;
+    match EphemeralSendMode::from_address(address) {
+        EphemeralSendMode::Chat => 0,
+        EphemeralSendMode::EmptyParameters => 1,
+        EphemeralSendMode::CallbackReply => 2,
+        EphemeralSendMode::Receiver => 3,
+    }
+}

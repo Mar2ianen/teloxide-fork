@@ -9,6 +9,8 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "pre_fence.rs": "../../../crates/teloxide/src/utils/render/markdown/pre_fence.rs",
+    "sqlite_path_policy.rs": "../../../crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs",
     "utf16_offset.rs": "../../../crates/teloxide-core/src/types/utf16_offset.rs",
     "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
     "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
@@ -17,7 +19,6 @@ EXPECTED_LINKS = {
     "markdown_link_policy.rs": "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
     "multipart_policy.rs": "../../../crates/teloxide-core/src/serde_multipart/multipart_policy.rs",
     "ephemeral_address_policy.rs": "../../../crates/teloxide-core/src/types/ephemeral_address_policy.rs",
-    "pre_fence.rs": "../../../crates/teloxide/src/utils/render/markdown/pre_fence.rs",
 }
 
 

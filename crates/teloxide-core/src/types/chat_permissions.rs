@@ -1,6 +1,9 @@
 use serde::{Deserialize, Deserializer, Serialize};
 use std::ops::Not;
 
+#[path = "chat_permissions_inheritance.rs"]
+mod chat_permissions_inheritance;
+
 bitflags::bitflags! {
     /// Describes actions that a non-administrator user is allowed to take in a
     /// chat.
@@ -377,13 +380,21 @@ impl From<ChatPermissionsRaw> for ChatPermissions {
         if can_pin_messages {
             this |= Self::PIN_MESSAGES;
         }
-        if can_manage_topics.unwrap_or(can_pin_messages) {
+        let (can_manage_topics, can_react_to_messages, can_edit_tag) =
+            chat_permissions_inheritance::inherit_permissions(
+                can_pin_messages,
+                can_send_messages,
+                can_manage_topics,
+                can_react_to_messages,
+                can_edit_tag,
+            );
+        if can_manage_topics {
             this |= Self::MANAGE_TOPICS
         }
-        if can_react_to_messages.unwrap_or(can_send_messages) {
+        if can_react_to_messages {
             this |= Self::REACT_TO_MESSAGES
         }
-        if can_edit_tag.unwrap_or(can_pin_messages) {
+        if can_edit_tag {
             this |= Self::EDIT_TAG
         }
 

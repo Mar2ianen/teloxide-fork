@@ -169,3 +169,11 @@ items = [
 label = "refines"
 spec = "markdown_link_spec.link_url_escape"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_chat_permissions"
+lean_model = "teloxide_utf16_verification.model_chat_permissions"
+items = ["crate::chat_permissions_inheritance::inherit", "crate::chat_permissions_inheritance::inherit_permissions", "crate::model_chat_permissions"]
+label = "refines"
+spec = "chat_permissions_spec.effective"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

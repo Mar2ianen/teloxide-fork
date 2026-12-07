@@ -1,9 +1,9 @@
-use super::{handler_description::DpHandlerDescription, UpdateHandler};
+use super::UpdateHandler;
 
 use dptree::{
     di::{Asyncify, Injectable},
     prelude::DependencyMap,
-    HandlerDescription, HandlerSignature, Type,
+    HandlerSignature, Type,
 };
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -15,16 +15,18 @@ use tracing::{Instrument, Span};
 pub trait UpdateHandlerTracingExt<E> {
     /// Returns an `UpdateHandler` wrapped in an async span.
     ///
-    /// The span factory runs before the wrapped handler, including updates its
-    /// filters decline. Its dependencies and potential observations are
-    /// included in the wrapper metadata.
+    /// On delivered updates, the span factory runs before the wrapped handler
+    /// and its filters. The wrapper includes the factory's dependency
+    /// requirements and preserves the wrapped handler's update subscription.
     fn instrument_with_async<F, FnArgs>(self, f: F) -> Self
     where
         F: Injectable<Span, FnArgs> + Send + Sync + 'static;
 
     /// Returns an `UpdateHandler` wrapped in a span.
     ///
-    /// The factory runs before the wrapped handler's filters.
+    /// On delivered updates, the factory runs before the wrapped handler's
+    /// filters. The wrapper preserves the wrapped handler's update
+    /// subscription.
     fn instrument_with<F, FnArgs>(self, f: F) -> Self
     where
         Asyncify<F>: Injectable<Span, FnArgs> + Send + Sync + 'static;
@@ -36,8 +38,7 @@ impl<E: 'static> UpdateHandlerTracingExt<E> for UpdateHandler<E> {
         F: Injectable<Span, FnArgs> + Send + Sync + 'static,
     {
         let signature = prepend_factory_requirements(self.sig(), F::obligations());
-        // The factory runs before the wrapped filters and may observe any update.
-        let description = DpHandlerDescription::user_defined().merge_chain(self.description());
+        let description = self.description().clone();
         let f = Arc::new(f);
 
         dptree::from_fn_with_description(
@@ -101,7 +102,7 @@ fn prepend_factory_requirements(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::AllowedUpdate;
+    use crate::{dispatching::handler_description::DpHandlerDescription, types::AllowedUpdate};
     use dptree::deps;
     use std::{
         ops::ControlFlow,
@@ -142,27 +143,52 @@ mod tests {
         assert_eq!(handler.dispatch(env).await, ControlFlow::Break(Ok(())));
     }
 
-    #[tokio::test]
-    async fn observable_factory_expands_update_interest_before_filter() {
-        let calls = Arc::new(AtomicUsize::new(0));
-        let handler: UpdateHandler<()> = dptree::filter_with_description(
+    fn rejecting_message_handler(calls: Arc<AtomicUsize>) -> UpdateHandler<()> {
+        dptree::filter_with_description(
             DpHandlerDescription::of(AllowedUpdate::Message),
-            || false,
-        )
-        .endpoint(|| async { Ok(()) });
-        assert_eq!(handler.description().allowed_updates(), vec![AllowedUpdate::Message]);
-        let handler = handler.instrument_with({
-            let calls = calls.clone();
             move || {
+                assert_eq!(calls.load(Ordering::SeqCst), 1, "the factory runs before the filter");
+                false
+            },
+        )
+        .endpoint(|_: u32| async { Ok(()) })
+    }
+
+    async fn assert_message_interest_and_dependencies(handler: UpdateHandler<()>) {
+        assert_eq!(handler.description().allowed_updates(), vec![AllowedUpdate::Message]);
+        for env in [deps![], deps![true], deps![9_u32]] {
+            assert!(catch_unwind(AssertUnwindSafe(|| {
+                dptree::type_check(handler.sig(), &env, &[]);
+            }))
+            .is_err());
+        }
+        let env = deps![true, 9_u32];
+        dptree::type_check(handler.sig(), &env, &[]);
+        assert!(handler.dispatch(env).await.is_continue());
+    }
+
+    #[tokio::test]
+    async fn sync_factory_keeps_message_interest_and_runs_before_filter() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler =
+            rejecting_message_handler(Arc::clone(&calls)).instrument_with(move |_: bool| {
                 calls.fetch_add(1, Ordering::SeqCst);
                 Span::none()
-            }
-        });
-        let observed = handler.description().allowed_updates();
-        assert!(observed.contains(&AllowedUpdate::Message));
-        assert!(observed.contains(&AllowedUpdate::CallbackQuery));
-        assert!(observed.contains(&AllowedUpdate::MyChatMember));
-        assert!(handler.dispatch(deps![]).await.is_continue());
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+            });
+        assert_message_interest_and_dependencies(handler).await;
+    }
+
+    #[tokio::test]
+    async fn async_factory_keeps_message_interest_and_runs_before_filter() {
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handler =
+            rejecting_message_handler(Arc::clone(&calls)).instrument_with_async(move |_: bool| {
+                let calls = Arc::clone(&calls);
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                    Span::none()
+                }
+            });
+        assert_message_interest_and_dependencies(handler).await;
     }
 }

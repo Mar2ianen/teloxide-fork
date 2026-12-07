@@ -255,22 +255,23 @@ pub(crate) fn validate_ephemeral_send_target<T>(payload: &T) -> Result<(), Reque
 where
     T: EphemeralSendPayload,
 {
+    use crate::types::EphemeralSendMode;
+
     let (chat_id, ephemeral) = payload.send_target();
-    if ephemeral.is_some_and(|p| p.receiver_user_id.is_none() && p.callback_query_id.is_none()) {
-        return Err(RequestValidationError::InvalidValue {
+    match (EphemeralSendMode::classify(ephemeral), chat_id) {
+        (EphemeralSendMode::EmptyParameters, _) => Err(RequestValidationError::InvalidValue {
             path: RequestFieldPath::field("ephemeral_message_parameters"),
             reason: InvalidValueReason::MustHaveReceiverOrCallback,
-        });
+        }),
+        (EphemeralSendMode::Chat | EphemeralSendMode::Receiver, None) => {
+            Err(RequestValidationError::InvalidValue {
+                path: RequestFieldPath::field("chat_id"),
+                reason: InvalidValueReason::MustHaveChatOrCallbackReply,
+            })
+        }
+        (EphemeralSendMode::Chat | EphemeralSendMode::Receiver, Some(_))
+        | (EphemeralSendMode::CallbackReply, _) => Ok(()),
     }
-    let callback_only =
-        ephemeral.is_some_and(|p| p.receiver_user_id.is_none() && p.callback_query_id.is_some());
-    if chat_id.is_none() && !callback_only {
-        return Err(RequestValidationError::InvalidValue {
-            path: RequestFieldPath::field("chat_id"),
-            reason: InvalidValueReason::MustHaveChatOrCallbackReply,
-        });
-    }
-    Ok(())
 }
 
 /// Validate the only locally checkable numeric constraint of setMySettings.

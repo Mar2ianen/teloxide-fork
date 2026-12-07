@@ -22,7 +22,7 @@ set_option maxRecDepth 2048
 namespace teloxide_utf16_verification
 
 /-- [teloxide_utf16_verification::get_or_default::fresh_policy]:
-    Source: 'src/get_or_default.rs', lines 26:0-28:1
+    Source: 'src/get_or_default.rs', lines 25:0-27:1
     Visibility: public -/
 def get_or_default.fresh_policy
   {D : Type _} (corecloneCloneInst : core.clone.Clone D) (default : D) :

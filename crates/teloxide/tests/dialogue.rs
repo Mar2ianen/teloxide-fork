@@ -266,19 +266,26 @@ fn enter_dialogue_behaviour_on_storage_error() {
     run_scenario("bogus", Some("bogus"));
 }
 
-/// RUN-06: on an empty storage, `get_or_default` must return exactly the state
-/// it stored, even when `D::default()` is nondeterministic.
+/// RUN-06: on an empty storage, `enter` must pass to the handler a value
+/// semantically equal to the one it stored, even for nondeterministic defaults.
 #[tokio::test]
-async fn get_or_default_returns_the_stored_default() {
+async fn enter_returns_the_stored_default_on_a_miss() {
     let storage = Arc::new(FakeStorage::<State>::default());
-    let dialogue = Dialogue::new(storage.clone(), ChatId(42));
+    let seen: Seen = Arc::default();
 
-    let returned = dialogue.get_or_default().await.unwrap();
+    let result = dispatch_enter(storage.clone(), seen.clone()).await;
+    assert!(result.is_break(), "the handler must receive the new dialogue");
+
+    let returned = seen.lock().unwrap().clone().expect("the handler must see a state");
     let stored = storage.stored().expect("default dialogue must be stored");
-    let read_back = dialogue.get().await.unwrap().expect("default dialogue must be readable");
+    let read_back = Dialogue::new(storage, ChatId(42))
+        .get()
+        .await
+        .unwrap()
+        .expect("default dialogue must be readable");
 
     assert_eq!(returned, stored);
-    assert_eq!(read_back, returned, "the public getter must observe the returned default");
+    assert_eq!(read_back, returned, "the handler's default must be stored");
 }
 
 /// RUN-06 (green): a write error while storing the default must be returned to

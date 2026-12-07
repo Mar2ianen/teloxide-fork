@@ -1,5 +1,4 @@
-//! Pure store/return policy of
-//! [`Dialogue::get_or_default`](super::Dialogue::get_or_default).
+//! Pure store/return policy used by the `dialogue::enter` handler.
 //!
 //! The helper is kept free of storage effects (async calls, `Storage`,
 //! `ChatId`) so that the exact production source can be extracted and

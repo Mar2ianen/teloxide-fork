@@ -198,31 +198,47 @@ where
     /// Like [`Dialogue::get`] but returns a default value if there is no
     /// dialogue.
     ///
-    /// If there is no dialogue, `D::default()` is constructed exactly once
-    /// and only then — a stored dialogue never triggers a `Default`
-    /// invocation — and a clone of that single value is stored while the
-    /// value itself is returned; the store/return policy is the formally
-    /// verified pure helper `fresh_policy`.
+    /// If there is no dialogue, this method stores one `D::default()` value
+    /// and returns a separately constructed default after the write succeeds.
+    /// A nondeterministic `Default` can therefore produce different stored
+    /// and returned values. The released `D: Default` bound is preserved:
+    /// [`Storage::update_dialogue`] consumes the stored value, so this method
+    /// cannot generically return the persisted value without a stronger
+    /// storage or type contract. The [`enter`] handler uses a private
+    /// clone-aware path and the formally verified `fresh_policy` helper.
     ///
-    /// Identity (e.g. pointer equality) between the stored and the returned
-    /// value is not guaranteed for arbitrary `Clone` implementations, and
-    /// storage round-trip effects are outside the formal model.
+    /// A stored dialogue is returned without constructing a default.
     ///
-    /// Initialization is not atomic: two concurrent `get_or_default` calls on
-    /// an empty storage may both store a (possibly different) default, last
-    /// write wins, and each call returns the value it stored itself. Callers
-    /// that need a single initialization point must synchronize externally;
-    /// atomic initialization is planned for Storage v2.
+    /// Initialization is not atomic. Concurrent calls may both observe a
+    /// missing dialogue and write their own defaults; the last write wins.
+    /// Each `enter` handler receives its own initialized value, which may
+    /// subsequently be overwritten by a competing call. Callers that need a
+    /// single initialization point must synchronize externally; atomic
+    /// initialization is planned for Storage v2.
     pub async fn get_or_default(&self) -> Result<D, S::Error>
     where
-        D: Default + Clone,
+        D: Default,
+    {
+        self.get_or_default_with_policy(|| (D::default(), || D::default())).await
+    }
+
+    // `finish_return` is called only after the single storage write succeeds.
+    // Keeping it lazy preserves the public method's legacy default/write
+    // ordering while allowing `enter` to return the same fresh value it stores.
+    async fn get_or_default_with_policy<Prepare, Finish>(
+        &self,
+        prepare: Prepare,
+    ) -> Result<D, S::Error>
+    where
+        Prepare: FnOnce() -> (D, Finish),
+        Finish: FnOnce() -> D,
     {
         match self.get().await? {
             Some(existing) => Ok(existing),
             None => {
-                let (to_store, to_return) = fresh_policy(D::default());
+                let (to_store, finish_return) = prepare();
                 self.storage.clone().update_dialogue(self.chat_id, to_store).await?;
-                Ok(to_return)
+                Ok(finish_return())
             }
         }
     }
@@ -294,7 +310,13 @@ where
         Some(Dialogue::new(storage, chat_id))
     })
     .filter_map_async(|dialogue: Dialogue<D, S>| async move {
-        match dialogue.get_or_default().await {
+        match dialogue
+            .get_or_default_with_policy(|| {
+                let (to_store, to_return) = fresh_policy(D::default());
+                (to_store, move || to_return)
+            })
+            .await
+        {
             Ok(dialogue) => Some(dialogue),
             Err(err) => {
                 let behaviour =

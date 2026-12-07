@@ -7,12 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Changed
-
-- [**BC**] `Dialogue::get_or_default` now stores the same value it returns:
-  `D::default()` is constructed exactly once, so a nondeterministic
-  `Default` can no longer diverge between the saved and the handed-out
-  state. This requires `D: Clone`; derive `Clone` on your dialogue type (or
-  construct and clone the default yourself) to migrate.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
   Add `photo: None` to existing struct literals that do not provide it.
   `Message::photo()` and `filter_photo` now also match live-photo messages
@@ -34,6 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `dialogue::enter` now uses one default value for both storage and the handler
+  when initializing a missing dialogue or applying the configured default
+  recovery. Direct `Dialogue::get_or_default` calls keep the released
+  `D: Default` bound and legacy behavior; with a nondeterministic `Default`,
+  the value returned by that method can differ from the value stored.
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without

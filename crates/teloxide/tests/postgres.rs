@@ -10,13 +10,16 @@ use teloxide::{
     types::ChatId,
 };
 
+const JSON_TEST_DATABASE_URL: &str =
+    "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_json";
+
 // These examples are meant to run under the CI with the postgres service
 // Were checked locally
 #[tokio::test]
 #[cfg_attr(not(CI_POSTGRES), ignore)]
 async fn test_postgres_json() {
     let storage = PostgresStorage::open(
-        "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_json",
+        JSON_TEST_DATABASE_URL,
         2,
         teloxide::dispatching::dialogue::serializer::Json,
     )
@@ -96,4 +99,53 @@ where
         Arc::clone(&storage).remove_dialogue(ChatId(1)).await.unwrap_err(),
         PostgresStorageError::DialogueNotFound
     ));
+}
+
+#[cfg(feature = "atomic-dialogue-storage")]
+#[tokio::test]
+#[cfg_attr(not(CI_POSTGRES), ignore)]
+async fn atomic_across_postgres_pools_preserves_undecodable_row() {
+    use teloxide::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
+
+    let first = PostgresStorage::open(JSON_TEST_DATABASE_URL, 1, Json).await.unwrap();
+    let second = PostgresStorage::open(JSON_TEST_DATABASE_URL, 1, Json).await.unwrap();
+    let raw = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(JSON_TEST_DATABASE_URL)
+        .await
+        .unwrap();
+
+    // The existing JSON test only uses 1, 11 and 256. Choose per-process
+    // IDs and do not delete any row before proving this test created it.
+    let id = i64::from(std::process::id()) * 2 + 9_001_900;
+    let race_chat = ChatId(id);
+    let a = Dialogue::new(first.clone(), race_chat);
+    let b = Dialogue::new(second, race_chat);
+    atomic_dialogue::assert_competing_insert(&a, &b).await;
+
+    let corrupt_chat = ChatId(id + 1);
+    let bytes = b"\x00\xffnot-json";
+    sqlx::query("INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES ($1, $2)")
+        .bind(corrupt_chat.0)
+        .bind(bytes.as_slice())
+        .execute(&raw)
+        .await
+        .unwrap();
+    let corrupt = Dialogue::<String, _>::new(first, corrupt_chat);
+    assert!(matches!(
+        corrupt.get_or_default_atomic().await,
+        Err(AtomicInitError::Storage(PostgresStorageError::SerdeError(_)))
+    ));
+    assert!(!corrupt.insert_if_absent("replacement".to_owned()).await.unwrap());
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT dialogue FROM teloxide_dialogues WHERE chat_id = $1")
+            .bind(corrupt_chat.0)
+            .fetch_one(&raw)
+            .await
+            .unwrap();
+    assert_eq!(stored, bytes);
+
+    a.exit().await.unwrap();
+    corrupt.exit().await.unwrap();
+    raw.close().await;
 }

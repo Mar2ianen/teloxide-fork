@@ -93,3 +93,52 @@ where
         SqliteStorageError::DialogueNotFound
     ));
 }
+
+#[cfg(feature = "atomic-dialogue-storage")]
+#[tokio::test(flavor = "multi_thread")]
+async fn atomic_across_sqlite_pools_preserves_undecodable_row() {
+    use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+    use teloxide::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
+
+    let dir = format!("./test_db_atomic_{}", std::process::id());
+    fs::create_dir(&dir).unwrap();
+    let path = format!("{dir}/test.sqlite");
+    let first = SqliteStorage::open(&path, Json).await.unwrap();
+    let second = SqliteStorage::open(&path, Json).await.unwrap();
+    let raw = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect_with(SqliteConnectOptions::new().filename(&path))
+        .await
+        .unwrap();
+
+    let race_chat = ChatId(1);
+    let a = Dialogue::new(first.clone(), race_chat);
+    let b = Dialogue::new(second, race_chat);
+    atomic_dialogue::assert_competing_insert(&a, &b).await;
+
+    let corrupt_chat = ChatId(2);
+    let bytes = b"\x00\xffnot-json";
+    sqlx::query("INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES (?, ?)")
+        .bind(corrupt_chat.0)
+        .bind(bytes.as_slice())
+        .execute(&raw)
+        .await
+        .unwrap();
+    let corrupt = Dialogue::<String, _>::new(first, corrupt_chat);
+    assert!(matches!(
+        corrupt.get_or_default_atomic().await,
+        Err(AtomicInitError::Storage(SqliteStorageError::SerdeError(_)))
+    ));
+    assert!(!corrupt.insert_if_absent("replacement".to_owned()).await.unwrap());
+    let stored: Vec<u8> =
+        sqlx::query_scalar("SELECT dialogue FROM teloxide_dialogues WHERE chat_id = ?")
+            .bind(corrupt_chat.0)
+            .fetch_one(&raw)
+            .await
+            .unwrap();
+    assert_eq!(stored, bytes);
+
+    drop((a, b, corrupt));
+    raw.close().await;
+    fs::remove_dir_all(dir).unwrap();
+}

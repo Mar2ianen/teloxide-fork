@@ -112,7 +112,7 @@ let storage: Arc<ErasedAtomicStorage<String>> =
 The existing `erase()` still returns the legacy erased trait object. Use
 `erase_atomic()` when the caller needs the new operation.
 
-Enabling the feature (including through `full`) exposes new API but does not
+The feature is off by default and is not in `full`. Enabling it explicitly exposes new API but does not
 automatically change the legacy dispatcher. Applications wanting atomic
 initialization must invoke the explicit method from their own handler or
 initialization path. The current dispatcher entry helper remains unchanged.
@@ -146,9 +146,9 @@ Example targeted commands, run from the repository root:
 
 ```sh
 cargo test -p teloxide --features atomic-dialogue-storage --test dialogue_atomic
-cargo test -p teloxide --features full --test sqlite
-RUSTFLAGS="--cfg CI_POSTGRES" cargo test -p teloxide --features full --test postgres
-RUSTFLAGS="--cfg CI_REDIS" cargo test -p teloxide --features full --test redis
+cargo test -p teloxide --features "full atomic-dialogue-storage" --test sqlite
+RUSTFLAGS="--cfg CI_POSTGRES" cargo test -p teloxide --features "full atomic-dialogue-storage" --test postgres
+RUSTFLAGS="--cfg CI_REDIS" cargo test -p teloxide --features "full atomic-dialogue-storage" --test redis
 ```
 
 The PostgreSQL and Redis commands require the services configured by the

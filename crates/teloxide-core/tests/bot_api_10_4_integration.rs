@@ -520,3 +520,154 @@ async fn all_ephemeral_sends_reject_invalid_targets_without_contacting_http() {
         Ok(_) => panic!("an invalid send reached the HTTP listener"),
     }
 }
+
+fn multipart_field<'a>(request: &'a [u8], name: &str) -> Option<&'a str> {
+    let request = std::str::from_utf8(request).unwrap();
+    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(headers.contains("multipart/form-data"), "{headers}");
+    let marker = format!("; name=\"{name}\"");
+    body.split("\r\n--").find_map(|part| {
+        let (headers, value) = part.split_once("\r\n\r\n")?;
+        headers.lines().any(|header| header.ends_with(&marker)).then_some(value)
+    })
+}
+
+#[tokio::test]
+async fn default_parse_mode_respects_explicit_entities_on_send_message() {
+    for (entities, explicit_parse, expected_mode) in [
+        (None, false, Some("HTML")),
+        (Some(vec![]), false, None),
+        (Some(vec![MessageEntity::bold(0, 7)]), false, None),
+        (Some(vec![]), true, Some("MarkdownV2")),
+        (Some(vec![MessageEntity::bold(0, 7)]), true, Some("MarkdownV2")),
+        (None, true, Some("MarkdownV2")),
+    ] {
+        let expected_entities = entities.as_ref().map(|entities| json!(entities));
+        let request = capture(|bot| {
+            let mut request =
+                bot.parse_mode(ParseMode::Html).send_message("fixture").chat_id(ChatId(7));
+            if let Some(entities) = entities {
+                request = request.entities(entities);
+            }
+            if explicit_parse {
+                request = request.parse_mode(ParseMode::MarkdownV2);
+            }
+            request
+        })
+        .await;
+        let payload = json_request(&request, "sendMessage");
+        assert_eq!(payload.get("parse_mode").and_then(Value::as_str), expected_mode);
+        assert_eq!(payload.get("entities"), expected_entities.as_ref());
+    }
+}
+
+#[tokio::test]
+async fn default_parse_mode_visits_each_media_caption_independently() {
+    let photo =
+        || InputMediaPhoto::new(InputFile::file_id(FileId("fixture".into()))).caption("caption");
+    let request = capture(|bot| {
+        bot.parse_mode(ParseMode::Html).send_media_group(
+            ChatId(7),
+            [
+                InputMedia::Photo(photo().caption_entities(Vec::<MessageEntity>::new())),
+                InputMedia::Photo(photo()),
+                InputMedia::Photo(
+                    photo()
+                        .caption_entities([MessageEntity::bold(0, 7)])
+                        .parse_mode(ParseMode::MarkdownV2),
+                ),
+            ],
+        )
+    })
+    .await;
+    let media: Value = serde_json::from_str(multipart_field(&request, "media").unwrap()).unwrap();
+    assert_eq!(media[0]["caption_entities"], json!([]));
+    assert!(media[0].get("parse_mode").is_none());
+    assert_eq!(media[1]["parse_mode"], "HTML");
+    assert_eq!(media[2]["parse_mode"], "MarkdownV2");
+    assert_eq!(media[2]["caption_entities"][0]["type"], "bold");
+}
+
+#[tokio::test]
+async fn default_parse_mode_visits_inline_captions_and_override_content_independently() {
+    let results = [
+        json!({"type":"photo","id":"photo","photo_file_id":"file","caption":"caption","caption_entities":[],
+            "input_message_content":{"message_text":"text"}}),
+        json!({"type":"article","id":"text","title":"title",
+            "input_message_content":{"message_text":"text","entities":[]}}),
+        json!({"type":"article","id":"widget","title":"title",
+            "input_message_content":{"html":"<p>widget</p>","caption":"caption","caption_entities":[]}}),
+        json!({"type":"article","id":"shared","title":"title",
+            "input_message_content":{"widget_id":"widget","caption":"caption","parse_mode":"MarkdownV2","caption_entities":[]}}),
+    ].map(|result| serde_json::from_value::<InlineQueryResult>(result).unwrap());
+    let request = capture(|bot| {
+        bot.parse_mode(ParseMode::Html)
+            .answer_inline_query(InlineQueryId("fixture".into()), results)
+    })
+    .await;
+    let results: Value =
+        serde_json::from_str(multipart_field(&request, "results").unwrap()).unwrap();
+    assert!(results[0].get("parse_mode").is_none());
+    assert_eq!(results[0]["caption_entities"], json!([]));
+    assert_eq!(results[0]["input_message_content"]["parse_mode"], "HTML");
+    assert!(results[1]["input_message_content"].get("parse_mode").is_none());
+    assert_eq!(results[1]["input_message_content"]["entities"], json!([]));
+    assert!(results[2]["input_message_content"].get("parse_mode").is_none());
+    assert_eq!(results[2]["input_message_content"]["caption_entities"], json!([]));
+    assert_eq!(results[3]["input_message_content"]["parse_mode"], "MarkdownV2");
+}
+
+#[tokio::test]
+async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields() {
+    let checklist = |title_entities| InputChecklist {
+        title: "title".into(),
+        title_entities,
+        parse_mode: None,
+        tasks: vec![InputChecklistTask {
+            id: ChecklistTaskId(1),
+            text: "task".into(),
+            parse_mode: None,
+            text_entities: None,
+        }],
+        others_can_add_tasks: false,
+        others_can_mark_tasks_as_done: false,
+    };
+    for (title_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
+        let request = capture(|bot| {
+            bot.parse_mode(ParseMode::Html).send_checklist(
+                BusinessConnectionId("fixture".into()),
+                ChatId(7),
+                checklist(title_entities),
+            )
+        })
+        .await;
+        let payload = json_request(&request, "sendChecklist");
+        let checklist = &payload["checklist"];
+        assert_eq!(checklist.get("parse_mode").and_then(Value::as_str), expected_mode);
+        assert!(checklist["tasks"][0].get("parse_mode").is_none());
+    }
+    for (explanation_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
+        let request = capture(|bot| {
+            let request = bot
+                .parse_mode(ParseMode::Html)
+                .send_poll(
+                    ChatId(7),
+                    "question",
+                    [InputPollOption::new("one"), InputPollOption::new("two")],
+                )
+                .explanation("explanation");
+            if let Some(entities) = explanation_entities {
+                request.explanation_entities(entities)
+            } else {
+                request
+            }
+        })
+        .await;
+        assert_eq!(multipart_field(&request, "explanation_parse_mode"), expected_mode);
+        assert!(multipart_field(&request, "question_parse_mode").is_none());
+        assert!(multipart_field(&request, "description_parse_mode").is_none());
+        if expected_mode.is_none() {
+            assert_eq!(multipart_field(&request, "explanation_entities"), Some("[]"));
+        }
+    }
+}

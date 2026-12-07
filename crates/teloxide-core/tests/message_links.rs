@@ -5,34 +5,64 @@ use teloxide_core::types::{ChatId, Message, MessageId};
 const CHAT: ChatId = ChatId(-1_001_234_567_890);
 const USERNAME: &str = "example_channel";
 
-fn message(id: i32, ephemeral: bool) -> Message {
+enum EphemeralMarker {
+    MessageId,
+    Receiver,
+}
+
+fn message(id: i32, marker: Option<EphemeralMarker>) -> Message {
     let mut wire = json!({
         "message_id": id,
         "date": 1700000000,
         "chat": {"id": CHAT.0, "title": "test supergroup", "type": "supergroup", "username": USERNAME},
         "text": "test"
     });
-    if ephemeral {
-        wire["ephemeral_message_id"] = json!(99);
-        wire["receiver_user"] = json!({"id": 7, "is_bot": false, "first_name": "receiver"});
+    match marker {
+        Some(EphemeralMarker::MessageId) => wire["ephemeral_message_id"] = json!(99),
+        Some(EphemeralMarker::Receiver) => {
+            wire["receiver_user"] = json!({"id": 7, "is_bot": false, "first_name": "receiver"});
+        }
+        None => {}
     }
     serde_json::from_value(wire).unwrap()
 }
 
+fn assert_no_ordinary_link(msg: Message) {
+    assert!(msg.url().is_none());
+    assert!(msg.comment_url(MessageId(17)).is_none());
+    assert!(msg.url_in_thread(MessageId(1)).is_none());
+}
+
+// Synthetic fixtures: exercise each defensive guard without relying on the
+// other.
 #[test]
-fn unavailable_or_ephemeral_messages_have_no_ordinary_link() {
+fn ephemeral_id_alone_prevents_ordinary_links() {
+    assert_no_ordinary_link(message(50, Some(EphemeralMarker::MessageId)));
+}
+
+#[test]
+fn receiver_alone_prevents_ordinary_links() {
+    assert_no_ordinary_link(message(50, Some(EphemeralMarker::Receiver)));
+}
+
+#[test]
+fn ordinary_link_id_boundaries() {
     // Zero is also used for a scheduled, not-yet-usable ordinary message.
-    for (id, ephemeral) in [(0, false), (0, true), (50, true)] {
-        let msg = message(id, ephemeral);
-        assert!(msg.url().is_none(), "id={id}, ephemeral={ephemeral}");
-        assert!(msg.comment_url(MessageId(17)).is_none());
-        assert!(msg.url_in_thread(MessageId(1)).is_none());
+    for id in [-1, 0] {
+        assert_no_ordinary_link(message(id, None));
+    }
+
+    let msg = message(1, None);
+    assert!(msg.url().is_some());
+    for id in [-1, 0, 1] {
+        assert_eq!(msg.comment_url(MessageId(id)).is_some(), id == 1);
+        assert_eq!(msg.url_in_thread(MessageId(id)).is_some(), id == 1);
     }
 }
 
 #[test]
 fn ordinary_link_formats_are_preserved() {
-    let msg = message(42, false);
+    let msg = message(42, None);
     assert_eq!(msg.url().unwrap().as_str(), "https://t.me/example_channel/42");
     assert_eq!(
         msg.comment_url(MessageId(17)).unwrap().as_str(),

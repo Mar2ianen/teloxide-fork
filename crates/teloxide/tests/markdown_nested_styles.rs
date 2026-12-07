@@ -18,6 +18,12 @@ fn nested_styles_can_share_only_one_edge() {
 #[test]
 fn escaped_literal_underscores_do_not_need_a_separator() {
     assert_eq!(italic(r"\_\_"), r"_\_\__");
-    assert_eq!(underline(r"x\_"), r"__x\___");
     assert_eq!(underline(&format!("a{}", italic(r"b\_"))), r"__a_b\__**__");
+}
+
+#[test]
+fn closing_separator_respects_backslash_parity() {
+    assert_eq!(underline(r"x\_"), r"__x\___");
+    assert_eq!(underline(r"_x\\_"), r"___x\\_**__");
+    assert_eq!(underline(r"x\\\_"), r"__x\\\___");
 }

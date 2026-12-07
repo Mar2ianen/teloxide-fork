@@ -46,11 +46,9 @@ pub fn expandable_blockquote(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn italic(s: &str) -> String {
-    if s.starts_with("__") && s.ends_with("__") {
-        format!("_{}**__", &s[..s.len() - 1])
-    } else {
-        format!("_{s}_")
-    }
+    // __ is greedy: keep an inner underline opener from taking our first _.
+    let separator = if s.starts_with("__") { "**" } else { "" };
+    format!("_{separator}{s}_")
 }
 
 /// Applies the underline font style to the string.
@@ -61,13 +59,13 @@ pub fn italic(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn underline(s: &str) -> String {
-    // MarkdownV2 parses `__` greedily. An empty bold entity separates
-    // the closing italic marker from the closing underline marker.
-    if s.starts_with('_') && s.ends_with('_') {
-        format!("__{s}**__")
-    } else {
-        format!("__{s}__")
-    }
+    // The final _ of nested italic must not merge with our __. An escaped
+    // literal underscore is already a separate token.
+    let unescaped_underscore = s
+        .strip_suffix('_')
+        .is_some_and(|prefix| prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0);
+    let separator = if unescaped_underscore { "**" } else { "" };
+    format!("__{s}{separator}__")
 }
 
 /// Applies the strikethrough font style to the string.
@@ -211,7 +209,7 @@ mod tests {
     #[test]
     fn test_italic_with_underline() {
         assert_eq!(underline(italic("foobar").as_str()), "___foobar_**__");
-        assert_eq!(italic(underline("foobar").as_str()), "___foobar_**__");
+        assert_eq!(italic(underline("foobar").as_str()), "_**__foobar___");
     }
 
     #[test]

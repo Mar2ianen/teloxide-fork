@@ -7,7 +7,11 @@ use std::{
     time::{Duration, Instant},
 };
 
-use teloxide_core::{requests::Requester, types::{ChatAction, ChatId}, Bot};
+use teloxide_core::{
+    requests::Requester,
+    types::{ChatAction, ChatId},
+    Bot, RequestError,
+};
 
 struct ChildFixture {
     child: Child,
@@ -25,7 +29,8 @@ impl ChildFixture {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .spawn().expect("start local fixture");
+            .spawn()
+            .expect("start local fixture");
         let input = child.stdin.take();
         let output = BufReader::new(child.stdout.take().unwrap());
         Self { child, input, output }
@@ -75,8 +80,8 @@ fn same_bot_recovers_after_simulated_outage() {
 
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
-        let client = reqwest::Client::builder().no_proxy()
-            .timeout(Duration::from_secs(2)).build().unwrap();
+        let client =
+            reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
         let bot = Bot::with_client("123456:synthetic", client)
             .set_api_url(format!("http://{proxy_address}/").parse().unwrap());
 
@@ -84,10 +89,21 @@ fn same_bot_recovers_after_simulated_outage() {
         bot.send_chat_action(ChatId(1), ChatAction::Typing).await.expect("healthy request");
         let healthy = start.elapsed();
 
+        // A reachable HTTP 400 must not count as a simulated outage.
+        // ChatId(2) is locally valid but the synthetic server rejects it.
+        let rejected = bot.send_chat_action(ChatId(2), ChatAction::Typing).await;
+        assert!(
+            matches!(&rejected, Err(RequestError::Api(_))),
+            "fixture mismatch should be an API error, got {rejected:?}",
+        );
+
         proxy.control("outage");
         let start = Instant::now();
         let failed = bot.send_chat_action(ChatId(1), ChatAction::Typing).await;
-        assert!(failed.is_err(), "request succeeded during controlled outage");
+        assert!(
+            matches!(&failed, Err(RequestError::Network(_))),
+            "controlled outage should be a transport error, got {failed:?}",
+        );
         let failed_elapsed = start.elapsed();
 
         proxy.control("heal");
@@ -95,8 +111,10 @@ fn same_bot_recovers_after_simulated_outage() {
         // This is an explicit new invocation, not a claim that arbitrary
         // non-idempotent methods may be retried after ambiguous delivery.
         bot.send_chat_action(ChatId(1), ChatAction::Typing).await.expect("recovered request");
-        eprintln!("healthy={healthy:?} outage_error={failed_elapsed:?} new_request_after_heal={:?}",
-            start.elapsed());
+        eprintln!(
+            "healthy={healthy:?} outage_error={failed_elapsed:?} new_request_after_heal={:?}",
+            start.elapsed()
+        );
     });
     proxy.finish();
     server.finish();

@@ -280,3 +280,21 @@ pub fn model_renderer_shared_edge_precedes(
         std::cmp::Ordering::Less
     )
 }
+
+#[path = "parse_mode_policy.rs"]
+mod parse_mode_policy;
+
+lean_rust::lean! {
+    pub mod parse_mode_policy_spec;
+    r#"
+    def should_apply_default (has_entities has_mode : Bool) : Bool :=
+      match has_entities, has_mode with
+      | false, false => true
+      | _, _ => false
+    "#
+}
+
+#[lean_rust::model(refines = parse_mode_policy_spec::should_apply_default)]
+pub fn model_should_apply_default(has_entities: bool, has_mode: bool) -> bool {
+    parse_mode_policy::should_apply_default(has_entities, has_mode)
+}

@@ -101,6 +101,8 @@ jobs:
           retention-days: 14
       - name: Published crate package preflight
         run: scripts/check_utf16_package_preflight.sh
+      - name: Test proof-gate failure handling and restoration
+        run: bash scripts/test_utf16_gate_restore.sh
       - name: Run negative proof-gate scenarios
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '

@@ -90,9 +90,9 @@ expect_failure() {
   # semantic rejection, and it terminates the whole sequence: the recovery
   # state of the tree is no longer trustworthy, so continuing would compare
   # later scenarios against a corrupt baseline.
-  if [ "$status" -eq "$GATE_INFRA_STATUS" ]; then
+  if [ "$status" -ne 1 ]; then
     cat "$log"
-    printf 'INFRA-FAIL: %s failed with infrastructure status %s; terminating the sequence\n' \
+    printf 'INFRA-FAIL: %s exited %s instead of semantic status 1; terminating the sequence\n' \
       "$name" "$status" >&2
     exit "$GATE_INFRA_STATUS"
   fi
@@ -188,9 +188,14 @@ lean_check() (
     }
     return "$GATE_INFRA_STATUS"
   fi
-  if ! cargo lean-rust check; then
-    status=1
-  fi
+  cargo lean-rust check || status=$?
+  case "$status" in
+    0|1) ;;
+    *)
+      printf 'lean_check: cargo lean-rust check exited unexpectedly (%s)\n' "$status" >&2
+      status="$GATE_INFRA_STATUS"
+      ;;
+  esac
   if ! python3 "$repo/scripts/normalize_utf16_lean_generated.py"; then
     echo "lean_check: generated-file normalization failed" >&2
     gate_restore_csimp || {
@@ -216,10 +221,15 @@ strict_build() (
     return "$GATE_INFRA_STATUS"
   fi
   local status=0
-  if ! LEAN_RUST_REQUIRE=proved cargo build --locked; then
-    # `if ! cmd` resets $?, so the failure is recorded explicitly.
-    status=1
-  fi
+  LEAN_RUST_REQUIRE=proved cargo build --locked || status=$?
+  case "$status" in
+    0) ;;
+    101) status=1 ;; # Cargo's documented build failure; still require the proof diagnostic.
+    *)
+      printf 'strict_build: cargo build exited unexpectedly (%s)\n' "$status" >&2
+      status="$GATE_INFRA_STATUS"
+      ;;
+  esac
   gate_restore_csimp || {
     echo "strict_build: final restoration failed" >&2
     return "$GATE_INFRA_STATUS"

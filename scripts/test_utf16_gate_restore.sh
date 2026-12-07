@@ -249,14 +249,14 @@ scenario_f_infra_status_dominates_semantic_rejection() {
 set -uo pipefail
 source "$gate_script"
 
-# A trivial normalizer so that `lean_check` reaches its final restoration.
+# A trivial normalizer so that lean_check reaches its final restoration.
 mkdir -p "\$repo/scripts"
 printf '#!/usr/bin/env python3\n' >"\$repo/scripts/normalize_utf16_lean_generated.py"
 
 target_dir="\$verification/lean/LeanRustGen"
 target="\$target_dir/Csimp.lean"
 
-# A cargo shim: the warm-up build succeeds; `cargo lean-rust check` is
+# A cargo shim: the warm-up build succeeds; the proof check is
 # rejected semantically and -- when the break flag exists -- makes the
 # restoration of the guarded file impossible before exiting, simulating an
 # environment failure between the guard and the final restoration.
@@ -267,10 +267,14 @@ if [ "\${1:-}" = "lean-rust" ]; then
   if [ -e "\$BREAK_FLAG" ]; then
     chmod 555 "\$TARGET_DIR"
   fi
-  echo "lean-rust check: proof rejected: sorryAx" >&2
-  exit 1
+elif [ "\${LEAN_RUST_REQUIRE:-}" != proved ]; then
+  exit 0
 fi
-exit 0
+echo "proof rejected: sorryAx" >&2
+if [ "\${COMMAND_STATUS:-1}" = signal ]; then
+  kill -TERM "\$\$"
+fi
+exit "\${COMMAND_STATUS:-1}"
 SHIM
 chmod +x "\$tmp/bin/cargo"
 export PATH="\$tmp/bin:\$PATH"
@@ -287,6 +291,34 @@ if [ -e "\$tmp/guarded-Csimp.lean" ]; then
   echo "recovery copy survived a successful restoration" >&2
   exit 1
 fi
+
+# Abnormal Cargo statuses cannot satisfy expect_failure even when Cargo
+# has already printed the expected diagnostic. Also exercise the actual
+# strict-build rejection code (101), not just the check subcommand's 1.
+summary="\$report_dir/test-summary"
+: >"\$summary"
+(
+  export COMMAND_STATUS=101
+  expect_failure strict-rejected 'sorryAx' strict_build
+)
+for gate in lean_check strict_build; do
+  for abnormal in 2 126 127 signal; do
+    rc=0
+    (
+      export COMMAND_STATUS="\$abnormal"
+      expect_failure "abnormal-\$gate-\$abnormal" 'sorryAx' "\$gate"
+    ) || rc=\$?
+    [ "\$rc" -eq 3 ] || {
+      echo "\$gate accepted or misclassified abnormal status \$abnormal: \$rc" >&2
+      exit 1
+    }
+    cmp -s "\$target" <(printf 'generated csimp\n') || exit 1
+  done
+done
+rc=0
+(expect_failure abnormal-direct 'sorryAx' bash -c 'echo sorryAx; exit 2') || rc=\$?
+[ "\$rc" -eq 3 ] || exit 1
+[ "\$(wc -l <"\$summary")" -eq 1 ] || exit 1
 
 # Phase 2: the same semantic rejection with broken restoration must surface
 # as infrastructure status 3, never as a passable semantic failure.

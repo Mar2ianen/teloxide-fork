@@ -135,6 +135,55 @@ async fn send_poll_attach_ids_match_multipart_file_parts() {
     assert_eq!(attach_id_set, file_part_ids);
 }
 
+#[tokio::test]
+async fn multipart_preserves_all_input_file_sources() {
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaPhoto},
+    };
+
+    let url: url::Url = "https://example.com/ёж?name=%2B".parse().unwrap();
+    let file_id = "file_id-123";
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let payload = SendMediaGroup::new(
+        ChatId(1),
+        [
+            InputFile::url(url.clone()),
+            InputFile::file_id(file_id.into()),
+            InputFile::memory(&b"memory bytes"[..]).file_name("memory.txt"),
+            InputFile::file(path),
+            InputFile::read(&b"reader bytes"[..]).file_name("reader.txt"),
+        ]
+        .map(|file| InputMedia::Photo(InputMediaPhoto::new(file))),
+    );
+
+    let mut owned = payload.clone();
+    for form in [to_form_ref(&payload).unwrap().await, super::to_form(&mut owned).unwrap().await] {
+        let boundary = form.boundary().to_owned();
+        let mut request =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        let parts = multipart_parts(&body, &boundary);
+        let media: Value = serde_json::from_slice(&parts["media"]).unwrap();
+        let media = media.as_array().unwrap();
+        assert_eq!(media.len(), 5);
+        assert_eq!(media[0]["media"], url.as_str());
+        assert_eq!(media[1]["media"], file_id);
+        let mut ids = BTreeSet::new();
+        let path_bytes = std::fs::read(path).unwrap();
+        for (entry, expected) in media[2..].iter().zip([
+            &b"memory bytes"[..],
+            path_bytes.as_slice(),
+            &b"reader bytes"[..],
+        ]) {
+            let id = entry["media"].as_str().unwrap().strip_prefix("attach://").unwrap();
+            assert!(ids.insert(id));
+            assert_eq!(parts[id], expected);
+        }
+        assert_eq!(parts.len(), 2 + ids.len(), "no extra parts for URL or FileId");
+    }
+}
+
 // This protects the complete paid-video path: nested InputFile values, JSON
 // attach references, and the corresponding multipart file parts.
 #[tokio::test]

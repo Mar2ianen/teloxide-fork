@@ -202,7 +202,7 @@ where
     /// and only then — a stored dialogue never triggers a `Default`
     /// invocation — and a clone of that single value is stored while the
     /// value itself is returned; the store/return policy is the formally
-    /// verified pure core in [`get_or_default`](self::get_or_default).
+    /// verified pure helper `fresh_policy`.
     ///
     /// Identity (e.g. pointer equality) between the stored and the returned
     /// value is not guaranteed for arbitrary `Clone` implementations, and

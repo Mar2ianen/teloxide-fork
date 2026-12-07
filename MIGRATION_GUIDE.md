@@ -3,6 +3,15 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — sticker replacement requests
+
+`Bot::replace_sticker_in_set` now sends multipart requests so local sticker
+uploads include the file referenced by the payload. Telegram file IDs still
+work, and calls with inferred request types do not change. If a concrete type
+annotation names `JsonRequest<ReplaceStickerInSet>`, use
+`MultipartRequest<ReplaceStickerInSet>` instead. A generic wrapper can name
+`<B as Requester>::ReplaceStickerInSet` for its requester type `B`.
+
 ### teloxide-core (next integration) — forward-compatible message decoding
 
 `MessageKind` now has an `Unknown` variant for unrecognized message content.

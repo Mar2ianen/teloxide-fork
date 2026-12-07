@@ -169,3 +169,11 @@ items = [
 label = "refines"
 spec = "markdown_link_spec.link_url_escape"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_ephemeral_address"
+lean_model = "teloxide_utf16_verification.model_ephemeral_address"
+items = ["crate::ephemeral_address_policy::EphemeralSendMode", "crate::ephemeral_address_policy::EphemeralSendMode::from_address", "crate::model_ephemeral_address"]
+label = "refines"
+spec = "ephemeral_address_spec.address_code"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

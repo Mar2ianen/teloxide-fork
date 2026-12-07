@@ -14,34 +14,20 @@ pub struct EphemeralMessageParameters {
     pub replace_callback_query_message: Option<bool>,
 }
 
-/// The addressing cases shared by request validation and Outbound.
-pub(crate) enum EphemeralSendMode {
-    Chat,
-    EmptyParameters,
-    CallbackReply,
-    Receiver,
-}
+#[path = "ephemeral_address_policy.rs"]
+mod ephemeral_address_policy;
+pub(crate) use ephemeral_address_policy::EphemeralSendMode;
 
 impl EphemeralSendMode {
     pub(crate) fn classify(parameters: Option<&EphemeralMessageParameters>) -> Self {
-        match parameters {
-            None => Self::Chat,
-            Some(EphemeralMessageParameters {
-                receiver_user_id: None,
-                callback_query_id: None,
-                replace_callback_query_message: _,
-            }) => Self::EmptyParameters,
-            Some(EphemeralMessageParameters {
-                receiver_user_id: None,
-                callback_query_id: Some(_),
-                replace_callback_query_message: _,
-            }) => Self::CallbackReply,
-            Some(EphemeralMessageParameters {
-                receiver_user_id: Some(_),
-                callback_query_id: _,
-                replace_callback_query_message: _,
-            }) => Self::Receiver,
-        }
+        let address = parameters.map(
+            |EphemeralMessageParameters {
+                 receiver_user_id,
+                 callback_query_id,
+                 replace_callback_query_message: _,
+             }| (receiver_user_id.is_some(), callback_query_id.is_some()),
+        );
+        Self::from_address(address)
     }
 }
 

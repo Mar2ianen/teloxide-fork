@@ -43,3 +43,6 @@ def teloxide_utf16_verification.model_link_url_escape.rs : type_of% @teloxide_ut
 
 @[extern "rs:crate::model_should_apply_default(_,_)"]
 def teloxide_utf16_verification.model_should_apply_default.rs : type_of% @teloxide_utf16_verification.model_should_apply_default := @teloxide_utf16_verification.model_should_apply_default
+
+@[extern "rs:crate::model_ephemeral_address(_)"]
+def teloxide_utf16_verification.model_ephemeral_address.rs : type_of% @teloxide_utf16_verification.model_ephemeral_address := @teloxide_utf16_verification.model_ephemeral_address

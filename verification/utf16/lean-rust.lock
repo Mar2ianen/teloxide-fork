@@ -269,3 +269,22 @@ hash = "sha256:481af53a48b03030c01f41f3609d4734f26e4a0b372ec9e4aa9187699a6fb24e"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/ParseModePolicy.lean:9"
+
+[[model]]
+rust = "crate::model_ephemeral_address"
+lean = "teloxide_utf16_verification.model_ephemeral_address"
+items = [
+  { rust = "crate::ephemeral_address_policy::EphemeralSendMode", hash = "sha256:4cd576d05b553e4e0f847ea39dfb8fde2b806e6b061cfe450fdff105ba559c36" },
+  { rust = "crate::ephemeral_address_policy::EphemeralSendMode::from_address", hash = "sha256:4920110930aeed08f510d78987f32c3accdea8a8a748a44bc426ca57d8e31cf8" },
+  { rust = "crate::model_ephemeral_address", hash = "sha256:4f77beec2c6aaa01dc50892a111984c9e28d9d1ad80305de64f29d5339e79bc5" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "ephemeral_address_spec.address_code"
+spec_block = "crate::ephemeral_address_spec"
+spec_hash = "sha256:4442eb517e7c9b205f03d843cdbbff86f377a7e886f11350a3e91e8208d0fe4c"
+hash = "sha256:2525e1572c3b8a6d8fb2be978f03e8e73e748c87c908577bdb229e61917ab3ab"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/EphemeralAddress.lean:9"

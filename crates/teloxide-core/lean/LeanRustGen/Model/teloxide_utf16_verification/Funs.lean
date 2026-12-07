@@ -919,4 +919,255 @@ def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
   parse_mode_policy.should_apply_default has_entities has_mode
 
+/-- [teloxide_utf16_verification::multipart_policy::EMPTY_JSON_OBJECT]
+    Source: 'src/multipart_policy.rs', lines 2:0-2:53 -/
+@[global_simps, irreducible]
+def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 123#u8, 125#u8 ]
+
+/-- [teloxide_utf16_verification::model_empty_json_object]:
+    Source: 'src/lib.rs', lines 307:0-309:1
+    Visibility: public -/
+def model_empty_json_object : Result (Array Std.U8 2#usize) := do
+  ok multipart_policy.EMPTY_JSON_OBJECT
+
+/-- [teloxide_utf16_verification::sqlite_path_policy::classify_sqlite_path]:
+    Source: 'src/sqlite_path_policy.rs', lines 8:0-31:1 -/
+def sqlite_path_policy.classify_sqlite_path
+  (path : Slice Std.U8) : Result sqlite_path_policy.SqlitePathKind := do
+  let i := Slice.len path
+  if i = 8#usize
+  then
+    let i1 ← Slice.index_usize path 0#usize
+    if i1 = 58#u8
+    then
+      let i2 ← Slice.index_usize path 1#usize
+      if i2 = 109#u8
+      then
+        let i3 ← Slice.index_usize path 2#usize
+        if i3 = 101#u8
+        then
+          let i4 ← Slice.index_usize path 3#usize
+          if i4 = 109#u8
+          then
+            let i5 ← Slice.index_usize path 4#usize
+            if i5 = 111#u8
+            then
+              let i6 ← Slice.index_usize path 5#usize
+              if i6 = 114#u8
+              then
+                let i7 ← Slice.index_usize path 6#usize
+                if i7 = 121#u8
+                then
+                  let i8 ← Slice.index_usize path 7#usize
+                  if i8 = 58#u8
+                  then ok sqlite_path_policy.SqlitePathKind.Memory
+                  else
+                    let i9 := Slice.len path
+                    if i9 >= 5#usize
+                    then
+                      if i1 = 102#u8
+                      then
+                        if i2 = 105#u8
+                        then
+                          if i3 = 108#u8
+                          then
+                            if i4 = 101#u8
+                            then
+                              if i5 = 58#u8
+                              then
+                                ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                              else ok sqlite_path_policy.SqlitePathKind.Literal
+                            else ok sqlite_path_policy.SqlitePathKind.Literal
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                else
+                  let i8 := Slice.len path
+                  if i8 >= 5#usize
+                  then
+                    if i1 = 102#u8
+                    then
+                      if i2 = 105#u8
+                      then
+                        if i3 = 108#u8
+                        then
+                          if i4 = 101#u8
+                          then
+                            if i5 = 58#u8
+                            then
+                              ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                            else ok sqlite_path_policy.SqlitePathKind.Literal
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+              else
+                let i7 := Slice.len path
+                if i7 >= 5#usize
+                then
+                  if i1 = 102#u8
+                  then
+                    if i2 = 105#u8
+                    then
+                      if i3 = 108#u8
+                      then
+                        if i4 = 101#u8
+                        then
+                          if i5 = 58#u8
+                          then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+            else
+              let i6 := Slice.len path
+              if i6 >= 5#usize
+              then
+                if i1 = 102#u8
+                then
+                  if i2 = 105#u8
+                  then
+                    if i3 = 108#u8
+                    then
+                      if i4 = 101#u8
+                      then
+                        if i5 = 58#u8
+                        then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+          else
+            let i5 := Slice.len path
+            if i5 >= 5#usize
+            then
+              if i1 = 102#u8
+              then
+                if i2 = 105#u8
+                then
+                  if i3 = 108#u8
+                  then
+                    if i4 = 101#u8
+                    then
+                      let i6 ← Slice.index_usize path 4#usize
+                      if i6 = 58#u8
+                      then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+        else
+          let i4 := Slice.len path
+          if i4 >= 5#usize
+          then
+            if i1 = 102#u8
+            then
+              if i2 = 105#u8
+              then
+                if i3 = 108#u8
+                then
+                  let i5 ← Slice.index_usize path 3#usize
+                  if i5 = 101#u8
+                  then
+                    let i6 ← Slice.index_usize path 4#usize
+                    if i6 = 58#u8
+                    then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+      else
+        let i3 := Slice.len path
+        if i3 >= 5#usize
+        then
+          if i1 = 102#u8
+          then
+            if i2 = 105#u8
+            then
+              let i4 ← Slice.index_usize path 2#usize
+              if i4 = 108#u8
+              then
+                let i5 ← Slice.index_usize path 3#usize
+                if i5 = 101#u8
+                then
+                  let i6 ← Slice.index_usize path 4#usize
+                  if i6 = 58#u8
+                  then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+    else
+      let i2 := Slice.len path
+      if i2 >= 5#usize
+      then
+        if i1 = 102#u8
+        then
+          let i3 ← Slice.index_usize path 1#usize
+          if i3 = 105#u8
+          then
+            let i4 ← Slice.index_usize path 2#usize
+            if i4 = 108#u8
+            then
+              let i5 ← Slice.index_usize path 3#usize
+              if i5 = 101#u8
+              then
+                let i6 ← Slice.index_usize path 4#usize
+                if i6 = 58#u8
+                then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+      else ok sqlite_path_policy.SqlitePathKind.Literal
+  else
+    let i1 := Slice.len path
+    if i1 >= 5#usize
+    then
+      let i2 ← Slice.index_usize path 0#usize
+      if i2 = 102#u8
+      then
+        let i3 ← Slice.index_usize path 1#usize
+        if i3 = 105#u8
+        then
+          let i4 ← Slice.index_usize path 2#usize
+          if i4 = 108#u8
+          then
+            let i5 ← Slice.index_usize path 3#usize
+            if i5 = 101#u8
+            then
+              let i6 ← Slice.index_usize path 4#usize
+              if i6 = 58#u8
+              then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+      else ok sqlite_path_policy.SqlitePathKind.Literal
+    else ok sqlite_path_policy.SqlitePathKind.Literal
+
+/-- [teloxide_utf16_verification::model_sqlite_path]:
+    Source: 'src/lib.rs', lines 330:0-337:1
+    Visibility: public -/
+def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
+  let spk ← sqlite_path_policy.classify_sqlite_path path
+  match spk with
+  | sqlite_path_policy.SqlitePathKind.Memory => ok 0#u8
+  | sqlite_path_policy.SqlitePathKind.FilePrefix => ok 1#u8
+  | sqlite_path_policy.SqlitePathKind.Literal => ok 2#u8
+
 end teloxide_utf16_verification

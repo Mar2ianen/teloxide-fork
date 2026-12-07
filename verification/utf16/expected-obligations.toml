@@ -169,3 +169,21 @@ items = [
 label = "refines"
 spec = "markdown_link_spec.link_url_escape"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_empty_json_object"
+lean_model = "teloxide_utf16_verification.model_empty_json_object"
+items = [
+  "crate::model_empty_json_object",
+]
+label = "refines"
+spec = "multipart_policy_spec.empty_object_bytes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_sqlite_path"
+lean_model = "teloxide_utf16_verification.model_sqlite_path"
+items = ["crate::model_sqlite_path", "crate::sqlite_path_policy::SqlitePathKind", "crate::sqlite_path_policy::classify_sqlite_path"]
+label = "refines"
+spec = "sqlite_path_spec.classify"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

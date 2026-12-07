@@ -15,6 +15,10 @@ use std::{
 use teloxide_core::types::ChatId;
 use thiserror::Error;
 
+#[path = "sqlite_path_policy.rs"]
+mod sqlite_path_policy;
+use sqlite_path_policy::{classify_sqlite_path, SqlitePathKind};
+
 /// A persistent dialogue storage based on [SQLite](https://www.sqlite.org/).
 pub struct SqliteStorage<S> {
     pool: SqlitePool,
@@ -49,16 +53,19 @@ impl<S> SqliteStorage<S> {
         path: &str,
         serializer: S,
     ) -> Result<Arc<Self>, SqliteStorageError<Infallible>> {
-        let options = if path == ":memory:" {
-            // Keep SQLx's unique, shared in-memory database for each pool.
-            "sqlite::memory:?mode=rwc".parse()?
-        } else {
-            let options = SqliteConnectOptions::new().create_if_missing(true);
-            if path.starts_with("file:") {
+        let options = match classify_sqlite_path(path.as_bytes()) {
+            SqlitePathKind::Memory => {
+                // Keep SQLx's unique, shared in-memory database for each pool.
+                "sqlite::memory:?mode=rwc".parse()?
+            }
+            SqlitePathKind::FilePrefix => {
                 // SQLite itself treats this prefix as URI syntax.
-                options.filename(Path::new(".").join(path))
-            } else {
-                options.filename(path)
+                SqliteConnectOptions::new()
+                    .create_if_missing(true)
+                    .filename(Path::new(".").join(path))
+            }
+            SqlitePathKind::Literal => {
+                SqliteConnectOptions::new().create_if_missing(true).filename(path)
             }
         };
         let pool = SqlitePool::connect_with(options).await?;

@@ -286,3 +286,52 @@ lean_rust::lean! {
 pub fn model_should_apply_default(has_entities: bool, has_mode: bool) -> bool {
     parse_mode_policy::should_apply_default(has_entities, has_mode)
 }
+
+#[path = "multipart_policy.rs"]
+mod multipart_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod multipart_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The canonical JSON encoding of an object with no members is exactly the
+    -- two braces, with neither whitespace nor any preceding or following bytes.
+    def empty_object_bytes : Array U8 2#usize :=
+      Array.make 2#usize [123#u8, 125#u8]
+    "#
+}
+
+#[lean_rust::model(refines = multipart_policy_spec::empty_object_bytes)]
+pub fn model_empty_json_object() -> [u8; 2] {
+    *multipart_policy::EMPTY_JSON_OBJECT
+}
+
+#[path = "sqlite_path_policy.rs"]
+mod sqlite_path_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod sqlite_path_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def classify (path : Slice U8) : U8 :=
+      if path.val = [58#u8, 109#u8, 101#u8, 109#u8, 111#u8, 114#u8, 121#u8, 58#u8]
+      then 0#u8
+      else if path.val.take 5 = [102#u8, 105#u8, 108#u8, 101#u8, 58#u8]
+      then 1#u8
+      else 2#u8
+    "#
+}
+
+#[lean_rust::model(refines = sqlite_path_spec::classify)]
+pub fn model_sqlite_path(path: &[u8]) -> u8 {
+    use sqlite_path_policy::SqlitePathKind;
+    match sqlite_path_policy::classify_sqlite_path(path) {
+        SqlitePathKind::Memory => 0,
+        SqlitePathKind::FilePrefix => 1,
+        SqlitePathKind::Literal => 2,
+    }
+}

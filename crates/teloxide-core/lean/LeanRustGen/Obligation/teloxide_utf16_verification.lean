@@ -2,13 +2,15 @@
 import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec parse_mode_policy_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec parse_mode_policy_spec multipart_policy_spec sqlite_path_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -65,3 +67,11 @@ def teloxide_utf16_verification.model_link_url_escape.obligation.refines : Prop 
 /-- `refines` of `crate::model_should_apply_default`. -/
 def teloxide_utf16_verification.model_should_apply_default.obligation.refines : Prop :=
   ∀ has_entities has_mode, teloxide_utf16_verification.model_should_apply_default has_entities has_mode = ok (_root_.parse_mode_policy_spec.should_apply_default has_entities has_mode)
+
+/-- `refines` of `crate::model_empty_json_object`. -/
+def teloxide_utf16_verification.model_empty_json_object.obligation.refines : Prop :=
+  teloxide_utf16_verification.model_empty_json_object = ok _root_.multipart_policy_spec.empty_object_bytes
+
+/-- `refines` of `crate::model_sqlite_path`. -/
+def teloxide_utf16_verification.model_sqlite_path.obligation.refines : Prop :=
+  ∀ path, teloxide_utf16_verification.model_sqlite_path path = ok (_root_.sqlite_path_spec.classify path)

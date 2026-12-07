@@ -269,3 +269,39 @@ hash = "sha256:481af53a48b03030c01f41f3609d4734f26e4a0b372ec9e4aa9187699a6fb24e"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/ParseModePolicy.lean:9"
+
+[[model]]
+rust = "crate::model_empty_json_object"
+lean = "teloxide_utf16_verification.model_empty_json_object"
+items = [
+  { rust = "crate::model_empty_json_object", hash = "sha256:e2bb79a849e9e6445e059ceaccf47bc43764764f93060f370b52d6668c958ed5" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "multipart_policy_spec.empty_object_bytes"
+spec_block = "crate::multipart_policy_spec"
+spec_hash = "sha256:b83b5d309b980bd2ab768b1f823ef887c2d8e639693ce3cf62361ad012674bea"
+hash = "sha256:4d7d491a9c6848a6971140ffb2686d7fa65b37be18f8e51806350252bf0ccccd"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MultipartPolicy.lean:9"
+
+[[model]]
+rust = "crate::model_sqlite_path"
+lean = "teloxide_utf16_verification.model_sqlite_path"
+items = [
+  { rust = "crate::model_sqlite_path", hash = "sha256:08229508b67dcff617fb5f54956700a33dc7d51095f2f487422f87d33b6d4883" },
+  { rust = "crate::sqlite_path_policy::SqlitePathKind", hash = "sha256:018b93889a45dedb730c2b2cfec29ba29cf693577d508692345e3b8cfcce40a5" },
+  { rust = "crate::sqlite_path_policy::classify_sqlite_path", hash = "sha256:d611281ec8a0065fb2f38be8928d87f3a091436d6e2d4208b72df652a0b0e67c" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "sqlite_path_spec.classify"
+spec_block = "crate::sqlite_path_spec"
+spec_hash = "sha256:9049d2015c93532e47bc5ddc84642620cea046c83c51aa665f9d5ec1472d91d0"
+hash = "sha256:43ea72c9f41384bbf2b664ae4e8ecb078aef7c1127ac6b46c085292149b9ccb8"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/SqlitePath.lean:6"

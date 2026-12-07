@@ -21,6 +21,23 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
+    Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
+def ephemeral_address_policy.EphemeralSendMode.from_address
+  (address : Option (Bool × Bool)) :
+  Result ephemeral_address_policy.EphemeralSendMode
+  := do
+  match address with
+  | none => ok ephemeral_address_policy.EphemeralSendMode.Chat
+  | some p =>
+    let (b, b1) := p
+    if b
+    then ok ephemeral_address_policy.EphemeralSendMode.Receiver
+    else
+      if b1
+      then ok ephemeral_address_policy.EphemeralSendMode.CallbackReply
+      else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -931,6 +948,18 @@ def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
 def model_empty_json_object : Result (Array Std.U8 2#usize) := do
   ok multipart_policy.EMPTY_JSON_OBJECT
 
+/-- [teloxide_utf16_verification::model_ephemeral_address]:
+    Source: 'src/lib.rs', lines 326:0-334:1
+    Visibility: public -/
+def model_ephemeral_address
+  (address : Option (Bool × Bool)) : Result Std.U8 := do
+  let esm ← ephemeral_address_policy.EphemeralSendMode.from_address address
+  match esm with
+  | ephemeral_address_policy.EphemeralSendMode.Chat => ok 0#u8
+  | ephemeral_address_policy.EphemeralSendMode.EmptyParameters => ok 1#u8
+  | ephemeral_address_policy.EphemeralSendMode.CallbackReply => ok 2#u8
+  | ephemeral_address_policy.EphemeralSendMode.Receiver => ok 3#u8
+
 /-- [teloxide_utf16_verification::sqlite_path_policy::classify_sqlite_path]:
     Source: 'src/sqlite_path_policy.rs', lines 8:0-31:1 -/
 def sqlite_path_policy.classify_sqlite_path
@@ -1161,7 +1190,7 @@ def sqlite_path_policy.classify_sqlite_path
     else ok sqlite_path_policy.SqlitePathKind.Literal
 
 /-- [teloxide_utf16_verification::model_sqlite_path]:
-    Source: 'src/lib.rs', lines 330:0-337:1
+    Source: 'src/lib.rs', lines 355:0-362:1
     Visibility: public -/
 def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
   let spk ← sqlite_path_policy.classify_sqlite_path path

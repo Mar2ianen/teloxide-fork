@@ -221,6 +221,7 @@ mod distribution;
 mod filter_ext;
 mod handler_description;
 mod handler_ext;
+#[cfg(feature = "typed-reply-filter")]
 mod reply_to_message;
 
 #[cfg(feature = "tracing")]
@@ -234,6 +235,7 @@ pub use distribution::DefaultKey;
 pub use filter_ext::{MessageFilterExt, UpdateFilterExt};
 pub use handler_description::DpHandlerDescription;
 pub use handler_ext::{filter_command, filter_mention_command, HandlerExt};
+#[cfg(feature = "typed-reply-filter")]
 pub use reply_to_message::ReplyToMessage;
 
 #[cfg(feature = "tracing")]

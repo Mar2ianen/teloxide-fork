@@ -1,17 +1,24 @@
 //! Regression tests for the `Message` / replied-`Message` dependency-map
 //! collision (audit FORK-06).
 //!
-//! `filter_reply_to_message` used to inject the replied message under the
-//! `Message` type key, silently replacing the original message injected by
+//! `filter_reply_to_message` injects the replied message under the
+//! `Message` type key, replacing the original message injected by
 //! `filter_message` (`DependencyMap::insert` overwrites an existing key).
 //! Fixtures are minimal decoded wire values, not handwritten model literals.
 
+#[cfg(feature = "typed-reply-filter")]
 use std::sync::{Arc, Mutex};
 
 use teloxide::{
-    dispatching::{MessageFilterExt, ReplyToMessage, UpdateFilterExt},
+    dispatching::{MessageFilterExt, UpdateFilterExt},
     dptree,
     types::{Message, Update},
+};
+
+#[cfg(feature = "typed-reply-filter")]
+use teloxide::{
+    dispatching::ReplyToMessage,
+    types::{MessageKind, UpdateKind},
 };
 
 const DATE: i64 = 1_569_518_829;
@@ -55,11 +62,13 @@ fn update_from_message_json(message: serde_json::Value) -> Update {
         .expect("the wire fixture must deserialize")
 }
 
+#[cfg(feature = "typed-reply-filter")]
 type Seen = Arc<Mutex<Option<(i32, i32)>>>;
 
 /// Dispatched through the actual `Update::filter_message` entry: the
 /// original message stays under `Message` and the replied one arrives under
 /// the typed `ReplyToMessage` wrapper.
+#[cfg(feature = "typed-reply-filter")]
 #[tokio::test]
 async fn reply_filter_injects_both_messages_under_distinct_types() {
     let update = update_from_message_json(message_json(100, Some(50), false));
@@ -68,7 +77,7 @@ async fn reply_filter_injects_both_messages_under_distinct_types() {
     let handler_seen = seen.clone();
     let handler = dptree::entry()
         .chain(Update::filter_message())
-        .chain(Message::filter_reply_to_message())
+        .chain(Message::filter_reply_to_message_typed())
         .endpoint(move |msg: Message, reply: ReplyToMessage| {
             let handler_seen = handler_seen.clone();
             async move { *handler_seen.lock().unwrap() = Some((msg.id.0, reply.0.id.0)) }
@@ -81,6 +90,7 @@ async fn reply_filter_injects_both_messages_under_distinct_types() {
 }
 
 /// A message without any reply metadata does not pass the reply filter.
+#[cfg(feature = "typed-reply-filter")]
 #[tokio::test]
 async fn reply_filter_skips_a_message_without_any_reply() {
     let update = update_from_message_json(message_json(100, None, false));
@@ -89,7 +99,7 @@ async fn reply_filter_skips_a_message_without_any_reply() {
     let handler_seen = seen.clone();
     let handler = dptree::entry()
         .chain(Update::filter_message())
-        .chain(Message::filter_reply_to_message())
+        .chain(Message::filter_reply_to_message_typed())
         .endpoint(move |_: Message, _: ReplyToMessage| {
             let handler_seen = handler_seen.clone();
             async move { *handler_seen.lock().unwrap() = Some((0, 0)) }
@@ -102,6 +112,7 @@ async fn reply_filter_skips_a_message_without_any_reply() {
 
 /// An external reply points at a message from another chat: it must not
 /// satisfy the same-chat reply filter, which reads only `reply_to_message`.
+#[cfg(feature = "typed-reply-filter")]
 #[tokio::test]
 async fn reply_filter_skips_an_external_reply() {
     let update = update_from_message_json(message_json(100, None, true));
@@ -110,7 +121,7 @@ async fn reply_filter_skips_an_external_reply() {
     let handler_seen = seen.clone();
     let handler = dptree::entry()
         .chain(Update::filter_message())
-        .chain(Message::filter_reply_to_message())
+        .chain(Message::filter_reply_to_message_typed())
         .endpoint(move |_: Message, _: ReplyToMessage| {
             let handler_seen = handler_seen.clone();
             async move { *handler_seen.lock().unwrap() = Some((0, 0)) }
@@ -124,17 +135,21 @@ async fn reply_filter_skips_an_external_reply() {
 /// Unknown message content keeps its independently parsed metadata: a
 /// message with unrecognized content that carries `reply_to_message` still
 /// passes the filter, and the reply is injected under the typed wrapper.
+#[cfg(feature = "typed-reply-filter")]
 #[tokio::test]
 async fn unknown_metadata_carrying_a_reply_is_injected_as_typed() {
     let mut message = message_json(100, Some(50), false);
+    message.as_object_mut().unwrap().remove("text");
     message["some_future_content"] = serde_json::json!({ "x": 1 });
     let update = update_from_message_json(message);
+    let UpdateKind::Message(original) = &update.kind else { panic!("expected a Message update") };
+    assert!(matches!(original.kind, MessageKind::Unknown(_)));
 
     let seen: Seen = Arc::default();
     let handler_seen = seen.clone();
     let handler = dptree::entry()
         .chain(Update::filter_message())
-        .chain(Message::filter_reply_to_message())
+        .chain(Message::filter_reply_to_message_typed())
         .endpoint(move |msg: Message, reply: ReplyToMessage| {
             let handler_seen = handler_seen.clone();
             async move { *handler_seen.lock().unwrap() = Some((msg.id.0, reply.0.id.0)) }
@@ -153,27 +168,39 @@ async fn unknown_metadata_carrying_a_reply_is_injected_as_typed() {
 /// `Message`-dependent filters chained after the reply filter still resolve
 /// the original message: the filter only adds the typed reply dependency and
 /// leaves the `Message` dependency untouched.
+#[cfg(feature = "typed-reply-filter")]
 #[tokio::test]
 async fn downstream_message_filters_still_resolve_the_original_message() {
     let update = update_from_message_json(message_json(100, Some(50), false));
 
-    let seen: Seen = Arc::default();
+    let seen = Arc::new(Mutex::new(None));
     let handler_seen = seen.clone();
     let handler = dptree::entry()
         .chain(Update::filter_message())
-        .chain(Message::filter_reply_to_message())
+        .chain(Message::filter_reply_to_message_typed())
         .chain(Message::filter_text())
-        .endpoint(move |msg: Message, reply: ReplyToMessage| {
+        .endpoint(move |msg: Message, reply: ReplyToMessage, text: String| {
             let handler_seen = handler_seen.clone();
-            async move { *handler_seen.lock().unwrap() = Some((msg.id.0, reply.0.id.0)) }
+            async move { *handler_seen.lock().unwrap() = Some((msg.id.0, reply.0.id.0, text)) }
         });
 
     let _ = handler.dispatch(dptree::deps![update]).await;
 
-    let seen = *seen.lock().unwrap();
+    let seen = seen.lock().unwrap().take();
     assert_eq!(
         seen,
-        Some((100, 50)),
+        Some((100, 50, String::from("replying"))),
         "the downstream text filter must observe the original message"
     );
+}
+
+#[tokio::test]
+async fn legacy_reply_filter_still_injects_the_replied_message() {
+    let update = update_from_message_json(message_json(100, Some(50), false));
+    let handler = dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_reply_to_message())
+        .endpoint(|message: Message| async move { message.id.0 });
+    let outcome = handler.dispatch(dptree::deps![update]).await;
+    assert!(matches!(outcome, std::ops::ControlFlow::Break(50)), "{outcome:?}");
 }

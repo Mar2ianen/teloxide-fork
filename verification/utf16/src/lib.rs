@@ -286,3 +286,69 @@ lean_rust::lean! {
 pub fn model_should_apply_default(has_entities: bool, has_mode: bool) -> bool {
     parse_mode_policy::should_apply_default(has_entities, has_mode)
 }
+
+#[path = "multipart_policy.rs"]
+mod multipart_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod multipart_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The canonical JSON encoding of an object with no members is exactly the
+    -- two braces, with neither whitespace nor any preceding or following bytes.
+    def empty_object_bytes : Array U8 2#usize :=
+      Array.make 2#usize [123#u8, 125#u8]
+    "#
+}
+
+#[lean_rust::model(refines = multipart_policy_spec::empty_object_bytes)]
+pub fn model_empty_json_object() -> [u8; 2] {
+    *multipart_policy::EMPTY_JSON_OBJECT
+}
+
+#[path = "ephemeral_address_policy.rs"]
+mod ephemeral_address_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.EphemeralAddress"])]
+    pub mod ephemeral_address_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def address_code (address : Option (Bool × Bool)) : Std.U8 :=
+      Teloxide.EphemeralAddress.code address
+    "#
+}
+
+#[lean_rust::model(refines = ephemeral_address_spec::address_code)]
+pub fn model_ephemeral_address(address: Option<(bool, bool)>) -> u8 {
+    use ephemeral_address_policy::EphemeralSendMode;
+    match EphemeralSendMode::from_address(address) {
+        EphemeralSendMode::Chat => 0,
+        EphemeralSendMode::EmptyParameters => 1,
+        EphemeralSendMode::CallbackReply => 2,
+        EphemeralSendMode::Receiver => 3,
+    }
+}
+
+#[path = "pre_fence.rs"]
+mod pre_fence;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod pre_fence_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The MarkdownV2 closing fence has three graves and no line terminator.
+    def close_token : Array U8 3#usize :=
+      Array.make 3#usize [96#u8, 96#u8, 96#u8]
+    "#
+}
+
+#[lean_rust::model(refines = pre_fence_spec::close_token)]
+pub fn model_pre_close() -> [u8; 3] {
+    pre_fence::pre_close_bytes()
+}

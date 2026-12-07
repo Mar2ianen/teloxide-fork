@@ -1,0 +1,19 @@
+[package]
+name = "telegram-entity-proptest"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[features]
+# Test-only end-to-end harness; the grammar alone does not build teloxide.
+tdlib-oracle = ["dep:teloxide"]
+
+[dependencies]
+teloxide = { path = "../../crates/teloxide", default-features = false, optional = true }
+proptest = "=1.11.0"
+teloxide-core = { path = "../../crates/teloxide-core", default-features = false }
+
+[workspace]
+resolver = "3"

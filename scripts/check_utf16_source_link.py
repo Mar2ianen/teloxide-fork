@@ -13,6 +13,8 @@ EXPECTED_LINKS = {
     "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
     "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
     "update_policy.rs": "../../../crates/teloxide-core/src/types/update_policy.rs",
+    "parse_mode_policy.rs": "../../../crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
+    "multipart_policy.rs": "../../../crates/teloxide-core/src/serde_multipart/multipart_policy.rs",
 }
 
 
@@ -27,7 +29,7 @@ def main() -> None:
     root = Path(sys.argv[1]).resolve()
     for name, expected_link in EXPECTED_LINKS.items():
         source_link = root / "verification/utf16/src" / name
-        production = root / "crates/teloxide-core/src/types" / name
+        production = Path(os.path.normpath(source_link.parent / expected_link))
 
         if not source_link.is_symlink():
             fail(f"{source_link} is not a symlink")

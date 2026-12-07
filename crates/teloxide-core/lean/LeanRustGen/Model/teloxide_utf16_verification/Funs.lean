@@ -889,4 +889,30 @@ def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
 
+/-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
+    Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
+def parse_mode_policy.should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  if has_entities
+  then ok false
+  else ok (¬ has_mode)
+
+/-- [teloxide_utf16_verification::model_should_apply_default]:
+    Source: 'src/lib.rs', lines 270:0-272:1
+    Visibility: public -/
+def model_should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  parse_mode_policy.should_apply_default has_entities has_mode
+
+/-- [teloxide_utf16_verification::multipart_policy::empty_json_object]:
+    Source: 'src/multipart_policy.rs', lines 3:0-5:1 -/
+def multipart_policy.empty_json_object : Result Str := do
+  ok (toStr "{}")
+
+/-- [teloxide_utf16_verification::model_empty_json_object]:
+    Source: 'src/lib.rs', lines 287:0-289:1
+    Visibility: public -/
+def model_empty_json_object : Result Str := do
+  multipart_policy.empty_json_object
+
 end teloxide_utf16_verification

@@ -50,6 +50,7 @@ jobs:
       - fmt
       - test
       - check-examples
+      - typed-reply-filter
       - clippy
       - doc
 
@@ -225,6 +226,38 @@ jobs:
       - name: Check with no default features
         run: |
           cargo +stable check --locked --no-default-features
+
+  typed-reply-filter:
+    name: typed reply filter
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: stable
+
+      - name: Cache Dependencies
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+
+      - name: Run legacy reply filter regression
+        run: |
+          cargo +stable test --locked -p teloxide --test di_reply_collision
+
+      - name: Run typed reply filter integration tests
+        run: |
+          cargo +stable test --locked -p teloxide \
+            --features typed-reply-filter --test di_reply_collision
+
+      - name: Run typed reply filter doctests
+        run: |
+          cargo +stable test --locked -p teloxide \
+            --features typed-reply-filter --doc
 
   clippy:
     name: Run linter

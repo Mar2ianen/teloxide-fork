@@ -40,16 +40,27 @@ int main(int argc, char **argv) {
     }
     std::cout << '\n';
     for (const auto& e : parsed.ok()) {
-        const auto kind = e.type == td::MessageEntity::Type::Italic ? "italic"
-            : e.type == td::MessageEntity::Type::Underline ? "underline"
-            : e.type == td::MessageEntity::Type::Bold ? "bold"
-            : e.type == td::MessageEntity::Type::CustomEmoji ? "custom_emoji"
-            : e.type == td::MessageEntity::Type::TextUrl ? "text_link" : "other";
+        using Type = td::MessageEntity::Type;
+        const auto kind = [&] {
+            switch (e.type) {
+                case Type::Italic: return "italic";
+                case Type::Underline: return "underline";
+                case Type::Bold: return "bold";
+                case Type::CustomEmoji: return "custom_emoji";
+                case Type::TextUrl: return "text_link";
+                case Type::Strikethrough: return "strikethrough";
+                case Type::Spoiler: return "spoiler";
+                case Type::Code: return "code";
+                case Type::Pre:
+                case Type::PreCode: return "pre";
+                default: return "other";
+            }
+        }();
         std::cout << kind << ' ' << e.offset << ' ' << e.length;
-        if (e.type == td::MessageEntity::Type::CustomEmoji) {
+        if (e.type == Type::CustomEmoji) {
             std::cout << ' ' << e.custom_emoji_id.get();
         }
-        if (e.type == td::MessageEntity::Type::TextUrl) {
+        if (e.type == Type::TextUrl || e.type == Type::PreCode) {
             std::cout << ' ' << e.argument;
         }
         std::cout << '\n';

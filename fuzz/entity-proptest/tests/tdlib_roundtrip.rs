@@ -46,32 +46,12 @@ impl Format {
             Self::Html => renderer.as_html(),
         }
     }
-
-    fn style(self) -> BoxedStrategy<Kind> {
-        match self {
-            Self::MarkdownV2 => prop_oneof![Just(Kind::Bold), link()].boxed(),
-            Self::Html => {
-                prop_oneof![Just(Kind::Bold), Just(Kind::Italic), Just(Kind::Underline), link()]
-                    .boxed()
-            }
-        }
-    }
-
-    fn nested(self) -> BoxedStrategy<Kind> {
-        match self {
-            Self::MarkdownV2 => link().boxed(),
-            Self::Html => prop_oneof![Just(Kind::Italic), Just(Kind::Underline), link()].boxed(),
-        }
-    }
 }
 
-// One-line, non-adjacent runs, including strictly contained (not coextensive)
-// nested spans. On this base, MarkdownV2 italics/underline insert literal CRs
-// that the pinned TDLib preserves, so only the HTML lane covers those kinds.
-// The wider formatted_text() grammar is deliberately not filtered into either
-// lane.
-fn roundtrip_case(format: Format) -> impl Strategy<Value = FormattedText> {
-    let run = (format.style(), text(), prop::option::of((format.nested(), text())), text());
+fn html_case() -> impl Strategy<Value = FormattedText> {
+    let outer = prop_oneof![Just(Kind::Bold), Just(Kind::Italic), Just(Kind::Underline), link()];
+    let inner = prop_oneof![Just(Kind::Italic), Just(Kind::Underline), link()];
+    let run = (outer, text(), prop::option::of((inner, text())), text());
     (text(), prop::collection::vec(run, 1..4)).prop_map(|(prefix, runs)| {
         let mut text = format!("🦀{prefix}");
         let mut entities = Vec::new();
@@ -97,6 +77,74 @@ fn roundtrip_case(format: Format) -> impl Strategy<Value = FormattedText> {
     })
 }
 
+fn markdown_text() -> impl Strategy<Value = String> {
+    prop::collection::vec(
+        prop::sample::select(vec![
+            'a', 'Ж', 'é', '\u{301}', '中', '🦀', '🪐', '_', '&', '<', ']', '.', '`', '\\', ')',
+            '*', '~', '|',
+        ]),
+        1..7,
+    )
+    .prop_map(|chars| chars.into_iter().collect())
+}
+
+#[derive(Clone, Copy, Debug)]
+enum MarkdownRun {
+    Bold,
+    Strikethrough,
+    Spoiler,
+    Code,
+    Link,
+}
+
+fn markdown_case() -> impl Strategy<Value = FormattedText> {
+    use MarkdownRun as Run;
+
+    let url = (0u16..1000).prop_map(|id| Kind::TextLink {
+        // Raw ) exercises escaping inside the link destination, not just label escaping.
+        url: format!("https://example.com/{id}?left=)&right=%29").parse().unwrap(),
+    });
+    let inner = prop_oneof![Just(Kind::Strikethrough), Just(Kind::Spoiler), url.clone()];
+    (
+        markdown_text(),
+        Just([Run::Bold, Run::Strikethrough, Run::Spoiler, Run::Code, Run::Link]).prop_shuffle(),
+        prop::array::uniform5((any::<bool>(), markdown_text())),
+        (inner, markdown_text(), markdown_text()),
+        url,
+    )
+        .prop_map(|(prefix, order, runs, (inner, inner_text, bold_suffix), link)| {
+            let mut text = format!("🦀{prefix} ");
+            let mut entities = Vec::new();
+            for (run, (gap, body)) in order.into_iter().zip(&runs) {
+                if *gap {
+                    text.push(' ');
+                }
+                let start = text.encode_utf16().count();
+                text.push_str(body);
+                let mut nested = None;
+                let kind = match run {
+                    Run::Bold => {
+                        nested = Some(MessageEntity::new(
+                            inner.clone(),
+                            text.encode_utf16().count(),
+                            inner_text.encode_utf16().count(),
+                        ));
+                        text.push_str(&inner_text);
+                        text.push_str(&bold_suffix);
+                        Kind::Bold
+                    }
+                    Run::Strikethrough => Kind::Strikethrough,
+                    Run::Spoiler => Kind::Spoiler,
+                    Run::Code => Kind::Code,
+                    Run::Link => link.clone(),
+                };
+                entities.push(MessageEntity::new(kind, start, text.encode_utf16().count() - start));
+                entities.extend(nested);
+            }
+            FormattedText { text, entities }
+        })
+}
+
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 struct Entity {
     kind: String,
@@ -111,6 +159,10 @@ impl Entity {
             Kind::Bold => ("bold", None),
             Kind::Italic => ("italic", None),
             Kind::Underline => ("underline", None),
+            Kind::Strikethrough => ("strikethrough", None),
+            Kind::Spoiler => ("spoiler", None),
+            Kind::Code => ("code", None),
+            Kind::Pre { language } => ("pre", language.clone()),
             Kind::TextLink { url } => ("text_link", Some(url.as_str().to_owned())),
             other => panic!("missing oracle mapping for {other:?}"),
         };
@@ -209,14 +261,41 @@ proptest! {
     })]
 
     #[test]
-    fn tdlib_renderer_roundtrip_markdown(case in roundtrip_case(Format::MarkdownV2)) {
-        assert_roundtrip(Format::MarkdownV2, &case)?;
-    }
-
-    #[test]
-    fn tdlib_renderer_roundtrip_html(case in roundtrip_case(Format::Html)) {
+    fn tdlib_renderer_roundtrip_html(case in html_case()) {
         assert_roundtrip(Format::Html, &case)?;
     }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig {
+        cases: 1024,
+        rng_seed: RngSeed::Fixed(0x5444_4c49_4245_4d44),
+        failure_persistence: None,
+        ..ProptestConfig::default()
+    })]
+
+    // Italic/Underline currently add visible CRs (#157); Pre adds a visible newline
+    // after its closing fence. Neither is included in this Markdown grammar.
+    #[test]
+    fn tdlib_renderer_roundtrip_markdown(case in markdown_case()) {
+        assert_roundtrip(Format::MarkdownV2, &case)?;
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_html_pre() {
+    // Pre ranges each include a newline; only the second carries a language
+    // payload.
+    let text = "🦀first\n`\\&\nmid\nend🪐\nlast";
+    let entities = [MessageEntity::pre(None, 8, 7), MessageEntity::pre(Some("rust".into()), 15, 6)];
+    let renderer = Renderer::new(text, &entities);
+    let rendered = renderer.as_html();
+    let mut expected = entities.iter().map(Entity::expected).collect::<Vec<_>>();
+    expected.sort_unstable();
+    let actual = parse_with_tdlib(Format::Html.args(), &rendered, true)
+        .unwrap_or_else(|error| panic!("HTML: {error}; rendered = {rendered:?}"));
+    assert_eq!(actual.0, text, "HTML: rendered = {rendered:?}");
+    assert_eq!(actual.1, expected, "HTML: rendered = {rendered:?}");
 }
 
 #[test]

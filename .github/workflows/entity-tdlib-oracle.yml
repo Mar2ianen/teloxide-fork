@@ -69,6 +69,10 @@ jobs:
           tar --extract --gzip --file "$RUNNER_TEMP/tdlib.tar.gz" --directory "$src" --strip-components=1
           CXX=g++ JOBS=2 bash fuzz/entity-proptest/tdlib-oracle/build.sh "$src" "$build"
           echo "TDLIB_MARKDOWN_ORACLE=$build/render-oracle" >> "$GITHUB_ENV"
+      - name: Run upstream TDLib MarkdownV2 fixtures
+        run: |
+          CXX=g++ bash fuzz/entity-proptest/tdlib-oracle/upstream-markdown.sh \
+            "$RUNNER_TEMP/tdlib-source" "$RUNNER_TEMP/tdlib-oracle"
       - name: Compare Renderer output with the TDLib parser
         run: |
           cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \

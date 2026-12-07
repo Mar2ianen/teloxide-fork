@@ -54,15 +54,36 @@ supported semantic payload. Entity order alone is normalized by sorting the
 records; records are not dropped, ranges are not recomputed to match the
 renderer, and changed text is not trimmed or Unicode-normalized.
 
-The initial CI lane uses a fixed seed, 128 generated cases per format, and
-two exact multiline controls (one per format). HTML covers bold, italic,
-underline and links; MarkdownV2 covers bold and links. Both domains exercise
-nested, non-coextensive ranges, astral offsets, and exact URL values.
-The broader structural generator, including synthetic `TextMention` users,
-is tested separately. The Markdown lane does not generate italic/underline
-in this PR: pinned TDLib exposes [visible carriage returns in the current
-Renderer](https://github.com/Mar2ianen/teloxide-fork/issues/157). No generated
-case is dropped after parsing.
+CI has two distinct sources of evidence:
+
+- **Upstream parser fixtures:** run the unmodified MarkdownV2 test section of
+  [pinned `test/message_entities.cpp`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/test/message_entities.cpp#L1454-L1677)
+  against the pinned parser objects. Its 253 cases cover accepted and rejected
+  input, escape rules, links, fences, quotes and UTF-16 results. The source is
+  checksum-checked and consumed from the fetched, Boost-licensed TDLib tree;
+  the fixtures are not copied into this repository.
+- **Renderer differential:** 1,024 seeded MarkdownV2 cases cover bold,
+  strikethrough, spoiler, inline code and links, including shuffled adjacent
+  spans, strictly nested styles/links, astral coordinates and escaped URL
+  payloads. The 128 HTML cases and exact multiline controls remain, plus a
+  separate HTML fenced-code check. These tests run Teloxide's actual Renderer
+  and assert exact visible text and semantic records.
+
+The broader structural generator, including synthetic `TextMention` users, is
+tested separately. MarkdownV2 italic/underline still produces
+[visible carriage returns](https://github.com/Mar2ianen/teloxide-fork/issues/157).
+[Fenced Pre currently adds a trailing visible newline](https://github.com/Mar2ianen/teloxide-fork/issues/158) in MarkdownV2; the
+upstream fixtures still test input grammar for these forms, but they are not
+a passing Teloxide round-trip claim. No generated case is dropped after
+parsing. A generic Markdown-to-MarkdownV2 converter or CommonMark suite is not
+a substitute for this oracle and Telegram-specific corpus.
+
+To run just the upstream fixtures after building the oracle:
+
+```sh
+CXX=g++ bash fuzz/entity-proptest/tdlib-oracle/upstream-markdown.sh \
+  /path/to/pinned-tdlib /tmp/tdlib-oracle
+```
 
 ## Domain
 

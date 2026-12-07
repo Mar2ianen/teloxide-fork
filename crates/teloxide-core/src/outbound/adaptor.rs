@@ -27,7 +27,7 @@ use crate::{
     outbound::{
         OutboundAcquire, OutboundAcquireError, OutboundClass, OutboundCompletion, OutboundHint,
         OutboundLane, OutboundMetadata, OutboundOrderedStartLane, OutboundOverrides,
-        OutboundPayload, OutboundPriority, OutboundQueue, OutboundScope,
+        OutboundPayload, OutboundPermit, OutboundPriority, OutboundQueue, OutboundScope,
     },
     requests::{HasPayload, Output, Payload, Request, Requester},
     types::*,
@@ -400,24 +400,7 @@ req_future! {
             // the grant: nothing about it (e.g. a timeout captured at
             // construction) can start before the permit is held.
             let outcome = request.send().await;
-            match &outcome {
-                Ok(_) => {
-                    // The completion barrier: the future resolves only
-                    // after the actor applied the outcome, so a subsequent
-                    // acquire from the same caller sees the penalty.
-                    permit.complete_and_await(OutboundCompletion::Success).await
-                }
-                Err(error) => match error.retry_after() {
-                    Some(seconds) => {
-                        permit.complete_and_await(OutboundCompletion::RetryAfter {
-                            scope: retry_after_scope(&policy_metadata, error),
-                            duration: seconds.duration(),
-                        }).await
-                    }
-                    None => permit.complete_and_await(OutboundCompletion::Failed).await,
-                },
-            }
-            outcome.map_err(OutboundRequestError::Inner)
+            finish_scheduled_request(permit, outcome, &policy_metadata).await
         }
     }
     pub Send<U> (inner0) -> Result<Output<U>, OutboundRequestError<<U as Request>::Err>>
@@ -464,21 +447,7 @@ req_future! {
             // any side effect of the call (deadline capture, resource
             // opening, ...) is deferred past admission.
             let outcome = it.request.send_ref().await;
-            match &outcome {
-                Ok(_) => {
-                    permit.complete_and_await(OutboundCompletion::Success).await
-                }
-                Err(error) => match error.retry_after() {
-                    Some(seconds) => {
-                        permit.complete_and_await(OutboundCompletion::RetryAfter {
-                            scope: retry_after_scope(&policy_metadata, error),
-                            duration: seconds.duration(),
-                        }).await
-                    }
-                    None => permit.complete_and_await(OutboundCompletion::Failed).await,
-                },
-            }
-            outcome.map_err(OutboundRequestError::Inner)
+            finish_scheduled_request(permit, outcome, &policy_metadata).await
         }
     }
     pub SendRef<U> (inner2) -> Result<Output<U>, OutboundRequestError<<U as Request>::Err>>
@@ -487,6 +456,27 @@ req_future! {
         U: std::marker::Send + Request + Clone,
         U::Err: AsResponseParameters,
         U::Payload: Payload<Output: std::marker::Send> + OutboundPayload,
+}
+
+// Both send modes resolve only after the actor has applied completion, so
+// a subsequent acquire from the same caller sees any RetryAfter penalty.
+async fn finish_scheduled_request<T, E: AsResponseParameters>(
+    permit: OutboundPermit,
+    outcome: Result<T, E>,
+    policy_metadata: &OutboundMetadata,
+) -> Result<T, OutboundRequestError<E>> {
+    let completion = match &outcome {
+        Ok(_) => OutboundCompletion::Success,
+        Err(error) => match error.retry_after() {
+            Some(seconds) => OutboundCompletion::RetryAfter {
+                scope: retry_after_scope(policy_metadata, error),
+                duration: seconds.duration(),
+            },
+            None => OutboundCompletion::Failed,
+        },
+    };
+    permit.complete_and_await(completion).await;
+    outcome.map_err(OutboundRequestError::Inner)
 }
 
 fn widget_bound_hint(payload: &impl OutboundPayload, widget_id: Option<&str>) -> OutboundHint {

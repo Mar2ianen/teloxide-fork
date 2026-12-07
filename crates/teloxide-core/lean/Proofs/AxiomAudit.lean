@@ -3,11 +3,12 @@ import Proofs.Utf16
 import Proofs.MessagePolicy
 import Proofs.UpdatePolicy
 import Proofs.ParseModePolicy
+import Proofs.MultipartPolicy
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
   #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
-    `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.ParseModePolicy]
+    `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.ParseModePolicy, `Proofs.MultipartPolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :

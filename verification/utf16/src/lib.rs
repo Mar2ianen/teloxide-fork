@@ -277,13 +277,14 @@ lean_rust::lean! {
     r#"
     open Aeneas Aeneas.Std
 
-    -- The canonical JSON encoding of an object with no members is the two
-    -- braces, with neither whitespace nor any preceding or following bytes.
-    def empty_object : Str := toStr "{}"
+    -- The canonical JSON encoding of an object with no members is exactly the
+    -- two braces, with neither whitespace nor any preceding or following bytes.
+    def empty_object_bytes : Array U8 2#usize :=
+      Array.make 2#usize [123#u8, 125#u8]
     "#
 }
 
-#[lean_rust::model(refines = multipart_policy_spec::empty_object)]
-pub fn model_empty_json_object() -> &'static str {
-    multipart_policy::empty_json_object()
+#[lean_rust::model(refines = multipart_policy_spec::empty_object_bytes)]
+pub fn model_empty_json_object() -> [u8; 2] {
+    *multipart_policy::EMPTY_JSON_OBJECT
 }

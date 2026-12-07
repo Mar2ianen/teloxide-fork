@@ -44,6 +44,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Cancelled reads from a cloned reader-backed `InputFile` now return an I/O
   error to the other uploads instead of leaving them pending.
+
+- Do not inject a default parse mode when the corresponding entity list is
+  explicitly supplied, even if it is empty. Explicit parse modes are unchanged.
+
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without

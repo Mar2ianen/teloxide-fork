@@ -195,11 +195,11 @@ impl InputFile {
     /// `"attach://{id}"` if this file should be uploaded via
     /// `multipart/form-data`, or the value if it may be uploaded in any way (ie
     /// it's an URL or file id).
-    fn attach_or_value(&self) -> String {
+    fn attach_or_value(&self) -> Cow<'_, str> {
         match &self.inner {
-            Url(url) => url.as_str().to_owned(),
-            FileId(file_id) => file_id.clone().to_string(),
-            _ => {
+            Url(url) => Cow::Borrowed(url.as_str()),
+            FileId(file_id) => Cow::Borrowed(&file_id.0),
+            Read(_) | File(_) | Bytes(_) => {
                 const PREFIX: &str = "attach://";
 
                 let id = self.id();
@@ -207,7 +207,7 @@ impl InputFile {
                 s += PREFIX;
                 s += id;
 
-                s
+                Cow::Owned(s)
             }
         }
     }
@@ -244,6 +244,40 @@ impl Serialize for InputFile {
         S: serde::Serializer,
     {
         self.attach_or_value().serialize(serializer)
+    }
+}
+
+#[cfg(test)]
+mod serialization_tests {
+    use super::*;
+
+    #[test]
+    fn remote_file_values_are_borrowed_and_need_no_attachment_id() {
+        let url: url::Url = "https://example.com/ёж?name=%2B".parse().unwrap();
+        let file_id = r"file_🦀id";
+        for (file, expected) in [
+            (InputFile::url(url.clone()), url.as_str()),
+            (InputFile::file_id(file_id.to_owned().into()), file_id),
+        ] {
+            assert!(matches!(file.attach_or_value(), Cow::Borrowed(value) if value == expected));
+            assert_eq!(serde_json::to_value(&file).unwrap(), expected);
+            assert!(!file.attachment_id_initialized());
+        }
+    }
+
+    #[test]
+    fn local_json_references_lazily_allocate_and_reuse_the_attachment_id() {
+        for file in [
+            InputFile::file("only-a-reference.txt"),
+            InputFile::memory(&b"bytes"[..]),
+            InputFile::read(&b"reader"[..]),
+        ] {
+            assert!(!file.attachment_id_initialized());
+            let first = serde_json::to_value(&file).unwrap();
+            assert!(file.attachment_id_initialized());
+            assert_eq!(first, format!("attach://{}", file.id()));
+            assert_eq!(serde_json::to_value(&file).unwrap(), first);
+        }
     }
 }
 

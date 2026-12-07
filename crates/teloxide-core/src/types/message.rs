@@ -3526,24 +3526,27 @@ impl Message {
     ///
     /// [`chat`]: Self::forward_from_chat
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
-        use crate::util::{flatten, mentioned_users_from_entities};
+        use crate::util::flatten;
 
-        // Lets just hope we didn't forget something here...
+        let sources = MessageUserSources::from_kind(&self.kind);
+        let forwarded_user = match sources.forward_origin {
+            Some(MessageOrigin::User { sender_user, .. }) => Some(sender_user),
+            Some(
+                MessageOrigin::HiddenUser { .. }
+                | MessageOrigin::Chat { .. }
+                | MessageOrigin::Channel { .. },
+            )
+            | None => None,
+        };
 
         self.from
             .iter()
             .chain(self.via_bot.as_ref())
-            .chain(flatten(self.reply_to_message().map(Self::mentioned_users_rec)))
-            .chain(flatten(self.new_chat_members()))
-            .chain(self.left_chat_member())
-            .chain(self.forward_from_user())
-            .chain(self.write_access_allowed().and_then(|access| access.inviter.as_ref()))
-            .chain(flatten(self.game().map(Game::mentioned_users)))
-            .chain(flatten(self.entities().map(mentioned_users_from_entities)))
-            .chain(flatten(self.caption_entities().map(mentioned_users_from_entities)))
-            .chain(flatten(self.poll().map(Poll::mentioned_users)))
-            .chain(flatten(self.proximity_alert_triggered().map(|a| [&a.traveler, &a.watcher])))
-            .chain(flatten(self.video_chat_participants_invited().map(|i| &i.users)))
+            .chain(flatten(sources.reply.map(Self::mentioned_users_rec)))
+            .chain(forwarded_user)
+            .chain(sources.other_users)
+            .chain(flatten(sources.proximity))
+            .chain(flatten(sources.media.map(MediaKind::mentioned_users)))
     }
 
     /// `Message::mentioned_users` is recursive (due to replies), as such we
@@ -3551,6 +3554,146 @@ impl Message {
     /// type. So we need to box somewhere.
     pub(crate) fn mentioned_users_rec(&self) -> Box<dyn Iterator<Item = &User> + Send + Sync + '_> {
         Box::new(self.mentioned_users())
+    }
+}
+
+// Only one MessageKind can contribute these mutually exclusive sources.
+#[derive(Default)]
+struct MessageUserSources<'a> {
+    reply: Option<&'a Message>,
+    forward_origin: Option<&'a MessageOrigin>,
+    media: Option<&'a MediaKind>,
+    other_users: &'a [User],
+    proximity: Option<[&'a User; 2]>,
+}
+
+impl<'a> MessageUserSources<'a> {
+    fn from_kind(kind: &'a MessageKind) -> Self {
+        match kind {
+            MessageKind::Common(common) => Self {
+                reply: common.reply_to_message.as_deref(),
+                forward_origin: common.forward_origin.as_ref(),
+                media: Some(&common.media_kind),
+                ..Self::default()
+            },
+            MessageKind::Unknown(content) => Self {
+                reply: content.metadata.reply_to_message.as_deref(),
+                forward_origin: content.metadata.forward_origin.as_ref(),
+                ..Self::default()
+            },
+            MessageKind::NewChatMembers(message) => {
+                Self { other_users: &message.new_chat_members, ..Self::default() }
+            }
+            MessageKind::LeftChatMember(message) => Self {
+                other_users: std::slice::from_ref(&message.left_chat_member),
+                ..Self::default()
+            },
+            MessageKind::WriteAccessAllowed(message) => Self {
+                other_users: message.write_access_allowed.inviter.as_slice(),
+                ..Self::default()
+            },
+            MessageKind::ProximityAlertTriggered(message) => {
+                let alert = &message.proximity_alert_triggered;
+                Self { proximity: Some([&alert.traveler, &alert.watcher]), ..Self::default() }
+            }
+            MessageKind::VideoChatParticipantsInvited(message) => Self {
+                other_users: &message.video_chat_participants_invited.users,
+                ..Self::default()
+            },
+            // Existing traversal does not inspect these nested service payloads.
+            MessageKind::Pinned(_)
+            | MessageKind::GiveawayCompleted(_)
+            | MessageKind::GiveawayWinners(_)
+            | MessageKind::ChecklistTasksDone(_)
+            | MessageKind::ChecklistTasksAdded(_)
+            | MessageKind::SuggestedPostApproved(_)
+            | MessageKind::SuggestedPostApprovalFailed(_)
+            | MessageKind::SuggestedPostDeclined(_)
+            | MessageKind::SuggestedPostPaid(_)
+            | MessageKind::SuggestedPostRefunded(_)
+            | MessageKind::ChatOwnerLeft(_)
+            | MessageKind::ChatOwnerChanged(_)
+            | MessageKind::ManagedBotCreated(_)
+            | MessageKind::GiftInfo(_)
+            | MessageKind::UniqueGiftInfo(_)
+            | MessageKind::PollOptionAdded(_)
+            | MessageKind::PollOptionDeleted(_) => Self::default(),
+            // Chat, topic and community metadata.
+            MessageKind::NewChatTitle(_)
+            | MessageKind::NewChatPhoto(_)
+            | MessageKind::DeleteChatPhoto(_)
+            | MessageKind::GroupChatCreated(_)
+            | MessageKind::SupergroupChatCreated(_)
+            | MessageKind::ChannelChatCreated(_)
+            | MessageKind::MessageAutoDeleteTimerChanged(_)
+            | MessageKind::ChatBoostAdded(_)
+            | MessageKind::ChatBackground(_)
+            | MessageKind::CommunityChatAdded(_)
+            | MessageKind::CommunityChatJoined(_)
+            | MessageKind::CommunityChatRemoved(_)
+            | MessageKind::ForumTopicCreated(_)
+            | MessageKind::ForumTopicEdited(_)
+            | MessageKind::ForumTopicClosed(_)
+            | MessageKind::ForumTopicReopened(_)
+            | MessageKind::GeneralForumTopicHidden(_)
+            | MessageKind::GeneralForumTopicUnhidden(_) => Self::default(),
+            // Payment, giveaway and other service data.
+            MessageKind::Giveaway(_)
+            | MessageKind::GiveawayCreated(_)
+            | MessageKind::Invoice(_)
+            | MessageKind::SuccessfulPayment(_)
+            | MessageKind::RefundedPayment(_)
+            | MessageKind::TonWalletTransfer(_)
+            | MessageKind::PaidMessagesWaived(_)
+            | MessageKind::DirectMessagePriceChanged(_)
+            | MessageKind::PaidMessagePriceChanged(_) => Self::default(),
+            // Other service events; explicit for closed-enum coverage.
+            MessageKind::ChatShared(_)
+            | MessageKind::UsersShared(_)
+            | MessageKind::ConnectedWebsite(_)
+            | MessageKind::PassportData(_)
+            | MessageKind::Dice(_)
+            | MessageKind::VideoChatScheduled(_)
+            | MessageKind::VideoChatStarted(_)
+            | MessageKind::VideoChatEnded(_)
+            | MessageKind::WebAppData(_) => Self::default(),
+            MessageKind::Empty {} => Self::default(),
+        }
+    }
+}
+
+impl MediaKind {
+    fn mentioned_users(&self) -> impl Iterator<Item = &User> {
+        use crate::util::{flatten, mentioned_users_from_entities};
+
+        let (game, entities, poll): (_, Option<&[MessageEntity]>, _) = match self {
+            Self::Game(media) => (Some(&media.game), None, None),
+            Self::Poll(media) => (None, None, Some(&media.poll)),
+            Self::Text(MediaText { entities, .. }) => (None, Some(entities), None),
+            Self::Animation(MediaAnimation { caption_entities, .. })
+            | Self::Audio(MediaAudio { caption_entities, .. })
+            | Self::Document(MediaDocument { caption_entities, .. })
+            | Self::PaidMedia(MediaPaid { caption_entities, .. })
+            | Self::Photo(MediaPhoto { caption_entities, .. })
+            | Self::LivePhoto(MediaLivePhoto { caption_entities, .. })
+            | Self::Video(MediaVideo { caption_entities, .. })
+            | Self::Widget(MediaWidget { caption_entities, .. })
+            | Self::Voice(MediaVoice { caption_entities, .. }) => {
+                (None, Some(caption_entities), None)
+            }
+            Self::Contact(_)
+            | Self::Venue(_)
+            | Self::Location(_)
+            | Self::RichMessage(_)
+            | Self::Checklist(_)
+            | Self::Sticker(_)
+            | Self::Story(_)
+            | Self::VideoNote(_)
+            | Self::Migration(_) => (None, None, None),
+        };
+        let content = flatten(game.map(Game::mentioned_users))
+            .chain(flatten(entities.map(mentioned_users_from_entities)));
+        content.chain(flatten(poll.map(Poll::mentioned_users)))
     }
 }
 
@@ -3577,6 +3720,105 @@ mod tests {
 
     use super::is_known_message_field;
     use crate::types::*;
+
+    // Differential oracle: the getter-based traversal before the refactor.
+    fn legacy_mentioned_users(message: &Message) -> impl Iterator<Item = &User> {
+        use crate::util::{flatten, mentioned_users_from_entities};
+
+        let sender_and_reply = message.from.iter().chain(message.via_bot.as_ref()).chain(flatten(
+            message.reply_to_message().map(|reply| -> Box<dyn Iterator<Item = &User> + '_> {
+                Box::new(legacy_mentioned_users(reply))
+            }),
+        ));
+
+        let related_users = flatten(message.new_chat_members())
+            .chain(message.left_chat_member())
+            .chain(message.forward_from_user())
+            .chain(message.write_access_allowed().and_then(|access| access.inviter.as_ref()));
+
+        let mentioned_in_content = flatten(message.game().map(Game::mentioned_users))
+            .chain(flatten(message.entities().map(mentioned_users_from_entities)))
+            .chain(flatten(message.caption_entities().map(mentioned_users_from_entities)));
+
+        let event_users = flatten(message.poll().map(Poll::mentioned_users))
+            .chain(flatten(message.proximity_alert_triggered().map(|a| [&a.traveler, &a.watcher])))
+            .chain(flatten(message.video_chat_participants_invited().map(|i| &i.users)));
+
+        sender_and_reply.chain(related_users).chain(mentioned_in_content).chain(event_users)
+    }
+
+    #[test]
+    fn mentioned_users_preserves_source_order_and_duplicates() {
+        let user = |id| serde_json::json!({ "id": id, "is_bot": false, "first_name": "User" });
+        let chat = serde_json::json!({ "id": 10, "type": "private", "first_name": "User" });
+        let message: Message = serde_json::from_value(serde_json::json!({
+            "message_id": 1,
+            "date": 123,
+            "chat": chat,
+            "from": user(1),
+            "via_bot": { "id": 2, "is_bot": true, "first_name": "Bot" },
+            "reply_to_message": {
+                "message_id": 2, "date": 123, "chat": chat, "from": user(3), "text": "reply"
+            },
+            "text": "one",
+            "entities": [{ "type": "text_mention", "offset": 0, "length": 3, "user": user(1) }]
+        }))
+        .unwrap();
+
+        let ids: Vec<_> = message.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(ids, [UserId(1), UserId(2), UserId(3), UserId(1)]);
+        assert!(message.mentioned_users().eq(legacy_mentioned_users(&message)));
+    }
+
+    #[test]
+    fn mentioned_users_matches_getters_for_distinct_message_kinds() {
+        use serde_json::json;
+        let user = |id| json!({"id": id, "is_bot": false, "first_name": "User"});
+        let chat = json!({"id": 10, "type": "private", "first_name": "User"});
+        let entity =
+            |id| json!({"type": "text_mention", "offset": 0, "length": 1, "user": user(id)});
+        let cases = [
+            (json!({"new_chat_members": [user(2), user(1)]}), vec![1, 2, 1]),
+            (json!({"left_chat_member": user(2)}), vec![1, 2]),
+            (
+                json!({"proximity_alert_triggered": {
+                    "traveler": user(2), "watcher": user(3), "distance": 1
+                }}),
+                vec![1, 2, 3],
+            ),
+            (
+                json!({"video_chat_participants_invited": {"users": [user(2), user(1)]}}),
+                vec![1, 2, 1],
+            ),
+            (json!({"write_access_allowed": {"inviter": user(2)}}), vec![1, 2]),
+            (
+                json!({"photo": [{"file_id": "id", "file_unique_id": "uid", "width": 1, "height": 1}],
+                    "caption": "x", "caption_entities": [entity(2)]}),
+                vec![1, 2],
+            ),
+            (
+                json!({"text": "x", "entities": [entity(3)], "forward_origin": {
+                    "type": "user", "date": 123, "sender_user": user(2)
+                }}),
+                vec![1, 2, 3],
+            ),
+            (
+                json!({"pinned_message": {"message_id": 2, "date": 123, "chat": chat,
+                "from": user(2), "text": "pin"}}),
+                vec![1],
+            ),
+        ];
+        for (fields, wanted) in cases {
+            let mut input = json!({"message_id": 1, "date": 123, "chat": chat, "from": user(1)});
+            input.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            let message: Message = serde_json::from_value(input).unwrap();
+            let current = message.mentioned_users();
+            let legacy = legacy_mentioned_users(&message);
+            assert_eq!(current.size_hint(), legacy.size_hint());
+            assert!(current.eq(legacy));
+            assert_eq!(message.mentioned_users().map(|u| u.id.0).collect::<Vec<_>>(), wanted);
+        }
+    }
 
     fn collect_top_level_message_fields(
         schema: &Value,

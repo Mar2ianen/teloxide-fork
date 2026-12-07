@@ -401,11 +401,23 @@ expect_failure unexpected-obligation-manifest 'obligation set mismatch' \
 # reviewed symlink in the working tree.
 restore_files
 stale_link_root="$tmp/stale-link-root"
-mkdir -p "$stale_link_root/verification/utf16/src" \
-  "$stale_link_root/crates/teloxide-core/src/types"
-printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/utf16_offset.rs"
+mkdir -p "$stale_link_root/verification/utf16/src"
+# Preserve every reviewed link so the control is valid for new proof domains.
+for source_link in "$repo"/verification/utf16/src/*.rs; do
+  [ -L "$source_link" ] || continue
+  resolved="$(readlink -f "$source_link")"
+  case "$resolved" in
+    "$repo"/*) relative="${resolved#"$repo/"}" ;;
+    *) echo "source link escapes repository: $source_link" >&2; exit 1 ;;
+  esac
+  mkdir -p "$stale_link_root/$(dirname "$relative")"
+  cp -p -- "$resolved" "$stale_link_root/$relative"
+  cp -P -- "$source_link" "$stale_link_root/verification/utf16/src/"
+done
+run_success stale-production-source-link-control \
+  python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
 printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/message_entity.rs"
-ln -s ../../../crates/teloxide-core/src/types/message_entity.rs \
+ln -snf ../../../crates/teloxide-core/src/types/message_entity.rs \
   "$stale_link_root/verification/utf16/src/utf16_offset.rs"
 expect_failure stale-production-source-link 'expected link target|resolves to' \
   python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"

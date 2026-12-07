@@ -38,5 +38,11 @@ def teloxide_utf16_verification.model_stored_update_action.rs : type_of% @teloxi
 @[extern "rs:crate::model_quarantine_ids_match(_,_)"]
 def teloxide_utf16_verification.model_quarantine_ids_match.rs : type_of% @teloxide_utf16_verification.model_quarantine_ids_match := @teloxide_utf16_verification.model_quarantine_ids_match
 
+@[extern "rs:crate::model_link_url_escape(_)"]
+def teloxide_utf16_verification.model_link_url_escape.rs : type_of% @teloxide_utf16_verification.model_link_url_escape := @teloxide_utf16_verification.model_link_url_escape
+
 @[extern "rs:crate::model_should_apply_default(_,_)"]
 def teloxide_utf16_verification.model_should_apply_default.rs : type_of% @teloxide_utf16_verification.model_should_apply_default := @teloxide_utf16_verification.model_should_apply_default
+
+@[extern "rs:crate::model_empty_json_object()"]
+def teloxide_utf16_verification.model_empty_json_object.rs : type_of% @teloxide_utf16_verification.model_empty_json_object := @teloxide_utf16_verification.model_empty_json_object

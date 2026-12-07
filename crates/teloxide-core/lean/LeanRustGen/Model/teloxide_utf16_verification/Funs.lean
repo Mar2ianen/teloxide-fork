@@ -889,6 +889,21 @@ def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
 
+/-- [teloxide_utf16_verification::markdown_link_policy::link_url_escape]:
+    Source: 'src/markdown_link_policy.rs', lines 2:0-4:1 -/
+def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
+  match byte with
+  | 96#uscalar => ok true
+  | 41#uscalar => ok true
+  | 92#uscalar => ok true
+  | _ => ok false
+
+/-- [teloxide_utf16_verification::model_link_url_escape]:
+    Source: 'src/lib.rs', lines 268:0-270:1
+    Visibility: public -/
+def model_link_url_escape (byte : Std.U8) : Result Bool := do
+  markdown_link_policy.link_url_escape byte
+
 /-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
     Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
 def parse_mode_policy.should_apply_default
@@ -898,10 +913,22 @@ def parse_mode_policy.should_apply_default
   else ok (¬ has_mode)
 
 /-- [teloxide_utf16_verification::model_should_apply_default]:
-    Source: 'src/lib.rs', lines 268:0-270:1
+    Source: 'src/lib.rs', lines 286:0-288:1
     Visibility: public -/
 def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
   parse_mode_policy.should_apply_default has_entities has_mode
+
+/-- [teloxide_utf16_verification::multipart_policy::EMPTY_JSON_OBJECT]
+    Source: 'src/multipart_policy.rs', lines 2:0-2:53 -/
+@[global_simps, irreducible]
+def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 123#u8, 125#u8 ]
+
+/-- [teloxide_utf16_verification::model_empty_json_object]:
+    Source: 'src/lib.rs', lines 307:0-309:1
+    Visibility: public -/
+def model_empty_json_object : Result (Array Std.U8 2#usize) := do
+  ok multipart_policy.EMPTY_JSON_OBJECT
 
 end teloxide_utf16_verification

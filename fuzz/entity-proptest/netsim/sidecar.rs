@@ -26,6 +26,11 @@ fn main() -> io::Result<()> {
             "outage" => sim.outage(Duration::from_secs(60)),
             "heal" => sim.end_outage(),
             "reset" => sim.reset_all(),
+            "refused" => {
+                writeln!(output, "{}", sim.stats().refused)?;
+                output.flush()?;
+                continue;
+            }
             "quit" => break,
             _ => return Err(io::Error::new(io::ErrorKind::InvalidInput, "unknown command")),
         }

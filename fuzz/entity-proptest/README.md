@@ -227,25 +227,19 @@ cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features netsim-oracle --test netsim -- --nocapture
 ```
 
-The test uses the same Bot instance before an externally controlled outage,
-during it, and after recovery. No real network endpoint, credentials, or
-automatic replay of non-idempotent requests. The Python standard-library
-HTTP fixture validates the request and returns synthetic responses; it is
-not an official server implementation. Reported elapsed times are smoke
-observations, not reliable performance statistics. Extend using fixed
-profiles, bounded deadlines, explicit side-effect accounting and separate
-latency distributions.
+The same Bot instance uses fresh TCP connections before the outage, during
+it, and after recovery. The reachable HTTP 400 is an API error, not a
+transport failure. The NetSim refusal counter must increase during the
+outage and remain unchanged after healing; a reported transport error
+alone is not sufficient. The Python standard-library fixture validates
+requests and returns synthetic responses. No live endpoint, credentials
+or automatic replay of non-idempotent methods are involved. Reported
+elapsed times are smoke observations, not performance statistics.
 
 ### Evidence boundary
 
-This initial draft was created through GitHub source/API inspection. No local
-Cargo/rustc/rustfmt or TDLib build was available to the implementing reviewer;
-new compile/link/test results, isolated lock validation, benchmark numbers,
-historical release replay and exact-head formal gate are NOT RUN. The three
-new direct test-only dependencies already appear in the standalone lockfile;
-only this package's dependency list is adjusted, not version resolution.
-Verify --locked and MSRV before declaring readiness. The parent PR's
-successful tests are not evidence for the new head. Existing workflows and
-production proof assumptions are untouched; stacked PR target is outside the
-existing next/master workflow filters, so use an authorized explicit run or
-retarget after the parent lands. No claim of whole-suite coverage or proof.
+The NetSim path is a loopback transport test, not a Telegram semantic
+oracle. The TBA converter tests exercise independent pure converter bodies,
+not actor or server behavior. The TDLib differential and benchmark sections
+describe their own shared domains. Build and run the pinned test dependencies
+on the exact candidate before claiming complete hosted coverage.

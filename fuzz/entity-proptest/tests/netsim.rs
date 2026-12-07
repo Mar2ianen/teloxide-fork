@@ -48,11 +48,19 @@ impl ChildFixture {
         address
     }
 
-    fn control(&mut self, command: &str) {
+    fn request(&mut self, command: &str) -> String {
         let input = self.input.as_mut().unwrap();
         writeln!(input, "{command}").unwrap();
         input.flush().unwrap();
-        assert_eq!(self.line(), "ok");
+        self.line()
+    }
+
+    fn control(&mut self, command: &str) {
+        assert_eq!(self.request(command), "ok");
+    }
+
+    fn refused(&mut self) -> u64 {
+        self.request("refused").parse().expect("NetSim refusal counter")
     }
 
     fn finish(mut self) {
@@ -80,8 +88,15 @@ fn same_bot_recovers_after_simulated_outage() {
 
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
     runtime.block_on(async {
-        let client =
-            reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(2)).build().unwrap();
+        // This scenario exercises new connections on one client. Reusing an
+        // earlier connection could fail after a reset without hitting the
+        // simulator's explicit refusal path.
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .pool_max_idle_per_host(0)
+            .timeout(Duration::from_secs(2))
+            .build()
+            .unwrap();
         let bot = Bot::with_client("123456:synthetic", client)
             .set_api_url(format!("http://{proxy_address}/").parse().unwrap());
 
@@ -97,6 +112,8 @@ fn same_bot_recovers_after_simulated_outage() {
             "fixture mismatch should be an API error, got {rejected:?}",
         );
 
+        let refusals_before = proxy.refused();
+        assert_eq!(refusals_before, 0, "healthy and HTTP 400 controls must reach the server");
         proxy.control("outage");
         let start = Instant::now();
         let failed = bot.send_chat_action(ChatId(1), ChatAction::Typing).await;
@@ -105,12 +122,18 @@ fn same_bot_recovers_after_simulated_outage() {
             "controlled outage should be a transport error, got {failed:?}",
         );
         let failed_elapsed = start.elapsed();
+        let refusals_during = proxy.refused();
+        assert!(
+            refusals_during > refusals_before,
+            "the controlled NetSim outage must refuse a connection",
+        );
 
         proxy.control("heal");
         let start = Instant::now();
         // This is an explicit new invocation, not a claim that arbitrary
         // non-idempotent methods may be retried after ambiguous delivery.
         bot.send_chat_action(ChatId(1), ChatAction::Typing).await.expect("recovered request");
+        assert_eq!(proxy.refused(), refusals_during, "no additional refusal after healing");
         eprintln!(
             "healthy={healthy:?} outage_error={failed_elapsed:?} new_request_after_heal={:?}",
             start.elapsed()

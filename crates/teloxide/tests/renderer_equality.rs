@@ -1,5 +1,5 @@
 use teloxide::{
-    types::{CustomEmojiId, MessageEntity},
+    types::{CustomEmojiId, MessageEntity, MessageEntityKind, User, UserId},
     utils::render::Renderer,
 };
 
@@ -7,6 +7,32 @@ use teloxide::{
 fn equality_includes_entity_kind_and_payload() {
     let text = "😀";
     let len = 2;
+    let mention = |id| {
+        MessageEntity::text_mention(
+            User {
+                id: UserId(id),
+                is_bot: false,
+                first_name: "same".into(),
+                last_name: None,
+                username: None,
+                language_code: None,
+                is_premium: false,
+                added_to_attachment_menu: false,
+            },
+            0,
+            len,
+        )
+    };
+    let date_time = |unix_time, format: &str| {
+        MessageEntity::new(
+            MessageEntityKind::DateTime {
+                unix_time: Some(unix_time),
+                date_time_format: Some(format.to_owned()),
+            },
+            0,
+            len,
+        )
+    };
     let pairs = [
         (MessageEntity::bold(0, len), MessageEntity::italic(0, len)),
         (
@@ -21,6 +47,9 @@ fn equality_includes_entity_kind_and_payload() {
             MessageEntity::custom_emoji(CustomEmojiId("100".into()), 0, len),
             MessageEntity::custom_emoji(CustomEmojiId("200".into()), 0, len),
         ),
+        (mention(100), mention(200)),
+        (date_time(1, "t"), date_time(2, "t")),
+        (date_time(1, "t"), date_time(1, "r")),
     ];
     for (a, b) in pairs {
         let a = [a];

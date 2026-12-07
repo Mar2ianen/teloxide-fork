@@ -128,11 +128,15 @@ impl<'a> Renderer<'a> {
     /// and writes the text with the appropriate tags to a buffer, which is then
     /// returned as a `String`.
     ///
-    /// If input have no tags we just return the original text as-is.
+    /// If there are no tags, escape the text without computing UTF-16 offsets.
     #[must_use]
     fn format(&self, writer: &TagWriter) -> String {
         if self.tags.is_empty() {
-            return self.text.to_owned();
+            let mut buffer = String::with_capacity(self.text.len());
+            for ch in self.text.chars() {
+                (writer.write_char_fn)(ch, &mut buffer);
+            }
+            return buffer;
         }
 
         let mut buffer =
@@ -350,7 +354,7 @@ mod test {
         assert!(render.has_passthrough_entities());
         assert_eq!(render.passthrough_entities().count(), 3);
         assert_eq!(render.as_html(), text);
-        assert_eq!(render.as_markdown(), text);
+        assert_eq!(render.as_markdown(), r"@name \#tag https://example\.com");
     }
 
     #[test]

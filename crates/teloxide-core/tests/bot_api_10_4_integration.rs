@@ -539,6 +539,7 @@ async fn default_parse_mode_respects_explicit_entities_on_send_message() {
         (Some(vec![]), false, None),
         (Some(vec![MessageEntity::bold(0, 7)]), false, None),
         (Some(vec![]), true, Some("MarkdownV2")),
+        (Some(vec![MessageEntity::bold(0, 7)]), true, Some("MarkdownV2")),
         (None, true, Some("MarkdownV2")),
     ] {
         let expected_entities = entities.as_ref().map(|entities| json!(entities));

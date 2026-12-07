@@ -2,6 +2,8 @@ use std::future::IntoFuture;
 
 use url::Url;
 
+use super::parse_mode_policy::should_apply_default;
+
 use crate::{
     payloads::{
         AnswerInlineQuery, AnswerWebAppQuery, CopyMessage, EditEphemeralMessageCaption,
@@ -70,7 +72,7 @@ where
 
     // Required methods
     fn send(mut self) -> Self::Send {
-        self.req.payload_mut().visit_parse_modes(|mode| _ = mode.get_or_insert(self.mode));
+        self.req.payload_mut().visit_parse_modes(|mode| *mode = Some(self.mode));
         self.req.send()
     }
 
@@ -416,7 +418,7 @@ macro_rules! impl_visit_parse_modes {
             impl VisitParseModes for $T {
                 fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
                     $(
-                        visit_if_no_entities(&mut self.$field, self.$entities.is_some(), &mut visitor);
+                        visit_if_default_needed(&mut self.$field, self.$entities.is_some(), &mut visitor);
                     )*
                 }
             }
@@ -516,16 +518,16 @@ impl VisitParseModes for SendChecklist {
 
 impl VisitParseModes for InputChecklist {
     fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
-        visit_if_no_entities(&mut self.parse_mode, self.title_entities.is_some(), &mut visitor);
+        visit_if_default_needed(&mut self.parse_mode, self.title_entities.is_some(), &mut visitor);
     }
 }
 
-fn visit_if_no_entities(
+fn visit_if_default_needed(
     mode: &mut Option<ParseMode>,
     has_explicit_entities: bool,
     visitor: &mut impl FnMut(&mut Option<ParseMode>),
 ) {
-    if !has_explicit_entities {
+    if should_apply_default(has_explicit_entities, mode.is_some()) {
         visitor(mode);
     }
 }
@@ -561,13 +563,13 @@ fn visit_parse_modes_in_inline_query_result(
     if let Some(content) = content {
         match content {
             InputMessageContent::Text(t) => {
-                visit_if_no_entities(&mut t.parse_mode, t.entities.is_some(), visitor)
+                visit_if_default_needed(&mut t.parse_mode, t.entities.is_some(), visitor)
             }
             InputMessageContent::Widget(t) => {
-                visit_if_no_entities(&mut t.parse_mode, t.caption_entities.is_some(), visitor)
+                visit_if_default_needed(&mut t.parse_mode, t.caption_entities.is_some(), visitor)
             }
             InputMessageContent::SharedWidget(t) => {
-                visit_if_no_entities(&mut t.parse_mode, t.caption_entities.is_some(), visitor)
+                visit_if_default_needed(&mut t.parse_mode, t.caption_entities.is_some(), visitor)
             }
             InputMessageContent::Location(_)
             | InputMessageContent::Venue(_)
@@ -593,7 +595,7 @@ fn visit_parse_modes_in_inline_query_result(
         Voice(r) => (&mut r.parse_mode, r.caption_entities.is_some()),
         CachedSticker(_) | Article(_) | Contact(_) | Location(_) | Venue(_) | Game(_) => return,
     };
-    visit_if_no_entities(mode, has_explicit_entities, visitor);
+    visit_if_default_needed(mode, has_explicit_entities, visitor);
 }
 
 fn visit_parse_modes_in_input_media(
@@ -611,5 +613,5 @@ fn visit_parse_modes_in_input_media(
         LivePhoto(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
     };
 
-    visit_if_no_entities(mode, has_explicit_entities, visitor);
+    visit_if_default_needed(mode, has_explicit_entities, visitor);
 }

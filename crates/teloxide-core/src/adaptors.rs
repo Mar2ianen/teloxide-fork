@@ -41,6 +41,7 @@ pub mod throttle;
 pub mod throttle_compat;
 
 mod parse_mode;
+mod parse_mode_policy;
 
 #[cfg(feature = "cache_me")]
 pub use cache_me::CacheMe;

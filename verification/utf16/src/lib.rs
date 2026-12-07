@@ -279,11 +279,20 @@ lean_rust::lean! {
 
     -- The canonical JSON encoding of an object with no members is the two
     -- braces, with neither whitespace nor any preceding or following bytes.
-    def empty_object : Str := toStr "{}"
+    def empty_object : U16 := 0x7b7d
     "#
 }
 
+// The executable binding supports U16, not a borrowed Str. rustc builds
+// the scalar from the exact production UTF-8 bytes at compile time. The
+// width check is part of the bridge: extra whitespace cannot be dropped.
+const EMPTY_OBJECT_WIRE_WORD: u16 = {
+    let bytes = multipart_policy::empty_json_object().as_bytes();
+    assert!(bytes.len() == 2);
+    u16::from_be_bytes([bytes[0], bytes[1]])
+};
+
 #[lean_rust::model(refines = multipart_policy_spec::empty_object)]
-pub fn model_empty_json_object() -> &'static str {
-    multipart_policy::empty_json_object()
+pub fn model_empty_json_object() -> u16 {
+    EMPTY_OBJECT_WIRE_WORD
 }

@@ -131,7 +131,7 @@ jobs:
             # The experimental global update-queue limit is opt-in and absent
             # from `full`, so it gets its own matrix row to stay compiled,
             # linted and tested in CI.
-            features: "--features full update-queue-limit"
+            features: "--features full,update-queue-limit"
 
     steps:
       - name: Checkout
@@ -226,7 +226,7 @@ jobs:
           cargo +stable check --locked --examples --features full
 
       - name: Check all targets, including unit-test fixtures
-        run: cargo +stable check --locked --workspace --all-targets --features full update-queue-limit
+        run: cargo +stable check --locked --workspace --all-targets --features full,update-queue-limit
 
       # TODO: prolly move it to a separate step?
       - name: Check with no default features

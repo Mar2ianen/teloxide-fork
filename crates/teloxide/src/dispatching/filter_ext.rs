@@ -59,20 +59,6 @@ mod private {
 // values without borrowing
 macro_rules! define_message_ext {
     ($(($func:ident, $fn_name:path) ,)* $( wrapped ($w_func:ident, $w_fn_name:path, $wrap:ident, $w_doc:expr) ,)*) => {
-        define_message_wrapped_ext! {
-            $( ($func, $fn_name) ,)*
-            $( wrapped ($w_func, $w_fn_name, $wrap, $w_doc) ,)*
-        }
-    }
-}
-
-/// Extends the plain getters of [`define_message_ext!`] with `wrapped`
-/// entries: getters whose projected value must be injected under a dedicated
-/// type instead of `Message` itself. Injecting a projected `Message` under
-/// the `Message` key silently overwrites the original message in the
-/// dependency map.
-macro_rules! define_message_wrapped_ext {
-    ($(($func:ident, $fn_name:path) ,)* $( wrapped ($w_func:ident, $w_fn_name:path, $wrap:ident, $w_doc:expr) ,)*) => {
         define_ext! {
             MessageFilterExt, Message =>
             $((

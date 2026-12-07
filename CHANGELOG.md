@@ -9,12 +9,44 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - [**BC**] `Message::filter_reply_to_message` now injects the replied message
-  as a typed `ReplyToMessage` wrapper instead of a bare `Message`. Injecting
-  it under the `Message` key silently overwrote the update's own message in
-  the dependency map, so endpoints chained after the filter observed the
-  wrong object. Handlers now bind both: `Message` for the original message
-  and `ReplyToMessage` for the replied one. The filter still matches exactly
-  the same updates.
+  as a typed `ReplyToMessage` wrapper instead of a bare `Message`. The
+  collision is a property of the `reply_to_message` field alone:
+  `Message::reply_to_message()` returns `Option<&Message>`, so the filter's
+  projected value was an owned `Message`, and handler results are injected
+  by type, where `DependencyMap::insert` replaces an existing key —
+  endpoints chained after the filter observed the replied message under
+  `Message`, silently replacing the update's own message. (`Message::pinned_message`
+  returns `Option<&MaybeInaccessibleMessage>`, not `Option<&Message>`, so it
+  never projected a `Message` and never had this collision.)
+
+  The filter still matches exactly the same updates. Migration:
+  - endpoints that bound `Message` after `filter_reply_to_message` to reach
+    the *replied* message must now bind `ReplyToMessage`:
+
+    ```rust
+    // before: `msg` was the replied message — the update's own message was
+    // overwritten in the dependency map
+    dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_reply_to_message())
+        .endpoint(|msg: Message| async move { /* msg == replied */ });
+
+    // after: the replied message is explicit
+    dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_reply_to_message())
+        .endpoint(|reply: ReplyToMessage| async move { /* reply.0 == replied */ });
+    ```
+
+  - endpoints that need both objects bind both: `Message` is the update's
+    own message, `ReplyToMessage` the replied one:
+
+    ```rust
+    dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_reply_to_message())
+        .endpoint(|msg: Message, reply: ReplyToMessage| async move { /* ... */ });
+    ```
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
   Add `photo: None` to existing struct literals that do not provide it.
   `Message::photo()` and `filter_photo` now also match live-photo messages

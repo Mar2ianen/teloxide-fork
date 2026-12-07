@@ -1,0 +1,79 @@
+name: Telegram entity TDLib differential
+
+on:
+  pull_request:
+    branches: [next, master]
+    paths:
+      - ".github/workflows/entity-tdlib-oracle.yml"
+      - "fuzz/entity-proptest/**"
+      - "crates/teloxide/src/utils/**"
+      - "crates/teloxide/Cargo.toml"
+      - "crates/teloxide-core/Cargo.toml"
+      - "crates/teloxide-core/src/types/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+  push:
+    branches: [next]
+    paths:
+      - ".github/workflows/entity-tdlib-oracle.yml"
+      - "fuzz/entity-proptest/**"
+      - "crates/teloxide/src/utils/**"
+      - "crates/teloxide/Cargo.toml"
+      - "crates/teloxide-core/Cargo.toml"
+      - "crates/teloxide-core/src/types/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: entity-tdlib-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  differential:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TDLIB_REV: f10611ee1f03f91ddae8185483a1ccfd3d664668
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.85.1
+      - name: Test the standalone grammar at MSRV
+        run: cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
+      - name: Install native test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build gperf libssl-dev zlib1g-dev
+      - name: Build the pinned TDLib parser probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/tdlib-source"
+          build="$RUNNER_TEMP/tdlib-oracle"
+          mkdir -p "$src"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://codeload.github.com/tdlib/td/tar.gz/$TDLIB_REV" -o "$RUNNER_TEMP/tdlib.tar.gz"
+          printf '%s  %s\n' \
+            'adf30aca2355566c37c2ce280440fd1fc46688345e54907a679449c117487ce0' \
+            "$RUNNER_TEMP/tdlib.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/tdlib.tar.gz" --directory "$src" --strip-components=1
+          CXX=g++ JOBS=2 bash fuzz/entity-proptest/tdlib-oracle/build.sh "$src" "$build"
+          echo "TDLIB_MARKDOWN_ORACLE=$build/render-oracle" >> "$GITHUB_ENV"
+      - name: Run upstream TDLib MarkdownV2 fixtures
+        run: |
+          CXX=g++ bash fuzz/entity-proptest/tdlib-oracle/upstream-markdown.sh \
+            "$RUNNER_TEMP/tdlib-source" "$RUNNER_TEMP/tdlib-oracle"
+      - name: Compare Renderer output with the TDLib parser
+        run: |
+          cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+            --features tdlib-oracle -- --nocapture

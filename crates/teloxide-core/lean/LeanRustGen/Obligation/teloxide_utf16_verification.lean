@@ -64,4 +64,4 @@ def teloxide_utf16_verification.model_should_apply_default.obligation.refines : 
 
 /-- `refines` of `crate::model_empty_json_object`. -/
 def teloxide_utf16_verification.model_empty_json_object.obligation.refines : Prop :=
-  teloxide_utf16_verification.model_empty_json_object = ok _root_.multipart_policy_spec.empty_object
+  teloxide_utf16_verification.model_empty_json_object = ok _root_.multipart_policy_spec.empty_object_bytes

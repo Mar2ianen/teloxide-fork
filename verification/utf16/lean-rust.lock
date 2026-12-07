@@ -256,16 +256,15 @@ proof = "lean/Proofs/ParseModePolicy.lean:9"
 rust = "crate::model_empty_json_object"
 lean = "teloxide_utf16_verification.model_empty_json_object"
 items = [
-  { rust = "crate::model_empty_json_object", hash = "sha256:11c42a6da7987e4be3d298542cb8494d88704ca9cfc7712714612c58090b6ad2" },
-  { rust = "crate::multipart_policy::empty_json_object", hash = "sha256:354a980835857bef64840dd0a935c2c4677aa07ca28d0731d030492f534737a7" },
+  { rust = "crate::model_empty_json_object", hash = "sha256:e2bb79a849e9e6445e059ceaccf47bc43764764f93060f370b52d6668c958ed5" },
 ]
 
 [[model.obligation]]
 label = "refines"
-spec = "multipart_policy_spec.empty_object"
+spec = "multipart_policy_spec.empty_object_bytes"
 spec_block = "crate::multipart_policy_spec"
-spec_hash = "sha256:c50dc59399927dd05f55863b3c9917871c515dc9e6f7508003955a19f6eabd58"
-hash = "sha256:f617a6dd30124793dca1bc3ff738f72bb0b760942c31ad2cdc9410494c8ac1c0"
+spec_hash = "sha256:b83b5d309b980bd2ab768b1f823ef887c2d8e639693ce3cf62361ad012674bea"
+hash = "sha256:4d7d491a9c6848a6971140ffb2686d7fa65b37be18f8e51806350252bf0ccccd"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/MultipartPolicy.lean:9"

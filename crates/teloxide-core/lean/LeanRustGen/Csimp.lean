@@ -73,8 +73,8 @@ def teloxide_utf16_verification.model_should_apply_default.impl : type_of% @pars
 
 @[csimp] theorem teloxide_utf16_verification.model_should_apply_default.csimp : @parse_mode_policy_spec.should_apply_default = @teloxide_utf16_verification.model_should_apply_default.impl := rfl
 
-/-- `multipart_policy_spec.empty_object` runs the Rust function `crate::model_empty_json_object`: `teloxide_utf16_verification.model_empty_json_object.proof.refines` proves that it computes the spec. -/
+/-- `multipart_policy_spec.empty_object_bytes` runs the Rust function `crate::model_empty_json_object`: `teloxide_utf16_verification.model_empty_json_object.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_empty_json_object()"]
-def teloxide_utf16_verification.model_empty_json_object.impl : type_of% @multipart_policy_spec.empty_object := @multipart_policy_spec.empty_object
+def teloxide_utf16_verification.model_empty_json_object.impl : type_of% @multipart_policy_spec.empty_object_bytes := @multipart_policy_spec.empty_object_bytes
 
-@[csimp] theorem teloxide_utf16_verification.model_empty_json_object.csimp : @multipart_policy_spec.empty_object = @teloxide_utf16_verification.model_empty_json_object.impl := rfl
+@[csimp] theorem teloxide_utf16_verification.model_empty_json_object.csimp : @multipart_policy_spec.empty_object_bytes = @teloxide_utf16_verification.model_empty_json_object.impl := rfl

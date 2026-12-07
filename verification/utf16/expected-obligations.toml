@@ -164,8 +164,7 @@ rust_model = "crate::model_empty_json_object"
 lean_model = "teloxide_utf16_verification.model_empty_json_object"
 items = [
   "crate::model_empty_json_object",
-  "crate::multipart_policy::empty_json_object",
 ]
 label = "refines"
-spec = "multipart_policy_spec.empty_object"
+spec = "multipart_policy_spec.empty_object_bytes"
 axioms = ["Classical.choice", "Quot.sound", "propext"]

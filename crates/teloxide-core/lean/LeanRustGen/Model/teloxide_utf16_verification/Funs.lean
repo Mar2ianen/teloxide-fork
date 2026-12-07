@@ -904,15 +904,16 @@ def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
   parse_mode_policy.should_apply_default has_entities has_mode
 
-/-- [teloxide_utf16_verification::multipart_policy::empty_json_object]:
-    Source: 'src/multipart_policy.rs', lines 3:0-5:1 -/
-def multipart_policy.empty_json_object : Result Str := do
-  ok (toStr "{}")
+/-- [teloxide_utf16_verification::multipart_policy::EMPTY_JSON_OBJECT]
+    Source: 'src/multipart_policy.rs', lines 2:0-2:53 -/
+@[global_simps, irreducible]
+def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 123#u8, 125#u8 ]
 
 /-- [teloxide_utf16_verification::model_empty_json_object]:
-    Source: 'src/lib.rs', lines 287:0-289:1
+    Source: 'src/lib.rs', lines 288:0-290:1
     Visibility: public -/
-def model_empty_json_object : Result Str := do
-  multipart_policy.empty_json_object
+def model_empty_json_object : Result (Array Std.U8 2#usize) := do
+  ok multipart_policy.EMPTY_JSON_OBJECT
 
 end teloxide_utf16_verification

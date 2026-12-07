@@ -253,6 +253,7 @@ pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
 }
 
 lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
     pub mod multipart_policy_spec;
     r#"
     open Aeneas Aeneas.Std

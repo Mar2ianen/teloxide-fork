@@ -3,12 +3,10 @@ use std::ops::Deref;
 use derive_more::derive::From;
 use serde::{Deserialize, Serialize};
 
-/// This object represents a file ready to be downloaded.
-///
-/// The file can be downloaded via the [`Bot::download_file(file_path, dst)`]
-/// method. It is guaranteed that the path from [`GetFile`] will be valid for at
-/// least 1 hour. When the path expires, a new one can be requested by calling
-/// [`GetFile`].
+/// This object represents a file whose metadata is known to Telegram.
+/// If a path is present, the file can be downloaded via
+/// [`Bot::download_file(file_path, dst)`]. A path returned by [`GetFile`]
+/// is valid for at least 1 hour; call [`GetFile`] again when it expires.
 ///
 /// [The official docs](https://core.telegram.org/bots/api#file).
 ///
@@ -24,11 +22,16 @@ pub struct File {
     #[serde(flatten)]
     pub meta: FileMeta,
 
-    /// File path. Use [`Bot::download_file(file_path, dst)`] to get the file.
+    /// Optional file path. Use [`Bot::download_file(file_path, dst)`] when
+    /// Telegram provides a usable path.
+    ///
+    /// An explicitly empty string remains `Some("")`. Decoding tolerates
+    /// JSON `null` as absent; it is not a documented path value. An absent
+    /// path is omitted when serializing.
     ///
     /// [`Bot::download_file(file_path, dst)`]: crate::net::Download::download_file
-    #[serde(default, rename = "file_path")]
-    pub path: String,
+    #[serde(default, rename = "file_path", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
 }
 
 /// Identifier for a file
@@ -103,7 +106,7 @@ pub(crate) const fn file_size_fallback() -> u32 {
 /// ```rust
 /// use teloxide_core::types::{File, FileId, FileUniqueId};
 /// #
-/// # let get_file = || File { meta: teloxide_core::types::FileMeta { id: FileId(String::new()), unique_id: FileUniqueId(String::new()), size: 0 }, path: String::new() };
+/// # let get_file = || File { meta: teloxide_core::types::FileMeta { id: FileId(String::new()), unique_id: FileUniqueId(String::new()), size: 0 }, path: None };
 /// let file: File = get_file();
 ///
 /// let file_id: &FileId = &file.id;
@@ -141,26 +144,28 @@ mod tests {
                     unique_id: FileUniqueId("FILE_UNIQUE_ID".to_owned()),
                     size: u32::MAX,
                 },
-                path: "FILE_PATH".to_owned(),
+                path: Some("FILE_PATH".to_owned()),
             }
         );
     }
 
-    // In some places file metadata w/o path is returned. Make sure that we can
-    // deserialize it.
     #[test]
     fn no_file_path() {
         let json = r#"{"file_id":"FILE_ID","file_unique_id":"FILE_UNIQUE_ID","file_size":42}"#;
-        let file: FileMeta = serde_json::from_str(json).unwrap();
+        let file: File = serde_json::from_str(json).unwrap();
 
         assert_eq!(
             file,
-            FileMeta {
-                id: FileId("FILE_ID".to_owned()),
-                unique_id: FileUniqueId("FILE_UNIQUE_ID".to_owned()),
-                size: 42
+            File {
+                meta: FileMeta {
+                    id: FileId("FILE_ID".to_owned()),
+                    unique_id: FileUniqueId("FILE_UNIQUE_ID".to_owned()),
+                    size: 42,
+                },
+                path: None,
             }
         );
+        assert!(serde_json::to_value(file).unwrap().get("file_path").is_none());
     }
 
     #[test]
@@ -176,7 +181,7 @@ mod tests {
                     unique_id: FileUniqueId("FILE_UNIQUE_ID".to_owned()),
                     size: 42,
                 },
-                path: "FILE_PATH".to_owned(),
+                path: Some("FILE_PATH".to_owned()),
             }
         );
     }

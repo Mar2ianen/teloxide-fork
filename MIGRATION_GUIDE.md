@@ -3,6 +3,16 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — optional file paths
+
+`File::path` is now `Option<String>`. In struct literals use `Some(path)`
+or `None`. Before creating a download destination, handle a missing path
+with `file.path.as_deref()`; the downloader still takes `&str`. Absence
+serializes with no `file_path` field. Explicit JSON `null` is tolerated as
+absence, although Telegram does not document it as a valid path value. A
+literal empty path (including in previously stored updates) remains
+`Some("")`; it cannot be distinguished from an old serialized placeholder.
+
 ### teloxide-core (next integration) — forward-compatible message decoding
 
 `MessageKind` now has an `Unknown` variant for unrecognized message content.

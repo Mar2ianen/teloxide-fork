@@ -26,7 +26,7 @@ pub trait Download {
 
     /// Download a file from Telegram into `destination`.
     ///
-    /// `path` can be obtained from [`GetFile`].
+    /// Use the path returned by [`GetFile`], if one is present.
     ///
     /// If the bot uses a [local bot api](https://github.com/tdlib/telegram-bot-api), this function
     /// just copies the file into `destination`.
@@ -36,20 +36,19 @@ pub trait Download {
     /// ## Examples
     ///
     /// ```no_run
-    /// use teloxide_core::{
-    ///     net::Download,
-    ///     requests::{Request, Requester},
-    ///     types::{File, FileId},
-    ///     Bot,
-    /// };
+    /// use std::io;
+    /// use teloxide_core::{net::Download, requests::Requester, types::FileId, Bot};
     /// use tokio::fs;
     ///
     /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
     /// let bot = Bot::new("TOKEN");
     ///
     /// let file = bot.get_file(FileId("*file_id*".to_string())).await?;
+    /// let path = file.path.as_deref().filter(|path| !path.is_empty()).ok_or_else(|| {
+    ///     io::Error::new(io::ErrorKind::NotFound, "Telegram did not provide a usable file path")
+    /// })?;
     /// let mut dst = fs::File::create("/tmp/test.png").await?;
-    /// bot.download_file(&file.path, &mut dst).await?;
+    /// bot.download_file(path, &mut dst).await?;
     /// # Ok(()) }
     /// ```
     ///
@@ -72,7 +71,7 @@ pub trait Download {
 
     /// Download a file from Telegram as [`Stream`].
     ///
-    /// `path` can be obtained from the [`GetFile`].
+    /// Use the path returned by [`GetFile`], if one is present.
     ///
     /// To download into an [`AsyncWrite`] (e.g. [`tokio::fs::File`]), see
     /// [`download_file`].

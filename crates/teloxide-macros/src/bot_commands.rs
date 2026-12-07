@@ -116,15 +116,15 @@ fn impl_parse(
               let mut words = s.splitn(2, #command_separator);
 
               // Unwrap: split iterators always have at least one item
-              let mut full_command = words.next().unwrap().split('@');
-              let command = full_command.next().unwrap();
-
-              let bot_username = full_command.next();
-              match bot_username {
-                  ::std::option::Option::None => {}
-                  ::std::option::Option::Some(username) if username.eq_ignore_ascii_case(bot_name) => {}
-                  ::std::option::Option::Some(n) => return ::std::result::Result::Err(ParseError::WrongBotName(n.to_owned())),
-              }
+              let header = words.next().unwrap();
+              let command = match header.split_once('@') {
+                  ::std::option::Option::None => header,
+                  ::std::option::Option::Some((command, username))
+                      if !username.is_empty() && !username.contains('@')
+                          && username.eq_ignore_ascii_case(bot_name) => command,
+                  ::std::option::Option::Some((_, username)) =>
+                      return ::std::result::Result::Err(ParseError::WrongBotName(username.to_owned())),
+              };
 
               let args = words.next().unwrap_or("").to_owned();
               match command {

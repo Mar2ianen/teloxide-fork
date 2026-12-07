@@ -417,7 +417,9 @@ where
 
 /// Parses a string into a command with args (custom prefix).
 ///
-/// `prefix`: symbols, which denote start of a command.
+/// The prefix is matched literally, including any spaces it contains. With a
+/// nonempty prefix the command must follow it immediately. A command name must
+/// be nonempty; an optional `@bot_name` must be a single nonempty suffix.
 ///
 /// ## Example
 /// ```
@@ -444,19 +446,25 @@ pub fn parse_command_with_prefix<'a, N>(
 where
     N: AsRef<str>,
 {
-    if !text.starts_with(prefix) {
+    let after_prefix = text.strip_prefix(prefix)?;
+    if !prefix.is_empty() && after_prefix.starts_with(char::is_whitespace) {
         return None;
     }
-    let mut words = text.split_whitespace();
-    let mut split = words.next()?[prefix.len()..].split('@');
-    let command = split.next()?;
-    let bot = split.next();
-    match bot {
-        Some(name) if name.eq_ignore_ascii_case(bot_name.as_ref()) => {}
-        None => {}
-        _ => return None,
-    }
-    Some((command, words.collect()))
+
+    let mut words = after_prefix.split_whitespace();
+    let header = words.next()?;
+    let command = match header.split_once('@') {
+        Some((command, name))
+            if !name.is_empty()
+                && !name.contains('@')
+                && name.eq_ignore_ascii_case(bot_name.as_ref()) =>
+        {
+            command
+        }
+        Some(_) => return None,
+        None => header,
+    };
+    (!command.is_empty()).then(|| (command, words.collect()))
 }
 
 impl Display for ParseError {

@@ -13,6 +13,7 @@ EXPECTED_LINKS = {
     "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
     "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
     "update_policy.rs": "../../../crates/teloxide-core/src/types/update_policy.rs",
+    "parse_mode_policy.rs": "../../../crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
     "multipart_policy.rs": "../../../crates/teloxide-core/src/serde_multipart/multipart_policy.rs",
 }
 

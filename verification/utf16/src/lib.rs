@@ -6,8 +6,6 @@ mod wire_policy;
 mod message_policy;
 #[path = "update_policy.rs"]
 mod update_policy;
-#[path = "multipart_policy.rs"]
-mod multipart_policy;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -250,6 +248,27 @@ pub fn model_stored_update_action(
 )]
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
+}
+
+
+#[path = "parse_mode_policy.rs"]
+mod parse_mode_policy;
+#[path = "multipart_policy.rs"]
+mod multipart_policy;
+
+lean_rust::lean! {
+    pub mod parse_mode_policy_spec;
+    r#"
+    def should_apply_default (has_entities has_mode : Bool) : Bool :=
+      match has_entities, has_mode with
+      | false, false => true
+      | _, _ => false
+    "#
+}
+
+#[lean_rust::model(refines = parse_mode_policy_spec::should_apply_default)]
+pub fn model_should_apply_default(has_entities: bool, has_mode: bool) -> bool {
+    parse_mode_policy::should_apply_default(has_entities, has_mode)
 }
 
 lean_rust::lean! {

@@ -42,7 +42,7 @@ jobs:
               cd "$GITHUB_WORKSPACE/verification/utf16"
               cargo lean-rust extract
               cargo lean-rust check
-              python3 -c "import tomllib; x=tomllib.load(open(\"lean-rust.lock\", \"rb\")); m=next(m for m in x[\"model\"] if m[\"rust\"]==\"crate::model_empty_json_object\"); assert m[\"obligation\"] and all(o[\"status\"]==\"proved\" for o in m[\"obligation\"]), m"
+              python3 -c "import tomllib; x=tomllib.load(open(\"lean-rust.lock\", \"rb\")); models={m[\"rust\"]:m for m in x[\"model\"]}; names=(\"crate::model_empty_json_object\", \"crate::model_should_apply_default\"); assert all(name in models and models[name][\"obligation\"] and all(o[\"status\"]==\"proved\" for o in models[name][\"obligation\"]) for name in names), names"
             '
           } 2>&1 | tee "$RUNNER_TEMP/formal-proof-report/check.log"
       - name: Collect exact generated obligations

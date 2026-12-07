@@ -1,0 +1,15 @@
+[package]
+name = "telegram-conformance"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+license = "MIT"
+
+[dependencies]
+teloxide = { path = "../../crates/teloxide", default-features = false }
+teloxide-core = { path = "../../crates/teloxide-core", default-features = false }
+serde_json = "1"
+
+[workspace]
+resolver = "3"

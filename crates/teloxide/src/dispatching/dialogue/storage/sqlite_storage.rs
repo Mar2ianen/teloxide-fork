@@ -1,10 +1,14 @@
 use super::{serializer::Serializer, Storage};
 use futures::future::BoxFuture;
 use serde::{de::DeserializeOwned, Serialize};
-use sqlx::{sqlite::SqlitePool, Executor};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqlitePool},
+    Executor,
+};
 use std::{
     convert::Infallible,
     fmt::{Debug, Display},
+    path::Path,
     str,
     sync::Arc,
 };
@@ -35,11 +39,26 @@ where
 }
 
 impl<S> SqliteStorage<S> {
+    /// Opens or creates a database at a filesystem path, not a connection URL.
+    ///
+    /// The special path `":memory:"` opens a separate in-memory database.
     pub async fn open(
         path: &str,
         serializer: S,
     ) -> Result<Arc<Self>, SqliteStorageError<Infallible>> {
-        let pool = SqlitePool::connect(format!("sqlite:{path}?mode=rwc").as_str()).await?;
+        let options = if path == ":memory:" {
+            // Keep SQLx's unique, shared in-memory database for each pool.
+            "sqlite::memory:?mode=rwc".parse()?
+        } else {
+            let options = SqliteConnectOptions::new().create_if_missing(true);
+            if path.starts_with("file:") {
+                // SQLite itself treats this prefix as URI syntax.
+                options.filename(Path::new(".").join(path))
+            } else {
+                options.filename(path)
+            }
+        };
+        let pool = SqlitePool::connect_with(options).await?;
         sqlx::query(
             "
 CREATE TABLE IF NOT EXISTS teloxide_dialogues (

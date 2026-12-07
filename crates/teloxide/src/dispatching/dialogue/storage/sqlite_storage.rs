@@ -42,6 +42,9 @@ impl<S> SqliteStorage<S> {
     /// Opens or creates a database at a filesystem path, not a connection URL.
     ///
     /// The special path `":memory:"` opens a separate in-memory database.
+    /// Use the actual filename, not its percent-encoded form. URI parameters
+    /// are no longer interpreted: for example, `state%20backup.sqlite` names
+    /// a different file from `state backup.sqlite`.
     pub async fn open(
         path: &str,
         serializer: S,
@@ -160,4 +163,28 @@ async fn get_dialogue(
     .map(|r| r.dialogue);
 
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatching::dialogue::serializer::Json;
+
+    #[tokio::test]
+    async fn memory_storage_shares_state_across_pool_connections() {
+        let storage = SqliteStorage::open(":memory:", Json).await.unwrap();
+        let mut reader = storage.pool.acquire().await.unwrap();
+
+        // Holding the reader forces the public write to use a different connection.
+        storage.clone().update_dialogue(ChatId(1), String::from("shared")).await.unwrap();
+
+        let stored: Vec<u8> =
+            sqlx::query_scalar("SELECT dialogue FROM teloxide_dialogues WHERE chat_id = ?")
+                .bind(1_i64)
+                .fetch_one(&mut *reader)
+                .await
+                .unwrap();
+        let dialogue: String = Json.deserialize(&stored).unwrap();
+        assert_eq!(dialogue, "shared");
+    }
 }

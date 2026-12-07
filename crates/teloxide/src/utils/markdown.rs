@@ -89,7 +89,17 @@ pub fn strike(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn link(url: &str, text: &str) -> String {
-    format!("[{}]({})", text, escape_link_url(url))
+    let capacity = escaped_link_url_len(url)
+        .checked_add(text.len())
+        .and_then(|len| len.checked_add(4)) // [, ](, )
+        .expect("MarkdownV2 link is too long");
+    let mut output = String::with_capacity(capacity);
+    output.push('[');
+    output.push_str(text);
+    output.push_str("](");
+    append_escaped_link_url(&mut output, url);
+    output.push(')');
+    output
 }
 
 /// Builds an inline user mention link with an anchor.
@@ -148,13 +158,31 @@ pub fn escape(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn escape_link_url(s: &str) -> String {
-    s.chars().fold(String::with_capacity(s.len()), |mut s, c| {
-        if ['`', ')', '\\'].contains(&c) {
-            s.push('\\');
+    let mut output = String::with_capacity(escaped_link_url_len(s));
+    append_escaped_link_url(&mut output, s);
+    output
+}
+
+fn escaped_link_url_len(url: &str) -> usize {
+    let extra = url.bytes().filter(|&byte| link_url_escape(byte)).count();
+    url.len().checked_add(extra).expect("escaped MarkdownV2 URL is too long")
+}
+
+fn link_url_escape(byte: u8) -> bool {
+    matches!(byte, b'`' | b')' | b'\\')
+}
+
+fn append_escaped_link_url(output: &mut String, url: &str) {
+    let mut start = 0;
+    for (index, byte) in url.bytes().enumerate() {
+        if link_url_escape(byte) {
+            // Escapable bytes are ASCII, so these indices are UTF-8 boundaries.
+            output.push_str(&url[start..index]);
+            output.push('\\');
+            start = index;
         }
-        s.push(c);
-        s
-    })
+    }
+    output.push_str(&url[start..]);
 }
 
 /// Escapes all markdown special characters specific for the code block (``` and
@@ -275,6 +303,20 @@ mod tests {
             escape(r"_ * [ ] ( ) ~ \ ` > # + - = | { } . !"),
             r"\_ \* \[ \] \( \) \~ \\ \` \> \# \+ \- \= \| \{ \} \. \!",
         );
+    }
+
+    #[test]
+    fn link_and_url_helper_preserve_the_same_destination_bytes() {
+        for (url, escaped) in [
+            ("", ""),
+            ("https://example.com/plain", "https://example.com/plain"),
+            ("https://example.com/🪐/ёж", "https://example.com/🪐/ёж"),
+            (r"🪐)\`é\)", r"🪐\)\\\`é\\\)"),
+            (r"\)", r"\\\)"),
+        ] {
+            assert_eq!(escape_link_url(url), escaped, "{url:?}");
+            assert_eq!(link(url, "🦀*label*"), format!("[🦀*label*]({escaped})"), "{url:?}");
+        }
     }
 
     #[test]

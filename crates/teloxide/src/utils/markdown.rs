@@ -47,7 +47,7 @@ pub fn expandable_blockquote(s: &str) -> String {
               without using its output does nothing useful"]
 pub fn italic(s: &str) -> String {
     if s.starts_with("__") && s.ends_with("__") {
-        format!(r"_{}\r__", &s[..s.len() - 1])
+        format!("_{}**__", &s[..s.len() - 1])
     } else {
         format!("_{s}_")
     }
@@ -61,13 +61,10 @@ pub fn italic(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn underline(s: &str) -> String {
-    // In case of ambiguity between italic and underline entities
-    // ‘__’ is always greedily treated from left to right as beginning or end of
-    // underline entity, so instead of ___italic underline___ we should use
-    // ___italic underline_\r__, where \r is a character with code 13, which
-    // will be ignored.
+    // MarkdownV2 parses `__` greedily. An empty bold entity separates
+    // the closing italic marker from the closing underline marker.
     if s.starts_with('_') && s.ends_with('_') {
-        format!(r"__{s}\r__")
+        format!("__{s}**__")
     } else {
         format!("__{s}__")
     }
@@ -213,8 +210,8 @@ mod tests {
 
     #[test]
     fn test_italic_with_underline() {
-        assert_eq!(underline(italic("foobar").as_str()), r"___foobar_\r__");
-        assert_eq!(italic(underline("foobar").as_str()), r"___foobar_\r__");
+        assert_eq!(underline(italic("foobar").as_str()), "___foobar_**__");
+        assert_eq!(italic(underline("foobar").as_str()), "___foobar_**__");
     }
 
     #[test]

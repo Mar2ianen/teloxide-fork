@@ -193,7 +193,7 @@ async fn cache_me_invalidates_all_clones_after_successful_settings_update() {
         let mut me_fetches = 0;
         let mut settings_calls = 0;
         let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        while calls.len() < 7 && std::time::Instant::now() < deadline {
+        while calls.len() < 8 && std::time::Instant::now() < deadline {
             let (mut client, _) = match listener.accept() {
                 Ok(connection) => connection,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -274,26 +274,27 @@ async fn cache_me_invalidates_all_clones_after_successful_settings_update() {
     drop(bot.set_my_settings());
     assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-1");
 
-    // An API error must also preserve the previously known bot info.
+    // The adaptor cannot classify an arbitrary `Requester::Err`, so an API
+    // error is treated as potentially applied and invalidates the cache.
     assert!(cloned.set_my_settings().await.is_err());
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-1");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-2");
 
     // A successful settings update invalidates the entire clone family.
     cloned.set_my_settings().await.unwrap();
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-2");
-    assert_eq!(cloned.get_me().await.unwrap().user.first_name, "generation-2");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-3");
+    assert_eq!(cloned.get_me().await.unwrap().user.first_name, "generation-3");
 
     // setMyName also changes getMe data, so it needs the same invalidation.
     cloned.set_my_name().await.unwrap();
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-3");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-4");
 
     // clear() is shared, not a clone-local Arc::make_mut operation.
     assert!(cloned.clear().is_some());
-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-4");
+    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-5");
 
     let calls = server.join().unwrap();
-    assert_eq!(calls.len(), 7);
-    assert_eq!(calls.iter().filter(|request| request.contains("/getme ")).count(), 4);
+    assert_eq!(calls.len(), 8);
+    assert_eq!(calls.iter().filter(|request| request.contains("/getme ")).count(), 5);
     assert_eq!(calls.iter().filter(|request| request.contains("/setmysettings ")).count(), 2);
     assert_eq!(calls.iter().filter(|request| request.contains("/setmyname ")).count(), 1);
 }

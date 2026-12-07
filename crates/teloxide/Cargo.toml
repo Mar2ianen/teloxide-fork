@@ -27,6 +27,11 @@ outbound = []
 # Optional runtime layers that are useful to applications but are not part of
 # the core Telegram transport.
 drafter = ["tokio/sync", "tokio/time", "tokio/macros"]
+# Experimental dispatcher capability: a global limit on the number of
+# updates queued in worker channels or running in handlers across all
+# workers (see `DispatcherBuilder::update_queue_limit`). Opt-in only: not
+# enabled by default and intentionally absent from `full`.
+update-queue-limit = []
 # `time-rendering` remains a feature-level compatibility alias for applications
 # that used the former time renderer. The formatter API itself changed when
 # the shared semantic Rich Text pipeline was introduced.

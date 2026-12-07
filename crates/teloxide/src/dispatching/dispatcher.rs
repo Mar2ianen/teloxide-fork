@@ -17,7 +17,9 @@ use futures::{
     stream::FuturesUnordered,
     FutureExt as _, StreamExt as _,
 };
-use tokio::sync::{mpsc::error::SendError, OwnedSemaphorePermit, Semaphore};
+use tokio::sync::mpsc::error::SendError;
+#[cfg(feature = "update-queue-limit")]
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio_stream::wrappers::ReceiverStream;
 
 use std::{
@@ -49,6 +51,7 @@ pub struct DispatcherBuilder<R, Err, Key> {
     ctrlc_handler: bool,
     distribution_f: fn(&Update) -> Option<Key>,
     worker_queue_size: usize,
+    #[cfg(feature = "update-queue-limit")]
     update_queue_limit: Option<usize>,
 }
 
@@ -138,6 +141,10 @@ where
     /// Specifies a global limit on the number of updates that are queued in
     /// worker channels or running inside handlers across all workers.
     ///
+    /// **Experimental.** This builder API is opt-in: compile with the
+    /// `update-queue-limit` Cargo feature to use it. The feature is disabled
+    /// by default and is intentionally absent from the `full` feature set.
+    ///
     /// Without a limit, the total number of such updates is unbounded: the
     /// number of workers is not bounded (one is spawned per distribution
     /// key on demand) and the default worker processes unkeyed updates
@@ -165,14 +172,17 @@ where
     ///
     /// By default there is no global limit.
     ///
-    /// # Cost when the limit is disabled
+    /// # Cost
     ///
-    /// With the default (no limit) configuration no semaphore is allocated,
-    /// but every update travelling through a worker channel still carries an
-    /// [`Option`]al [`tokio::sync::OwnedSemaphorePermit`] — 16 bytes on
-    /// 64-bit platforms, pinned by a unit test — so the dispatcher's
-    /// unbounded behaviour is preserved at a small, explicitly accounted
-    /// per-item cost rather than for free.
+    /// With the feature enabled and no limit configured, no semaphore is
+    /// allocated, but every update travelling through a worker channel still
+    /// carries an [`Option`]al [`tokio::sync::OwnedSemaphorePermit`]. Its
+    /// size is a layout estimate — 16 bytes on 64-bit platforms, pinned by a
+    /// unit test via [`std::mem::size_of`] — not a measured throughput or
+    /// memory-footprint result, and it is accounted against the released
+    /// unbounded dispatcher, whose channel items carry no such field. With
+    /// the feature disabled, worker channel items are exactly as in the
+    /// released dispatcher.
     ///
     /// [`worker_queue_size`]: DispatcherBuilder::worker_queue_size
     ///
@@ -181,6 +191,7 @@ where
     /// `limit` exceeds [`tokio::sync::Semaphore::MAX_PERMITS`]: the limit is
     /// backed by a semaphore, and a larger value could never be represented.
     #[must_use]
+    #[cfg(feature = "update-queue-limit")]
     pub fn update_queue_limit(self, limit: usize) -> Self {
         assert!(
             (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&limit),
@@ -271,6 +282,7 @@ where
             ctrlc_handler,
             distribution_f: _,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
             update_queue_limit,
         } = self;
 
@@ -284,6 +296,7 @@ where
             ctrlc_handler,
             distribution_f: f,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
             update_queue_limit,
         }
     }
@@ -304,6 +317,7 @@ where
             worker_error_handler,
             distribution_f,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
             update_queue_limit,
             ctrlc_handler,
         } = self;
@@ -333,7 +347,10 @@ where
             state: ShutdownToken::new(),
             distribution_f,
             worker_queue_size,
+            #[cfg(feature = "update-queue-limit")]
             update_limit: update_queue_limit.map(|limit| Arc::new(Semaphore::new(limit))),
+            #[cfg(all(test, feature = "update-queue-limit"))]
+            admission_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             workers: HashMap::new(),
             default_worker: None,
             current_number_of_active_workers: Default::default(),
@@ -374,7 +391,14 @@ pub struct Dispatcher<R, Err, Key> {
 
     distribution_f: fn(&Update) -> Option<Key>,
     worker_queue_size: usize,
+    #[cfg(feature = "update-queue-limit")]
     update_limit: Option<Arc<Semaphore>>,
+    /// Test-only deterministic admission-attempt counter: incremented in
+    /// `process_update` right before the admission attempt. Kept on the
+    /// dispatcher instance so that a test observes only its own loop even
+    /// when the test binary runs suites in parallel.
+    #[cfg(all(test, feature = "update-queue-limit"))]
+    admission_attempts: Arc<std::sync::atomic::AtomicUsize>,
     current_number_of_active_workers: Arc<AtomicU32>,
     max_number_of_active_workers: Arc<AtomicU32>,
     // Tokio TX channel parts associated with chat IDs that consume updates sequentially.
@@ -397,8 +421,12 @@ pub struct Dispatcher<R, Err, Key> {
 /// it is dropped after the handler completes (including a contained handler
 /// panic), when the worker task processing the update is cancelled, or when
 /// the update is reported undeliverable.
+///
+/// With the `update-queue-limit` feature disabled the permit field does not
+/// exist and the channel item is exactly the released dispatcher's update.
 struct UpdateWithPermit {
     update: Update,
+    #[cfg(feature = "update-queue-limit")]
     permit: Option<OwnedSemaphorePermit>,
 }
 
@@ -441,6 +469,7 @@ where
             worker_error_handler: LoggingErrorHandler::new(),
             ctrlc_handler: false,
             worker_queue_size: DEFAULT_WORKER_QUEUE_SIZE,
+            #[cfg(feature = "update-queue-limit")]
             update_queue_limit: None,
             distribution_f: default_distribution_function,
         }
@@ -661,22 +690,37 @@ where
             }
         };
 
+        // Test-only deterministic admission-attempt signal: the update has
+        // been pulled from the source, classified and routed, and the loop
+        // is about to attempt its admission (blocking on the global limit
+        // here if the semaphore is exhausted). Compiled only for the
+        // feature's tests; the backpressure test uses it to prove that a
+        // backpressured update was actually pulled instead of inferring it
+        // from the absence of handler runs.
+        #[cfg(all(test, feature = "update-queue-limit"))]
+        self.admission_attempts.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+
         // Acquire the global queued/running permit before queueing the
         // update. When the limit is reached this blocks the dispatching
         // loop, applying backpressure to the update source. The permit
         // travels with the update and is released when it is no longer
         // queued or running.
-        let permit = match &self.update_limit {
-            Some(semaphore) => Some(
-                semaphore
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .expect("the update limit semaphore is never closed"),
-            ),
-            None => None,
+        #[cfg(feature = "update-queue-limit")]
+        let item = {
+            let permit = match &self.update_limit {
+                Some(semaphore) => Some(
+                    semaphore
+                        .clone()
+                        .acquire_owned()
+                        .await
+                        .expect("the update limit semaphore is never closed"),
+                ),
+                None => None,
+            };
+            UpdateWithPermit { update: upd, permit }
         };
-        let item = UpdateWithPermit { update: upd, permit };
+        #[cfg(not(feature = "update-queue-limit"))]
+        let item = UpdateWithPermit { update: upd };
 
         match self.try_dispatch_update(key.clone(), item).await {
             Ok(()) => {}
@@ -698,7 +742,10 @@ where
                         // the update. Report the undeliverable update through
                         // the dispatcher error policy instead of panicking.
                         // Dropping the item releases its queued/running permit.
+                        #[cfg(feature = "update-queue-limit")]
                         let UpdateWithPermit { update, permit } = item;
+                        #[cfg(not(feature = "update-queue-limit"))]
+                        let UpdateWithPermit { update } = item;
                         report_worker_error(
                             &self.worker_error_handler,
                             WorkerError::UpdateUndeliverable {
@@ -708,6 +755,7 @@ where
                             },
                         )
                         .await;
+                        #[cfg(feature = "update-queue-limit")]
                         drop(permit);
                     }
                 }
@@ -959,7 +1007,10 @@ where
             // The item's permit is held for the duration of processing and
             // released afterwards; if this task is cancelled mid-processing,
             // the permit is released when the task future is dropped.
+            #[cfg(feature = "update-queue-limit")]
             let UpdateWithPermit { update, permit } = item;
+            #[cfg(not(feature = "update-queue-limit"))]
+            let UpdateWithPermit { update } = item;
             handle_update_catching_panics(
                 update,
                 Arc::clone(&deps.dependencies),
@@ -967,6 +1018,7 @@ where
                 default_handler,
                 error_handler,
                 worker_error_handler,
+                #[cfg(feature = "update-queue-limit")]
                 permit,
             )
             .await;
@@ -998,7 +1050,10 @@ where
             // cancel the sibling updates processed concurrently by this
             // worker. The item's permit is held for the duration of
             // processing and released afterwards.
+            #[cfg(feature = "update-queue-limit")]
             let UpdateWithPermit { update, permit } = item;
+            #[cfg(not(feature = "update-queue-limit"))]
+            let UpdateWithPermit { update } = item;
             handle_update_catching_panics(
                 update,
                 Arc::clone(&deps.dependencies),
@@ -1006,6 +1061,7 @@ where
                 default_handler,
                 error_handler,
                 worker_error_handler,
+                #[cfg(feature = "update-queue-limit")]
                 permit,
             )
             .await;
@@ -1049,6 +1105,7 @@ async fn handle_update_catching_panics<Err>(
     // Counts the update against the global queued/running limit for as long
     // as this future is alive; dropped together with it, including on a
     // contained handler panic.
+    #[cfg(feature = "update-queue-limit")]
     _permit: Option<OwnedSemaphorePermit>,
 ) where
     Err: Send + Sync + 'static,
@@ -1817,6 +1874,7 @@ mod tests {
     }
 
     /// A handler that accepts every update and returns immediately.
+    #[cfg(feature = "update-queue-limit")]
     fn echo_handler() -> UpdateHandler<Infallible> {
         dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) })
     }
@@ -1882,6 +1940,7 @@ mod tests {
         gate.add_permits(5);
     }
 
+    #[cfg(feature = "update-queue-limit")]
     #[tokio::test]
     async fn update_queue_limit_bounds_concurrent_updates() {
         use tokio::sync::Semaphore;
@@ -1936,6 +1995,7 @@ mod tests {
         assert_eq!(state.running, 0);
     }
 
+    #[cfg(feature = "update-queue-limit")]
     #[tokio::test]
     async fn update_queue_limit_is_released_on_handler_panic() {
         let seen_updates = Arc::new(Mutex::new(Vec::new()));
@@ -1978,6 +2038,7 @@ mod tests {
         );
     }
 
+    #[cfg(feature = "update-queue-limit")]
     #[tokio::test]
     async fn update_queue_limit_is_released_on_undeliverable_update() {
         let policy_errors = Arc::new(Mutex::new(Vec::new()));
@@ -2010,6 +2071,7 @@ mod tests {
         assert!(matches!(policy_errors[1], WorkerError::UpdateUndeliverable { .. }));
     }
 
+    #[cfg(feature = "update-queue-limit")]
     #[tokio::test]
     async fn update_queue_limit_is_released_on_worker_cancellation() {
         use tokio::sync::Semaphore;
@@ -2202,6 +2264,9 @@ mod tests {
         /// How many updates the first `get_updates` call returns as one
         /// batch (1 by default; more to exercise batched delivery).
         first_cycle_batch_size: u32,
+        /// How many `getUpdates` requests the server has answered; used to
+        /// prove that a backpressured loop does not poll the source again.
+        get_updates_requests: u32,
         first_cycle_update_sent: bool,
         second_cycle_enabled: bool,
         second_cycle_update_sent: bool,
@@ -2379,6 +2444,7 @@ mod tests {
             })
         } else if path.ends_with("/getupdates") {
             let mut state = state.lock().expect("mock api state is not poisoned");
+            state.get_updates_requests += 1;
             let updates: Vec<serde_json::Value> = if !state.first_cycle_update_sent {
                 state.first_cycle_update_sent = true;
                 (1..=state.first_cycle_batch_size)
@@ -2417,6 +2483,7 @@ mod tests {
 
         let state = Arc::new(Mutex::new(MockApiState {
             first_cycle_batch_size: 1,
+            get_updates_requests: 0,
             first_cycle_update_sent: false,
             second_cycle_enabled: false,
             second_cycle_update_sent: false,
@@ -2565,6 +2632,7 @@ mod tests {
     async fn shutdown_is_observed_despite_an_always_ready_listener() {
         let state = Arc::new(Mutex::new(MockApiState {
             first_cycle_batch_size: 1,
+            get_updates_requests: 0,
             first_cycle_update_sent: false,
             second_cycle_enabled: false,
             second_cycle_update_sent: false,
@@ -2618,6 +2686,7 @@ mod tests {
     /// update running in a handler and the next one queued in the same
     /// worker's channel, the semaphore is fully consumed and a third update
     /// is backpressured until both finish.
+    #[cfg(feature = "update-queue-limit")]
     #[tokio::test]
     async fn update_queue_limit_counts_queued_and_running_together() {
         use tokio::sync::Semaphore;
@@ -2682,6 +2751,7 @@ mod tests {
     }
 
     /// The builder validates the limit eagerly: 0 can never make progress.
+    #[cfg(feature = "update-queue-limit")]
     #[test]
     #[should_panic(expected = "the update queue limit must be at least 1")]
     fn update_queue_limit_builder_panics_on_zero() {
@@ -2691,6 +2761,7 @@ mod tests {
 
     /// Values above `Semaphore::MAX_PERMITS` cannot be represented by the
     /// backing semaphore and must not panic only later, inside `build`.
+    #[cfg(feature = "update-queue-limit")]
     #[test]
     #[should_panic(expected = "the update queue limit must be at least 1")]
     fn update_queue_limit_builder_panics_above_max_permits() {
@@ -2699,6 +2770,7 @@ mod tests {
     }
 
     /// The upper boundary itself is accepted.
+    #[cfg(feature = "update-queue-limit")]
     #[test]
     fn update_queue_limit_builder_accepts_max_permits() {
         let _ = Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), echo_handler())
@@ -2708,6 +2780,7 @@ mod tests {
 
     /// The permit option rides along with every worker channel item even
     /// when no limit is configured; keep its cost exactly as documented.
+    #[cfg(feature = "update-queue-limit")]
     #[test]
     fn update_queue_limit_idle_overhead_is_the_documented_option_size() {
         assert_eq!(std::mem::size_of::<Option<OwnedSemaphorePermit>>(), 16);
@@ -2723,6 +2796,14 @@ mod tests {
     /// is blocked on the global limit is not lost — the dispatcher finishes
     /// once the blocked admission completes and the remaining update is
     /// processed.
+    ///
+    /// The test-only admission-attempt signal proves that the backpressured
+    /// update was actually pulled and is suspended on the semaphore
+    /// acquisition (the earlier version only waited for the first handler
+    /// to start, which could not distinguish this from the update never
+    /// having been pulled), and the mock server's `getUpdates` counter
+    /// proves that the suspended loop does not poll the source again.
+    #[cfg(feature = "update-queue-limit")]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn update_queue_limit_backpressure_with_public_listener_shutdown() {
         use crate::update_listeners::Polling;
@@ -2732,6 +2813,7 @@ mod tests {
             // One batch delivering both updates: the first runs, the second
             // is backpressured behind the global limit.
             first_cycle_batch_size: 2,
+            get_updates_requests: 0,
             first_cycle_update_sent: false,
             second_cycle_enabled: false,
             second_cycle_update_sent: false,
@@ -2751,6 +2833,9 @@ mod tests {
         .update_queue_limit(1)
         .build();
         let token = dispatcher.shutdown_token();
+        // The dispatcher is moved into the cycle task; keep a handle to its
+        // test-only admission counter for the deterministic observations.
+        let admission_attempts = Arc::clone(&dispatcher.admission_attempts);
 
         let listener_error_handler = Arc::new(|error: teloxide_core::RequestError| async move {
             log::error!("update listener failed: {error}");
@@ -2776,12 +2861,34 @@ mod tests {
         wait_until_io(|| handler_state.lock().expect("test mutex is not poisoned").started == 1)
             .await;
 
+        // Deterministic admission-attempt proof: the loop has pulled update 2
+        // from the source and is suspended on the global-limit acquisition —
+        // the only permit is held by the blocked handler, so this attempt
+        // cannot complete. Without this signal the assertions below would
+        // also hold if update 2 had never been pulled.
+        wait_until_io(|| admission_attempts.load(std::sync::atomic::Ordering::SeqCst) >= 2).await;
+        assert_eq!(
+            handler_state.lock().expect("test mutex is not poisoned").started,
+            1,
+            "update 2 must stay unadmitted while update 1 holds the only permit",
+        );
+
+        // Source polling backpressure: the batched response was delivered by
+        // a single `getUpdates` request, and the loop suspended on the limit
+        // must not poll the source again.
+        assert_eq!(
+            state.lock().expect("mock api state is not poisoned").get_updates_requests,
+            1,
+            "the loop suspended on the limit must not poll the update source",
+        );
+
         let shutdown = token.shutdown().expect("the dispatcher is running");
         tokio::pin!(shutdown);
 
-        // The dispatcher cannot have completed while the handler holds the
-        // only permit: the shutdown future is still pending. This is a
-        // deterministic negative check, not a sleep.
+        // Stop observation before the permit is released: the dispatcher
+        // cannot have completed while the handler holds the only permit, so
+        // the shutdown future is still pending. This is a deterministic
+        // negative check, not a sleep.
         assert!(
             futures::poll!(shutdown.as_mut()).is_pending(),
             "the dispatcher must not complete while a backpressured admission is pending"
@@ -2800,6 +2907,23 @@ mod tests {
         tokio::time::timeout(Duration::from_secs(5), shutdown.as_mut())
             .await
             .expect("the shutdown must resolve after the backpressured update is processed");
+
+        // Stop observation after the permit is released: the stop was
+        // observed at the top of the loop, not by pulling a further update —
+        // exactly two `getUpdates` requests were made: the batched delivery
+        // and the listener's graceful-shutdown offset commit (an empty
+        // `timeout = 0, limit = 1` request by design); no update was pulled
+        // by it, as the admission counter below proves.
+        assert_eq!(
+            state.lock().expect("mock api state is not poisoned").get_updates_requests,
+            2,
+            "the stop must be observed without pulling a further update",
+        );
+        assert_eq!(
+            admission_attempts.load(std::sync::atomic::Ordering::SeqCst),
+            2,
+            "no update beyond the backpressured one may be attempted",
+        );
         tokio::time::timeout(Duration::from_secs(5), cycle)
             .await
             .expect("the dispatch task must finish in time")

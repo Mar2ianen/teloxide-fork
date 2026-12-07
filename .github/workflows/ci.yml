@@ -111,6 +111,7 @@ jobs:
           - beta
           - nightly
           - msrv
+          - update-queue-limit
 
         include:
           - rust: stable
@@ -125,6 +126,12 @@ jobs:
           - rust: msrv
             toolchain: 1.85.0
             features: "--features full"
+          - rust: update-queue-limit
+            toolchain: stable
+            # The experimental global update-queue limit is opt-in and absent
+            # from `full`, so it gets its own matrix row to stay compiled,
+            # linted and tested in CI.
+            features: "--features full update-queue-limit"
 
     steps:
       - name: Checkout
@@ -219,7 +226,7 @@ jobs:
           cargo +stable check --locked --examples --features full
 
       - name: Check all targets, including unit-test fixtures
-        run: cargo +stable check --locked --workspace --all-targets --features full
+        run: cargo +stable check --locked --workspace --all-targets --features full update-queue-limit
 
       # TODO: prolly move it to a separate step?
       - name: Check with no default features
@@ -247,7 +254,7 @@ jobs:
 
       - name: clippy
         run: |
-          cargo clippy --all-targets --features "full nightly"
+          cargo clippy --all-targets --features "full nightly update-queue-limit"
 
   doc:
     name: check docs

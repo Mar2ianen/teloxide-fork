@@ -307,3 +307,28 @@ lean_rust::lean! {
 pub fn model_empty_json_object() -> [u8; 2] {
     *multipart_policy::EMPTY_JSON_OBJECT
 }
+
+#[path = "ephemeral_address_policy.rs"]
+mod ephemeral_address_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.EphemeralAddress"])]
+    pub mod ephemeral_address_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def address_code (address : Option (Bool × Bool)) : Std.U8 :=
+      Teloxide.EphemeralAddress.code address
+    "#
+}
+
+#[lean_rust::model(refines = ephemeral_address_spec::address_code)]
+pub fn model_ephemeral_address(address: Option<(bool, bool)>) -> u8 {
+    use ephemeral_address_policy::EphemeralSendMode;
+    match EphemeralSendMode::from_address(address) {
+        EphemeralSendMode::Chat => 0,
+        EphemeralSendMode::EmptyParameters => 1,
+        EphemeralSendMode::CallbackReply => 2,
+        EphemeralSendMode::Receiver => 3,
+    }
+}

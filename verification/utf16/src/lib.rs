@@ -287,6 +287,27 @@ pub fn model_should_apply_default(has_entities: bool, has_mode: bool) -> bool {
     parse_mode_policy::should_apply_default(has_entities, has_mode)
 }
 
+#[path = "multipart_policy.rs"]
+mod multipart_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod multipart_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The canonical JSON encoding of an object with no members is exactly the
+    -- two braces, with neither whitespace nor any preceding or following bytes.
+    def empty_object_bytes : Array U8 2#usize :=
+      Array.make 2#usize [123#u8, 125#u8]
+    "#
+}
+
+#[lean_rust::model(refines = multipart_policy_spec::empty_object_bytes)]
+pub fn model_empty_json_object() -> [u8; 2] {
+    *multipart_policy::EMPTY_JSON_OBJECT
+}
+
 #[path = "ephemeral_address_policy.rs"]
 mod ephemeral_address_policy;
 

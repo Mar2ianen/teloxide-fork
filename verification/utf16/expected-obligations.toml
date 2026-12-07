@@ -171,6 +171,16 @@ spec = "markdown_link_spec.link_url_escape"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[obligation]]
+rust_model = "crate::model_empty_json_object"
+lean_model = "teloxide_utf16_verification.model_empty_json_object"
+items = [
+  "crate::model_empty_json_object",
+]
+label = "refines"
+spec = "multipart_policy_spec.empty_object_bytes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
 rust_model = "crate::model_ephemeral_address"
 lean_model = "teloxide_utf16_verification.model_ephemeral_address"
 items = ["crate::ephemeral_address_policy::EphemeralSendMode", "crate::ephemeral_address_policy::EphemeralSendMode::from_address", "crate::model_ephemeral_address"]

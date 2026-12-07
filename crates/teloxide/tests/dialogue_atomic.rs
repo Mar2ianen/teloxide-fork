@@ -107,6 +107,7 @@ async fn competing_initializers_agree_and_reads_are_lazy() {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Scenario {
     ReadError,
+    ReadErrorAfterConflict,
     InsertError,
     LostToWinner,
     RemovedAfterConflict,
@@ -147,6 +148,7 @@ impl Storage<u32> for ControlledStorage {
             let call = self.reads.fetch_add(1, Ordering::Relaxed);
             match (self.scenario, call) {
                 (Scenario::ReadError, _) => Err(Scenario::ReadError),
+                (Scenario::ReadErrorAfterConflict, 1) => Err(Scenario::ReadErrorAfterConflict),
                 (Scenario::LostToWinner, 1) => Ok(Some(99)),
                 _ => Ok(None),
             }
@@ -174,6 +176,7 @@ impl AtomicStorage<u32> for ControlledStorage {
 async fn errors_and_conflict_do_not_retry_or_overwrite() {
     for scenario in [
         Scenario::ReadError,
+        Scenario::ReadErrorAfterConflict,
         Scenario::InsertError,
         Scenario::LostToWinner,
         Scenario::RemovedAfterConflict,
@@ -185,6 +188,13 @@ async fn errors_and_conflict_do_not_retry_or_overwrite() {
             Scenario::ReadError => {
                 assert!(matches!(result, Err(AtomicInitError::Storage(Scenario::ReadError))));
                 (1, 0)
+            }
+            Scenario::ReadErrorAfterConflict => {
+                assert!(matches!(
+                    result,
+                    Err(AtomicInitError::Storage(Scenario::ReadErrorAfterConflict))
+                ));
+                (2, 1)
             }
             Scenario::InsertError => {
                 assert!(matches!(result, Err(AtomicInitError::Storage(Scenario::InsertError))));

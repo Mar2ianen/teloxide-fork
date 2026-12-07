@@ -46,3 +46,6 @@ def teloxide_utf16_verification.model_should_apply_default.rs : type_of% @teloxi
 
 @[extern "rs:crate::model_empty_json_object()"]
 def teloxide_utf16_verification.model_empty_json_object.rs : type_of% @teloxide_utf16_verification.model_empty_json_object := @teloxide_utf16_verification.model_empty_json_object
+
+@[extern "rs:crate::model_ephemeral_address(_)"]
+def teloxide_utf16_verification.model_ephemeral_address.rs : type_of% @teloxide_utf16_verification.model_ephemeral_address := @teloxide_utf16_verification.model_ephemeral_address

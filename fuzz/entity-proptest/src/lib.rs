@@ -6,7 +6,7 @@
 use std::cmp::Reverse;
 
 use proptest::{collection::vec, prelude::*};
-use teloxide_core::types::{CustomEmojiId, MessageEntity, MessageEntityKind as Kind};
+use teloxide_core::types::{CustomEmojiId, MessageEntity, MessageEntityKind as Kind, User, UserId};
 
 /// Plain text and its entities, in UTF-16 coordinates.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -19,6 +19,7 @@ pub struct FormattedText {
 enum Inline {
     Text(String),
     Link(String, &'static str),
+    Mention(String, u16),
     Emoji,
     Time,
     Style(usize, Vec<Self>),
@@ -84,6 +85,7 @@ fn inline(payloads: bool) -> BoxedStrategy<Inline> {
                 "https://example.com/a(b)?x=1&y=2",
                 "https://example.com/percent%20encoded",
             ])).prop_map(|(label, url)| Inline::Link(label, url)),
+            1 => (text(), 1u16..=1000).prop_map(|(label, id)| Inline::Mention(label, id)),
             1 => Just(Inline::Emoji),
             1 => Just(Inline::Time),
         ]
@@ -163,9 +165,24 @@ impl Builder {
                     out.push(&text);
                 });
             }
+            Inline::Mention(label, id) => {
+                let user = User {
+                    id: UserId(u64::from(id)),
+                    is_bot: false,
+                    first_name: "Fixture".to_owned(),
+                    last_name: None,
+                    username: None,
+                    language_code: None,
+                    is_premium: false,
+                    added_to_attachment_menu: false,
+                };
+                self.entity(Kind::TextMention { user }, |out| out.push(&label));
+            }
             Inline::Emoji => {
                 self.entity(
-                    Kind::CustomEmoji { custom_emoji_id: CustomEmojiId("5368324170671202286".into()) },
+                    Kind::CustomEmoji {
+                        custom_emoji_id: CustomEmojiId("5368324170671202286".into()),
+                    },
                     |out| out.push("👍"),
                 );
             }
@@ -190,9 +207,10 @@ impl Builder {
                     .filter(|&i| styles & (1u8 << i) != 0)
                     .nth(choice % count)
                     .expect("nonempty style mask");
-                let kind = [Kind::Bold, Kind::Italic, Kind::Underline, Kind::Strikethrough, Kind::Spoiler]
-                    [index]
-                    .clone();
+                let kind =
+                    [Kind::Bold, Kind::Italic, Kind::Underline, Kind::Strikethrough, Kind::Spoiler]
+                        [index]
+                        .clone();
                 self.entity(kind, |out| out.sequence(children, styles & !(1u8 << index), " "));
             }
         }
@@ -238,7 +256,10 @@ mod tests {
     use super::*;
 
     fn style(kind: &Kind) -> bool {
-        matches!(kind, Kind::Bold | Kind::Italic | Kind::Underline | Kind::Strikethrough | Kind::Spoiler)
+        matches!(
+            kind,
+            Kind::Bold | Kind::Italic | Kind::Underline | Kind::Strikethrough | Kind::Spoiler
+        )
     }
 
     fn code(kind: &Kind) -> bool {
@@ -313,6 +334,18 @@ mod tests {
         assert_eq!(case.entities[1], MessageEntity::italic(3, 2));
         assert!(matches!(case.entities[2].kind, Kind::CustomEmoji { .. }));
         assert_eq!((case.entities[2].offset, case.entities[2].length), (3, 2));
+        assert_valid(&case);
+    }
+    #[test]
+    fn text_mention_keeps_user_id_and_astral_range() {
+        let case = materialize(vec![Block::Inline(vec![
+            Inline::Text("😀".to_owned()),
+            Inline::Mention("x🦀".to_owned(), 42),
+        ])]);
+        assert_eq!(case.text, "😀 x🦀");
+        let [entity] = case.entities.as_slice() else { panic!("expected exactly one mention") };
+        assert_eq!((entity.offset, entity.length), (3, 3));
+        assert!(matches!(&entity.kind, Kind::TextMention { user } if user.id == UserId(42)));
         assert_valid(&case);
     }
 }

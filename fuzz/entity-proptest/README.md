@@ -24,12 +24,45 @@ proptest! {
 From the repository root:
 
 ```sh
-cargo +1.85.1 test --manifest-path fuzz/entity-proptest/Cargo.toml
-cargo +1.85.1 fmt --manifest-path fuzz/entity-proptest/Cargo.toml -- --check
+cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
+cargo +nightly-2025-06-12 fmt --manifest-path fuzz/entity-proptest/Cargo.toml -- --check
 ```
 
-The standalone lockfile must be resolved and checked before integration.
-The main workspace lockfile and existing CI gates are untouched.
+The standalone lockfile is checked in and uses dependency versions compatible
+with Rust 1.85, including the main workspace's `psm` 0.1.27. The main
+workspace lockfile and existing CI gates are untouched. The framework
+dependency is enabled only with the opt-in `tdlib-oracle` test feature.
+
+## TDLib differential
+
+The dedicated workflow checks this isolated crate on Rust 1.85.1, then builds
+only the local parser probe from [pinned TDLib](https://github.com/tdlib/td/tree/f10611ee1f03f91ddae8185483a1ccfd3d664668)
+and runs the bounded differential. It does not use a bot token, make Telegram
+requests or add TDLib to production dependencies. On Linux, with `g++`,
+CMake, Ninja, gperf, OpenSSL and zlib development headers:
+
+```sh
+CXX=g++ bash fuzz/entity-proptest/tdlib-oracle/build.sh /path/to/pinned-tdlib /tmp/tdlib-oracle
+TDLIB_MARKDOWN_ORACLE=/tmp/tdlib-oracle/render-oracle \
+  cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+    --features tdlib-oracle -- --nocapture
+```
+
+The oracle independently parses renderer output. We compare visible text
+exactly and compare entity records by kind, UTF-16 offset, UTF-16 length and
+supported semantic payload. Entity order alone is normalized by sorting the
+records; records are not dropped, ranges are not recomputed to match the
+renderer, and changed text is not trimmed or Unicode-normalized.
+
+The initial CI lane uses a fixed seed, 128 generated cases per format, and
+two exact multiline controls (one per format). HTML covers bold, italic,
+underline and links; MarkdownV2 covers bold and links. Both domains exercise
+nested, non-coextensive ranges, astral offsets, and exact URL values.
+The broader structural generator, including synthetic `TextMention` users,
+is tested separately. The Markdown lane does not generate italic/underline
+in this PR: pinned TDLib exposes [visible carriage returns in the current
+Renderer](https://github.com/Mar2ianen/teloxide-fork/issues/157). No generated
+case is dropped after parsing.
 
 ## Domain
 
@@ -37,7 +70,8 @@ Based on the [Bot API nesting rules](https://core.telegram.org/bots/api#formatti
 
 - Nonempty spans with scalar-aligned UTF-16 offsets; offsets are computed from
   the generated text, not from teloxide's range mapper.
-- A bounded tree of five styles, links, custom emoji and date/time leaves.
+- A bounded tree of five styles, links, synthetic user mentions, custom emoji
+  and date/time leaves.
   Distinct styles can have identical boundaries or be nested over subranges.
 - Code and pre are isolated blocks; quotes are top-level and contain only plain
   text and styles. No crossings, nested quotes, nested same-kind styles or
@@ -50,17 +84,17 @@ Based on the [Bot API nesting rules](https://core.telegram.org/bots/api#formatti
 This is a conservative structural grammar, **not an authoritative validator**
 or a complete generator of all Telegram entities. It does not claim that a
 particular TDLib version, account or bot can send every generated payload.
-TextMention, detected/passthrough entities, adjacent same-kind entities,
+Detected/passthrough entities, adjacent same-kind entities,
 arbitrary input ordering, malformed shapes and richer quote combinations are
 not covered yet. Custom emoji uses a fixed synthetic test fixture from the
 public Telegram formatting example; date/time support must be checked against
 the pinned oracle. Parser normalization (including trimming and merging) must
 be explicitly specified before comparing round trips.
 
-## Next steps
+## What remains
 
-Pin and integrate the independent TDLib parser (see #149); establish a
-normalization contract and add minimized regressions for #141, #142, #147,
-and #148. Wire the generator into an opt-in differential harness only after
-its own tests pass. No changes to Renderer, parser, formal assumptions, or
-existing CI gates are made by this prototype.
+The structural generator and the smaller, exercised TDLib round-trip domain
+are not interchangeable claims. The broader grammar needs separate coverage
+for entity normalization and renderer issues #141, #142, #147 and #148 as
+their fixes land. Do not ignore unexpected parser output, merge spans by
+default, or treat a green structural-only test as a passing round-trip.

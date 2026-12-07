@@ -20,6 +20,15 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode]
+    Source: 'src/ephemeral_address_policy.rs', lines 2:0-7:1 -/
+@[discriminant isize]
+inductive ephemeral_address_policy.EphemeralSendMode where
+| Chat : ephemeral_address_policy.EphemeralSendMode
+| EmptyParameters : ephemeral_address_policy.EphemeralSendMode
+| CallbackReply : ephemeral_address_policy.EphemeralSendMode
+| Receiver : ephemeral_address_policy.EphemeralSendMode
+
 /-- [teloxide_utf16_verification::wire_policy::ActorShape]
     Source: 'src/wire_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]

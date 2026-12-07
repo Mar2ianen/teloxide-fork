@@ -6,6 +6,8 @@ mod wire_policy;
 mod message_policy;
 #[path = "update_policy.rs"]
 mod update_policy;
+#[path = "multipart_policy.rs"]
+mod multipart_policy;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -248,4 +250,20 @@ pub fn model_stored_update_action(
 )]
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
+}
+
+lean_rust::lean! {
+    pub mod multipart_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The canonical JSON encoding of an object with no members is the two
+    -- braces, with neither whitespace nor any preceding or following bytes.
+    def empty_object : Str := toStr "{}"
+    "#
+}
+
+#[lean_rust::model(refines = multipart_policy_spec::empty_object)]
+pub fn model_empty_json_object() -> &'static str {
+    multipart_policy::empty_json_object()
 }

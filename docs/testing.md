@@ -36,12 +36,15 @@ The user-facing compile path remains stable, including the 1.85 MSRV.
 
 ## Deep quality
 
-`.github/workflows/deep-testing.yml` runs on pull requests, pushes to `next`,
-weekly, and on explicit dispatch. Mutation tests are reserved for non-PR runs:
+`.github/workflows/deep-testing.yml` runs on pull requests targeting `next`
+or `master`, pushes to `next`, weekly, and on explicit dispatch.
 
 - `cargo-nextest` / `cargo-hack`: focused test suite and feature matrix;
 - `cargo-llvm-cov`: line coverage artifact (not a quality target by itself);
-- `cargo-mutants`: mutants in the typed self-check implementation;
+- `cargo-mutants`: three jobs for typed self-checks, UTF-16 entity ranges,
+  and UTF-16 offset and range helpers. These jobs run on PRs targeting
+  `master` and on non-PR events listed above, but skip PRs targeting `next`.
+  On a release PR they analyze its head commit, not the synthetic merge commit;
 - `cargo-fuzz`: short libFuzzer sessions on incoming updates and rich
   identity payloads. Long fuzz campaigns can run locally using the same
   targets. Avoid real bot tokens and use only sanitized fixtures.

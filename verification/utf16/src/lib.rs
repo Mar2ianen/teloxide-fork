@@ -249,3 +249,86 @@ pub fn model_stored_update_action(
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
 }
+
+#[path = "markdown_link_policy.rs"]
+mod markdown_link_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MarkdownLink"])]
+    pub mod markdown_link_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def link_url_escape (byte : Std.U8) : Bool :=
+      Teloxide.MarkdownLink.linkUrlEscape byte
+    "#
+}
+
+#[lean_rust::model(refines = markdown_link_spec::link_url_escape)]
+pub fn model_link_url_escape(byte: u8) -> bool {
+    markdown_link_policy::link_url_escape(byte)
+}
+
+#[path = "parse_mode_policy.rs"]
+mod parse_mode_policy;
+
+lean_rust::lean! {
+    pub mod parse_mode_policy_spec;
+    r#"
+    def should_apply_default (has_entities has_mode : Bool) : Bool :=
+      match has_entities, has_mode with
+      | false, false => true
+      | _, _ => false
+    "#
+}
+
+#[lean_rust::model(refines = parse_mode_policy_spec::should_apply_default)]
+pub fn model_should_apply_default(has_entities: bool, has_mode: bool) -> bool {
+    parse_mode_policy::should_apply_default(has_entities, has_mode)
+}
+
+#[path = "multipart_policy.rs"]
+mod multipart_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod multipart_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The canonical JSON encoding of an object with no members is exactly the
+    -- two braces, with neither whitespace nor any preceding or following bytes.
+    def empty_object_bytes : Array U8 2#usize :=
+      Array.make 2#usize [123#u8, 125#u8]
+    "#
+}
+
+#[lean_rust::model(refines = multipart_policy_spec::empty_object_bytes)]
+pub fn model_empty_json_object() -> [u8; 2] {
+    *multipart_policy::EMPTY_JSON_OBJECT
+}
+
+#[path = "ephemeral_address_policy.rs"]
+mod ephemeral_address_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.EphemeralAddress"])]
+    pub mod ephemeral_address_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def address_code (address : Option (Bool × Bool)) : Std.U8 :=
+      Teloxide.EphemeralAddress.code address
+    "#
+}
+
+#[lean_rust::model(refines = ephemeral_address_spec::address_code)]
+pub fn model_ephemeral_address(address: Option<(bool, bool)>) -> u8 {
+    use ephemeral_address_policy::EphemeralSendMode;
+    match EphemeralSendMode::from_address(address) {
+        EphemeralSendMode::Chat => 0,
+        EphemeralSendMode::EmptyParameters => 1,
+        EphemeralSendMode::CallbackReply => 2,
+        EphemeralSendMode::Receiver => 3,
+    }
+}

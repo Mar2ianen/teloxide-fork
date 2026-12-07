@@ -889,6 +889,21 @@ def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
 
+/-- [teloxide_utf16_verification::markdown_link_policy::link_url_escape]:
+    Source: 'src/markdown_link_policy.rs', lines 2:0-4:1 -/
+def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
+  match byte with
+  | 96#uscalar => ok true
+  | 41#uscalar => ok true
+  | 92#uscalar => ok true
+  | _ => ok false
+
+/-- [teloxide_utf16_verification::model_link_url_escape]:
+    Source: 'src/lib.rs', lines 268:0-270:1
+    Visibility: public -/
+def model_link_url_escape (byte : Std.U8) : Result Bool := do
+  markdown_link_policy.link_url_escape byte
+
 /-- [teloxide_utf16_verification::renderer_tag_order::shared_edge_order]:
     Source: 'src/renderer_tag_order.rs', lines 5:0-27:1 -/
 def renderer_tag_order.shared_edge_order
@@ -913,7 +928,7 @@ def renderer_tag_order.shared_edge_order
            else ok Ordering.eq
 
 /-- [teloxide_utf16_verification::model_renderer_shared_edge_precedes]:
-    Source: 'src/lib.rs', lines 269:0-282:1
+    Source: 'src/lib.rs', lines 288:0-301:1
     Visibility: public -/
 def model_renderer_shared_edge_precedes
   (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
@@ -937,7 +952,7 @@ def parse_mode_policy.should_apply_default
   else ok (¬ has_mode)
 
 /-- [teloxide_utf16_verification::model_should_apply_default]:
-    Source: 'src/lib.rs', lines 298:0-300:1
+    Source: 'src/lib.rs', lines 317:0-319:1
     Visibility: public -/
 def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do

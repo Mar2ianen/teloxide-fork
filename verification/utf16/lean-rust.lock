@@ -233,3 +233,41 @@ hash = "sha256:81bfd0bcf54e6a483e560ebfd0dad6cf17b29c92c2f7ea32e78b48698c6d9be2"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/UpdatePolicy.lean:91"
+
+[[model]]
+rust = "crate::model_invalidates_cache"
+lean = "teloxide_utf16_verification.model_invalidates_cache"
+items = [
+  { rust = "crate::cache_policy::MutationDisposition", hash = "sha256:1b0e0299c7d440f7728ffc60169fdd56fdfb2273e185918bcd00d885b137973d" },
+  { rust = "crate::cache_policy::invalidates_cache", hash = "sha256:09f9d78b79de46ce976b01490d132cff4f1664100ad38868374ad26126e782bf" },
+  { rust = "crate::model_invalidates_cache", hash = "sha256:2b75bd94ae03260916625e4b189df826dcbd8fbc40453f53b1233146d0a8f392" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "cache_invalidation_spec.invalidates"
+spec_block = "crate::cache_invalidation_spec"
+spec_hash = "sha256:48c52ca15280f2ce824cc8d417e1982211baf6d72453b4e89c220fd3392661f9"
+hash = "sha256:028129661f0719822c468be9647d12a54cecf0e84a9e6c8011182205985ff9f4"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/CacheInvalidation.lean:9"
+
+[[model]]
+rust = "crate::model_drop_disposition"
+lean = "teloxide_utf16_verification.model_drop_disposition"
+items = [
+  { rust = "crate::cache_policy::MutationDisposition", hash = "sha256:1b0e0299c7d440f7728ffc60169fdd56fdfb2273e185918bcd00d885b137973d" },
+  { rust = "crate::cache_policy::drop_disposition", hash = "sha256:fec487eca38bbeb2d702318ce51c98d5dc4cf531ebcccaaf7df351431b7f3a25" },
+  { rust = "crate::model_drop_disposition", hash = "sha256:a4540b4ebeb3f1854f3f8a6eee4467e43abbdfe14403e4d5c7dbae21e6141664" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "cache_invalidation_spec.drop_disposition"
+spec_block = "crate::cache_invalidation_spec"
+spec_hash = "sha256:48c52ca15280f2ce824cc8d417e1982211baf6d72453b4e89c220fd3392661f9"
+hash = "sha256:e4fe4ccbdd2e796afd0aba7dde1c154e7c66c97c5185244ce8df4e7604a2b33b"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/CacheInvalidation.lean:25"

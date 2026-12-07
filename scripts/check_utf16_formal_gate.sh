@@ -14,6 +14,8 @@ lock="$repo/verification/utf16/lean-rust.lock"
 production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
 message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
 update_policy="$repo/crates/teloxide-core/src/types/update_policy.rs"
+cache_policy="$repo/crates/teloxide-core/src/adaptors/cache_me/policy.rs"
+lean_generated="$repo/crates/teloxide-core/lean/LeanRustGen"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -26,6 +28,10 @@ cp -p "$lock" "$tmp/lean-rust.lock"
 cp -p "$production" "$tmp/utf16_offset.rs"
 cp -p "$message_policy" "$tmp/message_policy.rs"
 cp -p "$update_policy" "$tmp/update_policy.rs"
+cp -p "$cache_policy" "$tmp/cache_policy.rs"
+# Extraction rewrites the checked-in generated Lean tree. Snapshot it so that
+# the semantic-mutation scenario can restore the exact reviewed artifacts.
+cp -a "$lean_generated" "$tmp/LeanRustGen"
 
 # Restores every tracked source from the recovery directory and verifies
 # each copy byte-for-byte. Every command's status is accumulated explicitly:
@@ -40,12 +46,23 @@ restore_files() {
   cp -p "$tmp/utf16_offset.rs" "$production" || status=1
   cp -p "$tmp/message_policy.rs" "$message_policy" || status=1
   cp -p "$tmp/update_policy.rs" "$update_policy" || status=1
+  cp -p "$tmp/cache_policy.rs" "$cache_policy" || status=1
+  # Restore the generated Lean tree as a whole: extraction rewrites it, and a
+  # partial file-by-file restore would leave stale generated modules behind.
+  if [ -d "$tmp/LeanRustGen" ]; then
+    rm -rf "$lean_generated" || status=1
+    cp -a "$tmp/LeanRustGen" "$lean_generated" || status=1
+    diff -r "$tmp/LeanRustGen" "$lean_generated" >/dev/null || status=1
+  else
+    status=1
+  fi
   cmp -s "$proof" "$tmp/Utf16.lean" || status=1
   cmp -s "$spec" "$tmp/Spec.Utf16.lean" || status=1
   cmp -s "$lock" "$tmp/lean-rust.lock" || status=1
   cmp -s "$production" "$tmp/utf16_offset.rs" || status=1
   cmp -s "$message_policy" "$tmp/message_policy.rs" || status=1
   cmp -s "$update_policy" "$tmp/update_policy.rs" || status=1
+  cmp -s "$cache_policy" "$tmp/cache_policy.rs" || status=1
   if [ "$status" -ne 0 ]; then
     echo "restore_files: restoration failed; recovery data kept at $tmp" >&2
     return 1
@@ -230,6 +247,46 @@ strict_build() (
 obligation_manifest_check() {
   python3 "$repo/scripts/check_utf16_obligations.py" "$lock"
 }
+
+# Re-extract the mutated production helper, run the refinement check, and let
+# the strict build reject the now-inconsistent independent specification. The
+# extraction itself must succeed: a failed extraction is an infrastructure
+# failure, not evidence that the spec rejects the mutant.
+semantic_mutation_check() (
+  cd "$verification" || {
+    echo "semantic_mutation_check: could not enter the verification directory" >&2
+    return "$GATE_INFRA_STATUS"
+  }
+  if ! gate_move_csimp_aside; then
+    echo "semantic_mutation_check: could not guard Csimp.lean" >&2
+    return "$GATE_INFRA_STATUS"
+  fi
+  if ! cargo lean-rust extract; then
+    echo "semantic_mutation_check: extraction of the mutant failed" >&2
+    gate_restore_csimp || {
+      echo "semantic_mutation_check: restoration failed after extraction" >&2
+      return "$GATE_INFRA_STATUS"
+    }
+    return "$GATE_INFRA_STATUS"
+  fi
+  if ! cargo lean-rust check; then
+    echo "semantic_mutation_check: refinement check failed to run" >&2
+    gate_restore_csimp || {
+      echo "semantic_mutation_check: restoration failed after check" >&2
+      return "$GATE_INFRA_STATUS"
+    }
+    return "$GATE_INFRA_STATUS"
+  fi
+  local status=0
+  if ! LEAN_RUST_REQUIRE=proved cargo build --locked; then
+    status=1
+  fi
+  gate_restore_csimp || {
+    echo "semantic_mutation_check: final restoration failed" >&2
+    return "$GATE_INFRA_STATUS"
+  }
+  return "$status"
+)
 
 lean_axiom_audit() {
   python3 "$repo/scripts/check_utf16_lean_axioms.py"
@@ -534,20 +591,13 @@ expect_failure update-policy-source-change \
   'source changed since.*extract|stale' lean_check
 
 # The cache invalidation obligations are linked to the production policy
-# module through the source-linked symlink; a semantic change to the
-# invalidation body must invalidate the extraction lock exactly like any
-# other production source change. The mutant is deliberately NOT equivalent
-# to the original: dropping Indeterminate from the invalidating set changes
-# the policy (in-flight unknown outcomes would stop invalidating).
-#
-# What this scenario demonstrates is the freshness mechanism only: the
-# reviewed spec is defined over the extracted function
-# (`cache_invalidation_spec.invalidates` calls
-# `Teloxide.CacheInvalidation.invalidatesCache`), so a re-extraction makes
-# the mutant self-consistent and the refinement cannot reject it on
-# semantic grounds. The scenario therefore asserts extraction
-# invalidation ('source changed since extract'), not semantic rejection by
-# the refinement; no semantic-rejection claim is made for this mutant.
+# module through the source-linked symlink. The reviewed specification in
+# `Spec/CacheInvalidation.lean` is an independent truth table: it does not
+# call the extracted production function. The first scenario proves that a
+# semantic change to the invalidation body is caught by the freshness guard;
+# the second re-extracts the mutant and proves that the fixed specification
+# rejects it on semantic grounds instead of accepting the re-extracted
+# function as its own spec.
 restore_files
 python3 - "$cache_policy" <<'PY'
 from pathlib import Path
@@ -564,6 +614,23 @@ path.write_text(
 PY
 expect_failure cache-invalidation-source-freshness \
   'source changed since.*extract|stale' lean_check
+
+# Re-extraction makes the lock self-consistent with the mutant, so freshness
+# alone cannot catch it. The independent spec must make the refinement fail.
+expect_failure cache-invalidation-semantic-mutation \
+  'not proved|failed' semantic_mutation_check
+python3 - "$lock" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+start = text.index('rust = "crate::model_invalidates_cache"')
+end = text.index('[[model]]', start)
+section = text[start:end]
+if 'status = "failed"' not in section:
+    raise SystemExit("semantic mutant was not recorded as a failed refinement")
+PY
 
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files

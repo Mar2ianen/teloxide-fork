@@ -37,3 +37,9 @@ def teloxide_utf16_verification.model_stored_update_action.rs : type_of% @teloxi
 
 @[extern "rs:crate::model_quarantine_ids_match(_,_)"]
 def teloxide_utf16_verification.model_quarantine_ids_match.rs : type_of% @teloxide_utf16_verification.model_quarantine_ids_match := @teloxide_utf16_verification.model_quarantine_ids_match
+
+@[extern "rs:crate::model_invalidates_cache(_)"]
+def teloxide_utf16_verification.model_invalidates_cache.rs : type_of% @teloxide_utf16_verification.model_invalidates_cache := @teloxide_utf16_verification.model_invalidates_cache
+
+@[extern "rs:crate::model_drop_disposition(_,_)"]
+def teloxide_utf16_verification.model_drop_disposition.rs : type_of% @teloxide_utf16_verification.model_drop_disposition := @teloxide_utf16_verification.model_drop_disposition

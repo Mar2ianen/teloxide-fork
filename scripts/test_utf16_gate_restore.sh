@@ -36,7 +36,9 @@ new_sandbox() {
   git -C "$dir" init -q
   mkdir -p "$dir/crates/teloxide-core/lean/Proofs" \
     "$dir/crates/teloxide-core/lean/Spec" \
+    "$dir/crates/teloxide-core/lean/LeanRustGen" \
     "$dir/crates/teloxide-core/src/types" \
+    "$dir/crates/teloxide-core/src/adaptors/cache_me" \
     "$dir/verification/utf16/lean/LeanRustGen"
   printf 'proof v1\n' >"$dir/crates/teloxide-core/lean/Proofs/Utf16.lean"
   printf 'spec v1\n' >"$dir/crates/teloxide-core/lean/Spec/Utf16.lean"
@@ -44,6 +46,7 @@ new_sandbox() {
   printf 'production v1\n' >"$dir/crates/teloxide-core/src/types/utf16_offset.rs"
   printf 'message v1\n' >"$dir/crates/teloxide-core/src/types/message_policy.rs"
   printf 'update v1\n' >"$dir/crates/teloxide-core/src/types/update_policy.rs"
+  printf 'cache v1\n' >"$dir/crates/teloxide-core/src/adaptors/cache_me/policy.rs"
   # The generated, untracked Csimp.lean the gate guards.
   printf 'generated csimp\n' >"$dir/verification/utf16/lean/LeanRustGen/Csimp.lean"
   printf '%s' "$dir"
@@ -115,6 +118,8 @@ printf 'dirt\n' > "\$lock"
 printf 'dirt\n' > "\$production"
 printf 'dirt\n' > "\$message_policy"
 printf 'dirt\n' > "\$update_policy"
+printf 'dirt\n' > "\$cache_policy"
+printf 'dirt\n' > "\$lean_generated/generated-dirt.lean"
 
 restore_files || { echo "restore_files failed on the normal path" >&2; exit 1; }
 
@@ -124,6 +129,8 @@ cmp -s "\$lock" "\$tmp/lean-rust.lock" || { echo "lock mismatch" >&2; exit 1; }
 cmp -s "\$production" "\$tmp/utf16_offset.rs" || { echo "production mismatch" >&2; exit 1; }
 cmp -s "\$message_policy" "\$tmp/message_policy.rs" || { echo "message policy mismatch" >&2; exit 1; }
 cmp -s "\$update_policy" "\$tmp/update_policy.rs" || { echo "update policy mismatch" >&2; exit 1; }
+cmp -s "\$cache_policy" "\$tmp/cache_policy.rs" || { echo "cache policy mismatch" >&2; exit 1; }
+[ ! -e "\$lean_generated/generated-dirt.lean" ] || { echo "generated tree not restored" >&2; exit 1; }
 
 (cleanup) || { echo "cleanup failed on the normal path" >&2; exit 1; }
 [ ! -d "\$tmp" ] || { echo "recovery directory kept after a successful cleanup" >&2; exit 1; }

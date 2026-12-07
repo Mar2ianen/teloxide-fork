@@ -6,6 +6,8 @@ mod wire_policy;
 mod message_policy;
 #[path = "update_policy.rs"]
 mod update_policy;
+#[path = "cache_policy.rs"]
+mod cache_policy;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -248,4 +250,47 @@ pub fn model_stored_update_action(
 )]
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
+}
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.CacheInvalidation"])]
+    pub mod cache_invalidation_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def valid_disposition (disposition : Std.U8) : Prop :=
+      Teloxide.CacheInvalidation.validDisposition disposition
+
+    def invalidates (disposition : Std.U8) : Bool :=
+      Teloxide.CacheInvalidation.invalidates disposition
+
+    def drop_disposition (started resolved : Bool) : Std.U8 :=
+      Teloxide.CacheInvalidation.dropDisposition started resolved
+    "#
+}
+
+#[lean_rust::model(
+    refines = cache_invalidation_spec::invalidates,
+    requires = "Teloxide.CacheInvalidation.validDisposition"
+)]
+pub fn model_invalidates_cache(disposition: u8) -> bool {
+    let md = if disposition == 0 {
+        cache_policy::MutationDisposition::Applied
+    } else if disposition == 1 {
+        cache_policy::MutationDisposition::NotApplied
+    } else {
+        cache_policy::MutationDisposition::Indeterminate
+    };
+    cache_policy::invalidates_cache(md)
+}
+
+#[lean_rust::model(
+    refines = cache_invalidation_spec::drop_disposition
+)]
+pub fn model_drop_disposition(started: bool, resolved: bool) -> u8 {
+    match cache_policy::drop_disposition(started, resolved) {
+        cache_policy::MutationDisposition::Applied => 0,
+        cache_policy::MutationDisposition::NotApplied => 1,
+        cache_policy::MutationDisposition::Indeterminate => 2,
+    }
 }

@@ -21,6 +21,28 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::cache_policy::invalidates_cache]:
+    Source: 'src/cache_policy.rs', lines 40:0-42:1 -/
+def cache_policy.invalidates_cache
+  (disposition : cache_policy.MutationDisposition) : Result Bool := do
+  match disposition with
+  | cache_policy.MutationDisposition.Applied => ok true
+  | cache_policy.MutationDisposition.NotApplied => ok false
+  | cache_policy.MutationDisposition.Indeterminate => ok true
+
+/-- [teloxide_utf16_verification::cache_policy::drop_disposition]:
+    Source: 'src/cache_policy.rs', lines 51:0-57:1 -/
+def cache_policy.drop_disposition
+  (started : Bool) (resolved : Bool) :
+  Result cache_policy.MutationDisposition
+  := do
+  if started
+  then
+    if resolved
+    then ok cache_policy.MutationDisposition.NotApplied
+    else ok cache_policy.MutationDisposition.Indeterminate
+  else ok cache_policy.MutationDisposition.NotApplied
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -58,7 +80,7 @@ def utf16_offset.byte_offset_in
   utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high
 
 /-- [teloxide_utf16_verification::model_byte_offset_in]:
-    Source: 'src/lib.rs', lines 90:0-95:1
+    Source: 'src/lib.rs', lines 92:0-97:1
     Visibility: public -/
 def model_byte_offset_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
@@ -90,7 +112,7 @@ def utf16_offset.byte_range_in
         | some stop => ok (some (start, stop))
 
 /-- [teloxide_utf16_verification::model_byte_range_in]:
-    Source: 'src/lib.rs', lines 102:0-108:1
+    Source: 'src/lib.rs', lines 104:0-110:1
     Visibility: public -/
 def model_byte_range_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
@@ -113,7 +135,7 @@ def wire_policy.select_actor_shape
     else ok wire_policy.ActorShape.Missing
 
 /-- [teloxide_utf16_verification::model_select_actor_shape]:
-    Source: 'src/lib.rs', lines 113:0-122:1
+    Source: 'src/lib.rs', lines 115:0-124:1
     Visibility: public -/
 def model_select_actor_shape
   (user_present : Bool) (chat_present : Bool) : Result Std.U8 := do
@@ -138,7 +160,7 @@ def wire_policy.actor_wire_key
   else ok wire_policy.ActorWireKey.User
 
 /-- [teloxide_utf16_verification::model_actor_wire_key]:
-    Source: 'src/lib.rs', lines 127:0-141:1
+    Source: 'src/lib.rs', lines 129:0-143:1
     Visibility: public -/
 def model_actor_wire_key
   (is_poll : Bool) (is_chat : Bool) : Result Std.U8 := do
@@ -612,7 +634,7 @@ def message_policy.classify_discriminators
     else ok selected
 
 /-- [teloxide_utf16_verification::model_classify_message_discriminators]:
-    Source: 'src/lib.rs', lines 146:0-148:1
+    Source: 'src/lib.rs', lines 148:0-150:1
     Visibility: public -/
 def model_classify_message_discriminators
   (discriminators : Slice Std.U8) : Result Std.U8 := do
@@ -707,7 +729,7 @@ def message_policy.field_is_owned
       | _ => ok false
 
 /-- [teloxide_utf16_verification::model_message_field_is_owned]:
-    Source: 'src/lib.rs', lines 153:0-155:1
+    Source: 'src/lib.rs', lines 155:0-157:1
     Visibility: public -/
 def model_message_field_is_owned
   (selected : Std.U8) (field : Std.U8) : Result Bool := do
@@ -724,7 +746,7 @@ def message_policy.discriminator_slot
   else ok none
 
 /-- [teloxide_utf16_verification::model_discriminator_slot]:
-    Source: 'src/lib.rs', lines 160:0-162:1
+    Source: 'src/lib.rs', lines 162:0-164:1
     Visibility: public -/
 def model_discriminator_slot
   (buffer_len : Std.Usize) (count : Std.Usize) :
@@ -733,7 +755,7 @@ def model_discriminator_slot
   message_policy.discriminator_slot buffer_len count
 
 /-- [teloxide_utf16_verification::update_id_state_from_code]:
-    Source: 'src/lib.rs', lines 167:0-175:1 -/
+    Source: 'src/lib.rs', lines 169:0-177:1 -/
 def update_id_state_from_code
   (code : Std.U8) (value : Std.U32) : Result update_policy.UpdateIdState := do
   if code = 0#u8
@@ -744,7 +766,7 @@ def update_id_state_from_code
     else ok update_policy.UpdateIdState.Duplicate
 
 /-- [teloxide_utf16_verification::update_id_state_code]:
-    Source: 'src/lib.rs', lines 177:0-183:1 -/
+    Source: 'src/lib.rs', lines 179:0-185:1 -/
 def update_id_state_code
   (state : update_policy.UpdateIdState) : Result Std.U8 := do
   match state with
@@ -753,7 +775,7 @@ def update_id_state_code
   | update_policy.UpdateIdState.Duplicate => ok 2#u8
 
 /-- [teloxide_utf16_verification::stored_update_kind_from_code]:
-    Source: 'src/lib.rs', lines 185:0-193:1 -/
+    Source: 'src/lib.rs', lines 187:0-195:1 -/
 def stored_update_kind_from_code
   (code : Std.U8) : Result update_policy.StoredUpdateWireKind := do
   if code = 0#u8
@@ -764,7 +786,7 @@ def stored_update_kind_from_code
     else ok update_policy.StoredUpdateWireKind.Other
 
 /-- [teloxide_utf16_verification::stored_update_action_code]:
-    Source: 'src/lib.rs', lines 195:0-201:1 -/
+    Source: 'src/lib.rs', lines 197:0-203:1 -/
 def stored_update_action_code
   (action : update_policy.StoredUpdateAction) : Result Std.U8 := do
   match action with
@@ -782,7 +804,7 @@ def update_policy.update_id_may_be_set
   | update_policy.UpdateIdState.Duplicate => ok false
 
 /-- [teloxide_utf16_verification::model_update_id_may_be_set]:
-    Source: 'src/lib.rs', lines 206:0-208:1
+    Source: 'src/lib.rs', lines 208:0-210:1
     Visibility: public -/
 def model_update_id_may_be_set (state : Std.U8) : Result Bool := do
   let uis ← update_id_state_from_code state 0#u32
@@ -803,7 +825,7 @@ def update_policy.observe_update_id
     ok update_policy.UpdateIdState.Duplicate
 
 /-- [teloxide_utf16_verification::model_observe_update_id]:
-    Source: 'src/lib.rs', lines 213:0-218:1
+    Source: 'src/lib.rs', lines 215:0-220:1
     Visibility: public -/
 def model_observe_update_id
   (state : Std.U8) (value : Std.U32) : Result Std.U8 := do
@@ -821,7 +843,7 @@ def update_policy.update_id_value
   | update_policy.UpdateIdState.Duplicate => ok none
 
 /-- [teloxide_utf16_verification::model_update_id_value]:
-    Source: 'src/lib.rs', lines 223:0-225:1
+    Source: 'src/lib.rs', lines 225:0-227:1
     Visibility: public -/
 def model_update_id_value
   (state : Std.U8) (value : Std.U32) : Result (Option Std.U32) := do
@@ -863,7 +885,7 @@ def update_policy.stored_update_action
   else ok update_policy.StoredUpdateAction.Reject
 
 /-- [teloxide_utf16_verification::model_stored_update_action]:
-    Source: 'src/lib.rs', lines 230:0-244:1
+    Source: 'src/lib.rs', lines 232:0-246:1
     Visibility: public -/
 def model_stored_update_action
   (header_valid : Bool) (kind : Std.U8) (has_update : Bool)
@@ -883,10 +905,34 @@ def update_policy.quarantine_ids_match
   ok (stored_id = payload_id)
 
 /-- [teloxide_utf16_verification::model_quarantine_ids_match]:
-    Source: 'src/lib.rs', lines 249:0-251:1
+    Source: 'src/lib.rs', lines 251:0-253:1
     Visibility: public -/
 def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
+
+/-- [teloxide_utf16_verification::model_invalidates_cache]:
+    Source: 'src/lib.rs', lines 276:0-285:1
+    Visibility: public -/
+def model_invalidates_cache (disposition : Std.U8) : Result Bool := do
+  let md ←
+    if disposition = 0#u8
+    then ok cache_policy.MutationDisposition.Applied
+    else
+      if disposition = 1#u8
+      then ok cache_policy.MutationDisposition.NotApplied
+      else ok cache_policy.MutationDisposition.Indeterminate
+  cache_policy.invalidates_cache md
+
+/-- [teloxide_utf16_verification::model_drop_disposition]:
+    Source: 'src/lib.rs', lines 290:0-296:1
+    Visibility: public -/
+def model_drop_disposition
+  (started : Bool) (resolved : Bool) : Result Std.U8 := do
+  let md ← cache_policy.drop_disposition started resolved
+  match md with
+  | cache_policy.MutationDisposition.Applied => ok 0#u8
+  | cache_policy.MutationDisposition.NotApplied => ok 1#u8
+  | cache_policy.MutationDisposition.Indeterminate => ok 2#u8
 
 end teloxide_utf16_verification

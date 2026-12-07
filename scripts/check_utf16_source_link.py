@@ -9,10 +9,26 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
-    "utf16_offset.rs": "../../../crates/teloxide-core/src/types/utf16_offset.rs",
-    "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
-    "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
-    "update_policy.rs": "../../../crates/teloxide-core/src/types/update_policy.rs",
+    "utf16_offset.rs": (
+        "../../../crates/teloxide-core/src/types/utf16_offset.rs",
+        "crates/teloxide-core/src/types/utf16_offset.rs",
+    ),
+    "wire_policy.rs": (
+        "../../../crates/teloxide-core/src/types/wire_policy.rs",
+        "crates/teloxide-core/src/types/wire_policy.rs",
+    ),
+    "message_policy.rs": (
+        "../../../crates/teloxide-core/src/types/message_policy.rs",
+        "crates/teloxide-core/src/types/message_policy.rs",
+    ),
+    "update_policy.rs": (
+        "../../../crates/teloxide-core/src/types/update_policy.rs",
+        "crates/teloxide-core/src/types/update_policy.rs",
+    ),
+    "cache_policy.rs": (
+        "../../../crates/teloxide-core/src/adaptors/cache_me/policy.rs",
+        "crates/teloxide-core/src/adaptors/cache_me/policy.rs",
+    ),
 }
 
 
@@ -25,9 +41,9 @@ def main() -> None:
         fail("usage: check_utf16_source_link.py <repository-root>")
 
     root = Path(sys.argv[1]).resolve()
-    for name, expected_link in EXPECTED_LINKS.items():
+    for name, (expected_link, production_path) in EXPECTED_LINKS.items():
         source_link = root / "verification/utf16/src" / name
-        production = root / "crates/teloxide-core/src/types" / name
+        production = root / production_path
 
         if not source_link.is_symlink():
             fail(f"{source_link} is not a symlink")

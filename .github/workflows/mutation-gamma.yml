@@ -1,0 +1,46 @@
+name: Mutation pilot (Gamma)
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [next]
+    paths:
+      - .github/workflows/mutation-gamma.yml
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mutation-gamma-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  utf16-offsets:
+    name: Gamma / UTF-16 offsets
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: stable
+
+      - name: Install pinned Gamma
+        run: cargo +stable install --locked --version '=0.9.0' cargo-gamma
+
+      # Gamma resolves the locked Cargo graph offline, including non-Linux targets.
+      - name: Fetch locked workspace dependencies
+        run: cargo +stable fetch --locked
+
+      # Compare against the same source file, feature set and test oracle as
+      # mutants-offset-helpers. The runner's mutation catalog is different.
+      - name: Exercise UTF-16 offset properties against mutations
+        run: |
+          cargo +stable gamma run --no-config -p teloxide-core --features full \
+            --file crates/teloxide-core/src/types/utf16_offset.rs --mutators relational \
+            --test-package teloxide-core --test-lib --whole-test-binaries --jobs 2 \
+            --minimum-test-timeout 240 \
+            -- --exact types::utf16_offset_tests::helpers_match_sorted_table_contract

@@ -1,25 +1,17 @@
 ---
-name: Unknown telegram error
-about: You've found telegram error which is not known to teloxide
-title: 'Unknown Error: <error description>'
+name: Unknown Telegram error (English)
+about: Report an API error not recognized by Teloxide
+title: 'Unknown error: '
 labels: K-bug, good first issue, FIXME, C-core, A-unknown-error, A-tba-errors
-assignees: ''
-
 ---
 
-When using `<...>` method I've got  `ApiError::Unknown` error with the following description:
-```text
-<Description of the error here (an inner string of ApiError::Unknown)>
-```
+## Telegram method and sanitized error description
 
-## Steps to reproduce
+## Steps to reproduce and expected behavior
 
-<!-- Steps to reproduce the issue - get the same error -->
+## Environment
 
-## Meta
+- Crate and release tag/SHA:
+- Bot API version, toolchain and features:
 
-- `teloxide` version: <!-- (e.g.: `0.3.1`) -->
-
-### Additional context
-
-<!-- Describe any additional context here, if needed-->
+<!-- Never include bot tokens or private messages. -->

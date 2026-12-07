@@ -41,15 +41,22 @@ impl<'de> Deserialize<'de> for InputMessageContent {
             .as_object()
             .ok_or_else(|| D::Error::custom("input message content must be an object"))?;
         let has = |key| fields.contains_key(key);
-        let venue =
-            ["address", "foursquare_id", "foursquare_type", "google_place_id", "google_place_type"]
-                .into_iter()
-                .any(has)
-                || ((has("latitude") || has("longitude")) && has("title"));
+        let venue = [
+            "address",
+            "foursquare_id",
+            "foursquare_type",
+            "google_place_id",
+            "google_place_type",
+        ]
+        .into_iter()
+        .any(has)
+            || ((has("latitude") || has("longitude")) && has("title"));
 
         type Decode = fn(Value) -> serde_json::Result<InputMessageContent>;
         let shapes: [(bool, Decode); 8] = [
-            (has("message_text"), |v| serde_json::from_value(v).map(Self::Text)),
+            (has("message_text"), |v| {
+                serde_json::from_value(v).map(Self::Text)
+            }),
             (!venue && (has("latitude") || has("longitude")), |v| {
                 serde_json::from_value(v).map(Self::Location)
             }),
@@ -57,34 +64,58 @@ impl<'de> Deserialize<'de> for InputMessageContent {
             (has("phone_number") || has("first_name"), |v| {
                 serde_json::from_value(v).map(Self::Contact)
             }),
-            (["prices", "payload", "currency", "provider_token"].into_iter().any(has), |v| {
-                serde_json::from_value(v).map(Self::Invoice)
-            }),
+            (
+                ["prices", "payload", "currency", "provider_token"]
+                    .into_iter()
+                    .any(has),
+                |v| serde_json::from_value(v).map(Self::Invoice),
+            ),
             (has("html"), |v| serde_json::from_value(v).map(Self::Widget)),
-            (has("widget_id"), |v| serde_json::from_value(v).map(Self::SharedWidget)),
-            (has("rich_message"), |v| serde_json::from_value(v).map(Self::Rich)),
+            (has("widget_id"), |v| {
+                serde_json::from_value(v).map(Self::SharedWidget)
+            }),
+            (has("rich_message"), |v| {
+                serde_json::from_value(v).map(Self::Rich)
+            }),
         ];
-        let mut selected =
-            shapes.into_iter().filter_map(|(present, decode)| present.then_some(decode));
+        let mut selected = shapes
+            .into_iter()
+            .filter_map(|(present, decode)| present.then_some(decode));
         let decode = selected
             .next()
             .ok_or_else(|| D::Error::custom("input message content has no recognized shape"))?;
         if selected.next().is_some() {
-            return Err(D::Error::custom("input message content has conflicting shapes"));
+            return Err(D::Error::custom(
+                "input message content has conflicting shapes",
+            ));
         }
         decode(value).map_err(D::Error::custom)
     }
 }
 impl InputFileLike for InputMessageContent {
     fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        if let Self::Rich(value) = self {
-            value.copy_into(into);
+        match self {
+            Self::Rich(value) => value.copy_into(into),
+            Self::Text(_)
+            | Self::Location(_)
+            | Self::Venue(_)
+            | Self::Contact(_)
+            | Self::Invoice(_)
+            | Self::Widget(_)
+            | Self::SharedWidget(_) => {}
         }
     }
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        if let Self::Rich(value) = self {
-            value.move_into(into);
+        match self {
+            Self::Rich(value) => value.move_into(into),
+            Self::Text(_)
+            | Self::Location(_)
+            | Self::Venue(_)
+            | Self::Contact(_)
+            | Self::Invoice(_)
+            | Self::Widget(_)
+            | Self::SharedWidget(_) => {}
         }
     }
 }
@@ -680,6 +711,37 @@ mod tests {
     }
 
     #[test]
+    fn variants_without_uploads_leave_file_visitors_empty() {
+        let invoice = serde_json::from_value(serde_json::json!({
+            "title": "Title", "description": "Description", "payload": "payload",
+            "currency": "XTR", "prices": [{"label": "item", "amount": 1}],
+            "photo_url": "https://example.invalid/photo"
+        }))
+        .unwrap();
+        let cases = [
+            InputMessageContent::Text(InputMessageContentText::new("text")),
+            InputMessageContent::Location(InputMessageContentLocation::new(1.25, 2.5)),
+            InputMessageContent::Venue(InputMessageContentVenue::new(
+                1.25, 2.5, "title", "address",
+            )),
+            InputMessageContent::Contact(InputMessageContentContact::new("+123", "name")),
+            InputMessageContent::Invoice(invoice),
+            InputMessageContent::Widget(crate::types::InputWidgetMessageContent::new(
+                "<p>Widget</p>",
+            )),
+            InputMessageContent::SharedWidget(crate::types::InputSharedWidgetMessageContent::new(
+                "id",
+            )),
+        ];
+        for mut content in cases {
+            let before = serde_json::to_value(&content).unwrap();
+            content.copy_into(&mut |_| panic!("unexpected upload while copying"));
+            content.move_into(&mut |_| panic!("unexpected upload while moving"));
+            assert_eq!(serde_json::to_value(&content).unwrap(), before);
+        }
+    }
+
+    #[test]
     fn typed_input_message_core_shapes_decode_without_roundtrip_loss() {
         let cases = [
             r#"{"message_text":"text","future_field":1}"#,
@@ -711,6 +773,32 @@ mod tests {
     }
 
     #[test]
+    fn rich_file_visitors_match_direct_delegation() {
+        let blocks = ["first", "second"].map(|contents| {
+            InputRichBlock::Photo(InputRichBlockPhoto {
+                photo: InputMediaPhoto::new(InputFile::memory(contents)),
+                caption: None,
+            })
+        });
+        let mut direct = InputRichMessageContent::new(InputRichMessage::blocks(blocks));
+        let mut wrapped = InputMessageContent::Rich(direct.clone());
+        let mut expected = Vec::new();
+        let mut actual = Vec::new();
+        direct.copy_into(&mut |file| expected.push(file));
+        wrapped.copy_into(&mut |file| actual.push(file));
+        assert_eq!(expected.len(), 2);
+        assert_eq!(actual, expected);
+
+        expected.clear();
+        actual.clear();
+        direct.move_into(&mut |file| expected.push(file));
+        wrapped.move_into(&mut |file| actual.push(file));
+        assert_eq!(expected.len(), 2);
+        assert_eq!(actual, expected);
+        assert_eq!(wrapped, InputMessageContent::Rich(direct));
+    }
+
+    #[test]
     fn typed_input_message_rich_is_the_eighth_shape() {
         let wire = serde_json::json!({
             "rich_message": {
@@ -733,7 +821,10 @@ mod tests {
             r#"{"latitude":1.25,"longitude":2.5,"title":"invoice","prices":[]}"#,
             r#"{"message_text":"first","message_text":"second"}"#,
         ] {
-            assert!(serde_json::from_str::<InputMessageContent>(wire).is_err(), "{wire}");
+            assert!(
+                serde_json::from_str::<InputMessageContent>(wire).is_err(),
+                "{wire}"
+            );
         }
     }
 

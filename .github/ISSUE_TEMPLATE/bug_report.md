@@ -1,20 +1,20 @@
 ---
-name: Bug report
-about: Create a report to help us improve
+name: Bug report (English)
+about: Report a reproducible defect in the fork
 title: ''
 labels: K-bug
-assignees: ''
-
 ---
 
-I tried this code:
-```rust
-<code>
-```
-I expected to see this happen: _explanation_
+## Minimal reproducer
 
-Instead, this happened: _explanation_
+<!-- Include sanitized code/input, expected and actual behavior. Do not include tokens or private messages. -->
 
-## Meta
+## Environment
 
-- `teloxide` version: <!-- (e.g.: `0.3.1`) -->
+- Affected crate and release tag or commit SHA:
+- Rust toolchain, platform and features:
+- Does it reproduce on the latest applicable release?
+
+## Evidence
+
+<!-- Exact errors (redacted), command, relevant upstream issue if known. -->

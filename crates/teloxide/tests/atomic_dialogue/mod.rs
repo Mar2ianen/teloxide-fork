@@ -14,6 +14,11 @@ where
     let dialogue = Dialogue::new(storage.clone(), chat);
     assert_eq!(dialogue.get().await.unwrap(), None);
 
+    // Construction and cancellation before polling must not write state.
+    let unpolled = storage.clone().insert_dialogue_if_absent(chat, "cancelled".to_owned());
+    drop(unpolled);
+    assert_eq!(dialogue.get().await.unwrap(), None);
+
     let (a, b) = tokio::join!(
         dialogue.insert_if_absent("first".to_owned()),
         dialogue.insert_if_absent("second".to_owned()),

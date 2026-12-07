@@ -249,3 +249,30 @@ pub fn model_stored_update_action(
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
 }
+#[path = "input_file_policy.rs"]
+mod input_file_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.InputFilePolicy"])]
+    pub mod input_file_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def needs_attachment (source : Std.U8) : Option Bool :=
+      Teloxide.InputFilePolicy.needsAttachmentCode source.val
+    "#
+}
+
+#[lean_rust::model(refines = input_file_policy_spec::needs_attachment)]
+pub fn model_input_file_needs_attachment(source: u8) -> Option<bool> {
+    use input_file_policy::InputFileSourceKind;
+    let kind = match source {
+        0 => InputFileSourceKind::Reader,
+        1 => InputFileSourceKind::Path,
+        2 => InputFileSourceKind::Memory,
+        3 => InputFileSourceKind::Url,
+        4 => InputFileSourceKind::FileId,
+        _ => return None,
+    };
+    Some(kind.needs_attach())
+}

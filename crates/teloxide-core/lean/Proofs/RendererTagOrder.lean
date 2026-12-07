@@ -32,16 +32,16 @@ theorem model_renderer_shared_edge_precedes.proof.refines :
         · have inn := iltr.mp i
           simp [a, b, an, same, i, inn]
         · have inn : ¬ li.val < ri.val := fun h => i (iltr.mpr h)
-          by_cases j : ri < li <;> simp [a, b, an, same, i, inn, j]
+          by_cases j : ri.val < li.val <;> simp [a, b, an, same, i, inn, j]
       · by_cases i : ri < li
         · have inn := irtl.mp i
           simp [a, b, an, same, i, inn]
         · have inn : ¬ ri.val < li.val := fun h => i (irtl.mpr h)
-          by_cases j : li < ri <;> simp [a, b, an, same, i, inn, j]
+          by_cases j : li.val < ri.val <;> simp [a, b, an, same, i, inn, j]
 
+unseal Result in
 /-- For well-formed ranges that share a start, the actual Rust comparison
 places the outer opening first, with no restriction on the source indices. -/
-unseal Result in
 @[utf16_audit]
 theorem model_renderer_outer_opens_first
     (outerLength innerLength outerIndex innerIndex : Usize)
@@ -54,8 +54,8 @@ theorem model_renderer_outer_opens_first
     Teloxide.RendererTagOrder.sharedEdgePrecedes,
     Teloxide.RendererTagOrder.sharedEdgePrecedesNat, nested] using h
 
-/-- At a shared end, the actual Rust comparison puts the inner close first. -/
 unseal Result in
+/-- At a shared end, the actual Rust comparison puts the inner close first. -/
 @[utf16_audit]
 theorem model_renderer_inner_closes_first
     (outerStart innerStart innerIndex outerIndex : Usize)

@@ -3,7 +3,7 @@ name: Renderer containment source-linked proof probe
 on:
   push:
     branches: [test/formal-renderer-containment-20261207]
-    paths: [".github/workflows/formal-renderer-containment-probe.yml"]
+    paths: [".github/workflows/formal-renderer-containment-probe.yml", "crates/teloxide-core/lean/Proofs/RendererTagOrder.lean"]
 
 permissions:
   contents: read

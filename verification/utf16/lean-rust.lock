@@ -269,3 +269,20 @@ hash = "sha256:481af53a48b03030c01f41f3609d4734f26e4a0b372ec9e4aa9187699a6fb24e"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/ParseModePolicy.lean:9"
+
+[[model]]
+rust = "crate::model_empty_json_object"
+lean = "teloxide_utf16_verification.model_empty_json_object"
+items = [
+  { rust = "crate::model_empty_json_object", hash = "sha256:e2bb79a849e9e6445e059ceaccf47bc43764764f93060f370b52d6668c958ed5" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "multipart_policy_spec.empty_object_bytes"
+spec_block = "crate::multipart_policy_spec"
+spec_hash = "sha256:b83b5d309b980bd2ab768b1f823ef887c2d8e639693ce3cf62361ad012674bea"
+hash = "sha256:4d7d491a9c6848a6971140ffb2686d7fa65b37be18f8e51806350252bf0ccccd"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MultipartPolicy.lean:9"

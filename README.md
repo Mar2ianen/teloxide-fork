@@ -1,3 +1,5 @@
+**English** · [Русский](README.ru.md)
+
 <div align="center">
   <img src="https://github.com/Mar2ianen/teloxide-fork/blob/master/media/teloxide-logo.png?raw=true" width="250"/>
   <h1><code>teloxide</code></h1>

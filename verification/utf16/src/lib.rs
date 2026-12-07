@@ -333,6 +333,34 @@ pub fn model_ephemeral_address(address: Option<(bool, bool)>) -> u8 {
     }
 }
 
+#[path = "sqlite_path_policy.rs"]
+mod sqlite_path_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod sqlite_path_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def classify (path : Slice U8) : U8 :=
+      if path.val = [58#u8, 109#u8, 101#u8, 109#u8, 111#u8, 114#u8, 121#u8, 58#u8]
+      then 0#u8
+      else if path.val.take 5 = [102#u8, 105#u8, 108#u8, 101#u8, 58#u8]
+      then 1#u8
+      else 2#u8
+    "#
+}
+
+#[lean_rust::model(refines = sqlite_path_spec::classify)]
+pub fn model_sqlite_path(path: &[u8]) -> u8 {
+    use sqlite_path_policy::SqlitePathKind;
+    match sqlite_path_policy::classify_sqlite_path(path) {
+        SqlitePathKind::Memory => 0,
+        SqlitePathKind::FilePrefix => 1,
+        SqlitePathKind::Literal => 2,
+    }
+}
+
 #[path = "custom_emoji_policy.rs"]
 mod custom_emoji_policy;
 

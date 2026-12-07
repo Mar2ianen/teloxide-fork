@@ -7,11 +7,12 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec custom_emoji_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec custom_emoji_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -76,6 +77,10 @@ def teloxide_utf16_verification.model_empty_json_object.obligation.refines : Pro
 /-- `refines` of `crate::model_ephemeral_address`. -/
 def teloxide_utf16_verification.model_ephemeral_address.obligation.refines : Prop :=
   ∀ address, teloxide_utf16_verification.model_ephemeral_address address = ok (_root_.ephemeral_address_spec.address_code address)
+
+/-- `refines` of `crate::model_sqlite_path`. -/
+def teloxide_utf16_verification.model_sqlite_path.obligation.refines : Prop :=
+  ∀ path, teloxide_utf16_verification.model_sqlite_path path = ok (_root_.sqlite_path_spec.classify path)
 
 /-- `refines` of `crate::model_custom_emoji_open`. -/
 def teloxide_utf16_verification.model_custom_emoji_open.obligation.refines : Prop :=

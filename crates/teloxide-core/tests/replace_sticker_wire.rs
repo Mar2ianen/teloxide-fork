@@ -152,6 +152,28 @@ fn sticker_part(parts: &BTreeMap<&str, &[u8]>) -> Value {
 }
 
 #[tokio::test]
+async fn replacement_by_url_preserves_https_url_without_attachment() {
+    const URL: &str = "https://example.com/stickers/new.webp?variant=blue&size=512";
+
+    let (bot, server) = mock_replace();
+    let response = bot
+        .replace_sticker_in_set(
+            UserId(1),
+            "fixture_by_fixture_bot",
+            "old-file-id",
+            input(InputFile::url(URL.parse().unwrap())),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response, True);
+
+    let request = server.join().unwrap();
+    let parts = parse_replacement_request(&request);
+    assert_eq!(parts.len(), 4);
+    assert_eq!(sticker_part(&parts)["sticker"], URL);
+}
+
+#[tokio::test]
 async fn local_replacement_uploads_exact_binary_attachment_in_both_send_modes() {
     const BYTES: &[u8] = b"fixture\0\xff\xfe\r\nbinary\r\n";
 

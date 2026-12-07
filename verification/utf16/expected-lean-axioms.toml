@@ -290,3 +290,7 @@ axioms = ["Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_should_apply_default.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_link_url_escape.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

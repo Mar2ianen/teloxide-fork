@@ -42,6 +42,7 @@ jobs:
               cd "$GITHUB_WORKSPACE/verification/utf16"
               cargo lean-rust extract
               cargo lean-rust check
+              python3 -c "import tomllib; x=tomllib.load(open(\"lean-rust.lock\", \"rb\")); m=next(m for m in x[\"model\"] if m[\"rust\"]==\"crate::model_link_url_escape\"); assert m[\"obligation\"] and all(o[\"status\"]==\"proved\" for o in m[\"obligation\"]), m"
             '
           } 2>&1 | tee "$RUNNER_TEMP/formal-proof-report/check.log"
       - name: Collect exact generated obligations
@@ -51,6 +52,8 @@ jobs:
           mkdir -p "$RUNNER_TEMP/formal-proof-report"
           git diff --binary >"$RUNNER_TEMP/formal-proof-report/extraction.diff"
           git status --short | tee "$RUNNER_TEMP/formal-proof-report/status.txt"
+          mkdir -p "$RUNNER_TEMP/formal-proof-report/generated"
+          cp -a crates/teloxide-core/lean/LeanRustGen/. "$RUNNER_TEMP/formal-proof-report/generated/"
           for file in verification/utf16/lean-rust.lock crates/teloxide-core/lean/LeanRustGen/Obligation/teloxide_utf16_verification.lean; do
             if [[ -f "$file" ]]; then
               cp "$file" "$RUNNER_TEMP/formal-proof-report/"

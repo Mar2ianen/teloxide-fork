@@ -3,7 +3,6 @@ name: Multipart empty object source-linked proof probe
 on:
   push:
     branches: [test/multipart-scalar-binding]
-    paths: [".github/workflows/formal-multipart-empty-object-probe.yml", "verification/utf16/src/lib.rs"]
 
 permissions:
   contents: read

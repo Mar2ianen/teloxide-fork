@@ -187,3 +187,11 @@ items = ["crate::ephemeral_address_policy::EphemeralSendMode", "crate::ephemeral
 label = "refines"
 spec = "ephemeral_address_spec.address_code"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_sqlite_path"
+lean_model = "teloxide_utf16_verification.model_sqlite_path"
+items = ["crate::model_sqlite_path", "crate::sqlite_path_policy::SqlitePathKind", "crate::sqlite_path_policy::classify_sqlite_path"]
+label = "refines"
+spec = "sqlite_path_spec.classify"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

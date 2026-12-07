@@ -21,6 +21,23 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
+    Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
+def ephemeral_address_policy.EphemeralSendMode.from_address
+  (address : Option (Bool × Bool)) :
+  Result ephemeral_address_policy.EphemeralSendMode
+  := do
+  match address with
+  | none => ok ephemeral_address_policy.EphemeralSendMode.Chat
+  | some p =>
+    let (b, b1) := p
+    if b
+    then ok ephemeral_address_policy.EphemeralSendMode.Receiver
+    else
+      if b1
+      then ok ephemeral_address_policy.EphemeralSendMode.CallbackReply
+      else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -918,5 +935,93 @@ def parse_mode_policy.should_apply_default
 def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
   parse_mode_policy.should_apply_default has_entities has_mode
+
+/-- [teloxide_utf16_verification::multipart_policy::EMPTY_JSON_OBJECT]
+    Source: 'src/multipart_policy.rs', lines 2:0-2:53 -/
+@[global_simps, irreducible]
+def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 123#u8, 125#u8 ]
+
+/-- [teloxide_utf16_verification::model_empty_json_object]:
+    Source: 'src/lib.rs', lines 307:0-309:1
+    Visibility: public -/
+def model_empty_json_object : Result (Array Std.U8 2#usize) := do
+  ok multipart_policy.EMPTY_JSON_OBJECT
+
+/-- [teloxide_utf16_verification::model_ephemeral_address]:
+    Source: 'src/lib.rs', lines 326:0-334:1
+    Visibility: public -/
+def model_ephemeral_address
+  (address : Option (Bool × Bool)) : Result Std.U8 := do
+  let esm ← ephemeral_address_policy.EphemeralSendMode.from_address address
+  match esm with
+  | ephemeral_address_policy.EphemeralSendMode.Chat => ok 0#u8
+  | ephemeral_address_policy.EphemeralSendMode.EmptyParameters => ok 1#u8
+  | ephemeral_address_policy.EphemeralSendMode.CallbackReply => ok 2#u8
+  | ephemeral_address_policy.EphemeralSendMode.Receiver => ok 3#u8
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::italic_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 1:0-3:1 -/
+def markdown_separator_policy.italic_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let i := Slice.len bytes
+  if i >= 2#usize
+  then
+    let i1 ← Slice.index_usize bytes 0#usize
+    if i1 = 95#u8
+    then let i2 ← Slice.index_usize bytes 1#usize
+         ok (i2 = 95#u8)
+    else ok false
+  else ok false
+
+/-- [teloxide_utf16_verification::model_markdown_italic_needs_separator]:
+    Source: 'src/lib.rs', lines 354:0-356:1
+    Visibility: public -/
+def model_markdown_italic_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.italic_needs_separator input
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]: loop 0:
+    Source: 'src/markdown_separator_policy.rs', lines 13:4-16:5 -/
+@[rust_loop]
+def markdown_separator_policy.underline_needs_separator_loop
+  (bytes : Slice Std.U8) (slash_odd : Bool) (remaining : Std.Usize) :
+  Result Bool
+  := do
+  if remaining > 0#usize
+  then
+    let i ← remaining - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 = 92#u8
+    then
+      markdown_separator_policy.underline_needs_separator_loop bytes (¬
+        slash_odd) i
+    else ok slash_odd
+  else ok slash_odd
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 5:0-18:1 -/
+def markdown_separator_policy.underline_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let len := Slice.len bytes
+  if len = 0#usize
+  then ok false
+  else
+    let i ← len - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 != 95#u8
+    then ok false
+    else
+      let slash_odd ←
+        markdown_separator_policy.underline_needs_separator_loop bytes false i
+      ok (¬ slash_odd)
+
+/-- [teloxide_utf16_verification::model_markdown_underline_needs_separator]:
+    Source: 'src/lib.rs', lines 359:0-361:1
+    Visibility: public -/
+def model_markdown_underline_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.underline_needs_separator input
 
 end teloxide_utf16_verification

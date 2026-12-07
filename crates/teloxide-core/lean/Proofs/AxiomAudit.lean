@@ -3,13 +3,17 @@ import Proofs.Utf16
 import Proofs.MessagePolicy
 import Proofs.UpdatePolicy
 import Proofs.MarkdownLink
+import Proofs.MarkdownSeparator
 import Proofs.ParseModePolicy
+import Proofs.MultipartPolicy
+import Proofs.EphemeralAddress
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
   #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
     `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.MarkdownLink,
-    `Proofs.ParseModePolicy]
+    `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress,
+    `Spec.MarkdownSeparator, `Proofs.MarkdownSeparator]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -124,3 +128,9 @@ run_cmd do
     pure PUnit.unit
 #print axioms teloxide_utf16_verification.model_link_url_escape.proof.refines
 #print axioms teloxide_utf16_verification.model_should_apply_default.proof.refines
+#print axioms teloxide_utf16_verification.model_empty_json_object.proof.refines
+#print axioms teloxide_utf16_verification.model_ephemeral_address.proof.refines
+#print axioms teloxide_utf16_verification.model_markdown_italic_needs_separator.proof.refines
+#print axioms teloxide_utf16_verification.model_markdown_underline_needs_separator.proof.refines
+#print axioms teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec
+#print axioms teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec.mvcgen_spec

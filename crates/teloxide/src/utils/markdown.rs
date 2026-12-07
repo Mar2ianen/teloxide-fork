@@ -5,7 +5,9 @@
 use teloxide_core::types::{User, UserId};
 
 mod link_destination_policy;
+mod separator_policy;
 use link_destination_policy::link_url_escape;
+use separator_policy::{italic_needs_separator, underline_needs_separator};
 
 pub(super) const ESCAPE_CHARS: [char; 19] = [
     '\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
@@ -50,7 +52,7 @@ pub fn expandable_blockquote(s: &str) -> String {
               without using its output does nothing useful"]
 pub fn italic(s: &str) -> String {
     // __ is greedy: keep an inner underline opener from taking our first _.
-    let separator = if s.starts_with("__") { "**" } else { "" };
+    let separator = if italic_needs_separator(s.as_bytes()) { "**" } else { "" };
     format!("_{separator}{s}_")
 }
 
@@ -64,10 +66,7 @@ pub fn italic(s: &str) -> String {
 pub fn underline(s: &str) -> String {
     // The final _ of nested italic must not merge with our __. An escaped
     // literal underscore is already a separate token.
-    let unescaped_underscore = s
-        .strip_suffix('_')
-        .is_some_and(|prefix| prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0);
-    let separator = if unescaped_underscore { "**" } else { "" };
+    let separator = if underline_needs_separator(s.as_bytes()) { "**" } else { "" };
     format!("__{s}{separator}__")
 }
 

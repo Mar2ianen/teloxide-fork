@@ -304,5 +304,9 @@ name = "teloxide_utf16_verification.model_ephemeral_address.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "teloxide_utf16_verification.model_sqlite_path.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_message_link.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]

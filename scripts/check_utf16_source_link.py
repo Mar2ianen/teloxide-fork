@@ -10,6 +10,7 @@ from pathlib import Path
 
 EXPECTED_LINKS = {
     "message_link_policy.rs": "../../../crates/teloxide-core/src/types/message_link_policy.rs",
+    "sqlite_path_policy.rs": "../../../crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs",
     "utf16_offset.rs": "../../../crates/teloxide-core/src/types/utf16_offset.rs",
     "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
     "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",

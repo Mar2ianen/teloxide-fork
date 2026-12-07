@@ -201,181 +201,8 @@ struct InternalCoalesceKey {
     user_key: u64,
 }
 
-type WindowEvent = (Instant, u32, Option<JobId>);
-
-/// Sliding window with weighted entries. The budget is debited at grant time
-/// and refunded only for an explicitly confirmed local no-op.
-struct RollingWindow {
-    capacity: u32,
-    window: Duration,
-    history: VecDeque<WindowEvent>,
-    used: u64,
-}
-
-impl RollingWindow {
-    fn new(limit: WindowLimit) -> Self {
-        Self { capacity: limit.capacity, window: limit.window, history: VecDeque::new(), used: 0 }
-    }
-
-    fn prune(&mut self, now: Instant) {
-        let Some(cutoff) = now.checked_sub(self.window) else { return };
-        while let Some(&(at, weight, _job)) = self.history.front() {
-            if at <= cutoff {
-                self.used -= u64::from(weight);
-                self.history.pop_front();
-            } else {
-                break;
-            }
-        }
-    }
-
-    fn is_idle(&mut self, now: Instant) -> bool {
-        self.prune(now);
-        self.history.is_empty()
-    }
-
-    fn can_consume(&mut self, now: Instant, weight: u32) -> bool {
-        self.prune(now);
-        self.used + u64::from(weight) <= u64::from(self.capacity)
-    }
-
-    fn consume(&mut self, now: Instant, weight: u32, job: JobId) {
-        debug_assert!(
-            self.can_consume(now, weight),
-            "window budget must be admitted before consumption"
-        );
-        self.history.push_back((now, weight, Some(job)));
-        self.used += u64::from(weight);
-    }
-
-    fn refund(&mut self, now: Instant, job: JobId, weight: u32) -> bool {
-        self.prune(now);
-        let Some(index) = self
-            .history
-            .iter()
-            .position(|&(_, debited, owner)| owner == Some(job) && debited == weight)
-        else {
-            // The event may already have expired or been removed while limits
-            // were rebuilt; in either case there is nothing left to refund.
-            return false;
-        };
-        let (_, debited, _) = self.history.remove(index).expect("history index exists");
-        self.used -= u64::from(debited);
-        true
-    }
-
-    /// Inserts a debited event without an admission check. Used when the
-    /// windows are rebuilt with new limits: the carried history may
-    /// legitimately exceed the new capacity (a grant is never refunded).
-    fn insert(&mut self, at: Instant, weight: u32, job: Option<JobId>) {
-        self.history.push_back((at, weight, job));
-        self.used += u64::from(weight);
-    }
-
-    /// The earliest moment at which `weight` would fit again.
-    ///
-    /// The history is not pruned here: an already expired entry yields an
-    /// instant in the past, which the caller caps with `now`.
-    fn earliest_for(&self, now: Instant, weight: u32) -> Option<Instant> {
-        if self.used + u64::from(weight) <= u64::from(self.capacity) {
-            return Some(now);
-        }
-        let mut remaining = self.used;
-        for &(at, w, _job) in &self.history {
-            remaining -= u64::from(w);
-            if remaining + u64::from(weight) <= u64::from(self.capacity) {
-                return Some(at + self.window);
-            }
-        }
-        None
-    }
-}
-
-/// A set of windows a request must pass all at once.
-struct WindowSet {
-    windows: Vec<RollingWindow>,
-}
-
-impl WindowSet {
-    fn new(limits: &[WindowLimit], kind: WindowChatKind) -> Self {
-        Self {
-            windows: limits
-                .iter()
-                .filter(|limit| limit.kind == WindowChatKind::Any || limit.kind == kind)
-                .copied()
-                .map(RollingWindow::new)
-                .collect(),
-        }
-    }
-
-    fn new_class(limits: &[OutboundClassWindowLimit], class: super::types::OutboundClass) -> Self {
-        Self {
-            windows: limits
-                .iter()
-                .filter(|limit| limit.class == class)
-                .map(|limit| WindowLimit::new(limit.capacity, limit.window))
-                .map(RollingWindow::new)
-                .collect(),
-        }
-    }
-
-    fn can_consume(&mut self, now: Instant, weight: u32) -> bool {
-        self.windows.iter_mut().all(|window| window.can_consume(now, weight))
-    }
-
-    fn consume(&mut self, now: Instant, weight: u32, job: JobId) {
-        for window in &mut self.windows {
-            window.consume(now, weight, job);
-        }
-    }
-
-    fn refund(&mut self, now: Instant, job: JobId, weight: u32) -> bool {
-        let mut refunded = false;
-        for window in &mut self.windows {
-            refunded |= window.refund(now, job, weight);
-        }
-        refunded
-    }
-
-    fn is_idle(&mut self, now: Instant) -> bool {
-        self.windows.iter_mut().all(|window| window.is_idle(now))
-    }
-
-    /// Returns the longest-window ledger after pruning events that have
-    /// expired under the current limits.
-    fn collect_events(&mut self, now: Instant) -> Vec<WindowEvent> {
-        for window in &mut self.windows {
-            window.prune(now);
-        }
-        self.windows
-            .iter()
-            .max_by_key(|window| window.window)
-            .map(|window| {
-                window.history.iter().map(|(at, weight, job)| (*at, *weight, *job)).collect()
-            })
-            .unwrap_or_default()
-    }
-
-    /// Carries a debited event over to every window of the set that still
-    /// covers it.
-    fn insert_at(&mut self, now: Instant, at: Instant, weight: u32, job: Option<JobId>) {
-        for window in &mut self.windows {
-            match now.checked_sub(window.window) {
-                Some(cutoff) if at <= cutoff => continue, // already expired
-                _ => window.insert(at, weight, job),
-            }
-        }
-    }
-
-    /// The earliest moment the whole set admits `weight`: every window must
-    /// allow it, so the set is ready when the last blocking window is.
-    fn earliest_for(&self, now: Instant, weight: u32) -> Option<Instant> {
-        self.windows
-            .iter()
-            .map(|window| window.earliest_for(now, weight))
-            .try_fold(now, |acc, t| Some(acc.max(t?)))
-    }
-}
+mod window;
+use window::{WindowEvent, WindowSet};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum PenaltyKey {
@@ -2299,31 +2126,11 @@ impl SchedulerState {
         }
 
         // Carry the debited history over to the new windows.
-        let global_events = self.collect_global_events(now);
+        let global_events = self.global_windows.collect_events(now);
         let chat_events: Vec<(OutboundChatKey, Vec<WindowEvent>)> = self
             .chat_window_sets
             .iter()
-            .map(|(chat, set)| {
-                // The longest window is the per-chat ledger; events that
-                // already expired under the old windows are filtered out at
-                // the current instant (prospective policy, see
-                // `collect_global_events`).
-                let events = set
-                    .windows
-                    .iter()
-                    .max_by_key(|window| window.window)
-                    .map(|window| {
-                        let cutoff = now.checked_sub(window.window);
-                        window
-                            .history
-                            .iter()
-                            .filter(|(at, _, _)| cutoff.is_none_or(|cutoff| *at > cutoff))
-                            .map(|(at, weight, job)| (*at, *weight, *job))
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                (chat.clone(), events)
-            })
+            .map(|(chat, set)| (chat.clone(), set.read_current_events(now)))
             .collect();
         self.global_limits = limits.global;
         self.global_windows = WindowSet::new(&self.global_limits, WindowChatKind::Any);
@@ -2340,35 +2147,13 @@ impl SchedulerState {
             for (at, weight, job) in events {
                 set.insert_at(now, at, weight, job);
             }
-            if set.windows.iter().any(|window| !window.history.is_empty()) {
+            if set.has_events() {
                 self.chat_window_sets.insert(chat, set);
             }
         }
 
         self.rearm_blocked_and_parked(now);
         Ok(())
-    }
-
-    /// Collects the debited events of the global window set under the
-    /// PROSPECTIVE policy: the windows are pruned at the current instant
-    /// first (so the outcome does not depend on whether an admission
-    /// happened to prune earlier), then the ledger is taken from the
-    /// longest window, which retains every event any not-longer new window
-    /// could still cover (`WindowSet::insert_at` filters per new window).
-    /// Lengthening a window beyond the old maximum does not retroactively
-    /// constrain grants that already expired under the old windows.
-    fn collect_global_events(&mut self, now: Instant) -> Vec<WindowEvent> {
-        for window in &mut self.global_windows.windows {
-            window.prune(now);
-        }
-        self.global_windows
-            .windows
-            .iter()
-            .max_by_key(|window| window.window)
-            .map(|window| {
-                window.history.iter().map(|(at, weight, job)| (*at, *weight, *job)).collect()
-            })
-            .unwrap_or_default()
     }
 
     /// Re-inserts every blocked and parked candidate into the candidate
@@ -2480,7 +2265,7 @@ impl SchedulerState {
             for (at, weight, job) in events {
                 set.insert_at(now, at, weight, job);
             }
-            if set.windows.iter().any(|window| !window.history.is_empty()) {
+            if set.has_events() {
                 self.class_chat_window_sets.insert((chat, class), set);
             }
         }
@@ -2507,8 +2292,7 @@ impl SchedulerState {
     }
 
     fn prune_idle_chat_windows(&mut self, now: Instant) {
-        self.chat_window_sets
-            .retain(|_, set| set.windows.iter_mut().any(|window| !window.is_idle(now)));
+        self.chat_window_sets.retain(|_, set| !set.is_idle(now));
     }
 
     /// The earliest moment at which something may become grantable: the

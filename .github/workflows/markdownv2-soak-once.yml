@@ -1,0 +1,96 @@
+name: MarkdownV2 soak (one-off)
+
+on:
+  push:
+    branches: [test/markdown-semantic-soak-20261207]
+    paths: [".github/workflows/markdownv2-soak-once.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: markdownv2-soak-20261207
+  cancel-in-progress: false
+
+jobs:
+  soak:
+    name: Compare Renderer with pinned TDLib
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      TDLIB_REV: f10611ee1f03f91ddae8185483a1ccfd3d664668
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      CARGO_BUILD_JOBS: "3"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.85.1
+      - name: Record input pins
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/markdown-soak"
+          parent="$(git rev-parse HEAD^)"
+          test "$parent" = e936427f97e44ce6e444ff13859cee4f25a98897
+          {
+            printf 'checkout=%s\nparent=%s\ntdlib=%s\n' \
+              "$GITHUB_SHA" "$parent" "$TDLIB_REV"
+            printf 'seeds=156176,156177,156178,156179\nseconds_per_seed=7200\ncase_cap_per_seed=2000000\n'
+            printf 'even=wide structural + style boundaries; odd=focused without Italic, Underline, Pre\n'
+            printf 'fixtures=smallest observed per signature; signatures are not bug counts\n'
+          } >"$RUNNER_TEMP/markdown-soak/pins.txt"
+      - name: Install native build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build gperf libssl-dev zlib1g-dev
+      - name: Build the pinned TDLib parser
+        shell: bash
+        run: |
+          set -euo pipefail
+          src="$RUNNER_TEMP/tdlib-source"
+          build="$RUNNER_TEMP/tdlib-oracle"
+          mkdir -p "$src"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://codeload.github.com/tdlib/td/tar.gz/$TDLIB_REV" -o "$RUNNER_TEMP/tdlib.tar.gz"
+          printf '%s  %s\n' \
+            'adf30aca2355566c37c2ce280440fd1fc46688345e54907a679449c117487ce0' \
+            "$RUNNER_TEMP/tdlib.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/tdlib.tar.gz" --directory "$src" --strip-components=1
+          CXX=g++ JOBS=3 bash fuzz/entity-proptest/tdlib-oracle/build.sh "$src" "$build"
+          echo "TDLIB_MARKDOWN_ORACLE=$build/render-oracle" >> "$GITHUB_ENV"
+      - name: Compile and smoke-test the differential harness
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+            --features tdlib-oracle --test tdlib_roundtrip --no-run --message-format=json >"$RUNNER_TEMP/cargo-artifacts.jsonl"
+          runner="$(python3 - "$RUNNER_TEMP/cargo-artifacts.jsonl" <<'PY'
+          import json, sys
+          targets = [row["executable"] for row in map(json.loads, open(sys.argv[1]))
+                     if row.get("executable") and row["target"]["name"] == "tdlib_roundtrip"]
+          assert len(targets) == 1, targets
+          print(targets[0])
+          PY
+          )"
+          "$runner"
+          printf 'MARKDOWN_DISCOVERY_RUNNER=%s\n' "$runner" >>"$GITHUB_ENV"
+      - name: Run four seeded discovery lanes
+        shell: bash
+        run: |
+          bash fuzz/entity-proptest/tdlib-oracle/run-discovery.sh \
+            "$MARKDOWN_DISCOVERY_RUNNER" "$RUNNER_TEMP/markdown-soak" \
+            7200 2000000 156176 156177 156178 156179
+      - name: Publish counters and reproduction fixtures
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: markdownv2-soak-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/markdown-soak/
+          if-no-files-found: warn
+          retention-days: 7

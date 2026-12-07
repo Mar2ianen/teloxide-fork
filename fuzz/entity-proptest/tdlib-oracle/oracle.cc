@@ -34,6 +34,10 @@ void write_parsed(std::ostream& out, const td::string& text, const std::vector<t
                 case Type::Bold: return "bold";
                 case Type::CustomEmoji: return "custom_emoji";
                 case Type::TextUrl: return "text_link";
+                case Type::MentionName: return "text_mention";
+                case Type::BlockQuote: return "blockquote";
+                case Type::ExpandableBlockQuote: return "expandable_blockquote";
+                case Type::FormattedDate: return "date_time";
                 case Type::Strikethrough: return "strikethrough";
                 case Type::Spoiler: return "spoiler";
                 case Type::Code: return "code";
@@ -45,6 +49,12 @@ void write_parsed(std::ostream& out, const td::string& text, const std::vector<t
         out << kind << ' ' << e.offset << ' ' << e.length;
         if (e.type == Type::CustomEmoji) {
             out << ' ' << e.custom_emoji_id.get();
+        }
+        if (e.type == Type::MentionName) {
+            out << ' ' << e.user_id.get();
+        }
+        if (e.type == Type::FormattedDate) {
+            out << ' ' << e.date.get_date();
         }
         if (e.type == Type::TextUrl || e.type == Type::PreCode) {
             out << ' ' << e.argument;

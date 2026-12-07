@@ -170,6 +170,13 @@ impl Entity {
             Kind::Code => ("code", None),
             Kind::Pre { language } => ("pre", language.clone()),
             Kind::TextLink { url } => ("text_link", Some(url.as_str().to_owned())),
+            Kind::TextMention { user } => ("text_mention", Some(user.id.0.to_string())),
+            Kind::CustomEmoji { custom_emoji_id } => {
+                ("custom_emoji", Some(custom_emoji_id.0.clone()))
+            }
+            Kind::Blockquote => ("blockquote", None),
+            Kind::ExpandableBlockquote => ("expandable_blockquote", None),
+            Kind::DateTime { unix_time, .. } => ("date_time", unix_time.map(|t| t.to_string())),
             other => panic!("missing oracle mapping for {other:?}"),
         };
         Self { kind: kind.to_owned(), offset: entity.offset, length: entity.length, payload }
@@ -546,4 +553,180 @@ fn tdlib_batch_throughput() {
         batch_elapsed.as_secs_f64(),
         one_shot_elapsed.as_secs_f64() / batch_elapsed.as_secs_f64()
     );
+}
+
+fn boundary_case() -> impl Strategy<Value = FormattedText> {
+    let snippet = prop::collection::vec(
+        prop::sample::select(vec![
+            "🙂", "я", "e\u{301}", "x", "_", "*", "`", "|", "\\", ")", ".", "#",
+        ]),
+        1..8,
+    )
+    .prop_map(|v| v.concat());
+    (snippet.clone(), snippet.clone(), snippet, 0usize..5, 1usize..5, 0u8..5, any::<bool>())
+        .prop_map(|(a, b, c, x, step, layout, spaced)| {
+            let kinds =
+                [Kind::Bold, Kind::Italic, Kind::Underline, Kind::Strikethrough, Kind::Spoiler];
+            let y = (x + step) % kinds.len();
+            let separator = if spaced { " " } else { "" };
+            let text = format!("🦀{a}{separator}{b}{separator}{c}");
+            let a0 = 2;
+            let a1 = a0 + a.encode_utf16().count();
+            let b0 = a1 + separator.len();
+            let b1 = b0 + b.encode_utf16().count();
+            let c1 = b1 + separator.len() + c.encode_utf16().count();
+            let (left, right) = match layout {
+                0 => ((a0, a1), (b0, b1)),
+                1 => ((a0, c1), (a0, b1)),
+                2 => ((a0, c1), (b0, c1)),
+                3 => ((a0, c1), (a0, c1)),
+                _ => ((a0, c1), (b0, b1)),
+            };
+            let entities = vec![
+                MessageEntity::new(kinds[x].clone(), left.0, left.1 - left.0),
+                MessageEntity::new(kinds[y].clone(), right.0, right.1 - right.0),
+            ];
+            FormattedText { text, entities }
+        })
+}
+
+fn classify(batch: &mut Batch, case: &FormattedText, rendered: &str) -> Option<String> {
+    let mut expected = case.entities.iter().map(Entity::expected).collect::<Vec<_>>();
+    expected.sort_unstable();
+    match batch.request(rendered) {
+        Ok((text, actual)) => {
+            if text == case.text && actual == expected {
+                return None;
+            }
+            let missing = expected
+                .iter()
+                .filter(|e| !actual.contains(e))
+                .map(|e| e.kind.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let extra = actual
+                .iter()
+                .filter(|e| !expected.contains(e))
+                .map(|e| e.kind.as_str())
+                .collect::<std::collections::BTreeSet<_>>();
+            let text_diff = if text == case.text {
+                "same"
+            } else if text.replace('\r', "") == case.text {
+                "added-CR"
+            } else if text.strip_suffix('\n') == Some(case.text.as_str()) {
+                "added-final-LF"
+            } else {
+                "other"
+            };
+            // Offsets downstream of an added CR are not independent failures.
+            if text_diff == "added-CR" {
+                Some("text=added-CR (range deltas retained in fixture)".into())
+            } else {
+                Some(format!("text={text_diff}; missing={missing:?}; extra={extra:?}"))
+            }
+        }
+        Err(OracleError::Rejected(error)) => {
+            Some(format!("reject: {}", error.trim().split(" at byte offset").next().unwrap()))
+        }
+        Err(OracleError::Infrastructure(error)) => panic!("oracle infrastructure: {error}"),
+    }
+}
+
+#[test]
+#[ignore = "one-off discovery campaign"]
+fn discover_markdown() {
+    use proptest::{
+        strategy::ValueTree,
+        test_runner::{RngAlgorithm, TestRng},
+    };
+    use std::{
+        collections::BTreeMap,
+        fs,
+        time::{Duration, Instant},
+    };
+    use telegram_entity_proptest::formatted_text;
+    let output = std::path::PathBuf::from(std::env::var("MARKDOWN_RUN_DIR").unwrap());
+    let seed: u64 = std::env::var("MARKDOWN_SEED").unwrap().parse().unwrap();
+    let seconds: u64 = std::env::var("MARKDOWN_SECONDS").unwrap().parse().unwrap();
+    let mut bytes = [0u8; 32];
+    for (i, chunk) in bytes.chunks_exact_mut(8).enumerate() {
+        chunk.copy_from_slice(&seed.wrapping_add(i as u64 * 10663).to_le_bytes());
+    }
+    let mut runner = TestRunner::new_with_rng(
+        proptest::test_runner::Config::default(),
+        TestRng::from_seed(RngAlgorithm::ChaCha, &bytes),
+    );
+    let broad = formatted_text();
+    let boundary = boundary_case();
+    let focused = std::env::var("MARKDOWN_FOCUSED").as_deref() == Ok("1");
+    let max_cases =
+        std::env::var("MARKDOWN_MAX_CASES").ok().map_or(u64::MAX, |value| value.parse().unwrap());
+    let mut batch = Batch::new(Format::MarkdownV2);
+    let started = Instant::now();
+    let mut totals: BTreeMap<String, (u64, usize, usize)> = BTreeMap::new();
+    let mut cases = 0u64;
+    let mut failed = 0u64;
+    let mut broad_cases = 0u64;
+    let mut next_report = Instant::now() + Duration::from_secs(5);
+    while cases < max_cases && started.elapsed() < Duration::from_secs(seconds) {
+        let mut case = if cases % 2 == 0 || focused {
+            broad_cases += 1;
+            broad.new_tree(&mut runner).unwrap().current()
+        } else {
+            boundary.new_tree(&mut runner).unwrap().current()
+        };
+        if focused {
+            // Separate discovery lane, not a pass normalization of the broad lane.
+            case.entities
+                .retain(|e| !matches!(e.kind, Kind::Italic | Kind::Underline | Kind::Pre { .. }));
+        }
+        let rendered = Renderer::new(&case.text, &case.entities).as_markdown();
+        cases += 1;
+        if let Some(signature) = classify(&mut batch, &case, &rendered) {
+            failed += 1;
+            if totals.len() < 1500 || totals.contains_key(&signature) {
+                let index = totals.len();
+                let (count, best, index) =
+                    totals.entry(signature.clone()).or_insert((0, usize::MAX, index));
+                *count += 1;
+                // Keep the smallest observed input per signature; this is not full Proptest
+                // shrinking.
+                let weight = case.text.len() + case.entities.len() * 8;
+                if weight < *best {
+                    *best = weight;
+                    let actual = batch.request(&rendered);
+                    let fixture = format!(
+                        "seed={seed} case={cases} \
+                         signature={signature}\n{case:#?}\nrendered={rendered:?}\nactual={actual:#\
+                         ?}\n"
+                    );
+                    fs::write(output.join(format!("case-{index:04}.txt")), fixture).unwrap();
+                }
+            }
+        }
+        if Instant::now() >= next_report {
+            let status = format!(
+                "running seed={seed} cases={cases} broad={broad_cases} mismatches={failed} \
+                 signatures={} seconds={}\n",
+                totals.len(),
+                started.elapsed().as_secs()
+            );
+            fs::write(output.join("status.tmp"), status).unwrap();
+            fs::rename(output.join("status.tmp"), output.join("status")).unwrap();
+            next_report = Instant::now() + Duration::from_secs(15);
+        }
+    }
+    batch.finish().unwrap();
+    let status = format!(
+        "complete seed={seed} cases={cases} broad={broad_cases} mismatches={failed} signatures={} \
+         seconds={}\n",
+        totals.len(),
+        started.elapsed().as_secs()
+    );
+    let rows = totals
+        .iter()
+        .map(|(key, (count, _, index))| format!("{index}\t{count}\t{key}\n"))
+        .collect::<String>();
+    fs::write(output.join("summary.tsv"), rows).unwrap();
+    fs::write(output.join("status.tmp"), status).unwrap();
+    fs::rename(output.join("status.tmp"), output.join("status")).unwrap();
 }

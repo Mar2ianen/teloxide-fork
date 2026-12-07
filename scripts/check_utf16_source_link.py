@@ -25,6 +25,10 @@ EXPECTED_LINKS = {
         "../../../crates/teloxide-core/src/types/update_policy.rs",
         "crates/teloxide-core/src/types/update_policy.rs",
     ),
+    "parse_mode_policy.rs": (
+        "../../../crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
+        "crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
+    ),
     "cache_policy.rs": (
         "../../../crates/teloxide-core/src/adaptors/cache_me/policy.rs",
         "crates/teloxide-core/src/adaptors/cache_me/policy.rs",

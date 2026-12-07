@@ -3,6 +3,7 @@ import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.cache_invalidation_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 open Aeneas Aeneas.Std Result
 
@@ -65,6 +66,12 @@ def teloxide_utf16_verification.model_stored_update_action.impl : type_of% @upda
 def teloxide_utf16_verification.model_quarantine_ids_match.impl : type_of% @update_policy_spec.quarantine_ids_match := @update_policy_spec.quarantine_ids_match
 
 @[csimp] theorem teloxide_utf16_verification.model_quarantine_ids_match.csimp : @update_policy_spec.quarantine_ids_match = @teloxide_utf16_verification.model_quarantine_ids_match.impl := rfl
+
+/-- `parse_mode_policy_spec.should_apply_default` runs the Rust function `crate::model_should_apply_default`: `teloxide_utf16_verification.model_should_apply_default.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_should_apply_default(_,_)"]
+def teloxide_utf16_verification.model_should_apply_default.impl : type_of% @parse_mode_policy_spec.should_apply_default := @parse_mode_policy_spec.should_apply_default
+
+@[csimp] theorem teloxide_utf16_verification.model_should_apply_default.csimp : @parse_mode_policy_spec.should_apply_default = @teloxide_utf16_verification.model_should_apply_default.impl := rfl
 
 /-- `cache_invalidation_spec.drop_disposition` runs the Rust function `crate::model_drop_disposition`: `teloxide_utf16_verification.model_drop_disposition.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drop_disposition(_,_)"]

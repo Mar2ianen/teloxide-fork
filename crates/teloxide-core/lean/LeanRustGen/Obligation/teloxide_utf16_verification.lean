@@ -3,11 +3,12 @@ import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.cache_invalidation_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec cache_invalidation_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec parse_mode_policy_spec cache_invalidation_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -56,6 +57,10 @@ def teloxide_utf16_verification.model_stored_update_action.obligation.refines : 
 /-- `refines` of `crate::model_quarantine_ids_match`. -/
 def teloxide_utf16_verification.model_quarantine_ids_match.obligation.refines : Prop :=
   ∀ stored_id payload_id, teloxide_utf16_verification.model_quarantine_ids_match stored_id payload_id = ok (_root_.update_policy_spec.quarantine_ids_match stored_id payload_id)
+
+/-- `refines` of `crate::model_should_apply_default`. -/
+def teloxide_utf16_verification.model_should_apply_default.obligation.refines : Prop :=
+  ∀ has_entities has_mode, teloxide_utf16_verification.model_should_apply_default has_entities has_mode = ok (_root_.parse_mode_policy_spec.should_apply_default has_entities has_mode)
 
 /-- `refines` of `crate::model_invalidates_cache`. -/
 def teloxide_utf16_verification.model_invalidates_cache.obligation.refines : Prop :=

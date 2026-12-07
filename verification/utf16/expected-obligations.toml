@@ -149,6 +149,17 @@ spec = "update_policy_spec.quarantine_ids_match"
 axioms = ["Quot.sound", "propext"]
 
 [[obligation]]
+rust_model = "crate::model_should_apply_default"
+lean_model = "teloxide_utf16_verification.model_should_apply_default"
+items = [
+  "crate::model_should_apply_default",
+  "crate::parse_mode_policy::should_apply_default",
+]
+label = "refines"
+spec = "parse_mode_policy_spec.should_apply_default"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
 rust_model = "crate::model_invalidates_cache"
 lean_model = "teloxide_utf16_verification.model_invalidates_cache"
 items = [

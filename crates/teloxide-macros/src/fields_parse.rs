@@ -119,7 +119,7 @@ fn parser_with_separator<'a>(
             (
                 #(
                     {
-                        let s = splitted.next().ok_or(teloxide::utils::command::ParseError::TooFewArguments {
+                        let s = splitted.next().ok_or_else(|| teloxide::utils::command::ParseError::TooFewArguments {
                             expected: #expected,
                             found: #found,
                             message: format!("Expected but not found arg number {}", #found + 1),

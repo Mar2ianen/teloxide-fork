@@ -911,8 +911,23 @@ def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
 
+/-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
+    Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
+def parse_mode_policy.should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  if has_entities
+  then ok false
+  else ok (¬ has_mode)
+
+/-- [teloxide_utf16_verification::model_should_apply_default]:
+    Source: 'src/lib.rs', lines 270:0-272:1
+    Visibility: public -/
+def model_should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  parse_mode_policy.should_apply_default has_entities has_mode
+
 /-- [teloxide_utf16_verification::model_invalidates_cache]:
-    Source: 'src/lib.rs', lines 276:0-285:1
+    Source: 'src/lib.rs', lines 295:0-304:1
     Visibility: public -/
 def model_invalidates_cache (disposition : Std.U8) : Result Bool := do
   let md ←
@@ -925,7 +940,7 @@ def model_invalidates_cache (disposition : Std.U8) : Result Bool := do
   cache_policy.invalidates_cache md
 
 /-- [teloxide_utf16_verification::model_drop_disposition]:
-    Source: 'src/lib.rs', lines 290:0-296:1
+    Source: 'src/lib.rs', lines 309:0-315:1
     Visibility: public -/
 def model_drop_disposition
   (started : Bool) (resolved : Bool) : Result Std.U8 := do

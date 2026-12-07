@@ -235,6 +235,24 @@ axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/UpdatePolicy.lean:91"
 
 [[model]]
+rust = "crate::model_should_apply_default"
+lean = "teloxide_utf16_verification.model_should_apply_default"
+items = [
+  { rust = "crate::model_should_apply_default", hash = "sha256:81a0089ce0eaa68c499a97ed704535fb411f34c023bdc6982f2ab332fbb76e33" },
+  { rust = "crate::parse_mode_policy::should_apply_default", hash = "sha256:8891e9cd5024665f3e7006e5dc3da1aaa8bc5abd1c5dc8690f33be40b65430aa" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "parse_mode_policy_spec.should_apply_default"
+spec_block = "crate::parse_mode_policy_spec"
+spec_hash = "sha256:4dd2987773bf4578790aaefa85f56f0d27bfdd20c0b1ef74887e15f7c9844869"
+hash = "sha256:481af53a48b03030c01f41f3609d4734f26e4a0b372ec9e4aa9187699a6fb24e"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/ParseModePolicy.lean:9"
+
+[[model]]
 rust = "crate::model_invalidates_cache"
 lean = "teloxide_utf16_verification.model_invalidates_cache"
 items = [

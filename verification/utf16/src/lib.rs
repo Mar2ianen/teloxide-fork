@@ -249,3 +249,22 @@ pub fn model_stored_update_action(
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
 }
+
+#[path = "markdown_link_policy.rs"]
+mod markdown_link_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MarkdownLink"])]
+    pub mod markdown_link_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def link_url_escape (byte : Std.U8) : Bool :=
+      Teloxide.MarkdownLink.linkUrlEscape byte
+    "#
+}
+
+#[lean_rust::model(refines = markdown_link_spec::link_url_escape)]
+pub fn model_link_url_escape(byte: u8) -> bool {
+    markdown_link_policy::link_url_escape(byte)
+}

@@ -25,9 +25,16 @@ def main() -> None:
         fail("usage: check_utf16_source_link.py <repository-root>")
 
     root = Path(sys.argv[1]).resolve()
-    for name, expected_link in EXPECTED_LINKS.items():
+    links = {
+        name: (link, root / "crates/teloxide-core/src/types" / name)
+        for name, link in EXPECTED_LINKS.items()
+    }
+    links["markdown_link_policy.rs"] = (
+        "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
+        root / "crates/teloxide/src/utils/markdown/link_destination_policy.rs",
+    )
+    for name, (expected_link, production) in links.items():
         source_link = root / "verification/utf16/src" / name
-        production = root / "crates/teloxide-core/src/types" / name
 
         if not source_link.is_symlink():
             fail(f"{source_link} is not a symlink")

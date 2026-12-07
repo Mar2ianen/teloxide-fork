@@ -4,6 +4,9 @@
 
 use teloxide_core::types::{User, UserId};
 
+mod link_destination_policy;
+use link_destination_policy::link_url_escape;
+
 pub(super) const ESCAPE_CHARS: [char; 19] = [
     '\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
 ];
@@ -166,10 +169,6 @@ pub fn escape_link_url(s: &str) -> String {
 fn escaped_link_url_len(url: &str) -> usize {
     let extra = url.bytes().filter(|&byte| link_url_escape(byte)).count();
     url.len().checked_add(extra).expect("escaped MarkdownV2 URL is too long")
-}
-
-fn link_url_escape(byte: u8) -> bool {
-    matches!(byte, b'`' | b')' | b'\\')
 }
 
 fn append_escaped_link_url(output: &mut String, url: &str) {

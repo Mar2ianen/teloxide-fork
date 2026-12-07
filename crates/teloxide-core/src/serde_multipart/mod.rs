@@ -11,6 +11,7 @@
 //! versions (in favor of something less automatic, but more simple).
 
 mod error;
+mod multipart_policy;
 mod serializers;
 
 use std::future::Future;

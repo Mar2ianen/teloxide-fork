@@ -21,6 +21,29 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::custom_emoji_policy::CUSTOM_EMOJI_OPEN_BYTES]
+    Source: 'src/custom_emoji_policy.rs', lines 2:0-2:59 -/
+@[global_simps, irreducible]
+def custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 33#u8, 91#u8 ]
+
+/-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
+    Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
+def ephemeral_address_policy.EphemeralSendMode.from_address
+  (address : Option (Bool × Bool)) :
+  Result ephemeral_address_policy.EphemeralSendMode
+  := do
+  match address with
+  | none => ok ephemeral_address_policy.EphemeralSendMode.Chat
+  | some p =>
+    let (b, b1) := p
+    if b
+    then ok ephemeral_address_policy.EphemeralSendMode.Receiver
+    else
+      if b1
+      then ok ephemeral_address_policy.EphemeralSendMode.CallbackReply
+      else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -888,5 +911,65 @@ def update_policy.quarantine_ids_match
 def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
   update_policy.quarantine_ids_match stored_id payload_id
+
+/-- [teloxide_utf16_verification::markdown_link_policy::link_url_escape]:
+    Source: 'src/markdown_link_policy.rs', lines 2:0-4:1 -/
+def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
+  match byte with
+  | 96#uscalar => ok true
+  | 41#uscalar => ok true
+  | 92#uscalar => ok true
+  | _ => ok false
+
+/-- [teloxide_utf16_verification::model_link_url_escape]:
+    Source: 'src/lib.rs', lines 268:0-270:1
+    Visibility: public -/
+def model_link_url_escape (byte : Std.U8) : Result Bool := do
+  markdown_link_policy.link_url_escape byte
+
+/-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
+    Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
+def parse_mode_policy.should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  if has_entities
+  then ok false
+  else ok (¬ has_mode)
+
+/-- [teloxide_utf16_verification::model_should_apply_default]:
+    Source: 'src/lib.rs', lines 286:0-288:1
+    Visibility: public -/
+def model_should_apply_default
+  (has_entities : Bool) (has_mode : Bool) : Result Bool := do
+  parse_mode_policy.should_apply_default has_entities has_mode
+
+/-- [teloxide_utf16_verification::multipart_policy::EMPTY_JSON_OBJECT]
+    Source: 'src/multipart_policy.rs', lines 2:0-2:53 -/
+@[global_simps, irreducible]
+def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 123#u8, 125#u8 ]
+
+/-- [teloxide_utf16_verification::model_empty_json_object]:
+    Source: 'src/lib.rs', lines 307:0-309:1
+    Visibility: public -/
+def model_empty_json_object : Result (Array Std.U8 2#usize) := do
+  ok multipart_policy.EMPTY_JSON_OBJECT
+
+/-- [teloxide_utf16_verification::model_ephemeral_address]:
+    Source: 'src/lib.rs', lines 326:0-334:1
+    Visibility: public -/
+def model_ephemeral_address
+  (address : Option (Bool × Bool)) : Result Std.U8 := do
+  let esm ← ephemeral_address_policy.EphemeralSendMode.from_address address
+  match esm with
+  | ephemeral_address_policy.EphemeralSendMode.Chat => ok 0#u8
+  | ephemeral_address_policy.EphemeralSendMode.EmptyParameters => ok 1#u8
+  | ephemeral_address_policy.EphemeralSendMode.CallbackReply => ok 2#u8
+  | ephemeral_address_policy.EphemeralSendMode.Receiver => ok 3#u8
+
+/-- [teloxide_utf16_verification::model_custom_emoji_open]:
+    Source: 'src/lib.rs', lines 352:0-354:1
+    Visibility: public -/
+def model_custom_emoji_open : Result (Array Std.U8 2#usize) := do
+  ok custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES
 
 end teloxide_utf16_verification

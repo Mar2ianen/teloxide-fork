@@ -4,6 +4,9 @@
 
 use teloxide_core::types::{User, UserId};
 
+#[path = "markdown_underline.rs"]
+mod markdown_underline;
+
 pub(super) const ESCAPE_CHARS: [char; 19] = [
     '\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
 ];
@@ -61,10 +64,8 @@ pub fn italic(s: &str) -> String {
 pub fn underline(s: &str) -> String {
     // The final _ of nested italic must not merge with our __. An escaped
     // literal underscore is already a separate token.
-    let unescaped_underscore = s
-        .strip_suffix('_')
-        .is_some_and(|prefix| prefix.bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0);
-    let separator = if unescaped_underscore { "**" } else { "" };
+    let separator =
+        if markdown_underline::needs_underline_separator(s.as_bytes()) { "**" } else { "" };
     format!("__{s}{separator}__")
 }
 

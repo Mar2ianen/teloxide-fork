@@ -249,3 +249,22 @@ pub fn model_stored_update_action(
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
 }
+
+#[path = "markdown_underline.rs"]
+mod markdown_underline;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MarkdownUnderline"])]
+    pub mod markdown_underline_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def needs_separator (bytes : Slice Std.U8) : Bool :=
+      Teloxide.MarkdownUnderline.needsSeparator bytes
+    "#
+}
+
+#[lean_rust::model(refines = markdown_underline_spec::needs_separator)]
+pub fn model_needs_underline_separator(bytes: &[u8]) -> bool {
+    markdown_underline::needs_underline_separator(bytes)
+}

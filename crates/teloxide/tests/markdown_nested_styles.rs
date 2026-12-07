@@ -21,3 +21,16 @@ fn escaped_literal_underscores_do_not_need_a_separator() {
     assert_eq!(underline(r"x\_"), r"__x\___");
     assert_eq!(underline(&format!("a{}", italic(r"b\_"))), r"__a_b\__**__");
 }
+
+#[test]
+fn only_the_maximal_final_backslash_run_controls_underline_separation() {
+    assert_eq!(underline(""), "____");
+    assert_eq!(underline(r"x\\"), r"__x\\__");
+    for prefix in ["", "🦀", r"\🦀", "🦀_"] {
+        for run in 0..=32 {
+            let input = format!("{prefix}{}_", "\\".repeat(run));
+            let separator = if run % 2 == 0 { "**" } else { "" };
+            assert_eq!(underline(&input), format!("__{input}{separator}__"));
+        }
+    }
+}

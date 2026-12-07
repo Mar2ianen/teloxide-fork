@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "markdown_underline.rs": "../../../crates/teloxide/src/utils/markdown_underline.rs",
     "utf16_offset.rs": "../../../crates/teloxide-core/src/types/utf16_offset.rs",
     "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
     "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
@@ -27,7 +28,7 @@ def main() -> None:
     root = Path(sys.argv[1]).resolve()
     for name, expected_link in EXPECTED_LINKS.items():
         source_link = root / "verification/utf16/src" / name
-        production = root / "crates/teloxide-core/src/types" / name
+        production = root / expected_link.removeprefix("../../../")
 
         if not source_link.is_symlink():
             fail(f"{source_link} is not a symlink")

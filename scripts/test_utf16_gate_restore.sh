@@ -14,20 +14,25 @@ gate_script="$script_dir/check_utf16_formal_gate.sh"
 
 passed=0
 failed=0
-sandboxes=()
+skipped=0
 
+# Sandboxes live under a single parent-owned root, registered here in the
+# parent shell: `new_sandbox` used to be called from a command substitution,
+# so every directory it registered in the parent's array was silently
+# dropped by the subshell and leaked. One root, one EXIT trap.
+sandbox_root=""
 cleanup_sandboxes() {
-  for dir in "${sandboxes[@]:-}"; do
-    [ -n "$dir" ] && [ -d "$dir" ] && chmod -R u+w "$dir" 2>/dev/null
-    rm -rf -- "${dir:-/nonexistent}"
-  done
+  if [ -n "$sandbox_root" ] && [ -d "$sandbox_root" ]; then
+    chmod -R u+w "$sandbox_root" 2>/dev/null || true
+    rm -rf -- "$sandbox_root"
+  fi
 }
 trap cleanup_sandboxes EXIT
+sandbox_root="$(mktemp -d "${TMPDIR:-/tmp}/utf16-gate-harness.XXXXXX")"
 
 new_sandbox() {
   local dir
-  dir="$(mktemp -d)"
-  sandboxes+=("$dir")
+  dir="$(mktemp -d "$sandbox_root/sandbox.XXXXXX")"
   git -C "$dir" init -q
   mkdir -p "$dir/crates/teloxide-core/lean/Proofs" \
     "$dir/crates/teloxide-core/lean/Spec" \
@@ -54,6 +59,11 @@ check() {
     printf 'FAIL: %s\n' "$name" >&2
     failed=$((failed + 1))
   fi
+}
+
+skip() {
+  printf 'SKIP: %s\n' "$1"
+  skipped=$((skipped + 1))
 }
 
 # R1: an early restoration failure must not be masked by later successful
@@ -147,10 +157,6 @@ EOF
 # copy (it is never lost before the target is verified). Requires the ability
 # to make a directory unwritable, so it is skipped for root.
 scenario_c2_csimp_restore_failure_retains_recovery() {
-  if [ "$(id -u)" -eq 0 ]; then
-    printf 'SKIP: C2 (running as root; directory permissions do not apply)\n'
-    return 0
-  fi
   local dir
   dir="$(new_sandbox)"
   cd "$dir"
@@ -175,9 +181,11 @@ chmod 755 "\$target_dir"
 EOF
 }
 
-# I: an interrupted gate still restores everything through the EXIT trap:
-# tracked sources byte-for-byte, the generated Csimp.lean back in place, and
-# the recovery directory removed after a successful restoration.
+# I: an interrupted gate still restores everything through the production
+# trap set (`install_cleanup_traps`, the same function the gate's execution
+# section uses): tracked sources byte-for-byte, the generated Csimp.lean back
+# in place byte-for-byte, and the recovery directory removed after a
+# successful restoration.
 scenario_i_interruption() {
   local dir
   dir="$(new_sandbox)"
@@ -185,7 +193,7 @@ scenario_i_interruption() {
   setsid bash -c '
     set -uo pipefail
     source "'"$gate_script"'"
-    trap cleanup EXIT
+    install_cleanup_traps
     printf "proof dirt\n" > "$proof"
     printf "spec dirt\n" > "$spec"
     gate_move_csimp_aside || exit 1
@@ -213,13 +221,103 @@ scenario_i_interruption() {
     <(printf 'proof v1\n') || { echo "proof not restored after interruption" >&2; return 1; }
   cmp -s "$dir/crates/teloxide-core/lean/Spec/Utf16.lean" \
     <(printf 'spec v1\n') || { echo "spec not restored after interruption" >&2; return 1; }
-  [ -e "$dir/verification/utf16/lean/LeanRustGen/Csimp.lean" ] || {
-    echo "generated Csimp.lean not restored after interruption" >&2
+  cmp -s "$dir/verification/utf16/lean/LeanRustGen/Csimp.lean" \
+    <(printf 'generated csimp\n') || {
+    echo "generated Csimp.lean not restored byte-for-byte after interruption" >&2
     return 1
   }
   local tmp_dir
   tmp_dir="$(find "$dir/target/utf16-formal-gate" -maxdepth 1 -name 'mutation.*' -print -quit)"
   [ -z "$tmp_dir" ] || { echo "recovery directory kept after a successful restoration" >&2; return 1; }
+}
+
+# F: the fail-closed contract of the semantic/infrastructure boundary.
+#
+# A proof check that is rejected semantically must exit 1 when the
+# environment around it is intact, but the very same rejection must be
+# reported with the dedicated infrastructure status 3 as soon as the
+# restoration of the guarded file breaks: expect_failure-style callers may
+# only treat exit 1 as the expected rejection, and an infra failure must
+# terminate the sequence instead of passing the scenario on a corrupted
+# tree. The guard must then refuse a second move while the recovery copy is
+# still in place, whatever the tree now contains.
+scenario_f_infra_status_dominates_semantic_rejection() {
+  local dir
+  dir="$(new_sandbox)"
+  cd "$dir"
+  bash -s <<EOF || return 1
+set -uo pipefail
+source "$gate_script"
+
+# A trivial normalizer so that `lean_check` reaches its final restoration.
+mkdir -p "\$repo/scripts"
+printf '#!/usr/bin/env python3\n' >"\$repo/scripts/normalize_utf16_lean_generated.py"
+
+target_dir="\$verification/lean/LeanRustGen"
+target="\$target_dir/Csimp.lean"
+
+# A cargo shim: the warm-up build succeeds; `cargo lean-rust check` is
+# rejected semantically and -- when the break flag exists -- makes the
+# restoration of the guarded file impossible before exiting, simulating an
+# environment failure between the guard and the final restoration.
+mkdir -p "\$tmp/bin"
+cat >"\$tmp/bin/cargo" <<'SHIM'
+#!/usr/bin/env bash
+if [ "\${1:-}" = "lean-rust" ]; then
+  if [ -e "\$BREAK_FLAG" ]; then
+    chmod 555 "\$TARGET_DIR"
+  fi
+  echo "lean-rust check: proof rejected: sorryAx" >&2
+  exit 1
+fi
+exit 0
+SHIM
+chmod +x "\$tmp/bin/cargo"
+export PATH="\$tmp/bin:\$PATH"
+export TARGET_DIR="\$target_dir"
+break_flag="\$tmp/break-restore"
+rm -f "\$break_flag"
+export BREAK_FLAG="\$break_flag"
+
+# Phase 1: the semantic rejection with an intact environment exits 1.
+rc=0
+lean_check || rc=\$?
+[ "\$rc" -eq 1 ] || { echo "lean_check exited \$rc, expected the semantic status 1" >&2; exit 1; }
+if [ -e "\$tmp/guarded-Csimp.lean" ]; then
+  echo "recovery copy survived a successful restoration" >&2
+  exit 1
+fi
+
+# Phase 2: the same semantic rejection with broken restoration must surface
+# as infrastructure status 3, never as a passable semantic failure.
+printf 'generated csimp\n' >"\$target"
+touch "\$break_flag"
+rc=0
+lean_check || rc=\$?
+chmod 755 "\$target_dir"
+rm -f "\$break_flag"
+[ "\$rc" -eq 3 ] || { echo "lean_check exited \$rc, expected infrastructure status 3" >&2; exit 1; }
+
+# The original recovery copy survived the failed restoration.
+[ -e "\$tmp/guarded-Csimp.lean" ] || { echo "recovery copy was lost" >&2; exit 1; }
+printf 'generated csimp\n' | cmp -s "\$tmp/guarded-Csimp.lean" - || {
+  echo "recovery copy was corrupted" >&2
+  exit 1
+}
+
+# Phase 3: a subsequent guard attempt refuses while the recovery copy is
+# alive, even though a fresh generated file has appeared in the tree.
+printf 'fresh generated csimp\n' >"\$target"
+if gate_move_csimp_aside; then
+  echo "the guard did not refuse while a recovery copy exists" >&2
+  exit 1
+fi
+[ -e "\$target" ] || { echo "the fresh generated file was moved despite the refusal" >&2; exit 1; }
+printf 'generated csimp\n' | cmp -s "\$tmp/guarded-Csimp.lean" - || {
+  echo "the recovery copy was overwritten by the second guard" >&2
+  exit 1
+}
+EOF
 }
 
 printf 'UTF-16 formal-gate restore/cleanup harness tests\n\n'
@@ -230,10 +328,16 @@ check "R3: normal restoration verifies byte-for-byte and cleanup removes recover
   scenario_r3_normal_restoration
 check "C1: generated Csimp.lean restoration is verified before the recovery copy is removed" \
   scenario_c1_csimp_restore_verified
-check "C2: failed generated Csimp.lean restoration retains the recovery copy" \
-  scenario_c2_csimp_restore_failure_retains_recovery
-check "I: interrupted gate restores everything through the EXIT trap" \
+if [ "$(id -u)" -eq 0 ]; then
+  skip "C2: failed generated Csimp.lean restoration retains the recovery copy (running as root; directory permissions do not apply)"
+else
+  check "C2: failed generated Csimp.lean restoration retains the recovery copy" \
+    scenario_c2_csimp_restore_failure_retains_recovery
+fi
+check "F: broken restoration upgrades a semantic rejection to infrastructure status and the guard refuses a second move" \
+  scenario_f_infra_status_dominates_semantic_rejection
+check "I: interrupted gate restores everything through the production trap set" \
   scenario_i_interruption
 
-printf '\n%d passed, %d failed\n' "$passed" "$failed"
+printf '\n%d passed, %d failed, %d skipped\n' "$passed" "$failed" "$skipped"
 [ "$failed" -eq 0 ]

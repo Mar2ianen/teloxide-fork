@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Exit status reserved for infrastructure failures: a failing guard, warm-up
+# build, normalization or restoration. It is distinct from the plain exit 1
+# of an expected semantic rejection so that a negative scenario can never
+# pass because the environment broke the restoration machinery around it.
+GATE_INFRA_STATUS=3
+
 repo="$(git rev-parse --show-toplevel)"
 proof="$repo/crates/teloxide-core/lean/Proofs/Utf16.lean"
 spec="$repo/crates/teloxide-core/lean/Spec/Utf16.lean"
@@ -57,6 +63,11 @@ run_success() {
   else
     local status=$?
     cat "$log"
+    if [ "$status" -eq "$GATE_INFRA_STATUS" ]; then
+      printf 'INFRA-FAIL: %s failed with infrastructure status %s; terminating the sequence\n' \
+        "$name" "$status" >&2
+      exit "$GATE_INFRA_STATUS"
+    fi
     printf 'FAIL: %s unexpectedly exited %s\n' "$name" "$status" >&2
     return 1
   fi
@@ -74,6 +85,16 @@ expect_failure() {
     return 1
   else
     status=$?
+  fi
+  # An infrastructure failure must never be mistaken for the expected
+  # semantic rejection, and it terminates the whole sequence: the recovery
+  # state of the tree is no longer trustworthy, so continuing would compare
+  # later scenarios against a corrupt baseline.
+  if [ "$status" -eq "$GATE_INFRA_STATUS" ]; then
+    cat "$log"
+    printf 'INFRA-FAIL: %s failed with infrastructure status %s; terminating the sequence\n' \
+      "$name" "$status" >&2
+    exit "$GATE_INFRA_STATUS"
   fi
   if ! grep -Eiq "$pattern" "$log"; then
     cat "$log"
@@ -113,6 +134,15 @@ expect_failure() {
 # The guarded file is restored on every exit path, and if restoration ever
 # fails, the recovery copy is kept on disk instead of being deleted.
 gate_move_csimp_aside() {
+  if [ -e "$tmp/guarded-Csimp.lean" ]; then
+    # A recovery copy that is still present means the previous restoration
+    # failed. Refuse to guard again: moving the live file aside now would
+    # discard the only evidence of what the previous guard saw and could
+    # leave the tree with neither copy in place.
+    echo "gate_move_csimp_aside: recovery copy still exists at" \
+      "$tmp/guarded-Csimp.lean; the previous restoration failed; refusing to guard again" >&2
+    return 1
+  fi
   if [ -e "$verification/lean/LeanRustGen/Csimp.lean" ]; then
     mv "$verification/lean/LeanRustGen/Csimp.lean" "$tmp/guarded-Csimp.lean" || return 1
   fi
@@ -136,43 +166,64 @@ gate_restore_csimp() {
 
 # NOTE: the functions below are invoked in `if` conditions, which suppresses
 # errexit inside them; every command therefore checks its status explicitly
-# and fails closed.
+# and fails closed. The only semantic exit of `lean_check` and `strict_build`
+# is a failing proof check or strict build (status 1); every infrastructure
+# failure exits with $GATE_INFRA_STATUS and is never conflated with an
+# expected rejection.
 lean_check() (
-  cd "$verification" || return 1
+  cd "$verification" || {
+    echo "lean_check: could not enter the verification directory" >&2
+    return "$GATE_INFRA_STATUS"
+  }
   local status=0
   if ! gate_move_csimp_aside; then
     echo "lean_check: could not guard Csimp.lean" >&2
-    return 1
+    return "$GATE_INFRA_STATUS"
   fi
   if ! cargo build -q --locked -p teloxide-utf16-verification; then
     echo "lean_check: warm-up build failed" >&2
-    gate_restore_csimp || true
-    return 1
+    gate_restore_csimp || {
+      echo "lean_check: restoration failed after the warm-up build" >&2
+      return "$GATE_INFRA_STATUS"
+    }
+    return "$GATE_INFRA_STATUS"
   fi
   if ! cargo lean-rust check; then
     status=1
   fi
   if ! python3 "$repo/scripts/normalize_utf16_lean_generated.py"; then
     echo "lean_check: generated-file normalization failed" >&2
-    gate_restore_csimp || true
-    return 1
+    gate_restore_csimp || {
+      echo "lean_check: restoration failed after normalization" >&2
+      return "$GATE_INFRA_STATUS"
+    }
+    return "$GATE_INFRA_STATUS"
   fi
-  gate_restore_csimp || return 1
+  gate_restore_csimp || {
+    echo "lean_check: final restoration failed" >&2
+    return "$GATE_INFRA_STATUS"
+  }
   return "$status"
 )
 
 strict_build() (
-  cd "$verification" || return 1
+  cd "$verification" || {
+    echo "strict_build: could not enter the verification directory" >&2
+    return "$GATE_INFRA_STATUS"
+  }
   if ! gate_move_csimp_aside; then
     echo "strict_build: could not guard Csimp.lean" >&2
-    return 1
+    return "$GATE_INFRA_STATUS"
   fi
   local status=0
   if ! LEAN_RUST_REQUIRE=proved cargo build --locked; then
     # `if ! cmd` resets $?, so the failure is recorded explicitly.
     status=1
   fi
-  gate_restore_csimp || return 1
+  gate_restore_csimp || {
+    echo "strict_build: final restoration failed" >&2
+    return "$GATE_INFRA_STATUS"
+  }
   return "$status"
 )
 
@@ -193,11 +244,22 @@ lake_proof_build() (
   lake build Proofs
 )
 
-# The cleanup trap is installed only after every helper it calls is defined.
-# On any exit path the guarded Csimp.lean is restored first, then the tracked
-# sources. If any restoration fails, the recovery directory is kept on disk
-# (so the only remaining copies are not deleted) and the script exits with a
-# failing status.
+# Installs the production trap set: on any exit path (including INT and TERM,
+# which are translated to exits) the guarded Csimp.lean is restored first,
+# then the tracked sources. If any restoration fails, the recovery directory
+# is kept on disk (so the only remaining copies are not deleted) and the
+# script exits with a failing status. Defined as a function so that harness
+# scenarios exercise exactly the trap setup the gate itself uses.
+install_cleanup_traps() {
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap cleanup EXIT
+}
+
+# The gate itself only runs when the script is executed directly. Sourcing
+# it (see scripts/test_utf16_gate_restore.sh) defines the variables and the
+# helpers, creates the recovery snapshot, and stops before any scenario or
+# trap installation.
 cleanup() {
   local restore_failed=0
   gate_restore_csimp || restore_failed=1
@@ -224,9 +286,7 @@ summary="$report_dir/formal-gate-negative-tests.txt"
   printf 'Command: bash scripts/check_utf16_formal_gate.sh\n\n'
 } >"$summary"
 
-trap 'exit 130' INT
-trap 'exit 143' TERM
-trap cleanup EXIT
+install_cleanup_traps
 
 restore_files
 run_success baseline-check lean_check

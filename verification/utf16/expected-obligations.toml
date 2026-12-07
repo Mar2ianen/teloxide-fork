@@ -147,3 +147,35 @@ items = [
 label = "refines"
 spec = "update_policy_spec.quarantine_ids_match"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_should_apply_default"
+lean_model = "teloxide_utf16_verification.model_should_apply_default"
+items = [
+  "crate::model_should_apply_default",
+  "crate::parse_mode_policy::should_apply_default",
+]
+label = "refines"
+spec = "parse_mode_policy_spec.should_apply_default"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_link_url_escape"
+lean_model = "teloxide_utf16_verification.model_link_url_escape"
+items = [
+  "crate::markdown_link_policy::link_url_escape",
+  "crate::model_link_url_escape",
+]
+label = "refines"
+spec = "markdown_link_spec.link_url_escape"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_empty_json_object"
+lean_model = "teloxide_utf16_verification.model_empty_json_object"
+items = [
+  "crate::model_empty_json_object",
+]
+label = "refines"
+spec = "multipart_policy_spec.empty_object_bytes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

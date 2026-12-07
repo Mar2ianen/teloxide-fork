@@ -135,6 +135,55 @@ async fn send_poll_attach_ids_match_multipart_file_parts() {
     assert_eq!(attach_id_set, file_part_ids);
 }
 
+#[tokio::test]
+async fn multipart_preserves_all_input_file_sources() {
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaPhoto},
+    };
+
+    let url: url::Url = "https://example.com/ёж?name=%2B".parse().unwrap();
+    let file_id = "file_id-123";
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let payload = SendMediaGroup::new(
+        ChatId(1),
+        [
+            InputFile::url(url.clone()),
+            InputFile::file_id(file_id.into()),
+            InputFile::memory(&b"memory bytes"[..]).file_name("memory.txt"),
+            InputFile::file(path),
+            InputFile::read(&b"reader bytes"[..]).file_name("reader.txt"),
+        ]
+        .map(|file| InputMedia::Photo(InputMediaPhoto::new(file))),
+    );
+
+    let mut owned = payload.clone();
+    for form in [to_form_ref(&payload).unwrap().await, super::to_form(&mut owned).unwrap().await] {
+        let boundary = form.boundary().to_owned();
+        let mut request =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        let parts = multipart_parts(&body, &boundary);
+        let media: Value = serde_json::from_slice(&parts["media"]).unwrap();
+        let media = media.as_array().unwrap();
+        assert_eq!(media.len(), 5);
+        assert_eq!(media[0]["media"], url.as_str());
+        assert_eq!(media[1]["media"], file_id);
+        let mut ids = BTreeSet::new();
+        let path_bytes = std::fs::read(path).unwrap();
+        for (entry, expected) in media[2..].iter().zip([
+            &b"memory bytes"[..],
+            path_bytes.as_slice(),
+            &b"reader bytes"[..],
+        ]) {
+            let id = entry["media"].as_str().unwrap().strip_prefix("attach://").unwrap();
+            assert!(ids.insert(id));
+            assert_eq!(parts[id], expected);
+        }
+        assert_eq!(parts.len(), 2 + ids.len(), "no extra parts for URL or FileId");
+    }
+}
+
 // This protects the complete paid-video path: nested InputFile values, JSON
 // attach references, and the corresponding multipart file parts.
 #[tokio::test]
@@ -242,4 +291,67 @@ async fn edit_story_attach_id_matches_multipart_file_part() {
         .collect();
     assert_eq!(attach_ids.len(), 1);
     assert_eq!(attach_ids.into_iter().collect::<BTreeSet<_>>(), files);
+}
+
+#[tokio::test]
+async fn multipart_preserves_empty_json_objects() {
+    use serde::Serialize;
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    #[derive(Serialize)]
+    struct Empty {}
+
+    #[derive(Serialize)]
+    struct Optional {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        value: Option<u32>,
+    }
+
+    #[derive(Serialize)]
+    struct TestPayload {
+        empty: Empty,
+        skipped: Optional,
+        array: Vec<u32>,
+        populated: Optional,
+    }
+
+    impl Payload for TestPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for TestPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let mut payload = TestPayload {
+        empty: Empty {},
+        skipped: Optional { value: None },
+        array: Vec::new(),
+        populated: Optional { value: Some(7) },
+    };
+
+    for form in [to_form_ref(&payload).unwrap().await, super::to_form(&mut payload).unwrap().await]
+    {
+        let boundary = form.boundary().to_owned();
+        let mut request =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        let parts = multipart_parts(&body, &boundary);
+        assert_eq!(parts.len(), 4);
+        for (field, expected) in [
+            ("empty", serde_json::json!({})),
+            ("skipped", serde_json::json!({})),
+            ("array", serde_json::json!([])),
+            ("populated", serde_json::json!({"value": 7})),
+        ] {
+            let bytes = &parts[field];
+            let parsed = serde_json::from_slice::<Value>(bytes).unwrap_or_else(|error| {
+                panic!("{field}: {error}: {:?}", String::from_utf8_lossy(bytes))
+            });
+            assert_eq!(parsed, expected, "{field}");
+        }
+    }
 }

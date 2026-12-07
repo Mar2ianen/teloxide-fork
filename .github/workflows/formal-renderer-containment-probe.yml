@@ -42,6 +42,7 @@ jobs:
               cd "$GITHUB_WORKSPACE/verification/utf16"
               cargo lean-rust extract
               cargo lean-rust check
+              (cd lean && lake env lean Proofs/RendererTagOrder.lean)
               python3 -c "import tomllib; x=tomllib.load(open(\"lean-rust.lock\", \"rb\")); m=next(m for m in x[\"model\"] if m[\"rust\"]==\"crate::model_renderer_shared_edge_precedes\"); assert m[\"obligation\"] and all(o[\"status\"]==\"proved\" for o in m[\"obligation\"]), m"
             '
           } 2>&1 | tee "$RUNNER_TEMP/formal-proof-report/check.log"

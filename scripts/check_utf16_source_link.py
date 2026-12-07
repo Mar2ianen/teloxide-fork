@@ -13,6 +13,8 @@ EXPECTED_LINKS = {
     "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
     "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
     "update_policy.rs": "../../../crates/teloxide-core/src/types/update_policy.rs",
+    "parse_mode_policy.rs": "../../../crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
+    "markdown_link_policy.rs": "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
 }
 
 
@@ -25,16 +27,9 @@ def main() -> None:
         fail("usage: check_utf16_source_link.py <repository-root>")
 
     root = Path(sys.argv[1]).resolve()
-    links = {
-        name: (link, root / "crates/teloxide-core/src/types" / name)
-        for name, link in EXPECTED_LINKS.items()
-    }
-    links["markdown_link_policy.rs"] = (
-        "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
-        root / "crates/teloxide/src/utils/markdown/link_destination_policy.rs",
-    )
-    for name, (expected_link, production) in links.items():
+    for name, expected_link in EXPECTED_LINKS.items():
         source_link = root / "verification/utf16/src" / name
+        production = Path(os.path.normpath(source_link.parent / expected_link))
 
         if not source_link.is_symlink():
             fail(f"{source_link} is not a symlink")

@@ -43,3 +43,6 @@ def teloxide_utf16_verification.model_link_url_escape.rs : type_of% @teloxide_ut
 
 @[extern "rs:crate::model_should_apply_default(_,_)"]
 def teloxide_utf16_verification.model_should_apply_default.rs : type_of% @teloxide_utf16_verification.model_should_apply_default := @teloxide_utf16_verification.model_should_apply_default
+
+@[extern "rs:crate::model_message_link(_,_,_)"]
+def teloxide_utf16_verification.model_message_link.rs : type_of% @teloxide_utf16_verification.model_message_link := @teloxide_utf16_verification.model_message_link

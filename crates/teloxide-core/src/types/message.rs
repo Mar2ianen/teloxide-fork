@@ -3330,9 +3330,16 @@ mod getters {
     }
 }
 
+#[path = "message_link_policy.rs"]
+mod message_link_policy;
+
 impl Message {
     fn ordinary_link_id(&self) -> Option<MessageId> {
-        (self.ephemeral_message_id.is_none() && self.receiver_user.is_none()).then_some(self.id)
+        message_link_policy::ordinary_link_markers(
+            self.ephemeral_message_id.is_some(),
+            self.receiver_user.is_some(),
+        )
+        .then_some(self.id)
     }
 
     /// Produces a direct link to this message.
@@ -3372,7 +3379,7 @@ impl Message {
     ) -> Option<Url> {
         use BareChatId::*;
 
-        if message_id.0 <= 0 {
+        if !message_link_policy::positive_link_id(message_id.0) {
             return None;
         }
 
@@ -3450,7 +3457,7 @@ impl Message {
         post_id: MessageId,
         comment_id: MessageId,
     ) -> Option<Url> {
-        if comment_id.0 <= 0 {
+        if !message_link_policy::positive_link_id(comment_id.0) {
             return None;
         }
         Self::url_of(channel_id, channel_username, post_id).map(|mut url| {
@@ -3508,7 +3515,7 @@ impl Message {
         thread_starter_msg_id: MessageId,
         message_id: MessageId,
     ) -> Option<Url> {
-        if thread_starter_msg_id.0 <= 0 {
+        if !message_link_policy::positive_link_id(thread_starter_msg_id.0) {
             return None;
         }
         Self::url_of(chat_id, chat_username, message_id).map(|mut url| {

@@ -919,4 +919,27 @@ def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
   parse_mode_policy.should_apply_default has_entities has_mode
 
+/-- [teloxide_utf16_verification::message_link_policy::ordinary_link_markers]:
+    Source: 'src/message_link_policy.rs', lines 5:0-7:1 -/
+def message_link_policy.ordinary_link_markers
+  (has_ephemeral_id : Bool) (has_receiver : Bool) : Result Bool := do
+  if has_ephemeral_id
+  then ok false
+  else ok (¬ has_receiver)
+
+/-- [teloxide_utf16_verification::message_link_policy::positive_link_id]:
+    Source: 'src/message_link_policy.rs', lines 1:0-3:1 -/
+def message_link_policy.positive_link_id (id : Std.I32) : Result Bool := do
+  ok (id > 0#i32)
+
+/-- [teloxide_utf16_verification::model_message_link]:
+    Source: 'src/lib.rs', lines 307:0-310:1
+    Visibility: public -/
+def model_message_link
+  (id : Std.I32) (ephemeral : Bool) (receiver : Bool) : Result Bool := do
+  let b ← message_link_policy.ordinary_link_markers ephemeral receiver
+  if b
+  then message_link_policy.positive_link_id id
+  else ok false
+
 end teloxide_utf16_verification

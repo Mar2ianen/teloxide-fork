@@ -169,3 +169,11 @@ items = [
 label = "refines"
 spec = "markdown_link_spec.link_url_escape"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_message_link"
+lean_model = "teloxide_utf16_verification.model_message_link"
+items = ["crate::message_link_policy::ordinary_link_markers", "crate::message_link_policy::positive_link_id", "crate::model_message_link"]
+label = "refines"
+spec = "message_link_spec.ordinary"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

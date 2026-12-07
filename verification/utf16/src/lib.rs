@@ -279,7 +279,7 @@ lean_rust::lean! {
 
     -- The canonical JSON encoding of an object with no members is the two
     -- braces, with neither whitespace nor any preceding or following bytes.
-    def empty_object : U16 := 0x7b7d
+    def empty_object : U16 := 31613#u16
     "#
 }
 

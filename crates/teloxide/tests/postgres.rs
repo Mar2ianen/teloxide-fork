@@ -1,3 +1,6 @@
+#[cfg(feature = "atomic-dialogue-storage")]
+mod atomic_dialogue;
+
 use std::{
     fmt::{Debug, Display},
     sync::Arc,
@@ -14,7 +17,7 @@ use teloxide::{
 async fn test_postgres_json() {
     let storage = PostgresStorage::open(
         "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_json",
-        1,
+        2,
         teloxide::dispatching::dialogue::serializer::Json,
     )
     .await
@@ -28,7 +31,7 @@ async fn test_postgres_json() {
 async fn test_postgres_bincode() {
     let storage = PostgresStorage::open(
         "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_bincode",
-        1,
+        2,
         teloxide::dispatching::dialogue::serializer::Bincode,
     )
     .await
@@ -42,7 +45,7 @@ async fn test_postgres_bincode() {
 async fn test_postgres_cbor() {
     let storage = PostgresStorage::open(
         "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_cbor",
-        1,
+        2,
         teloxide::dispatching::dialogue::serializer::Cbor,
     )
     .await
@@ -67,6 +70,9 @@ where
     <S as Serializer<Dialogue>>::Error: Debug + Display,
 {
     test_dialogues!(storage, None, None, None);
+
+    #[cfg(feature = "atomic-dialogue-storage")]
+    atomic_dialogue::assert_atomic_contract(storage.clone()).await;
 
     Arc::clone(&storage).update_dialogue(ChatId(1), "ABC".to_owned()).await.unwrap();
     Arc::clone(&storage).update_dialogue(ChatId(11), "DEF".to_owned()).await.unwrap();

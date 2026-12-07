@@ -75,3 +75,33 @@ where
         Box::pin(async move { Ok(self.map.lock().await.get(&chat_id).map(ToOwned::to_owned)) })
     }
 }
+
+#[cfg(feature = "atomic-dialogue-storage")]
+impl<D> super::AtomicStorage<D> for InMemStorage<D>
+where
+    D: Clone + Send + 'static,
+{
+    fn insert_dialogue_if_absent(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        dialogue: D,
+    ) -> BoxFuture<'static, Result<bool, Self::Error>>
+    where
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            let inserted = {
+                use std::collections::hash_map::Entry;
+                let mut map = self.map.lock().await;
+                match map.entry(chat_id) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(dialogue);
+                        true
+                    }
+                    Entry::Occupied(_) => false,
+                }
+            };
+            Ok(inserted)
+        })
+    }
+}

@@ -95,6 +95,47 @@ pub trait Storage<D> {
     }
 }
 
+/// An optional storage capability for atomic conditional insertion.
+///
+/// Implementations must perform the absence check and insertion as one
+/// indivisible operation on the storage key, including across independent
+/// connections to the same backend. A default read-then-write implementation
+/// would violate this contract and is deliberately not provided.
+#[cfg(feature = "atomic-dialogue-storage")]
+pub trait AtomicStorage<D>: Storage<D> {
+    /// Inserts `dialogue` only if no value is stored for `chat_id`.
+    ///
+    /// Returns true if inserted, false if a value already existed. Existing
+    /// values are never replaced, even if they cannot be decoded. A candidate
+    /// may be serialized before checking existence. An error or cancellation
+    /// can leave the outcome unknown for a remote backend; no automatic retry
+    /// is performed. A later update or removal may supersede a successful
+    /// insertion.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn insert_dialogue_if_absent(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        dialogue: D,
+    ) -> BoxFuture<'static, Result<bool, Self::Error>>
+    where
+        D: Send + 'static;
+
+    /// Erases the error type while retaining the atomic capability.
+    #[must_use]
+    fn erase_atomic(self: Arc<Self>) -> Arc<ErasedAtomicStorage<D>>
+    where
+        Self: Sized + Send + Sync + 'static,
+        Self::Error: std::error::Error + Send + Sync + 'static,
+    {
+        Arc::new(Eraser(self))
+    }
+}
+
+/// A storage with an erased error type and atomic conditional insertion.
+#[cfg(feature = "atomic-dialogue-storage")]
+pub type ErasedAtomicStorage<D> =
+    dyn AtomicStorage<D, Error = Box<dyn std::error::Error + Send + Sync>> + Send + Sync;
+
 struct Eraser<S>(Arc<S>);
 
 impl<D, S> Storage<D> for Eraser<S>
@@ -136,6 +177,26 @@ where
         Box::pin(
             async move { Arc::clone(&self.0).get_dialogue(chat_id).await.map_err(|e| e.into()) },
         )
+    }
+}
+
+#[cfg(feature = "atomic-dialogue-storage")]
+impl<D, S> AtomicStorage<D> for Eraser<S>
+where
+    S: AtomicStorage<D> + Send + Sync + 'static,
+    S::Error: std::error::Error + Send + Sync + 'static,
+{
+    fn insert_dialogue_if_absent(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        dialogue: D,
+    ) -> BoxFuture<'static, Result<bool, Self::Error>>
+    where
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            Arc::clone(&self.0).insert_dialogue_if_absent(chat_id, dialogue).await.map_err(|e| e.into())
+        })
     }
 }
 

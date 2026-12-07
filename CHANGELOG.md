@@ -6,6 +6,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+
+- Opt-in `atomic-dialogue-storage`: conditional insert without overwriting an
+  existing dialogue, and explicit atomic initialization via
+  `Dialogue::get_or_default_atomic`. Existing `Storage` implementations and
+  dialogue handlers retain their existing behavior.
+
 ### Changed
 
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

@@ -205,6 +205,63 @@ where
     }
 }
 
+/// Errors from atomic default initialization.
+#[cfg(feature = "atomic-dialogue-storage")]
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum AtomicInitError<E> {
+    /// A storage operation failed.
+    #[error("dialogue storage error: {0}")]
+    Storage(#[source] E),
+    /// A competing insertion won, but the subsequent read found no state.
+    #[error("dialogue disappeared during initialization")]
+    ConcurrentRemoval,
+}
+
+#[cfg(feature = "atomic-dialogue-storage")]
+impl<D, S> Dialogue<D, S>
+where
+    D: Send + 'static,
+    S: AtomicStorage<D> + ?Sized,
+{
+    /// Inserts a state only if the dialogue is absent.
+    ///
+    /// See [`AtomicStorage::insert_dialogue_if_absent`] for the atomicity and
+    /// cancellation contract.
+    pub async fn insert_if_absent(&self, state: D) -> Result<bool, S::Error> {
+        self.storage.clone().insert_dialogue_if_absent(self.chat_id, state).await
+    }
+
+    /// Returns the existing state or conditionally initializes a fresh default.
+    ///
+    /// A read hit never constructs a default. On a miss, the candidate is
+    /// constructed once per call; competing initializers may construct different
+    /// candidates, but only one can insert while the key remains present.
+    /// The winner returns its candidate (a clone was passed to storage); a
+    /// losing initializer reads the current state. This assumes ordinary
+    /// semantic-preserving Clone and serializer behavior.
+    ///
+    /// A concurrent removal between a lost insertion and the read is reported
+    /// as [`AtomicInitError::ConcurrentRemoval`]. No automatic retries or
+    /// destructive recovery on storage errors are performed. This method does
+    /// not make subsequent dialogue updates transactional.
+    pub async fn get_or_default_atomic(&self) -> Result<D, AtomicInitError<S::Error>>
+    where
+        D: Default + Clone,
+    {
+        if let Some(state) = self.get().await.map_err(AtomicInitError::Storage)? {
+            return Ok(state);
+        }
+
+        let candidate = D::default();
+        if self.insert_if_absent(candidate.clone()).await.map_err(AtomicInitError::Storage)? {
+            return Ok(candidate);
+        }
+
+        self.get().await.map_err(AtomicInitError::Storage)?.ok_or(AtomicInitError::ConcurrentRemoval)
+    }
+}
+
 /// Enters a dialogue context.
 ///
 /// If `TELOXIDE_DIALOGUE_BEHAVIOUR` environmental variable exists and is equal

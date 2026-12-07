@@ -49,6 +49,8 @@ postgres-storage-nativetls = [
 ]
 postgres-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
 redis-storage = ["deadpool-redis"]
+# Opt-in atomic conditional dialogue initialization.
+atomic-dialogue-storage = []
 
 cbor-serializer = ["serde_cbor"]
 bincode-serializer = ["bincode"]
@@ -80,6 +82,7 @@ full = [
     # "sqlite-storage-rustls" is explicitly ommited here,
     # since it conflicts with "sqlite-storage-nativetls"
     "redis-storage",
+    "atomic-dialogue-storage",
     "postgres-storage-nativetls",
     "cbor-serializer",
     "bincode-serializer",

@@ -1,3 +1,6 @@
+#[cfg(feature = "atomic-dialogue-storage")]
+mod atomic_dialogue;
+
 use std::{
     fmt::{Debug, Display},
     fs,
@@ -63,6 +66,9 @@ where
     <S as Serializer<Dialogue>>::Error: Debug + Display,
 {
     test_dialogues!(storage, None, None, None);
+
+    #[cfg(feature = "atomic-dialogue-storage")]
+    atomic_dialogue::assert_atomic_contract(storage.clone()).await;
 
     Arc::clone(&storage).update_dialogue(ChatId(1), "ABC".to_owned()).await.unwrap();
     Arc::clone(&storage).update_dialogue(ChatId(11), "DEF".to_owned()).await.unwrap();

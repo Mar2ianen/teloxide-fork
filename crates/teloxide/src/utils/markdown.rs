@@ -4,6 +4,9 @@
 
 use teloxide_core::types::{User, UserId};
 
+mod link_destination_policy;
+use link_destination_policy::link_url_escape;
+
 pub(super) const ESCAPE_CHARS: [char; 19] = [
     '\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
 ];
@@ -85,11 +88,21 @@ pub fn strike(s: &str) -> String {
 
 /// Builds an inline link with an anchor.
 ///
-/// Escapes `)` and ``` characters inside the link url.
+/// Escapes closing parentheses, backslashes, and backticks inside the URL.
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn link(url: &str, text: &str) -> String {
-    format!("[{}]({})", text, escape_link_url(url))
+    let capacity = escaped_link_url_len(url)
+        .checked_add(text.len())
+        .and_then(|len| len.checked_add(4)) // [, ](, )
+        .expect("MarkdownV2 link is too long");
+    let mut output = String::with_capacity(capacity);
+    output.push('[');
+    output.push_str(text);
+    output.push_str("](");
+    append_escaped_link_url(&mut output, url);
+    output.push(')');
+    output
 }
 
 /// Builds an inline user mention link with an anchor.
@@ -142,18 +155,33 @@ pub fn escape(s: &str) -> String {
     })
 }
 
-/// Escapes all markdown special characters specific for the inline link URL
-/// (``` and `)`).
+/// Escapes closing parentheses and backslashes in a MarkdownV2 link
+/// destination. Backticks are also escaped to preserve the existing output
+/// convention.
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn escape_link_url(s: &str) -> String {
-    s.chars().fold(String::with_capacity(s.len()), |mut s, c| {
-        if ['`', ')'].contains(&c) {
-            s.push('\\');
+    let mut output = String::with_capacity(escaped_link_url_len(s));
+    append_escaped_link_url(&mut output, s);
+    output
+}
+
+fn escaped_link_url_len(url: &str) -> usize {
+    let extra = url.bytes().filter(|&byte| link_url_escape(byte)).count();
+    url.len().checked_add(extra).expect("escaped MarkdownV2 URL is too long")
+}
+
+fn append_escaped_link_url(output: &mut String, url: &str) {
+    let mut start = 0;
+    for (index, byte) in url.bytes().enumerate() {
+        if link_url_escape(byte) {
+            // Escapable bytes are ASCII, so these indices are UTF-8 boundaries.
+            output.push_str(&url[start..index]);
+            output.push('\\');
+            start = index;
         }
-        s.push(c);
-        s
-    })
+    }
+    output.push_str(&url[start..]);
 }
 
 /// Escapes all markdown special characters specific for the code block (``` and
@@ -277,6 +305,20 @@ mod tests {
     }
 
     #[test]
+    fn link_and_url_helper_preserve_the_same_destination_bytes() {
+        for (url, escaped) in [
+            ("", ""),
+            ("https://example.com/plain", "https://example.com/plain"),
+            ("https://example.com/🪐/ёж", "https://example.com/🪐/ёж"),
+            (r"🪐)\`é\)", r"🪐\)\\\`é\\\)"),
+            (r"\)", r"\\\)"),
+        ] {
+            assert_eq!(escape_link_url(url), escaped, "{url:?}");
+            assert_eq!(link(url, "🦀*label*"), format!("[🦀*label*]({escaped})"), "{url:?}");
+        }
+    }
+
+    #[test]
     fn test_escape_link_url() {
         assert_eq!(
             escape_link_url(r"https://en.wikipedia.org/wiki/Development+(Software)"),
@@ -286,7 +328,49 @@ mod tests {
             escape_link_url(r"https://en.wikipedia.org/wiki/`"),
             r"https://en.wikipedia.org/wiki/\`"
         );
-        assert_eq!(escape_link_url(r"_*[]()~`#+-=|{}.!\"), r"_*[](\)~\`#+-=|{}.!\");
+        assert_eq!(escape_link_url(r"_*[]()~`#+-=|{}.!\"), r"_*[](\)~\`#+-=|{}.!\\");
+    }
+
+    #[test]
+    fn inline_link_keeps_visible_markup_and_escapes_the_destination() {
+        assert_eq!(
+            link(r"https://example.com/a\b)", "*label*"),
+            r"[*label*](https://example.com/a\\b\))",
+        );
+        assert_eq!(
+            link("https://example.com?q=1", "*label*"),
+            "[*label*](https://example.com?q=1)"
+        );
+    }
+
+    #[test]
+    fn encoded_link_destination_round_trips() {
+        // Model the documented destination grammar independently of the encoder.
+        fn decode(s: &str) -> Option<String> {
+            let mut chars = s.chars();
+            let mut output = String::new();
+            while let Some(c) = chars.next() {
+                match c {
+                    '\\' => output.push(chars.next().filter(|c| matches!(c, '\x01'..='\x7e'))?),
+                    ')' => return None,
+                    _ => output.push(c),
+                }
+            }
+            Some(output)
+        }
+
+        let alphabet = ('\x01'..='\x7e').chain(['é', '🦀']);
+        assert_eq!(decode(&escape_link_url("")).as_deref(), Some(""));
+        for a in alphabet.clone() {
+            for b in alphabet.clone() {
+                let plain = String::from_iter([a, b]);
+                assert_eq!(
+                    decode(&escape_link_url(&plain)).as_deref(),
+                    Some(plain.as_str()),
+                    "input {plain:?}",
+                );
+            }
+        }
     }
 
     #[test]

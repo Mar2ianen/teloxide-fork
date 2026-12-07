@@ -475,35 +475,39 @@ where
         loop {
             self.remove_inactive_workers_if_needed().await;
 
-            let res = future::select(stream.next(), pin!(self.state.wait_for_changes()))
+            // A recorded stop wins over the next update even when the
+            // listener is always ready: the canonical state is checked
+            // synchronously before the stream is polled at all, so an eager
+            // listener cannot starve the shutdown observation.
+            if stop_token.is_some() && self.state.is_shutting_down() {
+                log::debug!("Start shutting down dispatching...");
+                stop_token.take().expect("the stop token is present").stop();
+                // The stop has been requested; the listener winds down from
+                // here. The rest of the stream is awaited directly: the stop
+                // observation is level-triggered, so re-selecting it would
+                // resolve immediately on every remaining iteration and spin
+                // this loop hot.
+                while let Some(upd) = stream.next().await {
+                    self.process_update(upd, &update_listener_error_handler).await;
+                    self.remove_inactive_workers_if_needed().await;
+                }
+                break;
+            }
+
+            // The stop observation is the first select operand, so a stop
+            // recorded before this poll is observed before the next update
+            // is taken; an update already taken is still processed.
+            let res = future::select(pin!(self.state.wait_for_changes()), stream.next())
                 .map(either)
                 .await
                 .map_either(|l| l.0, |r| r.0);
 
             match res {
-                Either::Left(upd) => match upd {
+                Either::Left(()) => continue,
+                Either::Right(upd) => match upd {
                     Some(upd) => self.process_update(upd, &update_listener_error_handler).await,
                     None => break,
                 },
-                Either::Right(()) => {
-                    if self.state.is_shutting_down() {
-                        if let Some(token) = stop_token.take() {
-                            log::debug!("Start shutting down dispatching...");
-                            token.stop();
-                            // The stop has been requested; the listener winds
-                            // down from here. The rest of the stream is
-                            // awaited directly: the stop observation is
-                            // level-triggered, so re-selecting it would
-                            // resolve immediately on every remaining
-                            // iteration and spin this loop hot.
-                            while let Some(upd) = stream.next().await {
-                                self.process_update(upd, &update_listener_error_handler).await;
-                                self.remove_inactive_workers_if_needed().await;
-                            }
-                            break;
-                        }
-                    }
-                }
             }
         }
 
@@ -1844,13 +1848,36 @@ mod tests {
     struct MockApiServer {
         url: url::Url,
         stop: Arc<AtomicBool>,
-        handle: thread::JoinHandle<()>,
+        accept_handle: Option<thread::JoinHandle<()>>,
+        /// Connection threads spawned so far, joined on teardown so that no
+        /// mock thread outlives the test.
+        connections: Arc<Mutex<Vec<thread::JoinHandle<()>>>>,
     }
 
     impl MockApiServer {
-        fn stop(self) {
+        fn stop(mut self) {
             self.stop.store(true, Ordering::Relaxed);
-            self.handle.join().expect("the mock api server thread panicked");
+            self.accept_handle
+                .take()
+                .expect("the mock api accept thread handle is present")
+                .join()
+                .expect("the mock api accept thread panicked");
+            let mut connections = self.connections.lock().expect("test mutex is not poisoned");
+            for handle in connections.drain(..) {
+                handle.join().expect("a mock api connection thread panicked");
+            }
+        }
+    }
+
+    impl Drop for MockApiServer {
+        // A panicking test must not leave the accept thread running; the
+        // connection threads are bounded by the idle deadline in
+        // `serve_one_connection` and finish on their own.
+        fn drop(&mut self) {
+            self.stop.store(true, Ordering::Relaxed);
+            if let Some(handle) = self.accept_handle.take() {
+                let _ = handle.join();
+            }
         }
     }
 
@@ -1860,7 +1887,9 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let stop_for_thread = Arc::clone(&stop);
         let listener_for_thread = Arc::clone(&listener);
-        let handle = thread::spawn(move || {
+        let connections: Arc<Mutex<Vec<thread::JoinHandle<()>>>> = Arc::default();
+        let connections_for_thread = Arc::clone(&connections);
+        let accept_handle = thread::spawn(move || {
             listener_for_thread
                 .set_nonblocking(true)
                 .expect("set the mock api listener nonblocking");
@@ -1879,15 +1908,20 @@ mod tests {
                 // Serve connections concurrently: the client may keep an
                 // idle pooled connection open, and a sequential accept loop
                 // would stall the next request on it. Each connection thread
-                // is bounded by the idle timeout in `serve_one_connection`.
+                // is bounded by the idle deadline in `serve_one_connection`.
                 let state = Arc::clone(&state);
-                thread::spawn(move || serve_one_connection(stream, state));
+                let handle = thread::spawn(move || serve_one_connection(stream, state));
+                let mut connections =
+                    connections_for_thread.lock().expect("test mutex is not poisoned");
+                connections.retain(|handle| !handle.is_finished());
+                connections.push(handle);
             }
         });
         MockApiServer {
             url: url::Url::parse(&format!("http://{addr}/")).expect("mock api url"),
             stop,
-            handle,
+            accept_handle: Some(accept_handle),
+            connections,
         }
     }
 
@@ -1898,18 +1932,22 @@ mod tests {
 
         let mut buf = Vec::new();
         let mut chunk = [0_u8; 4096];
-        let opened = std::time::Instant::now();
+        let mut last_progress = std::time::Instant::now();
         let head_end = loop {
             match stream.read(&mut chunk) {
                 Ok(0) => return,
-                Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                Ok(n) => {
+                    buf.extend_from_slice(&chunk[..n]);
+                    last_progress = std::time::Instant::now();
+                }
                 Err(err)
                     if err.kind() == std::io::ErrorKind::WouldBlock
                         || err.kind() == std::io::ErrorKind::TimedOut =>
                 {
-                    // Give up on a connection that never sends anything: an
-                    // HTTP client may keep one pooled and idle.
-                    if buf.is_empty() && opened.elapsed() > Duration::from_secs(2) {
+                    // Give up on a connection that stopped making progress:
+                    // an HTTP client may keep one pooled and idle, and a
+                    // partial header must not wait forever either.
+                    if last_progress.elapsed() > Duration::from_secs(2) {
                         return;
                     }
                     continue;
@@ -2088,6 +2126,117 @@ mod tests {
             *seen_updates.lock().expect("test mutex is not poisoned"),
             vec![UpdateId(1), UpdateId(2)]
         );
+
+        server.stop();
+    }
+
+    /// An update listener whose stream is continuously ready: every poll
+    /// immediately yields the next update, until the stop token handed out by
+    /// [`crate::update_listeners::UpdateListener::stop_token`] is fired. It
+    /// models an eager update source that starves a shutdown check which
+    /// polls the update stream before the stop observation.
+    ///
+    /// The stream yields clones of a single pre-deserialized prototype: the
+    /// JSON deserializer must not run on the dispatcher's poll stack, where
+    /// the large debug-build frames of the dispatch cycle leave little room
+    /// for its recursion.
+    struct AlwaysReadyListener {
+        stop_token: crate::stop::StopToken,
+        stopped: std::sync::Arc<crate::stop::StopFlag>,
+        prototype: Update,
+    }
+
+    impl AlwaysReadyListener {
+        fn new() -> Self {
+            let (stop_token, flag) = crate::stop::mk_stop_token();
+            Self { stop_token, stopped: std::sync::Arc::new(flag), prototype: update(0) }
+        }
+    }
+
+    impl crate::update_listeners::UpdateListener for AlwaysReadyListener {
+        type Err = Infallible;
+
+        fn stop_token(&mut self) -> crate::stop::StopToken {
+            self.stop_token.clone()
+        }
+    }
+
+    impl<'a> crate::update_listeners::AsUpdateStream<'a> for AlwaysReadyListener {
+        type StreamErr = Infallible;
+        type Stream =
+            std::pin::Pin<Box<dyn futures::Stream<Item = Result<Update, Infallible>> + Send + 'a>>;
+
+        fn as_stream(&'a mut self) -> Self::Stream {
+            let stopped = std::sync::Arc::clone(&self.stopped);
+            let prototype = self.prototype.clone();
+            Box::pin(futures::stream::unfold(
+                (stopped, prototype, 1_u32),
+                |(stopped, prototype, id)| async move {
+                    if stopped.is_stopped() {
+                        None
+                    } else {
+                        let mut upd = prototype.clone();
+                        upd.id = UpdateId(id);
+                        Some((Ok(upd), (stopped, prototype, id + 1)))
+                    }
+                },
+            ))
+        }
+    }
+
+    /// An always-ready update listener must not starve the shutdown
+    /// observation: a recorded stop wins over the next ready update, the stop
+    /// token is fired, the listener winds down, and the dispatch cycle —
+    /// including its admitted updates — finishes within bounded time.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn shutdown_is_observed_despite_an_always_ready_listener() {
+        let state = Arc::new(Mutex::new(MockApiState {
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        }));
+        let server = spawn_mock_api(Arc::clone(&state));
+        let bot = Bot::new("123:test").set_api_url(server.url.clone());
+
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let dispatcher =
+            Dispatcher::builder(bot.clone(), recording_handler(Arc::clone(&seen_updates))).build();
+        let token = dispatcher.shutdown_token();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let cycle = {
+            let mut dispatcher = dispatcher;
+            tokio::spawn(async move {
+                dispatcher
+                    .dispatch_with_listener(AlwaysReadyListener::new(), listener_error_handler)
+                    .await;
+            })
+        };
+
+        // The eager listener floods updates; wait until at least one has been
+        // processed, then request the shutdown while the flood continues.
+        wait_until_io(|| !seen_updates.lock().expect("test mutex is not poisoned").is_empty())
+            .await;
+        let shutdown = token.shutdown().expect("the dispatcher is running");
+
+        tokio::time::timeout(Duration::from_secs(5), shutdown)
+            .await
+            .expect("the shutdown future must resolve despite an always-ready listener");
+        tokio::time::timeout(Duration::from_secs(5), cycle)
+            .await
+            .expect("the dispatch cycle must finish in time")
+            .expect("the dispatch task panicked");
+
+        // Every admitted update was processed: the recorded ids are the
+        // contiguous range `1..=n`, with no gaps and no duplicates.
+        let seen = seen_updates.lock().expect("test mutex is not poisoned").clone();
+        let mut sorted = seen.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), seen.len(), "no update may be processed twice");
+        let expected: Vec<UpdateId> = (1..=seen.len() as u32).map(UpdateId).collect();
+        assert_eq!(sorted, expected, "no admitted update may be lost");
 
         server.stop();
     }

@@ -36,13 +36,15 @@ impl ShutdownToken {
     /// wait on the same shutdown concurrently.
     ///
     /// The returned future keeps the token's lifetime (it must not outlive
-    /// the token it was created from) and is `Send`/`Sync` when the token is.
+    /// the token it was created from). Its auto-trait bounds follow the
+    /// concrete opaque type and are pinned by the dispatcher's own usage;
+    /// no additional `Sync` guarantee is promised here.
     ///
-    /// Completion is tied to the dispatcher calling [`Self::done_internal`]
-    /// when its dispatch cycle ends. If the dispatching task is cancelled
-    /// before that, the future stays pending; the token and its state live
-    /// as long as any [`ShutdownToken`] clone does, so the future itself
-    /// never observes a closed channel.
+    /// Completion is tied to the dispatcher returning from its dispatch
+    /// cycle. If the dispatching task is cancelled before that, the future
+    /// stays pending; the token and its state live as long as any
+    /// [`ShutdownToken`] clone does, so the future itself never observes a
+    /// closed channel.
     pub fn shutdown(&self) -> Result<impl Future<Output = ()> + '_, IdleShutdownError> {
         let state: &Arc<DispatcherState> = &self.dispatcher_state;
 
@@ -250,11 +252,11 @@ mod tests {
         assert_eq!(token.dispatcher_state.completions(), 1);
     }
 
-    /// The transition race that previously lost completions: a shutdown
-    /// admitted before `done` runs, whose target is captured after `done`
-    /// finished, must still resolve — admission and target capture are one
-    /// atomic transition, so the captured target is the completion `done`
-    /// has just recorded.
+    /// Boundary test: an admission interleaved between the start of a
+    /// dispatch cycle and its `done` — whose target is captured after
+    /// `done` finished — must still resolve. Admission and target capture
+    /// are one atomic transition, so the captured target is the completion
+    /// `done` has just recorded.
     #[tokio::test]
     async fn completion_between_admission_and_first_poll_resolves() {
         let token = ShutdownToken::new();
@@ -405,8 +407,9 @@ mod tests {
         assert!(matches!(futures::poll!(wait.as_mut()), Poll::Ready(())));
     }
 
-    /// A stop requested while an observer is parked mid-wait resolves it,
-    /// including when the request races the observer's registration.
+    /// Boundary test: a stop requested while an observer is parked mid-wait
+    /// resolves it, including when the request interleaves with the
+    /// observer's registration.
     #[tokio::test]
     async fn wait_for_changes_observes_a_stop_requested_while_waiting() {
         use std::task::Poll;
@@ -421,5 +424,67 @@ mod tests {
 
         drop(token.shutdown().expect("the dispatcher is running"));
         assert!(matches!(futures::poll!(wait.as_mut()), Poll::Ready(())));
+    }
+
+    /// Concurrency evidence for the lifecycle lock invariants: admissions,
+    /// joins and completions interleaved across threads must never lose a
+    /// waiter. Every admitted future resolves, the completion count never
+    /// exceeds the number of admissions, and the final phase is `Idle`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_admission_join_and_completion_never_lose_a_waiter() {
+        use std::{
+            sync::atomic::{AtomicU64, Ordering},
+            time::Duration,
+        };
+
+        const WAITERS: usize = 8;
+        const ADMISSIONS_PER_WAITER: usize = 200;
+
+        let token = ShutdownToken::new();
+        let admissions = Arc::new(AtomicU64::new(0));
+
+        // Back-to-back dispatch cycles, each ending in `done`, while
+        // waiters admit concurrently from other threads.
+        let dispatcher = tokio::spawn({
+            let token = token.clone();
+            async move {
+                for _ in 0..WAITERS * ADMISSIONS_PER_WAITER / 4 {
+                    token.start_dispatching();
+                    tokio::task::yield_now().await;
+                    token.done();
+                }
+            }
+        });
+
+        let mut waiters = Vec::new();
+        for _ in 0..WAITERS {
+            let token = token.clone();
+            let admissions = Arc::clone(&admissions);
+            waiters.push(tokio::spawn(async move {
+                for _ in 0..ADMISSIONS_PER_WAITER {
+                    if let Ok(future) = token.shutdown() {
+                        admissions.fetch_add(1, Ordering::Relaxed);
+                        future.await;
+                    }
+                }
+            }));
+        }
+
+        tokio::time::timeout(Duration::from_secs(30), async move {
+            dispatcher.await.expect("the dispatcher task must not panic");
+            for waiter in waiters {
+                waiter.await.expect("a waiter task must not panic");
+            }
+        })
+        .await
+        .expect("admitted shutdown futures must resolve without hanging");
+
+        let completions = token.dispatcher_state.completions();
+        assert!(completions > 0, "at least one cycle must have completed a shutdown");
+        assert!(
+            completions <= admissions.load(Ordering::Relaxed),
+            "completions must never exceed admissions"
+        );
+        assert!(!token.is_shutting_down(), "every cycle must have ended in `done`");
     }
 }

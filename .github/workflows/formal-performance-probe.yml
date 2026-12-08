@@ -1,0 +1,93 @@
+name: Formal stage timings (experiment)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/formal-performance-probe.yml
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/formal-stage-timings'
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      BASE: 9d0898393756b9893653c1d6ed507d6888dd7cf3
+      LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Time the same source, first cold and then warm
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          /usr/bin/time --version | head -n 1
+          nproc
+          export TIMINGS="$RUNNER_TEMP/formal-timings.tsv"
+          export PROFILE_COMMANDS="$RUNNER_TEMP/profile-formal.sh"
+          cat >"$PROFILE_COMMANDS" <<'SH'
+          set -euo pipefail
+          time_phase() {
+            local label=$1
+            shift
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND $label %e %U %S %M %x" "$@"
+          }
+          tool_dir=$(time_phase tool-closure nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")
+          export PATH="$tool_dir/bin:$PATH"
+          export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+          test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+          rustc --version
+          # Optional child timing: tools invoked by absolute path won't hit
+          # these wrappers. Missing rows must not be interpreted as zero time.
+          wrapper_dir="$RUNNER_TEMP/timed-formal-bins"
+          mkdir -p "$wrapper_dir"
+          for binary in charon aeneas lake; do
+            original=$(type -P "$binary") || continue
+            {
+              printf '#!/usr/bin/env bash\n'
+              printf 'exec /usr/bin/time -a -o "$TIMINGS" -f "$ROUND child-%s %%e %%U %%S %%M %%x" %q "$@"\n' "$binary" "$original"
+            } > "$wrapper_dir/$binary"
+            chmod +x "$wrapper_dir/$binary"
+          done
+          export PATH="$wrapper_dir:$PATH"
+          cd "$GITHUB_WORKSPACE/verification/utf16"
+          time_phase extract cargo lean-rust extract
+          time_phase check cargo lean-rust check
+          time_phase normalize python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+          time_phase obligations python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+          time_phase sources python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
+          time_phase proved-build env LEAN_RUST_REQUIRE=proved cargo build --locked
+          time_phase axiom-audit python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          SH
+          : >"$TIMINGS"
+          for ROUND in cold warm; do
+            export ROUND
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND nix-shell %e %U %S %M %x" \
+              nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command true
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" \
+              nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
+          done
+      - name: Show measurements, including on failure
+        if: always()
+        shell: bash
+        run: |
+          file="$RUNNER_TEMP/formal-timings.tsv"
+          if [[ -s "$file" ]]; then
+            {
+              printf 'Round | Phase | Wall s | User s | System s | Peak RSS KiB | Exit\n'
+              printf '%s\n' '--- | --- | ---: | ---: | ---: | ---: | ---:'
+              awk 'NF == 7 {print $1" | "$2" | "$3" | "$4" | "$5" | "$6" | "$7}' "$file"
+            } >> "$GITHUB_STEP_SUMMARY"
+            cat "$file"
+          fi

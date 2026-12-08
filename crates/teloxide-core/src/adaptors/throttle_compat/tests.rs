@@ -563,6 +563,7 @@ impl Requester for FakeBot {
 #[derive(Clone, Debug)]
 struct StatefulError {
     retry_calls: Arc<AtomicUsize>,
+    request_lifetime: Option<std::sync::Weak<()>>,
 }
 
 impl std::fmt::Display for StatefulError {
@@ -575,6 +576,12 @@ impl std::error::Error for StatefulError {}
 
 impl AsResponseParameters for StatefulError {
     fn retry_after(&self) -> Option<Seconds> {
+        if let Some(lifetime) = &self.request_lifetime {
+            assert!(
+                lifetime.upgrade().is_some(),
+                "inner request dropped before retry classification"
+            );
+        }
         if self.retry_calls.fetch_add(1, Ordering::SeqCst) == 0 {
             Some(Seconds::from_seconds(10))
         } else {
@@ -596,6 +603,7 @@ struct StatefulRequest<P: Payload> {
     send_ref_result: Result<P::Output, StatefulError>,
     executions: Arc<AtomicUsize>,
     retry_calls: Arc<AtomicUsize>,
+    lifetime: Option<Arc<()>>,
 }
 
 impl<P: Payload> HasPayload for StatefulRequest<P> {
@@ -623,6 +631,7 @@ where
             executions: self.executions,
             retry_calls: self.retry_calls,
             result: self.send_ref_result,
+            request_lifetime: self.lifetime.as_ref().map(Arc::downgrade),
             _payload: PhantomData,
         }
     }
@@ -632,6 +641,7 @@ where
             executions: self.executions.clone(),
             retry_calls: self.retry_calls.clone(),
             result: self.send_ref_result.clone(),
+            request_lifetime: self.lifetime.as_ref().map(Arc::downgrade),
             _payload: PhantomData,
         }
     }
@@ -653,6 +663,7 @@ struct StatefulSend<P: Payload> {
     executions: Arc<AtomicUsize>,
     retry_calls: Arc<AtomicUsize>,
     result: Result<P::Output, StatefulError>,
+    request_lifetime: Option<std::sync::Weak<()>>,
     _payload: PhantomData<fn() -> P>,
 }
 
@@ -667,7 +678,10 @@ where
     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         if this.executions.fetch_add(1, Ordering::SeqCst) == 0 {
-            Poll::Ready(Err(StatefulError { retry_calls: this.retry_calls.clone() }))
+            Poll::Ready(Err(StatefulError {
+                retry_calls: this.retry_calls.clone(),
+                request_lifetime: this.request_lifetime.clone(),
+            }))
         } else {
             Poll::Ready(this.result.clone())
         }
@@ -693,6 +707,7 @@ impl Requester for StatefulBot {
             send_ref_result: Ok(fake_message(2)),
             executions: Arc::new(AtomicUsize::new(0)),
             retry_calls: Arc::new(AtomicUsize::new(0)),
+            lifetime: None,
         }
     }
 
@@ -2170,6 +2185,27 @@ async fn compat_cloned_no_retry_owned_send_uses_inner_send_ref() {
         tokio::time::timeout(Duration::from_secs(1), request.send()).await.unwrap().unwrap();
     drop(clone);
     assert_eq!(output.id.0, 2, "cloned + owned + retry=false -> inner send_ref");
+    actor_task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn compat_shared_no_retry_keeps_request_alive_during_classification() {
+    let settings = Settings { limits: default_limits(), ..<_>::default() }.no_retry();
+    let (compat, actor) = ThrottleCompat::with_settings(StatefulBot, settings);
+    let actor_task = tokio::spawn(actor);
+    let mut request = compat.send_message("x").chat_id(ChatId(1));
+
+    let lifetime = Arc::new(());
+    let probe = Arc::downgrade(&lifetime);
+    Arc::get_mut(&mut request.request).unwrap().lifetime = Some(lifetime);
+
+    // Keep only the shared send future alive. The inner request is required
+    // through the response-parameter callback, not merely through send_ref.
+    let send = request.send_ref();
+    drop(request);
+    let error = tokio::time::timeout(Duration::from_secs(1), send).await.unwrap().unwrap_err();
+    assert_eq!(error.retry_calls.load(Ordering::SeqCst), 1);
+    assert!(probe.upgrade().is_none(), "inner request remains after send completes");
     actor_task.abort();
 }
 

@@ -259,6 +259,8 @@ where
         // With retries off the request is terminal and can be consumed.
         // On the retry path it stays intact across every new admission.
         if !retry {
+            // Keep a shared request alive until finish_attempt has called the
+            // error's response-parameter hook. send_once would drop it early.
             let outcome = match request {
                 ShareableRequest::Shared(ref shared) => shared.send_ref().await,
                 ShareableRequest::Owned(owned) => owned.await,

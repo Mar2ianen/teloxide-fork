@@ -1,9 +1,18 @@
 //! Additions to [`Bot`].
 //!
 //! [`Bot`]: crate::Bot
-use futures::stream::{self, Stream, StreamExt};
+use futures::{
+    future,
+    stream::{Stream, StreamExt},
+};
 
 use crate::{prelude::*, types::*};
+
+mod star_transactions;
+
+#[cfg(feature = "star-transaction-stream")]
+#[cfg_attr(all(docsrs, feature = "nightly"), doc(cfg(feature = "star-transaction-stream")))]
+pub use star_transactions::StarTransactionStreamError;
 
 /// Syntax sugar for [`Message`] manipulations.
 ///
@@ -111,7 +120,29 @@ pub trait BotMessagesExt: Requester {
     where
         C: Into<Recipient>;
 
+    /// Streams Star transactions in the order returned by Telegram.
+    ///
+    /// The stream stops at the first empty page or error, without reporting the
+    /// error.
+    #[cfg_attr(
+        feature = "star-transaction-stream",
+        doc = "Use [`Self::try_iter_star_transactions`] to distinguish an error from normal \
+               completion."
+    )]
     fn iter_star_transactions(&self) -> impl Stream<Item = StarTransaction>;
+
+    /// Streams Star transactions in the order returned by Telegram until an
+    /// empty page.
+    ///
+    /// After yielding any transactions from the last successful page, reports a
+    /// request error or offset overflow once and terminates without retrying.
+    ///
+    /// Available with the `star-transaction-stream` feature.
+    #[cfg(feature = "star-transaction-stream")]
+    #[cfg_attr(all(docsrs, feature = "nightly"), doc(cfg(feature = "star-transaction-stream")))]
+    fn try_iter_star_transactions(
+        &self,
+    ) -> impl Stream<Item = Result<StarTransaction, StarTransactionStreamError<Self::Err>>>;
 }
 
 impl<R> BotMessagesExt for R
@@ -185,15 +216,13 @@ where
     }
 
     fn iter_star_transactions(&self) -> impl Stream<Item = StarTransaction> {
-        stream::unfold(0, move |state| async move {
-            let transactions: Result<StarTransactions, <R as Requester>::Err> =
-                self.get_star_transactions().offset(state).await;
+        star_transactions::iter(self).filter_map(|result| future::ready(result.ok()))
+    }
 
-            match transactions {
-                Ok(transactions) => Some((stream::iter(transactions.transactions), state + 100)),
-                Err(_) => None,
-            }
-        })
-        .flatten()
+    #[cfg(feature = "star-transaction-stream")]
+    fn try_iter_star_transactions(
+        &self,
+    ) -> impl Stream<Item = Result<StarTransaction, StarTransactionStreamError<Self::Err>>> {
+        star_transactions::iter(self)
     }
 }

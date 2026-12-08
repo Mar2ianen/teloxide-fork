@@ -1,22 +1,16 @@
 ---
-name: Feature request
-about: Suggest an idea for this project
-title: 'Feature Request: <feature>'
+name: Feature request (English)
+about: Propose a feature or architectural change
+title: 'Feature: '
 labels: K-feature-request
-assignees: Hirrolot
-
 ---
 
-<!-- Describe your idea here -->
+## Problem and desired contract
 
-### Pros
+## Existing alternatives and components to reuse
 
-<!-- Describe good parts of your idea -->
+## Benefits, costs and compatibility impact
 
-### Cons
+## Proposed scope and open decisions
 
-<!-- Describe bad parts of your idea -->
-
-### Alternatives
-
-<!-- Of any, describe alternatives here -->
+<!-- Discuss substantial architecture before implementation. Do not assume proposal approval. -->

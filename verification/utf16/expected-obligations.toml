@@ -147,3 +147,94 @@ items = [
 label = "refines"
 spec = "update_policy_spec.quarantine_ids_match"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_should_apply_default"
+lean_model = "teloxide_utf16_verification.model_should_apply_default"
+items = [
+  "crate::model_should_apply_default",
+  "crate::parse_mode_policy::should_apply_default",
+]
+label = "refines"
+spec = "parse_mode_policy_spec.should_apply_default"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_link_url_escape"
+lean_model = "teloxide_utf16_verification.model_link_url_escape"
+items = [
+  "crate::markdown_link_policy::link_url_escape",
+  "crate::model_link_url_escape",
+]
+label = "refines"
+spec = "markdown_link_spec.link_url_escape"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_empty_json_object"
+lean_model = "teloxide_utf16_verification.model_empty_json_object"
+items = [
+  "crate::model_empty_json_object",
+]
+label = "refines"
+spec = "multipart_policy_spec.empty_object_bytes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_ephemeral_address"
+lean_model = "teloxide_utf16_verification.model_ephemeral_address"
+items = ["crate::ephemeral_address_policy::EphemeralSendMode", "crate::ephemeral_address_policy::EphemeralSendMode::from_address", "crate::model_ephemeral_address"]
+label = "refines"
+spec = "ephemeral_address_spec.address_code"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_sqlite_path"
+lean_model = "teloxide_utf16_verification.model_sqlite_path"
+items = ["crate::model_sqlite_path", "crate::sqlite_path_policy::SqlitePathKind", "crate::sqlite_path_policy::classify_sqlite_path"]
+label = "refines"
+spec = "sqlite_path_spec.classify"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_message_link"
+lean_model = "teloxide_utf16_verification.model_message_link"
+items = ["crate::message_link_policy::ordinary_link_markers", "crate::message_link_policy::positive_link_id", "crate::model_message_link"]
+label = "refines"
+spec = "message_link_spec.ordinary"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_pre_close"
+lean_model = "teloxide_utf16_verification.model_pre_close"
+items = ["crate::pre_fence::pre_close_bytes", "crate::model_pre_close"]
+label = "refines"
+spec = "pre_fence_spec.close_token"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_renderer_shared_edge_precedes"
+lean_model = "teloxide_utf16_verification.model_renderer_shared_edge_precedes"
+items = [
+  "crate::model_renderer_shared_edge_precedes",
+  "crate::renderer_tag_order::shared_edge_order",
+]
+label = "refines"
+spec = "renderer_tag_order_spec.shared_edge_precedes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_markdown_italic_needs_separator"
+lean_model = "teloxide_utf16_verification.model_markdown_italic_needs_separator"
+items = ["crate::markdown_separator_policy::italic_needs_separator", "crate::model_markdown_italic_needs_separator"]
+label = "refines"
+spec = "markdown_separator_spec.italic_needs_separator"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_markdown_underline_needs_separator"
+lean_model = "teloxide_utf16_verification.model_markdown_underline_needs_separator"
+items = ["crate::markdown_separator_policy::underline_needs_separator", "crate::model_markdown_underline_needs_separator"]
+label = "refines"
+spec = "markdown_separator_spec.underline_needs_separator"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

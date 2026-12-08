@@ -10,6 +10,7 @@ mod helper;
 mod html;
 mod markdown;
 mod tag;
+mod tag_order;
 
 /// Parses text and message entities to produce the final formatted output.
 #[derive(Clone, Eq, PartialEq)]
@@ -101,7 +102,7 @@ impl<'a> Renderer<'a> {
             tags.push(Tag::end(kind, entity.offset + entity.length, index));
         }
 
-        tags.sort_unstable();
+        tags.sort_unstable_by(|left, right| left.cmp_position(right, entities));
 
         Self { text, tags, passthrough_entities }
     }
@@ -233,10 +234,7 @@ mod test {
             "Some <pre>pre</pre>, <code>normal</code> and <pre><code \
              class=\"language-rust\">rusty</code></pre> code",
         );
-        assert_eq!(
-            render.as_markdown(),
-            "Some ```\npre```\n, `normal` and ```rust\nrusty```\n code",
-        );
+        assert_eq!(render.as_markdown(), "Some ```\npre```, `normal` and ```rust\nrusty``` code",);
     }
 
     #[test]
@@ -399,7 +397,7 @@ mod test {
         assert_eq!(
             render.as_markdown(),
             "[link](https://example.com/a\\)?x=1&y=2) \
-             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```\n"
+             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
         );
     }
 }

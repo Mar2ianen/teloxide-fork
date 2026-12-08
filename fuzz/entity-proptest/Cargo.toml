@@ -1,0 +1,25 @@
+[package]
+name = "telegram-entity-proptest"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[features]
+# Test-only end-to-end harness; the grammar alone does not build teloxide.
+tdlib-oracle = ["dep:teloxide"]
+tba-oracle = ["tdlib-oracle", "dep:serde_json"]
+netsim-oracle = ["dep:tokio", "dep:reqwest"]
+
+[dependencies]
+teloxide = { path = "../../crates/teloxide", default-features = false, optional = true }
+proptest = "=1.11.0"
+teloxide-core = { path = "../../crates/teloxide-core", default-features = false }
+
+serde_json = { version = "=1.0.149", optional = true }
+tokio = { version = "=1.47.1", features = ["rt", "time"], optional = true }
+reqwest = { version = "=0.13.3", default-features = false, optional = true }
+
+[workspace]
+resolver = "3"

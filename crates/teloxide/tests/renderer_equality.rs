@@ -103,7 +103,8 @@ fn equality_uses_renderer_state_not_the_raw_entity_objects() {
     assert!(actual == Renderer::new("xy", &moved));
     for other in [&different_kind[..], &different_payload, &reversed, &passthrough[..1], &[]] {
         let other = Renderer::new("xy", other);
-        assert!(actual != other && other != actual);
+        assert!(actual != other);
+        assert!(other != actual);
         assert_eq!(actual.as_html(), other.as_html());
         assert_eq!(actual.as_markdown(), other.as_markdown());
     }

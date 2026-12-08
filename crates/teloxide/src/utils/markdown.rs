@@ -5,7 +5,9 @@
 use teloxide_core::types::{User, UserId};
 
 mod link_destination_policy;
+mod separator_policy;
 use link_destination_policy::link_url_escape;
+use separator_policy::{italic_needs_separator, underline_needs_separator};
 
 pub(super) const ESCAPE_CHARS: [char; 19] = [
     '\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
@@ -49,11 +51,9 @@ pub fn expandable_blockquote(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn italic(s: &str) -> String {
-    if s.starts_with("__") && s.ends_with("__") {
-        format!(r"_{}\r__", &s[..s.len() - 1])
-    } else {
-        format!("_{s}_")
-    }
+    // __ is greedy: keep an inner underline opener from taking our first _.
+    let separator = if italic_needs_separator(s.as_bytes()) { "**" } else { "" };
+    format!("_{separator}{s}_")
 }
 
 /// Applies the underline font style to the string.
@@ -64,16 +64,10 @@ pub fn italic(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn underline(s: &str) -> String {
-    // In case of ambiguity between italic and underline entities
-    // ‘__’ is always greedily treated from left to right as beginning or end of
-    // underline entity, so instead of ___italic underline___ we should use
-    // ___italic underline_\r__, where \r is a character with code 13, which
-    // will be ignored.
-    if s.starts_with('_') && s.ends_with('_') {
-        format!(r"__{s}\r__")
-    } else {
-        format!("__{s}__")
-    }
+    // The final _ of nested italic must not merge with our __. An escaped
+    // literal underscore is already a separate token.
+    let separator = if underline_needs_separator(s.as_bytes()) { "**" } else { "" };
+    format!("__{s}{separator}__")
 }
 
 /// Applies the strikethrough font style to the string.
@@ -241,8 +235,8 @@ mod tests {
 
     #[test]
     fn test_italic_with_underline() {
-        assert_eq!(underline(italic("foobar").as_str()), r"___foobar_\r__");
-        assert_eq!(italic(underline("foobar").as_str()), r"___foobar_\r__");
+        assert_eq!(underline(italic("foobar").as_str()), "___foobar_**__");
+        assert_eq!(italic(underline("foobar").as_str()), "_**__foobar___");
     }
 
     #[test]

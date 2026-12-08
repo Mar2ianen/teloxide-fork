@@ -3,13 +3,16 @@ import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.chat_permissions_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 open Aeneas Aeneas.Std Result
 
@@ -79,6 +82,12 @@ def teloxide_utf16_verification.model_link_url_escape.impl : type_of% @markdown_
 
 @[csimp] theorem teloxide_utf16_verification.model_link_url_escape.csimp : @markdown_link_spec.link_url_escape = @teloxide_utf16_verification.model_link_url_escape.impl := rfl
 
+/-- `renderer_tag_order_spec.shared_edge_precedes` runs the Rust function `crate::model_renderer_shared_edge_precedes`: `teloxide_utf16_verification.model_renderer_shared_edge_precedes.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_renderer_shared_edge_precedes(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_renderer_shared_edge_precedes.impl : type_of% @renderer_tag_order_spec.shared_edge_precedes := @renderer_tag_order_spec.shared_edge_precedes
+
+@[csimp] theorem teloxide_utf16_verification.model_renderer_shared_edge_precedes.csimp : @renderer_tag_order_spec.shared_edge_precedes = @teloxide_utf16_verification.model_renderer_shared_edge_precedes.impl := rfl
+
 /-- `parse_mode_policy_spec.should_apply_default` runs the Rust function `crate::model_should_apply_default`: `teloxide_utf16_verification.model_should_apply_default.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_should_apply_default(_,_)"]
 def teloxide_utf16_verification.model_should_apply_default.impl : type_of% @parse_mode_policy_spec.should_apply_default := @parse_mode_policy_spec.should_apply_default
@@ -114,6 +123,24 @@ def teloxide_utf16_verification.model_message_link.impl : type_of% @message_link
 def teloxide_utf16_verification.model_pre_close.impl : type_of% @pre_fence_spec.close_token := @pre_fence_spec.close_token
 
 @[csimp] theorem teloxide_utf16_verification.model_pre_close.csimp : @pre_fence_spec.close_token = @teloxide_utf16_verification.model_pre_close.impl := rfl
+
+/-- `markdown_separator_spec.italic_needs_separator` runs the Rust function `crate::model_markdown_italic_needs_separator`: `teloxide_utf16_verification.model_markdown_italic_needs_separator.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_markdown_italic_needs_separator(&)"]
+def teloxide_utf16_verification.model_markdown_italic_needs_separator.impl : type_of% @markdown_separator_spec.italic_needs_separator := @markdown_separator_spec.italic_needs_separator
+
+@[csimp] theorem teloxide_utf16_verification.model_markdown_italic_needs_separator.csimp : @markdown_separator_spec.italic_needs_separator = @teloxide_utf16_verification.model_markdown_italic_needs_separator.impl := rfl
+
+/-- `markdown_separator_spec.underline_needs_separator` runs the Rust function `crate::model_markdown_underline_needs_separator`: `teloxide_utf16_verification.model_markdown_underline_needs_separator.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_markdown_underline_needs_separator(&)"]
+def teloxide_utf16_verification.model_markdown_underline_needs_separator.impl : type_of% @markdown_separator_spec.underline_needs_separator := @markdown_separator_spec.underline_needs_separator
+
+@[csimp] theorem teloxide_utf16_verification.model_markdown_underline_needs_separator.csimp : @markdown_separator_spec.underline_needs_separator = @teloxide_utf16_verification.model_markdown_underline_needs_separator.impl := rfl
+
+/-- `star_offset_spec.advance` runs the Rust function `crate::model_star_offset`: `teloxide_utf16_verification.model_star_offset.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_star_offset(_,_)"]
+def teloxide_utf16_verification.model_star_offset.impl : type_of% @star_offset_spec.advance := @star_offset_spec.advance
+
+@[csimp] theorem teloxide_utf16_verification.model_star_offset.csimp : @star_offset_spec.advance = @teloxide_utf16_verification.model_star_offset.impl := rfl
 
 /-- `chat_permissions_spec.effective` runs the Rust function `crate::model_chat_permissions`: `teloxide_utf16_verification.model_chat_permissions.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_chat_permissions(_,_,_,_,_)"]

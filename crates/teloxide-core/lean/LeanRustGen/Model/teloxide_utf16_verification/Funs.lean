@@ -21,6 +21,26 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 1:0-6:1 -/
+def chat_permissions_inheritance.inherit
+  (explicit : Option Bool) (parent : Bool) : Result Bool := do
+  match explicit with
+  | none => ok parent
+  | some value => ok value
+
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit_permissions]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 8:0-16:1 -/
+def chat_permissions_inheritance.inherit_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × Bool × Bool)
+  := do
+  let b ← chat_permissions_inheritance.inherit topics pin
+  let b1 ← chat_permissions_inheritance.inherit reactions send
+  let b2 ← chat_permissions_inheritance.inherit edit_tag pin
+  ok (b, b1, b2)
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
     Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
 def ephemeral_address_policy.EphemeralSendMode.from_address
@@ -1352,5 +1372,18 @@ def star_offset.advance_star_transaction_offset
 def model_star_offset
   (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
   star_offset.advance_star_transaction_offset offset page_len
+
+/-- [teloxide_utf16_verification::model_chat_permissions]:
+    Source: 'src/lib.rs', lines 500:0-510:1
+    Visibility: public -/
+def model_chat_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × (Bool × Bool))
+  := do
+  let (topics1, reactions1, edit_tag1) ←
+    chat_permissions_inheritance.inherit_permissions pin send topics reactions
+      edit_tag
+  ok (topics1, (reactions1, edit_tag1))
 
 end teloxide_utf16_verification

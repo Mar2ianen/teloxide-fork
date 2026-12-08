@@ -246,3 +246,11 @@ items = ["crate::model_star_offset", "crate::star_offset::advance_star_transacti
 label = "refines"
 spec = "star_offset_spec.advance"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_chat_permissions"
+lean_model = "teloxide_utf16_verification.model_chat_permissions"
+items = ["crate::chat_permissions_inheritance::inherit", "crate::chat_permissions_inheritance::inherit_permissions", "crate::model_chat_permissions"]
+label = "refines"
+spec = "chat_permissions_spec.effective"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

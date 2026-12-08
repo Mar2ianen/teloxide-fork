@@ -70,3 +70,6 @@ def teloxide_utf16_verification.model_markdown_underline_needs_separator.rs : ty
 
 @[extern "rs:crate::model_star_offset(_,_)"]
 def teloxide_utf16_verification.model_star_offset.rs : type_of% @teloxide_utf16_verification.model_star_offset := @teloxide_utf16_verification.model_star_offset
+
+@[extern "rs:crate::model_chat_permissions(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_chat_permissions.rs : type_of% @teloxide_utf16_verification.model_chat_permissions := @teloxide_utf16_verification.model_chat_permissions

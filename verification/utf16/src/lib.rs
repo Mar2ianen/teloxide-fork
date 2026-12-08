@@ -483,3 +483,28 @@ lean_rust::lean! {
 pub fn model_star_offset(offset: u32, page_len: usize) -> Option<u32> {
     star_offset::advance_star_transaction_offset(offset, page_len)
 }
+
+#[path = "chat_permissions_inheritance.rs"]
+mod chat_permissions_inheritance;
+
+lean_rust::lean! {
+    pub mod chat_permissions_spec;
+    r#"
+    def effective (pin send : Bool) (topics reactions editTag : Option Bool) :
+        Bool × Bool × Bool :=
+      (topics.getD pin, reactions.getD send, editTag.getD pin)
+    "#
+}
+
+#[lean_rust::model(refines = chat_permissions_spec::effective)]
+pub fn model_chat_permissions(
+    pin: bool,
+    send: bool,
+    topics: Option<bool>,
+    reactions: Option<bool>,
+    edit_tag: Option<bool>,
+) -> (bool, (bool, bool)) {
+    let (topics, reactions, edit_tag) =
+        chat_permissions_inheritance::inherit_permissions(pin, send, topics, reactions, edit_tag);
+    (topics, (reactions, edit_tag))
+}

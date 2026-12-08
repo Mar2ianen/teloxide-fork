@@ -1293,8 +1293,11 @@ name = "telegram-entity-proptest"
 version = "0.1.0"
 dependencies = [
  "proptest",
+ "reqwest",
+ "serde_json",
  "teloxide",
  "teloxide-core",
+ "tokio",
 ]
 
 [[package]]

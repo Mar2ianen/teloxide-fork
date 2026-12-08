@@ -233,10 +233,7 @@ mod test {
             "Some <pre>pre</pre>, <code>normal</code> and <pre><code \
              class=\"language-rust\">rusty</code></pre> code",
         );
-        assert_eq!(
-            render.as_markdown(),
-            "Some ```\npre```\n, `normal` and ```rust\nrusty```\n code",
-        );
+        assert_eq!(render.as_markdown(), "Some ```\npre```, `normal` and ```rust\nrusty``` code",);
     }
 
     #[test]
@@ -399,7 +396,7 @@ mod test {
         assert_eq!(
             render.as_markdown(),
             "[link](https://example.com/a\\)?x=1&y=2) \
-             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```\n"
+             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
         );
     }
 }

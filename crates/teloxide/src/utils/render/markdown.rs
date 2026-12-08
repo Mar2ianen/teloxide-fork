@@ -2,6 +2,9 @@ use crate::utils::markdown::ESCAPE_CHARS;
 
 use super::{ComplexTag, Kind, NewLineRepeatedTag, Place, SimpleTag, Tag, TagWriter};
 
+mod pre_fence;
+use pre_fence::PRE_CLOSE;
+
 mod custom_emoji_policy;
 use custom_emoji_policy::CUSTOM_EMOJI_OPEN;
 
@@ -14,8 +17,8 @@ pub static MARKDOWN: TagWriter = TagWriter {
     strikethrough: SimpleTag::new("~", "~"),
     spoiler: SimpleTag::new("||", "||"),
     code: SimpleTag::new("`", "`"),
-    pre_no_lang: SimpleTag::new("```\n", "```\n"),
-    pre: ComplexTag::new("```", "\n", "```\n"),
+    pre_no_lang: SimpleTag::new("```\n", PRE_CLOSE),
+    pre: ComplexTag::new("```", "\n", PRE_CLOSE),
     text_link: ComplexTag::new("[", "](", ")"),
     text_mention: ComplexTag::new("[", "](tg://user?id=", ")"),
     custom_emoji: ComplexTag::new(CUSTOM_EMOJI_OPEN, "](tg://emoji?id=", ")"),

@@ -15,6 +15,21 @@ decode error; it is not treated as absent content. Legacy venue/location
 and animation/document pairs are accepted only when the companion matches
 the specific object, and serialization emits the specific object only.
 
+### teloxide-core (next integration) — persisted chat permissions
+
+In Telegram objects, omitted `can_manage_topics` and `can_edit_tag` now inherit
+`can_pin_messages`, and omitted `can_react_to_messages` inherits
+`can_send_messages`. Explicit `false` still denies the permission. The previous
+Teloxide serializer always emitted `can_manage_topics`, but omitted
+`can_react_to_messages` and `can_edit_tag` for explicit denials. For those two
+fields, a missing value in older, unversioned JSON could mean either denial or
+Telegram inheritance. The new decoder applies Telegram's defaults; it does not
+guess the original intent.
+If your application persisted permissions itself, re-encode or migrate them
+with explicit booleans only when trusted provenance or the old effective
+permissions are available. Do not blanket-convert missing fields to `false`
+in data that may have come directly from Telegram.
+
 ### teloxide-core (next integration) — forward-compatible message decoding
 
 `MessageKind` now has an `Unknown` variant for unrecognized message content.

@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- `BotMessagesExt::try_iter_star_transactions` reports pagination errors instead of treating them as the end of the stream (opt in with `star-transaction-stream`).
+
+
 ### Changed
 
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
@@ -28,20 +32,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `Renderer` equality now compares formatting kinds and payloads, including link URLs,
+  mention IDs, code languages, custom emoji IDs, and date-time values and formats.
+  HTML and Markdown rendering are unchanged.
+- Star transaction streams advance by the actual page length and finish at the first empty page.
 
 - [**BC**] External replies without a recognized content field now decode.
   `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
   fields are preserved separately.
-
+- Render nested message entities in containment order when they share a boundary.
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without
   `serde_json/arbitrary_precision`. An already-normalized
   `serde_json::Value` still cannot recover the original marker shape; see
   `docs/serde-json-limitations.md`.
+- Use the documented empty bold delimiter when composing MarkdownV2 italic and
+  underline helpers instead of adding an escaped visible `r`.
 - Restore polling HTTP response compatibility: success responses ignore
   error-only `description` and `parameters` fields, while error responses
   still validate them.
+- Render custom emoji in MarkdownV2 with image syntax, not ordinary links.
 
 ## 0.21.0-rc.2 - 2026-11-23
 

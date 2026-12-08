@@ -76,30 +76,60 @@ impl<'de> Deserialize<'de> for ExternalReplyInfo {
     where
         D: Deserializer<'de>,
     {
-        let UniqueJsonValue(Value::Object(mut fields)) =
-            UniqueJsonValue::deserialize(deserializer)?
-        else {
-            return Err(de::Error::custom("expected an external reply object"));
-        };
-        let origin = take::<_, D::Error>(&mut fields, "origin")?
-            .ok_or_else(|| de::Error::missing_field("origin"))?;
-        let chat = take(&mut fields, "chat")?.flatten();
-        let message_id =
-            take::<Option<i32>, _>(&mut fields, "message_id")?.flatten().map(MessageId);
-        let link_preview_options = take(&mut fields, "link_preview_options")?.flatten();
-        let has_media_spoiler = take(&mut fields, "has_media_spoiler")?.unwrap_or_default();
-        check_reply_companions::<D::Error>(&fields)?;
-        let kind = ExternalReplyInfoKind::take_from(&mut fields)?;
+        struct ReplyMap;
 
-        Ok(Self {
-            origin,
-            chat,
-            message_id,
-            link_preview_options,
-            has_media_spoiler,
-            kind,
-            api_kwargs: ExternalReplyInfoApiKwargs(fields),
-        })
+        impl<'de> de::Visitor<'de> for ReplyMap {
+            type Value = ExternalReplyInfo;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an external reply object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut seen = std::collections::HashSet::new();
+                let mut fields = Map::new();
+                // The typed identifier is decoded before any `Value` buffering:
+                // an object shaped like serde_json's arbitrary-precision number
+                // marker must stay an object here and be rejected by `i32`.
+                let mut message_id = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    if !seen.insert(key.clone()) {
+                        return Err(de::Error::custom("duplicate decoded JSON object key"));
+                    }
+                    if key == "message_id" {
+                        message_id = map.next_value::<Option<i32>>()?.map(MessageId);
+                    } else {
+                        let UniqueJsonValue(value) = map.next_value::<UniqueJsonValue>()?;
+                        fields.insert(key, value);
+                    }
+                }
+
+                let origin = take::<_, A::Error>(&mut fields, "origin")?
+                    .ok_or_else(|| de::Error::missing_field("origin"))?;
+                let chat = take(&mut fields, "chat")?.flatten();
+                let link_preview_options =
+                    take(&mut fields, "link_preview_options")?.flatten();
+                let has_media_spoiler = take(&mut fields, "has_media_spoiler")?.unwrap_or_default();
+                check_reply_companions::<A::Error>(&fields)?;
+                let kind = ExternalReplyInfoKind::take_from(&mut fields)?;
+
+                Ok(ExternalReplyInfo {
+                    origin,
+                    chat,
+                    message_id,
+                    link_preview_options,
+                    has_media_spoiler,
+                    kind,
+                    api_kwargs: ExternalReplyInfoApiKwargs(fields),
+                })
+            }
+        }
+
+        deserializer.deserialize_map(ReplyMap)
     }
 }
 

@@ -1222,4 +1222,15 @@ def model_message_link
   then message_link_policy.positive_link_id id
   else ok false
 
+/-- [teloxide_utf16_verification::pre_fence::pre_close_bytes]:
+    Source: 'src/pre_fence.rs', lines 2:0-5:1 -/
+def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
+  ok (Array.make 3#usize [ 96#u8, 96#u8, 96#u8 ])
+
+/-- [teloxide_utf16_verification::model_pre_close]:
+    Source: 'src/lib.rs', lines 402:0-404:1
+    Visibility: public -/
+def model_pre_close : Result (Array Std.U8 3#usize) := do
+  pre_fence.pre_close_bytes
+
 end teloxide_utf16_verification

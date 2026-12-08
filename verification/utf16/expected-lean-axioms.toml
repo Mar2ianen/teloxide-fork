@@ -310,3 +310,7 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_message_link.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_pre_close.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

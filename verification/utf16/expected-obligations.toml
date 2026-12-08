@@ -203,3 +203,11 @@ items = ["crate::message_link_policy::ordinary_link_markers", "crate::message_li
 label = "refines"
 spec = "message_link_spec.ordinary"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_pre_close"
+lean_model = "teloxide_utf16_verification.model_pre_close"
+items = ["crate::pre_fence::pre_close_bytes", "crate::model_pre_close"]
+label = "refines"
+spec = "pre_fence_spec.close_token"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

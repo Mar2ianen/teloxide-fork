@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `FileMeta::size` is now `Option<u64>`. Missing sizes no longer
+  decode as `u32::MAX`; explicit zero and sizes above 32 bits are preserved.
+
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
 - [**BC**] Add `caption`, `caption_entities`, and

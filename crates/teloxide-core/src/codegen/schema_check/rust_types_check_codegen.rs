@@ -14,7 +14,6 @@ pub enum Exception {
     IgnoreFieldName { field_name: String },
     IgnoreObjectField { object: String, field_name: String },
     ExpandTelegramReference { reference: String },
-    IgnoreFieldRequiredName { field_name: String },
     IgnoreFieldRequiredObjectName { object: String, field_name: String },
 }
 
@@ -44,9 +43,6 @@ impl Exception {
                      }}"
                 )
             }
-            Self::IgnoreFieldRequiredName { field_name } => format!(
-                "Exception::IgnoreFieldRequiredName {{ field_name: \"{field_name}\".to_owned() }}"
-            ),
             Self::IgnoreFieldRequiredObjectName { object, field_name } => format!(
                 "Exception::IgnoreFieldRequiredObjectName {{ object: \"{object}\".to_owned(), \
                  field_name: \"{field_name}\".to_owned() }}"
@@ -79,10 +75,6 @@ impl Exceptions {
 
     fn is_object_field_required_ignored(&self, object: String, field_name: String) -> bool {
         self.exceptions.contains(&Exception::IgnoreFieldRequiredObjectName { object, field_name })
-    }
-
-    fn is_field_required_ignored(&self, field_name: String) -> bool {
-        self.exceptions.contains(&Exception::IgnoreFieldRequiredName { field_name })
     }
 
     fn is_expand_reference(&self, reference: String) -> bool {
@@ -683,9 +675,7 @@ fn check_struct_field(
 
     check_struct_kind(&rust_kind, &api_kind, field_name.clone(), object_name.clone(), errors);
 
-    if exceptions.is_field_required_ignored(field_name.clone())
-        || exceptions.is_object_field_required_ignored(object_name.clone(), field_name.clone())
-    {
+    if exceptions.is_object_field_required_ignored(object_name.clone(), field_name.clone()) {
         return;
     }
 
@@ -895,7 +885,12 @@ mod tests {
                 object: "MaybeInaccessibleMessage".to_owned(),
                 field_name: "date".to_owned(),
             },
-            Exception::IgnoreFieldRequiredName { field_name: "file_size".to_owned() },
+            // The documented PassportFile size is required, but the
+            // server's shared file serializer omits it when zero.
+            Exception::IgnoreFieldRequiredObjectName {
+                object: "PassportFile".to_owned(),
+                field_name: "file_size".to_owned(),
+            },
             Exception::IgnoreFieldName { field_name: "source".to_owned() },
             Exception::IgnoreFieldName { field_name: "sticker_type".to_owned() },
             Exception::IgnoreFieldName { field_name: "transaction_type".to_owned() },
@@ -951,8 +946,12 @@ mod tests {
 
         // Fields that usually have something different with Option<>
         exceptions.extend(vec![
-            // file_size has a fallback
-            Exception::IgnoreFieldRequiredName { field_name: "file_size".to_owned() },
+            // The documented PassportFile size is required, but the
+            // server's shared file serializer omits it when zero.
+            Exception::IgnoreFieldRequiredObjectName {
+                object: "PassportFile".to_owned(),
+                field_name: "file_size".to_owned(),
+            },
             // It doesn't exist in InaccessibleMessage because its always 0
             Exception::IgnoreFieldRequiredObjectName {
                 object: "MaybeInaccessibleMessage".to_owned(),

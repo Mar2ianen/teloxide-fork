@@ -16,6 +16,7 @@ import Proofs.GetOrDefault
 import Proofs.StarOffset
 import Proofs.ChatPermissions
 import Proofs.CommandName
+import Proofs.HelpUsername
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
@@ -25,7 +26,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.RendererTagOrder, `Proofs.RendererTagOrder, `Proofs.MarkdownPreFence, `Proofs.CustomEmoji,
     `Spec.MarkdownSeparator, `Proofs.MarkdownSeparator, `Proofs.StarOffset, `Proofs.ChatPermissions,
     `Proofs.CommandName,
-    `Spec.GetOrDefault, `Proofs.GetOrDefault]
+    `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -163,3 +164,4 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_star_offset.proof.refines
 #print axioms teloxide_utf16_verification.model_chat_permissions.proof.refines
 #print axioms teloxide_utf16_verification.model_registration_name.proof.refines
+#print axioms teloxide_utf16_verification.model_replace_help_username.proof.refines

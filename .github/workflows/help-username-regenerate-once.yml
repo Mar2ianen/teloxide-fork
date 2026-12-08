@@ -7,7 +7,8 @@ permissions:
   contents: read
 env:
   LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
-  BASE: 6cd4a8e745fb27fad89f85fce2ef9ffa90d51170
+  BASE: 9d0898393756b9893653c1d6ed507d6888dd7cf3
+  SOURCE: 6cd4a8e745fb27fad89f85fce2ef9ffa90d51170
 jobs:
   regenerate:
     runs-on: ubuntu-latest
@@ -15,11 +16,105 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: 6cd4a8e745fb27fad89f85fce2ef9ffa90d51170
+          ref: 9d0898393756b9893653c1d6ed507d6888dd7cf3
+          fetch-depth: 0
           persist-credentials: false
-      - name: Confirm pinned source
+      - name: Compose pinned next and borrowed help without dropping either proof
+        shell: bash
         run: |
           test "$(git rev-parse HEAD)" = "$BASE"
+          git fetch origin refs/heads/integration/help-username-regenerate-base
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE"
+          test "$(git merge-base "$BASE" "$SOURCE")" = 865f268316714b7e982e841809d79adfb5238c55
+          if git -c user.name=Mar2ianen -c user.email=92949303+Mar2ianen@users.noreply.github.com merge --no-ff --no-commit "$SOURCE"; then
+            echo "Expected known proof conflicts" >&2; exit 1
+          fi
+          expected=$(cat <<'EOF'
+          crates/teloxide-core/lean/LeanRustGen/Csimp.lean
+          crates/teloxide-core/lean/LeanRustGen/Model/teloxide_utf16_verification/Funs.lean
+          crates/teloxide-core/lean/LeanRustGen/Obligation/teloxide_utf16_verification.lean
+          crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+          scripts/check_utf16_source_link.py
+          EOF
+          )
+          test "$(git diff --name-only --diff-filter=U)" = "$expected"
+          git checkout --ours -- crates/teloxide-core/lean/LeanRustGen/Csimp.lean crates/teloxide-core/lean/LeanRustGen/Model/teloxide_utf16_verification/Funs.lean crates/teloxide-core/lean/LeanRustGen/Obligation/teloxide_utf16_verification.lean
+          python3 - <<'PY'
+          import ast
+          import os
+          import pathlib
+          import subprocess
+          import tomllib
+          
+          def show(ref, path):
+              return subprocess.check_output(["git", "show", f"{ref}:{path}"], text=True)
+          
+          base, source = os.environ["BASE"], os.environ["SOURCE"]
+          def resolve(path, apply):
+              p = pathlib.Path(path)
+              s = p.read_text()
+              a = s.index("<<<<<<< HEAD\n")
+              sep = s.index("=======\n", a)
+              end = s.index("\n>>>>>>> ", sep)
+              b = s.index("\n", end + 1) + 1
+              assert s.count("<<<<<<< HEAD\n") == 1, path
+              p.write_text(s[:a] + apply(s[a + len("<<<<<<< HEAD\n"):sep], s[sep + len("=======\n"):end]) + s[b:])
+          
+          audit = "crates/teloxide-core/lean/Proofs/AxiomAudit.lean"
+          def audit_union(head, incoming):
+              assert head.endswith("]\n")
+              assert incoming.strip() == "`Proofs.CommandName, `Proofs.HelpUsername]"
+              assert "`Spec.GetOrDefault" in head and "`Proofs.GetOrDefault" in head
+              return head[:-2] + ", `Proofs.HelpUsername]\n"
+          resolve(audit, audit_union)
+          
+          path = "scripts/check_utf16_source_link.py"
+          def links_for(ref):
+              for node in ast.parse(show(ref, path)).body:
+                  if isinstance(node, ast.Assign) and any(
+                      isinstance(t, ast.Name) and t.id == "EXPECTED_LINKS" for t in node.targets
+                  ):
+                      return ast.literal_eval(node.value)
+              raise RuntimeError(ref)
+          
+          links = {}
+          for ref in (base, source):
+              for name, value in links_for(ref).items():
+                  if isinstance(value, str):
+                      assert value.startswith("../../../"), value
+                      value = (value, value.removeprefix("../../../"))
+                  assert links.get(name, value) == value, name
+                  links[name] = value
+          
+          assert len(links) == 19
+          resolve(path, lambda *_: "".join(
+              f'    "{name}": (\n        "{rel}",\n        "{destination}",\n    ),\n'
+              for name, (rel, destination) in links.items()
+          ))
+          
+          for file, table, keys, count in (
+              ("expected-obligations.toml", "obligation", ("rust_model", "label"), 28),
+              ("expected-lean-axioms.toml", "theorem", ("name",), 89),
+          ):
+              path = f"verification/utf16/{file}"
+              def rows(s):
+                  raw = tomllib.loads(s)[table]
+                  result = {tuple(x[k] for k in keys): x for x in raw}
+                  assert len(raw) == len(result)
+                  return result
+              expected = {}
+              for ref in (base, source):
+                  for k, row in rows(show(ref, path)).items():
+                      assert expected.get(k, row) == row, (file, k)
+                      expected[k] = row
+              assert len(expected) == count
+              assert rows(pathlib.Path(path).read_text()) == expected, file
+              print(file, count)
+          PY
+          git add --update
+          test -z "$(git diff --name-only --diff-filter=U)"
+          test "$(git write-tree)" = 13119b58129196eda2f3696b5106dfb30a168d22
+          git diff --cached --quiet "$BASE" -- .github/workflows
           python3 scripts/check_utf16_source_link.py "$GITHUB_WORKSPACE"
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
         with:

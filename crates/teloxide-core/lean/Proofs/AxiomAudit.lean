@@ -12,6 +12,7 @@ import Proofs.CustomEmoji
 import Proofs.MessageLink
 import Proofs.MarkdownPreFence
 import Proofs.RendererTagOrder
+import Proofs.GetOrDefault
 import Proofs.StarOffset
 import Proofs.ChatPermissions
 import Proofs.CommandName
@@ -23,7 +24,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress, `Proofs.SqlitePath, `Proofs.MessageLink,
     `Spec.RendererTagOrder, `Proofs.RendererTagOrder, `Proofs.MarkdownPreFence, `Proofs.CustomEmoji,
     `Spec.MarkdownSeparator, `Proofs.MarkdownSeparator, `Proofs.StarOffset, `Proofs.ChatPermissions,
-    `Proofs.CommandName]
+    `Proofs.CommandName,
+    `Spec.GetOrDefault, `Proofs.GetOrDefault]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -50,8 +52,9 @@ private def utf16TheoremEnvironmentMarker
   return some ("UTF16_ENV_UNTAGGED_THEOREM " ++ visibility ++ " " ++ userName.toString)
 
 /-!
-Kernel-reported axiom audit for every public theorem in the UTF-16 and NedoBot
-wire-policy specifications, Aeneas bridge, and production refinement proofs.
+Kernel-reported axiom audit for every public theorem in the UTF-16, NedoBot
+wire-policy and dialogue store/return specifications, Aeneas bridge, and
+production refinement proofs.
 Keep this list in sync with verification/utf16/expected-lean-axioms.toml; the
 Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
@@ -154,6 +157,9 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_markdown_underline_needs_separator.proof.refines
 #print axioms teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec
 #print axioms teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec.mvcgen_spec
+#print axioms Teloxide.GetOrDefault.freshPolicy_stored_equals_returned
+#print axioms teloxide_utf16_verification.model_fresh_policy_u64.proof.refines
+#print axioms teloxide_utf16_verification.get_or_default_spec.fresh_policy.bridge
 #print axioms teloxide_utf16_verification.model_star_offset.proof.refines
 #print axioms teloxide_utf16_verification.model_chat_permissions.proof.refines
 #print axioms teloxide_utf16_verification.model_registration_name.proof.refines

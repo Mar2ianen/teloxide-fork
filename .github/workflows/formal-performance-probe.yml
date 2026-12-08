@@ -25,7 +25,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - name: Time cold, warm, and clean project with warm dependencies
+      - name: Time cold, warm, shared and relocated dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -103,6 +103,33 @@ jobs:
             export CARGO_TARGET_DIR="$fresh/target"
             /usr/bin/time -a -o "$TIMINGS" -f "$ROUND nix-shell %e %U %S %M %x" \
               nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command true
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" \
+              nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
+          )
+          # Portability control: move the built dependencies to a different
+          # absolute path, without keeping the original path available.
+          relocated="$RUNNER_TEMP/formal-relocated-packages"
+          git worktree add --detach "$relocated" "$BASE"
+          relocated_lean=$(realpath "$relocated/verification/utf16/lean")
+          case "$relocated_lean" in "$relocated"/*) ;; *) exit 1 ;; esac
+          test "$relocated_lean" != "$fresh_lean"
+          test ! -e "$relocated_lean/.lake/build"
+          test ! -e "$relocated_lean/.lake/packages"
+          test ! -L "$relocated_lean/.lake/packages"
+          cmp "$source_lean/lake-manifest.json" "$relocated_lean/lake-manifest.json"
+          cmp "$source_lean/lean-toolchain" "$relocated_lean/lean-toolchain"
+          mkdir -p "$relocated_lean/.lake"
+          export ROUND=relocated-deps
+          du -sh "$source_lean/.lake/packages"
+          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND move-packages %e %U %S %M %x" \
+            mv -- "$source_lean/.lake/packages" "$relocated_lean/.lake/packages"
+          test ! -e "$source_lean/.lake/packages"
+          test -d "$relocated_lean/.lake/packages"
+          test ! -e "$relocated/target"
+          (
+            cd "$relocated"
+            export GITHUB_WORKSPACE="$relocated"
+            export CARGO_TARGET_DIR="$relocated/target"
             /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" \
               nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
           )

@@ -98,6 +98,49 @@ fn known_payload_failures_are_distinct_from_absence() {
 }
 
 #[test]
+fn marker_shaped_message_id_is_rejected_before_value_buffering() {
+    let wire = format!(
+        r#"{{"origin":{{"type":"hidden_user","date":0,"sender_user_name":"Ada"}},
+            "message_id":{{"$serde_json::private::Number":"42"}}}}"#
+    );
+    assert!(
+        serde_json::from_str::<ExternalReplyInfo>(&wire).is_err(),
+        "raw object-shaped message_id must be rejected, including with arbitrary_precision"
+    );
+
+    let normalized: Value = serde_json::from_str(&wire).unwrap();
+    if normalized["message_id"].as_i64() == Some(42) {
+        // With arbitrary_precision, serde_json normalizes the private marker
+        // object before this crate sees it; a Value cannot recover the wire
+        // shape. Text decoding above stays the authoritative reject path.
+        assert_eq!(
+            serde_json::from_value::<ExternalReplyInfo>(normalized).unwrap().message_id.unwrap().0,
+            42
+        );
+    } else {
+        assert!(normalized["message_id"].is_object());
+        assert!(serde_json::from_value::<ExternalReplyInfo>(normalized).is_err());
+    }
+}
+
+#[test]
+fn unknown_singleton_marker_extension_keeps_value_semantics() {
+    let fields = r#","future_object":{"$serde_json::private::Number":"123.5"}"#;
+    let wire = format!("{{{ORIGIN}{fields}}}");
+    let reply: ExternalReplyInfo = serde_json::from_str(&wire).unwrap();
+    let expected: Value =
+        serde_json::from_str(r#"{"future_object":{"$serde_json::private::Number":"123.5"}}"#)
+            .expect("parse the extension on its own");
+
+    // Unknown extensions are not typed fields. Their representation matches
+    // serde_json's public `Value` semantics in both feature configurations;
+    // the typed `message_id` path above is what guards wire discriminators.
+    assert_eq!(reply.api_kwargs.as_map()["future_object"], expected["future_object"]);
+    let roundtrip = serde_json::to_value(&reply).unwrap();
+    assert_eq!(roundtrip["future_object"], expected["future_object"]);
+}
+
+#[test]
 fn nested_message_and_storage_accept_metadata_opaque_and_geo_replies() {
     for (reply_fields, has_geo) in [
         (String::new(), false),

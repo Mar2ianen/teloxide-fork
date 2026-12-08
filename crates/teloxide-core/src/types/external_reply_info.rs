@@ -111,8 +111,7 @@ impl<'de> Deserialize<'de> for ExternalReplyInfo {
                 let origin = take::<_, A::Error>(&mut fields, "origin")?
                     .ok_or_else(|| de::Error::missing_field("origin"))?;
                 let chat = take(&mut fields, "chat")?.flatten();
-                let link_preview_options =
-                    take(&mut fields, "link_preview_options")?.flatten();
+                let link_preview_options = take(&mut fields, "link_preview_options")?.flatten();
                 let has_media_spoiler = take(&mut fields, "has_media_spoiler")?.unwrap_or_default();
                 check_reply_companions::<A::Error>(&fields)?;
                 let kind = ExternalReplyInfoKind::take_from(&mut fields)?;

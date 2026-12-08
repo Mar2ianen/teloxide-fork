@@ -305,3 +305,41 @@ hash = "sha256:2525e1572c3b8a6d8fb2be978f03e8e73e748c87c908577bdb229e61917ab3ab"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/EphemeralAddress.lean:9"
+
+[[model]]
+rust = "crate::model_sqlite_path"
+lean = "teloxide_utf16_verification.model_sqlite_path"
+items = [
+  { rust = "crate::model_sqlite_path", hash = "sha256:08229508b67dcff617fb5f54956700a33dc7d51095f2f487422f87d33b6d4883" },
+  { rust = "crate::sqlite_path_policy::SqlitePathKind", hash = "sha256:018b93889a45dedb730c2b2cfec29ba29cf693577d508692345e3b8cfcce40a5" },
+  { rust = "crate::sqlite_path_policy::classify_sqlite_path", hash = "sha256:d611281ec8a0065fb2f38be8928d87f3a091436d6e2d4208b72df652a0b0e67c" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "sqlite_path_spec.classify"
+spec_block = "crate::sqlite_path_spec"
+spec_hash = "sha256:9049d2015c93532e47bc5ddc84642620cea046c83c51aa665f9d5ec1472d91d0"
+hash = "sha256:43ea72c9f41384bbf2b664ae4e8ecb078aef7c1127ac6b46c085292149b9ccb8"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/SqlitePath.lean:6"
+
+[[model]]
+rust = "crate::model_message_link"
+lean = "teloxide_utf16_verification.model_message_link"
+items = [
+  { rust = "crate::message_link_policy::ordinary_link_markers", hash = "sha256:47d54a492f303423f107af862baaaae97be5987b29565465a2dbc36c9a20c10d" },
+  { rust = "crate::message_link_policy::positive_link_id", hash = "sha256:1e530f91ed098c88aebeec08ceda07222fdc6c0301fb0f9f46ed98a48bba65c9" },
+  { rust = "crate::model_message_link", hash = "sha256:7fd0dbb9712f1c5dca7b1bfb87bffcbaf8506d0456343e857ff3dde0a025dc62" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "message_link_spec.ordinary"
+spec_block = "crate::message_link_spec"
+spec_hash = "sha256:15725146648fe70033bacab3c9c72d461b5450c0260f45d8f7615e9812686e5a"
+hash = "sha256:7ee871b360728ac2e407716a563dcda40907491653e83cd25ea133242a735665"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MessageLink.lean:8"

@@ -1,5 +1,8 @@
 use std::fmt;
 
+mod native_keyboard_style;
+use native_keyboard_style::NativeKeyboardLayout;
+
 /// A segment in a [`RequestFieldPath`].
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum RequestFieldPathSegment {
@@ -860,33 +863,6 @@ pub(crate) fn validate_edit_message_text_inline(
     let Some(rich_message) = &payload.rich_message else { return Ok(()) };
     let mut path = RequestFieldPath::field("rich_message");
     validate_rich_message_at(rich_message, RichMessageContext::EditInline, &mut path)
-}
-
-const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary"];
-const REPLY_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
-
-#[derive(Clone, Copy)]
-enum NativeKeyboardLayout {
-    Inline,
-    Reply,
-}
-
-impl NativeKeyboardLayout {
-    fn styles(self) -> &'static [&'static str] {
-        match self {
-            Self::Inline => NATIVE_BUTTON_STYLES,
-            Self::Reply => REPLY_BUTTON_STYLES,
-        }
-    }
-
-    fn accepts_style(self, style: &str) -> bool {
-        match self {
-            Self::Inline => self.styles().contains(&style),
-            // Preserve ordinary reply-keyboard requests accepted by the server:
-            // ASCII case is ignored, and "" and "default" select default style.
-            Self::Reply => self.styles().iter().any(|allowed| allowed.eq_ignore_ascii_case(style)),
-        }
-    }
 }
 
 fn validate_native_keyboard_styles<B>(

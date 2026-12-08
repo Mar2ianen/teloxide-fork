@@ -601,3 +601,32 @@ pub fn model_replace_help_username(
 ) -> Option<String> {
     help_username::replace_help_username(previous, from_me)
 }
+
+mod native_keyboard_style;
+
+lean_rust::lean! {
+    pub mod native_keyboard_style_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def asciiLower (byte : Nat) : Nat :=
+      if 65 ≤ byte ∧ byte ≤ 90 then byte + 32 else byte
+
+    def accepts (reply : Bool) (style : Str) : Bool :=
+      let raw := style.val.map (·.val)
+      let colors : List (List Nat) :=
+        [[100, 97, 110, 103, 101, 114], [115, 117, 99, 99, 101, 115, 115],
+         [112, 114, 105, 109, 97, 114, 121]]
+      if reply then
+        (colors ++ [[], [100, 101, 102, 97, 117, 108, 116]]).contains (raw.map asciiLower)
+      else
+        colors.contains raw
+    "#
+}
+
+#[lean_rust::model(refines = native_keyboard_style_spec::accepts)]
+pub fn model_native_keyboard_style(reply: bool, style: &str) -> bool {
+    use native_keyboard_style::NativeKeyboardLayout;
+    let layout = if reply { NativeKeyboardLayout::Reply } else { NativeKeyboardLayout::Inline };
+    layout.accepts_style(style)
+}

@@ -1,0 +1,1 @@
+../../../crates/teloxide-core/src/requests/validation/native_keyboard_style.rs

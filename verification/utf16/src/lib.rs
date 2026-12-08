@@ -579,3 +579,25 @@ pub fn model_chat_permissions(
         chat_permissions_inheritance::inherit_permissions(pin, send, topics, reactions, edit_tag);
     (topics, (reactions, edit_tag))
 }
+
+#[path = "help_username.rs"]
+mod help_username;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod help_username_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The username from get_me replaces any previous help suffix; None clears it.
+    def replace (_previous from_me : Option String) : Option String := from_me
+    "#
+}
+
+#[lean_rust::model(refines = help_username_spec::replace)]
+pub fn model_replace_help_username(
+    previous: Option<String>,
+    from_me: Option<String>,
+) -> Option<String> {
+    help_username::replace_help_username(previous, from_me)
+}

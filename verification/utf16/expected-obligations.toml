@@ -281,3 +281,11 @@ items = ["crate::model_custom_emoji_open"]
 label = "refines"
 spec = "custom_emoji_spec.open_token"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_replace_help_username"
+lean_model = "teloxide_utf16_verification.model_replace_help_username"
+items = ["crate::help_username::replace_help_username", "crate::model_replace_help_username"]
+label = "refines"
+spec = "help_username_spec.replace"
+axioms = ["Quot.sound", "propext"]

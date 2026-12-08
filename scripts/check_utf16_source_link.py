@@ -81,6 +81,10 @@ EXPECTED_LINKS = {
         "../../../crates/teloxide/src/dispatching/dialogue/get_or_default.rs",
         "crates/teloxide/src/dispatching/dialogue/get_or_default.rs",
     ),
+    "help_username.rs": (
+        "../../../crates/teloxide/src/utils/command/help_username.rs",
+        "crates/teloxide/src/utils/command/help_username.rs",
+    ),
 }
 
 

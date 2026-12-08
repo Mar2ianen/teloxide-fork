@@ -15,6 +15,10 @@ jobs:
     name: Compile ${{ matrix.project }}
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      # The consumer checkout is temporary. Keep only Cargo build state in the
+      # cached location; the consumer is still fetched and checked each run.
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target/downstream-compat
     continue-on-error: true # Advisory: external projects cannot block Teloxide.
     strategy:
       fail-fast: false
@@ -28,5 +32,7 @@ jobs:
         with:
           toolchain: stable
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: ". -> target/downstream-compat"
       - name: Compile public consumer against proposed fork
         run: python3 scripts/check_downstream.py "${{ matrix.project }}"

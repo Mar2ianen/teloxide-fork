@@ -3330,7 +3330,18 @@ mod getters {
     }
 }
 
+#[path = "message_link_policy.rs"]
+mod message_link_policy;
+
 impl Message {
+    fn ordinary_link_id(&self) -> Option<MessageId> {
+        message_link_policy::ordinary_link_markers(
+            self.ephemeral_message_id.is_some(),
+            self.receiver_user.is_some(),
+        )
+        .then_some(self.id)
+    }
+
     /// Produces a direct link to this message.
     ///
     /// Note that for private groups the link will only be accessible for group
@@ -3338,9 +3349,11 @@ impl Message {
     ///
     /// Returns `None` for private chats (i.e.: DMs) and private groups (not
     /// supergroups).
+    /// Also returns `None` if this message is ephemeral or its ID is not
+    /// positive.
     #[must_use]
     pub fn url(&self) -> Option<Url> {
-        Self::url_of(self.chat.id, self.chat.username(), self.id)
+        Self::url_of(self.chat.id, self.chat.username(), self.ordinary_link_id()?)
     }
 
     /// Produces a direct link to a message in a chat.
@@ -3354,6 +3367,7 @@ impl Message {
     ///
     /// Returns `None` for private chats (i.e.: DMs) and private groups (not
     /// supergroups).
+    /// Also returns `None` if `message_id` is not positive.
     ///
     /// [`url`]: Message::url
     #[track_caller]
@@ -3364,6 +3378,10 @@ impl Message {
         message_id: MessageId,
     ) -> Option<Url> {
         use BareChatId::*;
+
+        if !message_link_policy::positive_link_id(message_id.0) {
+            return None;
+        }
 
         // Note: `t.me` links use bare chat ids
         let chat_id = match chat_id.to_bare() {
@@ -3405,9 +3423,16 @@ impl Message {
     ///
     /// Returns `None` for private chats (i.e.: DMs) and private groups (not
     /// supergroups).
+    /// Also returns `None` if this message is ephemeral or either ID is not
+    /// positive.
     #[must_use]
     pub fn comment_url(&self, comment_id: MessageId) -> Option<Url> {
-        Self::comment_url_of(self.chat.id, self.chat.username(), self.id, comment_id)
+        Self::comment_url_of(
+            self.chat.id,
+            self.chat.username(),
+            self.ordinary_link_id()?,
+            comment_id,
+        )
     }
 
     /// Produces a direct link to a comment on a post.
@@ -3422,6 +3447,7 @@ impl Message {
     ///
     /// Returns `None` for private chats (i.e.: DMs) and private groups (not
     /// supergroups).
+    /// Also returns `None` if either ID is not positive.
     ///
     /// [`comment_url`]: Message::comment_url
     #[must_use]
@@ -3431,6 +3457,9 @@ impl Message {
         post_id: MessageId,
         comment_id: MessageId,
     ) -> Option<Url> {
+        if !message_link_policy::positive_link_id(comment_id.0) {
+            return None;
+        }
         Self::url_of(channel_id, channel_username, post_id).map(|mut url| {
             url.set_query(Some(&format!("comment={}", comment_id.0)));
             url
@@ -3448,9 +3477,16 @@ impl Message {
     ///
     /// Returns `None` for private chats (i.e.: DMs) and private groups (not
     /// supergroups).
+    /// Also returns `None` if this message is ephemeral or either ID is not
+    /// positive.
     #[must_use]
     pub fn url_in_thread(&self, thread_starter_msg_id: MessageId) -> Option<Url> {
-        Self::url_in_thread_of(self.chat.id, self.chat.username(), thread_starter_msg_id, self.id)
+        Self::url_in_thread_of(
+            self.chat.id,
+            self.chat.username(),
+            thread_starter_msg_id,
+            self.ordinary_link_id()?,
+        )
     }
 
     /// Produces a direct link to a message in a given thread.
@@ -3469,6 +3505,7 @@ impl Message {
     ///
     /// Returns `None` for private chats (i.e.: DMs) and private groups (not
     /// supergroups).
+    /// Also returns `None` if either ID is not positive.
     ///
     /// [`url_in_thread`]: Message::url_in_thread
     #[must_use]
@@ -3478,6 +3515,9 @@ impl Message {
         thread_starter_msg_id: MessageId,
         message_id: MessageId,
     ) -> Option<Url> {
+        if !message_link_policy::positive_link_id(thread_starter_msg_id.0) {
+            return None;
+        }
         Self::url_of(chat_id, chat_username, message_id).map(|mut url| {
             url.set_query(Some(&format!("thread={}", thread_starter_msg_id.0)));
             url

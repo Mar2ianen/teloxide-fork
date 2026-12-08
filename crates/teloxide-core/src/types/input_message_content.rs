@@ -41,22 +41,15 @@ impl<'de> Deserialize<'de> for InputMessageContent {
             .as_object()
             .ok_or_else(|| D::Error::custom("input message content must be an object"))?;
         let has = |key| fields.contains_key(key);
-        let venue = [
-            "address",
-            "foursquare_id",
-            "foursquare_type",
-            "google_place_id",
-            "google_place_type",
-        ]
-        .into_iter()
-        .any(has)
-            || ((has("latitude") || has("longitude")) && has("title"));
+        let venue =
+            ["address", "foursquare_id", "foursquare_type", "google_place_id", "google_place_type"]
+                .into_iter()
+                .any(has)
+                || ((has("latitude") || has("longitude")) && has("title"));
 
         type Decode = fn(Value) -> serde_json::Result<InputMessageContent>;
         let shapes: [(bool, Decode); 8] = [
-            (has("message_text"), |v| {
-                serde_json::from_value(v).map(Self::Text)
-            }),
+            (has("message_text"), |v| serde_json::from_value(v).map(Self::Text)),
             (!venue && (has("latitude") || has("longitude")), |v| {
                 serde_json::from_value(v).map(Self::Location)
             }),
@@ -64,30 +57,20 @@ impl<'de> Deserialize<'de> for InputMessageContent {
             (has("phone_number") || has("first_name"), |v| {
                 serde_json::from_value(v).map(Self::Contact)
             }),
-            (
-                ["prices", "payload", "currency", "provider_token"]
-                    .into_iter()
-                    .any(has),
-                |v| serde_json::from_value(v).map(Self::Invoice),
-            ),
+            (["prices", "payload", "currency", "provider_token"].into_iter().any(has), |v| {
+                serde_json::from_value(v).map(Self::Invoice)
+            }),
             (has("html"), |v| serde_json::from_value(v).map(Self::Widget)),
-            (has("widget_id"), |v| {
-                serde_json::from_value(v).map(Self::SharedWidget)
-            }),
-            (has("rich_message"), |v| {
-                serde_json::from_value(v).map(Self::Rich)
-            }),
+            (has("widget_id"), |v| serde_json::from_value(v).map(Self::SharedWidget)),
+            (has("rich_message"), |v| serde_json::from_value(v).map(Self::Rich)),
         ];
-        let mut selected = shapes
-            .into_iter()
-            .filter_map(|(present, decode)| present.then_some(decode));
+        let mut selected =
+            shapes.into_iter().filter_map(|(present, decode)| present.then_some(decode));
         let decode = selected
             .next()
             .ok_or_else(|| D::Error::custom("input message content has no recognized shape"))?;
         if selected.next().is_some() {
-            return Err(D::Error::custom(
-                "input message content has conflicting shapes",
-            ));
+            return Err(D::Error::custom("input message content has conflicting shapes"));
         }
         decode(value).map_err(D::Error::custom)
     }
@@ -821,10 +804,7 @@ mod tests {
             r#"{"latitude":1.25,"longitude":2.5,"title":"invoice","prices":[]}"#,
             r#"{"message_text":"first","message_text":"second"}"#,
         ] {
-            assert!(
-                serde_json::from_str::<InputMessageContent>(wire).is_err(),
-                "{wire}"
-            );
+            assert!(serde_json::from_str::<InputMessageContent>(wire).is_err(), "{wire}");
         }
     }
 

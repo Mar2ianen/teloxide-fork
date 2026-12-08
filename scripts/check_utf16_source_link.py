@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "polling_subscription.rs": (
+        "../../../crates/teloxide/src/update_listeners/polling/subscription.rs",
+        "crates/teloxide/src/update_listeners/polling/subscription.rs",
+    ),
     "chat_permissions_inheritance.rs": (
         "../../../crates/teloxide-core/src/types/chat_permissions_inheritance.rs",
         "crates/teloxide-core/src/types/chat_permissions_inheritance.rs",

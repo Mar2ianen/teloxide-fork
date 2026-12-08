@@ -85,3 +85,6 @@ def teloxide_utf16_verification.model_chat_permissions.rs : type_of% @teloxide_u
 
 @[extern "rs:crate::model_replace_help_username(_,_)"]
 def teloxide_utf16_verification.model_replace_help_username.rs : type_of% @teloxide_utf16_verification.model_replace_help_username := @teloxide_utf16_verification.model_replace_help_username
+
+@[extern "rs:crate::model_polling_subscription(_,_,_)"]
+def teloxide_utf16_verification.model_polling_subscription.rs : type_of% @teloxide_utf16_verification.model_polling_subscription := @teloxide_utf16_verification.model_polling_subscription

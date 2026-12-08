@@ -363,3 +363,148 @@ pub fn model_ephemeral_address(address: Option<(bool, bool)>) -> u8 {
         EphemeralSendMode::Receiver => 3,
     }
 }
+
+#[path = "sqlite_path_policy.rs"]
+mod sqlite_path_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod sqlite_path_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def classify (path : Slice U8) : U8 :=
+      if path.val = [58#u8, 109#u8, 101#u8, 109#u8, 111#u8, 114#u8, 121#u8, 58#u8]
+      then 0#u8
+      else if path.val.take 5 = [102#u8, 105#u8, 108#u8, 101#u8, 58#u8]
+      then 1#u8
+      else 2#u8
+    "#
+}
+
+#[lean_rust::model(refines = sqlite_path_spec::classify)]
+pub fn model_sqlite_path(path: &[u8]) -> u8 {
+    use sqlite_path_policy::SqlitePathKind;
+    match sqlite_path_policy::classify_sqlite_path(path) {
+        SqlitePathKind::Memory => 0,
+        SqlitePathKind::FilePrefix => 1,
+        SqlitePathKind::Literal => 2,
+    }
+}
+
+#[path = "message_link_policy.rs"]
+mod message_link_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod message_link_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def ordinary (id : I32) (ephemeral receiver : Bool) : Bool :=
+      match ephemeral, receiver with
+      | false, false => decide (0#i32 < id)
+      | _, _ => false
+    "#
+}
+
+#[lean_rust::model(refines = message_link_spec::ordinary)]
+pub fn model_message_link(id: i32, ephemeral: bool, receiver: bool) -> bool {
+    message_link_policy::ordinary_link_markers(ephemeral, receiver)
+        && message_link_policy::positive_link_id(id)
+}
+
+#[path = "pre_fence.rs"]
+mod pre_fence;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod pre_fence_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The MarkdownV2 closing fence has three graves and no line terminator.
+    def close_token : Array U8 3#usize :=
+      Array.make 3#usize [96#u8, 96#u8, 96#u8]
+    "#
+}
+
+#[lean_rust::model(refines = pre_fence_spec::close_token)]
+pub fn model_pre_close() -> [u8; 3] {
+    pre_fence::pre_close_bytes()
+}
+
+#[path = "markdown_separator_policy.rs"]
+mod markdown_separator_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MarkdownSeparator"])]
+    pub mod markdown_separator_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def italic_needs_separator (input : Slice U8) : Bool :=
+      Teloxide.MarkdownSeparator.italicNeedsSeparator input.val
+
+    def underline_needs_separator (input : Slice U8) : Bool :=
+      Teloxide.MarkdownSeparator.underlineNeedsSeparator input.val
+    "#
+}
+
+#[lean_rust::model(refines = markdown_separator_spec::italic_needs_separator)]
+pub fn model_markdown_italic_needs_separator(input: &[u8]) -> bool {
+    markdown_separator_policy::italic_needs_separator(input)
+}
+
+#[lean_rust::model(refines = markdown_separator_spec::underline_needs_separator)]
+pub fn model_markdown_underline_needs_separator(input: &[u8]) -> bool {
+    markdown_separator_policy::underline_needs_separator(input)
+}
+
+#[path = "star_offset.rs"]
+mod star_offset;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod star_offset_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def advance (offset : U32) (pageLen : Usize) : Option U32 :=
+      let total := offset.val + pageLen.val
+      if bounded : total < 2 ^ 32 then
+        some (U32.ofNatCore total bounded)
+      else
+        none
+    "#
+}
+
+#[lean_rust::model(refines = star_offset_spec::advance)]
+pub fn model_star_offset(offset: u32, page_len: usize) -> Option<u32> {
+    star_offset::advance_star_transaction_offset(offset, page_len)
+}
+
+#[path = "chat_permissions_inheritance.rs"]
+mod chat_permissions_inheritance;
+
+lean_rust::lean! {
+    pub mod chat_permissions_spec;
+    r#"
+    def effective (pin send : Bool) (topics reactions editTag : Option Bool) :
+        Bool × Bool × Bool :=
+      (topics.getD pin, reactions.getD send, editTag.getD pin)
+    "#
+}
+
+#[lean_rust::model(refines = chat_permissions_spec::effective)]
+pub fn model_chat_permissions(
+    pin: bool,
+    send: bool,
+    topics: Option<bool>,
+    reactions: Option<bool>,
+    edit_tag: Option<bool>,
+) -> (bool, (bool, bool)) {
+    let (topics, reactions, edit_tag) =
+        chat_permissions_inheritance::inherit_permissions(pin, send, topics, reactions, edit_tag);
+    (topics, (reactions, edit_tag))
+}

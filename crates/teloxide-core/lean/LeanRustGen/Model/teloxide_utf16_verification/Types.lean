@@ -76,4 +76,12 @@ inductive update_policy.StoredUpdateAction where
 | DecodeQuarantined : update_policy.StoredUpdateAction
 | Reject : update_policy.StoredUpdateAction
 
+/-- [teloxide_utf16_verification::sqlite_path_policy::SqlitePathKind]
+    Source: 'src/sqlite_path_policy.rs', lines 2:0-6:1 -/
+@[discriminant isize]
+inductive sqlite_path_policy.SqlitePathKind where
+| Memory : sqlite_path_policy.SqlitePathKind
+| FilePrefix : sqlite_path_policy.SqlitePathKind
+| Literal : sqlite_path_policy.SqlitePathKind
+
 end teloxide_utf16_verification

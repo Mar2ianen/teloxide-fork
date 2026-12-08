@@ -14,7 +14,12 @@ mod tag_order;
 
 /// Parses text and message entities to produce the final formatted output.
 ///
-/// Equality includes the formatting kind and payload of each rendered tag.
+/// Equality is structural: it compares the text, ordered rendering tags
+/// (boundary, UTF-16 offset, entity index, kind and payload), and the ordered
+/// sequence of passthrough entity kinds and their payloads. Passthrough
+/// offsets and lengths are not stored. A rendered text mention stores the
+/// user's ID, not their profile. Equality does not compare the output of
+/// `as_html` or `as_markdown`.
 #[derive(Clone, Eq, PartialEq)]
 pub struct Renderer<'a> {
     text: &'a str,
@@ -236,10 +241,7 @@ mod test {
             "Some <pre>pre</pre>, <code>normal</code> and <pre><code \
              class=\"language-rust\">rusty</code></pre> code",
         );
-        assert_eq!(
-            render.as_markdown(),
-            "Some ```\npre```\n, `normal` and ```rust\nrusty```\n code",
-        );
+        assert_eq!(render.as_markdown(), "Some ```\npre```, `normal` and ```rust\nrusty``` code",);
     }
 
     #[test]
@@ -402,7 +404,7 @@ mod test {
         assert_eq!(
             render.as_markdown(),
             "[link](https://example.com/a\\)?x=1&y=2) \
-             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```\n"
+             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
         );
     }
 }

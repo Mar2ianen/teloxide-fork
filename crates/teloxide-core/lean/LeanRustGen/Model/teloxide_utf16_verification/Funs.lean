@@ -21,6 +21,26 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 1:0-6:1 -/
+def chat_permissions_inheritance.inherit
+  (explicit : Option Bool) (parent : Bool) : Result Bool := do
+  match explicit with
+  | none => ok parent
+  | some value => ok value
+
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit_permissions]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 8:0-16:1 -/
+def chat_permissions_inheritance.inherit_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × Bool × Bool)
+  := do
+  let b ← chat_permissions_inheritance.inherit topics pin
+  let b1 ← chat_permissions_inheritance.inherit reactions send
+  let b2 ← chat_permissions_inheritance.inherit edit_tag pin
+  ok (b, b1, b2)
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
     Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
 def ephemeral_address_policy.EphemeralSendMode.from_address
@@ -998,5 +1018,372 @@ def model_ephemeral_address
   | ephemeral_address_policy.EphemeralSendMode.EmptyParameters => ok 1#u8
   | ephemeral_address_policy.EphemeralSendMode.CallbackReply => ok 2#u8
   | ephemeral_address_policy.EphemeralSendMode.Receiver => ok 3#u8
+
+/-- [teloxide_utf16_verification::sqlite_path_policy::classify_sqlite_path]:
+    Source: 'src/sqlite_path_policy.rs', lines 8:0-31:1 -/
+def sqlite_path_policy.classify_sqlite_path
+  (path : Slice Std.U8) : Result sqlite_path_policy.SqlitePathKind := do
+  let i := Slice.len path
+  if i = 8#usize
+  then
+    let i1 ← Slice.index_usize path 0#usize
+    if i1 = 58#u8
+    then
+      let i2 ← Slice.index_usize path 1#usize
+      if i2 = 109#u8
+      then
+        let i3 ← Slice.index_usize path 2#usize
+        if i3 = 101#u8
+        then
+          let i4 ← Slice.index_usize path 3#usize
+          if i4 = 109#u8
+          then
+            let i5 ← Slice.index_usize path 4#usize
+            if i5 = 111#u8
+            then
+              let i6 ← Slice.index_usize path 5#usize
+              if i6 = 114#u8
+              then
+                let i7 ← Slice.index_usize path 6#usize
+                if i7 = 121#u8
+                then
+                  let i8 ← Slice.index_usize path 7#usize
+                  if i8 = 58#u8
+                  then ok sqlite_path_policy.SqlitePathKind.Memory
+                  else
+                    let i9 := Slice.len path
+                    if i9 >= 5#usize
+                    then
+                      if i1 = 102#u8
+                      then
+                        if i2 = 105#u8
+                        then
+                          if i3 = 108#u8
+                          then
+                            if i4 = 101#u8
+                            then
+                              if i5 = 58#u8
+                              then
+                                ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                              else ok sqlite_path_policy.SqlitePathKind.Literal
+                            else ok sqlite_path_policy.SqlitePathKind.Literal
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                else
+                  let i8 := Slice.len path
+                  if i8 >= 5#usize
+                  then
+                    if i1 = 102#u8
+                    then
+                      if i2 = 105#u8
+                      then
+                        if i3 = 108#u8
+                        then
+                          if i4 = 101#u8
+                          then
+                            if i5 = 58#u8
+                            then
+                              ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                            else ok sqlite_path_policy.SqlitePathKind.Literal
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+              else
+                let i7 := Slice.len path
+                if i7 >= 5#usize
+                then
+                  if i1 = 102#u8
+                  then
+                    if i2 = 105#u8
+                    then
+                      if i3 = 108#u8
+                      then
+                        if i4 = 101#u8
+                        then
+                          if i5 = 58#u8
+                          then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                          else ok sqlite_path_policy.SqlitePathKind.Literal
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+            else
+              let i6 := Slice.len path
+              if i6 >= 5#usize
+              then
+                if i1 = 102#u8
+                then
+                  if i2 = 105#u8
+                  then
+                    if i3 = 108#u8
+                    then
+                      if i4 = 101#u8
+                      then
+                        if i5 = 58#u8
+                        then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                        else ok sqlite_path_policy.SqlitePathKind.Literal
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+          else
+            let i5 := Slice.len path
+            if i5 >= 5#usize
+            then
+              if i1 = 102#u8
+              then
+                if i2 = 105#u8
+                then
+                  if i3 = 108#u8
+                  then
+                    if i4 = 101#u8
+                    then
+                      let i6 ← Slice.index_usize path 4#usize
+                      if i6 = 58#u8
+                      then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                      else ok sqlite_path_policy.SqlitePathKind.Literal
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+        else
+          let i4 := Slice.len path
+          if i4 >= 5#usize
+          then
+            if i1 = 102#u8
+            then
+              if i2 = 105#u8
+              then
+                if i3 = 108#u8
+                then
+                  let i5 ← Slice.index_usize path 3#usize
+                  if i5 = 101#u8
+                  then
+                    let i6 ← Slice.index_usize path 4#usize
+                    if i6 = 58#u8
+                    then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                    else ok sqlite_path_policy.SqlitePathKind.Literal
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+      else
+        let i3 := Slice.len path
+        if i3 >= 5#usize
+        then
+          if i1 = 102#u8
+          then
+            if i2 = 105#u8
+            then
+              let i4 ← Slice.index_usize path 2#usize
+              if i4 = 108#u8
+              then
+                let i5 ← Slice.index_usize path 3#usize
+                if i5 = 101#u8
+                then
+                  let i6 ← Slice.index_usize path 4#usize
+                  if i6 = 58#u8
+                  then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                  else ok sqlite_path_policy.SqlitePathKind.Literal
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+    else
+      let i2 := Slice.len path
+      if i2 >= 5#usize
+      then
+        if i1 = 102#u8
+        then
+          let i3 ← Slice.index_usize path 1#usize
+          if i3 = 105#u8
+          then
+            let i4 ← Slice.index_usize path 2#usize
+            if i4 = 108#u8
+            then
+              let i5 ← Slice.index_usize path 3#usize
+              if i5 = 101#u8
+              then
+                let i6 ← Slice.index_usize path 4#usize
+                if i6 = 58#u8
+                then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+                else ok sqlite_path_policy.SqlitePathKind.Literal
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+      else ok sqlite_path_policy.SqlitePathKind.Literal
+  else
+    let i1 := Slice.len path
+    if i1 >= 5#usize
+    then
+      let i2 ← Slice.index_usize path 0#usize
+      if i2 = 102#u8
+      then
+        let i3 ← Slice.index_usize path 1#usize
+        if i3 = 105#u8
+        then
+          let i4 ← Slice.index_usize path 2#usize
+          if i4 = 108#u8
+          then
+            let i5 ← Slice.index_usize path 3#usize
+            if i5 = 101#u8
+            then
+              let i6 ← Slice.index_usize path 4#usize
+              if i6 = 58#u8
+              then ok sqlite_path_policy.SqlitePathKind.FilePrefix
+              else ok sqlite_path_policy.SqlitePathKind.Literal
+            else ok sqlite_path_policy.SqlitePathKind.Literal
+          else ok sqlite_path_policy.SqlitePathKind.Literal
+        else ok sqlite_path_policy.SqlitePathKind.Literal
+      else ok sqlite_path_policy.SqlitePathKind.Literal
+    else ok sqlite_path_policy.SqlitePathKind.Literal
+
+/-- [teloxide_utf16_verification::model_sqlite_path]:
+    Source: 'src/lib.rs', lines 386:0-393:1
+    Visibility: public -/
+def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
+  let spk ← sqlite_path_policy.classify_sqlite_path path
+  match spk with
+  | sqlite_path_policy.SqlitePathKind.Memory => ok 0#u8
+  | sqlite_path_policy.SqlitePathKind.FilePrefix => ok 1#u8
+  | sqlite_path_policy.SqlitePathKind.Literal => ok 2#u8
+
+/-- [teloxide_utf16_verification::message_link_policy::ordinary_link_markers]:
+    Source: 'src/message_link_policy.rs', lines 5:0-7:1 -/
+def message_link_policy.ordinary_link_markers
+  (has_ephemeral_id : Bool) (has_receiver : Bool) : Result Bool := do
+  if has_ephemeral_id
+  then ok false
+  else ok (¬ has_receiver)
+
+/-- [teloxide_utf16_verification::message_link_policy::positive_link_id]:
+    Source: 'src/message_link_policy.rs', lines 1:0-3:1 -/
+def message_link_policy.positive_link_id (id : Std.I32) : Result Bool := do
+  ok (id > 0#i32)
+
+/-- [teloxide_utf16_verification::model_message_link]:
+    Source: 'src/lib.rs', lines 412:0-415:1
+    Visibility: public -/
+def model_message_link
+  (id : Std.I32) (ephemeral : Bool) (receiver : Bool) : Result Bool := do
+  let b ← message_link_policy.ordinary_link_markers ephemeral receiver
+  if b
+  then message_link_policy.positive_link_id id
+  else ok false
+
+/-- [teloxide_utf16_verification::pre_fence::pre_close_bytes]:
+    Source: 'src/pre_fence.rs', lines 2:0-5:1 -/
+def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
+  ok (Array.make 3#usize [ 96#u8, 96#u8, 96#u8 ])
+
+/-- [teloxide_utf16_verification::model_pre_close]:
+    Source: 'src/lib.rs', lines 433:0-435:1
+    Visibility: public -/
+def model_pre_close : Result (Array Std.U8 3#usize) := do
+  pre_fence.pre_close_bytes
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::italic_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 1:0-3:1 -/
+def markdown_separator_policy.italic_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let i := Slice.len bytes
+  if i >= 2#usize
+  then
+    let i1 ← Slice.index_usize bytes 0#usize
+    if i1 = 95#u8
+    then let i2 ← Slice.index_usize bytes 1#usize
+         ok (i2 = 95#u8)
+    else ok false
+  else ok false
+
+/-- [teloxide_utf16_verification::model_markdown_italic_needs_separator]:
+    Source: 'src/lib.rs', lines 455:0-457:1
+    Visibility: public -/
+def model_markdown_italic_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.italic_needs_separator input
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]: loop 0:
+    Source: 'src/markdown_separator_policy.rs', lines 13:4-16:5 -/
+@[rust_loop]
+def markdown_separator_policy.underline_needs_separator_loop
+  (bytes : Slice Std.U8) (slash_odd : Bool) (remaining : Std.Usize) :
+  Result Bool
+  := do
+  if remaining > 0#usize
+  then
+    let i ← remaining - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 = 92#u8
+    then
+      markdown_separator_policy.underline_needs_separator_loop bytes (¬
+        slash_odd) i
+    else ok slash_odd
+  else ok slash_odd
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 5:0-18:1 -/
+def markdown_separator_policy.underline_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let len := Slice.len bytes
+  if len = 0#usize
+  then ok false
+  else
+    let i ← len - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 != 95#u8
+    then ok false
+    else
+      let slash_odd ←
+        markdown_separator_policy.underline_needs_separator_loop bytes false i
+      ok (¬ slash_odd)
+
+/-- [teloxide_utf16_verification::model_markdown_underline_needs_separator]:
+    Source: 'src/lib.rs', lines 460:0-462:1
+    Visibility: public -/
+def model_markdown_underline_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.underline_needs_separator input
+
+/-- [teloxide_utf16_verification::star_offset::advance_star_transaction_offset]:
+    Source: 'src/star_offset.rs', lines 1:0-6:1 -/
+def star_offset.advance_star_transaction_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  let r ←
+    core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from page_len
+  match r with
+  | core.result.Result.Ok page_len1 => ok (U32.checked_add offset page_len1)
+  | core.result.Result.Err _ => ok none
+
+/-- [teloxide_utf16_verification::model_star_offset]:
+    Source: 'src/lib.rs', lines 483:0-485:1
+    Visibility: public -/
+def model_star_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  star_offset.advance_star_transaction_offset offset page_len
+
+/-- [teloxide_utf16_verification::model_chat_permissions]:
+    Source: 'src/lib.rs', lines 500:0-510:1
+    Visibility: public -/
+def model_chat_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × (Bool × Bool))
+  := do
+  let (topics1, reactions1, edit_tag1) ←
+    chat_permissions_inheritance.inherit_permissions pin send topics reactions
+      edit_tag
+  ok (topics1, (reactions1, edit_tag1))
 
 end teloxide_utf16_verification

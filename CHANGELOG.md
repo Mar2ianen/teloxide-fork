@@ -32,6 +32,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `Renderer` equality now compares formatting kinds and payloads, including link URLs,
+  mention IDs, code languages, custom emoji IDs, and date-time values and formats.
+  HTML and Markdown rendering are unchanged.
 - Star transaction streams advance by the actual page length and finish at the first empty page.
 
 

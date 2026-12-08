@@ -4,7 +4,7 @@ use teloxide_core::types::{CustomEmojiId, MessageEntity};
 
 use super::tag_order::shared_edge_order;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Tag<'a> {
     pub place: Place,
     pub kind: Kind<'a>,
@@ -26,15 +26,6 @@ impl<'a> Tag<'a> {
     #[inline(always)]
     pub const fn end(kind: Kind<'a>, offset: usize, index: usize) -> Self {
         Self { place: Place::End, kind, offset, index }
-    }
-}
-
-impl Eq for Tag<'_> {}
-
-impl PartialEq for Tag<'_> {
-    fn eq(&self, other: &Self) -> bool {
-        // We don't check kind here
-        self.place == other.place && self.offset == other.offset && self.index == other.index
     }
 }
 

@@ -76,11 +76,9 @@ where
     /// automatically via [`hint_allowed_updates`], so you rarely need to use
     /// `allowed_updates` explicitly.
     ///
-    /// The list is sent in every `get_updates()` request until the first
-    /// successful one: a request that omits the field means "keep the
-    /// server-side setting", which does not exist before it was successfully
-    /// communicated. Afterward the list is omitted and the server keeps the
-    /// setting.
+    /// The stream repeats the list until it receives a successful response.
+    /// After that, it omits the field so Telegram keeps the existing setting.
+    /// An error does not tell us whether Telegram applied the setting.
     ///
     /// [`Dispatcher`]: crate::dispatching::Dispatcher
     /// [`repl`]: fn@crate::repl
@@ -302,15 +300,8 @@ pub struct PollingStream<'a, B: Requester> {
 
     /// Timeout parameter for normal `get_updates()` calls.
     timeout: Option<u32>,
-    /// Allowed updates parameter for the `get_updates()` calls that precede
-    /// the first successful one.
+    /// Configured allowed updates, retained until a successful response.
     allowed_updates: Option<Vec<AllowedUpdate>>,
-    /// Whether a `get_updates()` call has succeeded, confirming the
-    /// server-side `allowed_updates` setting. Until then the configured
-    /// list must be repeated on every request, since a failed request never
-    /// communicated it and an omitted field means "keep the (non-existent)
-    /// server-side setting".
-    allowed_updates_confirmed: bool,
     /// Offset parameter  for normal `get_updates()` calls.
     offset: i64,
 
@@ -383,7 +374,6 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
             drop_pending_updates,
             timeout,
             allowed_updates,
-            allowed_updates_confirmed: false,
             offset: 0,
             force_stop: false,
             stopping: false,
@@ -440,9 +430,8 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 Ok(updates) => {
                     // Once we got the update the backoff reconnection strategy worked
                     *this.error_count = 0;
-                    // A successful request has communicated the
-                    // `allowed_updates` setting; later requests may omit it.
-                    *this.allowed_updates_confirmed = true;
+                    // Only a successful response acknowledges the pending subscription.
+                    *this.allowed_updates = None;
 
                     if let Some(upd) = updates.last() {
                         *this.offset = upd.id.as_offset();
@@ -511,15 +500,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 pay.offset = Some(offset);
                 pay.timeout = timeout;
                 pay.limit = limit;
-                // An omitted `allowed_updates` field means "keep the
-                // server-side setting". That setting only exists once a
-                // request carrying it has succeeded, so until then the
-                // configured list must be repeated on every request:
-                // otherwise a failed first request would silently reset the
-                // bot to the default update set.
-                if !*this.allowed_updates_confirmed {
-                    pay.allowed_updates = this.allowed_updates.clone();
-                }
+                pay.allowed_updates.clone_from(this.allowed_updates);
             })
             .send();
         this.in_flight.set(Some(req));

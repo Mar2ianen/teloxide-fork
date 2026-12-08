@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# Exit status reserved for infrastructure failures: a failing guard, warm-up
+# build, normalization or restoration. It is distinct from the plain exit 1
+# of an expected semantic rejection so that a negative scenario can never
+# pass because the environment broke the restoration machinery around it.
+GATE_INFRA_STATUS=3
+
 repo="$(git rev-parse --show-toplevel)"
 proof="$repo/crates/teloxide-core/lean/Proofs/Utf16.lean"
 spec="$repo/crates/teloxide-core/lean/Spec/Utf16.lean"
@@ -8,6 +14,8 @@ lock="$repo/verification/utf16/lean-rust.lock"
 production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
 message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
 update_policy="$repo/crates/teloxide-core/src/types/update_policy.rs"
+production_dialogue="$repo/crates/teloxide/src/dispatching/dialogue/get_or_default.rs"
+dialogue_spec="$repo/crates/teloxide-core/lean/Spec/GetOrDefault.lean"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -20,35 +28,48 @@ cp -p "$lock" "$tmp/lean-rust.lock"
 cp -p "$production" "$tmp/utf16_offset.rs"
 cp -p "$message_policy" "$tmp/message_policy.rs"
 cp -p "$update_policy" "$tmp/update_policy.rs"
+cp -p "$production_dialogue" "$tmp/get_or_default.rs"
+cp -p "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
 
+# Restores every tracked source from the recovery directory and verifies
+# each copy byte-for-byte. Every command's status is accumulated explicitly:
+# this function is also called from `||` chains and trap handlers where
+# errexit is suppressed, so an early failure must never be masked by a later
+# successful command.
 restore_files() {
-  cp -p "$tmp/Utf16.lean" "$proof"
-  cp -p "$tmp/Spec.Utf16.lean" "$spec"
-  cp -p "$tmp/lean-rust.lock" "$lock"
-  cp -p "$tmp/utf16_offset.rs" "$production"
-  cp -p "$tmp/message_policy.rs" "$message_policy"
-  cp -p "$tmp/update_policy.rs" "$update_policy"
-  cmp -s "$proof" "$tmp/Utf16.lean"
-  cmp -s "$spec" "$tmp/Spec.Utf16.lean"
-  cmp -s "$lock" "$tmp/lean-rust.lock"
-  cmp -s "$production" "$tmp/utf16_offset.rs"
-  cmp -s "$message_policy" "$tmp/message_policy.rs"
-  cmp -s "$update_policy" "$tmp/update_policy.rs"
+  local status=0
+  cp -p "$tmp/Utf16.lean" "$proof" || status=1
+  cp -p "$tmp/Spec.Utf16.lean" "$spec" || status=1
+  cp -p "$tmp/lean-rust.lock" "$lock" || status=1
+  cp -p "$tmp/utf16_offset.rs" "$production" || status=1
+  cp -p "$tmp/message_policy.rs" "$message_policy" || status=1
+  cp -p "$tmp/update_policy.rs" "$update_policy" || status=1
+  cp -p "$tmp/get_or_default.rs" "$production_dialogue" || status=1
+  cp -p "$tmp/Spec.GetOrDefault.lean" "$dialogue_spec" || status=1
+  cmp -s "$proof" "$tmp/Utf16.lean" || status=1
+  cmp -s "$spec" "$tmp/Spec.Utf16.lean" || status=1
+  cmp -s "$lock" "$tmp/lean-rust.lock" || status=1
+  cmp -s "$production" "$tmp/utf16_offset.rs" || status=1
+  cmp -s "$message_policy" "$tmp/message_policy.rs" || status=1
+  cmp -s "$update_policy" "$tmp/update_policy.rs" || status=1
+  cmp -s "$production_dialogue" "$tmp/get_or_default.rs" || status=1
+  cmp -s "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean" || status=1
+  if [ "$status" -ne 0 ]; then
+    echo "restore_files: restoration failed; recovery data kept at $tmp" >&2
+    return 1
+  fi
+  return 0
 }
 
-cleanup() {
-  restore_files
-  rm -rf -- "$tmp"
+restore_between_scenarios() {
+  local scenario="$1"
+  if ! restore_files; then
+    printf 'INFRA-FAIL: restoration after %s failed; terminating the sequence\n' \
+      "$scenario" >&2
+    exit "$GATE_INFRA_STATUS"
+  fi
 }
-trap cleanup EXIT
 
-summary="$report_dir/formal-gate-negative-tests.txt"
-{
-  printf 'UTF-16 formal-gate negative tests\n'
-  printf 'Started: %s\n' "$(date --iso-8601=seconds)"
-  printf 'Branch: %s\n' "$(git -C "$repo" branch --show-current)"
-  printf 'Command: bash scripts/check_utf16_formal_gate.sh\n\n'
-} >"$summary"
 
 run_success() {
   local name="$1"
@@ -59,6 +80,11 @@ run_success() {
   else
     local status=$?
     cat "$log"
+    if [ "$status" -eq "$GATE_INFRA_STATUS" ]; then
+      printf 'INFRA-FAIL: %s failed with infrastructure status %s; terminating the sequence\n' \
+        "$name" "$status" >&2
+      exit "$GATE_INFRA_STATUS"
+    fi
     printf 'FAIL: %s unexpectedly exited %s\n' "$name" "$status" >&2
     return 1
   fi
@@ -77,6 +103,16 @@ expect_failure() {
   else
     status=$?
   fi
+  # An infrastructure failure must never be mistaken for the expected
+  # semantic rejection, and it terminates the whole sequence: the recovery
+  # state of the tree is no longer trustworthy, so continuing would compare
+  # later scenarios against a corrupt baseline.
+  if [ "$status" -ne 1 ]; then
+    cat "$log"
+    printf 'INFRA-FAIL: %s exited %s instead of semantic status 1; terminating the sequence\n' \
+      "$name" "$status" >&2
+    exit "$GATE_INFRA_STATUS"
+  fi
   if ! grep -Eiq "$pattern" "$log"; then
     cat "$log"
     printf 'FAIL: %s failed for an unexpected reason (exit %s)\n' "$name" "$status" >&2
@@ -85,17 +121,137 @@ expect_failure() {
   printf 'PASS: %s rejected (exit %s)\n' "$name" "$status" | tee -a "$summary"
 }
 
+# Cache-key configuration, isolated here (root cause):
+#
+# lean-rust-build computes the `extra` part of every cache key as
+# sha256(lean/LeanRustGen/Csimp.lean), or as the empty string when that file
+# does not exist (lean_rust_build::Builder::csimp_key). The external
+# `cargo lean-rust extract`/`check` commands always use the empty string. A
+# plain build with Csimp.lean present therefore computes csimp-tagged keys
+# and prunes the csimp-free entries that extract/check need ("lean! block
+# ... is not generated").
+#
+# This gate runs every Rust build in the configuration where
+# verification/utf16/lean/LeanRustGen/Csimp.lean is absent, which is *the
+# same* configuration the extract/check commands use: both then derive the
+# empty `extra`, so the keys agree on any machine and the cache written by
+# `cargo build -p teloxide-utf16-verification` is exactly what
+# `cargo lean-rust check` resolves. This is not a third configuration: no
+# obligation in this stack depends on the file's contents (it carries only
+# generated @[extern] annotations; the Proofs/Spec sources never reference
+# it), so the presence/absence of the file changes no proof obligation --
+# only which cache keys are computed.
+#
+# Two distinct files must not be confused here:
+# - verification/utf16/lean/LeanRustGen/Csimp.lean -- a generated artifact,
+#   not tracked in git; this is the file the guard moves aside and restores;
+# - crates/teloxide-core/lean/LeanRustGen/Csimp.lean -- a checked-in file of
+#   the separate core proof stack, which this gate neither touches nor
+#   guards.
+# The guarded file is restored on every exit path, and if restoration ever
+# fails, the recovery copy is kept on disk instead of being deleted.
+gate_move_csimp_aside() {
+  if [ -e "$tmp/guarded-Csimp.lean" ]; then
+    # A recovery copy that is still present means the previous restoration
+    # failed. Refuse to guard again: moving the live file aside now would
+    # discard the only evidence of what the previous guard saw and could
+    # leave the tree with neither copy in place.
+    echo "gate_move_csimp_aside: recovery copy still exists at" \
+      "$tmp/guarded-Csimp.lean; the previous restoration failed; refusing to guard again" >&2
+    return 1
+  fi
+  if [ -e "$verification/lean/LeanRustGen/Csimp.lean" ]; then
+    mv "$verification/lean/LeanRustGen/Csimp.lean" "$tmp/guarded-Csimp.lean" || return 1
+  fi
+  return 0
+}
+
+gate_restore_csimp() {
+  local target="$verification/lean/LeanRustGen/Csimp.lean"
+  if [ -e "$tmp/guarded-Csimp.lean" ]; then
+    # Copy first and verify the result byte-for-byte; only a verified
+    # restoration removes the recovery copy, so a failed restoration always
+    # leaves the last known good copy on disk. Plain copy/compare is used
+    # instead of an atomic rename so the contract holds even when the
+    # recovery directory and the target tree are on different filesystems.
+    cp -p "$tmp/guarded-Csimp.lean" "$target" || return 1
+    cmp -s "$target" "$tmp/guarded-Csimp.lean" || return 1
+    rm -f "$tmp/guarded-Csimp.lean" || return 1
+  fi
+  return 0
+}
+
+# NOTE: the functions below are invoked in `if` conditions, which suppresses
+# errexit inside them; every command therefore checks its status explicitly
+# and fails closed. The only semantic exit of `lean_check` and `strict_build`
+# is a failing proof check or strict build (status 1); every infrastructure
+# failure exits with $GATE_INFRA_STATUS and is never conflated with an
+# expected rejection.
 lean_check() (
-  cd "$verification"
+  cd "$verification" || {
+    echo "lean_check: could not enter the verification directory" >&2
+    return "$GATE_INFRA_STATUS"
+  }
   local status=0
+  if ! gate_move_csimp_aside; then
+    echo "lean_check: could not guard Csimp.lean" >&2
+    return "$GATE_INFRA_STATUS"
+  fi
+  if ! cargo build -q --locked -p teloxide-utf16-verification; then
+    echo "lean_check: warm-up build failed" >&2
+    gate_restore_csimp || {
+      echo "lean_check: restoration failed after the warm-up build" >&2
+      return "$GATE_INFRA_STATUS"
+    }
+    return "$GATE_INFRA_STATUS"
+  fi
   cargo lean-rust check || status=$?
-  python3 "$repo/scripts/normalize_utf16_lean_generated.py"
+  case "$status" in
+    0|1) ;;
+    *)
+      printf 'lean_check: cargo lean-rust check exited unexpectedly (%s)\n' "$status" >&2
+      status="$GATE_INFRA_STATUS"
+      ;;
+  esac
+  if ! python3 "$repo/scripts/normalize_utf16_lean_generated.py"; then
+    echo "lean_check: generated-file normalization failed" >&2
+    gate_restore_csimp || {
+      echo "lean_check: restoration failed after normalization" >&2
+      return "$GATE_INFRA_STATUS"
+    }
+    return "$GATE_INFRA_STATUS"
+  fi
+  gate_restore_csimp || {
+    echo "lean_check: final restoration failed" >&2
+    return "$GATE_INFRA_STATUS"
+  }
   return "$status"
 )
 
 strict_build() (
-  cd "$verification"
-  LEAN_RUST_REQUIRE=proved cargo build --locked
+  cd "$verification" || {
+    echo "strict_build: could not enter the verification directory" >&2
+    return "$GATE_INFRA_STATUS"
+  }
+  if ! gate_move_csimp_aside; then
+    echo "strict_build: could not guard Csimp.lean" >&2
+    return "$GATE_INFRA_STATUS"
+  fi
+  local status=0
+  LEAN_RUST_REQUIRE=proved cargo build --locked || status=$?
+  case "$status" in
+    0) ;;
+    101) status=1 ;; # Cargo's documented build failure; still require the proof diagnostic.
+    *)
+      printf 'strict_build: cargo build exited unexpectedly (%s)\n' "$status" >&2
+      status="$GATE_INFRA_STATUS"
+      ;;
+  esac
+  gate_restore_csimp || {
+    echo "strict_build: final restoration failed" >&2
+    return "$GATE_INFRA_STATUS"
+  }
+  return "$status"
 )
 
 obligation_manifest_check() {
@@ -114,6 +270,50 @@ lake_proof_build() (
   cd "$verification/lean"
   lake build Proofs
 )
+
+# Installs the production trap set: on any exit path (including INT and TERM,
+# which are translated to exits) the guarded Csimp.lean is restored first,
+# then the tracked sources. If any restoration fails, the recovery directory
+# is kept on disk (so the only remaining copies are not deleted) and the
+# script exits with a failing status. Defined as a function so that harness
+# scenarios exercise exactly the trap setup the gate itself uses.
+install_cleanup_traps() {
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap cleanup EXIT
+}
+
+# The gate itself only runs when the script is executed directly. Sourcing
+# it (see scripts/test_utf16_gate_restore.sh) defines the variables and the
+# helpers, creates the recovery snapshot, and stops before any scenario or
+# trap installation.
+cleanup() {
+  local restore_failed=0
+  gate_restore_csimp || restore_failed=1
+  restore_files || restore_failed=1
+  if [ "$restore_failed" -ne 0 ]; then
+    printf 'formal gate: restoration failed; recovery data kept at %s\n' "$tmp" >&2
+    exit 1
+  fi
+  rm -rf -- "$tmp"
+}
+# The gate itself only runs when the script is executed directly. Sourcing
+# it (see scripts/test_utf16_gate_restore.sh) defines the variables and the
+# helpers, creates the recovery snapshot, and stops before any scenario or
+# trap installation.
+if [[ "${BASH_SOURCE[0]}" != "$0" ]]; then
+  return 0
+fi
+
+summary="$report_dir/formal-gate-negative-tests.txt"
+{
+  printf 'UTF-16 formal-gate negative tests\n'
+  printf 'Started: %s\n' "$(date --iso-8601=seconds)"
+  printf 'Branch: %s\n' "$(git -C "$repo" branch --show-current)"
+  printf 'Command: bash scripts/check_utf16_formal_gate.sh\n\n'
+} >"$summary"
+
+install_cleanup_traps
 
 restore_files
 run_success baseline-check lean_check
@@ -218,11 +418,23 @@ expect_failure unexpected-obligation-manifest 'obligation set mismatch' \
 # reviewed symlink in the working tree.
 restore_files
 stale_link_root="$tmp/stale-link-root"
-mkdir -p "$stale_link_root/verification/utf16/src" \
-  "$stale_link_root/crates/teloxide-core/src/types"
-printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/utf16_offset.rs"
+mkdir -p "$stale_link_root/verification/utf16/src"
+# Preserve every reviewed link so the control is valid for new proof domains.
+for source_link in "$repo"/verification/utf16/src/*.rs; do
+  [ -L "$source_link" ] || continue
+  resolved="$(readlink -f "$source_link")"
+  case "$resolved" in
+    "$repo"/*) relative="${resolved#"$repo/"}" ;;
+    *) echo "source link escapes repository: $source_link" >&2; exit 1 ;;
+  esac
+  mkdir -p "$stale_link_root/$(dirname "$relative")"
+  cp -p -- "$resolved" "$stale_link_root/$relative"
+  cp -P -- "$source_link" "$stale_link_root/verification/utf16/src/"
+done
+run_success stale-production-source-link-control \
+  python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
 printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/message_entity.rs"
-ln -s ../../../crates/teloxide-core/src/types/message_entity.rs \
+ln -snf ../../../crates/teloxide-core/src/types/message_entity.rs \
   "$stale_link_root/verification/utf16/src/utf16_offset.rs"
 expect_failure stale-production-source-link 'expected link target|resolves to' \
   python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
@@ -344,6 +556,113 @@ PY
 expect_failure update-policy-source-change \
   'source changed since.*extract|stale' lean_check
 
+# The dialogue get_or_default obligation is linked to the production helper.
+# This checks source freshness only; the changed tuple invalidates the
+# extraction lock. The independent semantic rejection is tested separately.
+restore_files
+python3 - "$production_dialogue" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "    (default.clone(), default)"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one fresh_policy store/return tuple")
+path.write_text(text.replace(old, "    (default.clone(), default.clone())", 1))
+PY
+expect_failure get-or-default-source-change \
+  'source changed since.*extract|stale' lean_check
+restore_between_scenarios get-or-default-source-change
+
+# LINK-INTEGRITY negative test (not semantic rejection): renaming the
+# canonical independent definition must break the delegating refinement.
+python3 - "$dialogue_spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)"""
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical freshPolicy definition")
+text = text.replace(old, """def freshPolicyCanonicalDrift {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)""", 1)
+old_thm = "    freshPolicy fresh = (fresh, fresh) := rfl"
+if text.count(old_thm) != 1:
+    raise SystemExit("expected exactly one canonical pair-identity theorem")
+path.write_text(
+    text.replace(old_thm, "    freshPolicyCanonicalDrift fresh = (fresh, fresh) := rfl", 1)
+)
+PY
+expect_failure get-or-default-spec-link-drift \
+  'unknown (identifier|constant).*GetOrDefault\.freshPolicy' lean_check
+restore_between_scenarios get-or-default-spec-link-drift
+
+# SEMANTIC negative test: re-extract a well-typed but incorrect independent
+# policy and require the actual refinement obligation to fail.
+cp -p "$lock" "$tmp/baseline.lock"
+python3 - "$dialogue_spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)"""
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical freshPolicy definition")
+text = text.replace(old, """class WrongSlot (α : Type) where
+  twist : α → α
+
+instance : WrongSlot Aeneas.Std.U64 where
+  twist x := { bv := ~~~x.bv }
+
+def freshPolicy {α : Type} [WrongSlot α] (fresh : α) : α × α :=
+  (fresh, WrongSlot.twist fresh)""", 1)
+old_thm = """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} (fresh : α) :
+    freshPolicy fresh = (fresh, fresh) := rfl"""
+if old_thm not in text:
+    raise SystemExit("expected exactly one canonical pair-identity theorem")
+path.write_text(text.replace(old_thm, """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} [WrongSlot α] (fresh : α) :
+    freshPolicy fresh = (fresh, WrongSlot.twist fresh) := rfl""", 1))
+PY
+run_success get-or-default-semantic-drift-check lean_check
+python3 - "$lock" "$tmp/baseline.lock" <<'PY'
+import sys
+import tomllib
+from pathlib import Path
+
+def states(path):
+    data = tomllib.loads(Path(path).read_text())
+    return {
+        (model["rust"], obligation["label"], obligation["spec"]): obligation["status"]
+        for model in data.get("model", [])
+        for obligation in model.get("obligation", [])
+    }
+
+baseline = states(sys.argv[2])
+current = states(sys.argv[1])
+if set(baseline) != set(current):
+    raise SystemExit("lock obligation identities drifted from the baseline")
+expected = (
+    "crate::model_fresh_policy_u64",
+    "refines",
+    "get_or_default_spec.freshPolicy",
+)
+failed = [key for key, status in baseline.items() if status == "proved" and current[key] != "proved"]
+if failed != [expected] or current[expected] != "failed":
+    raise SystemExit(f"unexpected semantic mutation result: failed={failed}, target={current.get(expected)!r}")
+if any(status != "proved" for key, status in current.items() if key != expected):
+    raise SystemExit("an unrelated obligation stopped being proved")
+PY
+expect_failure get-or-default-semantic-drift-strict-build \
+  'not proved|failed' strict_build
+restore_between_scenarios get-or-default-semantic-drift
+
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files
 python3 - "$proof" <<'PY'
@@ -396,6 +715,8 @@ cmp -s "$proof" "$tmp/Utf16.lean"
 cmp -s "$spec" "$tmp/Spec.Utf16.lean"
 cmp -s "$lock" "$tmp/lean-rust.lock"
 cmp -s "$production" "$tmp/utf16_offset.rs"
+cmp -s "$production_dialogue" "$tmp/get_or_default.rs"
+cmp -s "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
 printf 'Finished: %s\n' "$(date --iso-8601=seconds)" >>"$summary"
 printf 'PASS: all negative scenarios rejected; all source and lock files restored\n' |
   tee -a "$summary"

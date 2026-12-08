@@ -1,5 +1,9 @@
 //! Telegram API requests.
 
+// Keep the established extension-trait path while adaptors own their
+// constructors.
+pub use crate::adaptors::requester_ext::RequesterExt;
+
 pub use self::{
     has_payload::HasPayload,
     json::JsonRequest,
@@ -8,7 +12,6 @@ pub use self::{
     payload::Payload,
     request::Request,
     requester::Requester,
-    requester_ext::RequesterExt,
     validation::{
         InvalidValueReason, RequestFieldPath, RequestFieldPathSegment, RequestValidationError,
         RichMessageContext, Validate, ValidateWith,
@@ -28,5 +31,4 @@ pub(crate) mod multipart_payload;
 mod payload;
 mod request;
 mod requester;
-mod requester_ext;
 pub mod validation;

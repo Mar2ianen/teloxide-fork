@@ -64,6 +64,14 @@ def ephemeral_address_policy.EphemeralSendMode.from_address
       then ok ephemeral_address_policy.EphemeralSendMode.CallbackReply
       else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
 
+/-- [teloxide_utf16_verification::help_username::replace_help_username]:
+    Source: 'src/help_username.rs', lines 5:0-10:1 -/
+def help_username.replace_help_username
+  (_previous : Option String) (from_me : Option String) :
+  Result (Option String)
+  := do
+  ok from_me
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -1397,5 +1405,14 @@ def model_chat_permissions
     chat_permissions_inheritance.inherit_permissions pin send topics reactions
       edit_tag
   ok (topics1, (reactions1, edit_tag1))
+
+/-- [teloxide_utf16_verification::model_replace_help_username]:
+    Source: 'src/lib.rs', lines 546:0-551:1
+    Visibility: public -/
+def model_replace_help_username
+  (previous : Option String) (from_me : Option String) :
+  Result (Option String)
+  := do
+  help_username.replace_help_username previous from_me
 
 end teloxide_utf16_verification

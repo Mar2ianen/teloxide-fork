@@ -59,6 +59,9 @@ use teloxide_core::types::{BotCommand, Me};
 #[cfg(feature = "macros")]
 pub use teloxide_macros::BotCommands;
 
+mod help_username;
+use help_username::replace_help_username;
+
 /// An enumeration of bot's commands.
 ///
 /// # Example
@@ -304,7 +307,7 @@ pub enum ParseError {
 pub struct CommandDescriptions<'a> {
     global_description: Option<&'a str>,
     descriptions: &'a [CommandDescription<'a>],
-    bot_username: Option<&'a str>,
+    bot_username: Option<String>,
 }
 
 /// Description of a particular command, used in [`CommandDescriptions`].
@@ -368,7 +371,7 @@ impl<'a> CommandDescriptions<'a> {
     /// ```
     #[must_use]
     pub fn username(self, bot_username: &'a str) -> Self {
-        Self { bot_username: Some(bot_username), ..self }
+        Self { bot_username: Some(bot_username.to_owned()), ..self }
     }
 
     /// Uses the username from the `get_me` response.
@@ -377,7 +380,12 @@ impl<'a> CommandDescriptions<'a> {
     /// and aliases are rendered without an `@username` suffix.
     #[must_use]
     pub fn username_from_me(self, me: &'a Me) -> CommandDescriptions<'a> {
-        Self { bot_username: me.username_opt(), ..self }
+        let Self { global_description, descriptions, bot_username } = self;
+        Self {
+            global_description,
+            descriptions,
+            bot_username: replace_help_username(bot_username, me.username_opt().map(str::to_owned)),
+        }
     }
 }
 
@@ -488,7 +496,7 @@ impl Display for CommandDescriptions<'_> {
         let format_command = |command: &str, prefix: &str, formater: &mut fmt::Formatter<'_>| {
             formater.write_str(prefix)?;
             formater.write_str(command)?;
-            if let Some(username) = self.bot_username {
+            if let Some(username) = &self.bot_username {
                 formater.write_char('@')?;
                 formater.write_str(username)?;
             }

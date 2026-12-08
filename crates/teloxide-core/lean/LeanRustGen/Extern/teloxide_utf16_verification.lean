@@ -76,3 +76,6 @@ def teloxide_utf16_verification.model_star_offset.rs : type_of% @teloxide_utf16_
 
 @[extern "rs:crate::model_chat_permissions(_,_,_,_,_)"]
 def teloxide_utf16_verification.model_chat_permissions.rs : type_of% @teloxide_utf16_verification.model_chat_permissions := @teloxide_utf16_verification.model_chat_permissions
+
+@[extern "rs:crate::model_replace_help_username(_,_)"]
+def teloxide_utf16_verification.model_replace_help_username.rs : type_of% @teloxide_utf16_verification.model_replace_help_username := @teloxide_utf16_verification.model_replace_help_username

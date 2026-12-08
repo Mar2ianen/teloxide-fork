@@ -1,13 +1,13 @@
 //! Exercises startup failures with a local Bot API mock and bounded teardown.
-#![cfg(feature = "webhooks-axum")]
 
 use std::{io::ErrorKind, net::SocketAddr, sync::Arc, time::Duration};
 
-use axum::{extract::State, http::Uri, routing::post, Json, Router};
-use teloxide::{
+use super::axum_with_listener;
+use crate::{
     update_listeners::webhooks::{self, Options},
     Bot, RequestError,
 };
+use axum::{extract::State, http::Uri, routing::post, Json, Router};
 use tokio::{
     net::TcpListener,
     sync::{mpsc, oneshot, Notify},
@@ -75,10 +75,6 @@ fn options(address: SocketAddr) -> Options {
     Options::new(address, "https://example.org/tg".parse().unwrap())
 }
 
-async fn vacant_address() -> SocketAddr {
-    TcpListener::bind("127.0.0.1:0").await.unwrap().local_addr().unwrap()
-}
-
 fn assert_set_webhook_bound(observed: (String, Option<ErrorKind>)) {
     assert_eq!(observed, ("/bot123:offline/setwebhook".to_owned(), Some(ErrorKind::AddrInUse)));
 }
@@ -106,10 +102,12 @@ async fn axum_binds_before_registering_webhook() {
 
 #[tokio::test]
 async fn failed_registration_releases_the_bound_port() {
-    let address = vacant_address().await;
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
     let mut mock = Mock::start(address, None).await;
-    let result =
-        timeout(DEADLINE, webhooks::axum(mock.bot.clone(), options(address))).await.unwrap();
+    let result = timeout(DEADLINE, axum_with_listener(mock.bot.clone(), options(address), socket))
+        .await
+        .unwrap();
     assert!(matches!(result, Err(RequestError::Api(_))));
     assert_set_webhook_bound(mock.next_request().await);
     let _rebound = TcpListener::bind(address).await.expect("failed registration left socket bound");
@@ -118,10 +116,11 @@ async fn failed_registration_releases_the_bound_port() {
 
 #[tokio::test]
 async fn cancelling_registration_releases_the_bound_port() {
-    let address = vacant_address().await;
+    let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = socket.local_addr().unwrap();
     let release = Arc::new(Notify::new());
     let mut mock = Mock::start(address, Some(release.clone())).await;
-    let start = tokio::spawn(webhooks::axum(mock.bot.clone(), options(address)));
+    let start = tokio::spawn(axum_with_listener(mock.bot.clone(), options(address), socket));
     assert_set_webhook_bound(mock.next_request().await);
     start.abort();
     assert!(matches!(timeout(DEADLINE, start).await.unwrap(), Err(err) if err.is_cancelled()));

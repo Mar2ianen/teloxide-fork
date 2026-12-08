@@ -63,6 +63,18 @@ where
     let tcp_listener =
         tokio::net::TcpListener::bind(address).await.expect("Couldn't bind to the address");
 
+    axum_with_listener(bot, options, tcp_listener).await
+}
+
+async fn axum_with_listener<R>(
+    bot: R,
+    options: Options,
+    tcp_listener: tokio::net::TcpListener,
+) -> Result<impl UpdateListener<Err = Infallible>, R::Err>
+where
+    R: Requester + Send + 'static,
+    <R as Requester>::DeleteWebhook: Send,
+{
     let (mut update_listener, stop_flag, app) = axum_to_router(bot, options).await?;
     let stop_token = update_listener.stop_token();
 
@@ -459,3 +471,7 @@ mod tests {
         assert!(!summary.contains(&input));
     }
 }
+
+#[cfg(test)]
+#[path = "axum_lifecycle_tests.rs"]
+mod lifecycle_tests;

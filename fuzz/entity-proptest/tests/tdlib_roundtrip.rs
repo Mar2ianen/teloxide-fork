@@ -378,6 +378,24 @@ fn tdlib_renderer_roundtrip_plain_text() {
 }
 
 #[test]
+fn tdlib_renderer_roundtrip_generated_plain_text() {
+    // Weight literal syntax heavily so adjacent delimiters, escaping runs,
+    // escapes that already look valid, and HTML entities occur frequently.
+    let alphabet = "_*[]()~`>#+-=|{}.!\\&<;0129az\n\t🦀中é\u{301}\u{00a0}";
+    let literal = prop::sample::select(alphabet.chars().collect::<Vec<_>>());
+    let arbitrary = any::<char>().prop_filter("printable scalar", |c| !c.is_control());
+    let strategy = prop::collection::vec(prop_oneof![5 => literal, 1 => arbitrary], 0..96)
+        .prop_map(|chars| FormattedText {
+            text: std::iter::once('🦀').chain(chars).chain(std::iter::once('🪐')).collect(),
+            entities: Vec::new(),
+        });
+
+    for format in [Format::MarkdownV2, Format::Html] {
+        run_cases(format, 1024, 0x5444_4c49_4250_4c4e, strategy.clone());
+    }
+}
+
+#[test]
 fn tdlib_renderer_roundtrip_date_time_formats() {
     // Official Bot API grammar: r|w?[dD]?[tT]?. Rows describe the pinned
     // TDLib FormattedDate public flags, not the renderer's markup.

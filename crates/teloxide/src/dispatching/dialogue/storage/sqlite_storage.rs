@@ -1,15 +1,23 @@
 use super::{serializer::Serializer, Storage};
 use futures::future::BoxFuture;
 use serde::{de::DeserializeOwned, Serialize};
-use sqlx::{sqlite::SqlitePool, Executor};
+use sqlx::{
+    sqlite::{SqliteConnectOptions, SqlitePool},
+    Executor,
+};
 use std::{
     convert::Infallible,
     fmt::{Debug, Display},
+    path::Path,
     str,
     sync::Arc,
 };
 use teloxide_core::types::ChatId;
 use thiserror::Error;
+
+#[path = "sqlite_path_policy.rs"]
+mod sqlite_path_policy;
+use sqlite_path_policy::{classify_sqlite_path, SqlitePathKind};
 
 /// A persistent dialogue storage based on [SQLite](https://www.sqlite.org/).
 pub struct SqliteStorage<S> {
@@ -35,11 +43,32 @@ where
 }
 
 impl<S> SqliteStorage<S> {
+    /// Opens or creates a database at a filesystem path, not a connection URL.
+    ///
+    /// The special path `":memory:"` opens a separate in-memory database.
+    /// Use the actual filename, not its percent-encoded form. URI parameters
+    /// are no longer interpreted: for example, `state%20backup.sqlite` names
+    /// a different file from `state backup.sqlite`.
     pub async fn open(
         path: &str,
         serializer: S,
     ) -> Result<Arc<Self>, SqliteStorageError<Infallible>> {
-        let pool = SqlitePool::connect(format!("sqlite:{path}?mode=rwc").as_str()).await?;
+        let options = match classify_sqlite_path(path.as_bytes()) {
+            SqlitePathKind::Memory => {
+                // Keep SQLx's unique, shared in-memory database for each pool.
+                "sqlite::memory:?mode=rwc".parse()?
+            }
+            SqlitePathKind::FilePrefix => {
+                // SQLite itself treats this prefix as URI syntax.
+                SqliteConnectOptions::new()
+                    .create_if_missing(true)
+                    .filename(Path::new(".").join(path))
+            }
+            SqlitePathKind::Literal => {
+                SqliteConnectOptions::new().create_if_missing(true).filename(path)
+            }
+        };
+        let pool = SqlitePool::connect_with(options).await?;
         sqlx::query(
             "
 CREATE TABLE IF NOT EXISTS teloxide_dialogues (
@@ -141,4 +170,28 @@ async fn get_dialogue(
     .map(|r| r.dialogue);
 
     Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dispatching::dialogue::serializer::Json;
+
+    #[tokio::test]
+    async fn memory_storage_shares_state_across_pool_connections() {
+        let storage = SqliteStorage::open(":memory:", Json).await.unwrap();
+        let mut reader = storage.pool.acquire().await.unwrap();
+
+        // Holding the reader forces the public write to use a different connection.
+        storage.clone().update_dialogue(ChatId(1), String::from("shared")).await.unwrap();
+
+        let stored: Vec<u8> =
+            sqlx::query_scalar("SELECT dialogue FROM teloxide_dialogues WHERE chat_id = ?")
+                .bind(1_i64)
+                .fetch_one(&mut *reader)
+                .await
+                .unwrap();
+        let dialogue: String = Json.deserialize(&stored).unwrap();
+        assert_eq!(dialogue, "shared");
+    }
 }

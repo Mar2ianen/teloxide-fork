@@ -16,6 +16,7 @@ pub static HTML: TagWriter = TagWriter {
     custom_emoji: ComplexTag::new("<tg-emoji emoji-id=\"", "\">", "</tg-emoji>"),
     write_tag_fn: write_tag,
     write_char_fn: write_char,
+    escape_text_fn: crate::utils::html::escape,
 };
 
 fn write_tag(tag: &Tag, buf: &mut String) {

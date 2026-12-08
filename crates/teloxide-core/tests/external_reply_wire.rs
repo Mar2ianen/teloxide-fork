@@ -99,16 +99,14 @@ fn known_payload_failures_are_distinct_from_absence() {
 
 #[test]
 fn marker_shaped_message_id_is_rejected_before_value_buffering() {
-    let wire = format!(
-        r#"{{"origin":{{"type":"hidden_user","date":0,"sender_user_name":"Ada"}},
-            "message_id":{{"$serde_json::private::Number":"42"}}}}"#
-    );
+    let wire = r#"{"origin":{"type":"hidden_user","date":0,"sender_user_name":"Ada"},
+            "message_id":{"$serde_json::private::Number":"42"}}"#;
     assert!(
-        serde_json::from_str::<ExternalReplyInfo>(&wire).is_err(),
+        serde_json::from_str::<ExternalReplyInfo>(wire).is_err(),
         "raw object-shaped message_id must be rejected, including with arbitrary_precision"
     );
 
-    let normalized: Value = serde_json::from_str(&wire).unwrap();
+    let normalized: Value = serde_json::from_str(wire).unwrap();
     if normalized["message_id"].as_i64() == Some(42) {
         // With arbitrary_precision, serde_json normalizes the private marker
         // object before this crate sees it; a Value cannot recover the wire

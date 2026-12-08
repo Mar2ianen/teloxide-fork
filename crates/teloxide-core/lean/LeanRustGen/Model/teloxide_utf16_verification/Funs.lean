@@ -21,6 +21,12 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::command_name::registration_name]:
+    Source: 'src/command_name.rs', lines 6:0-8:1 -/
+def command_name.registration_name
+  (_prefix : Str) («name» : String) : Result String := do
+  ok «name»
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
     Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
 def ephemeral_address_policy.EphemeralSendMode.from_address
@@ -1335,5 +1341,11 @@ def markdown_separator_policy.underline_needs_separator
 def model_markdown_underline_needs_separator
   (input : Slice Std.U8) : Result Bool := do
   markdown_separator_policy.underline_needs_separator input
+
+/-- [teloxide_utf16_verification::model_registration_name]:
+    Source: 'src/lib.rs', lines 480:0-482:1
+    Visibility: public -/
+def model_registration_name (pfx : Str) (nm : String) : Result String := do
+  command_name.registration_name pfx nm
 
 end teloxide_utf16_verification

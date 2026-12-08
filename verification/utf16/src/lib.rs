@@ -460,3 +460,23 @@ pub fn model_markdown_italic_needs_separator(input: &[u8]) -> bool {
 pub fn model_markdown_underline_needs_separator(input: &[u8]) -> bool {
     markdown_separator_policy::underline_needs_separator(input)
 }
+
+#[path = "command_name.rs"]
+mod command_name;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod command_name_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- Registration keeps the renamed command name and ignores the parser
+    -- prefix, which only affects incoming updates and help output.
+    def registration_name (_pfx : Str) (nm : String) : String := nm
+    "#
+}
+
+#[lean_rust::model(refines = command_name_spec::registration_name)]
+pub fn model_registration_name(pfx: &str, nm: String) -> String {
+    command_name::registration_name(pfx, nm)
+}

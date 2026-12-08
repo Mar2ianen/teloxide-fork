@@ -59,13 +59,18 @@ fn registration_ignores_custom_prefix_and_aliases_without_changing_parsing_or_he
 
     let payload = teloxide::payloads::SetMyCommands::new(Commands::bot_commands());
     assert_eq!(
-        serde_json::to_value(payload).unwrap(),
+        serde_json::to_value(&payload).unwrap(),
         serde_json::json!({
             "commands": [
                 {"command": "renamed", "description": "First."},
                 {"command": "other_way", "description": "Last."},
             ],
         })
+    );
+    // This is the exact JSON body sent by the JSON requester.
+    assert_eq!(
+        serde_json::to_string(&payload).unwrap(),
+        r#"{"commands":[{"command":"renamed","description":"First."},{"command":"other_way","description":"Last."}]}"#
     );
 
     assert_eq!(Commands::parse("!!renamed", "").unwrap(), Commands::Run);

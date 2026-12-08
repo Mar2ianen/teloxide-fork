@@ -2,6 +2,7 @@
 import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
@@ -99,3 +100,9 @@ def teloxide_utf16_verification.model_ephemeral_address.impl : type_of% @ephemer
 def teloxide_utf16_verification.model_sqlite_path.impl : type_of% @sqlite_path_spec.classify := @sqlite_path_spec.classify
 
 @[csimp] theorem teloxide_utf16_verification.model_sqlite_path.csimp : @sqlite_path_spec.classify = @teloxide_utf16_verification.model_sqlite_path.impl := rfl
+
+/-- `message_link_spec.ordinary` runs the Rust function `crate::model_message_link`: `teloxide_utf16_verification.model_message_link.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_message_link(_,_,_)"]
+def teloxide_utf16_verification.model_message_link.impl : type_of% @message_link_spec.ordinary := @message_link_spec.ordinary
+
+@[csimp] theorem teloxide_utf16_verification.model_message_link.csimp : @message_link_spec.ordinary = @teloxide_utf16_verification.model_message_link.impl := rfl

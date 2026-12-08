@@ -7,12 +7,13 @@ import Proofs.ParseModePolicy
 import Proofs.MultipartPolicy
 import Proofs.EphemeralAddress
 import Proofs.SqlitePath
+import Proofs.MessageLink
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
   #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
     `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.MarkdownLink,
-    `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress, `Proofs.SqlitePath]
+    `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress, `Proofs.SqlitePath, `Proofs.MessageLink]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -130,3 +131,4 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_empty_json_object.proof.refines
 #print axioms teloxide_utf16_verification.model_ephemeral_address.proof.refines
 #print axioms teloxide_utf16_verification.model_sqlite_path.proof.refines
+#print axioms teloxide_utf16_verification.model_message_link.proof.refines

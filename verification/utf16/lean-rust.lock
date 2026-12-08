@@ -324,3 +324,22 @@ hash = "sha256:43ea72c9f41384bbf2b664ae4e8ecb078aef7c1127ac6b46c085292149b9ccb8"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/SqlitePath.lean:6"
+
+[[model]]
+rust = "crate::model_message_link"
+lean = "teloxide_utf16_verification.model_message_link"
+items = [
+  { rust = "crate::message_link_policy::ordinary_link_markers", hash = "sha256:47d54a492f303423f107af862baaaae97be5987b29565465a2dbc36c9a20c10d" },
+  { rust = "crate::message_link_policy::positive_link_id", hash = "sha256:1e530f91ed098c88aebeec08ceda07222fdc6c0301fb0f9f46ed98a48bba65c9" },
+  { rust = "crate::model_message_link", hash = "sha256:7fd0dbb9712f1c5dca7b1bfb87bffcbaf8506d0456343e857ff3dde0a025dc62" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "message_link_spec.ordinary"
+spec_block = "crate::message_link_spec"
+spec_hash = "sha256:15725146648fe70033bacab3c9c72d461b5450c0260f45d8f7615e9812686e5a"
+hash = "sha256:7ee871b360728ac2e407716a563dcda40907491653e83cd25ea133242a735665"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MessageLink.lean:8"

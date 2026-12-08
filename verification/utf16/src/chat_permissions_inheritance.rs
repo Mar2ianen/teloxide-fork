@@ -1,0 +1,1 @@
+../../../crates/teloxide-core/src/types/chat_permissions_inheritance.rs

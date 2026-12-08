@@ -479,3 +479,51 @@ pub fn model_markdown_italic_needs_separator(input: &[u8]) -> bool {
 pub fn model_markdown_underline_needs_separator(input: &[u8]) -> bool {
     markdown_separator_policy::underline_needs_separator(input)
 }
+
+#[path = "star_offset.rs"]
+mod star_offset;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod star_offset_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def advance (offset : U32) (pageLen : Usize) : Option U32 :=
+      let total := offset.val + pageLen.val
+      if bounded : total < 2 ^ 32 then
+        some (U32.ofNatCore total bounded)
+      else
+        none
+    "#
+}
+
+#[lean_rust::model(refines = star_offset_spec::advance)]
+pub fn model_star_offset(offset: u32, page_len: usize) -> Option<u32> {
+    star_offset::advance_star_transaction_offset(offset, page_len)
+}
+
+#[path = "chat_permissions_inheritance.rs"]
+mod chat_permissions_inheritance;
+
+lean_rust::lean! {
+    pub mod chat_permissions_spec;
+    r#"
+    def effective (pin send : Bool) (topics reactions editTag : Option Bool) :
+        Bool × Bool × Bool :=
+      (topics.getD pin, reactions.getD send, editTag.getD pin)
+    "#
+}
+
+#[lean_rust::model(refines = chat_permissions_spec::effective)]
+pub fn model_chat_permissions(
+    pin: bool,
+    send: bool,
+    topics: Option<bool>,
+    reactions: Option<bool>,
+    edit_tag: Option<bool>,
+) -> (bool, (bool, bool)) {
+    let (topics, reactions, edit_tag) =
+        chat_permissions_inheritance::inherit_permissions(pin, send, topics, reactions, edit_tag);
+    (topics, (reactions, edit_tag))
+}

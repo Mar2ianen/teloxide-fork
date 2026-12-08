@@ -21,6 +21,26 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 1:0-6:1 -/
+def chat_permissions_inheritance.inherit
+  (explicit : Option Bool) (parent : Bool) : Result Bool := do
+  match explicit with
+  | none => ok parent
+  | some value => ok value
+
+/-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit_permissions]:
+    Source: 'src/chat_permissions_inheritance.rs', lines 8:0-16:1 -/
+def chat_permissions_inheritance.inherit_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × Bool × Bool)
+  := do
+  let b ← chat_permissions_inheritance.inherit topics pin
+  let b1 ← chat_permissions_inheritance.inherit reactions send
+  let b2 ← chat_permissions_inheritance.inherit edit_tag pin
+  ok (b, b1, b2)
+
 /-- [teloxide_utf16_verification::custom_emoji_policy::CUSTOM_EMOJI_OPEN_BYTES]
     Source: 'src/custom_emoji_policy.rs', lines 2:0-2:59 -/
 @[global_simps, irreducible]
@@ -1347,5 +1367,35 @@ def markdown_separator_policy.underline_needs_separator
 def model_markdown_underline_needs_separator
   (input : Slice Std.U8) : Result Bool := do
   markdown_separator_policy.underline_needs_separator input
+
+/-- [teloxide_utf16_verification::star_offset::advance_star_transaction_offset]:
+    Source: 'src/star_offset.rs', lines 1:0-6:1 -/
+def star_offset.advance_star_transaction_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  let r ←
+    core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from page_len
+  match r with
+  | core.result.Result.Ok page_len1 => ok (U32.checked_add offset page_len1)
+  | core.result.Result.Err _ => ok none
+
+/-- [teloxide_utf16_verification::model_star_offset]:
+    Source: 'src/lib.rs', lines 502:0-504:1
+    Visibility: public -/
+def model_star_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  star_offset.advance_star_transaction_offset offset page_len
+
+/-- [teloxide_utf16_verification::model_chat_permissions]:
+    Source: 'src/lib.rs', lines 519:0-529:1
+    Visibility: public -/
+def model_chat_permissions
+  (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
+  (edit_tag : Option Bool) :
+  Result (Bool × (Bool × Bool))
+  := do
+  let (topics1, reactions1, edit_tag1) ←
+    chat_permissions_inheritance.inherit_permissions pin send topics reactions
+      edit_tag
+  ok (topics1, (reactions1, edit_tag1))
 
 end teloxide_utf16_verification

@@ -360,5 +360,13 @@ name = "teloxide_utf16_verification.markdown_separator_policy.underline_needs_se
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "teloxide_utf16_verification.model_star_offset.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_chat_permissions.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_custom_emoji_open.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]

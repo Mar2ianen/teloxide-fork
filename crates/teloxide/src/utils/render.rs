@@ -13,6 +13,13 @@ mod tag;
 mod tag_order;
 
 /// Parses text and message entities to produce the final formatted output.
+///
+/// Equality is structural: it compares the text, ordered rendering tags
+/// (boundary, UTF-16 offset, entity index, kind and payload), and the ordered
+/// sequence of passthrough entity kinds and their payloads. Passthrough
+/// offsets and lengths are not stored. A rendered text mention stores the
+/// user's ID, not their profile. Equality does not compare the output of
+/// `as_html` or `as_markdown`.
 #[derive(Clone, Eq, PartialEq)]
 pub struct Renderer<'a> {
     text: &'a str,

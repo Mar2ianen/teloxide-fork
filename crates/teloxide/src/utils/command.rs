@@ -259,6 +259,14 @@ pub trait BotCommands: Sized {
     /// Returns a vector of [`BotCommand`] that can be used with
     /// [`set_my_commands`].
     ///
+    /// The derive uses the renamed command names without parser prefixes and
+    /// does not include aliases or hidden commands. Telegram's menu sends
+    /// slash commands, even when your parser uses a custom prefix.
+    ///
+    /// The derive does not validate names or descriptions. For registration,
+    /// supply names of 1–32 lowercase English letters, digits, or underscores
+    /// and descriptions of 1–256 characters.
+    ///
     /// [`BotCommand`]: crate::types::BotCommand
     /// [`set_my_commands`]: crate::requests::Requester::set_my_commands
     fn bot_commands() -> Vec<BotCommand>;

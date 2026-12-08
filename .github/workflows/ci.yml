@@ -49,6 +49,7 @@ jobs:
     needs:
       - fmt
       - test
+      - downstream-fixture
       - check-examples
       - clippy
       - doc
@@ -192,6 +193,12 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }}
 
+      - name: Test opt-in Star transaction pagination at MSRV
+        if: ${{ matrix.rust == 'msrv' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
+            --features star-transaction-stream --test star_transaction_pagination
+
       - name: Test documentation tests
         if: ${{ matrix.rust != 'msrv' }}
         run: |
@@ -225,6 +232,36 @@ jobs:
       - name: Check with no default features
         run: |
           cargo +stable check --locked --no-default-features
+
+  downstream-fixture:
+    name: Compile and run the downstream get_or_default fixture
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: stable
+
+      - name: Cache Dependencies
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: tests/downstream/get-or-default
+
+      # The fixture consumes `teloxide` through path dependencies from outside
+      # the workspace, with a committed lockfile pinning a dependency set that
+      # compiles on the MSRV-era toolchain — so a registry-side requirement
+      # bump cannot break this job independently of the reviewed change.
+      - name: Compile and run the downstream fixture
+        run: |
+          cargo +stable build --locked
+          cargo +stable run --locked
+        working-directory: tests/downstream/get-or-default
 
   clippy:
     name: Run linter

@@ -1219,8 +1219,42 @@ def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
   | sqlite_path_policy.SqlitePathKind.FilePrefix => ok 1#u8
   | sqlite_path_policy.SqlitePathKind.Literal => ok 2#u8
 
+/-- [teloxide_utf16_verification::message_link_policy::ordinary_link_markers]:
+    Source: 'src/message_link_policy.rs', lines 5:0-7:1 -/
+def message_link_policy.ordinary_link_markers
+  (has_ephemeral_id : Bool) (has_receiver : Bool) : Result Bool := do
+  if has_ephemeral_id
+  then ok false
+  else ok (¬ has_receiver)
+
+/-- [teloxide_utf16_verification::message_link_policy::positive_link_id]:
+    Source: 'src/message_link_policy.rs', lines 1:0-3:1 -/
+def message_link_policy.positive_link_id (id : Std.I32) : Result Bool := do
+  ok (id > 0#i32)
+
+/-- [teloxide_utf16_verification::model_message_link]:
+    Source: 'src/lib.rs', lines 381:0-384:1
+    Visibility: public -/
+def model_message_link
+  (id : Std.I32) (ephemeral : Bool) (receiver : Bool) : Result Bool := do
+  let b ← message_link_policy.ordinary_link_markers ephemeral receiver
+  if b
+  then message_link_policy.positive_link_id id
+  else ok false
+
+/-- [teloxide_utf16_verification::pre_fence::pre_close_bytes]:
+    Source: 'src/pre_fence.rs', lines 2:0-5:1 -/
+def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
+  ok (Array.make 3#usize [ 96#u8, 96#u8, 96#u8 ])
+
+/-- [teloxide_utf16_verification::model_pre_close]:
+    Source: 'src/lib.rs', lines 402:0-404:1
+    Visibility: public -/
+def model_pre_close : Result (Array Std.U8 3#usize) := do
+  pre_fence.pre_close_bytes
+
 /-- [teloxide_utf16_verification::model_chat_permissions]:
-    Source: 'src/lib.rs', lines 377:0-387:1
+    Source: 'src/lib.rs', lines 419:0-429:1
     Visibility: public -/
 def model_chat_permissions
   (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)

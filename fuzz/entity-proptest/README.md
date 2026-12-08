@@ -140,3 +140,106 @@ are not interchangeable claims. The broader grammar needs separate coverage
 for entity normalization and renderer issues #141, #142, #147 and #148 as
 their fixes land. Do not ignore unexpected parser output, merge spans by
 default, or treat a green structural-only test as a passing round-trip.
+
+
+## Extended conformance prototype (#174–#178)
+
+This draft is stacked on the tested #156 worker/grammar revision
+`50ee31586c1fc3c735d07473cc4995f1f1301d88`. It does not modify
+production crates or the main lockfile. Retarget to next after #156 is
+integrated; do not merge this draft without independent compilation and tests.
+
+Reference revisions:
+
+- TDLib: f10611ee1f03f91ddae8185483a1ccfd3d664668
+- Telegram Bot API Server 10.5: 5df614c91dab8662cfbb24a501ec89949fdcfebb
+  (its td gitlink equals the pinned TDLib revision)
+- TelegramMessenger/mtproto-engine: f2807beb89bc0d33dd4613a1d6297fa1096f7362
+
+### Implemented lanes (initial source, not a completed campaign)
+
+| Lane | Current executable test source | Remaining scope |
+|---|---|---|
+| #175 | Checked UTF-16 offsets/ranges versus TDLib substring/length; strict Rust-only rejection; release microbenchmark | measured runs, allocation counters, historical release baseline |
+| #176 | ChatId valid shared ranges, UserId URL parsed by LinkManager | message/thread links, sentinel/future-domain disposition |
+| #177 | date URL and actual Renderer date/emoji output parsed by TDLib | Markdown custom emoji after #154, TextMention, rich-text frontend, broader format grammar |
+| #178 | actual pinned TBA Client.cpp command and entity conversion bodies | keyboard, permissions, media, multipart, full actor-dependent paths |
+| Transport | real pinned NetSim sidecar; actual teloxide Bot against a synthetic loopback HTTP fixture | seeded impairment profiles, repeated measurements, server-side delivery accounting, dispatcher cancellation |
+
+The existing framed worker is shared by the parser, primitives and TBA lanes.
+C++ status 0 is success, 1 is upstream rejection, 2 is infrastructure error.
+Only compare UTF-16 valid scalar boundaries with TDLib: its substring helpers
+are not checked range validators. Rust strict and lossy policies are tested
+separately. Date flags are observed via TDLib FormattedDate equality, not
+inferred from rendered strings. Compare valid domains, not arbitrary future
+IDs or secret-chat IDs. Known differences stay individually documented.
+
+Build the existing TDLib driver with the original two arguments, then run:
+
+```sh
+export TDLIB_MARKDOWN_ORACLE=/absolute/path/to/build/render-oracle
+cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+    --features tdlib-oracle --test tdlib_primitives -- --nocapture
+cargo +1.85.1 test --locked --release --manifest-path fuzz/entity-proptest/Cargo.toml \
+    --features tdlib-oracle --test tdlib_primitives utf16_benchmark \
+    -- --ignored --nocapture --test-threads=1
+```
+
+The benchmark reports identical checked output checksums and total nanoseconds
+for 32 repetitions over 4 alphabets × 4 lengths × 4 query counts. TDLib time
+is recorded inside the C++ process, excluding IPC and validation. Rust
+separates map-build-plus-query from prebuilt lookups. Initial build uses the
+existing oracle's C++ -O1 driver and CMake Release tdutils; Rust uses release.
+For meaningful comparison record optimization flags, CPU, compiler versions,
+warm-up/repeated samples and noise, and measure allocation counts separately.
+No performance claims until those experiments run.
+
+For TBA, download/checkout the exact server revision separately and supply
+its source directory as the optional third build argument:
+
+```sh
+bash fuzz/entity-proptest/tdlib-oracle/build.sh "$TDLIB_SRC" "$BUILD" "$TBA_SRC"
+export TDLIB_MARKDOWN_ORACLE="$BUILD/render-oracle"
+cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+    --features tba-oracle --test tba_wire -- --nocapture
+```
+
+The extraction script checks the exact Client.cpp git blob ID, then includes
+four unchanged method bodies in a minimal test translation unit. It compiles
+against the actual generated TDLib API types. This tests that narrow conversion
+stage, not complete server acceptance, storage or actor/session behavior.
+The default build has no TBA dependency.
+
+### Telegram Rust network simulator
+
+The upstream mtproto-testserver speaks MTProto, **not Bot API HTTP**. Do not
+substitute it for an HTTP Bot API oracle. Its sibling mtproto-netsim is a
+real TCP impairment simulator and supports loopback forwarding independently
+of the protocol. Use it as a separate GPL-2.0-or-later process; never link
+it into the MIT teloxide crate or change our Rust MSRV. The adapter is
+explicitly GPL and built in a temporary archive of the exact official
+upstream commit, with its own Rust 1.96.1 and upstream Cargo.lock:
+
+```sh
+bash fuzz/entity-proptest/netsim/build.sh "$MTPROTO_ENGINE_CHECKOUT" "$BUILD/netsim-sidecar"
+export MTPROTO_NETSIM_SIDECAR="$BUILD/netsim-sidecar"
+cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+    --features netsim-oracle --test netsim -- --nocapture
+```
+
+The same Bot instance uses fresh TCP connections before the outage, during
+it, and after recovery. The reachable HTTP 400 is an API error, not a
+transport failure. The NetSim refusal counter must increase during the
+outage and remain unchanged after healing; a reported transport error
+alone is not sufficient. The Python standard-library fixture validates
+requests and returns synthetic responses. No live endpoint, credentials
+or automatic replay of non-idempotent methods are involved. Reported
+elapsed times are smoke observations, not performance statistics.
+
+### Evidence boundary
+
+The NetSim path is a loopback transport test, not a Telegram semantic
+oracle. The TBA converter tests exercise independent pure converter bodies,
+not actor or server behavior. The TDLib differential and benchmark sections
+describe their own shared domains. Build and run the pinned test dependencies
+on the exact candidate before claiming complete hosted coverage.

@@ -326,6 +326,43 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/SqlitePath.lean:6"
 
 [[model]]
+rust = "crate::model_message_link"
+lean = "teloxide_utf16_verification.model_message_link"
+items = [
+  { rust = "crate::message_link_policy::ordinary_link_markers", hash = "sha256:47d54a492f303423f107af862baaaae97be5987b29565465a2dbc36c9a20c10d" },
+  { rust = "crate::message_link_policy::positive_link_id", hash = "sha256:1e530f91ed098c88aebeec08ceda07222fdc6c0301fb0f9f46ed98a48bba65c9" },
+  { rust = "crate::model_message_link", hash = "sha256:7fd0dbb9712f1c5dca7b1bfb87bffcbaf8506d0456343e857ff3dde0a025dc62" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "message_link_spec.ordinary"
+spec_block = "crate::message_link_spec"
+spec_hash = "sha256:15725146648fe70033bacab3c9c72d461b5450c0260f45d8f7615e9812686e5a"
+hash = "sha256:7ee871b360728ac2e407716a563dcda40907491653e83cd25ea133242a735665"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MessageLink.lean:8"
+
+[[model]]
+rust = "crate::model_pre_close"
+lean = "teloxide_utf16_verification.model_pre_close"
+items = [
+  { rust = "crate::model_pre_close", hash = "sha256:a549910e519553148fcd30c4503326c05aed69e1ef2ea384f052d13e9927e620" },
+  { rust = "crate::pre_fence::pre_close_bytes", hash = "sha256:4692f63b90025522878433724b5f67be74612f1250766d6f6e9dc99a29845f35" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "pre_fence_spec.close_token"
+spec_block = "crate::pre_fence_spec"
+spec_hash = "sha256:f4f7ed8ec1fbe7923ee43decdc14703fe5423a871a7a3a5bc7a44687a9e26a6e"
+hash = "sha256:adaee114aae2554ecfcc1502bd18d12e21bcbfeaca44f8a6d4bd5a64fbbc8240"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MarkdownPreFence.lean:8"
+
+[[model]]
 rust = "crate::model_chat_permissions"
 lean = "teloxide_utf16_verification.model_chat_permissions"
 items = [

@@ -12,6 +12,7 @@ import Proofs.MessageLink
 import Proofs.MarkdownPreFence
 import Proofs.RendererTagOrder
 import Proofs.GetOrDefault
+import Proofs.StarOffset
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
@@ -19,7 +20,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.MarkdownLink,
     `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress, `Proofs.SqlitePath, `Proofs.MessageLink,
     `Spec.RendererTagOrder, `Proofs.RendererTagOrder, `Proofs.MarkdownPreFence,
-    `Spec.MarkdownSeparator, `Proofs.MarkdownSeparator, `Spec.GetOrDefault, `Proofs.GetOrDefault]
+    `Spec.MarkdownSeparator, `Proofs.MarkdownSeparator, `Spec.GetOrDefault, `Proofs.GetOrDefault,
+    `Proofs.StarOffset]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -153,3 +155,4 @@ run_cmd do
 #print axioms Teloxide.GetOrDefault.freshPolicy_stored_equals_returned
 #print axioms teloxide_utf16_verification.model_fresh_policy_u64.proof.refines
 #print axioms teloxide_utf16_verification.get_or_default_spec.fresh_policy.bridge
+#print axioms teloxide_utf16_verification.model_star_offset.proof.refines

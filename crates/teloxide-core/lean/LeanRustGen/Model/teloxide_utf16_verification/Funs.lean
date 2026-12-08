@@ -1353,4 +1353,21 @@ def model_markdown_underline_needs_separator
   (input : Slice Std.U8) : Result Bool := do
   markdown_separator_policy.underline_needs_separator input
 
+/-- [teloxide_utf16_verification::star_offset::advance_star_transaction_offset]:
+    Source: 'src/star_offset.rs', lines 1:0-6:1 -/
+def star_offset.advance_star_transaction_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  let r ←
+    core.convert.num.ptr_try_from_impls.TryFromU32Usize.try_from page_len
+  match r with
+  | core.result.Result.Ok page_len1 => ok (U32.checked_add offset page_len1)
+  | core.result.Result.Err _ => ok none
+
+/-- [teloxide_utf16_verification::model_star_offset]:
+    Source: 'src/lib.rs', lines 515:0-517:1
+    Visibility: public -/
+def model_star_offset
+  (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
+  star_offset.advance_star_transaction_offset offset page_len
+
 end teloxide_utf16_verification

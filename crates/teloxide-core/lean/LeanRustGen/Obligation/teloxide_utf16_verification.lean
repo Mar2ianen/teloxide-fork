@@ -12,11 +12,12 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mod
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec markdown_separator_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec markdown_separator_spec star_offset_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -109,3 +110,7 @@ def teloxide_utf16_verification.model_markdown_italic_needs_separator.obligation
 /-- `refines` of `crate::model_markdown_underline_needs_separator`. -/
 def teloxide_utf16_verification.model_markdown_underline_needs_separator.obligation.refines : Prop :=
   ∀ input, teloxide_utf16_verification.model_markdown_underline_needs_separator input = ok (_root_.markdown_separator_spec.underline_needs_separator input)
+
+/-- `refines` of `crate::model_star_offset`. -/
+def teloxide_utf16_verification.model_star_offset.obligation.refines : Prop :=
+  ∀ offset page_len, teloxide_utf16_verification.model_star_offset offset page_len = ok (_root_.star_offset_spec.advance offset page_len)

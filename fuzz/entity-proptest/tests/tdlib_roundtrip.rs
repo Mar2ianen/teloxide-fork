@@ -13,7 +13,7 @@ use proptest::{
 };
 use telegram_entity_proptest::FormattedText;
 use teloxide::utils::render::Renderer;
-use teloxide_core::types::{MessageEntity, MessageEntityKind as Kind};
+use teloxide_core::types::{CustomEmojiId, MessageEntity, MessageEntityKind as Kind, User, UserId};
 
 fn text() -> impl Strategy<Value = String> {
     prop::collection::vec(
@@ -319,8 +319,8 @@ fn tdlib_renderer_roundtrip_html() {
     run_cases(Format::Html, 128, 0x5444_4c49_4245_4e54, html_case());
 }
 
-// Italic/Underline currently add visible CRs (#157); Pre adds a visible newline
-// after its closing fence. Neither is included in this Markdown grammar.
+// Italic/Underline currently add visible CRs (#157). The random Markdown
+// grammar does not yet include them or fenced Pre.
 #[test]
 fn tdlib_renderer_roundtrip_markdown() {
     run_cases(Format::MarkdownV2, 1024, 0x5444_4c49_4245_4d44, markdown_case());
@@ -341,6 +341,83 @@ fn tdlib_renderer_roundtrip_html_pre() {
         .unwrap_or_else(|error| panic!("HTML: {error:?}; rendered = {rendered:?}"));
     assert_eq!(actual.0, text, "HTML: rendered = {rendered:?}");
     assert_eq!(actual.1, expected, "HTML: rendered = {rendered:?}");
+}
+
+fn assert_payload_rows(batch: &mut Batch, text: &str, entities: &[MessageEntity], rows: &[&str]) {
+    let output = batch.format.render(&Renderer::new(text, entities));
+    let (actual_text, actual_entities) = batch
+        .request(&output)
+        .unwrap_or_else(|error| panic!("{:?}: {error:?}; output = {output:?}", batch.format));
+    let mut expected = rows.iter().map(|row| Entity::from_row(row).unwrap()).collect::<Vec<_>>();
+    expected.sort_unstable();
+    assert_eq!(actual_text, text, "output = {output:?}");
+    assert_eq!(actual_entities, expected, "output = {output:?}");
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_date_time_formats() {
+    // Official Bot API grammar: r|w?[dD]?[tT]?. Rows describe the pinned
+    // TDLib FormattedDate public flags, not the renderer's markup.
+    let mut cases = vec![(None, 0), (Some("r".to_owned()), 1)];
+    for (week, week_flag) in [("", 0), ("w", 32)] {
+        for (day, day_flag) in [("", 0), ("d", 8), ("D", 16)] {
+            for (time, time_flag) in [("", 0), ("t", 2), ("T", 4)] {
+                cases.push((Some(format!("{week}{day}{time}")), week_flag | day_flag | time_flag));
+            }
+        }
+    }
+
+    let text = "🦀then & 🪐now";
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for unix_time in [1, 1_700_000_000, i64::from(i32::MAX)] {
+            for (date_time_format, flags) in &cases {
+                let entity = MessageEntity::new(
+                    Kind::DateTime {
+                        unix_time: Some(unix_time),
+                        date_time_format: date_time_format.clone(),
+                    },
+                    2,
+                    12,
+                );
+                let row = format!("date_time 2 12 {unix_time} {flags}");
+                assert_payload_rows(&mut batch, text, &[entity], &[row.as_str()]);
+            }
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_ids() {
+    // A real TextMention entity, not a text link constructed by text_mention_id().
+    let user = User {
+        id: UserId(123_456_789),
+        is_bot: false,
+        first_name: "Different from visible text".into(),
+        last_name: None,
+        username: None,
+        language_code: None,
+        is_premium: false,
+        added_to_attachment_menu: false,
+    };
+    let text = "🦀Ada🪐";
+    let mention = MessageEntity::text_mention(user, 2, 5);
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        assert_payload_rows(
+            &mut batch,
+            text,
+            std::slice::from_ref(&mention),
+            &["text_mention 2 5 123456789"],
+        );
+        batch.finish().unwrap();
+    }
+
+    let mut batch = Batch::new(Format::Html);
+    let emoji = MessageEntity::custom_emoji(CustomEmojiId("5319016738882238329".into()), 2, 2);
+    assert_payload_rows(&mut batch, "🦀🪐!", &[emoji], &["custom_emoji 2 2 5319016738882238329"]);
+    batch.finish().unwrap();
 }
 
 #[test]

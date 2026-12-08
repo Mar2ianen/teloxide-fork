@@ -1,5 +1,3 @@
-use crate::utils::markdown::ESCAPE_CHARS;
-
 use super::{ComplexTag, Kind, NewLineRepeatedTag, Place, SimpleTag, Tag, TagWriter};
 
 mod pre_fence;
@@ -23,7 +21,7 @@ pub static MARKDOWN: TagWriter = TagWriter {
     text_mention: ComplexTag::new("[", "](tg://user?id=", ")"),
     custom_emoji: ComplexTag::new(CUSTOM_EMOJI_OPEN, "](tg://emoji?id=", ")"),
     write_tag_fn: write_tag,
-    write_char_fn: write_char,
+    write_char_fn: crate::utils::markdown::write_escaped_text_char,
     escape_text_fn: crate::utils::markdown::escape,
 };
 
@@ -119,13 +117,6 @@ fn write_pre_language(language: &str, buf: &mut String) {
         }
         buf.push(ch);
     }
-}
-
-fn write_char(ch: char, buf: &mut String) {
-    if ESCAPE_CHARS.contains(&ch) {
-        buf.push('\\');
-    }
-    buf.push(ch);
 }
 
 #[cfg(test)]

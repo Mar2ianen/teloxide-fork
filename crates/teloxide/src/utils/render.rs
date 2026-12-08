@@ -207,6 +207,25 @@ mod test {
     use super::*;
 
     #[test]
+    fn plain_and_tagged_literal_body_match_for_all_unicode_scalars() {
+        let text: String = (0..=0x10ffff).filter_map(char::from_u32).collect();
+        let entity =
+            [MessageEntity { kind: MEK::Bold, offset: 0, length: text.encode_utf16().count() }];
+        let plain = Renderer::new(&text, &[]);
+        let tagged = Renderer::new(&text, &entity);
+        let html = tagged.as_html();
+        let markdown = tagged.as_markdown();
+        assert!(
+            html.strip_prefix("<b>").and_then(|s| s.strip_suffix("</b>"))
+                == Some(plain.as_html().as_str())
+        );
+        assert!(
+            markdown.strip_prefix('*').and_then(|s| s.strip_suffix('*'))
+                == Some(plain.as_markdown().as_str())
+        );
+    }
+
+    #[test]
     fn test_render_simple() {
         let text = "Bold italic <underline_";
         let entities = vec![

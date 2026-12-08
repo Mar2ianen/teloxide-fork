@@ -25,6 +25,7 @@ EXPECTED_LINKS = {
     "markdown_link_policy.rs": "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
     "multipart_policy.rs": "../../../crates/teloxide-core/src/serde_multipart/multipart_policy.rs",
     "ephemeral_address_policy.rs": "../../../crates/teloxide-core/src/types/ephemeral_address_policy.rs",
+    "command_name.rs": "../../../crates/teloxide-macros/src/command_name.rs",
 }
 
 

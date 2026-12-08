@@ -41,6 +41,12 @@ def chat_permissions_inheritance.inherit_permissions
   let b2 ← chat_permissions_inheritance.inherit edit_tag pin
   ok (b, b1, b2)
 
+/-- [teloxide_utf16_verification::command_name::registration_name]:
+    Source: 'src/command_name.rs', lines 6:0-8:1 -/
+def command_name.registration_name
+  (_prefix : Str) («name» : String) : Result String := do
+  ok «name»
+
 /-- [teloxide_utf16_verification::custom_emoji_policy::CUSTOM_EMOJI_OPEN_BYTES]
     Source: 'src/custom_emoji_policy.rs', lines 2:0-2:59 -/
 @[global_simps, irreducible]
@@ -1368,6 +1374,12 @@ def model_markdown_underline_needs_separator
   (input : Slice Std.U8) : Result Bool := do
   markdown_separator_policy.underline_needs_separator input
 
+/-- [teloxide_utf16_verification::model_registration_name]:
+    Source: 'src/lib.rs', lines 499:0-501:1
+    Visibility: public -/
+def model_registration_name (pfx : Str) (nm : String) : Result String := do
+  command_name.registration_name pfx nm
+
 /-- [teloxide_utf16_verification::star_offset::advance_star_transaction_offset]:
     Source: 'src/star_offset.rs', lines 1:0-6:1 -/
 def star_offset.advance_star_transaction_offset
@@ -1379,14 +1391,14 @@ def star_offset.advance_star_transaction_offset
   | core.result.Result.Err _ => ok none
 
 /-- [teloxide_utf16_verification::model_star_offset]:
-    Source: 'src/lib.rs', lines 502:0-504:1
+    Source: 'src/lib.rs', lines 522:0-524:1
     Visibility: public -/
 def model_star_offset
   (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
   star_offset.advance_star_transaction_offset offset page_len
 
 /-- [teloxide_utf16_verification::model_chat_permissions]:
-    Source: 'src/lib.rs', lines 519:0-529:1
+    Source: 'src/lib.rs', lines 539:0-549:1
     Visibility: public -/
 def model_chat_permissions
   (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)

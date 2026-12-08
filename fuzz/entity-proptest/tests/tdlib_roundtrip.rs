@@ -422,10 +422,10 @@ fn tdlib_renderer_roundtrip_nerd_font_glyphs() {
 fn tdlib_renderer_roundtrip_generated_private_use() {
     // Give each PUA region explicit weight instead of relying on the
     // distribution of arbitrary Unicode characters. Keep old seeds intact.
-    let strategy = (private_use_scalar(), private_use_scalar(), private_use_scalar())
-        .prop_map(|(before, inside, after)| private_use_nested_case(before, inside, after));
     for format in [Format::MarkdownV2, Format::Html] {
-        run_cases(format, 1024, 0x5444_4c49_4250_5541, strategy.clone());
+        let strategy = (private_use_scalar(), private_use_scalar(), private_use_scalar())
+            .prop_map(|(before, inside, after)| private_use_nested_case(before, inside, after));
+        run_cases(format, 1024, 0x5444_4c49_4250_5541, strategy);
     }
 }
 

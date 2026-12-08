@@ -605,6 +605,7 @@ pub fn model_replace_help_username(
 mod renderer_literal_policy;
 
 lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
     pub mod renderer_literal_policy_spec;
     r#"
     open Aeneas Aeneas.Std

@@ -70,3 +70,48 @@ fn explicit_entities_wire_conversion() {
     }
     batch.finish().unwrap();
 }
+
+#[test]
+fn private_use_text_and_entities_survive_json_wire_roundtrip() {
+    use teloxide_core::{
+        payloads::SendMessage,
+        types::{ChatId, Message},
+    };
+
+    let text = "Ж\u{e7a8}🦀\u{f1617}\u{100000}e\u{301}";
+    let entities = vec![
+        MessageEntity::bold(1, 1),
+        MessageEntity::new(MessageEntityKind::Code, 4, 2),
+        MessageEntity::italic(6, 2),
+    ];
+    // Include both raw UTF-8 and escaped UTF-16 surrogate pairs on the wire.
+    // The expected offsets above are fixed independently of the SDK.
+    let escaped = r#""\u0416\ue7a8\ud83e\udd80\udb85\ude17\udbc0\udc00e\u0301""#;
+    let literal = serde_json::to_string(text).unwrap();
+    let entity_json = r#"[{"type":"bold","offset":1,"length":1},{"type":"code","offset":4,"length":2},{"type":"italic","offset":6,"length":2}]"#;
+
+    for wire_text in [literal.as_str(), escaped] {
+        let wire = format!(
+            r#"{{"message_id":1,"date":0,"chat":{{"id":1,"type":"private","first_name":"Fixture"}},"text":{wire_text},"entities":{entity_json}}}"#
+        );
+        let message: Message = serde_json::from_str(&wire).unwrap();
+        assert_eq!(message.text(), Some(text));
+        assert_eq!(message.entities(), Some(entities.as_slice()));
+        let serialized = serde_json::to_string(&message).unwrap();
+        let decoded: Message = serde_json::from_str(&serialized).unwrap();
+        assert_eq!(decoded.text(), Some(text));
+        assert_eq!(decoded.entities(), Some(entities.as_slice()));
+    }
+
+    let mut payload = SendMessage::new(text);
+    payload.chat_id = Some(ChatId(1).into());
+    payload.entities = Some(entities);
+    let request: serde_json::Value =
+        serde_json::from_str(&serde_json::to_string(&payload).unwrap()).unwrap();
+    assert_eq!(request["text"], text);
+    assert_eq!(
+        request["entities"],
+        serde_json::from_str::<serde_json::Value>(entity_json).unwrap()
+    );
+}
+

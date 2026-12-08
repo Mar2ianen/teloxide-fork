@@ -8,7 +8,7 @@ fn payload(markup: ReplyMarkup) -> SendMessage {
     SendMessage::new("text").chat_id(UserId(1)).reply_markup(markup)
 }
 
-fn button(style: &'static str) -> KeyboardButton {
+fn button(style: &str) -> KeyboardButton {
     let mut button = KeyboardButton::new("styled");
     button.style = Some(style.to_owned());
     button
@@ -179,4 +179,43 @@ fn reply_markup_without_buttons_is_unaffected() {
     let payload = SendMessage::new("text").chat_id(UserId(1));
     assert!(Payload::validate(&payload).is_ok());
     assert!(serde_json::to_value(payload).unwrap().get("reply_markup").is_none());
+}
+
+#[test]
+fn native_keyboard_styles_cover_every_ascii_case_spelling() {
+    // The pinned Bot API server ASCII-lowercases the string before matching.
+    // Inline intentionally retains its existing stricter client contract.
+    let colors = ["danger", "success", "primary"];
+    for word in ["danger", "success", "primary", "default", ""] {
+        for mask in 0..(1 << word.len()) {
+            let style: String = word
+                .bytes()
+                .enumerate()
+                .map(|(index, byte)| {
+                    let uppercase = mask & (1 << index) != 0;
+                    char::from(if uppercase { byte.to_ascii_uppercase() } else { byte })
+                })
+                .collect();
+            let reply = payload(ReplyMarkup::keyboard([[button(&style)]]));
+            assert!(Payload::validate(&reply).is_ok(), "reply {style:?}");
+            assert_eq!(
+                serde_json::to_value(reply).unwrap()["reply_markup"]["keyboard"][0][0]["style"],
+                style
+            );
+
+            let inline = payload(ReplyMarkup::inline_kb([[
+                InlineKeyboardButton::callback("styled", "one").style(style.clone()),
+            ]]));
+            assert_eq!(
+                Payload::validate(&inline).is_ok(),
+                colors.contains(&style.as_str()),
+                "inline {style:?}"
+            );
+        }
+    }
+
+    for style in ["danger\0", "danger\n", " danger", "défault", "ＳＵＣＣＥＳＳ"] {
+        let reply = payload(ReplyMarkup::keyboard([[button(style)]]));
+        assert!(Payload::validate(&reply).is_err(), "reply {style:?}");
+    }
 }

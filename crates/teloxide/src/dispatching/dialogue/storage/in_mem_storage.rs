@@ -46,11 +46,8 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            self.map
-                .lock()
-                .await
-                .remove(&chat_id)
-                .map_or(Err(InMemStorageError::DialogueNotFound), |_| Ok(()))
+            let removed = self.map.lock().await.remove(&chat_id);
+            removed.map_or(Err(InMemStorageError::DialogueNotFound), |_| Ok(()))
         })
     }
 
@@ -63,7 +60,9 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            self.map.lock().await.insert(chat_id, dialogue);
+            // User-defined Drop should not run while holding the storage lock.
+            let replaced = self.map.lock().await.insert(chat_id, dialogue);
+            drop(replaced);
             Ok(())
         })
     }
@@ -73,5 +72,90 @@ where
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
         Box::pin(async move { Ok(self.map.lock().await.get(&chat_id).map(ToOwned::to_owned)) })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex as ProbeMutex, Weak};
+
+    use super::*;
+
+    #[derive(Debug, PartialEq, Eq)]
+    enum Observation {
+        NotDropped,
+        Locked,
+        Present(u8),
+        Removed,
+    }
+
+    #[derive(Clone)]
+    struct DropProbe {
+        storage: Weak<InMemStorage<Self>>,
+        chat: ChatId,
+        revision: u8,
+        observed: Arc<ProbeMutex<Observation>>,
+    }
+
+    impl Drop for DropProbe {
+        fn drop(&mut self) {
+            if let Some(storage) = self.storage.upgrade() {
+                let state = match storage.map.try_lock() {
+                    Ok(map) => match map.get(&self.chat) {
+                        Some(current) => Observation::Present(current.revision),
+                        None => Observation::Removed,
+                    },
+                    Err(_) => Observation::Locked,
+                };
+                *self.observed.lock().unwrap() = state;
+            }
+        }
+    }
+
+    fn probe(
+        storage: &Arc<InMemStorage<DropProbe>>,
+        chat: ChatId,
+        revision: u8,
+    ) -> (DropProbe, Arc<ProbeMutex<Observation>>) {
+        let observed = Arc::new(ProbeMutex::new(Observation::NotDropped));
+        (
+            DropProbe {
+                storage: Arc::downgrade(storage),
+                chat,
+                revision,
+                observed: Arc::clone(&observed),
+            },
+            observed,
+        )
+    }
+
+    #[tokio::test]
+    async fn replacement_drops_old_dialogue_after_unlock() {
+        let storage = InMemStorage::new();
+        let chat = ChatId(1);
+        let (old, old_drop) = probe(&storage, chat, 1);
+        let (new, new_drop) = probe(&storage, chat, 2);
+        Arc::clone(&storage).update_dialogue(chat, old).await.unwrap();
+        Arc::clone(&storage).update_dialogue(chat, new).await.unwrap();
+
+        assert_eq!(*old_drop.lock().unwrap(), Observation::Present(2));
+        assert_eq!(*new_drop.lock().unwrap(), Observation::NotDropped);
+        assert!(Arc::ptr_eq(&storage.map.lock().await[&chat].observed, &new_drop));
+    }
+
+    #[tokio::test]
+    async fn removal_drops_dialogue_after_unlock() {
+        let storage = InMemStorage::new();
+        let chat = ChatId(1);
+        let (value, dropped) = probe(&storage, chat, 1);
+        Arc::clone(&storage).update_dialogue(chat, value).await.unwrap();
+        Arc::clone(&storage).remove_dialogue(chat).await.unwrap();
+
+        assert_eq!(*dropped.lock().unwrap(), Observation::Removed);
+        assert!(!storage.map.lock().await.contains_key(&chat));
+        assert!(matches!(
+            storage.remove_dialogue(chat).await,
+            Err(InMemStorageError::DialogueNotFound)
+        ));
     }
 }

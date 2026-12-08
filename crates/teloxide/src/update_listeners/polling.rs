@@ -23,6 +23,8 @@ use crate::{
     update_listeners::{assert_update_listener, AsUpdateStream, UpdateListener},
 };
 
+mod subscription;
+
 /// Builder for polling update listener.
 ///
 /// Can be created by [`Polling::builder`].
@@ -418,6 +420,11 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             let res = ready!(in_flight.poll(cx));
             log::trace!("in-flight request completed");
             this.in_flight.set(None);
+            *this.allowed_updates = subscription::after_response(
+                this.allowed_updates.take(),
+                res.is_ok(),
+                *this.stopping,
+            );
 
             match res {
                 Ok(_) if *this.stopping => return Ready(None),
@@ -430,8 +437,6 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 Ok(updates) => {
                     // Once we got the update the backoff reconnection strategy worked
                     *this.error_count = 0;
-                    // Only a successful response acknowledges the pending subscription.
-                    *this.allowed_updates = None;
 
                     if let Some(upd) = updates.last() {
                         *this.offset = upd.id.as_offset();

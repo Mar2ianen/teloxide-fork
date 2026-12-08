@@ -921,6 +921,45 @@ def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
 def model_link_url_escape (byte : Std.U8) : Result Bool := do
   markdown_link_policy.link_url_escape byte
 
+/-- [teloxide_utf16_verification::renderer_tag_order::shared_edge_order]:
+    Source: 'src/renderer_tag_order.rs', lines 5:0-27:1 -/
+def renderer_tag_order.shared_edge_order
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Ordering
+  := do
+  if left_extent > right_extent
+  then ok Ordering.lt
+  else
+    if left_extent < right_extent
+    then ok Ordering.gt
+    else
+      let (left, right) ←
+        if closing
+        then ok (right_index, left_index)
+        else ok (left_index, right_index)
+      if left < right
+      then ok Ordering.lt
+      else if left > right
+           then ok Ordering.gt
+           else ok Ordering.eq
+
+/-- [teloxide_utf16_verification::model_renderer_shared_edge_precedes]:
+    Source: 'src/lib.rs', lines 288:0-301:1
+    Visibility: public -/
+def model_renderer_shared_edge_precedes
+  (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
+  (right_index : Std.Usize) (closing : Bool) :
+  Result Bool
+  := do
+  let o ←
+    renderer_tag_order.shared_edge_order left_extent right_extent left_index
+      right_index closing
+  match o with
+  | Ordering.lt => ok true
+  | Ordering.eq => ok false
+  | Ordering.gt => ok false
+
 /-- [teloxide_utf16_verification::parse_mode_policy::should_apply_default]:
     Source: 'src/parse_mode_policy.rs', lines 4:0-6:1 -/
 def parse_mode_policy.should_apply_default
@@ -930,7 +969,7 @@ def parse_mode_policy.should_apply_default
   else ok (¬ has_mode)
 
 /-- [teloxide_utf16_verification::model_should_apply_default]:
-    Source: 'src/lib.rs', lines 286:0-288:1
+    Source: 'src/lib.rs', lines 317:0-319:1
     Visibility: public -/
 def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
@@ -943,13 +982,13 @@ def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
   Array.make 2#usize [ 123#u8, 125#u8 ]
 
 /-- [teloxide_utf16_verification::model_empty_json_object]:
-    Source: 'src/lib.rs', lines 307:0-309:1
+    Source: 'src/lib.rs', lines 338:0-340:1
     Visibility: public -/
 def model_empty_json_object : Result (Array Std.U8 2#usize) := do
   ok multipart_policy.EMPTY_JSON_OBJECT
 
 /-- [teloxide_utf16_verification::model_ephemeral_address]:
-    Source: 'src/lib.rs', lines 326:0-334:1
+    Source: 'src/lib.rs', lines 357:0-365:1
     Visibility: public -/
 def model_ephemeral_address
   (address : Option (Bool × Bool)) : Result Std.U8 := do
@@ -1190,7 +1229,7 @@ def sqlite_path_policy.classify_sqlite_path
     else ok sqlite_path_policy.SqlitePathKind.Literal
 
 /-- [teloxide_utf16_verification::model_sqlite_path]:
-    Source: 'src/lib.rs', lines 355:0-362:1
+    Source: 'src/lib.rs', lines 386:0-393:1
     Visibility: public -/
 def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
   let spk ← sqlite_path_policy.classify_sqlite_path path
@@ -1213,7 +1252,7 @@ def message_link_policy.positive_link_id (id : Std.I32) : Result Bool := do
   ok (id > 0#i32)
 
 /-- [teloxide_utf16_verification::model_message_link]:
-    Source: 'src/lib.rs', lines 381:0-384:1
+    Source: 'src/lib.rs', lines 412:0-415:1
     Visibility: public -/
 def model_message_link
   (id : Std.I32) (ephemeral : Bool) (receiver : Bool) : Result Bool := do
@@ -1228,10 +1267,74 @@ def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
   ok (Array.make 3#usize [ 96#u8, 96#u8, 96#u8 ])
 
 /-- [teloxide_utf16_verification::model_pre_close]:
-    Source: 'src/lib.rs', lines 402:0-404:1
+    Source: 'src/lib.rs', lines 433:0-435:1
     Visibility: public -/
 def model_pre_close : Result (Array Std.U8 3#usize) := do
   pre_fence.pre_close_bytes
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::italic_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 1:0-3:1 -/
+def markdown_separator_policy.italic_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let i := Slice.len bytes
+  if i >= 2#usize
+  then
+    let i1 ← Slice.index_usize bytes 0#usize
+    if i1 = 95#u8
+    then let i2 ← Slice.index_usize bytes 1#usize
+         ok (i2 = 95#u8)
+    else ok false
+  else ok false
+
+/-- [teloxide_utf16_verification::model_markdown_italic_needs_separator]:
+    Source: 'src/lib.rs', lines 455:0-457:1
+    Visibility: public -/
+def model_markdown_italic_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.italic_needs_separator input
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]: loop 0:
+    Source: 'src/markdown_separator_policy.rs', lines 13:4-16:5 -/
+@[rust_loop]
+def markdown_separator_policy.underline_needs_separator_loop
+  (bytes : Slice Std.U8) (slash_odd : Bool) (remaining : Std.Usize) :
+  Result Bool
+  := do
+  if remaining > 0#usize
+  then
+    let i ← remaining - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 = 92#u8
+    then
+      markdown_separator_policy.underline_needs_separator_loop bytes (¬
+        slash_odd) i
+    else ok slash_odd
+  else ok slash_odd
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::markdown_separator_policy::underline_needs_separator]:
+    Source: 'src/markdown_separator_policy.rs', lines 5:0-18:1 -/
+def markdown_separator_policy.underline_needs_separator
+  (bytes : Slice Std.U8) : Result Bool := do
+  let len := Slice.len bytes
+  if len = 0#usize
+  then ok false
+  else
+    let i ← len - 1#usize
+    let i1 ← Slice.index_usize bytes i
+    if i1 != 95#u8
+    then ok false
+    else
+      let slash_odd ←
+        markdown_separator_policy.underline_needs_separator_loop bytes false i
+      ok (¬ slash_odd)
+
+/-- [teloxide_utf16_verification::model_markdown_underline_needs_separator]:
+    Source: 'src/lib.rs', lines 460:0-462:1
+    Visibility: public -/
+def model_markdown_underline_needs_separator
+  (input : Slice Std.U8) : Result Bool := do
+  markdown_separator_policy.underline_needs_separator input
 
 /-- [teloxide_utf16_verification::star_offset::advance_star_transaction_offset]:
     Source: 'src/star_offset.rs', lines 1:0-6:1 -/
@@ -1244,7 +1347,7 @@ def star_offset.advance_star_transaction_offset
   | core.result.Result.Err _ => ok none
 
 /-- [teloxide_utf16_verification::model_star_offset]:
-    Source: 'src/lib.rs', lines 425:0-427:1
+    Source: 'src/lib.rs', lines 483:0-485:1
     Visibility: public -/
 def model_star_offset
   (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do

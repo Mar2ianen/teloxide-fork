@@ -222,3 +222,19 @@ items = [
 label = "refines"
 spec = "renderer_tag_order_spec.shared_edge_precedes"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_markdown_italic_needs_separator"
+lean_model = "teloxide_utf16_verification.model_markdown_italic_needs_separator"
+items = ["crate::markdown_separator_policy::italic_needs_separator", "crate::model_markdown_italic_needs_separator"]
+label = "refines"
+spec = "markdown_separator_spec.italic_needs_separator"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_markdown_underline_needs_separator"
+lean_model = "teloxide_utf16_verification.model_markdown_underline_needs_separator"
+items = ["crate::markdown_separator_policy::underline_needs_separator", "crate::model_markdown_underline_needs_separator"]
+label = "refines"
+spec = "markdown_separator_spec.underline_needs_separator"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

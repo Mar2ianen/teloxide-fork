@@ -433,3 +433,30 @@ lean_rust::lean! {
 pub fn model_pre_close() -> [u8; 3] {
     pre_fence::pre_close_bytes()
 }
+
+#[path = "markdown_separator_policy.rs"]
+mod markdown_separator_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MarkdownSeparator"])]
+    pub mod markdown_separator_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def italic_needs_separator (input : Slice U8) : Bool :=
+      Teloxide.MarkdownSeparator.italicNeedsSeparator input.val
+
+    def underline_needs_separator (input : Slice U8) : Bool :=
+      Teloxide.MarkdownSeparator.underlineNeedsSeparator input.val
+    "#
+}
+
+#[lean_rust::model(refines = markdown_separator_spec::italic_needs_separator)]
+pub fn model_markdown_italic_needs_separator(input: &[u8]) -> bool {
+    markdown_separator_policy::italic_needs_separator(input)
+}
+
+#[lean_rust::model(refines = markdown_separator_spec::underline_needs_separator)]
+pub fn model_markdown_underline_needs_separator(input: &[u8]) -> bool {
+    markdown_separator_policy::underline_needs_separator(input)
+}

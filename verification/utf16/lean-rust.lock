@@ -379,3 +379,39 @@ hash = "sha256:adaee114aae2554ecfcc1502bd18d12e21bcbfeaca44f8a6d4bd5a64fbbc8240"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/MarkdownPreFence.lean:8"
+
+[[model]]
+rust = "crate::model_markdown_italic_needs_separator"
+lean = "teloxide_utf16_verification.model_markdown_italic_needs_separator"
+items = [
+  { rust = "crate::markdown_separator_policy::italic_needs_separator", hash = "sha256:9694370d385f5f0aed6b359100a5729829e6faa9692c406d7874724fa7247c3a" },
+  { rust = "crate::model_markdown_italic_needs_separator", hash = "sha256:853605ecde8f533d057e521592c8fd0244a7e6a639bdb656d6e11b2d506b470f" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "markdown_separator_spec.italic_needs_separator"
+spec_block = "crate::markdown_separator_spec"
+spec_hash = "sha256:096edbeaf2fb2320eb3fb3263905f9dd6bc03b9d523d2fa15d93f36d660b88ef"
+hash = "sha256:ca8d5da7db0940d0dcb99dc8d0b7e89035592b8aa0a68d578780aa1b5f64ead1"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MarkdownSeparator.lean:9"
+
+[[model]]
+rust = "crate::model_markdown_underline_needs_separator"
+lean = "teloxide_utf16_verification.model_markdown_underline_needs_separator"
+items = [
+  { rust = "crate::markdown_separator_policy::underline_needs_separator", hash = "sha256:36d54a5115d7e729d0f101270584d35675553afe38bb61ee96871d180d6f402e" },
+  { rust = "crate::model_markdown_underline_needs_separator", hash = "sha256:d21b13190c12fb9a59c5128e51747c921ef6773167d4076c1e09249def01c28c" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "markdown_separator_spec.underline_needs_separator"
+spec_block = "crate::markdown_separator_spec"
+spec_hash = "sha256:096edbeaf2fb2320eb3fb3263905f9dd6bc03b9d523d2fa15d93f36d660b88ef"
+hash = "sha256:a68fb5fe7eceeb44f8045f80def95d2080fdedfdb45eef3939a2cf2cb2f83cc0"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MarkdownSeparator.lean:111"

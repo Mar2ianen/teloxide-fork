@@ -2,6 +2,7 @@
 import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
@@ -120,3 +121,15 @@ def teloxide_utf16_verification.model_message_link.impl : type_of% @message_link
 def teloxide_utf16_verification.model_pre_close.impl : type_of% @pre_fence_spec.close_token := @pre_fence_spec.close_token
 
 @[csimp] theorem teloxide_utf16_verification.model_pre_close.csimp : @pre_fence_spec.close_token = @teloxide_utf16_verification.model_pre_close.impl := rfl
+
+/-- `markdown_separator_spec.italic_needs_separator` runs the Rust function `crate::model_markdown_italic_needs_separator`: `teloxide_utf16_verification.model_markdown_italic_needs_separator.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_markdown_italic_needs_separator(&)"]
+def teloxide_utf16_verification.model_markdown_italic_needs_separator.impl : type_of% @markdown_separator_spec.italic_needs_separator := @markdown_separator_spec.italic_needs_separator
+
+@[csimp] theorem teloxide_utf16_verification.model_markdown_italic_needs_separator.csimp : @markdown_separator_spec.italic_needs_separator = @teloxide_utf16_verification.model_markdown_italic_needs_separator.impl := rfl
+
+/-- `markdown_separator_spec.underline_needs_separator` runs the Rust function `crate::model_markdown_underline_needs_separator`: `teloxide_utf16_verification.model_markdown_underline_needs_separator.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_markdown_underline_needs_separator(&)"]
+def teloxide_utf16_verification.model_markdown_underline_needs_separator.impl : type_of% @markdown_separator_spec.underline_needs_separator := @markdown_separator_spec.underline_needs_separator
+
+@[csimp] theorem teloxide_utf16_verification.model_markdown_underline_needs_separator.csimp : @markdown_separator_spec.underline_needs_separator = @teloxide_utf16_verification.model_markdown_underline_needs_separator.impl := rfl

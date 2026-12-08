@@ -203,9 +203,10 @@ fn native_keyboard_styles_cover_every_ascii_case_spelling() {
                 style
             );
 
-            let inline = payload(ReplyMarkup::inline_kb([[
-                InlineKeyboardButton::callback("styled", "one").style(style.clone()),
-            ]]));
+            let inline = payload(ReplyMarkup::inline_kb([[InlineKeyboardButton::callback(
+                "styled", "one",
+            )
+            .style(style.clone())]]));
             assert_eq!(
                 Payload::validate(&inline).is_ok(),
                 colors.contains(&style.as_str()),

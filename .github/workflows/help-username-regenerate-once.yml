@@ -1,0 +1,62 @@
+name: Regenerate borrowed help username proofs (one-off)
+on:
+  pull_request:
+    branches: [integration/help-username-regenerate-base]
+    paths: [.github/workflows/help-username-regenerate-once.yml]
+permissions:
+  contents: read
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+  BASE: 6cd4a8e745fb27fad89f85fce2ef9ffa90d51170
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 6cd4a8e745fb27fad89f85fce2ef9ffa90d51170
+          persist-credentials: false
+      - name: Confirm pinned source
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          python3 scripts/check_utf16_source_link.py "$GITHUB_WORKSPACE"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Extract, check and normalize pinned Lean artifacts
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            rustc --version
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            cargo lean-rust check
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+          '
+      - name: Record reviewed integration patch and tree
+        run: |
+          git add --update
+          git diff --cached --check "$BASE"
+          git diff --cached --binary "$BASE" > "$RUNNER_TEMP/help-username-regen.patch"
+          git write-tree > "$RUNNER_TEMP/help-username-tree.txt"
+          git diff --cached --stat "$BASE"
+          echo "REGENHELP-TREE $(cat "$RUNNER_TEMP/help-username-tree.txt")"
+          echo "REGENHELP-PATCH-SHA $(sha256sum "$RUNNER_TEMP/help-username-regen.patch" | cut -d' ' -f1)"
+          gzip -nc "$RUNNER_TEMP/help-username-regen.patch" | base64 -w 120 | sed 's/^/REGENHELP-DATA /'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: help-username-regenerated
+          path: |
+            ${{ runner.temp }}/help-username-regen.patch
+            ${{ runner.temp }}/help-username-tree.txt
+          retention-days: 7
+

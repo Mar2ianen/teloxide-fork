@@ -14,6 +14,23 @@ pub struct EphemeralMessageParameters {
     pub replace_callback_query_message: Option<bool>,
 }
 
+#[path = "ephemeral_address_policy.rs"]
+mod ephemeral_address_policy;
+pub(crate) use ephemeral_address_policy::EphemeralSendMode;
+
+impl EphemeralSendMode {
+    pub(crate) fn classify(parameters: Option<&EphemeralMessageParameters>) -> Self {
+        let address = parameters.map(
+            |EphemeralMessageParameters {
+                 receiver_user_id,
+                 callback_query_id,
+                 replace_callback_query_message: _,
+             }| (receiver_user_id.is_some(), callback_query_id.is_some()),
+        );
+        Self::from_address(address)
+    }
+}
+
 impl EphemeralMessageParameters {
     /// Replies only to the user who pressed the button. The chat ID is ignored.
     /// The callback query must still be answered with `answer_callback_query`.

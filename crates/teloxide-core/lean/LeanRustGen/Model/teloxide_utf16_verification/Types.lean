@@ -20,6 +20,15 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode]
+    Source: 'src/ephemeral_address_policy.rs', lines 2:0-7:1 -/
+@[discriminant isize]
+inductive ephemeral_address_policy.EphemeralSendMode where
+| Chat : ephemeral_address_policy.EphemeralSendMode
+| EmptyParameters : ephemeral_address_policy.EphemeralSendMode
+| CallbackReply : ephemeral_address_policy.EphemeralSendMode
+| Receiver : ephemeral_address_policy.EphemeralSendMode
+
 /-- [teloxide_utf16_verification::wire_policy::ActorShape]
     Source: 'src/wire_policy.rs', lines 3:0-7:1 -/
 @[discriminant isize]
@@ -66,5 +75,13 @@ inductive update_policy.StoredUpdateAction where
 | DecodeUpdate : update_policy.StoredUpdateAction
 | DecodeQuarantined : update_policy.StoredUpdateAction
 | Reject : update_policy.StoredUpdateAction
+
+/-- [teloxide_utf16_verification::sqlite_path_policy::SqlitePathKind]
+    Source: 'src/sqlite_path_policy.rs', lines 2:0-6:1 -/
+@[discriminant isize]
+inductive sqlite_path_policy.SqlitePathKind where
+| Memory : sqlite_path_policy.SqlitePathKind
+| FilePrefix : sqlite_path_policy.SqlitePathKind
+| Literal : sqlite_path_policy.SqlitePathKind
 
 end teloxide_utf16_verification

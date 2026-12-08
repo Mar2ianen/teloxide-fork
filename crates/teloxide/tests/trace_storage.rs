@@ -129,7 +129,17 @@ async fn updates_format_only_with_trace_and_log_only_success() {
     LOGGER.enabled.store(true, Relaxed);
     storage.clone().update_dialogue(ChatId(1), Dialogue(formats.clone())).await.unwrap();
     assert_eq!(formats.load(Relaxed), 2);
-    assert_eq!(storage.update_dialogue(ChatId(2), Dialogue(formats)).await, Err("write failed"),);
+    assert_eq!(
+        storage.clone().update_dialogue(ChatId(2), Dialogue(formats.clone())).await,
+        Err("write failed"),
+    );
+    assert_eq!(formats.load(Relaxed), 3);
     assert_eq!(backend.writes.load(Relaxed), 5);
+
+    // An accepting target cannot override the facade's global maximum level.
+    log::set_max_level(LevelFilter::Info);
+    storage.update_dialogue(ChatId(5), Dialogue(formats.clone())).await.unwrap();
+    assert_eq!(formats.load(Relaxed), 3);
+    assert_eq!(backend.writes.load(Relaxed), 6);
     assert_eq!(*LOGGER.records.lock().unwrap(), ["Updated a dialogue #1: state\n  detail"]);
 }

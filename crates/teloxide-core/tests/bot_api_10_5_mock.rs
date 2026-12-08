@@ -12,7 +12,7 @@ use teloxide_core::{
     self_check::{
         check_bot, check_delivery, BotDeliveryMode, ExpectedBotCapabilities, ExpectedBotDelivery,
     },
-    types::{CallbackQueryMode, UpdateKind, UserId},
+    types::{CallbackQueryMode, ChatId, UpdateKind, UserId},
     RequestError,
 };
 
@@ -70,6 +70,41 @@ async fn self_check_uses_a_read_only_get_me_request() {
     let request = handler.join().unwrap();
     assert!(request.to_ascii_lowercase().starts_with("post /bot123:offline/getme http/1.1"));
     assert!(!request.to_ascii_lowercase().contains("setmysettings"));
+}
+
+#[tokio::test]
+async fn get_chat_decodes_inherited_and_explicit_permissions() {
+    let chat_id = ChatId(-1001234567890);
+    let (url, handler) = mock_response(
+        "200 OK",
+        json!({
+            "ok": true,
+            "result": {
+                "id": chat_id.0, "type": "supergroup", "title": "Local Test",
+                "max_reaction_count": 0,
+                "accepted_gift_types": {
+                    "unlimited_gifts": false, "limited_gifts": false,
+                    "unique_gifts": false, "premium_subscription": false
+                },
+                "permissions": {
+                    "can_send_messages": true, "can_pin_messages": true, "can_edit_tag": false
+                }
+            }
+        }),
+    );
+    let chat = Bot::new("123:offline").set_api_url(url).get_chat(chat_id).await.unwrap();
+    let permissions = chat.permissions().unwrap();
+    assert!(permissions.can_manage_topics());
+    assert!(permissions.can_react_to_messages());
+    assert!(!permissions.can_edit_tag());
+
+    let request = handler.join().unwrap();
+    let (headers, body) = request.split_once("\r\n\r\n").unwrap();
+    assert!(headers.to_ascii_lowercase().starts_with("post /bot123:offline/getchat http/1.1"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(body).unwrap(),
+        json!({"chat_id": chat_id.0})
+    );
 }
 
 #[tokio::test]

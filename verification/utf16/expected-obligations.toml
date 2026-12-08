@@ -240,6 +240,14 @@ spec = "markdown_separator_spec.underline_needs_separator"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[obligation]]
+rust_model = "crate::model_registration_name"
+lean_model = "teloxide_utf16_verification.model_registration_name"
+items = ["crate::command_name::registration_name", "crate::model_registration_name"]
+label = "refines"
+spec = "command_name_spec.registration_name"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
 rust_model = "crate::model_star_offset"
 lean_model = "teloxide_utf16_verification.model_star_offset"
 items = ["crate::model_star_offset", "crate::star_offset::advance_star_transaction_offset"]

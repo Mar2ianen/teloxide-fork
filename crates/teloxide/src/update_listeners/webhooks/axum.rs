@@ -16,6 +16,8 @@ use crate::{
 /// Webhook implementation based on the [mod@axum] framework.
 ///
 /// This function does all the work necessary for webhook to work, it:
+/// - Binds the local server, so that binding failures happen *before* the
+///   webhook is registered
 /// - Calls [`set_webhook`], so telegram starts sending updates our way
 /// - Spawns [mod@axum] server listening for updates
 /// - When the update listener is [`stop`]ped, calls [`delete_webhook`]
@@ -26,13 +28,19 @@ use crate::{
 ///
 /// ## Panics
 ///
-/// If binding to the [address] fails.
+/// If binding to the [address] fails. This is checked before the webhook is
+/// registered, so a failed bind leaves the registration untouched.
 ///
 /// [address]: Options::address
 ///
 /// ## Fails
 ///
-/// If `set_webhook()` fails.
+/// If `set_webhook()` fails. The local listener is dropped on error.
+///
+/// ## Cancellation
+///
+/// Dropping this future while registration is pending releases the bound
+/// socket. It does not roll back a registration already processed by Telegram.
 ///
 /// ## See also
 ///
@@ -48,14 +56,17 @@ where
 {
     let Options { address, .. } = options;
 
+    // Bind *before* registering the webhook: otherwise, on a bind failure,
+    // Telegram would already be delivering updates to an address nothing
+    // listens on. The panic happens here, at the call site, instead of
+    // inside a detached spawned task after the registration.
+    let tcp_listener =
+        tokio::net::TcpListener::bind(address).await.expect("Couldn't bind to the address");
+
     let (mut update_listener, stop_flag, app) = axum_to_router(bot, options).await?;
     let stop_token = update_listener.stop_token();
 
     tokio::spawn(async move {
-        let tcp_listener = tokio::net::TcpListener::bind(address)
-            .await
-            .inspect_err(|_| stop_token.stop())
-            .expect("Couldn't bind to the address");
         axum::serve(tcp_listener, app)
             .with_graceful_shutdown(stop_flag)
             .await

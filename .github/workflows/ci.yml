@@ -49,6 +49,7 @@ jobs:
     needs:
       - fmt
       - test
+      - downstream-fixture
       - check-examples
       - clippy
       - doc

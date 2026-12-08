@@ -80,6 +80,14 @@ def get_or_default.fresh_policy
   let t ← corecloneCloneInst.clone default
   ok (t, default)
 
+/-- [teloxide_utf16_verification::help_username::replace_help_username]:
+    Source: 'src/help_username.rs', lines 5:0-7:1 -/
+def help_username.replace_help_username
+  {T : Type _} (_previous : Option T) (from_me : Option T) :
+  Result (Option T)
+  := do
+  ok from_me
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -1426,5 +1434,14 @@ def model_chat_permissions
     chat_permissions_inheritance.inherit_permissions pin send topics reactions
       edit_tag
   ok (topics1, (reactions1, edit_tag1))
+
+/-- [teloxide_utf16_verification::model_replace_help_username]:
+    Source: 'src/lib.rs', lines 598:0-603:1
+    Visibility: public -/
+def model_replace_help_username
+  (previous : Option String) (from_me : Option String) :
+  Result (Option String)
+  := do
+  help_username.replace_help_username previous from_me
 
 end teloxide_utf16_verification

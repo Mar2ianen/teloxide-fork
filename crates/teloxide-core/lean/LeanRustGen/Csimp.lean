@@ -4,6 +4,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.chat_perm
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_name_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
@@ -17,6 +18,12 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_pa
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 open Aeneas Aeneas.Std Result
+
+/-- `get_or_default_spec.freshPolicy` runs the Rust function `crate::model_fresh_policy_u64`: `teloxide_utf16_verification.model_fresh_policy_u64.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_fresh_policy_u64(_)"]
+def teloxide_utf16_verification.model_fresh_policy_u64.impl : type_of% @get_or_default_spec.freshPolicy := @get_or_default_spec.freshPolicy
+
+@[csimp] theorem teloxide_utf16_verification.model_fresh_policy_u64.csimp : @get_or_default_spec.freshPolicy = @teloxide_utf16_verification.model_fresh_policy_u64.impl := rfl
 
 /-- `nedobot_spec.actor_shape` runs the Rust function `crate::model_select_actor_shape`: `teloxide_utf16_verification.model_select_actor_shape.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_select_actor_shape(_,_)"]

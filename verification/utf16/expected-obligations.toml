@@ -248,6 +248,17 @@ spec = "command_name_spec.registration_name"
 axioms = ["Quot.sound", "propext"]
 
 [[obligation]]
+rust_model = "crate::model_fresh_policy_u64"
+lean_model = "teloxide_utf16_verification.model_fresh_policy_u64"
+items = [
+  "crate::model_fresh_policy_u64",
+  "crate::get_or_default::fresh_policy",
+]
+label = "refines"
+spec = "get_or_default_spec.freshPolicy"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
 rust_model = "crate::model_star_offset"
 lean_model = "teloxide_utf16_verification.model_star_offset"
 items = ["crate::model_star_offset", "crate::star_offset::advance_star_transaction_offset"]

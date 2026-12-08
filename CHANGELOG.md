@@ -40,6 +40,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Star transaction streams advance by the actual page length and finish at the first empty page.
 
 
+- `dialogue::enter` now uses one default value for both storage and the handler
+  when initializing a missing dialogue or applying the configured default
+  recovery. Direct `Dialogue::get_or_default` calls keep the released
+  `D: Default` bound and legacy behavior; with a nondeterministic `Default`,
+  the value returned by that method can differ from the value stored.
 - Render nested message entities in containment order when they share a boundary.
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as

@@ -315,7 +315,7 @@ pub enum ParseError {
 pub struct CommandDescriptions<'a> {
     global_description: Option<&'a str>,
     descriptions: &'a [CommandDescription<'a>],
-    bot_username: Option<String>,
+    bot_username: Option<&'a str>,
 }
 
 /// Description of a particular command, used in [`CommandDescriptions`].
@@ -379,7 +379,7 @@ impl<'a> CommandDescriptions<'a> {
     /// ```
     #[must_use]
     pub fn username(self, bot_username: &'a str) -> Self {
-        Self { bot_username: Some(bot_username.to_owned()), ..self }
+        Self { bot_username: Some(bot_username), ..self }
     }
 
     /// Uses the username from the `get_me` response.
@@ -392,7 +392,7 @@ impl<'a> CommandDescriptions<'a> {
         Self {
             global_description,
             descriptions,
-            bot_username: replace_help_username(bot_username, me.username_opt().map(str::to_owned)),
+            bot_username: replace_help_username(bot_username, me.username_opt()),
         }
     }
 }
@@ -504,7 +504,7 @@ impl Display for CommandDescriptions<'_> {
         let format_command = |command: &str, prefix: &str, formater: &mut fmt::Formatter<'_>| {
             formater.write_str(prefix)?;
             formater.write_str(command)?;
-            if let Some(username) = &self.bot_username {
+            if let Some(username) = self.bot_username {
                 formater.write_char('@')?;
                 formater.write_str(username)?;
             }
@@ -587,8 +587,15 @@ mod tests {
                 .to_string(),
             "Commands\n\n!start, !s — Start the bot"
         );
+        let explicit = String::from("previous_bot");
+        let initialized = descriptions.username(&explicit);
+        assert!(std::ptr::eq(initialized.bot_username.unwrap(), explicit.as_str()));
+        let resolved = initialized.username_from_me(&with_name);
+        let from_me = with_name.username_opt().unwrap();
+        assert!(std::ptr::eq(resolved.bot_username.unwrap(), from_me));
+        assert!(std::ptr::eq(resolved.clone().bot_username.unwrap(), from_me));
         assert_eq!(
-            descriptions.username("previous_bot").username_from_me(&with_name).to_string(),
+            resolved.to_string(),
             "Commands\n\n!start@fixture_bot, !s@fixture_bot — Start the bot"
         );
     }

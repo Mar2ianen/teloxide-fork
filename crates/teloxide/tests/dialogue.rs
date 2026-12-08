@@ -116,10 +116,13 @@ const CHILD: &str = "TELOXIDE_DIALOGUE_TEST_CHILD";
 
 /// Builds the [`enter`] handler with an endpoint that records the state it was
 /// invoked with; `None` means the update was dropped.
-type Seen = Arc<Mutex<Option<State>>>;
+type Seen<D> = Arc<Mutex<Option<D>>>;
 
-fn enter_handler(seen: Seen) -> dptree::Handler<'static, (), DpHandlerDescription> {
-    enter::<Upd, FakeStorage<State>, State, ()>().endpoint(move |state: State| {
+fn enter_handler<D>(seen: Seen<D>) -> dptree::Handler<'static, (), DpHandlerDescription>
+where
+    D: Default + Clone + Send + Sync + 'static,
+{
+    enter::<Upd, FakeStorage<D>, D, ()>().endpoint(move |state: D| {
         let seen = seen.clone();
         async move {
             *seen.lock().unwrap() = Some(state);
@@ -127,10 +130,13 @@ fn enter_handler(seen: Seen) -> dptree::Handler<'static, (), DpHandlerDescriptio
     })
 }
 
-async fn dispatch_enter(
-    storage: Arc<FakeStorage<State>>,
-    seen: Seen,
-) -> ControlFlow<(), dptree::di::DependencyMap> {
+async fn dispatch_enter<D>(
+    storage: Arc<FakeStorage<D>>,
+    seen: Seen<D>,
+) -> ControlFlow<(), dptree::di::DependencyMap>
+where
+    D: Default + Clone + Send + Sync + 'static,
+{
     enter_handler(seen).dispatch(dptree::deps![Upd(ChatId(42)), storage]).await
 }
 
@@ -180,7 +186,7 @@ async fn child_env_scenario() {
                 fail_get: AtomicBool::new(true),
                 ..Default::default()
             });
-            let seen: Seen = Arc::default();
+            let seen: Seen<State> = Arc::default();
             let result = dispatch_enter(storage, seen.clone()).await;
             assert!(result.is_continue(), "the handler must not run");
             assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
@@ -193,7 +199,7 @@ async fn child_env_scenario() {
                 fail_get: AtomicBool::new(true),
                 ..Default::default()
             });
-            let seen: Seen = Arc::default();
+            let seen: Seen<State> = Arc::default();
             let result = dispatch_enter(storage, seen.clone()).await;
             assert!(result.is_continue(), "the handler must not run");
             assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
@@ -206,9 +212,15 @@ async fn child_env_scenario() {
                 fail_get: AtomicBool::new(true),
                 ..Default::default()
             });
-            let seen: Seen = Arc::default();
+            let seen: Seen<State> = Arc::default();
+            let defaults_before = NEXT_DEFAULT.load(Ordering::Relaxed);
             let result = dispatch_enter(storage.clone(), seen.clone()).await;
             assert!(result.is_break(), "the handler must run");
+            assert_eq!(
+                NEXT_DEFAULT.load(Ordering::Relaxed) - defaults_before,
+                1,
+                "the recovery must construct exactly one default"
+            );
             let passed = seen.lock().unwrap().clone().expect("the handler must see a state");
             assert_eq!(passed, storage.stored().expect("the default must be stored"));
         }
@@ -221,7 +233,7 @@ async fn child_env_scenario() {
                 fail_update: AtomicBool::new(true),
                 ..Default::default()
             });
-            let seen: Seen = Arc::default();
+            let seen: Seen<State> = Arc::default();
             let result = dispatch_enter(storage, seen.clone()).await;
             assert!(result.is_continue(), "the handler must not run");
             assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
@@ -234,7 +246,7 @@ async fn child_env_scenario() {
                 fail_get: AtomicBool::new(true),
                 ..Default::default()
             });
-            let handler = enter_handler(Arc::default());
+            let handler = enter_handler::<State>(Arc::default());
             let joined = tokio::spawn(async move {
                 handler.dispatch(dptree::deps![Upd(ChatId(42)), storage]).await
             })
@@ -271,7 +283,7 @@ fn enter_dialogue_behaviour_on_storage_error() {
 #[tokio::test]
 async fn enter_returns_the_stored_default_on_a_miss() {
     let storage = Arc::new(FakeStorage::<State>::default());
-    let seen: Seen = Arc::default();
+    let seen: Seen<State> = Arc::default();
 
     let result = dispatch_enter(storage.clone(), seen.clone()).await;
     assert!(result.is_break(), "the handler must receive the new dialogue");
@@ -286,6 +298,40 @@ async fn enter_returns_the_stored_default_on_a_miss() {
 
     assert_eq!(returned, stored);
     assert_eq!(read_back, returned, "the handler's default must be stored");
+}
+
+/// A dialogue state with a per-type default counter, used only by the
+/// single-default regression below.
+#[derive(Clone, Debug, PartialEq)]
+struct Counted(u64);
+
+static COUNTED_DEFAULTS: AtomicU64 = AtomicU64::new(0);
+
+impl Default for Counted {
+    fn default() -> Self {
+        Self(COUNTED_DEFAULTS.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
+/// RUN-06: `enter` constructs exactly one default on a miss and passes that
+/// same value to the handler after storing it.
+#[tokio::test]
+async fn enter_constructs_exactly_one_default_on_a_miss() {
+    COUNTED_DEFAULTS.store(0, Ordering::Relaxed);
+    let storage = Arc::new(FakeStorage::<Counted>::default());
+    let seen: Seen<Counted> = Arc::default();
+
+    let result = dispatch_enter(storage.clone(), seen.clone()).await;
+    assert!(result.is_break(), "the handler must receive the new dialogue");
+    assert_eq!(
+        COUNTED_DEFAULTS.load(Ordering::Relaxed),
+        1,
+        "the handler initialization must construct exactly one default"
+    );
+
+    let passed = seen.lock().unwrap().clone().expect("the handler must see a state");
+    assert_eq!(passed, Counted(1));
+    assert_eq!(passed, storage.stored().expect("the default must be stored"));
 }
 
 /// RUN-06 (green): a write error while storing the default must be returned to
@@ -325,5 +371,22 @@ async fn get_or_default_does_not_construct_default_when_dialogue_exists() {
     let dialogue = Dialogue::new(storage.clone(), ChatId(42));
 
     assert_eq!(dialogue.get_or_default().await.unwrap(), existing);
+    assert_eq!(storage.stored(), Some(existing));
+}
+
+/// RUN-06: `enter` is lazy on a hit — the stored dialogue reaches the handler
+/// without constructing a default.
+#[tokio::test]
+async fn enter_does_not_construct_default_when_dialogue_exists() {
+    let existing = MustNotDefault(7);
+    let storage = Arc::new(FakeStorage {
+        stored: Mutex::new(Some(existing.clone())),
+        ..FakeStorage::<MustNotDefault>::default()
+    });
+    let seen: Seen<MustNotDefault> = Arc::default();
+
+    let result = dispatch_enter(storage.clone(), seen.clone()).await;
+    assert!(result.is_break(), "the handler must receive the stored dialogue");
+    assert_eq!(seen.lock().unwrap().as_ref(), Some(&existing));
     assert_eq!(storage.stored(), Some(existing));
 }

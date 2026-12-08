@@ -7,7 +7,7 @@ permissions:
   contents: read
 env:
   LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
-  BASE: ef84a4b2de8de732fe9a963393ef5676ea1780d0
+  BASE: e51c14a30b229c2d04e40194c794e7a57f227279
   SOURCE: 3e999ac6bf901cb9bd3a67965895f2403e6f419a
 jobs:
   regenerate:
@@ -16,7 +16,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
-          ref: ef84a4b2de8de732fe9a963393ef5676ea1780d0
+          ref: e51c14a30b229c2d04e40194c794e7a57f227279
           fetch-depth: 0
           persist-credentials: false
       - name: Compose pinned source and retain both audits
@@ -27,13 +27,15 @@ jobs:
           test "$(git rev-parse FETCH_HEAD)" = "$SOURCE"
           test "$(git merge-base "$BASE" "$SOURCE")" = c95a9a1e3ac999a0a70fb18092fb08e61fd49e66
           if git -c user.name=Mar2ianen -c user.email=92949303+Mar2ianen@users.noreply.github.com merge --no-ff --no-commit "$SOURCE"; then
-            echo "Expected the four known conflicts" >&2; exit 1
+            echo "Expected the six known conflicts" >&2; exit 1
           fi
           expected=$(cat <<'EOF'
           crates/teloxide-core/lean/LeanRustGen/Model/teloxide_utf16_verification/Funs.lean
           crates/teloxide-core/lean/LeanRustGen/Obligation/teloxide_utf16_verification.lean
           crates/teloxide-core/lean/Proofs/AxiomAudit.lean
           scripts/check_utf16_source_link.py
+          verification/utf16/expected-lean-axioms.toml
+          verification/utf16/expected-obligations.toml
           EOF
           )
           test "$(git diff --name-only --diff-filter=U)" = "$expected"
@@ -44,6 +46,7 @@ jobs:
           import os
           import pathlib
           import subprocess
+          import tomllib
 
           file = "scripts/check_utf16_source_link.py"
           def load(ref):
@@ -83,6 +86,34 @@ jobs:
           assert keep.endswith("]\n")
           additions = ",\n    BTSpec.GetOrDefault, BTProofs.GetOrDefault]\n".replace("BT", chr(96))
           p.write_text(s[:a] + keep[:-2] + additions + s[b:])
+          for filename, table, keys in (
+              ("expected-lean-axioms.toml", "theorem", ("name",)),
+              ("expected-obligations.toml", "obligation", ("rust_model", "label")),
+          ):
+              p = pathlib.Path("verification/utf16") / filename
+              s = p.read_text()
+              a = s.index("<<<<<<< HEAD\n")
+              sep = s.index("=======\n", a)
+              end = s.index("\n>>>>>>> ", sep)
+              b = s.index("\n", end + 1) + 1
+              ours = s[a + len("<<<<<<< HEAD\n"):sep].strip()
+              theirs = s[sep + len("=======\n"):end].strip()
+              merged = s[:a] + ours + f"\n\n[[{table}]]\n" + theirs + "\n" + s[b:]
+              def index(text):
+                  rows = tomllib.loads(text)[table]
+                  data = {tuple(row[k] for k in keys): row for row in rows}
+                  assert len(data) == len(rows)
+                  return data
+              expected = {}
+              for ref in (os.environ["BASE"], os.environ["SOURCE"]):
+                  for k, row in index(subprocess.check_output(
+                      ["git", "show", f"{ref}:{p}"], text=True
+                  )).items():
+                      assert expected.get(k, row) == row, (filename, k)
+                      expected[k] = row
+              assert index(merged) == expected, filename
+              p.write_text(merged)
+              print(filename, len(expected))
           print("Production source links:", len(links))
           PY
           git add --update

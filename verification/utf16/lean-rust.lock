@@ -381,6 +381,23 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/MarkdownPreFence.lean:8"
 
 [[model]]
+rust = "crate::model_custom_emoji_open"
+lean = "teloxide_utf16_verification.model_custom_emoji_open"
+items = [
+  { rust = "crate::model_custom_emoji_open", hash = "sha256:13b9c32c0abdb33144039f9bd37bef5184f20b6d20fab8dbfc8584f4068f9ed7" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "custom_emoji_spec.open_token"
+spec_block = "crate::custom_emoji_spec"
+spec_hash = "sha256:4994b732cb88bd4da84ba4db32bfc7dff8a81af6ad2bdaf87305f41af7a8fdbb"
+hash = "sha256:aa00b642db8a8bb8fe7507d02faeefb746619dfedcdbaa04e9fef4a6ab3fdcef"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/CustomEmoji.lean:8"
+
+[[model]]
 rust = "crate::model_markdown_italic_needs_separator"
 lean = "teloxide_utf16_verification.model_markdown_italic_needs_separator"
 items = [
@@ -451,3 +468,22 @@ hash = "sha256:e52d1e1a469a9aa4ff530a299a626af8b3c07b747945db998c74afde0284f5c2"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/StarOffset.lean:8"
+
+[[model]]
+rust = "crate::model_chat_permissions"
+lean = "teloxide_utf16_verification.model_chat_permissions"
+items = [
+  { rust = "crate::chat_permissions_inheritance::inherit", hash = "sha256:1c1974bbea78d408debbb27961d0950c3636e1ff8dbca49a2d4ff2936d8a6857" },
+  { rust = "crate::chat_permissions_inheritance::inherit_permissions", hash = "sha256:513eed0beea5692334b56e22bceb829af72543f4db79f3e5d0c04acd22fdccaa" },
+  { rust = "crate::model_chat_permissions", hash = "sha256:d054d4fde5d573e0a5e365d08838c8970021524bdae3e8e85bdb1f2477c8c23c" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "chat_permissions_spec.effective"
+spec_block = "crate::chat_permissions_spec"
+spec_hash = "sha256:d33ef9aead35956da66a209898ec06961ca5f761c0ff0cd01c179d874277fe06"
+hash = "sha256:cac6114d96f1ab66e8dda233e2870359e616f7718561c228fbfb79954d1e2179"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/ChatPermissions.lean:8"

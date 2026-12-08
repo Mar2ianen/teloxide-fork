@@ -2,15 +2,17 @@
 import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -75,3 +77,11 @@ def teloxide_utf16_verification.model_empty_json_object.obligation.refines : Pro
 /-- `refines` of `crate::model_ephemeral_address`. -/
 def teloxide_utf16_verification.model_ephemeral_address.obligation.refines : Prop :=
   ∀ address, teloxide_utf16_verification.model_ephemeral_address address = ok (_root_.ephemeral_address_spec.address_code address)
+
+/-- `refines` of `crate::model_sqlite_path`. -/
+def teloxide_utf16_verification.model_sqlite_path.obligation.refines : Prop :=
+  ∀ path, teloxide_utf16_verification.model_sqlite_path path = ok (_root_.sqlite_path_spec.classify path)
+
+/-- `refines` of `crate::model_message_link`. -/
+def teloxide_utf16_verification.model_message_link.obligation.refines : Prop :=
+  ∀ id ephemeral receiver, teloxide_utf16_verification.model_message_link id ephemeral receiver = ok (_root_.message_link_spec.ordinary id ephemeral receiver)

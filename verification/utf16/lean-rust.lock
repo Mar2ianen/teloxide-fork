@@ -523,3 +523,21 @@ hash = "sha256:b115d42db3ba887c99cf15ce9bc0947f71f098a6170ac4d3d1d9c6cfd9d12367"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/HelpUsername.lean:8"
+
+[[model]]
+rust = "crate::model_polling_subscription"
+lean = "teloxide_utf16_verification.model_polling_subscription"
+items = [
+  { rust = "crate::model_polling_subscription", hash = "sha256:5f1cc7bee83f144b2892c8d87eace90a8628d3d1bab3db943e949911f80b7590" },
+  { rust = "crate::polling_subscription::after_response", hash = "sha256:23263b72d6e8e8e4561a085f9132f909d8845a7d7d6d2b65986edbcfb2915156" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "polling_subscription_spec.after_response"
+spec_block = "crate::polling_subscription_spec"
+spec_hash = "sha256:6a8fc7b645376b56ba246f5f6d3dabc1c4ba8143ea5408d2145052372a2603eb"
+hash = "sha256:4de8c8307a949c38843e4a753a722e6ff7ce0f52772d6e3a5f0f9e32adaa5737"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/PollingSubscription.lean:8"

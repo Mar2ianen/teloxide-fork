@@ -289,3 +289,11 @@ items = ["crate::help_username::replace_help_username", "crate::model_replace_he
 label = "refines"
 spec = "help_username_spec.replace"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_polling_subscription"
+lean_model = "teloxide_utf16_verification.model_polling_subscription"
+items = ["crate::model_polling_subscription", "crate::polling_subscription::after_response"]
+label = "refines"
+spec = "polling_subscription_spec.after_response"
+axioms = ["Quot.sound", "propext"]

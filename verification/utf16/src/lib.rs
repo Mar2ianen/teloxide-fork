@@ -249,3 +249,262 @@ pub fn model_stored_update_action(
 pub fn model_quarantine_ids_match(stored_id: u32, payload_id: u32) -> bool {
     update_policy::quarantine_ids_match(stored_id, payload_id)
 }
+
+#[path = "markdown_link_policy.rs"]
+mod markdown_link_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MarkdownLink"])]
+    pub mod markdown_link_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def link_url_escape (byte : Std.U8) : Bool :=
+      Teloxide.MarkdownLink.linkUrlEscape byte
+    "#
+}
+
+#[lean_rust::model(refines = markdown_link_spec::link_url_escape)]
+pub fn model_link_url_escape(byte: u8) -> bool {
+    markdown_link_policy::link_url_escape(byte)
+}
+
+#[path = "renderer_tag_order.rs"]
+mod renderer_tag_order;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.RendererTagOrder"])]
+    pub mod renderer_tag_order_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def shared_edge_precedes (left_extent right_extent left_index right_index : Usize)
+        (closing : Bool) : Bool :=
+      Teloxide.RendererTagOrder.sharedEdgePrecedes left_extent right_extent left_index right_index closing
+    "#
+}
+
+#[lean_rust::model(refines = renderer_tag_order_spec::shared_edge_precedes)]
+pub fn model_renderer_shared_edge_precedes(
+    left_extent: usize,
+    right_extent: usize,
+    left_index: usize,
+    right_index: usize,
+    closing: bool,
+) -> bool {
+    matches!(
+        renderer_tag_order::shared_edge_order(
+            left_extent, right_extent, left_index, right_index, closing,
+        ),
+        std::cmp::Ordering::Less
+    )
+}
+
+#[path = "parse_mode_policy.rs"]
+mod parse_mode_policy;
+
+lean_rust::lean! {
+    pub mod parse_mode_policy_spec;
+    r#"
+    def should_apply_default (has_entities has_mode : Bool) : Bool :=
+      match has_entities, has_mode with
+      | false, false => true
+      | _, _ => false
+    "#
+}
+
+#[lean_rust::model(refines = parse_mode_policy_spec::should_apply_default)]
+pub fn model_should_apply_default(has_entities: bool, has_mode: bool) -> bool {
+    parse_mode_policy::should_apply_default(has_entities, has_mode)
+}
+
+#[path = "multipart_policy.rs"]
+mod multipart_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod multipart_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The canonical JSON encoding of an object with no members is exactly the
+    -- two braces, with neither whitespace nor any preceding or following bytes.
+    def empty_object_bytes : Array U8 2#usize :=
+      Array.make 2#usize [123#u8, 125#u8]
+    "#
+}
+
+#[lean_rust::model(refines = multipart_policy_spec::empty_object_bytes)]
+pub fn model_empty_json_object() -> [u8; 2] {
+    *multipart_policy::EMPTY_JSON_OBJECT
+}
+
+#[path = "ephemeral_address_policy.rs"]
+mod ephemeral_address_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.EphemeralAddress"])]
+    pub mod ephemeral_address_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def address_code (address : Option (Bool × Bool)) : Std.U8 :=
+      Teloxide.EphemeralAddress.code address
+    "#
+}
+
+#[lean_rust::model(refines = ephemeral_address_spec::address_code)]
+pub fn model_ephemeral_address(address: Option<(bool, bool)>) -> u8 {
+    use ephemeral_address_policy::EphemeralSendMode;
+    match EphemeralSendMode::from_address(address) {
+        EphemeralSendMode::Chat => 0,
+        EphemeralSendMode::EmptyParameters => 1,
+        EphemeralSendMode::CallbackReply => 2,
+        EphemeralSendMode::Receiver => 3,
+    }
+}
+
+#[path = "sqlite_path_policy.rs"]
+mod sqlite_path_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod sqlite_path_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def classify (path : Slice U8) : U8 :=
+      if path.val = [58#u8, 109#u8, 101#u8, 109#u8, 111#u8, 114#u8, 121#u8, 58#u8]
+      then 0#u8
+      else if path.val.take 5 = [102#u8, 105#u8, 108#u8, 101#u8, 58#u8]
+      then 1#u8
+      else 2#u8
+    "#
+}
+
+#[lean_rust::model(refines = sqlite_path_spec::classify)]
+pub fn model_sqlite_path(path: &[u8]) -> u8 {
+    use sqlite_path_policy::SqlitePathKind;
+    match sqlite_path_policy::classify_sqlite_path(path) {
+        SqlitePathKind::Memory => 0,
+        SqlitePathKind::FilePrefix => 1,
+        SqlitePathKind::Literal => 2,
+    }
+}
+
+#[path = "message_link_policy.rs"]
+mod message_link_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod message_link_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def ordinary (id : I32) (ephemeral receiver : Bool) : Bool :=
+      match ephemeral, receiver with
+      | false, false => decide (0#i32 < id)
+      | _, _ => false
+    "#
+}
+
+#[lean_rust::model(refines = message_link_spec::ordinary)]
+pub fn model_message_link(id: i32, ephemeral: bool, receiver: bool) -> bool {
+    message_link_policy::ordinary_link_markers(ephemeral, receiver)
+        && message_link_policy::positive_link_id(id)
+}
+
+#[path = "pre_fence.rs"]
+mod pre_fence;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod pre_fence_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The MarkdownV2 closing fence has three graves and no line terminator.
+    def close_token : Array U8 3#usize :=
+      Array.make 3#usize [96#u8, 96#u8, 96#u8]
+    "#
+}
+
+#[lean_rust::model(refines = pre_fence_spec::close_token)]
+pub fn model_pre_close() -> [u8; 3] {
+    pre_fence::pre_close_bytes()
+}
+
+#[path = "markdown_separator_policy.rs"]
+mod markdown_separator_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MarkdownSeparator"])]
+    pub mod markdown_separator_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def italic_needs_separator (input : Slice U8) : Bool :=
+      Teloxide.MarkdownSeparator.italicNeedsSeparator input.val
+
+    def underline_needs_separator (input : Slice U8) : Bool :=
+      Teloxide.MarkdownSeparator.underlineNeedsSeparator input.val
+    "#
+}
+
+#[lean_rust::model(refines = markdown_separator_spec::italic_needs_separator)]
+pub fn model_markdown_italic_needs_separator(input: &[u8]) -> bool {
+    markdown_separator_policy::italic_needs_separator(input)
+}
+
+#[lean_rust::model(refines = markdown_separator_spec::underline_needs_separator)]
+pub fn model_markdown_underline_needs_separator(input: &[u8]) -> bool {
+    markdown_separator_policy::underline_needs_separator(input)
+}
+
+#[path = "star_offset.rs"]
+mod star_offset;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod star_offset_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def advance (offset : U32) (pageLen : Usize) : Option U32 :=
+      let total := offset.val + pageLen.val
+      if bounded : total < 2 ^ 32 then
+        some (U32.ofNatCore total bounded)
+      else
+        none
+    "#
+}
+
+#[lean_rust::model(refines = star_offset_spec::advance)]
+pub fn model_star_offset(offset: u32, page_len: usize) -> Option<u32> {
+    star_offset::advance_star_transaction_offset(offset, page_len)
+}
+
+#[path = "chat_permissions_inheritance.rs"]
+mod chat_permissions_inheritance;
+
+lean_rust::lean! {
+    pub mod chat_permissions_spec;
+    r#"
+    def effective (pin send : Bool) (topics reactions editTag : Option Bool) :
+        Bool × Bool × Bool :=
+      (topics.getD pin, reactions.getD send, editTag.getD pin)
+    "#
+}
+
+#[lean_rust::model(refines = chat_permissions_spec::effective)]
+pub fn model_chat_permissions(
+    pin: bool,
+    send: bool,
+    topics: Option<bool>,
+    reactions: Option<bool>,
+    edit_tag: Option<bool>,
+) -> (bool, (bool, bool)) {
+    let (topics, reactions, edit_tag) =
+        chat_permissions_inheritance::inherit_permissions(pin, send, topics, reactions, edit_tag);
+    (topics, (reactions, edit_tag))
+}

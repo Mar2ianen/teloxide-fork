@@ -1,24 +1,18 @@
 ---
-name: Parse error
-about: Report issue with `teloxide` parsing of telegram response
-title: 'Parse Error: <type or error description>'
+name: Parse error (English)
+about: Report a Telegram response decoding defect
+title: 'Parse error: '
 labels: K-bug, FIXME, C-core
-
 ---
 
-When using `<...>` method I've got  `RequestError::InvalidJson` error with the following description:
-```text
-<Description of the inner serde error here>
-```
+## Method or incoming update and redacted error
 
-## Steps to reproduce
+<!-- Include only a sanitized minimal JSON reproducer, never a raw private response or token. Preserve the relevant wire shape and duplicate keys if relevant. -->
 
-<!-- Steps to reproduce the issue - get the same error -->
+## Expected and actual decoding
 
-## Meta
+## Environment
 
-- `teloxide` version: <!-- (e.g.: `0.3.1`) -->
-
-### Additional context
-
-<!-- Describe any additional context here, if needed-->
+- Crate and release tag/SHA:
+- Toolchain and features (including serde_json features if known):
+- Result on the applicable released baseline:

@@ -167,3 +167,22 @@ fn nested_message_and_storage_accept_metadata_opaque_and_geo_replies() {
         assert_eq!(serde_json::from_value::<Message>(serialized).unwrap(), message);
     }
 }
+
+#[test]
+fn same_venue_coordinates_with_different_number_spelling() {
+    let a = decode(
+        r#","venue":{"title":"A","address":"B","location":{"longitude":1,"latitude":2}},"location":{"longitude":1.0,"latitude":2.0}"#,
+    );
+    assert!(
+        matches!(a.as_ref().map(|reply| &reply.kind), Ok(Some(ExternalReplyInfoKind::Venue(_)))),
+        "{a:?}"
+    );
+}
+
+#[test]
+fn different_venue_companion_metadata_is_still_rejected() {
+    let a = decode(
+        r#","venue":{"title":"A","address":"B","location":{"longitude":1,"latitude":2,"extension":17}},"location":{"longitude":1.0,"latitude":2.0,"extension":18}"#,
+    );
+    assert!(a.is_err());
+}

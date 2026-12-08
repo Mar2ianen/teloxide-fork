@@ -231,6 +231,23 @@ fn reply_content_group(key: &str) -> &str {
     }
 }
 
+// These three fields are f64 in Location. Compare them in the same domain as
+// the decoder (e.g. 1 and 1.0), without relaxing equality of unknown fields.
+fn same_reply_location(left: &Value, right: &Value) -> bool {
+    left.as_object().zip(right.as_object()).is_some_and(|(left, right)| {
+        left.len() == right.len()
+            && left.iter().all(|(key, value)| {
+                right.get(key).is_some_and(|other| {
+                    value == other
+                        || (matches!(
+                            key.as_str(),
+                            "latitude" | "longitude" | "horizontal_accuracy"
+                        ) && value.as_f64().zip(other.as_f64()).is_some_and(|(a, b)| a == b))
+                })
+            })
+    })
+}
+
 // The ordinary Message writer renders each alias from the same source
 // object. The external-reply writer does not emit aliases. Accept consistent
 // historical pairs without silently discarding data from a different object.
@@ -239,7 +256,7 @@ where
     E: de::Error,
 {
     if let (Some(venue), Some(location)) = (fields.get("venue"), fields.get("location")) {
-        if venue.get("location") != Some(location) {
+        if !venue.get("location").is_some_and(|nested| same_reply_location(nested, location)) {
             return Err(E::custom("external reply venue and location disagree"));
         }
     }

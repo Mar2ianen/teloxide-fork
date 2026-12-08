@@ -39,6 +39,29 @@ Inventory reference: next at `764f7cdca786f6834c81c9d196705ae3b8973c22`. Existin
 - [ ] Start with read-only public contract observations; add stateful draft/widget scenarios only after explicit approval and with cleanup and bounded requests. Record server environment, observation date, applicable documented API version and known feature availability; do not claim a public endpoint is pinned to a server version merely because the fixture is pinned.
 - [ ] Distinguish environment failure/unsupported capability from actual contract drift. Live observations complement the official documentation and frozen schema evidence, not replace reproducible offline regression tests.
 
+## P0: issue and finding classification
+
+The inventory found only GitHub's nine default labels; many recent issues had no labels. Introduce a compact multi-axis taxonomy instead of interpreting open issue count as defect count. Preserve existing labels and distinguish a proposal/test gap from a confirmed defect.
+
+| Axis | Proposed labels | Rule |
+| --- | --- | --- |
+| Provenance | `origin: upstream`, `origin: fork`, `origin: api-change`, `origin: unknown` | One per classified finding; upstream requires evidence on an identified upstream revision, not merely an old file or a maintainer assertion. |
+| Work type | existing `bug`, `enhancement`, `documentation`, plus `type: test-gap`, `type: refactor`, `type: tracking` | Primary work type; a missing test alone is not a confirmed bug. |
+| Subsystem | `area: wire`, `area: codegen`, `area: types`, `area: macros`, `area: render`, `area: outbound`, `area: drafter`, `area: dispatching`, `area: listeners`, `area: storage`, `area: formal`, `area: ci` | One or more affected owners; extend only when useful. |
+| Disposition | `finding: historical`, `finding: regression`, `finding: intended-change`, `finding: unconfirmed` | Optional, based on immutable release/candidate observations; independent of origin. |
+| Priority | `priority: P0`, `priority: P1`, `priority: P2`, `priority: P3` | Optional maintainer-approved urgency; not inferred from issue count or origin. |
+
+Provenance and regression are orthogonal: an upstream-origin bug can be historical, and a fork-origin bug can be historical relative to the current candidate. A newly discovered old bug is not a new regression. An API delta is not automatically a bug. For work with no meaningful defect provenance (e.g. a feature proposal), omit origin rather than invent one.
+
+- [ ] Create reviewed repository labels with consistent colors by axis and concise descriptions; retain existing community labels.
+- [ ] Backfill in small reviewed batches, beginning with open issues. Use issue body, reproduction, linked PRs and exact upstream/release/base SHAs. If evidence is insufficient, assign unknown/unconfirmed rather than guessing. Preserve existing labels; never mass-close or reassign work.
+- [ ] Record linked reproduction or source evidence when setting upstream or regression provenance. Classify issues independently of the PR which implements their fix. Apply area/work labels to PRs where useful.
+- [ ] Example pilot: #261 is a drafter deadline-correctness finding (static evidence; runtime reproduction pending); #262 and #263 are drafter refactors, not three separate confirmed bugs. #250 is a codegen test-gap task. Verify each origin against evidence before assigning it.
+- [ ] Add a short triage guide with saved GitHub filter examples: open confirmed inherited defects, fork regressions, test gaps, and tracking proposals. Include an explicit unknown/unclassified bucket in reports; count issues once per category, not once per overlapping area label.
+- [ ] Use existing labels/search and artifacts for a per-release findings summary. Record immutable baseline and candidate, classification, disposition, evidence and linked fix. Do not equate discovered defects with introduced defects or closure with demonstrated correctness.
+
+No label automation, privileged workflow or mass reclassification is authorized by this planning document alone. Review the taxonomy first, then apply labels and backfill with maintainer approval.
+
 ## Coordination and evidence
 
 - Existing formal extraction covers more than UTF-16; extend proof domains only where a specific invariant and supported source-linked boundary are identified. Do not present the entire parser, scheduler or dispatcher as proved.

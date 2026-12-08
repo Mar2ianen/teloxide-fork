@@ -62,6 +62,9 @@ def teloxide_utf16_verification.model_message_link.rs : type_of% @teloxide_utf16
 @[extern "rs:crate::model_pre_close()"]
 def teloxide_utf16_verification.model_pre_close.rs : type_of% @teloxide_utf16_verification.model_pre_close := @teloxide_utf16_verification.model_pre_close
 
+@[extern "rs:crate::model_custom_emoji_open()"]
+def teloxide_utf16_verification.model_custom_emoji_open.rs : type_of% @teloxide_utf16_verification.model_custom_emoji_open := @teloxide_utf16_verification.model_custom_emoji_open
+
 @[extern "rs:crate::model_markdown_italic_needs_separator(&)"]
 def teloxide_utf16_verification.model_markdown_italic_needs_separator.rs : type_of% @teloxide_utf16_verification.model_markdown_italic_needs_separator := @teloxide_utf16_verification.model_markdown_italic_needs_separator
 

@@ -49,7 +49,6 @@ fn derived_parser_rejects_malformed_destinations_without_retokenizing_args() {
     );
 }
 
-
 // Construct the input from independent grammar components, so expected
 // outcomes do not depend on reimplementing the parser in the test.
 #[test]

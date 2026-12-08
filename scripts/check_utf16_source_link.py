@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify the Aeneas input is the exact production helper through a Git symlink."""
+"""Verify Aeneas inputs are exact production helpers through Git symlinks."""
 
 from __future__ import annotations
 
@@ -9,12 +9,82 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
-    "utf16_offset.rs": "../../../crates/teloxide-core/src/types/utf16_offset.rs",
-    "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
-    "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
-    "update_policy.rs": "../../../crates/teloxide-core/src/types/update_policy.rs",
-    "parse_mode_policy.rs": "../../../crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
-    "markdown_link_policy.rs": "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
+    "chat_permissions_inheritance.rs": (
+        "../../../crates/teloxide-core/src/types/chat_permissions_inheritance.rs",
+        "crates/teloxide-core/src/types/chat_permissions_inheritance.rs",
+    ),
+    "star_offset.rs": (
+        "../../../crates/teloxide/src/sugar/bot/star_transactions/offset.rs",
+        "crates/teloxide/src/sugar/bot/star_transactions/offset.rs",
+    ),
+    "custom_emoji_policy.rs": (
+        "../../../crates/teloxide/src/utils/render/markdown/custom_emoji_policy.rs",
+        "crates/teloxide/src/utils/render/markdown/custom_emoji_policy.rs",
+    ),
+    "markdown_separator_policy.rs": (
+        "../../../crates/teloxide/src/utils/markdown/separator_policy.rs",
+        "crates/teloxide/src/utils/markdown/separator_policy.rs",
+    ),
+    "renderer_tag_order.rs": (
+        "../../../crates/teloxide/src/utils/render/tag_order.rs",
+        "crates/teloxide/src/utils/render/tag_order.rs",
+    ),
+    "pre_fence.rs": (
+        "../../../crates/teloxide/src/utils/render/markdown/pre_fence.rs",
+        "crates/teloxide/src/utils/render/markdown/pre_fence.rs",
+    ),
+    "message_link_policy.rs": (
+        "../../../crates/teloxide-core/src/types/message_link_policy.rs",
+        "crates/teloxide-core/src/types/message_link_policy.rs",
+    ),
+    "sqlite_path_policy.rs": (
+        "../../../crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs",
+        "crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs",
+    ),
+    "utf16_offset.rs": (
+        "../../../crates/teloxide-core/src/types/utf16_offset.rs",
+        "crates/teloxide-core/src/types/utf16_offset.rs",
+    ),
+    "wire_policy.rs": (
+        "../../../crates/teloxide-core/src/types/wire_policy.rs",
+        "crates/teloxide-core/src/types/wire_policy.rs",
+    ),
+    "message_policy.rs": (
+        "../../../crates/teloxide-core/src/types/message_policy.rs",
+        "crates/teloxide-core/src/types/message_policy.rs",
+    ),
+    "update_policy.rs": (
+        "../../../crates/teloxide-core/src/types/update_policy.rs",
+        "crates/teloxide-core/src/types/update_policy.rs",
+    ),
+    "parse_mode_policy.rs": (
+        "../../../crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
+        "crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
+    ),
+    "markdown_link_policy.rs": (
+        "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
+        "crates/teloxide/src/utils/markdown/link_destination_policy.rs",
+    ),
+    "multipart_policy.rs": (
+        "../../../crates/teloxide-core/src/serde_multipart/multipart_policy.rs",
+        "crates/teloxide-core/src/serde_multipart/multipart_policy.rs",
+    ),
+    "ephemeral_address_policy.rs": (
+        "../../../crates/teloxide-core/src/types/ephemeral_address_policy.rs",
+        "crates/teloxide-core/src/types/ephemeral_address_policy.rs",
+    ),
+    "command_name.rs": (
+        "../../../crates/teloxide-macros/src/command_name.rs",
+        "crates/teloxide-macros/src/command_name.rs",
+    ),
+    "get_or_default.rs": (
+        "../../../crates/teloxide/src/dispatching/dialogue/get_or_default.rs",
+        "crates/teloxide/src/dispatching/dialogue/get_or_default.rs",
+    ),
+    "help_username.rs": (
+        "../../../crates/teloxide/src/utils/command/help_username.rs",
+        "crates/teloxide/src/utils/command/help_username.rs",
+    ),
 }
 
 
@@ -27,22 +97,23 @@ def main() -> None:
         fail("usage: check_utf16_source_link.py <repository-root>")
 
     root = Path(sys.argv[1]).resolve()
-    for name, expected_link in EXPECTED_LINKS.items():
+    for name, (expected_link, production_path) in EXPECTED_LINKS.items():
         source_link = root / "verification/utf16/src" / name
-        production = Path(os.path.normpath(source_link.parent / expected_link))
+        production = root / production_path
 
         if not source_link.is_symlink():
             fail(f"{source_link} is not a symlink")
         target = os.readlink(source_link)
         if target != expected_link:
             fail(f"expected link target {expected_link!r}, found {target!r}")
+        if production.is_symlink() or not production.is_file():
+            fail(f"canonical production path {production} is not a regular file")
         try:
             resolved_link = source_link.resolve(strict=True)
-            resolved_production = production.resolve(strict=True)
         except OSError as error:
             fail(f"cannot resolve production source: {error}")
-        if resolved_link != resolved_production:
-            fail(f"{source_link} resolves to {resolved_link}, not {resolved_production}")
+        if resolved_link != production:
+            fail(f"{source_link} resolves to {resolved_link}, not canonical path {production}")
 
         print(f"PASS: {source_link.relative_to(root)} is the exact production-source symlink")
 

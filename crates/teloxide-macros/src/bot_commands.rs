@@ -1,6 +1,6 @@
 use crate::{
-    command::Command, command_enum::CommandEnum, compile_error, fields_parse::impl_parse_args,
-    unzip::Unzip, Result,
+    command::Command, command_enum::CommandEnum, command_name::registration_name, compile_error,
+    fields_parse::impl_parse_args, unzip::Unzip, Result,
 };
 
 use proc_macro2::TokenStream;
@@ -44,9 +44,9 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
 
 fn impl_commands(infos: &[Command]) -> proc_macro2::TokenStream {
     let commands = infos.iter().filter(|command| command.description_is_enabled()).map(|command| {
-        let c = command.get_prefixed_command();
-        let d = command.description().unwrap_or_default();
-        quote! { BotCommand::new(#c,#d) }
+        let name = registration_name(&command.prefix, command.name.clone());
+        let description = command.description().unwrap_or_default();
+        quote! { BotCommand::new(#name, #description) }
     });
 
     quote! {

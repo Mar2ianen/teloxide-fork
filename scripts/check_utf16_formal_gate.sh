@@ -14,6 +14,8 @@ lock="$repo/verification/utf16/lean-rust.lock"
 production="$repo/crates/teloxide-core/src/types/utf16_offset.rs"
 message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
 update_policy="$repo/crates/teloxide-core/src/types/update_policy.rs"
+production_dialogue="$repo/crates/teloxide/src/dispatching/dialogue/get_or_default.rs"
+dialogue_spec="$repo/crates/teloxide-core/lean/Spec/GetOrDefault.lean"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -26,6 +28,8 @@ cp -p "$lock" "$tmp/lean-rust.lock"
 cp -p "$production" "$tmp/utf16_offset.rs"
 cp -p "$message_policy" "$tmp/message_policy.rs"
 cp -p "$update_policy" "$tmp/update_policy.rs"
+cp -p "$production_dialogue" "$tmp/get_or_default.rs"
+cp -p "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
 
 # Restores every tracked source from the recovery directory and verifies
 # each copy byte-for-byte. Every command's status is accumulated explicitly:
@@ -40,17 +44,30 @@ restore_files() {
   cp -p "$tmp/utf16_offset.rs" "$production" || status=1
   cp -p "$tmp/message_policy.rs" "$message_policy" || status=1
   cp -p "$tmp/update_policy.rs" "$update_policy" || status=1
+  cp -p "$tmp/get_or_default.rs" "$production_dialogue" || status=1
+  cp -p "$tmp/Spec.GetOrDefault.lean" "$dialogue_spec" || status=1
   cmp -s "$proof" "$tmp/Utf16.lean" || status=1
   cmp -s "$spec" "$tmp/Spec.Utf16.lean" || status=1
   cmp -s "$lock" "$tmp/lean-rust.lock" || status=1
   cmp -s "$production" "$tmp/utf16_offset.rs" || status=1
   cmp -s "$message_policy" "$tmp/message_policy.rs" || status=1
   cmp -s "$update_policy" "$tmp/update_policy.rs" || status=1
+  cmp -s "$production_dialogue" "$tmp/get_or_default.rs" || status=1
+  cmp -s "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean" || status=1
   if [ "$status" -ne 0 ]; then
     echo "restore_files: restoration failed; recovery data kept at $tmp" >&2
     return 1
   fi
   return 0
+}
+
+restore_between_scenarios() {
+  local scenario="$1"
+  if ! restore_files; then
+    printf 'INFRA-FAIL: restoration after %s failed; terminating the sequence\n' \
+      "$scenario" >&2
+    exit "$GATE_INFRA_STATUS"
+  fi
 }
 
 
@@ -401,11 +418,23 @@ expect_failure unexpected-obligation-manifest 'obligation set mismatch' \
 # reviewed symlink in the working tree.
 restore_files
 stale_link_root="$tmp/stale-link-root"
-mkdir -p "$stale_link_root/verification/utf16/src" \
-  "$stale_link_root/crates/teloxide-core/src/types"
-printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/utf16_offset.rs"
+mkdir -p "$stale_link_root/verification/utf16/src"
+# Preserve every reviewed link so the control is valid for new proof domains.
+for source_link in "$repo"/verification/utf16/src/*.rs; do
+  [ -L "$source_link" ] || continue
+  resolved="$(readlink -f "$source_link")"
+  case "$resolved" in
+    "$repo"/*) relative="${resolved#"$repo/"}" ;;
+    *) echo "source link escapes repository: $source_link" >&2; exit 1 ;;
+  esac
+  mkdir -p "$stale_link_root/$(dirname "$relative")"
+  cp -p -- "$resolved" "$stale_link_root/$relative"
+  cp -P -- "$source_link" "$stale_link_root/verification/utf16/src/"
+done
+run_success stale-production-source-link-control \
+  python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
 printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/message_entity.rs"
-ln -s ../../../crates/teloxide-core/src/types/message_entity.rs \
+ln -snf ../../../crates/teloxide-core/src/types/message_entity.rs \
   "$stale_link_root/verification/utf16/src/utf16_offset.rs"
 expect_failure stale-production-source-link 'expected link target|resolves to' \
   python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
@@ -527,6 +556,113 @@ PY
 expect_failure update-policy-source-change \
   'source changed since.*extract|stale' lean_check
 
+# The dialogue get_or_default obligation is linked to the production helper.
+# This checks source freshness only; the changed tuple invalidates the
+# extraction lock. The independent semantic rejection is tested separately.
+restore_files
+python3 - "$production_dialogue" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "    (default.clone(), default)"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one fresh_policy store/return tuple")
+path.write_text(text.replace(old, "    (default.clone(), default.clone())", 1))
+PY
+expect_failure get-or-default-source-change \
+  'source changed since.*extract|stale' lean_check
+restore_between_scenarios get-or-default-source-change
+
+# LINK-INTEGRITY negative test (not semantic rejection): renaming the
+# canonical independent definition must break the delegating refinement.
+python3 - "$dialogue_spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)"""
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical freshPolicy definition")
+text = text.replace(old, """def freshPolicyCanonicalDrift {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)""", 1)
+old_thm = "    freshPolicy fresh = (fresh, fresh) := rfl"
+if text.count(old_thm) != 1:
+    raise SystemExit("expected exactly one canonical pair-identity theorem")
+path.write_text(
+    text.replace(old_thm, "    freshPolicyCanonicalDrift fresh = (fresh, fresh) := rfl", 1)
+)
+PY
+expect_failure get-or-default-spec-link-drift \
+  'unknown (identifier|constant).*GetOrDefault\.freshPolicy' lean_check
+restore_between_scenarios get-or-default-spec-link-drift
+
+# SEMANTIC negative test: re-extract a well-typed but incorrect independent
+# policy and require the actual refinement obligation to fail.
+cp -p "$lock" "$tmp/baseline.lock"
+python3 - "$dialogue_spec" <<'PY'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = """def freshPolicy {α : Type} (fresh : α) : α × α :=
+  (fresh, fresh)"""
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical freshPolicy definition")
+text = text.replace(old, """class WrongSlot (α : Type) where
+  twist : α → α
+
+instance : WrongSlot Aeneas.Std.U64 where
+  twist x := { bv := ~~~x.bv }
+
+def freshPolicy {α : Type} [WrongSlot α] (fresh : α) : α × α :=
+  (fresh, WrongSlot.twist fresh)""", 1)
+old_thm = """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} (fresh : α) :
+    freshPolicy fresh = (fresh, fresh) := rfl"""
+if old_thm not in text:
+    raise SystemExit("expected exactly one canonical pair-identity theorem")
+path.write_text(text.replace(old_thm, """@[utf16_audit]
+theorem freshPolicy_stored_equals_returned {α : Type} [WrongSlot α] (fresh : α) :
+    freshPolicy fresh = (fresh, WrongSlot.twist fresh) := rfl""", 1))
+PY
+run_success get-or-default-semantic-drift-check lean_check
+python3 - "$lock" "$tmp/baseline.lock" <<'PY'
+import sys
+import tomllib
+from pathlib import Path
+
+def states(path):
+    data = tomllib.loads(Path(path).read_text())
+    return {
+        (model["rust"], obligation["label"], obligation["spec"]): obligation["status"]
+        for model in data.get("model", [])
+        for obligation in model.get("obligation", [])
+    }
+
+baseline = states(sys.argv[2])
+current = states(sys.argv[1])
+if set(baseline) != set(current):
+    raise SystemExit("lock obligation identities drifted from the baseline")
+expected = (
+    "crate::model_fresh_policy_u64",
+    "refines",
+    "get_or_default_spec.freshPolicy",
+)
+failed = [key for key, status in baseline.items() if status == "proved" and current[key] != "proved"]
+if failed != [expected] or current[expected] != "failed":
+    raise SystemExit(f"unexpected semantic mutation result: failed={failed}, target={current.get(expected)!r}")
+if any(status != "proved" for key, status in current.items() if key != expected):
+    raise SystemExit("an unrelated obligation stopped being proved")
+PY
+expect_failure get-or-default-semantic-drift-strict-build \
+  'not proved|failed' strict_build
+restore_between_scenarios get-or-default-semantic-drift
+
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files
 python3 - "$proof" <<'PY'
@@ -579,6 +715,8 @@ cmp -s "$proof" "$tmp/Utf16.lean"
 cmp -s "$spec" "$tmp/Spec.Utf16.lean"
 cmp -s "$lock" "$tmp/lean-rust.lock"
 cmp -s "$production" "$tmp/utf16_offset.rs"
+cmp -s "$production_dialogue" "$tmp/get_or_default.rs"
+cmp -s "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
 printf 'Finished: %s\n' "$(date --iso-8601=seconds)" >>"$summary"
 printf 'PASS: all negative scenarios rejected; all source and lock files restored\n' |
   tee -a "$summary"

@@ -1,4 +1,5 @@
 #include "td/telegram/MessageEntity.h"
+#include "primitives.h"
 
 #include <array>
 #include <cstdint>
@@ -33,6 +34,8 @@ void write_parsed(std::ostream& out, const td::string& text, const std::vector<t
                 case Type::Underline: return "underline";
                 case Type::Bold: return "bold";
                 case Type::CustomEmoji: return "custom_emoji";
+                case Type::MentionName: return "text_mention";
+                case Type::FormattedDate: return "date_time";
                 case Type::TextUrl: return "text_link";
                 case Type::Strikethrough: return "strikethrough";
                 case Type::Spoiler: return "spoiler";
@@ -46,6 +49,8 @@ void write_parsed(std::ostream& out, const td::string& text, const std::vector<t
         if (e.type == Type::CustomEmoji) {
             out << ' ' << e.custom_emoji_id.get();
         }
+        if (e.type == Type::MentionName) out << ' ' << e.user_id.get();
+        if (e.type == Type::FormattedDate) out << ' ' << e.date.get_date() << ' ' << date_flags(e.date);
         if (e.type == Type::TextUrl || e.type == Type::PreCode) {
             out << ' ' << e.argument;
         }
@@ -70,7 +75,7 @@ auto parse(td::string& text, bool html) {
     return html ? td::parse_html(text) : td::parse_markdown_v2(text);
 }
 
-int batch(bool html) {
+int batch(bool html, bool primitives) {
     // Request: u32be length + raw markup. Response: status byte (0=parsed,
     // 1=rejected) + u32be length + legacy framed success body or TDLib error.
     // Malformed/truncated infrastructure frames terminate the worker.
@@ -94,20 +99,29 @@ int batch(bool html) {
             std::cerr << "truncated batch request body\n";
             return 2;
         }
-        auto parsed = parse(text, html);
-        std::ostringstream body;
-        if (parsed.is_error()) {
-            body << parsed.error().message().str();
+        int status = 0;
+        std::string payload;
+        if (primitives) {
+            auto reply = primitive_request(text);
+            status = reply.first;
+            payload = std::move(reply.second);
         } else {
-            write_parsed(body, text, parsed.ok(), true);
+            auto parsed = parse(text, html);
+            std::ostringstream body;
+            if (parsed.is_error()) {
+                status = 1;
+                body << parsed.error().message().str();
+            } else {
+                write_parsed(body, text, parsed.ok(), true);
+            }
+            payload = std::move(body).str();
         }
-        auto payload = std::move(body).str();
         if (payload.size() > max_response) {
             std::cerr << "oversized batch result\n";
             return 2;
         }
         header = encode_size(static_cast<uint32_t>(payload.size()));
-        std::cout.put(parsed.is_error() ? 1 : 0);
+        std::cout.put(static_cast<char>(status));
         std::cout.write(header.data(), header.size());
         std::cout.write(payload.data(), payload.size());
         if (!std::cout.flush()) {
@@ -126,16 +140,18 @@ int main(int argc, char **argv) {
     if (framed || batching) {
         ++arg;
     }
+    const bool primitives = at("primitives");
+    if (primitives) ++arg;
     const bool html = at("html");
     if (html) {
         ++arg;
     }
-    if (arg != argc) {
-        std::cerr << "usage: render-oracle [--batch | --framed] [html]\n";
+    if (arg != argc || (primitives && (!batching || html))) {
+        std::cerr << "usage: render-oracle [--batch | --framed] [html | primitives]\n";
         return 2;
     }
     if (batching) {
-        return batch(html);
+        return batch(html, primitives);
     }
 
     td::string text;

@@ -59,6 +59,9 @@ use teloxide_core::types::{BotCommand, Me};
 #[cfg(feature = "macros")]
 pub use teloxide_macros::BotCommands;
 
+mod help_username;
+use help_username::replace_help_username;
+
 /// An enumeration of bot's commands.
 ///
 /// # Example
@@ -259,6 +262,14 @@ pub trait BotCommands: Sized {
     /// Returns a vector of [`BotCommand`] that can be used with
     /// [`set_my_commands`].
     ///
+    /// The derive uses the renamed command names without parser prefixes and
+    /// does not include aliases or hidden commands. Telegram's menu sends
+    /// slash commands, even when your parser uses a custom prefix.
+    ///
+    /// The derive does not validate names or descriptions. For registration,
+    /// supply names of 1–32 lowercase English letters, digits, or underscores
+    /// and descriptions of 1–256 characters.
+    ///
     /// [`BotCommand`]: crate::types::BotCommand
     /// [`set_my_commands`]: crate::requests::Requester::set_my_commands
     fn bot_commands() -> Vec<BotCommand>;
@@ -371,15 +382,18 @@ impl<'a> CommandDescriptions<'a> {
         Self { bot_username: Some(bot_username), ..self }
     }
 
-    /// Sets the username of the bot.
+    /// Uses the username from the `get_me` response.
     ///
-    /// This is the same as [`username`], but uses value returned from `get_me`
-    /// method to get the username.
-    ///
-    /// [`username`]: self::CommandDescriptions::username
+    /// Replaces any previously set username. If Telegram omitted it, commands
+    /// and aliases are rendered without an `@username` suffix.
     #[must_use]
     pub fn username_from_me(self, me: &'a Me) -> CommandDescriptions<'a> {
-        self.username(me.user.username.as_deref().expect("Bots must have usernames"))
+        let Self { global_description, descriptions, bot_username } = self;
+        Self {
+            global_description,
+            descriptions,
+            bot_username: replace_help_username(bot_username, me.username_opt()),
+        }
     }
 }
 
@@ -540,6 +554,59 @@ impl Display for CommandDescriptions<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn command_help_uses_only_the_optional_username_from_get_me() {
+        let response = serde_json::json!({
+            "id": 42,
+            "is_bot": true,
+            "first_name": "Fixture",
+            "can_join_groups": false,
+            "can_read_all_group_messages": false,
+            "supports_inline_queries": false,
+            "active_usernames": ["other_name"],
+            "needs_inline_query_location": false,
+            "can_connect_to_business": false,
+            "supports_guest_queries": false,
+            "supports_join_request_queries": false,
+            "has_topics_enabled": false,
+            "allows_users_to_create_topics": false,
+            "has_topic_sidebar": false,
+            "can_manage_bots": false,
+            "has_main_web_app": false
+        });
+        let without_name: Me = serde_json::from_value(response.clone()).unwrap();
+        let mut with_name = response;
+        with_name["username"] = serde_json::json!("fixture_bot");
+        let with_name: Me = serde_json::from_value(with_name).unwrap();
+
+        let descriptions = CommandDescriptions::new(&[CommandDescription {
+            prefix: "!",
+            command: "start",
+            aliases: &["s"],
+            description: "Start the bot",
+        }])
+        .global_description("Commands");
+        assert_eq!(
+            descriptions
+                .clone()
+                .username("previous_bot")
+                .username_from_me(&without_name)
+                .to_string(),
+            "Commands\n\n!start, !s — Start the bot"
+        );
+        let explicit = String::from("previous_bot");
+        let initialized = descriptions.username(&explicit);
+        assert!(std::ptr::eq(initialized.bot_username.unwrap(), explicit.as_str()));
+        let resolved = initialized.username_from_me(&with_name);
+        let from_me = with_name.username_opt().unwrap();
+        assert!(std::ptr::eq(resolved.bot_username.unwrap(), from_me));
+        assert!(std::ptr::eq(resolved.clone().bot_username.unwrap(), from_me));
+        assert_eq!(
+            resolved.to_string(),
+            "Commands\n\n!start@fixture_bot, !s@fixture_bot — Start the bot"
+        );
+    }
 
     #[test]
     fn parse_command_with_args_() {

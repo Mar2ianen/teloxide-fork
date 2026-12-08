@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Added
+- `BotMessagesExt::try_iter_star_transactions` reports pagination errors instead of treating them as the end of the stream (opt in with `star-transaction-stream`).
+
+
 ### Changed
 
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
@@ -28,7 +32,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Command help no longer panics when the `get_me` response omits the bot username.
+- `Renderer` equality now compares formatting kinds and payloads, including link URLs,
+  mention IDs, code languages, custom emoji IDs, and date-time values and formats.
+  HTML and Markdown rendering are unchanged.
+- Star transaction streams advance by the actual page length and finish at the first empty page.
 
+
+- `dialogue::enter` now uses one default value for both storage and the handler
+  when initializing a missing dialogue or applying the configured default
+  recovery. Direct `Dialogue::get_or_default` calls keep the released
+  `D: Default` bound and legacy behavior; with a nondeterministic `Default`,
+  the value returned by that method can differ from the value stored.
+- Render nested message entities in containment order when they share a boundary.
 - Command parsing no longer panics when a literal custom prefix contains
   whitespace. The plain helper rejects empty command names; both it and
   derived `BotCommands` reject empty or repeated `@` bot suffixes instead of
@@ -42,9 +58,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `serde_json/arbitrary_precision`. An already-normalized
   `serde_json::Value` still cannot recover the original marker shape; see
   `docs/serde-json-limitations.md`.
+- Use the documented empty bold delimiter when composing MarkdownV2 italic and
+  underline helpers instead of adding an escaped visible `r`.
 - Restore polling HTTP response compatibility: success responses ignore
   error-only `description` and `parameters` fields, while error responses
   still validate them.
+- Render custom emoji in MarkdownV2 with image syntax, not ordinary links.
 
 ## 0.21.0-rc.2 - 2026-11-23
 

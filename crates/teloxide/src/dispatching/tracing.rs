@@ -143,6 +143,95 @@ mod tests {
         assert_eq!(handler.dispatch(env).await, ControlFlow::Break(Ok(())));
     }
 
+    #[tokio::test]
+    async fn wrapper_preserves_conditional_projection_in_chain_and_branch() {
+        let projected = Type::of::<u32>();
+        let handler: UpdateHandler<()> = dptree::from_fn_with_description(
+            DpHandlerDescription::of(AllowedUpdate::Message),
+            |mut deps, cont| async move {
+                if *deps.get::<bool>() {
+                    deps.insert(9_u32);
+                    cont(deps).await
+                } else {
+                    ControlFlow::Continue(deps)
+                }
+            },
+            HandlerSignature::Other {
+                obligations: [(Type::of::<bool>(), Location::caller())].into(),
+                guaranteed_outcomes: BTreeSet::new(),
+                conditional_outcomes: [projected].into(),
+                continues: true,
+            },
+        );
+        let wrapped = handler.instrument_with(Span::none);
+        let HandlerSignature::Other { guaranteed_outcomes, conditional_outcomes, .. } =
+            wrapped.sig()
+        else {
+            panic!("wrapper signature");
+        };
+        assert!(!guaranteed_outcomes.contains(&projected));
+        assert_eq!(conditional_outcomes, &BTreeSet::from([projected]));
+
+        let chained = wrapped.endpoint(|v: u32| async move {
+            assert_eq!(v, 9);
+            Ok(())
+        });
+        dptree::type_check(chained.sig(), &deps![true], &[]);
+        assert!(chained.dispatch(deps![false]).await.is_continue());
+        assert_eq!(chained.dispatch(deps![true]).await, ControlFlow::Break(Ok(())));
+
+        let branched =
+            dptree::filter(|| true).branch(chained).endpoint(|project: bool| async move {
+                assert!(!project, "only the rejected projection reaches the fallback");
+                Ok(())
+            });
+        dptree::type_check(branched.sig(), &deps![true], &[]);
+        for project in [false, true] {
+            assert_eq!(branched.dispatch(deps![project]).await, ControlFlow::Break(Ok(())));
+        }
+    }
+
+    #[tokio::test]
+    async fn factory_requirement_precedes_shared_and_inner_produced_types() {
+        let ty = Type::of::<u32>();
+        let inner: UpdateHandler<()> = dptree::endpoint(|v: u32| async move {
+            assert_eq!(v, 7);
+            Ok(())
+        });
+        let HandlerSignature::Other { obligations, .. } = inner.sig() else {
+            panic!("endpoint signature");
+        };
+        let inner_location = obligations[&ty];
+        let wrapped = inner.instrument_with(|v: u32| {
+            assert_eq!(v, 7);
+            Span::none()
+        });
+        let HandlerSignature::Other { obligations, .. } = wrapped.sig() else {
+            panic!("wrapper signature");
+        };
+        assert_eq!(obligations.len(), 1);
+        assert_ne!(obligations[&ty], inner_location, "the first consumer owns the diagnostic");
+        dptree::type_check(wrapped.sig(), &deps![7_u32], &[]);
+        assert_eq!(wrapped.dispatch(deps![7_u32]).await, ControlFlow::Break(Ok(())));
+
+        let projected: UpdateHandler<()> = dptree::map(|| 9_u32);
+        let projected = projected
+            .endpoint(|v: u32| async move {
+                assert_eq!(v, 9);
+                Ok(())
+            })
+            .instrument_with(|v: u32| {
+                assert_eq!(v, 7);
+                Span::none()
+            });
+        assert!(catch_unwind(AssertUnwindSafe(|| {
+            dptree::type_check(projected.sig(), &deps![], &[]);
+        }))
+        .is_err());
+        dptree::type_check(projected.sig(), &deps![7_u32], &[]);
+        assert_eq!(projected.dispatch(deps![7_u32]).await, ControlFlow::Break(Ok(())));
+    }
+
     fn rejecting_message_handler(calls: Arc<AtomicUsize>) -> UpdateHandler<()> {
         dptree::filter_with_description(
             DpHandlerDescription::of(AllowedUpdate::Message),

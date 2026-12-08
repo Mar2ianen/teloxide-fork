@@ -29,12 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Render nested message entities in containment order when they share a boundary.
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without
   `serde_json/arbitrary_precision`. An already-normalized
   `serde_json::Value` still cannot recover the original marker shape; see
   `docs/serde-json-limitations.md`.
+- Use the documented empty bold delimiter when composing MarkdownV2 italic and
+  underline helpers instead of adding an escaped visible `r`.
 - Restore polling HTTP response compatibility: success responses ignore
   error-only `description` and `parameters` fields, while error responses
   still validate them.

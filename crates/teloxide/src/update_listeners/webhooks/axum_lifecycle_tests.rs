@@ -1,4 +1,5 @@
-//! Exercises webhook startup, delivery, and bounded teardown with local sockets.
+//! Exercises webhook startup, delivery, and bounded teardown with local
+//! sockets.
 
 use std::{io::ErrorKind, net::SocketAddr, sync::Arc, time::Duration};
 

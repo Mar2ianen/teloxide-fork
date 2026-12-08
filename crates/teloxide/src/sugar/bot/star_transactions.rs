@@ -1,5 +1,8 @@
 use futures::stream::{self, Stream, StreamExt};
 
+mod offset;
+use offset::advance_star_transaction_offset;
+
 use crate::{payloads::GetStarTransactionsSetters, requests::Requester, types::StarTransaction};
 
 /// An error while iterating over a bot's Telegram Star transactions.
@@ -36,10 +39,6 @@ pub(super) fn iter<R: Requester>(
     })
     .flatten()
     .fuse()
-}
-
-fn advance_star_transaction_offset(offset: u32, page_len: usize) -> Option<u32> {
-    offset.checked_add(u32::try_from(page_len).ok()?)
 }
 
 #[cfg(test)]

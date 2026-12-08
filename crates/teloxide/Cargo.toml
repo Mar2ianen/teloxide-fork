@@ -96,7 +96,6 @@ full = [
     "erased",
     "tracing",
     "drafter",
-    "star-transaction-stream",
     "rich-text",
 ]
 

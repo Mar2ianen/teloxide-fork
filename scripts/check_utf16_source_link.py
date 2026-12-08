@@ -9,10 +9,18 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "star_offset.rs": "../../../crates/teloxide/src/sugar/bot/star_transactions/offset.rs",
+    "pre_fence.rs": "../../../crates/teloxide/src/utils/render/markdown/pre_fence.rs",
+    "message_link_policy.rs": "../../../crates/teloxide-core/src/types/message_link_policy.rs",
+    "sqlite_path_policy.rs": "../../../crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs",
     "utf16_offset.rs": "../../../crates/teloxide-core/src/types/utf16_offset.rs",
     "wire_policy.rs": "../../../crates/teloxide-core/src/types/wire_policy.rs",
     "message_policy.rs": "../../../crates/teloxide-core/src/types/message_policy.rs",
     "update_policy.rs": "../../../crates/teloxide-core/src/types/update_policy.rs",
+    "parse_mode_policy.rs": "../../../crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
+    "markdown_link_policy.rs": "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
+    "multipart_policy.rs": "../../../crates/teloxide-core/src/serde_multipart/multipart_policy.rs",
+    "ephemeral_address_policy.rs": "../../../crates/teloxide-core/src/types/ephemeral_address_policy.rs",
 }
 
 
@@ -27,7 +35,7 @@ def main() -> None:
     root = Path(sys.argv[1]).resolve()
     for name, expected_link in EXPECTED_LINKS.items():
         source_link = root / "verification/utf16/src" / name
-        production = root / "crates/teloxide-core/src/types" / name
+        production = Path(os.path.normpath(source_link.parent / expected_link))
 
         if not source_link.is_symlink():
             fail(f"{source_link} is not a symlink")

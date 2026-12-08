@@ -1,4 +1,4 @@
-use crate::serde_multipart::error::Error;
+use crate::serde_multipart::{error::Error, multipart_policy::empty_json_object};
 
 use reqwest::multipart::{Form, Part};
 use serde::{
@@ -484,7 +484,7 @@ impl SerializeStruct for JsonPartSerializer {
         use PartSerializerStructState::*;
 
         match self.state {
-            Empty => Ok(Part::text("{{}}")),
+            Empty => Ok(Part::text(empty_json_object())),
             Rest => {
                 self.buf += "}";
 

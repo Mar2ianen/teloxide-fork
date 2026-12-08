@@ -70,3 +70,6 @@ def teloxide_utf16_verification.model_markdown_underline_needs_separator.rs : ty
 
 @[extern "rs:crate::model_registration_name(&,_)"]
 def teloxide_utf16_verification.model_registration_name.rs : type_of% @teloxide_utf16_verification.model_registration_name := @teloxide_utf16_verification.model_registration_name
+
+@[extern "rs:crate::model_star_offset(_,_)"]
+def teloxide_utf16_verification.model_star_offset.rs : type_of% @teloxide_utf16_verification.model_star_offset := @teloxide_utf16_verification.model_star_offset

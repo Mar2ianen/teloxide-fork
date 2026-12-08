@@ -480,3 +480,26 @@ lean_rust::lean! {
 pub fn model_registration_name(pfx: &str, nm: String) -> String {
     command_name::registration_name(pfx, nm)
 }
+
+#[path = "star_offset.rs"]
+mod star_offset;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod star_offset_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def advance (offset : U32) (pageLen : Usize) : Option U32 :=
+      let total := offset.val + pageLen.val
+      if bounded : total < 2 ^ 32 then
+        some (U32.ofNatCore total bounded)
+      else
+        none
+    "#
+}
+
+#[lean_rust::model(refines = star_offset_spec::advance)]
+pub fn model_star_offset(offset: u32, page_len: usize) -> Option<u32> {
+    star_offset::advance_star_transaction_offset(offset, page_len)
+}

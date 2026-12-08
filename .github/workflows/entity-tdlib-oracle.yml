@@ -53,8 +53,16 @@ jobs:
         run: cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
       - name: Install native test tools
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build gperf libssl-dev zlib1g-dev
+          missing=()
+          for pkg in g++ cmake ninja-build gperf libssl-dev zlib1g-dev; do
+            if ! dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null | grep -qx installed; then
+              missing+=("$pkg")
+            fi
+          done
+          if (( ${#missing[@]} )); then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends "${missing[@]}"
+          fi
       - name: Build the pinned TDLib parser probe
         shell: bash
         run: |

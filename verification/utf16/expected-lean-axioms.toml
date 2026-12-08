@@ -390,3 +390,23 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_replace_help_username.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.failed_preserves"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.shutdown_preserves"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.acknowledged_clears"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.cleared_stays_clear"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_subscription.proof.refines"
+axioms = ["Quot.sound", "propext"]

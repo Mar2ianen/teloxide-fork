@@ -20,6 +20,10 @@ jobs:
   property-and-features:
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      # Keep debug assertions and the test matrix; only omit linker debug symbols.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:

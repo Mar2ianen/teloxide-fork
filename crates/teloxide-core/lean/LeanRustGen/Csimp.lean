@@ -13,6 +13,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
@@ -175,3 +176,9 @@ def teloxide_utf16_verification.model_chat_permissions.impl : type_of% @chat_per
 def teloxide_utf16_verification.model_replace_help_username.impl : type_of% @help_username_spec.replace := @help_username_spec.replace
 
 @[csimp] theorem teloxide_utf16_verification.model_replace_help_username.csimp : @help_username_spec.replace = @teloxide_utf16_verification.model_replace_help_username.impl := rfl
+
+/-- `polling_subscription_spec.after_response` runs the Rust function `crate::model_polling_subscription`: `teloxide_utf16_verification.model_polling_subscription.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_subscription(_,_,_)"]
+def teloxide_utf16_verification.model_polling_subscription.impl : type_of% @polling_subscription_spec.after_response := @polling_subscription_spec.after_response
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_subscription.csimp : @polling_subscription_spec.after_response = @teloxide_utf16_verification.model_polling_subscription.impl := rfl

@@ -487,3 +487,21 @@ hash = "sha256:cac6114d96f1ab66e8dda233e2870359e616f7718561c228fbfb79954d1e2179"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/ChatPermissions.lean:8"
+
+[[model]]
+rust = "crate::model_replace_help_username"
+lean = "teloxide_utf16_verification.model_replace_help_username"
+items = [
+  { rust = "crate::help_username::replace_help_username", hash = "sha256:8109b3d48665dc24731e0e730a7a58e7289c051af173dc59362fd9ada2d5e8ba" },
+  { rust = "crate::model_replace_help_username", hash = "sha256:afb317e757c6e2694ce0036a3d516497678a5ad78b15d1af90747a37284c138d" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "help_username_spec.replace"
+spec_block = "crate::help_username_spec"
+spec_hash = "sha256:1929e9fd58c06d739f3cac0f307c0010b6a8b6e6b19f020e31c184093e05be54"
+hash = "sha256:b115d42db3ba887c99cf15ce9bc0947f71f098a6170ac4d3d1d9c6cfd9d12367"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/HelpUsername.lean:8"

@@ -18,6 +18,34 @@ coverage.
   with `custom_v2.json`. The Rust schema/codegen checks validate generated
   payload and requester surfaces separately.
 
+## Object-field drift guard
+
+The required CI audit also compares the 387 official object field tables to
+`custom_v2.json`, before Teloxide's Rust shape adjustments. It checks field
+presence, requiredness and documented wire types. It uses the audit's existing
+HTML reader; RON and the Rust generator are unchanged.
+
+`legacy-object-field-debt.json` records the exact inherited discrepancies at the
+listed immutable commit, bound to the HTML SHA-256. Entries are debt, not
+exceptions asserting compatibility. New discrepancies fail CI; delete resolved
+entries as fixes land. For example, the official table has optional
+`ChecklistTask.completed_by_chat: Chat`, missing from the legacy mirror. The
+strict audit (`--strict-object-coverage`) still fails until all recorded
+discrepancies are reconciled.
+
+Union listings and prose constraints are outside this comparison. A documented
+field in a concrete object table, including a discriminator such as `type`, is
+checked at the wire mirror; the separate Rust validator owns its explicitly
+configured enum/flattening mappings. The audit does not prove that the mirror's
+representation of literals, conditional constraints or transformations is
+faithful. This is a migration guard, not a cutover to the new DOM generator.
+
+Run the negative controls with:
+
+```sh
+python3 -B -m unittest discover -s docs/bot-api-10.5 -p 'test_*.py'
+```
+
 ## Coverage checklist
 
 | Official change | Implementation |

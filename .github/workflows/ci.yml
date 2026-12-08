@@ -83,6 +83,7 @@ jobs:
         run: |
           python3 docs/bot-api-10.4/audit.py
           python3 docs/bot-api-10.5/audit.py
+          python3 -B -m unittest discover -s docs/bot-api-10.5 -p 'test_*.py'
 
       - name: Check formatting
         run: |

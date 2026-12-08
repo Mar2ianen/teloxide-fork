@@ -11,6 +11,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mod
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 open Aeneas Aeneas.Std Result
 
@@ -133,3 +134,9 @@ def teloxide_utf16_verification.model_markdown_italic_needs_separator.impl : typ
 def teloxide_utf16_verification.model_markdown_underline_needs_separator.impl : type_of% @markdown_separator_spec.underline_needs_separator := @markdown_separator_spec.underline_needs_separator
 
 @[csimp] theorem teloxide_utf16_verification.model_markdown_underline_needs_separator.csimp : @markdown_separator_spec.underline_needs_separator = @teloxide_utf16_verification.model_markdown_underline_needs_separator.impl := rfl
+
+/-- `star_offset_spec.advance` runs the Rust function `crate::model_star_offset`: `teloxide_utf16_verification.model_star_offset.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_star_offset(_,_)"]
+def teloxide_utf16_verification.model_star_offset.impl : type_of% @star_offset_spec.advance := @star_offset_spec.advance
+
+@[csimp] theorem teloxide_utf16_verification.model_star_offset.csimp : @star_offset_spec.advance = @teloxide_utf16_verification.model_star_offset.impl := rfl

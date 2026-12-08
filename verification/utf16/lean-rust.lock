@@ -415,3 +415,21 @@ hash = "sha256:a68fb5fe7eceeb44f8045f80def95d2080fdedfdb45eef3939a2cf2cb2f83cc0"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/MarkdownSeparator.lean:111"
+
+[[model]]
+rust = "crate::model_star_offset"
+lean = "teloxide_utf16_verification.model_star_offset"
+items = [
+  { rust = "crate::model_star_offset", hash = "sha256:644443edd7604d2777fa4f17cc4fddc9f094b61fd7c298057b550ab289842b4d" },
+  { rust = "crate::star_offset::advance_star_transaction_offset", hash = "sha256:359d6d1f521f92e89f3d174d7c562bc607551971436fdac855020ad9d88875d4" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "star_offset_spec.advance"
+spec_block = "crate::star_offset_spec"
+spec_hash = "sha256:9990d37bba13794dc8bf526947a4e1315d7b923f0cf7a4951e21a2580ff9c3d4"
+hash = "sha256:e52d1e1a469a9aa4ff530a299a626af8b3c07b747945db998c74afde0284f5c2"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/StarOffset.lean:8"

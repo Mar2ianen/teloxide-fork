@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "star_offset.rs": "../../../crates/teloxide/src/sugar/bot/star_transactions/offset.rs",
     "markdown_separator_policy.rs": "../../../crates/teloxide/src/utils/markdown/separator_policy.rs",
     "renderer_tag_order.rs": "../../../crates/teloxide/src/utils/render/tag_order.rs",
     "pre_fence.rs": "../../../crates/teloxide/src/utils/render/markdown/pre_fence.rs",

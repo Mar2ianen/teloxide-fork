@@ -67,3 +67,6 @@ def teloxide_utf16_verification.model_markdown_italic_needs_separator.rs : type_
 
 @[extern "rs:crate::model_markdown_underline_needs_separator(&)"]
 def teloxide_utf16_verification.model_markdown_underline_needs_separator.rs : type_of% @teloxide_utf16_verification.model_markdown_underline_needs_separator := @teloxide_utf16_verification.model_markdown_underline_needs_separator
+
+@[extern "rs:crate::model_star_offset(_,_)"]
+def teloxide_utf16_verification.model_star_offset.rs : type_of% @teloxide_utf16_verification.model_star_offset := @teloxide_utf16_verification.model_star_offset

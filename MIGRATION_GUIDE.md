@@ -3,6 +3,18 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — external reply content
+
+`ExternalReplyInfo::kind` is now `Option<ExternalReplyInfoKind>`. Match
+`Some(kind)` when the reply contains recognized content, and handle `None`
+for metadata-only or otherwise unrecognized replies. Additional top-level
+fields, if present, are accessible through `reply.api_kwargs.as_map()` and
+survive serialization as JSON values. For new struct literals use
+`api_kwargs: Default::default()`. An invalid recognized field returns a
+decode error; it is not treated as absent content. Legacy venue/location
+and animation/document pairs are accepted only when the companion matches
+the specific object, and serialization emits the specific object only.
+
 ### teloxide-core (next integration) — persisted chat permissions
 
 In Telegram objects, omitted `can_manage_topics` and `can_edit_tag` now inherit

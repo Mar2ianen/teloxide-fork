@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- [**BC**] External replies without a recognized content field now decode.
+  `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
+  fields are preserved separately.
+
 - Do not inject a default parse mode when the corresponding entity list is
   explicitly supplied, even if it is empty. Explicit parse modes are unchanged.
 

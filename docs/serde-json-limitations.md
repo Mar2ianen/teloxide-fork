@@ -32,13 +32,23 @@ the identifier with `next_value::<UpdateId>()`, so the marker-shaped object is
 rejected in both the ordinary and `arbitrary_precision` configurations; the
 decoder does not parse or special-case private marker strings.
 
+`ExternalReplyInfo::message_id` follows the same owning-decoder rule: the
+top-level wire visitor reads it with `next_value::<Option<i32>>()` before any
+unknown field is buffered as `Value`, so an object matching the private
+`Number` representation is rejected in both feature configurations. Unknown
+reply extensions are not typed fields; they are preserved with the public
+`serde_json::Value` semantics documented above, including the feature-dependent
+singleton-object treatment. They are never coerced into `message_id` or another
+typed reply field.
+
 This guarantee applies to the original JSON text, including polling responses.
 An already-normalized `serde_json::Value` cannot recover the original wire
 shape: with `arbitrary_precision`, `serde_json` normalizes
 `{"$serde_json::private::Number":"42"}` to the number `42`, so
-`serde_json::from_value::<Update>` cannot distinguish it from a genuine numeric
-identifier. Decode from text (or construct a typed `UpdateId`) when the
-original representation matters.
+`serde_json::from_value::<Update>` or
+`serde_json::from_value::<ExternalReplyInfo>` cannot distinguish it from a
+genuine numeric identifier. Decode from text (or construct typed identifiers)
+when the original representation matters.
 
 ## Baseline comparison
 

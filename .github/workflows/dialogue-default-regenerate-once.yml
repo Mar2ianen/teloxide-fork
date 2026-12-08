@@ -1,0 +1,127 @@
+name: Regenerate dialogue default proofs (one-off)
+on:
+  push:
+    branches: [integration/dialogue-default-regenerate]
+permissions:
+  contents: read
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+  BASE: ef84a4b2de8de732fe9a963393ef5676ea1780d0
+  SOURCE: 3e999ac6bf901cb9bd3a67965895f2403e6f419a
+jobs:
+  regenerate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ef84a4b2de8de732fe9a963393ef5676ea1780d0
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Compose pinned source and retain both audits
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = "$BASE"
+          git fetch origin refs/pull/100/head
+          test "$(git rev-parse FETCH_HEAD)" = "$SOURCE"
+          test "$(git merge-base "$BASE" "$SOURCE")" = c95a9a1e3ac999a0a70fb18092fb08e61fd49e66
+          if git -c user.name=Mar2ianen -c user.email=92949303+Mar2ianen@users.noreply.github.com merge --no-ff --no-commit "$SOURCE"; then
+            echo "Expected the four known conflicts" >&2; exit 1
+          fi
+          expected=$(cat <<'EOF'
+          crates/teloxide-core/lean/LeanRustGen/Model/teloxide_utf16_verification/Funs.lean
+          crates/teloxide-core/lean/LeanRustGen/Obligation/teloxide_utf16_verification.lean
+          crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+          scripts/check_utf16_source_link.py
+          EOF
+          )
+          test "$(git diff --name-only --diff-filter=U)" = "$expected"
+          # These two files are regenerated below, never hand-combined.
+          git checkout --ours -- crates/teloxide-core/lean/LeanRustGen/Model/teloxide_utf16_verification/Funs.lean crates/teloxide-core/lean/LeanRustGen/Obligation/teloxide_utf16_verification.lean
+          python3 - <<'PY'
+          import ast
+          import os
+          import pathlib
+          import subprocess
+
+          file = "scripts/check_utf16_source_link.py"
+          def load(ref):
+              s = subprocess.check_output(["git", "show", f"{ref}:{file}"], text=True)
+              for node in ast.parse(s).body:
+                  if isinstance(node, ast.Assign) and any(
+                      isinstance(t, ast.Name) and t.id == "EXPECTED_LINKS" for t in node.targets
+                  ):
+                      return ast.literal_eval(node.value)
+              raise RuntimeError(ref)
+
+          links = {}
+          for ref in (os.environ["BASE"], os.environ["SOURCE"]):
+              for k, v in load(ref).items():
+                  if isinstance(v, str):
+                      assert v.startswith("../../../"), v
+                      v = (v, v.removeprefix("../../../"))
+                  assert links.get(k, v) == v, k
+                  links[k] = v
+
+          p = pathlib.Path(file)
+          s = p.read_text()
+          a = s.index("EXPECTED_LINKS = {")
+          b = s.index("\n}", a) + 2
+          d = "EXPECTED_LINKS = {\n" + "".join(
+              f'    "{k}": (\n        "{rel}",\n        "{path}",\n    ),\n'
+              for k, (rel, path) in links.items()
+          ) + "}"
+          p.write_text(s[:a] + d + s[b:])
+          p = pathlib.Path("crates/teloxide-core/lean/Proofs/AxiomAudit.lean")
+          s = p.read_text()
+          a = s.index("<<<<<<< HEAD\n")
+          sep = s.index("=======\n", a)
+          end = s.index("\n>>>>>>> ", sep)
+          b = s.index("\n", end + 1) + 1
+          keep = s[a + len("<<<<<<< HEAD\n"):sep]
+          assert keep.endswith("]\n")
+          additions = ",\n    BTSpec.GetOrDefault, BTProofs.GetOrDefault]\n".replace("BT", chr(96))
+          p.write_text(s[:a] + keep[:-2] + additions + s[b:])
+          print("Production source links:", len(links))
+          PY
+          git add --update
+          test -z "$(git diff --name-only --diff-filter=U)"
+          python3 scripts/check_utf16_source_link.py "$GITHUB_WORKSPACE"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Extract, check and normalize pinned Lean artifacts
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            rustc --version
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            cargo lean-rust check
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+          '
+      - name: Record reviewed integration patch and tree
+        run: |
+          git add --update
+          git diff --cached --check "$BASE"
+          git diff --cached --binary "$BASE" > "$RUNNER_TEMP/dialogue100-regen.patch"
+          git write-tree > "$RUNNER_TEMP/dialogue100-tree.txt"
+          git diff --cached --stat "$BASE"
+          echo "REGEN100-TREE $(cat "$RUNNER_TEMP/dialogue100-tree.txt")"
+          echo "REGEN100-PATCH-SHA $(sha256sum "$RUNNER_TEMP/dialogue100-regen.patch" | cut -d' ' -f1)"
+          gzip -nc "$RUNNER_TEMP/dialogue100-regen.patch" | base64 -w 120 | sed 's/^/REGEN100-DATA /'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: dialogue100-regenerated
+          path: |
+            ${{ runner.temp }}/dialogue100-regen.patch
+            ${{ runner.temp }}/dialogue100-tree.txt
+          retention-days: 7

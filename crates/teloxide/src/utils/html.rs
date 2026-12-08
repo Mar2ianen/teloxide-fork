@@ -130,11 +130,11 @@ pub fn escape(s: &str) -> String {
 
 #[inline]
 pub(super) fn write_escaped_text_char(ch: char, buf: &mut String) {
-    match ch {
-        '&' => buf.push_str("&amp;"),
-        '<' => buf.push_str("&lt;"),
-        '>' => buf.push_str("&gt;"),
-        c => buf.push(c),
+    match super::render::literal_policy::html_escape_kind(u32::from(ch)) {
+        b'&' => buf.push_str("&amp;"),
+        b'<' => buf.push_str("&lt;"),
+        b'>' => buf.push_str("&gt;"),
+        _ => buf.push(ch),
     }
 }
 

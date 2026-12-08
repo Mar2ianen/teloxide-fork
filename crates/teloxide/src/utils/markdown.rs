@@ -9,10 +9,6 @@ mod separator_policy;
 use link_destination_policy::link_url_escape;
 use separator_policy::{italic_needs_separator, underline_needs_separator};
 
-const ESCAPE_CHARS: [char; 19] = [
-    '\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
-];
-
 /// Applies the bold font style to the string.
 ///
 /// Passed string will not be automatically escaped because it can contain
@@ -149,7 +145,7 @@ pub fn escape(s: &str) -> String {
 
 #[inline]
 pub(super) fn write_escaped_text_char(ch: char, buf: &mut String) {
-    if ESCAPE_CHARS.contains(&ch) {
+    if super::render::literal_policy::markdown_reserved(u32::from(ch)) {
         buf.push('\\');
     }
     buf.push(ch);

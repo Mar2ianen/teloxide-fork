@@ -601,3 +601,33 @@ pub fn model_replace_help_username(
 ) -> Option<String> {
     help_username::replace_help_username(previous, from_me)
 }
+
+mod renderer_literal_policy;
+
+lean_rust::lean! {
+    pub mod renderer_literal_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def markdown_reserved (scalar : Std.U32) : Bool :=
+      ([92#u32, 95#u32, 42#u32, 91#u32, 93#u32, 40#u32, 41#u32, 126#u32, 96#u32,
+        62#u32, 35#u32, 43#u32, 45#u32, 61#u32, 124#u32, 123#u32, 125#u32, 46#u32,
+        33#u32] : List Std.U32).contains scalar
+
+    def html_escape_kind (scalar : Std.U32) : Std.U8 :=
+      if scalar = 38#u32 then 38#u8
+      else if scalar = 60#u32 then 60#u8
+      else if scalar = 62#u32 then 62#u8
+      else 0#u8
+    "#
+}
+
+#[lean_rust::model(refines = renderer_literal_policy_spec::markdown_reserved)]
+pub fn model_renderer_markdown_reserved(scalar: u32) -> bool {
+    renderer_literal_policy::markdown_reserved(scalar)
+}
+
+#[lean_rust::model(refines = renderer_literal_policy_spec::html_escape_kind)]
+pub fn model_renderer_html_escape_kind(scalar: u32) -> u8 {
+    renderer_literal_policy::html_escape_kind(scalar)
+}

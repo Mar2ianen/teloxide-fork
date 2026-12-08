@@ -1,0 +1,58 @@
+name: Renderer literal policy proof artifact (experiment)
+
+on:
+  push:
+    branches: [test/renderer-literal-proof]
+
+permissions:
+  contents: read
+
+jobs:
+  extract:
+    if: github.repository == 'Mar2ianen/teloxide-fork'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Extract the exact production literal escaping classifiers
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir=$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            cargo lean-rust check
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+          '
+      - name: Save reproducible extraction evidence
+        if: always()
+        shell: bash
+        run: |
+          set -euo pipefail
+          git add --intent-to-add -- crates/teloxide-core/lean/LeanRustGen verification/utf16/lean-rust.lock
+          git diff --binary HEAD -- crates/teloxide-core/lean/LeanRustGen verification/utf16/lean-rust.lock \
+            > "$RUNNER_TEMP/renderer-literal-generated.patch"
+          sha256sum "$RUNNER_TEMP/renderer-literal-generated.patch"
+          gzip -n -c "$RUNNER_TEMP/renderer-literal-generated.patch" | base64 -w 120
+          git status --short
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: renderer-literal-generated
+          path: ${{ runner.temp }}/renderer-literal-generated.patch
+          if-no-files-found: error
+          retention-days: 7

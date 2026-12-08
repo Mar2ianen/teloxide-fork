@@ -76,9 +76,6 @@ jobs:
           toolchain: ${{ env.rust_nightly }}
           components: rustfmt
 
-      - name: Cache Dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-
       - name: Audit Bot API 10.4 and 10.5 against frozen official specifications
         run: |
           python3 docs/bot-api-10.4/audit.py
@@ -91,6 +88,10 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    env:
+      # Keep debug assertions and the test matrix; only omit linker debug symbols.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     services:
       # Setup Postgres for testing PostgresStorage
       postgres:
@@ -258,9 +259,7 @@ jobs:
       # compiles on the MSRV-era toolchain — so a registry-side requirement
       # bump cannot break this job independently of the reviewed change.
       - name: Compile and run the downstream fixture
-        run: |
-          cargo +stable build --locked
-          cargo +stable run --locked
+        run: cargo +stable run --locked
         working-directory: tests/downstream/get-or-default
 
   clippy:

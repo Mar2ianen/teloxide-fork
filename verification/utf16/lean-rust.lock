@@ -253,6 +253,24 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/MarkdownLink.lean:9"
 
 [[model]]
+rust = "crate::model_renderer_shared_edge_precedes"
+lean = "teloxide_utf16_verification.model_renderer_shared_edge_precedes"
+items = [
+  { rust = "crate::model_renderer_shared_edge_precedes", hash = "sha256:821e02c44cf94fc049dd9445cd62298a78c20dd42c26b979eb7a00121754c967" },
+  { rust = "crate::renderer_tag_order::shared_edge_order", hash = "sha256:04c1a9d831730086df424474cea037b574b10aeed9199a7b0b2b00f9bb86ec53" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "renderer_tag_order_spec.shared_edge_precedes"
+spec_block = "crate::renderer_tag_order_spec"
+spec_hash = "sha256:19ea9d463a243aab42360b7ef9375e748afc4c84e204f5a3e6511402fdcbad00"
+hash = "sha256:a1c1e4f8da8c3ad8cacce38fc162da35a2ddd1348b28233c2d15f5ae9cec2eda"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/RendererTagOrder.lean:9"
+
+[[model]]
 rust = "crate::model_should_apply_default"
 lean = "teloxide_utf16_verification.model_should_apply_default"
 items = [

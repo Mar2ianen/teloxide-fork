@@ -314,3 +314,27 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_pre_close.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.RendererTagOrder.outer_opens_first"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.RendererTagOrder.inner_closes_first"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.RendererTagOrder.equal_span_reverses_close"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_shared_edge_precedes.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_outer_opens_first"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_inner_closes_first"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

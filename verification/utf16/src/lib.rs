@@ -269,6 +269,37 @@ pub fn model_link_url_escape(byte: u8) -> bool {
     markdown_link_policy::link_url_escape(byte)
 }
 
+#[path = "renderer_tag_order.rs"]
+mod renderer_tag_order;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.RendererTagOrder"])]
+    pub mod renderer_tag_order_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def shared_edge_precedes (left_extent right_extent left_index right_index : Usize)
+        (closing : Bool) : Bool :=
+      Teloxide.RendererTagOrder.sharedEdgePrecedes left_extent right_extent left_index right_index closing
+    "#
+}
+
+#[lean_rust::model(refines = renderer_tag_order_spec::shared_edge_precedes)]
+pub fn model_renderer_shared_edge_precedes(
+    left_extent: usize,
+    right_extent: usize,
+    left_index: usize,
+    right_index: usize,
+    closing: bool,
+) -> bool {
+    matches!(
+        renderer_tag_order::shared_edge_order(
+            left_extent, right_extent, left_index, right_index, closing,
+        ),
+        std::cmp::Ordering::Less
+    )
+}
+
 #[path = "parse_mode_policy.rs"]
 mod parse_mode_policy;
 

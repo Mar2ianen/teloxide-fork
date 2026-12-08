@@ -9,12 +9,14 @@ import Proofs.EphemeralAddress
 import Proofs.SqlitePath
 import Proofs.MessageLink
 import Proofs.MarkdownPreFence
+import Proofs.RendererTagOrder
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
   #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
     `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.MarkdownLink,
-    `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress, `Proofs.SqlitePath, `Proofs.MessageLink, `Proofs.MarkdownPreFence]
+    `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress, `Proofs.SqlitePath, `Proofs.MessageLink,
+    `Spec.RendererTagOrder, `Proofs.RendererTagOrder, `Proofs.MarkdownPreFence]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -132,5 +134,11 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_empty_json_object.proof.refines
 #print axioms teloxide_utf16_verification.model_ephemeral_address.proof.refines
 #print axioms teloxide_utf16_verification.model_sqlite_path.proof.refines
-#print axioms teloxide_utf16_verification.model_pre_close.proof.refines
+#print axioms Teloxide.RendererTagOrder.outer_opens_first
+#print axioms Teloxide.RendererTagOrder.inner_closes_first
+#print axioms Teloxide.RendererTagOrder.equal_span_reverses_close
+#print axioms teloxide_utf16_verification.model_renderer_shared_edge_precedes.proof.refines
+#print axioms teloxide_utf16_verification.model_renderer_outer_opens_first
+#print axioms teloxide_utf16_verification.model_renderer_inner_closes_first
 #print axioms teloxide_utf16_verification.model_message_link.proof.refines
+#print axioms teloxide_utf16_verification.model_pre_close.proof.refines

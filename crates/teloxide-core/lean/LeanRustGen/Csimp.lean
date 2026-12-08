@@ -8,6 +8,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 open Aeneas Aeneas.Std Result
@@ -77,6 +78,12 @@ def teloxide_utf16_verification.model_quarantine_ids_match.impl : type_of% @upda
 def teloxide_utf16_verification.model_link_url_escape.impl : type_of% @markdown_link_spec.link_url_escape := @markdown_link_spec.link_url_escape
 
 @[csimp] theorem teloxide_utf16_verification.model_link_url_escape.csimp : @markdown_link_spec.link_url_escape = @teloxide_utf16_verification.model_link_url_escape.impl := rfl
+
+/-- `renderer_tag_order_spec.shared_edge_precedes` runs the Rust function `crate::model_renderer_shared_edge_precedes`: `teloxide_utf16_verification.model_renderer_shared_edge_precedes.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_renderer_shared_edge_precedes(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_renderer_shared_edge_precedes.impl : type_of% @renderer_tag_order_spec.shared_edge_precedes := @renderer_tag_order_spec.shared_edge_precedes
+
+@[csimp] theorem teloxide_utf16_verification.model_renderer_shared_edge_precedes.csimp : @renderer_tag_order_spec.shared_edge_precedes = @teloxide_utf16_verification.model_renderer_shared_edge_precedes.impl := rfl
 
 /-- `parse_mode_policy_spec.should_apply_default` runs the Rust function `crate::model_should_apply_default`: `teloxide_utf16_verification.model_should_apply_default.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_should_apply_default(_,_)"]

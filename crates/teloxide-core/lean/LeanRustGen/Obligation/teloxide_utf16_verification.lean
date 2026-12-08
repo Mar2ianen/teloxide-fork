@@ -8,12 +8,13 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -66,6 +67,10 @@ def teloxide_utf16_verification.model_quarantine_ids_match.obligation.refines : 
 /-- `refines` of `crate::model_link_url_escape`. -/
 def teloxide_utf16_verification.model_link_url_escape.obligation.refines : Prop :=
   ∀ byte, teloxide_utf16_verification.model_link_url_escape byte = ok (_root_.markdown_link_spec.link_url_escape byte)
+
+/-- `refines` of `crate::model_renderer_shared_edge_precedes`. -/
+def teloxide_utf16_verification.model_renderer_shared_edge_precedes.obligation.refines : Prop :=
+  ∀ left_extent right_extent left_index right_index closing, teloxide_utf16_verification.model_renderer_shared_edge_precedes left_extent right_extent left_index right_index closing = ok (_root_.renderer_tag_order_spec.shared_edge_precedes left_extent right_extent left_index right_index closing)
 
 /-- `refines` of `crate::model_should_apply_default`. -/
 def teloxide_utf16_verification.model_should_apply_default.obligation.refines : Prop :=

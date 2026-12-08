@@ -211,3 +211,14 @@ items = ["crate::pre_fence::pre_close_bytes", "crate::model_pre_close"]
 label = "refines"
 spec = "pre_fence_spec.close_token"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_renderer_shared_edge_precedes"
+lean_model = "teloxide_utf16_verification.model_renderer_shared_edge_precedes"
+items = [
+  "crate::model_renderer_shared_edge_precedes",
+  "crate::renderer_tag_order::shared_edge_order",
+]
+label = "refines"
+spec = "renderer_tag_order_spec.shared_edge_precedes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

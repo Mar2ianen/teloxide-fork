@@ -364,6 +364,18 @@ name = "teloxide_utf16_verification.model_registration_name.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.GetOrDefault.freshPolicy_stored_equals_returned"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_fresh_policy_u64.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.get_or_default_spec.fresh_policy.bridge"
+axioms = []
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_star_offset.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 

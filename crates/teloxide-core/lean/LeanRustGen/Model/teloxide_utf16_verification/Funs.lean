@@ -1444,4 +1444,25 @@ def model_replace_help_username
   := do
   help_username.replace_help_username previous from_me
 
+/-- [teloxide_utf16_verification::polling_subscription::after_response]:
+    Source: 'src/polling_subscription.rs', lines 4:0-10:1 -/
+def polling_subscription.after_response
+  {T : Type _} (pending : Option T) (succeeded : Bool) (stopping : Bool) :
+  Result (Option T)
+  := do
+  if stopping
+  then ok pending
+  else if succeeded
+       then ok none
+       else ok pending
+
+/-- [teloxide_utf16_verification::model_polling_subscription]:
+    Source: 'src/lib.rs', lines 620:0-626:1
+    Visibility: public -/
+def model_polling_subscription
+  (pending : Option Std.U64) (succeeded : Bool) (stopping : Bool) :
+  Result (Option Std.U64)
+  := do
+  polling_subscription.after_response pending succeeded stopping
+
 end teloxide_utf16_verification

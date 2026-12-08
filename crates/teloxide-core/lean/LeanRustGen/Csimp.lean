@@ -4,6 +4,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.chat_perm
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_name_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
@@ -161,3 +162,9 @@ def teloxide_utf16_verification.model_star_offset.impl : type_of% @star_offset_s
 def teloxide_utf16_verification.model_chat_permissions.impl : type_of% @chat_permissions_spec.effective := @chat_permissions_spec.effective
 
 @[csimp] theorem teloxide_utf16_verification.model_chat_permissions.csimp : @chat_permissions_spec.effective = @teloxide_utf16_verification.model_chat_permissions.impl := rfl
+
+/-- `help_username_spec.replace` runs the Rust function `crate::model_replace_help_username`: `teloxide_utf16_verification.model_replace_help_username.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_replace_help_username(_,_)"]
+def teloxide_utf16_verification.model_replace_help_username.impl : type_of% @help_username_spec.replace := @help_username_spec.replace
+
+@[csimp] theorem teloxide_utf16_verification.model_replace_help_username.csimp : @help_username_spec.replace = @teloxide_utf16_verification.model_replace_help_username.impl := rfl

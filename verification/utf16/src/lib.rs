@@ -361,6 +361,28 @@ pub fn model_sqlite_path(path: &[u8]) -> u8 {
     }
 }
 
+#[path = "message_link_policy.rs"]
+mod message_link_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod message_link_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def ordinary (id : I32) (ephemeral receiver : Bool) : Bool :=
+      match ephemeral, receiver with
+      | false, false => decide (0#i32 < id)
+      | _, _ => false
+    "#
+}
+
+#[lean_rust::model(refines = message_link_spec::ordinary)]
+pub fn model_message_link(id: i32, ephemeral: bool, receiver: bool) -> bool {
+    message_link_policy::ordinary_link_markers(ephemeral, receiver)
+        && message_link_policy::positive_link_id(id)
+}
+
 #[path = "pre_fence.rs"]
 mod pre_fence;
 

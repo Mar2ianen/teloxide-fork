@@ -51,6 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restore polling HTTP response compatibility: success responses ignore
   error-only `description` and `parameters` fields, while error responses
   still validate them.
+- Render custom emoji in MarkdownV2 with image syntax, not ordinary links.
 
 ## 0.21.0-rc.2 - 2026-11-23
 

@@ -1,7 +1,8 @@
 name: Regenerate dialogue default proofs (one-off)
 on:
-  push:
-    branches: [integration/dialogue-default-regenerate]
+  pull_request:
+    branches: [integration/dialogue-default-regenerate-base]
+    paths: [.github/workflows/dialogue-default-regenerate-once.yml]
 permissions:
   contents: read
 env:

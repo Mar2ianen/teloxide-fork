@@ -23,6 +23,8 @@ use crate::{
     update_listeners::{assert_update_listener, AsUpdateStream, UpdateListener},
 };
 
+mod subscription;
+
 /// Builder for polling update listener.
 ///
 /// Can be created by [`Polling::builder`].
@@ -75,6 +77,10 @@ where
     /// `teloxide` normally (when using [`Dispatcher`] or [`repl`]s) sets this
     /// automatically via [`hint_allowed_updates`], so you rarely need to use
     /// `allowed_updates` explicitly.
+    ///
+    /// The stream repeats the list until it receives a successful response.
+    /// After that, it omits the field so Telegram keeps the existing setting.
+    /// An error does not tell us whether Telegram applied the setting.
     ///
     /// [`Dispatcher`]: crate::dispatching::Dispatcher
     /// [`repl`]: fn@crate::repl
@@ -296,7 +302,7 @@ pub struct PollingStream<'a, B: Requester> {
 
     /// Timeout parameter for normal `get_updates()` calls.
     timeout: Option<u32>,
-    /// Allowed updates parameter for the first `get_updates()` call.
+    /// Configured allowed updates, retained until a successful response.
     allowed_updates: Option<Vec<AllowedUpdate>>,
     /// Offset parameter  for normal `get_updates()` calls.
     offset: i64,
@@ -414,6 +420,11 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             let res = ready!(in_flight.poll(cx));
             log::trace!("in-flight request completed");
             this.in_flight.set(None);
+            *this.allowed_updates = subscription::after_response(
+                this.allowed_updates.take(),
+                res.is_ok(),
+                *this.stopping,
+            );
 
             match res {
                 Ok(_) if *this.stopping => return Ready(None),
@@ -494,7 +505,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 pay.offset = Some(offset);
                 pay.timeout = timeout;
                 pay.limit = limit;
-                pay.allowed_updates = this.allowed_updates.take();
+                pay.allowed_updates.clone_from(this.allowed_updates);
             })
             .send();
         this.in_flight.set(Some(req));

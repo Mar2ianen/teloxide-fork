@@ -12,6 +12,81 @@ use teloxide::utils::command::{BotCommands, ParseError};
 
 #[test]
 #[cfg(feature = "macros")]
+fn registration_serializes_names_without_the_default_prefix() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "snake_case")]
+    enum Commands {
+        /// Show help.
+        ShowHelp,
+        /// Get started.
+        Start,
+    }
+
+    let payload = teloxide::payloads::SetMyCommands::new(Commands::bot_commands());
+    assert_eq!(
+        serde_json::to_value(payload).unwrap(),
+        serde_json::json!({
+            "commands": [
+                {"command": "show_help", "description": "Show help."},
+                {"command": "start", "description": "Get started."},
+            ],
+        })
+    );
+
+    assert_eq!(Commands::parse("/show_help", "").unwrap(), Commands::ShowHelp);
+    assert_eq!(
+        Commands::descriptions().to_string(),
+        "/show_help — Show help.\n/start — Get started."
+    );
+}
+
+#[test]
+#[cfg(feature = "macros")]
+fn registration_ignores_custom_prefix_and_aliases_without_changing_parsing_or_help() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(prefix = "!!", rename_rule = "snake_case")]
+    enum Commands {
+        /// First.
+        #[command(rename = "renamed", alias = "alt")]
+        Run,
+        /// Secret.
+        #[command(alias = "private", hide)]
+        Secret,
+        /// Last.
+        #[command(prefix = "", alias = "shortcut", hide_aliases)]
+        OtherWay,
+    }
+
+    let payload = teloxide::payloads::SetMyCommands::new(Commands::bot_commands());
+    assert_eq!(
+        serde_json::to_value(&payload).unwrap(),
+        serde_json::json!({
+            "commands": [
+                {"command": "renamed", "description": "First."},
+                {"command": "other_way", "description": "Last."},
+            ],
+        })
+    );
+    // This is the exact JSON body sent by the JSON requester.
+    assert_eq!(
+        serde_json::to_string(&payload).unwrap(),
+        r#"{"commands":[{"command":"renamed","description":"First."},{"command":"other_way","description":"Last."}]}"#
+    );
+
+    assert_eq!(Commands::parse("!!renamed", "").unwrap(), Commands::Run);
+    assert_eq!(Commands::parse("!!alt", "").unwrap(), Commands::Run);
+    assert_eq!(Commands::parse("!!private", "").unwrap(), Commands::Secret);
+    assert_eq!(Commands::parse("other_way", "").unwrap(), Commands::OtherWay);
+    assert_eq!(Commands::parse("shortcut", "").unwrap(), Commands::OtherWay);
+    assert!(matches!(Commands::parse("/renamed", ""), Err(ParseError::UnknownCommand(_))));
+    assert_eq!(
+        Commands::descriptions().to_string(),
+        "!!renamed, !!alt — First.\nother_way — Last."
+    );
+}
+
+#[test]
+#[cfg(feature = "macros")]
 #[deny(unreachable_code)]
 fn parse_command_with_args() {
     #[derive(BotCommands, Debug, PartialEq)]

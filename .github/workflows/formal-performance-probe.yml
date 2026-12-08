@@ -25,7 +25,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - name: Time the same source, first cold and then warm
+      - name: Time cold, warm, and clean project with warm dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -78,6 +78,34 @@ jobs:
             /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" \
               nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
           done
+          # Control: a fresh checkout inherits only same-run Lake dependencies,
+          # not Teloxide .olean files, Cargo targets, or generated caches.
+          set -euo pipefail
+          fresh="$RUNNER_TEMP/formal-clean-project"
+          git worktree add --detach "$fresh" "$BASE"
+          source_lean=$(realpath "$GITHUB_WORKSPACE/verification/utf16/lean")
+          fresh_lean=$(realpath "$fresh/verification/utf16/lean")
+          case "$source_lean" in "$GITHUB_WORKSPACE"/*) ;; *) exit 1 ;; esac
+          case "$fresh_lean" in "$fresh"/*) ;; *) exit 1 ;; esac
+          test "$source_lean" != "$fresh_lean"
+          test -d "$source_lean/.lake/packages"
+          test ! -e "$fresh_lean/.lake/build"
+          test ! -e "$fresh_lean/.lake/packages"
+          test ! -L "$fresh_lean/.lake/packages"
+          cmp "$source_lean/lake-manifest.json" "$fresh_lean/lake-manifest.json"
+          cmp "$source_lean/lean-toolchain" "$fresh_lean/lean-toolchain"
+          mkdir -p "$fresh_lean/.lake"
+          ln -s "$source_lean/.lake/packages" "$fresh_lean/.lake/packages"
+          export ROUND=warm-deps
+          (
+            cd "$fresh"
+            export GITHUB_WORKSPACE="$fresh"
+            export CARGO_TARGET_DIR="$fresh/target"
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND nix-shell %e %U %S %M %x" \
+              nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command true
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" \
+              nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
+          )
       - name: Show measurements, including on failure
         if: always()
         shell: bash

@@ -55,3 +55,6 @@ def teloxide_utf16_verification.model_ephemeral_address.rs : type_of% @teloxide_
 
 @[extern "rs:crate::model_sqlite_path(&)"]
 def teloxide_utf16_verification.model_sqlite_path.rs : type_of% @teloxide_utf16_verification.model_sqlite_path := @teloxide_utf16_verification.model_sqlite_path
+
+@[extern "rs:crate::model_message_link(_,_,_)"]
+def teloxide_utf16_verification.model_message_link.rs : type_of% @teloxide_utf16_verification.model_message_link := @teloxide_utf16_verification.model_message_link

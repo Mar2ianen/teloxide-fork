@@ -7,13 +7,14 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -90,3 +91,7 @@ def teloxide_utf16_verification.model_sqlite_path.obligation.refines : Prop :=
 /-- `refines` of `crate::model_message_link`. -/
 def teloxide_utf16_verification.model_message_link.obligation.refines : Prop :=
   ∀ id ephemeral receiver, teloxide_utf16_verification.model_message_link id ephemeral receiver = ok (_root_.message_link_spec.ordinary id ephemeral receiver)
+
+/-- `refines` of `crate::model_pre_close`. -/
+def teloxide_utf16_verification.model_pre_close.obligation.refines : Prop :=
+  teloxide_utf16_verification.model_pre_close = ok _root_.pre_fence_spec.close_token

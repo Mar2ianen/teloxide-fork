@@ -7,6 +7,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
@@ -113,3 +114,9 @@ def teloxide_utf16_verification.model_sqlite_path.impl : type_of% @sqlite_path_s
 def teloxide_utf16_verification.model_message_link.impl : type_of% @message_link_spec.ordinary := @message_link_spec.ordinary
 
 @[csimp] theorem teloxide_utf16_verification.model_message_link.csimp : @message_link_spec.ordinary = @teloxide_utf16_verification.model_message_link.impl := rfl
+
+/-- `pre_fence_spec.close_token` runs the Rust function `crate::model_pre_close`: `teloxide_utf16_verification.model_pre_close.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_pre_close()"]
+def teloxide_utf16_verification.model_pre_close.impl : type_of% @pre_fence_spec.close_token := @pre_fence_spec.close_token
+
+@[csimp] theorem teloxide_utf16_verification.model_pre_close.csimp : @pre_fence_spec.close_token = @teloxide_utf16_verification.model_pre_close.impl := rfl

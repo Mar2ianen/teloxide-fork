@@ -58,3 +58,6 @@ def teloxide_utf16_verification.model_sqlite_path.rs : type_of% @teloxide_utf16_
 
 @[extern "rs:crate::model_message_link(_,_,_)"]
 def teloxide_utf16_verification.model_message_link.rs : type_of% @teloxide_utf16_verification.model_message_link := @teloxide_utf16_verification.model_message_link
+
+@[extern "rs:crate::model_pre_close()"]
+def teloxide_utf16_verification.model_pre_close.rs : type_of% @teloxide_utf16_verification.model_pre_close := @teloxide_utf16_verification.model_pre_close

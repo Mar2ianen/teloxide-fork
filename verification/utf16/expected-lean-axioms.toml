@@ -386,3 +386,7 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_custom_emoji_open.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_replace_help_username.proof.refines"
+axioms = ["Quot.sound", "propext"]

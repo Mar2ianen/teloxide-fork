@@ -381,6 +381,23 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/MarkdownPreFence.lean:8"
 
 [[model]]
+rust = "crate::model_custom_emoji_open"
+lean = "teloxide_utf16_verification.model_custom_emoji_open"
+items = [
+  { rust = "crate::model_custom_emoji_open", hash = "sha256:13b9c32c0abdb33144039f9bd37bef5184f20b6d20fab8dbfc8584f4068f9ed7" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "custom_emoji_spec.open_token"
+spec_block = "crate::custom_emoji_spec"
+spec_hash = "sha256:4994b732cb88bd4da84ba4db32bfc7dff8a81af6ad2bdaf87305f41af7a8fdbb"
+hash = "sha256:aa00b642db8a8bb8fe7507d02faeefb746619dfedcdbaa04e9fef4a6ab3fdcef"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/CustomEmoji.lean:8"
+
+[[model]]
 rust = "crate::model_markdown_italic_needs_separator"
 lean = "teloxide_utf16_verification.model_markdown_italic_needs_separator"
 items = [

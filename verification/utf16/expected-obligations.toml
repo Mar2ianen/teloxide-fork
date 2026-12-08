@@ -254,3 +254,11 @@ items = ["crate::chat_permissions_inheritance::inherit", "crate::chat_permission
 label = "refines"
 spec = "chat_permissions_spec.effective"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_custom_emoji_open"
+lean_model = "teloxide_utf16_verification.model_custom_emoji_open"
+items = ["crate::model_custom_emoji_open"]
+label = "refines"
+spec = "custom_emoji_spec.open_token"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

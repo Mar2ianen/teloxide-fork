@@ -434,6 +434,25 @@ pub fn model_pre_close() -> [u8; 3] {
     pre_fence::pre_close_bytes()
 }
 
+#[path = "custom_emoji_policy.rs"]
+mod custom_emoji_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod custom_emoji_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The MarkdownV2 custom emoji opener is exclamation mark followed by left bracket.
+    def open_token : Array U8 2#usize :=
+      Array.make 2#usize [33#u8, 91#u8]
+    "#
+}
+
+#[lean_rust::model(refines = custom_emoji_spec::open_token)]
+pub fn model_custom_emoji_open() -> [u8; 2] {
+    *custom_emoji_policy::CUSTOM_EMOJI_OPEN_BYTES
+}
 #[path = "markdown_separator_policy.rs"]
 mod markdown_separator_policy;
 

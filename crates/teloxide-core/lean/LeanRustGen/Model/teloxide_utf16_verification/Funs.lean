@@ -41,6 +41,12 @@ def chat_permissions_inheritance.inherit_permissions
   let b2 ← chat_permissions_inheritance.inherit edit_tag pin
   ok (b, b1, b2)
 
+/-- [teloxide_utf16_verification::custom_emoji_policy::CUSTOM_EMOJI_OPEN_BYTES]
+    Source: 'src/custom_emoji_policy.rs', lines 2:0-2:59 -/
+@[global_simps, irreducible]
+def custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES : Array Std.U8 2#usize :=
+  Array.make 2#usize [ 33#u8, 91#u8 ]
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
     Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
 def ephemeral_address_policy.EphemeralSendMode.from_address
@@ -1292,6 +1298,12 @@ def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
 def model_pre_close : Result (Array Std.U8 3#usize) := do
   pre_fence.pre_close_bytes
 
+/-- [teloxide_utf16_verification::model_custom_emoji_open]:
+    Source: 'src/lib.rs', lines 453:0-455:1
+    Visibility: public -/
+def model_custom_emoji_open : Result (Array Std.U8 2#usize) := do
+  ok custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES
+
 /-- [teloxide_utf16_verification::markdown_separator_policy::italic_needs_separator]:
     Source: 'src/markdown_separator_policy.rs', lines 1:0-3:1 -/
 def markdown_separator_policy.italic_needs_separator
@@ -1307,7 +1319,7 @@ def markdown_separator_policy.italic_needs_separator
   else ok false
 
 /-- [teloxide_utf16_verification::model_markdown_italic_needs_separator]:
-    Source: 'src/lib.rs', lines 455:0-457:1
+    Source: 'src/lib.rs', lines 474:0-476:1
     Visibility: public -/
 def model_markdown_italic_needs_separator
   (input : Slice Std.U8) : Result Bool := do
@@ -1350,7 +1362,7 @@ def markdown_separator_policy.underline_needs_separator
       ok (¬ slash_odd)
 
 /-- [teloxide_utf16_verification::model_markdown_underline_needs_separator]:
-    Source: 'src/lib.rs', lines 460:0-462:1
+    Source: 'src/lib.rs', lines 479:0-481:1
     Visibility: public -/
 def model_markdown_underline_needs_separator
   (input : Slice Std.U8) : Result Bool := do
@@ -1367,14 +1379,14 @@ def star_offset.advance_star_transaction_offset
   | core.result.Result.Err _ => ok none
 
 /-- [teloxide_utf16_verification::model_star_offset]:
-    Source: 'src/lib.rs', lines 483:0-485:1
+    Source: 'src/lib.rs', lines 502:0-504:1
     Visibility: public -/
 def model_star_offset
   (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
   star_offset.advance_star_transaction_offset offset page_len
 
 /-- [teloxide_utf16_verification::model_chat_permissions]:
-    Source: 'src/lib.rs', lines 500:0-510:1
+    Source: 'src/lib.rs', lines 519:0-529:1
     Visibility: public -/
 def model_chat_permissions
   (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)

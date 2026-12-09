@@ -8,6 +8,7 @@ pub use helper::RenderMessageTextHelper;
 
 mod helper;
 mod html;
+pub(super) mod literal_policy;
 mod markdown;
 mod tag;
 mod tag_order;

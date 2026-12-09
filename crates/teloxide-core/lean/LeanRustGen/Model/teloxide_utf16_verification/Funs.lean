@@ -1444,4 +1444,73 @@ def model_replace_help_username
   := do
   help_username.replace_help_username previous from_me
 
+/-- [teloxide_utf16_verification::polling_subscription::after_response]:
+    Source: 'src/polling_subscription.rs', lines 4:0-10:1 -/
+def polling_subscription.after_response
+  {T : Type _} (pending : Option T) (succeeded : Bool) (stopping : Bool) :
+  Result (Option T)
+  := do
+  if stopping
+  then ok pending
+  else if succeeded
+       then ok none
+       else ok pending
+
+/-- [teloxide_utf16_verification::model_polling_subscription]:
+    Source: 'src/lib.rs', lines 620:0-626:1
+    Visibility: public -/
+def model_polling_subscription
+  (pending : Option Std.U64) (succeeded : Bool) (stopping : Bool) :
+  Result (Option Std.U64)
+  := do
+  polling_subscription.after_response pending succeeded stopping
+
+/-- [teloxide_utf16_verification::renderer_literal_policy::markdown_reserved]:
+    Source: 'src/renderer_literal_policy.rs', lines 3:0-25:1 -/
+def renderer_literal_policy.markdown_reserved
+  (scalar : Std.U32) : Result Bool := do
+  match scalar with
+  | 33#uscalar => ok true
+  | 35#uscalar => ok true
+  | 40#uscalar => ok true
+  | 41#uscalar => ok true
+  | 42#uscalar => ok true
+  | 43#uscalar => ok true
+  | 45#uscalar => ok true
+  | 46#uscalar => ok true
+  | 61#uscalar => ok true
+  | 62#uscalar => ok true
+  | 91#uscalar => ok true
+  | 92#uscalar => ok true
+  | 93#uscalar => ok true
+  | 95#uscalar => ok true
+  | 96#uscalar => ok true
+  | 123#uscalar => ok true
+  | 124#uscalar => ok true
+  | 125#uscalar => ok true
+  | 126#uscalar => ok true
+  | _ => ok false
+
+/-- [teloxide_utf16_verification::model_renderer_markdown_reserved]:
+    Source: 'src/lib.rs', lines 650:0-652:1
+    Visibility: public -/
+def model_renderer_markdown_reserved (scalar : Std.U32) : Result Bool := do
+  renderer_literal_policy.markdown_reserved scalar
+
+/-- [teloxide_utf16_verification::renderer_literal_policy::html_escape_kind]:
+    Source: 'src/renderer_literal_policy.rs', lines 30:0-37:1 -/
+def renderer_literal_policy.html_escape_kind
+  (scalar : Std.U32) : Result Std.U8 := do
+  match scalar with
+  | 38#uscalar => ok 38#u8
+  | 60#uscalar => ok 60#u8
+  | 62#uscalar => ok 62#u8
+  | _ => ok 0#u8
+
+/-- [teloxide_utf16_verification::model_renderer_html_escape_kind]:
+    Source: 'src/lib.rs', lines 655:0-657:1
+    Visibility: public -/
+def model_renderer_html_escape_kind (scalar : Std.U32) : Result Std.U8 := do
+  renderer_literal_policy.html_escape_kind scalar
+
 end teloxide_utf16_verification

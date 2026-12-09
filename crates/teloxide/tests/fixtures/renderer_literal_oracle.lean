@@ -1,10 +1,11 @@
 /- Regenerate the fixture from the repository root with the pinned Lean:
-   dir=$(mktemp -d)
-   lean -o "$dir/RendererLiteral.olean" crates/teloxide-core/lean/Spec/RendererLiteral.lean
-   LEAN_PATH="$dir" lean --run crates/teloxide/tests/fixtures/renderer_literal_oracle.lean \
+   root=$PWD
+   (cd crates/teloxide-core/lean
+    lake build Spec.RendererLiteral >&2
+    lake env lean --run "$root/crates/teloxide/tests/fixtures/renderer_literal_oracle.lean") \
      > crates/teloxide/tests/fixtures/renderer_literal_ascii.tsv
 -/
-import RendererLiteral
+import Spec.RendererLiteral
 
 open Teloxide.RendererLiteral
 

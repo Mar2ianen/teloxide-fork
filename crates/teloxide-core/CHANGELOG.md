@@ -30,6 +30,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Invoice payment amounts are `i64` instead of `u32`:
+  `Invoice::total_amount`, `PreCheckoutQuery::total_amount`,
+  `SuccessfulPayment::total_amount`, `RefundedPayment::total_amount`,
+  `InputMessageContentInvoice::{max_tip_amount,suggested_tip_amounts}` and
+  the `SendInvoice`/`CreateInvoiceLink` payload tip fields. Struct literals
+  and setters must use `i64` values; wire values above `u32::MAX` now decode.
+
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
 - [**BC**] Add `caption`, `caption_entities`, and

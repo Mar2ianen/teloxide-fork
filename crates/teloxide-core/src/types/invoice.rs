@@ -31,5 +31,22 @@ pub struct Invoice {
     /// majority of currencies).
     ///
     /// [`currencies.json`]: https://core.telegram.org/bots/payments/currencies.json
-    pub total_amount: u32,
+    pub total_amount: i64,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn total_amount_above_u32_round_trips() {
+        for amount in [4_294_967_295_i64, 4_294_967_296, 999_999_999_999] {
+            let wire = format!(
+                r#"{{"title":"t","description":"d","start_parameter":"s","currency":"USD","total_amount":{amount}}}"#
+            );
+            let invoice: Invoice = serde_json::from_str(&wire).unwrap();
+            assert_eq!(invoice.total_amount, amount);
+            assert_eq!(serde_json::to_string(&invoice).unwrap(), wire);
+        }
+    }
 }

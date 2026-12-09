@@ -48,7 +48,7 @@ pub struct PreCheckoutQuery {
     /// majority of currencies).
     ///
     /// [`currencies.json`]: https://core.telegram.org/bots/payments/currencies.json
-    pub total_amount: u32,
+    pub total_amount: i64,
 
     /// Bot specified invoice payload.
     pub invoice_payload: String,
@@ -59,4 +59,17 @@ pub struct PreCheckoutQuery {
     /// Order info provided by the user.
     #[serde(default)]
     pub order_info: OrderInfo,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn total_amount_above_u32_round_trips() {
+        let wire = r#"{"id":"q1","from":{"id":7,"is_bot":false,"first_name":"Ann"},"currency":"USD","total_amount":999999999999,"invoice_payload":"p"}"#;
+        let query: PreCheckoutQuery = serde_json::from_str(wire).unwrap();
+        assert_eq!(query.total_amount, 999_999_999_999);
+        assert!(serde_json::to_string(&query).unwrap().contains(r#""total_amount":999999999999"#));
+    }
 }

@@ -325,3 +325,27 @@ items = [
 label = "refines"
 spec = "percentage_spec.checked_value"
 axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[obligation]]
+rust_model = "crate::model_invalidates_cache"
+lean_model = "teloxide_utf16_verification.model_invalidates_cache"
+items = [
+  "crate::model_invalidates_cache",
+  "crate::cache_policy::MutationDisposition",
+  "crate::cache_policy::invalidates_cache",
+]
+label = "refines"
+spec = "cache_invalidation_spec.invalidates"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drop_disposition"
+lean_model = "teloxide_utf16_verification.model_drop_disposition"
+items = [
+  "crate::model_drop_disposition",
+  "crate::cache_policy::MutationDisposition",
+  "crate::cache_policy::drop_disposition",
+]
+label = "refines"
+spec = "cache_invalidation_spec.drop_disposition"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

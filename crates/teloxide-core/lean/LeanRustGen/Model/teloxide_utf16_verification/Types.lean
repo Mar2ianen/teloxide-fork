@@ -20,6 +20,14 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::cache_policy::MutationDisposition]
+    Source: 'src/cache_policy.rs', lines 17:0-31:1 -/
+@[discriminant isize]
+inductive cache_policy.MutationDisposition where
+| Applied : cache_policy.MutationDisposition
+| NotApplied : cache_policy.MutationDisposition
+| Indeterminate : cache_policy.MutationDisposition
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode]
     Source: 'src/ephemeral_address_policy.rs', lines 2:0-7:1 -/
 @[discriminant isize]

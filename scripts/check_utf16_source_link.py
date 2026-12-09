@@ -93,6 +93,10 @@ EXPECTED_LINKS = {
         "../../../crates/teloxide/src/utils/command/help_username.rs",
         "crates/teloxide/src/utils/command/help_username.rs",
     ),
+    "inaccessible_message_policy.rs": (
+        "../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+        "crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+    ),
 }
 
 

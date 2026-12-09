@@ -313,3 +313,14 @@ items = ["crate::model_renderer_html_escape_kind", "crate::renderer_literal_poli
 label = "refines"
 spec = "renderer_literal_policy_spec.html_escape_kind"
 axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[obligation]]
+rust_model = "crate::model_inaccessible_message"
+lean_model = "teloxide_utf16_verification.model_inaccessible_message"
+items = [
+  "crate::inaccessible_message_policy::is_inaccessible",
+  "crate::model_inaccessible_message",
+]
+label = "refines"
+spec = "inaccessible_message_spec.is_inaccessible"
+axioms = ["propext", "Classical.choice", "Quot.sound"]

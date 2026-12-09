@@ -42,6 +42,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Serialize the required `date: 0` discriminator for `InaccessibleMessage`, so
+  `MaybeInaccessibleMessage` and the messages containing it round-trip.
+
 - A cancelled read from a cloned reader-backed `InputFile` now returns an I/O
   error to the other uploads instead of leaving them pending. The last clone
   also reuses an already buffered upload instead of reading again from EOF.

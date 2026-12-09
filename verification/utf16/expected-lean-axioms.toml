@@ -437,3 +437,7 @@ axioms = []
 [[theorem]]
 name = "Teloxide.RendererLiteral.html_non_ascii"
 axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_inaccessible_message.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]

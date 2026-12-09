@@ -6,6 +6,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_em
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.inaccessible_message_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
@@ -195,3 +196,9 @@ def teloxide_utf16_verification.model_renderer_markdown_reserved.impl : type_of%
 def teloxide_utf16_verification.model_renderer_html_escape_kind.impl : type_of% @renderer_literal_policy_spec.html_escape_kind := @renderer_literal_policy_spec.html_escape_kind
 
 @[csimp] theorem teloxide_utf16_verification.model_renderer_html_escape_kind.csimp : @renderer_literal_policy_spec.html_escape_kind = @teloxide_utf16_verification.model_renderer_html_escape_kind.impl := rfl
+
+/-- `inaccessible_message_spec.is_inaccessible` runs the Rust function `crate::model_inaccessible_message`: `teloxide_utf16_verification.model_inaccessible_message.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_inaccessible_message(_)"]
+def teloxide_utf16_verification.model_inaccessible_message.impl : type_of% @inaccessible_message_spec.is_inaccessible := @inaccessible_message_spec.is_inaccessible
+
+@[csimp] theorem teloxide_utf16_verification.model_inaccessible_message.csimp : @inaccessible_message_spec.is_inaccessible = @teloxide_utf16_verification.model_inaccessible_message.impl := rfl

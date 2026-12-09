@@ -94,3 +94,6 @@ def teloxide_utf16_verification.model_renderer_markdown_reserved.rs : type_of% @
 
 @[extern "rs:crate::model_renderer_html_escape_kind(_)"]
 def teloxide_utf16_verification.model_renderer_html_escape_kind.rs : type_of% @teloxide_utf16_verification.model_renderer_html_escape_kind := @teloxide_utf16_verification.model_renderer_html_escape_kind
+
+@[extern "rs:crate::model_inaccessible_message(_)"]
+def teloxide_utf16_verification.model_inaccessible_message.rs : type_of% @teloxide_utf16_verification.model_inaccessible_message := @teloxide_utf16_verification.model_inaccessible_message

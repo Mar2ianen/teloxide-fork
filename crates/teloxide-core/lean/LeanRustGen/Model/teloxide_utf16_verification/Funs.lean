@@ -88,6 +88,17 @@ def help_username.replace_help_username
   := do
   ok from_me
 
+/-- [teloxide_utf16_verification::inaccessible_message_policy::INACCESSIBLE_DATE]
+    Source: 'src/inaccessible_message_policy.rs', lines 9:0-9:44 -/
+@[global_simps, irreducible]
+def inaccessible_message_policy.INACCESSIBLE_DATE : Std.I64 := 0#i64
+
+/-- [teloxide_utf16_verification::inaccessible_message_policy::is_inaccessible]:
+    Source: 'src/inaccessible_message_policy.rs', lines 13:0-15:1 -/
+def inaccessible_message_policy.is_inaccessible
+  (timestamp : Std.I64) : Result Bool := do
+  ok (timestamp = inaccessible_message_policy.INACCESSIBLE_DATE)
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -1512,5 +1523,11 @@ def renderer_literal_policy.html_escape_kind
     Visibility: public -/
 def model_renderer_html_escape_kind (scalar : Std.U32) : Result Std.U8 := do
   renderer_literal_policy.html_escape_kind scalar
+
+/-- [teloxide_utf16_verification::model_inaccessible_message]:
+    Source: 'src/lib.rs', lines 674:0-676:1
+    Visibility: public -/
+def model_inaccessible_message (timestamp : Std.I64) : Result Bool := do
+  inaccessible_message_policy.is_inaccessible timestamp
 
 end teloxide_utf16_verification

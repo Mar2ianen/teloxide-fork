@@ -305,6 +305,7 @@ mod giveaway_completed;
 mod giveaway_created;
 mod giveaway_winners;
 mod inaccessible_message;
+mod inaccessible_message_policy;
 mod inline_keyboard_button;
 mod inline_keyboard_markup;
 mod inline_query_results_button;

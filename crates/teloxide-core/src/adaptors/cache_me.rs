@@ -19,10 +19,22 @@ use crate::{
     types::*,
 };
 
+mod policy;
+
+use policy::{drop_disposition, invalidates_cache, MutationDisposition};
+
 /// `get_me` cache.
 ///
 /// Bot's user is hardly ever changed, so sometimes it's reasonable to cache
 /// response from `get_me` method.
+///
+/// Self-mutating methods invalidate the cache on every outcome that does not
+/// definitively answer whether the mutation was applied — and on every error
+/// outcome in general: the adaptor must stay usable with arbitrary user
+/// error types it cannot classify (see [`InvalidateOnSuccess`]), so any
+/// error, including a definitive Telegram refusal, is treated as
+/// potentially-applied. The cost is at most one extra `getMe` after a
+/// refused mutation; correctness is unaffected.
 #[derive(Clone, Debug)]
 pub struct CacheMe<B> {
     bot: B,
@@ -365,8 +377,24 @@ impl<R: Request<Payload = GetMe>> IntoFuture for CachedMeRequest<R> {
     }
 }
 
-/// Forwards a self-mutating method and invalidates the shared cache only after
-/// Telegram confirms success. Unsent or failed requests leave it untouched.
+/// Forwards a self-mutating method and invalidates the shared cache on every
+/// non-definitive outcome.
+///
+/// The cache is never *refreshed* from a mutation response: these methods
+/// return `True`, not `Me`, so there is nothing to refresh with. Instead the
+/// cached generation is dropped and the next `getMe` repopulates it from the
+/// server. The cache is dropped when the mutation was confirmed applied and
+/// on every error outcome — including definitive refusals, which the adaptor
+/// cannot recognize without a trait bound on the bot's arbitrary error type
+/// (see [`CacheMe`]). It is kept only when nothing was sent at all: a future
+/// dropped before its first poll never reached the wire.
+///
+/// Note on cancellation: dropping the future in flight invalidates the
+/// cache, but the underlying request may still complete server-side after
+/// the drop. A `getMe` issued later may then observe and cache the
+/// pre-mutation bot state, which stays cached until the next invalidation.
+/// The adaptor cannot observe such late completions, so freshness after a
+/// cancelled mutation is best-effort, not guaranteed.
 #[must_use = "Requests are lazy and do nothing unless sent"]
 pub struct InvalidateMeRequest<R: Request>(R, Arc<RwLock<Arc<OnceCell<Me>>>>);
 
@@ -379,11 +407,16 @@ where
     type SendRef = InvalidateOnSuccess<R::SendRef>;
 
     fn send(self) -> Self::Send {
-        InvalidateOnSuccess { inner: self.0.send(), cache: self.1 }
+        InvalidateOnSuccess { inner: self.0.send(), cache: self.1, started: false, resolved: false }
     }
 
     fn send_ref(&self) -> Self::SendRef {
-        InvalidateOnSuccess { inner: self.0.send_ref(), cache: Arc::clone(&self.1) }
+        InvalidateOnSuccess {
+            inner: self.0.send_ref(),
+            cache: Arc::clone(&self.1),
+            started: false,
+            resolved: false,
+        }
     }
 }
 
@@ -399,7 +432,10 @@ impl<R: Request> HasPayload for InvalidateMeRequest<R> {
     }
 }
 
-impl<R: Request> IntoFuture for InvalidateMeRequest<R> {
+impl<R> IntoFuture for InvalidateMeRequest<R>
+where
+    R: Request,
+{
     type Output = Result<crate::requests::Output<R>, R::Err>;
     type IntoFuture = InvalidateOnSuccess<R::Send>;
 
@@ -408,11 +444,17 @@ impl<R: Request> IntoFuture for InvalidateMeRequest<R> {
     }
 }
 
-#[pin_project::pin_project]
+#[pin_project::pin_project(PinnedDrop)]
 pub struct InvalidateOnSuccess<F> {
     #[pin]
     inner: F,
     cache: Arc<RwLock<Arc<OnceCell<Me>>>>,
+    // Plain bools, not Cell<bool>: Cell is not Sync, which would remove Sync
+    // from this publicly named future where the inner future was Sync. The
+    // fields are only accessed through the pin projection, which yields
+    // exclusive &mut access in poll and drop.
+    started: bool,
+    resolved: bool,
 }
 
 impl<F, T, E> Future for InvalidateOnSuccess<F>
@@ -423,13 +465,67 @@ where
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
+        *this.started = true;
         match this.inner.poll(cx) {
             Poll::Ready(Ok(result)) => {
-                *this.cache.write().unwrap() = Arc::new(OnceCell::new());
+                *this.resolved = true;
+                if invalidates_cache(MutationDisposition::Applied) {
+                    swap_generation(this.cache);
+                }
                 Poll::Ready(Ok(result))
             }
-            other => other,
+            Poll::Ready(Err(error)) => {
+                *this.resolved = true;
+                // The future's error type is the bot's arbitrary `Err`, which
+                // the adaptor cannot classify without a trait bound on every
+                // `Requester` user (an API break). Every error outcome is
+                // therefore treated as potentially-applied: correctness is
+                // preserved universally, at the cost of one extra `getMe`
+                // after a definitively refused mutation.
+                if invalidates_cache(MutationDisposition::Indeterminate) {
+                    swap_generation(this.cache);
+                }
+                Poll::Ready(Err(error))
+            }
+            Poll::Pending => Poll::Pending,
         }
+    }
+}
+
+/// Replaces the shared cache generation, dropping all cached responses.
+fn swap_generation(cache: &RwLock<Arc<OnceCell<Me>>>) {
+    *cache.write().unwrap() = Arc::new(OnceCell::new());
+}
+
+#[pin_project::pinned_drop]
+impl<F> PinnedDrop for InvalidateOnSuccess<F> {
+    fn drop(self: Pin<&mut Self>) {
+        let this = self.project();
+        if invalidates_cache(drop_disposition(*this.started, *this.resolved)) {
+            swap_generation(this.cache);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `InvalidateOnSuccess` must not lose `Sync` where the inner future has
+    /// it: the started/resolved flags are plain bools behind the pin
+    /// projection, not `Cell<bool>` (which is not `Sync`).
+    #[test]
+    fn invalidate_on_success_stays_sync() {
+        fn assert_sync<T: Sync>() {}
+        assert_sync::<InvalidateOnSuccess<std::future::Ready<Result<u8, std::io::Error>>>>();
+    }
+
+    #[test]
+    fn error_outcomes_are_treated_as_indeterminate() {
+        // The adaptor cannot classify arbitrary user error types without a
+        // trait bound on every `Requester` user, so any error outcome maps to
+        // `Indeterminate` and invalidates the cache.
+        assert!(invalidates_cache(MutationDisposition::Indeterminate));
     }
 }
 

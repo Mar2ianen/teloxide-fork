@@ -190,23 +190,23 @@ pub struct TransactionPartnerChat {
 pub struct AffiliateInfo {
     /// The bot or the user that received an affiliate commission if it was
     /// received by a bot or a user
-    affiliate_user: Option<User>,
+    pub affiliate_user: Option<User>,
 
     /// The chat that received an affiliate commission if it was received by a
     /// chat
-    affiliate_chat: Option<Chat>,
+    pub affiliate_chat: Option<Chat>,
 
     /// The number of Telegram Stars received by the affiliate for each 1000
     /// Telegram Stars received by the bot from referred users
-    commission_per_mille: u32,
+    pub commission_per_mille: u32,
 
     /// Integer amount of Telegram Stars received by the affiliate from the
     /// transaction, rounded to 0
-    amount: i32, // Can be negative for refunds
+    pub amount: i32, // Can be negative for refunds
 
     /// The number of 1/1000000000 shares of Telegram Stars received by the
     /// affiliate
-    nanostar_amount: Option<i32>, // Can be negative for refunds
+    pub nanostar_amount: Option<i32>, // Can be negative for refunds
 }
 
 /// Describes the affiliate program that issued the affiliate commission

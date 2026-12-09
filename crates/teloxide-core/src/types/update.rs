@@ -1864,6 +1864,44 @@ mod test {
     }
 
     #[test]
+    fn mentioned_users_includes_invite_link_creator_in_member_updates() {
+        let update = |field: &str, creator: u64| {
+            format!(
+                r#"{{
+                    "update_id": 1,
+                    "{field}": {{
+                        "chat": {{"id": -100, "title": "group", "type": "supergroup"}},
+                        "from": {{"id": 1, "is_bot": false, "first_name": "performer"}},
+                        "date": 1,
+                        "old_chat_member": {{
+                            "user": {{"id": 2, "is_bot": false, "first_name": "old"}},
+                            "status": "member"
+                        }},
+                        "new_chat_member": {{
+                            "user": {{"id": 3, "is_bot": false, "first_name": "new"}},
+                            "status": "member"
+                        }},
+                        "invite_link": {{
+                            "invite_link": "https://t.me/+invite",
+                            "creator": {{"id": {creator}, "is_bot": false, "first_name": "creator"}},
+                            "creates_join_request": false,
+                            "is_primary": false,
+                            "is_revoked": false
+                        }}
+                    }}
+                }}"#
+            )
+        };
+
+        for (field, creator) in [("my_chat_member", 4), ("chat_member", 5)] {
+            let update: Update = serde_json::from_str(&update(field, creator)).unwrap();
+            let ids: Vec<_> = update.mentioned_users().map(|user| user.id).collect();
+
+            assert_eq!(ids, [UserId(1), UserId(3), UserId(creator)], "{field}");
+        }
+    }
+
+    #[test]
     fn mentioned_users_includes_direct_update_users() {
         let business = r#"{
             "update_id": 1,

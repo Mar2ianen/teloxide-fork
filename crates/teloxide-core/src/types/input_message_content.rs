@@ -69,7 +69,7 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                 let mut seen = HashSet::new();
                 let mut rich = None;
                 let human_readable = self.human_readable;
-                while let Some(key) = map.next_key::<String>()? {
+                while let Some(key) = map.next_key::<super::wire_decode::Key<'de>>()? {
                     if !seen.insert(key.clone()) {
                         return Err(de::Error::custom("duplicate decoded JSON object key"));
                     }
@@ -110,7 +110,7 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                             value
                         }
                     };
-                    fields.insert(key, value);
+                    fields.insert(key.into_owned(), value);
                 }
 
                 let has = |key: &str| fields.contains_key(key);
@@ -171,7 +171,8 @@ impl<'de> Deserialize<'de> for InputMessageContent {
         }
 
         let human_readable = deserializer.is_human_readable();
-        deserializer.deserialize_map(ContentVisitor { human_readable })
+        // Self-describing formats can expose both map and struct syntax.
+        deserializer.deserialize_any(ContentVisitor { human_readable })
     }
 }
 impl InputFileLike for InputMessageContent {

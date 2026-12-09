@@ -201,7 +201,8 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: MapAccess<'de>,
     {
         let mut values = serde_json::Map::new();
-        while let Some(key) = object.next_key::<String>()? {
+        while let Some(key) = object.next_key::<super::wire_decode::Key<'de>>()? {
+            let key = key.into_owned();
             if values.contains_key(&key) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }

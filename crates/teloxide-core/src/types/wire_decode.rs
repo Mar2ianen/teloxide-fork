@@ -520,7 +520,8 @@ impl<'de> Visitor<'de> for CapturedVisitor {
         let mut seen = HashSet::new();
         let flavor = std::cell::Cell::new(false);
         let mut owned_string = false;
-        while let Some(key) = object.next_key::<String>()? {
+        while let Some(key) = object.next_key::<Key<'de>>()? {
+            let key = key.into_owned();
             if !seen.insert(key.clone()) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }

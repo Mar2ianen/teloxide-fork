@@ -28,6 +28,19 @@ names. See [#296](https://github.com/Mar2ianen/teloxide-fork/pull/296).
   in the parse mode you actually send instead. See
   [#153](https://github.com/Mar2ianen/teloxide-fork/pull/153).
 
+### teloxide — explicit entities and reply keyboard styles
+
+- `DefaultParseMode` no longer adds a default parse mode alongside an
+  explicitly supplied entity list, even if the list is empty. Omit the list
+  to use the adaptor default; set an explicit parse mode if your request
+  needs one. An explicitly set parse mode is unchanged. See
+  [#102](https://github.com/Mar2ianen/teloxide-fork/pull/102).
+- Invalid outgoing styles on ordinary reply keyboards now fail local request
+  validation, with the keyboard row and button in the error. Use a documented
+  Bot API style or omit the style. This does not narrow incoming style
+  deserialization or change Rich buttons. See
+  [#97](https://github.com/Mar2ianen/teloxide-fork/pull/97).
+
 ### teloxide-core — persisted numbers and webhook metadata
 
 - `Percentage` accepts only `0..=100` on decode.

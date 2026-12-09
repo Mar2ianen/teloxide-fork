@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Dialogue::get_or_default_atomic`. Existing `Storage` implementations and
   dialogue handlers retain their existing behavior.
 
+- The opt-in `typed-reply-filter` feature adds `Message::filter_reply_to_message_typed`.
+  It keeps the update's own `Message` and injects the replied-to message as
+  `ReplyToMessage`. The legacy `filter_reply_to_message` still injects the
+  replied-to message as `Message`.
+
 ### Changed
 
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

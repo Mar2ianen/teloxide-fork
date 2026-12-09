@@ -357,6 +357,8 @@ where
             admission_attempts: Arc::new(std::sync::atomic::AtomicUsize::new(0)),
             workers: HashMap::new(),
             default_worker: None,
+            #[cfg(feature = "ctrlc_handler")]
+            ctrlc_task: None,
             current_number_of_active_workers: Default::default(),
             max_number_of_active_workers: Default::default(),
         };
@@ -416,6 +418,12 @@ pub struct Dispatcher<R, Err, Key> {
     worker_factory: Option<fn(WorkerDeps<Err>) -> Worker>,
 
     state: ShutdownToken,
+
+    /// Owned ctrl_c listener task (see `setup_ctrlc_handler_inner`); aborted
+    /// when the dispatcher is dropped so signal listeners do not accumulate
+    /// across create/destroy cycles on a live runtime.
+    #[cfg(feature = "ctrlc_handler")]
+    ctrlc_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// An update together with the permit that counts it against the global
@@ -948,23 +956,46 @@ where
 impl<R, Err, Key> Dispatcher<R, Err, Key> {
     #[cfg(feature = "ctrlc_handler")]
     fn setup_ctrlc_handler_inner(&mut self) {
-        let token = self.state.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::signal::ctrl_c().await.expect("Failed to listen for ^C");
+        self.ctrlc_task = Some(spawn_ctrlc_task(self.state.clone(), tokio::signal::ctrl_c));
+    }
+}
 
-                match token.shutdown() {
-                    Ok(f) => {
-                        log::info!("^C received, trying to shutdown the dispatcher...");
-                        f.await;
-                        log::info!("dispatcher is shutdown...");
-                    }
-                    Err(_) => {
-                        log::info!("^C received, the dispatcher isn't running, ignoring the signal")
-                    }
+/// Spawns the ctrl_c listener loop owned by a `Dispatcher`.
+///
+/// The signal future is produced by `signal` on every iteration; production
+/// passes `tokio::signal::ctrl_c`, tests inject a fake source. Aborting the
+/// returned handle (done by `Dispatcher`'s `Drop`) ends the loop without
+/// touching process-level signal registration.
+#[cfg(feature = "ctrlc_handler")]
+fn spawn_ctrlc_task<F, Fut>(token: ShutdownToken, mut signal: F) -> tokio::task::JoinHandle<()>
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: Future<Output = std::io::Result<()>> + Send + 'static,
+{
+    tokio::spawn(async move {
+        loop {
+            signal().await.expect("Failed to listen for ^C");
+
+            match token.shutdown() {
+                Ok(f) => {
+                    log::info!("^C received, trying to shutdown the dispatcher...");
+                    f.await;
+                    log::info!("dispatcher is shutdown...");
+                }
+                Err(_) => {
+                    log::info!("^C received, the dispatcher isn't running, ignoring the signal")
                 }
             }
-        });
+        }
+    })
+}
+
+impl<R, Err, Key> Drop for Dispatcher<R, Err, Key> {
+    fn drop(&mut self) {
+        #[cfg(feature = "ctrlc_handler")]
+        if let Some(handle) = &self.ctrlc_task {
+            handle.abort();
+        }
     }
 }
 
@@ -2979,5 +3010,57 @@ mod tests {
         assert_eq!(handler_state.running, 0);
 
         server.stop();
+    }
+    #[cfg(feature = "ctrlc_handler")]
+    #[tokio::test]
+    async fn ctrlc_task_shuts_down_on_injected_signal() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+
+        let calls = Arc::new(AtomicUsize::new(0));
+        let handle = spawn_ctrlc_task(token.clone(), move || {
+            let calls = Arc::clone(&calls);
+            async move {
+                if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                    Ok(())
+                } else {
+                    std::future::pending().await
+                }
+            }
+        });
+
+        for _ in 0..100 {
+            if token.is_shutting_down() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(token.is_shutting_down(), "ctrl-c task must request shutdown");
+
+        handle.abort();
+        assert!(handle.await.is_err(), "aborted ctrl-c task must end as cancelled");
+    }
+
+    #[cfg(feature = "ctrlc_handler")]
+    #[tokio::test]
+    async fn dispatcher_drop_aborts_ctrlc_task() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let dispatcher = Dispatcher::builder(Bot::new("test"), panicking_handler(seen))
+            .enable_ctrlc_handler()
+            .build();
+        let abort_handle =
+            dispatcher.ctrlc_task.as_ref().expect("ctrl-c task must be spawned").abort_handle();
+
+        drop(dispatcher);
+
+        for _ in 0..100 {
+            if abort_handle.is_finished() {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+        assert!(abort_handle.is_finished(), "ctrl-c task must end with its dispatcher");
     }
 }

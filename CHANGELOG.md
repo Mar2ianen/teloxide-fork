@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Local Bot API file downloads now recognize the IPv6 loopback host
+  (`[::1]`) through typed URL host matching, matching the existing
+  `127.0.0.1`/`localhost` local-file branch without broadening it.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

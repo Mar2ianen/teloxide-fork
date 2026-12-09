@@ -25,6 +25,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `UniqueJsonValue` no longer reconstructs literal
+  `{"$serde_json::private::Number": "..."}` objects into numbers when they
+  arrive from a text stream, so unknown extension objects keep their shape
+  and typed numeric fields reject marker-shaped input (the same class
+  already fixed for `UpdateId`). Genuine `arbitrary_precision` numbers are
+  still preserved.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

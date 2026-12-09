@@ -9,6 +9,14 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "polling_subscription.rs": (
+        "../../../crates/teloxide/src/update_listeners/polling/subscription.rs",
+        "crates/teloxide/src/update_listeners/polling/subscription.rs",
+    ),
+    "renderer_literal_policy.rs": (
+        "../../../crates/teloxide/src/utils/render/literal_policy.rs",
+        "crates/teloxide/src/utils/render/literal_policy.rs",
+    ),
     "chat_permissions_inheritance.rs": (
         "../../../crates/teloxide-core/src/types/chat_permissions_inheritance.rs",
         "crates/teloxide-core/src/types/chat_permissions_inheritance.rs",
@@ -84,6 +92,10 @@ EXPECTED_LINKS = {
     "help_username.rs": (
         "../../../crates/teloxide/src/utils/command/help_username.rs",
         "crates/teloxide/src/utils/command/help_username.rs",
+    ),
+    "percentage_policy.rs": (
+        "../../../crates/teloxide-core/src/types/percentage/percentage_policy.rs",
+        "crates/teloxide-core/src/types/percentage/percentage_policy.rs",
     ),
 }
 

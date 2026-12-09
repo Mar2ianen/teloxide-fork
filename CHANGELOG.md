@@ -7,8 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+
 - `BotMessagesExt::try_iter_star_transactions` reports pagination errors instead of treating them as the end of the stream (opt in with `star-transaction-stream`).
 
+- Opt-in `atomic-dialogue-storage`: conditional insert without overwriting an
+  existing dialogue, and explicit atomic initialization via
+  `Dialogue::get_or_default_atomic`. Existing `Storage` implementations and
+  dialogue handlers retain their existing behavior.
+
+- The opt-in `typed-reply-filter` feature adds `Message::filter_reply_to_message_typed`.
+  It keeps the update's own `Message` and injects the replied-to message as
+  `ReplyToMessage`. The legacy `filter_reply_to_message` still injects the
+  replied-to message as `Message`.
 
 ### Changed
 
@@ -36,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `teloxide-core` `Percentage` deserialization now rejects values outside the
+  documented `0..=100` range.
+- Escape literal text in HTML and MarkdownV2 even when `Renderer` has no
+  renderable entities. Do not pre-escape text passed to `Renderer`.
 - Command help no longer panics when the `get_me` response omits the bot username.
 - `Renderer` equality now compares formatting kinds and payloads, including link URLs,
   mention IDs, code languages, custom emoji IDs, and date-time values and formats.
@@ -49,6 +63,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `D: Default` bound and legacy behavior; with a nondeterministic `Default`,
   the value returned by that method can differ from the value stored.
 - Render nested message entities in containment order when they share a boundary.
+- Command parsing no longer panics when a literal custom prefix contains
+  whitespace. The plain helper rejects empty command names; both it and
+  derived `BotCommands` reject empty or repeated `@` bot suffixes instead of
+  accepting a truncated address. `WrongBotName` includes the full invalid
+  suffix. The derive still splits arguments using its configured
+  `command_separator`; prefixes that overlap that separator are unchanged.
+
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without

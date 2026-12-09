@@ -24,6 +24,9 @@ default = ["native-tls", "ctrlc_handler", "teloxide-core/default"]
 # Existing downstream crates still request this feature explicitly.
 outbound = []
 
+# Opt-in injection of replied-to messages under a distinct dependency type.
+typed-reply-filter = []
+
 # Optional runtime layers that are useful to applications but are not part of
 # the core Telegram transport.
 drafter = ["tokio/sync", "tokio/time", "tokio/macros"]
@@ -51,6 +54,8 @@ postgres-storage-nativetls = [
 ]
 postgres-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
 redis-storage = ["deadpool-redis"]
+# Opt-in atomic conditional dialogue initialization.
+atomic-dialogue-storage = []
 
 cbor-serializer = ["serde_cbor"]
 bincode-serializer = ["bincode"]

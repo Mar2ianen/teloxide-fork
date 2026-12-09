@@ -75,6 +75,36 @@ where
     }
 }
 
+#[cfg(feature = "atomic-dialogue-storage")]
+impl<D> super::AtomicStorage<D> for InMemStorage<D>
+where
+    D: Clone + Send + 'static,
+{
+    fn insert_dialogue_if_absent(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        dialogue: D,
+    ) -> BoxFuture<'static, Result<bool, Self::Error>>
+    where
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            let inserted = {
+                use std::collections::hash_map::Entry;
+                let mut map = self.map.lock().await;
+                match map.entry(chat_id) {
+                    Entry::Vacant(entry) => {
+                        entry.insert(dialogue);
+                        true
+                    }
+                    Entry::Occupied(_) => false,
+                }
+            };
+            Ok(inserted)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::{Mutex as ProbeMutex, Weak};
@@ -157,5 +187,23 @@ mod tests {
             storage.remove_dialogue(chat).await,
             Err(InMemStorageError::DialogueNotFound)
         ));
+    }
+
+    #[cfg(feature = "atomic-dialogue-storage")]
+    #[tokio::test]
+    async fn rejected_insert_drops_candidate_after_unlock() {
+        use crate::dispatching::dialogue::AtomicStorage;
+
+        let storage = InMemStorage::new();
+        let chat = ChatId(1);
+        let (stored, stored_drop) = probe(&storage, chat, 1);
+        let (rejected, rejected_drop) = probe(&storage, chat, 2);
+
+        assert!(Arc::clone(&storage).insert_dialogue_if_absent(chat, stored).await.unwrap());
+        assert!(!Arc::clone(&storage).insert_dialogue_if_absent(chat, rejected).await.unwrap());
+
+        assert_eq!(*rejected_drop.lock().unwrap(), Observation::Present(1));
+        assert_eq!(*stored_drop.lock().unwrap(), Observation::NotDropped);
+        assert!(Arc::ptr_eq(&storage.map.lock().await[&chat].observed, &stored_drop));
     }
 }

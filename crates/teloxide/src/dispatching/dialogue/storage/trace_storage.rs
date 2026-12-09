@@ -52,9 +52,11 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            let to = format!("{dialogue:#?}");
+            let rendered = log::log_enabled!(log::Level::Trace).then(|| format!("{dialogue:#?}"));
             <S as Storage<D>>::update_dialogue(self.inner.clone(), chat_id, dialogue).await?;
-            log::trace!("Updated a dialogue #{chat_id}: {to:#?}");
+            if let Some(rendered) = rendered {
+                log::trace!("Updated a dialogue #{chat_id}: {rendered}");
+            }
             Ok(())
         })
     }
@@ -65,5 +67,27 @@ where
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
         log::trace!("Requested a dialogue #{chat_id}");
         <S as Storage<D>>::get_dialogue(self.inner.clone(), chat_id)
+    }
+}
+
+#[cfg(feature = "atomic-dialogue-storage")]
+impl<S, D> super::AtomicStorage<D> for TraceStorage<S>
+where
+    D: Debug,
+    S: super::AtomicStorage<D> + Send + Sync + 'static,
+{
+    fn insert_dialogue_if_absent(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        dialogue: D,
+    ) -> BoxFuture<'static, Result<bool, Self::Error>>
+    where
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            let inserted = self.inner.clone().insert_dialogue_if_absent(chat_id, dialogue).await?;
+            log::trace!("Conditional dialogue insertion #{chat_id}: inserted={inserted}");
+            Ok(inserted)
+        })
     }
 }

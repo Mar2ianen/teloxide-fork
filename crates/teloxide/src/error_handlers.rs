@@ -139,10 +139,12 @@ impl<E> ErrorHandler<E> for IgnoringErrorHandler {
 /// # }
 /// ```
 ///
-/// ```compile_fail
-/// use teloxide::dispatching::{ErrorHandler, IgnoringErrorHandlerSafe};
+/// An ordinary error cannot be passed to this handler:
 ///
-/// IgnoringErrorHandlerSafe.handle_error(0);
+/// ```compile_fail
+/// use teloxide::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
+///
+/// let _future = IgnoringErrorHandlerSafe::new().handle_error(0_u8);
 /// ```
 ///
 /// [`!`]: https://doc.rust-lang.org/std/primitive.never.html

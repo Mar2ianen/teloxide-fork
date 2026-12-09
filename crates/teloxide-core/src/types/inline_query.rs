@@ -40,7 +40,7 @@ pub struct InlineQuery {
     /// Sender location, only for bots that request user location.
     pub location: Option<Location>,
 
-    /// Text of the query (up to 512 characters).
+    /// Text of the query (up to 256 characters).
     pub query: String,
 
     /// Offset of the results to be returned, can be controlled by the bot.

@@ -15,6 +15,9 @@ generated_external_axioms = [
 # refinement theorems below; their axiom dependencies therefore flow into
 # those theorem results.
 transitively_audited_private_theorems = [
+  "Teloxide.RendererLiteral.backslashReserved",
+  "Teloxide.RendererLiteral.markdownStep",
+  "Teloxide.RendererLiteral.htmlStep",
   "teloxide_utf16_verification.odd_non_slash_cons",
   "teloxide_utf16_verification.odd_slash_cons",
   "teloxide_utf16_verification.result_eq_ok_of_separator_spec",
@@ -438,3 +441,51 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_replace_help_username.proof.refines"
 axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.failed_preserves"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.shutdown_preserves"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.acknowledged_clears"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.cleared_stays_clear"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_subscription.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.markdown_roundtrip"
+axioms = ["propext", "Quot.sound"]
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.html_roundtrip"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.markdown_non_ascii"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.RendererLiteral.html_non_ascii"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_percentage_checked_value.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]

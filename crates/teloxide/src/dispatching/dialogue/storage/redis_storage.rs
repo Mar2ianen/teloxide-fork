@@ -113,3 +113,28 @@ where
         })
     }
 }
+
+#[cfg(feature = "atomic-dialogue-storage")]
+impl<S, D> super::AtomicStorage<D> for RedisStorage<S>
+where
+    S: Send + Sync + Serializer<D> + 'static,
+    D: Send + Serialize + DeserializeOwned + 'static,
+    <S as Serializer<D>>::Error: Debug + Display,
+{
+    fn insert_dialogue_if_absent(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        dialogue: D,
+    ) -> BoxFuture<'static, Result<bool, Self::Error>>
+    where
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            let bytes =
+                self.serializer.serialize(&dialogue).map_err(RedisStorageError::SerdeError)?;
+            let mut conn = self.pool.get().await?;
+            let inserted = conn.set_nx::<_, _, bool>(chat_id.0, bytes).await?;
+            Ok(inserted)
+        })
+    }
+}

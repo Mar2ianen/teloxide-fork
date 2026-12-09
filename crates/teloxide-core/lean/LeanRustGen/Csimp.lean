@@ -13,7 +13,10 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
@@ -187,3 +190,27 @@ def teloxide_utf16_verification.model_chat_permissions.impl : type_of% @chat_per
 def teloxide_utf16_verification.model_replace_help_username.impl : type_of% @help_username_spec.replace := @help_username_spec.replace
 
 @[csimp] theorem teloxide_utf16_verification.model_replace_help_username.csimp : @help_username_spec.replace = @teloxide_utf16_verification.model_replace_help_username.impl := rfl
+
+/-- `polling_subscription_spec.after_response` runs the Rust function `crate::model_polling_subscription`: `teloxide_utf16_verification.model_polling_subscription.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_subscription(_,_,_)"]
+def teloxide_utf16_verification.model_polling_subscription.impl : type_of% @polling_subscription_spec.after_response := @polling_subscription_spec.after_response
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_subscription.csimp : @polling_subscription_spec.after_response = @teloxide_utf16_verification.model_polling_subscription.impl := rfl
+
+/-- `renderer_literal_policy_spec.markdown_reserved` runs the Rust function `crate::model_renderer_markdown_reserved`: `teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_renderer_markdown_reserved(_)"]
+def teloxide_utf16_verification.model_renderer_markdown_reserved.impl : type_of% @renderer_literal_policy_spec.markdown_reserved := @renderer_literal_policy_spec.markdown_reserved
+
+@[csimp] theorem teloxide_utf16_verification.model_renderer_markdown_reserved.csimp : @renderer_literal_policy_spec.markdown_reserved = @teloxide_utf16_verification.model_renderer_markdown_reserved.impl := rfl
+
+/-- `renderer_literal_policy_spec.html_escape_kind` runs the Rust function `crate::model_renderer_html_escape_kind`: `teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_renderer_html_escape_kind(_)"]
+def teloxide_utf16_verification.model_renderer_html_escape_kind.impl : type_of% @renderer_literal_policy_spec.html_escape_kind := @renderer_literal_policy_spec.html_escape_kind
+
+@[csimp] theorem teloxide_utf16_verification.model_renderer_html_escape_kind.csimp : @renderer_literal_policy_spec.html_escape_kind = @teloxide_utf16_verification.model_renderer_html_escape_kind.impl := rfl
+
+/-- `percentage_spec.checked_value` runs the Rust function `crate::model_percentage_checked_value`: `teloxide_utf16_verification.model_percentage_checked_value.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_percentage_checked_value(_)"]
+def teloxide_utf16_verification.model_percentage_checked_value.impl : type_of% @percentage_spec.checked_value := @percentage_spec.checked_value
+
+@[csimp] theorem teloxide_utf16_verification.model_percentage_checked_value.csimp : @percentage_spec.checked_value = @teloxide_utf16_verification.model_percentage_checked_value.impl := rfl

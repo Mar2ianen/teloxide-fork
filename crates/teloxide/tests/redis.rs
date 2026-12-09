@@ -1,3 +1,6 @@
+#[cfg(feature = "atomic-dialogue-storage")]
+mod atomic_dialogue;
+
 use std::{
     fmt::{Debug, Display},
     sync::Arc,
@@ -43,6 +46,18 @@ async fn test_redis_cbor() {
     test_redis(storage).await;
 }
 
+#[cfg(feature = "atomic-dialogue-storage")]
+#[tokio::test]
+#[cfg_attr(not(CI_REDIS), ignore)]
+async fn atomic_initializers_agree_across_redis_pools() {
+    use teloxide::dispatching::dialogue::serializer::Json;
+
+    let first = RedisStorage::open("redis://127.0.0.1:7777", Json).await.unwrap();
+    let second = RedisStorage::open("redis://127.0.0.1:7777", Json).await.unwrap();
+    let chat = ChatId(i64::from(std::process::id()) + 9_001_900);
+    atomic_dialogue::assert_competing_initializers(first, second, chat).await;
+}
+
 type Dialogue = String;
 
 macro_rules! test_dialogues {
@@ -59,6 +74,9 @@ where
     <S as Serializer<Dialogue>>::Error: Debug + Display,
 {
     test_dialogues!(storage, None, None, None);
+
+    #[cfg(feature = "atomic-dialogue-storage")]
+    atomic_dialogue::assert_atomic_contract(storage.clone()).await;
 
     Arc::clone(&storage).update_dialogue(ChatId(1), "ABC".to_owned()).await.unwrap();
     Arc::clone(&storage).update_dialogue(ChatId(11), "DEF".to_owned()).await.unwrap();

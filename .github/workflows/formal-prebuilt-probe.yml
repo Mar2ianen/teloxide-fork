@@ -122,7 +122,7 @@ jobs:
           export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
           { rustc --version --verbose; cargo --version; elan --version; } | cmp - "$out/tool-versions.txt"
           command -v aeneas
-          charon --version
+          charon --help >/dev/null
           test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:

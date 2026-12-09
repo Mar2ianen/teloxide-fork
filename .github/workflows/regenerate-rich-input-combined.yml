@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 4
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           extra_nix_config: |
@@ -42,9 +42,9 @@ jobs:
 
       - name: Apply exact authored candidate
         run: |
-          test "$(git rev-parse HEAD~2)" = 2f6ded80c981919b83861b3ad40d483fc9ef720b
+          test "$(git rev-parse HEAD~3)" = 2f6ded80c981919b83861b3ad40d483fc9ef720b
           git apply --index .github/diagnostics/rich-input-combined-port.patch
-          git restore --staged --source=HEAD~2 .github/workflows/regenerate-rich-input-combined.yml .github/diagnostics/rich-input-combined-port.patch
+          git restore --staged --source=HEAD~3 .github/workflows/regenerate-rich-input-combined.yml .github/diagnostics/rich-input-combined-port.patch
           test "$(git write-tree)" = 1ec095f601db4e7e4ced45062a87f304fe92e1b1
           git add .github/workflows/regenerate-rich-input-combined.yml .github/diagnostics/rich-input-combined-port.patch
       - name: Regenerate and validate pinned Aeneas evidence

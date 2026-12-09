@@ -7,15 +7,22 @@
 //!
 //! The common path streams the payload from the original deserializer. Scalar
 //! prefixes of a late tag are replayed; a container-valued prefix is rebuilt
-//! as raw JSON text (or as a duplicate-checked value for non-human-readable
-//! inputs). This fallback does not define a second wire schema.
+//! (raw JSON text for the JSON-capable capture, a duplicate-checked generic
+//! value for typed capture). This fallback does not define a second wire
+//! schema. Typed capture reads schema-known fields with their concrete types
+//! before buffering, so it stays format-generic: JSON `arbitrary_precision`
+//! numbers and literal marker objects keep their distinct outcomes because
+//! the numeric fields are never routed through a generic `any` capture.
 //!
 //! Input that was already materialized into [`serde_json::Value`] cannot
 //! recover distinctions which `serde_json` itself normalized, such as
 //! arbitrary-precision marker objects.
 
 use serde::{
-    de::{self, DeserializeOwned, DeserializeSeed, MapAccess, Visitor},
+    de::{
+        self, DeserializeOwned, DeserializeSeed, EnumAccess, MapAccess, SeqAccess, Unexpected,
+        VariantAccess, Visitor,
+    },
     Deserialize, Deserializer,
 };
 use serde_json::{value::RawValue, Value};
@@ -24,6 +31,7 @@ use std::{
     fmt,
     hash::{Hash, Hasher},
     marker::PhantomData,
+    vec,
 };
 
 use super::unique_json_value::UniqueJsonValue;
@@ -225,11 +233,822 @@ impl<'de> Deserialize<'de> for RawOrValue {
     }
 }
 
+/// A field value captured generically from any Serde format.
+///
+/// Used by typed capture for schema-unknown fields. Numbers arrive as
+/// concrete integer/float visits on non-JSON formats; on the JSON path the
+/// schema-known numeric fields are read typed instead (see
+/// [`CaptureStrategy::TypedFields`]), so this capture never has to decide
+/// whether an `arbitrary_precision` marker map is a genuine number.
+#[derive(Debug)]
+pub(crate) enum CapturedValue {
+    Null,
+    Bool(bool),
+    I64(i64),
+    U64(u64),
+    F64(f64),
+    I128(i128),
+    U128(u128),
+    String(String),
+    Bytes(Vec<u8>),
+    Seq(Vec<CapturedValue>),
+    Map(Vec<(String, CapturedValue)>),
+}
+
+impl CapturedValue {
+    fn is_scalar(&self) -> bool {
+        matches!(
+            self,
+            Self::Null
+                | Self::Bool(_)
+                | Self::I64(_)
+                | Self::U64(_)
+                | Self::F64(_)
+                | Self::I128(_)
+                | Self::U128(_)
+                | Self::String(_)
+        )
+    }
+
+    fn unexpected(&self) -> Unexpected<'_> {
+        match self {
+            Self::Null => Unexpected::Unit,
+            Self::Bool(value) => Unexpected::Bool(*value),
+            Self::I64(value) => Unexpected::Signed(*value),
+            Self::U64(value) => Unexpected::Unsigned(*value),
+            Self::F64(value) => Unexpected::Float(*value),
+            Self::I128(_) => Unexpected::Other("i128"),
+            Self::U128(_) => Unexpected::Other("u128"),
+            Self::String(value) => Unexpected::Str(value),
+            Self::Bytes(value) => Unexpected::Bytes(value),
+            Self::Seq(_) => Unexpected::Seq,
+            Self::Map(_) => Unexpected::Map,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for CapturedValue {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(CapturedVisitor)
+    }
+}
+
+struct CapturedSeed;
+
+impl<'de> DeserializeSeed<'de> for CapturedSeed {
+    type Value = CapturedValue;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(CapturedVisitor)
+    }
+}
+
+/// Records whether a map value arrived as an owned `String` visit.
+///
+/// With `arbitrary_precision`, serde_json presents a genuine number token
+/// to generic visitors as a singleton marker map whose inner value comes
+/// from an owned-string deserializer (`visit_string`), while the same
+/// object written literally in JSON text arrives from the stream parser
+/// (`visit_borrowed_str`/`visit_str`). That observable difference is what
+/// lets generic capture reconstruct genuine numbers without accepting
+/// literal marker objects. If serde_json ever presents genuine inner
+/// values as borrowed strings, this fails closed: genuine numbers are then
+/// rejected in generic capture instead of literal markers being accepted.
+struct MapValueVisitor {
+    owned_string: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl<'de> Visitor<'de> for MapValueVisitor {
+    type Value = CapturedValue;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any value")
+    }
+
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_bool(value)
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_i64(value)
+    }
+
+    fn visit_i128<E: de::Error>(self, value: i128) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_i128(value)
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_u64(value)
+    }
+
+    fn visit_u128<E: de::Error>(self, value: u128) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_u128(value)
+    }
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_f64(value)
+    }
+
+    fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_borrowed_str(value)
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_str(value)
+    }
+
+    fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+        self.owned_string.set(true);
+        CapturedVisitor.visit_string(value)
+    }
+
+    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_bytes(value)
+    }
+
+    fn visit_byte_buf<E: de::Error>(self, value: Vec<u8>) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_byte_buf(value)
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_none()
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        CapturedVisitor.visit_unit()
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        CapturedVisitor.visit_some(deserializer)
+    }
+
+    fn visit_newtype_struct<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        CapturedVisitor.visit_newtype_struct(deserializer)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
+        CapturedVisitor.visit_seq(sequence)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, object: A) -> Result<Self::Value, A::Error> {
+        CapturedVisitor.visit_map(object)
+    }
+
+    fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Self::Value, A::Error> {
+        CapturedVisitor.visit_enum(data)
+    }
+}
+
+struct MapValueSeed {
+    owned_string: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl<'de> DeserializeSeed<'de> for MapValueSeed {
+    type Value = CapturedValue;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(MapValueVisitor { owned_string: self.owned_string })
+    }
+}
+
+struct CapturedVisitor;
+
+impl<'de> Visitor<'de> for CapturedVisitor {
+    type Value = CapturedValue;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("any value")
+    }
+
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
+        Ok(CapturedValue::Bool(value))
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+        Ok(CapturedValue::I64(value))
+    }
+
+    fn visit_i128<E: de::Error>(self, value: i128) -> Result<Self::Value, E> {
+        Ok(CapturedValue::I128(value))
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+        Ok(CapturedValue::U64(value))
+    }
+
+    fn visit_u128<E: de::Error>(self, value: u128) -> Result<Self::Value, E> {
+        Ok(CapturedValue::U128(value))
+    }
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+        Ok(CapturedValue::F64(value))
+    }
+
+    fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Self::Value, E> {
+        Ok(CapturedValue::String(value.to_owned()))
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        Ok(CapturedValue::String(value.to_owned()))
+    }
+
+    fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+        Ok(CapturedValue::String(value))
+    }
+
+    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+        Ok(CapturedValue::Bytes(value.to_owned()))
+    }
+
+    fn visit_byte_buf<E: de::Error>(self, value: Vec<u8>) -> Result<Self::Value, E> {
+        Ok(CapturedValue::Bytes(value))
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(CapturedValue::Null)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(CapturedValue::Null)
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        CapturedValue::deserialize(deserializer)
+    }
+
+    fn visit_newtype_struct<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        CapturedValue::deserialize(deserializer)
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut sequence: A) -> Result<Self::Value, A::Error> {
+        let mut values = Vec::with_capacity(sequence.size_hint().unwrap_or(0));
+        while let Some(value) = sequence.next_element_seed(CapturedSeed)? {
+            values.push(value);
+        }
+        Ok(CapturedValue::Seq(values))
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> Result<Self::Value, A::Error> {
+        let mut values = Vec::with_capacity(object.size_hint().unwrap_or(0));
+        let mut seen = HashSet::new();
+        let mut owned_string = false;
+        while let Some(key) = object.next_key::<String>()? {
+            if !seen.insert(key.clone()) {
+                return Err(de::Error::custom("duplicate decoded JSON object key"));
+            }
+            let flavor = std::rc::Rc::new(std::cell::Cell::new(false));
+            let value = object.next_value_seed(MapValueSeed { owned_string: flavor.clone() })?;
+            // Only the first entry's flavor is meaningful for the singleton
+            // reconstruction check below; later entries keep plain capture.
+            if values.is_empty() {
+                owned_string = flavor.get();
+            }
+            values.push((key, value));
+        }
+        // With `arbitrary_precision`, serde_json presents a genuine number
+        // token to generic visitors as a singleton marker map, while the
+        // same object written literally in JSON text is a plain map; the
+        // two differ in how the inner value is visited (see
+        // `MapValueVisitor`). Delegate reconstruction to serde_json (which
+        // owns the marker spelling) only for the genuine shape, so genuine
+        // numbers survive generic capture and literal marker objects stay
+        // maps that numeric fields reject on replay. Schema-known numeric
+        // fields are read typed instead (see `capture_typed`) regardless.
+        if values.len() == 1 && owned_string {
+            let map_value = captured_to_value(CapturedValue::Map(values));
+            if let Ok(number) = serde_json::Number::deserialize(&map_value) {
+                return Ok(captured_from_value(Value::Number(number)));
+            }
+            return Ok(captured_from_value(map_value));
+        }
+        Ok(CapturedValue::Map(values))
+    }
+
+    fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Self::Value, A::Error> {
+        // Only unit variants are captured (as their name), mirroring serde's
+        // own content buffering, which rejects wider enum input.
+        let (variant, access) = data.variant::<String>()?;
+        access.unit_variant()?;
+        Ok(CapturedValue::String(variant))
+    }
+}
+
+/// [`Deserializer`] over a captured value, carrying the caller's error type
+/// so replay failures surface in the enclosing format's error type.
+pub(crate) struct CapturedDeserializer<E>(CapturedValue, PhantomData<E>);
+
+impl<'de, E: de::Error> Deserializer<'de> for CapturedDeserializer<E> {
+    type Error = E;
+
+    fn deserialize_any<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+        match self.0 {
+            CapturedValue::Null => visitor.visit_unit(),
+            CapturedValue::Bool(value) => visitor.visit_bool(value),
+            CapturedValue::I64(value) => visitor.visit_i64(value),
+            CapturedValue::U64(value) => visitor.visit_u64(value),
+            CapturedValue::F64(value) => visitor.visit_f64(value),
+            CapturedValue::I128(value) => visitor.visit_i128(value),
+            CapturedValue::U128(value) => visitor.visit_u128(value),
+            CapturedValue::String(value) => visitor.visit_string(value),
+            CapturedValue::Bytes(value) => visitor.visit_byte_buf(value),
+            CapturedValue::Seq(values) => visitor
+                .visit_seq(CapturedSeqAccess { iter: values.into_iter(), error: PhantomData }),
+            CapturedValue::Map(values) => visitor.visit_map(CapturedMapAccess {
+                iter: values.into_iter(),
+                value: None,
+                error: PhantomData,
+            }),
+        }
+    }
+
+    fn deserialize_option<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+        match self.0 {
+            CapturedValue::Null => visitor.visit_none(),
+            value => visitor.visit_some(CapturedDeserializer(value, PhantomData)),
+        }
+    }
+
+    fn deserialize_enum<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        _variants: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, E> {
+        match self.0 {
+            CapturedValue::String(variant) => {
+                visitor.visit_enum(CapturedEnumAccess { variant, value: None, error: PhantomData })
+            }
+            CapturedValue::Map(mut entries) if entries.len() == 1 => {
+                let (variant, value) = entries.pop().expect("checked length");
+                visitor.visit_enum(CapturedEnumAccess {
+                    variant,
+                    value: Some(value),
+                    error: PhantomData,
+                })
+            }
+            other => Err(E::invalid_type(other.unexpected(), &"enum")),
+        }
+    }
+
+    fn deserialize_newtype_struct<V: Visitor<'de>>(
+        self,
+        _name: &'static str,
+        visitor: V,
+    ) -> Result<V::Value, E> {
+        visitor.visit_newtype_struct(self)
+    }
+
+    fn is_human_readable(&self) -> bool {
+        false
+    }
+
+    serde::forward_to_deserialize_any! {
+        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
+        identifier ignored_any
+    }
+}
+
+struct CapturedSeqAccess<E> {
+    iter: vec::IntoIter<CapturedValue>,
+    error: PhantomData<E>,
+}
+
+impl<'de, E: de::Error> SeqAccess<'de> for CapturedSeqAccess<E> {
+    type Error = E;
+
+    fn next_element_seed<T: DeserializeSeed<'de>>(
+        &mut self,
+        seed: T,
+    ) -> Result<Option<T::Value>, E> {
+        match self.iter.next() {
+            Some(value) => seed.deserialize(CapturedDeserializer(value, PhantomData)).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.iter.len())
+    }
+}
+
+struct CapturedMapAccess<E> {
+    iter: vec::IntoIter<(String, CapturedValue)>,
+    value: Option<CapturedValue>,
+    error: PhantomData<E>,
+}
+
+impl<'de, E: de::Error> MapAccess<'de> for CapturedMapAccess<E> {
+    type Error = E;
+
+    fn next_key_seed<K: DeserializeSeed<'de>>(&mut self, seed: K) -> Result<Option<K::Value>, E> {
+        match self.iter.next() {
+            Some((key, value)) => {
+                self.value = Some(value);
+                seed.deserialize(de::value::StringDeserializer::<E>::new(key)).map(Some)
+            }
+            None => Ok(None),
+        }
+    }
+
+    fn next_value_seed<V: DeserializeSeed<'de>>(&mut self, seed: V) -> Result<V::Value, E> {
+        match self.value.take() {
+            Some(value) => seed.deserialize(CapturedDeserializer(value, PhantomData)),
+            None => Err(E::custom("value captured without a key")),
+        }
+    }
+
+    fn size_hint(&self) -> Option<usize> {
+        Some(self.iter.len())
+    }
+}
+
+struct CapturedEnumAccess<E> {
+    variant: String,
+    value: Option<CapturedValue>,
+    error: PhantomData<E>,
+}
+
+impl<'de, E: de::Error> EnumAccess<'de> for CapturedEnumAccess<E> {
+    type Error = E;
+    type Variant = CapturedVariantAccess<E>;
+
+    fn variant_seed<V: DeserializeSeed<'de>>(
+        self,
+        seed: V,
+    ) -> Result<(V::Value, Self::Variant), E> {
+        let value = seed.deserialize(de::value::StringDeserializer::<E>::new(self.variant))?;
+        Ok((value, CapturedVariantAccess { value: self.value, error: PhantomData }))
+    }
+}
+
+struct CapturedVariantAccess<E> {
+    value: Option<CapturedValue>,
+    error: PhantomData<E>,
+}
+
+impl<'de, E: de::Error> VariantAccess<'de> for CapturedVariantAccess<E> {
+    type Error = E;
+
+    fn unit_variant(self) -> Result<(), E> {
+        match self.value {
+            None => Ok(()),
+            Some(value) => Err(E::invalid_type(value.unexpected(), &"unit variant")),
+        }
+    }
+
+    fn newtype_variant<T: Deserialize<'de>>(self) -> Result<T, E> {
+        match self.value {
+            Some(value) => T::deserialize(CapturedDeserializer(value, PhantomData)),
+            None => Err(E::custom("expected newtype variant")),
+        }
+    }
+
+    fn newtype_variant_seed<T: DeserializeSeed<'de>>(self, seed: T) -> Result<T::Value, E> {
+        match self.value {
+            Some(value) => seed.deserialize(CapturedDeserializer(value, PhantomData)),
+            None => Err(E::custom("expected newtype variant")),
+        }
+    }
+
+    fn tuple_variant<V: Visitor<'de>>(self, _len: usize, visitor: V) -> Result<V::Value, E> {
+        match self.value {
+            Some(CapturedValue::Seq(values)) => visitor
+                .visit_seq(CapturedSeqAccess { iter: values.into_iter(), error: PhantomData }),
+            other => Err(E::invalid_type(
+                other.as_ref().map_or(Unexpected::Unit, |value| value.unexpected()),
+                &"tuple variant",
+            )),
+        }
+    }
+
+    fn struct_variant<V: Visitor<'de>>(
+        self,
+        _fields: &'static [&'static str],
+        visitor: V,
+    ) -> Result<V::Value, E> {
+        match self.value {
+            Some(CapturedValue::Map(values)) => visitor.visit_map(CapturedMapAccess {
+                iter: values.into_iter(),
+                value: None,
+                error: PhantomData,
+            }),
+            other => Err(E::invalid_type(
+                other.as_ref().map_or(Unexpected::Unit, |value| value.unexpected()),
+                &"struct variant",
+            )),
+        }
+    }
+}
+
+fn captured_from_value(value: Value) -> CapturedValue {
+    match value {
+        Value::Null => CapturedValue::Null,
+        Value::Bool(value) => CapturedValue::Bool(value),
+        Value::Number(number) => {
+            if let Some(value) = number.as_i64() {
+                CapturedValue::I64(value)
+            } else if let Some(value) = number.as_u64() {
+                CapturedValue::U64(value)
+            } else if let Some(value) = number.as_f64() {
+                CapturedValue::F64(value)
+            } else {
+                CapturedValue::String(number.to_string())
+            }
+        }
+        Value::String(value) => CapturedValue::String(value),
+        Value::Array(values) => {
+            CapturedValue::Seq(values.into_iter().map(captured_from_value).collect())
+        }
+        Value::Object(values) => CapturedValue::Map(
+            values.into_iter().map(|(key, value)| (key, captured_from_value(value))).collect(),
+        ),
+    }
+}
+
+fn captured_to_value(value: CapturedValue) -> Value {
+    match value {
+        CapturedValue::Null => Value::Null,
+        CapturedValue::Bool(value) => Value::Bool(value),
+        CapturedValue::I64(value) => Value::Number(value.into()),
+        CapturedValue::U64(value) => Value::Number(value.into()),
+        CapturedValue::F64(value) => {
+            serde_json::Number::from_f64(value).map_or(Value::Null, Value::Number)
+        }
+        CapturedValue::I128(value) => i64::try_from(value)
+            .map_or_else(|_| Value::String(value.to_string()), |value| Value::Number(value.into())),
+        CapturedValue::U128(value) => u64::try_from(value)
+            .map_or_else(|_| Value::String(value.to_string()), |value| Value::Number(value.into())),
+        CapturedValue::String(value) => Value::String(value),
+        CapturedValue::Bytes(values) => {
+            Value::Array(values.into_iter().map(|value| Value::Number(value.into())).collect())
+        }
+        CapturedValue::Seq(values) => {
+            Value::Array(values.into_iter().map(captured_to_value).collect())
+        }
+        CapturedValue::Map(values) => Value::Object(
+            values.into_iter().map(|(key, value)| (key, captured_to_value(value))).collect(),
+        ),
+    }
+}
+
+/// How deeply a schema-known wire field is read before buffering.
+#[derive(Clone, Copy)]
+pub(crate) enum FieldKind {
+    /// Read as `Option<String>`; explicit `null` stays `None`.
+    Str,
+    /// Read as a required `f64` (coordinates that are required in every
+    /// DTO defining them; explicit `null` is an error, as on replay).
+    F64,
+    /// Read as `Option<f64>`.
+    F64Optional,
+    /// Read as `Option<u32>` (also covers the `u16`/`Seconds`/`LivePeriod`
+    /// representations, which deserialize from `u32`).
+    U32,
+    /// Read as `Option<bool>`.
+    Bool,
+    /// Read as `Option<InputMessageContent>` through its own streaming
+    /// visitor, then stored as a captured value.
+    Content,
+    /// Read as `Option<Vec<MessageEntity>>`, then stored captured.
+    Entities,
+}
+
+/// How fields are captured while a discriminator is still unknown.
+#[derive(Clone, Copy)]
+pub(crate) enum CaptureStrategy {
+    /// JSON-specific raw capture for human-readable input, duplicate-checked
+    /// generic value otherwise (the Rich wire path).
+    RawOrValue,
+    /// Schema-known fields are read typed by name; everything else is
+    /// captured generically. Format-generic: no JSON assumption.
+    TypedFields(&'static [(&'static str, FieldKind)]),
+}
+
+/// A buffered field value under either capture strategy.
+enum StoredValue {
+    Raw(RawOrValue),
+    Value(Value),
+    Captured(CapturedValue),
+}
+
+impl StoredValue {
+    fn is_scalar(&self) -> bool {
+        match self {
+            Self::Raw(raw) => raw_or_value_is_scalar(raw),
+            Self::Value(Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => true,
+            Self::Value(Value::Array(_) | Value::Object(_)) => false,
+            Self::Captured(value) => value.is_scalar(),
+        }
+    }
+}
+
+/// Reads an optional typed field from any format.
+///
+/// The lenient seed accepts the shapes each format actually produces for an
+/// optional field: explicit null/`None`, a wrapped `Some(..)`, or the bare
+/// value (RON hand-written or required-field form). Capture goes through
+/// [`CapturedValue`] and is then converted with the concrete type, so JSON
+/// `arbitrary_precision` genuine numbers keep the distinction made by
+/// [`CapturedVisitor::visit_map`] and object-shaped numeric input still
+/// fails the concrete conversion.
+struct LenientOptionSeed<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for LenientOptionSeed<T> {
+    type Value = Option<T>;
+
+    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(LenientVisitor::<T>(PhantomData))
+    }
+}
+
+struct LenientVisitor<T>(PhantomData<T>);
+
+impl<'de, T: Deserialize<'de>> Visitor<'de> for LenientVisitor<T> {
+    type Value = Option<T>;
+
+    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str("an optional value")
+    }
+
+    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
+        Ok(None)
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        T::deserialize(deserializer).map(Some)
+    }
+
+    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::Bool(value))
+    }
+
+    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::I64(value))
+    }
+
+    fn visit_i128<E: de::Error>(self, value: i128) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::I128(value))
+    }
+
+    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::U64(value))
+    }
+
+    fn visit_u128<E: de::Error>(self, value: u128) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::U128(value))
+    }
+
+    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::F64(value))
+    }
+
+    fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::String(value.to_owned()))
+    }
+
+    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::String(value.to_owned()))
+    }
+
+    fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::String(value))
+    }
+
+    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::Bytes(value.to_owned()))
+    }
+
+    fn visit_byte_buf<E: de::Error>(self, value: Vec<u8>) -> Result<Self::Value, E> {
+        finish_lenient(CapturedValue::Bytes(value))
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
+        finish_lenient(CapturedVisitor.visit_seq(sequence)?)
+    }
+
+    fn visit_map<A: MapAccess<'de>>(self, object: A) -> Result<Self::Value, A::Error> {
+        finish_lenient(CapturedVisitor.visit_map(object)?)
+    }
+
+    fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Self::Value, A::Error> {
+        finish_lenient(CapturedVisitor.visit_enum(data)?)
+    }
+
+    fn visit_newtype_struct<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        finish_lenient(CapturedValue::deserialize(deserializer)?)
+    }
+}
+
+fn finish_lenient<'de, T: Deserialize<'de>, E: de::Error>(
+    captured: CapturedValue,
+) -> Result<Option<T>, E> {
+    T::deserialize(CapturedDeserializer(captured, PhantomData)).map(Some)
+}
+
+fn capture_typed<'de, A: MapAccess<'de>>(
+    map: &mut A,
+    kind: FieldKind,
+) -> Result<CapturedValue, A::Error> {
+    Ok(match kind {
+        FieldKind::Str => match map.next_value_seed(LenientOptionSeed::<String>(PhantomData))? {
+            Some(value) => CapturedValue::String(value),
+            None => CapturedValue::Null,
+        },
+        FieldKind::F64 => CapturedValue::F64(map.next_value::<f64>()?),
+        FieldKind::F64Optional => match map.next_value::<Option<f64>>()? {
+            Some(value) => CapturedValue::F64(value),
+            None => CapturedValue::Null,
+        },
+        FieldKind::U32 => match map.next_value_seed(LenientOptionSeed::<u32>(PhantomData))? {
+            Some(value) => CapturedValue::U64(u64::from(value)),
+            None => CapturedValue::Null,
+        },
+        FieldKind::Bool => match map.next_value_seed(LenientOptionSeed::<bool>(PhantomData))? {
+            Some(value) => CapturedValue::Bool(value),
+            None => CapturedValue::Null,
+        },
+        FieldKind::Content => {
+            match map.next_value_seed(LenientOptionSeed::<crate::types::InputMessageContent>(
+                PhantomData,
+            ))? {
+                Some(value) => {
+                    let value = serde_json::to_value(value).map_err(de::Error::custom)?;
+                    captured_from_value(value)
+                }
+                None => CapturedValue::Null,
+            }
+        }
+        FieldKind::Entities => {
+            match map.next_value_seed(LenientOptionSeed::<Vec<crate::types::MessageEntity>>(
+                PhantomData,
+            ))? {
+                Some(value) => {
+                    let value = serde_json::to_value(value).map_err(de::Error::custom)?;
+                    captured_from_value(value)
+                }
+                None => CapturedValue::Null,
+            }
+        }
+    })
+}
+
+fn capture_field<'de, A: MapAccess<'de>>(
+    map: &mut A,
+    key: &Key<'de>,
+    strategy: CaptureStrategy,
+) -> Result<StoredValue, A::Error> {
+    match strategy {
+        CaptureStrategy::RawOrValue => Ok(StoredValue::Raw(map.next_value::<RawOrValue>()?)),
+        CaptureStrategy::TypedFields(table) => {
+            match table.iter().find(|(name, _)| *name == key.as_str()) {
+                Some((_, kind)) => capture_typed(map, *kind).map(StoredValue::Captured),
+                None => map.next_value::<CapturedValue>().map(StoredValue::Captured),
+            }
+        }
+    }
+}
+
 /// An object rebuilt after its discriminator was not found in a streaming
 /// position.
 pub(crate) enum BufferedObject {
     Json(String),
     Value(Value),
+    Captured(CapturedValue),
 }
 
 impl BufferedObject {
@@ -237,6 +1056,7 @@ impl BufferedObject {
         match self {
             Self::Json(text) => serde_json::from_str(&text),
             Self::Value(value) => serde_json::from_value(value),
+            Self::Captured(value) => T::deserialize(CapturedDeserializer(value, PhantomData)),
         }
     }
 }
@@ -246,16 +1066,28 @@ pub(crate) enum BufferedTag<'de, A> {
     /// Every field before the tag is a scalar; replay them while the remaining
     /// fields continue streaming.
     Stream { tag: String, fields: BufferedMap<'de, A> },
-    /// A container preceded the tag; the object was rebuilt as raw JSON text
-    /// (or a duplicate-checked value for non-human-readable inputs).
+    /// A container preceded the tag; the object was rebuilt for replay.
     Rebuild { tag: String, object: BufferedObject },
 }
 
-fn build_object(fields: Vec<(String, RawOrValue)>) -> serde_json::Result<BufferedObject> {
-    if fields.iter().all(|(_, value)| matches!(value, RawOrValue::Value(_))) {
+fn build_object(fields: Vec<(String, StoredValue)>) -> serde_json::Result<BufferedObject> {
+    if fields.iter().all(|(_, value)| matches!(value, StoredValue::Captured(_))) {
+        let fields = fields
+            .into_iter()
+            .map(|(key, value)| match value {
+                StoredValue::Captured(value) => (key, value),
+                _ => unreachable!("checked above"),
+            })
+            .collect();
+        return Ok(BufferedObject::Captured(CapturedValue::Map(fields)));
+    }
+
+    if fields.iter().all(|(_, value)| matches!(value, StoredValue::Raw(RawOrValue::Value(_)))) {
         let mut object = serde_json::Map::new();
         for (key, value) in fields {
-            let RawOrValue::Value(value) = value else { unreachable!("checked above") };
+            let StoredValue::Raw(RawOrValue::Value(value)) = value else {
+                unreachable!("checked above")
+            };
             object.insert(key, value);
         }
         return Ok(BufferedObject::Value(Value::Object(object)));
@@ -272,8 +1104,12 @@ fn build_object(fields: Vec<(String, RawOrValue)>) -> serde_json::Result<Buffere
         serde_json::to_writer(&mut text, &key)?;
         text.push(b':');
         match value {
-            RawOrValue::Json(raw) => text.extend_from_slice(raw.get().as_bytes()),
-            RawOrValue::Value(value) => serde_json::to_writer(&mut text, &value)?,
+            StoredValue::Raw(RawOrValue::Json(raw)) => text.extend_from_slice(raw.get().as_bytes()),
+            StoredValue::Raw(RawOrValue::Value(value)) => serde_json::to_writer(&mut text, &value)?,
+            StoredValue::Value(value) => serde_json::to_writer(&mut text, &value)?,
+            StoredValue::Captured(value) => {
+                serde_json::to_writer(&mut text, &captured_to_value(value))?
+            }
         }
     }
     text.push(b'}');
@@ -283,58 +1119,71 @@ fn build_object(fields: Vec<(String, RawOrValue)>) -> serde_json::Result<Buffere
     Ok(BufferedObject::Json(text))
 }
 
-fn raw_field_len(value: &RawOrValue) -> usize {
+fn raw_field_len(value: &StoredValue) -> usize {
     match value {
-        RawOrValue::Json(raw) => raw.get().len(),
+        StoredValue::Raw(RawOrValue::Json(raw)) => raw.get().len(),
         // Rebuilt values are scalar prefixes from a kind fallback; exact
         // length is not needed because the buffer can grow.
-        RawOrValue::Value(_) => 16,
+        StoredValue::Raw(RawOrValue::Value(_)) | StoredValue::Value(_) => 16,
+        StoredValue::Captured(_) => 16,
     }
 }
 
 /// Buffers the object until `tag` is found. Scalar prefixes are replayed;
-/// a container-valued prefix is rebuilt as raw JSON text so numeric payloads
-/// keep their wire representation.
+/// a container-valued prefix is rebuilt for replay.
 pub(crate) fn buffer_until_tag<'de, A: MapAccess<'de>>(
     first_key: Key<'de>,
     mut map: A,
     tag: &'static str,
+    strategy: CaptureStrategy,
 ) -> Result<BufferedTag<'de, A>, A::Error> {
     let mut fields = Vec::with_capacity(8);
     let mut seen = HashSet::with_capacity(8);
     seen.insert(first_key.clone());
     let mut all_scalars = true;
 
-    let value = map.next_value::<RawOrValue>()?;
-    all_scalars &= raw_or_value_is_scalar(&value);
+    let value = capture_field(&mut map, &first_key, strategy)?;
+    all_scalars &= value.is_scalar();
     fields.push((first_key, value));
 
     while let Some(key) = map.next_key::<Key<'de>>()? {
         if !seen.insert(key.clone()) {
             return Err(de::Error::custom("duplicate decoded JSON object key"));
         }
-        let value = map.next_value::<RawOrValue>()?;
+        let value = capture_field(&mut map, &key, strategy)?;
         if key.as_str() == tag {
             let tag_value = match value {
-                RawOrValue::Json(raw) => {
+                StoredValue::Raw(RawOrValue::Json(raw)) => {
                     serde_json::from_str::<String>(raw.get()).map_err(de::Error::custom)?
                 }
-                RawOrValue::Value(value) => {
+                StoredValue::Raw(RawOrValue::Value(value)) => {
                     serde_json::from_value::<String>(value).map_err(de::Error::custom)?
+                }
+                StoredValue::Captured(CapturedValue::String(tag)) => tag,
+                StoredValue::Captured(other) => {
+                    return Err(de::Error::invalid_type(other.unexpected(), &"a string tag"));
+                }
+                StoredValue::Value(_) => {
+                    return Err(de::Error::custom("value captured without a key"));
                 }
             };
             while let Some(key) = map.next_key::<Key<'de>>()? {
                 if !seen.insert(key.clone()) {
                     return Err(de::Error::custom("duplicate decoded JSON object key"));
                 }
-                let value = map.next_value::<RawOrValue>()?;
-                all_scalars &= raw_or_value_is_scalar(&value);
+                let value = capture_field(&mut map, &key, strategy)?;
+                all_scalars &= value.is_scalar();
                 fields.push((key, value));
             }
             if all_scalars {
                 let mut buffered = VecDeque::with_capacity(fields.len());
                 for (key, value) in fields {
-                    let value = raw_or_value_into_value(value).map_err(de::Error::custom)?;
+                    let value = match value {
+                        StoredValue::Raw(raw) => StoredValue::Value(
+                            raw_or_value_into_value(raw).map_err(de::Error::custom)?,
+                        ),
+                        other => other,
+                    };
                     buffered.push_back((key, value));
                 }
                 return Ok(BufferedTag::Stream {
@@ -346,7 +1195,7 @@ pub(crate) fn buffer_until_tag<'de, A: MapAccess<'de>>(
             let object = build_object(fields).map_err(de::Error::custom)?;
             return Ok(BufferedTag::Rebuild { tag: tag_value, object });
         }
-        all_scalars &= raw_or_value_is_scalar(&value);
+        all_scalars &= value.is_scalar();
         fields.push((key, value));
     }
 
@@ -382,15 +1231,19 @@ pub(crate) enum BufferedKind<'de, A> {
 /// Map access that replays captured scalar fields and then delegates the rest
 /// of the object to the original map.
 pub(crate) struct BufferedMap<'de, A> {
-    buffered: VecDeque<(Key<'de>, Value)>,
+    buffered: VecDeque<(Key<'de>, StoredValue)>,
     pending_key: Option<Key<'de>>,
-    pending_value: Option<Value>,
+    pending_value: Option<StoredValue>,
     forbidden: &'static [&'static str],
     map: A,
 }
 
 impl<'de, A> BufferedMap<'de, A> {
-    fn new(buffered: VecDeque<(Key<'de>, Value)>, pending_key: Option<Key<'de>>, map: A) -> Self {
+    fn new(
+        buffered: VecDeque<(Key<'de>, StoredValue)>,
+        pending_key: Option<Key<'de>>,
+        map: A,
+    ) -> Self {
         Self { buffered, pending_key, pending_value: None, forbidden: &[], map }
     }
 
@@ -430,7 +1283,11 @@ impl<'de, A: MapAccess<'de>> MapAccess<'de> for BufferedMap<'de, A> {
         V: DeserializeSeed<'de>,
     {
         match self.pending_value.take() {
-            Some(value) => seed.deserialize(value).map_err(de::Error::custom),
+            Some(StoredValue::Value(value)) => seed.deserialize(value).map_err(de::Error::custom),
+            Some(StoredValue::Captured(value)) => {
+                seed.deserialize(CapturedDeserializer(value, PhantomData))
+            }
+            Some(StoredValue::Raw(_)) => Err(de::Error::custom("raw field was not converted")),
             None => self.map.next_value_seed(seed),
         }
     }
@@ -458,6 +1315,7 @@ pub(crate) fn buffer_until_any_key<'de, A: MapAccess<'de>>(
     first_key: Key<'de>,
     mut map: A,
     keys: &[&'static str],
+    strategy: CaptureStrategy,
 ) -> Result<BufferedKind<'de, A>, A::Error> {
     let mut buffered = VecDeque::with_capacity(8);
     let mut key = first_key;
@@ -470,28 +1328,33 @@ pub(crate) fn buffer_until_any_key<'de, A: MapAccess<'de>>(
             });
         }
 
-        let value = map.next_value::<RawOrValue>()?;
-        match value {
-            RawOrValue::Json(raw) if is_json_scalar(raw.get()) => {
-                let value = serde_json::from_str::<Value>(raw.get()).map_err(de::Error::custom)?;
-                buffered.push_back((key, value));
-            }
-            RawOrValue::Value(value) => buffered.push_back((key, value)),
-            RawOrValue::Json(raw) => {
-                let mut fields = Vec::with_capacity(buffered.len() + 1);
-                let mut seen = HashSet::with_capacity(buffered.len() + 9);
-                for (key, value) in buffered.drain(..) {
-                    if !seen.insert(key.clone()) {
-                        return Err(de::Error::custom("duplicate decoded JSON object key"));
-                    }
-                    fields.push((key, RawOrValue::Value(value)));
+        let value = capture_field(&mut map, &key, strategy)?;
+        if value.is_scalar() {
+            let value = match value {
+                StoredValue::Raw(raw) => {
+                    StoredValue::Value(raw_or_value_into_value(raw).map_err(de::Error::custom)?)
                 }
+                other => other,
+            };
+            buffered.push_back((key, value));
+        } else {
+            let mut fields = Vec::with_capacity(buffered.len() + 1);
+            let mut seen = HashSet::with_capacity(buffered.len() + 9);
+            for (key, value) in buffered.drain(..) {
                 if !seen.insert(key.clone()) {
                     return Err(de::Error::custom("duplicate decoded JSON object key"));
                 }
-                fields.push((key, RawOrValue::Json(raw)));
-                return buffer_kind_rest(map, keys, fields, seen);
+                let value = match value {
+                    StoredValue::Value(value) => StoredValue::Raw(RawOrValue::Value(value)),
+                    other => other,
+                };
+                fields.push((key, value));
             }
+            if !seen.insert(key.clone()) {
+                return Err(de::Error::custom("duplicate decoded JSON object key"));
+            }
+            fields.push((key, value));
+            return buffer_kind_rest(map, keys, fields, seen, strategy);
         }
 
         let Some(next) = map.next_key::<Key<'de>>()? else {
@@ -504,14 +1367,15 @@ pub(crate) fn buffer_until_any_key<'de, A: MapAccess<'de>>(
 fn buffer_kind_rest<'de, A: MapAccess<'de>>(
     mut map: A,
     keys: &[&'static str],
-    mut fields: Vec<(Key<'de>, RawOrValue)>,
+    mut fields: Vec<(Key<'de>, StoredValue)>,
     mut seen: HashSet<Key<'de>>,
+    strategy: CaptureStrategy,
 ) -> Result<BufferedKind<'de, A>, A::Error> {
     while let Some(key) = map.next_key::<Key<'de>>()? {
         if !seen.insert(key.clone()) {
             return Err(de::Error::custom("duplicate decoded JSON object key"));
         }
-        let value = map.next_value::<RawOrValue>()?;
+        let value = capture_field(&mut map, &key, strategy)?;
         let found = keys.contains(&key.as_str());
         fields.push((key.clone(), value));
 
@@ -525,7 +1389,7 @@ fn buffer_kind_rest<'de, A: MapAccess<'de>>(
                         "conflicting discriminator field `{key}`"
                     )));
                 }
-                let value = map.next_value::<RawOrValue>()?;
+                let value = capture_field(&mut map, &key, strategy)?;
                 fields.push((key, value));
             }
             let fields = fields.into_iter().map(|(key, value)| (key.into_owned(), value)).collect();

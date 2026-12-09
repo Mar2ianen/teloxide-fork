@@ -136,6 +136,68 @@ impl InputFileLike for InlineQueryResult {
 mod raw {
     use super::*;
 
+    /// Schema-known `InlineQueryResult` fields read with their concrete
+    /// types while the discriminator is still unknown, so late `type`/kind
+    /// keys decode on any format (JSON, CBOR, RON) without routing genuine
+    /// `arbitrary_precision` numbers or literal marker objects through a
+    /// generic buffer. Fields not listed here are captured generically.
+    const TYPED_FIELDS: &[(&str, crate::types::wire_decode::FieldKind)] = &[
+        ("id", crate::types::wire_decode::FieldKind::Str),
+        ("title", crate::types::wire_decode::FieldKind::Str),
+        ("caption", crate::types::wire_decode::FieldKind::Str),
+        ("description", crate::types::wire_decode::FieldKind::Str),
+        ("mime_type", crate::types::wire_decode::FieldKind::Str),
+        ("thumbnail_url", crate::types::wire_decode::FieldKind::Str),
+        ("thumbnail_mime_type", crate::types::wire_decode::FieldKind::Str),
+        ("video_url", crate::types::wire_decode::FieldKind::Str),
+        ("audio_url", crate::types::wire_decode::FieldKind::Str),
+        ("document_url", crate::types::wire_decode::FieldKind::Str),
+        ("photo_url", crate::types::wire_decode::FieldKind::Str),
+        ("gif_url", crate::types::wire_decode::FieldKind::Str),
+        ("voice_url", crate::types::wire_decode::FieldKind::Str),
+        ("phone_number", crate::types::wire_decode::FieldKind::Str),
+        ("first_name", crate::types::wire_decode::FieldKind::Str),
+        ("last_name", crate::types::wire_decode::FieldKind::Str),
+        ("vcard", crate::types::wire_decode::FieldKind::Str),
+        ("address", crate::types::wire_decode::FieldKind::Str),
+        ("foursquare_id", crate::types::wire_decode::FieldKind::Str),
+        ("foursquare_type", crate::types::wire_decode::FieldKind::Str),
+        ("google_place_id", crate::types::wire_decode::FieldKind::Str),
+        ("google_place_type", crate::types::wire_decode::FieldKind::Str),
+        ("game_short_name", crate::types::wire_decode::FieldKind::Str),
+        ("performer", crate::types::wire_decode::FieldKind::Str),
+        ("url", crate::types::wire_decode::FieldKind::Str),
+        ("audio_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("document_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("gif_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("mpeg4_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("sticker_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("photo_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("video_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("voice_file_id", crate::types::wire_decode::FieldKind::Str),
+        ("latitude", crate::types::wire_decode::FieldKind::F64),
+        ("longitude", crate::types::wire_decode::FieldKind::F64),
+        ("horizontal_accuracy", crate::types::wire_decode::FieldKind::F64Optional),
+        ("thumbnail_width", crate::types::wire_decode::FieldKind::U32),
+        ("thumbnail_height", crate::types::wire_decode::FieldKind::U32),
+        ("gif_width", crate::types::wire_decode::FieldKind::U32),
+        ("gif_height", crate::types::wire_decode::FieldKind::U32),
+        ("photo_width", crate::types::wire_decode::FieldKind::U32),
+        ("photo_height", crate::types::wire_decode::FieldKind::U32),
+        ("video_width", crate::types::wire_decode::FieldKind::U32),
+        ("video_height", crate::types::wire_decode::FieldKind::U32),
+        ("proximity_alert_radius", crate::types::wire_decode::FieldKind::U32),
+        ("heading", crate::types::wire_decode::FieldKind::U32),
+        ("live_period", crate::types::wire_decode::FieldKind::U32),
+        ("gif_duration", crate::types::wire_decode::FieldKind::U32),
+        ("video_duration", crate::types::wire_decode::FieldKind::U32),
+        ("voice_duration", crate::types::wire_decode::FieldKind::U32),
+        ("audio_duration", crate::types::wire_decode::FieldKind::U32),
+        ("show_caption_above_media", crate::types::wire_decode::FieldKind::Bool),
+        ("input_message_content", crate::types::wire_decode::FieldKind::Content),
+        ("caption_entities", crate::types::wire_decode::FieldKind::Entities),
+    ];
+
     // The tag selects a family; the field discriminator selects the cached or
     // non-cached member of that family. The discriminator is read before the
     // payload wherever it occurs, so rich content is not routed through an
@@ -206,6 +268,9 @@ mod raw {
                                 first_key,
                                 map,
                                 &[$cached_key, $non_cached_key],
+                                $crate::types::wire_decode::CaptureStrategy::TypedFields(
+                                    TYPED_FIELDS,
+                                ),
                             )? {
                                 $crate::types::wire_decode::BufferedKind::Stream {
                                     key,
@@ -343,7 +408,8 @@ mod raw {
             Game(InlineQueryResultGame) => "game",
             Location(InlineQueryResultLocation) => "location",
             Venue(InlineQueryResultVenue) => "venue",
-        }
+        },
+        crate::types::wire_decode::CaptureStrategy::TypedFields(TYPED_FIELDS)
     }
 
     impl From<InlineQueryResult> for super::InlineQueryResult {
@@ -1834,22 +1900,24 @@ mod tests {
     }
 
     #[test]
-    fn ron_type_first_decodes_and_late_tag_is_rejected() {
-        // Parity with the released decoder for the streaming (type-first)
-        // RON path. Late `type`/kind keys fall back to JSON-specific raw
-        // buffering, so RON is rejected on those paths; this narrowing is
-        // documented for maintainer agreement (see the PR review).
+    fn ron_decodes_with_type_and_kind_in_any_order() {
+        // Differential parity with the released decoder: RON (a
+        // human-readable non-JSON format) keeps working with `type` and the
+        // cached/non-cached discriminator in any field order.
         let first: InlineQueryResult = ron::from_str(
             r#"{"type": "location", "id": "id", "latitude": 55.75, "longitude": 37.6173, "title": "t"}"#,
         )
         .unwrap();
-        assert!(matches!(first, InlineQueryResult::Location(_)));
-
-        for wire in [
+        let last: InlineQueryResult = ron::from_str(
             r#"{"id": "id", "latitude": 55.75, "longitude": 37.6173, "title": "t", "type": "location"}"#,
-            r#"{"type": "video", "id": "id", "input_message_content": {"latitude": 1.5, "longitude": 2.5}, "video_url": "http://video_url/", "mime_type": "video/mp4", "thumbnail_url": "http://thumb_url/", "title": "title"}"#,
-        ] {
-            assert!(ron::from_str::<InlineQueryResult>(wire).is_err(), "{wire}");
-        }
+        )
+        .unwrap();
+        assert_eq!(first, last);
+
+        let video: InlineQueryResult = ron::from_str(
+            r#"{"id": "id", "input_message_content": {"latitude": 1.5, "longitude": 2.5}, "video_url": "http://video_url/", "mime_type": "video/mp4", "thumbnail_url": "http://thumb_url/", "title": "title", "type": "video"}"#,
+        )
+        .unwrap();
+        assert!(matches!(video, InlineQueryResult::Video(_)));
     }
 }

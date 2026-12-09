@@ -62,7 +62,8 @@ macro_rules! rich_tagged_input {
         tagged_wire! {
             enum $wire {
                 $($(#[$attr])* $variant($wire_payload) => $tag),+
-            }
+            },
+            $crate::types::wire_decode::CaptureStrategy::RawOrValue
         }
 
         impl From<$wire> for $name {

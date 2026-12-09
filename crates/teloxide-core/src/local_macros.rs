@@ -2267,7 +2267,8 @@ macro_rules! tagged_wire {
         $(#[$meta:meta])*
         $vis:vis enum $wire:ident {
             $($(#[$attr:meta])* $variant:ident($payload:ty) => $tag:literal),+ $(,)?
-        }
+        },
+        $strategy:expr
     ) => {
         $(#[$meta])*
         $vis enum $wire {
@@ -2349,7 +2350,7 @@ macro_rules! tagged_wire {
                             }
                             Some(key) => {
                                 match $crate::types::wire_decode::buffer_until_tag(
-                                    key, map, "type",
+                                    key, map, "type", $strategy,
                                 )? {
                                     $crate::types::wire_decode::BufferedTag::Stream {
                                         tag,

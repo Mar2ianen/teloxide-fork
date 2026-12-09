@@ -655,3 +655,23 @@ pub fn model_renderer_markdown_reserved(scalar: u32) -> bool {
 pub fn model_renderer_html_escape_kind(scalar: u32) -> u8 {
     renderer_literal_policy::html_escape_kind(scalar)
 }
+
+#[path = "percentage_policy.rs"]
+mod percentage_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod percentage_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- A percentage is exactly a byte in 0..=100; all other bytes are rejected.
+    def checked_value (value : U8) : Option U8 :=
+      if value ≤ 100#u8 then some value else none
+    "#
+}
+
+#[lean_rust::model(refines = percentage_spec::checked_value)]
+pub fn model_percentage_checked_value(value: u8) -> Option<u8> {
+    percentage_policy::checked_value(value)
+}

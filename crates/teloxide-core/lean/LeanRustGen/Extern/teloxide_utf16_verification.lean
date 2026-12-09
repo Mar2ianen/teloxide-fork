@@ -97,3 +97,6 @@ def teloxide_utf16_verification.model_renderer_html_escape_kind.rs : type_of% @t
 
 @[extern "rs:crate::model_percentage_checked_value(_)"]
 def teloxide_utf16_verification.model_percentage_checked_value.rs : type_of% @teloxide_utf16_verification.model_percentage_checked_value := @teloxide_utf16_verification.model_percentage_checked_value
+
+@[extern "rs:crate::model_inaccessible_message(_)"]
+def teloxide_utf16_verification.model_inaccessible_message.rs : type_of% @teloxide_utf16_verification.model_inaccessible_message := @teloxide_utf16_verification.model_inaccessible_message

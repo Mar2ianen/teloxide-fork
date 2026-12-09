@@ -675,3 +675,22 @@ lean_rust::lean! {
 pub fn model_percentage_checked_value(value: u8) -> Option<u8> {
     percentage_policy::checked_value(value)
 }
+
+#[path = "inaccessible_message_policy.rs"]
+mod inaccessible_message_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod inaccessible_message_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- Telegram marks a deleted or otherwise inaccessible message with date 0.
+    def is_inaccessible (timestamp : I64) : Bool := timestamp = 0#i64
+    "#
+}
+
+#[lean_rust::model(refines = inaccessible_message_spec::is_inaccessible)]
+pub fn model_inaccessible_message(timestamp: i64) -> bool {
+    inaccessible_message_policy::is_inaccessible(timestamp)
+}

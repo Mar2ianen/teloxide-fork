@@ -6,6 +6,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_em
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.inaccessible_message_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
@@ -24,7 +25,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_po
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -153,3 +154,7 @@ def teloxide_utf16_verification.model_renderer_html_escape_kind.obligation.refin
 /-- `refines` of `crate::model_percentage_checked_value`. -/
 def teloxide_utf16_verification.model_percentage_checked_value.obligation.refines : Prop :=
   ∀ value, teloxide_utf16_verification.model_percentage_checked_value value = ok (_root_.percentage_spec.checked_value value)
+
+/-- `refines` of `crate::model_inaccessible_message`. -/
+def teloxide_utf16_verification.model_inaccessible_message.obligation.refines : Prop :=
+  ∀ timestamp, teloxide_utf16_verification.model_inaccessible_message timestamp = ok (_root_.inaccessible_message_spec.is_inaccessible timestamp)

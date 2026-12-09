@@ -596,3 +596,21 @@ hash = "sha256:302793f9c37956ed7b4a94a60e67412d342f82e51044cbd5f3fac43e81db22a1"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/Percentage.lean:8"
+
+[[model]]
+rust = "crate::model_inaccessible_message"
+lean = "teloxide_utf16_verification.model_inaccessible_message"
+items = [
+  { rust = "crate::inaccessible_message_policy::is_inaccessible", hash = "sha256:e67176689f54b2947de89afa214be92bf10570f09beace666939c637a94c078a" },
+  { rust = "crate::model_inaccessible_message", hash = "sha256:7d1f8b7eb70a52995bb6254d57ac3178271c7191d613f451951dd1decf946d46" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "inaccessible_message_spec.is_inaccessible"
+spec_block = "crate::inaccessible_message_spec"
+spec_hash = "sha256:81ecbad511874ce049908e316c6a927d190b2ff56a3ccea083a811a923f2771a"
+hash = "sha256:7ba807222205efbb54208eb41cf56f9c6819b8b9313a64d6f16b514de653aaaf"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/InaccessibleMessage.lean:8"

@@ -56,6 +56,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discriminator and unrecognized type strings as `Any`, matching the pinned
   Bot API 10.5 server. `Quiz`/`Regular` decoding and the existing wire encoding,
   including the empty string for `Any`, are unchanged.
+- Serialize the required `date: 0` discriminator for `InaccessibleMessage`, so
+  `MaybeInaccessibleMessage` and the messages containing it round-trip.
 - `UntilDate` rejects unsigned timestamps above `i64::MAX` instead of wrapping
   them into a negative date; `0`/`Forever` and valid timestamps are unchanged.
 - `Rgb` rejects wire values above `0xFFFFFF` instead of silently discarding the

@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `teloxide-core` `KeyboardButtonPollType` now decodes an omitted `type`
   discriminator and unrecognized type strings as `Any`, matching the Bot API
   server; existing variants and wire output are unchanged.
+- `teloxide-core` now serializes the required `date: 0` discriminator for
+  inaccessible messages, so `MaybeInaccessibleMessage` round-trips.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

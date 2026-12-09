@@ -81,15 +81,8 @@ impl User {
     /// denote an anonymous user that sends messages on behalf of a group.
     #[must_use]
     pub fn is_anonymous(&self) -> bool {
-        // Sanity check
-        debug_assert!(
-            !self.id.is_anonymous()
-                || (self.is_bot
-                    && self.first_name == "Group"
-                    && self.last_name.is_none()
-                    && self.username.as_deref() == Some("GroupAnonymousBot"))
-        );
-
+        // Classification only depends on the documented special id; the profile
+        // fields of these accounts are mutable wire data, not an invariant.
         self.id.is_anonymous()
     }
 
@@ -97,15 +90,8 @@ impl User {
     /// denote an anonymous user that sends messages on behalf of a channel.
     #[must_use]
     pub fn is_channel(&self) -> bool {
-        // Sanity check
-        debug_assert!(
-            !self.id.is_channel()
-                || (self.is_bot
-                    && self.first_name == "Channel"
-                    && self.last_name.is_none()
-                    && self.username.as_deref() == Some("Channel_Bot"))
-        );
-
+        // Classification only depends on the documented special id; the profile
+        // fields of these accounts are mutable wire data, not an invariant.
         self.id.is_channel()
     }
 
@@ -116,15 +102,8 @@ impl User {
     /// message where `from` is the Telegram user.
     #[must_use]
     pub fn is_telegram(&self) -> bool {
-        // Sanity check
-        debug_assert!(
-            !self.id.is_telegram()
-                || (!self.is_bot
-                    && self.first_name == "Telegram"
-                    && self.last_name.is_none()
-                    && self.username.is_none())
-        );
-
+        // Classification only depends on the documented special id; the profile
+        // fields of this account are mutable wire data, not an invariant.
         self.id.is_telegram()
     }
 }
@@ -192,5 +171,66 @@ mod tests {
 
         assert_eq!(user_a.preferably_tme_url(), "https://t.me/aaaaaaaaaaaaaaaa".parse().unwrap());
         assert_eq!(user_b.preferably_tme_url(), "tg://user/?id=44".parse().unwrap());
+    }
+
+    fn user(
+        id: u64,
+        is_bot: bool,
+        first_name: &str,
+        last_name: Option<&str>,
+        username: Option<&str>,
+    ) -> User {
+        User {
+            id: UserId(id),
+            is_bot,
+            first_name: first_name.to_owned(),
+            last_name: last_name.map(str::to_owned),
+            username: username.map(str::to_owned),
+            language_code: None,
+            is_premium: false,
+            added_to_attachment_menu: false,
+        }
+    }
+
+    #[test]
+    fn special_account_predicates_follow_the_documented_ids() {
+        let anonymous = user(1087968824, true, "Group", None, Some("GroupAnonymousBot"));
+        assert!(anonymous.is_anonymous());
+        assert!(!anonymous.is_channel());
+        assert!(!anonymous.is_telegram());
+
+        let channel = user(136817688, true, "Channel", None, Some("Channel_Bot"));
+        assert!(channel.is_channel());
+        assert!(!channel.is_anonymous());
+        assert!(!channel.is_telegram());
+
+        let telegram = user(777000, false, "Telegram", None, None);
+        assert!(telegram.is_telegram());
+        assert!(!telegram.is_anonymous());
+        assert!(!telegram.is_channel());
+    }
+
+    #[test]
+    fn special_account_predicates_tolerate_changed_profiles() {
+        // These profiles are mutable wire data; debug builds used to panic on
+        // them even though the documented id alone selects the classification.
+        let renamed = user(1087968824, false, "Renamed", Some("Last"), None);
+        assert!(renamed.is_anonymous());
+
+        let renamed_channel = user(136817688, false, "Renamed", Some("Last"), None);
+        assert!(renamed_channel.is_channel());
+
+        let renamed_telegram = user(777000, true, "Renamed", Some("Last"), Some("telegram"));
+        assert!(renamed_telegram.is_telegram());
+    }
+
+    #[test]
+    fn ordinary_users_are_not_special_accounts() {
+        for id in [1, 42, 1087968823, 1087968825, 136817687, 136817689, 776999, 777001] {
+            let ordinary = user(id, false, "Group", None, Some("GroupAnonymousBot"));
+            assert!(!ordinary.is_anonymous(), "{id}");
+            assert!(!ordinary.is_channel(), "{id}");
+            assert!(!ordinary.is_telegram(), "{id}");
+        }
     }
 }

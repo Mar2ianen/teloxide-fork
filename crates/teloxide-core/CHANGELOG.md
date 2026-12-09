@@ -48,6 +48,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Serialize the required `date: 0` discriminator for `InaccessibleMessage`, so
   `MaybeInaccessibleMessage` and the messages containing it round-trip.
+- `User::is_anonymous`, `User::is_channel` and `User::is_telegram` classify
+  solely by the documented special account id; debug builds no longer panic when
+  the mutable profile fields differ from the historical values.
+- `WebhookInfo` now always serializes its required `url` field, using the
+  documented empty string when no webhook is configured.
 
 - `Percentage` deserialization now rejects values outside the documented
   `0..=100` range instead of bypassing the invariant enforced by `from_u8`

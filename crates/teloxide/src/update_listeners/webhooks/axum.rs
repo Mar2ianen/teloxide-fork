@@ -209,8 +209,17 @@ pub fn axum_no_setup(
         secret_header: XTelegramBotApiSecretToken,
         input: String,
     ) -> impl IntoResponse {
-        // FIXME: use constant time comparison here
-        if secret_header.0.as_deref() != secret.as_deref().map(str::as_bytes) {
+        // Authentication policy: when a secret token is configured, the
+        // `X-Telegram-Bot-Api-Secret-Token` header must be present and match
+        // it; otherwise the request is rejected with 401. When no secret is
+        // configured, every request is accepted (a warning is logged at
+        // router construction time).
+        let authenticated = match (secret.as_deref(), secret_header.0.as_deref()) {
+            (None, _) => true,
+            (Some(expected), Some(received)) => constant_time_eq(expected.as_bytes(), received),
+            (Some(_), None) => false,
+        };
+        if !authenticated {
             return StatusCode::UNAUTHORIZED;
         }
 
@@ -246,6 +255,13 @@ pub fn axum_no_setup(
         StatusCode::OK
     }
 
+    if options.secret_token.is_none() {
+        log::warn!(
+            "Webhook secret token is not set: every request will be accepted. Set \
+             `Options::secret_token` to require authentication."
+        );
+    }
+
     let (stop_token, stop_flag) = mk_stop_token();
 
     let app = axum::Router::new()
@@ -267,6 +283,17 @@ pub fn axum_no_setup(
     );
 
     (listener, stop_flag, app)
+}
+
+/// Compares two byte strings in time independent of the position of the
+/// first difference, to make secret-token comparison timing-attack resistant.
+/// (Only the length is leaked, which is not secret.)
+fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+
+    a.iter().zip(b).fold(0_u8, |acc, (x, y)| acc | (x ^ y)) == 0
 }
 
 fn update_parse_error_summary(error: &serde_json::Error, body_len: usize) -> String {
@@ -434,6 +461,15 @@ mod tests {
         assert_eq!(replayed, update);
         assert_eq!(replayed.id.0, 7);
         assert!(matches!(replayed.kind, UpdateKind::Error(_)));
+    }
+
+    #[test]
+    fn constant_time_eq_matches_only_equal_slices() {
+        assert!(constant_time_eq(b"abc", b"abc"));
+        assert!(!constant_time_eq(b"abc", b"abd"));
+        assert!(!constant_time_eq(b"abc", b"ab"));
+        assert!(!constant_time_eq(b"", b"a"));
+        assert!(constant_time_eq(b"", b""));
     }
 
     #[test]

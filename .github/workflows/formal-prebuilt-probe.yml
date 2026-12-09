@@ -1,4 +1,4 @@
-name: Formal prebuilt toolchain (experiment)
+name: Formal prebuilt toolchain and Lake dependencies (experiment)
 
 on:
   pull_request:
@@ -9,14 +9,15 @@ permissions:
   contents: read
 
 # Experimental transport within one workflow, not an approved production cache.
-# Only tool closures cross jobs; neither Lean packages nor project proofs do.
+# Tool closure always crosses jobs. One comparison arm also restores Lake
+# dependencies. Project proofs and Cargo builds are never transported.
 env:
   BASE: 7f53e52ab4d95beef95c502e8789875a6ff36a35
   LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
 
 jobs:
   build:
-    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/formal-prebuilt-toolchain'
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/formal-prebuilt-and-lean-cache'
     runs-on: ubuntu-latest
     timeout-minutes: 85
     steps:
@@ -73,8 +74,44 @@ jobs:
           retention-days: 1
           compression-level: 0
 
+      - name: Warm Lake dependencies without packaging any project evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          out="$RUNNER_TEMP/prebuilt-formal"
+          cache="$RUNNER_TEMP/prebuilt-lake"
+          project="$GITHUB_WORKSPACE/verification/utf16"
+          mkdir "$cache"
+          export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
+          export LEAN_RUST_CLI="$(head -n 1 "$out/tool-dirs")/lean-rust"
+          cd "$project"
+          test ! -e lean/.lake/build
+          sha256sum lean/lean-toolchain lean/lake-manifest.json >"$cache/inputs.sha256"
+          sha256sum "$out/tool-versions.txt" | cut -d' ' -f1 >"$cache/tool-versions.sha256"
+          /usr/bin/time -f 'dependency seed (includes extraction) wall=%e s' cargo lean-rust extract
+          test -d lean/.lake/packages
+          test ! -L lean/.lake/packages
+          test "$(git rev-parse HEAD)" = "$BASE"
+          sha256sum -c "$cache/inputs.sha256"
+          /usr/bin/time -f 'dependency archive wall=%e s' tar --use-compress-program="zstd -1 -T2" -cf "$cache/packages.tar.zst" -C lean/.lake packages
+          (cd "$cache"; sha256sum packages.tar.zst >archive.sha256; cat archive.sha256)
+          du -h "$cache/packages.tar.zst"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: formal-lake-dependencies
+          path: ${{ runner.temp }}/prebuilt-lake/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
   formal-without-nix-client:
+    name: No Nix CLI / Lake ${{ matrix.lake }}
     needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        lake: [cold, restored]
     runs-on: ubuntu-latest
     timeout-minutes: 85
     env:
@@ -127,9 +164,39 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: nightly-2025-06-12
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: matrix.lake == 'restored'
+        with:
+          name: formal-lake-dependencies
+          path: ${{ runner.temp }}/prebuilt-lake
+      - name: Verify and restore Lake dependencies only
+        if: matrix.lake == 'restored'
+        shell: bash
+        run: |
+          set -euo pipefail
+          cache="$RUNNER_TEMP/prebuilt-lake"
+          out="$RUNNER_TEMP/prebuilt-formal"
+          cd "$GITHUB_WORKSPACE/verification/utf16"
+          test ! -e lean/.lake/build
+          test ! -e lean/.lake/packages
+          test ! -L lean/.lake/packages
+          test ! -e "$GITHUB_WORKSPACE/target"
+          sha256sum -c "$cache/inputs.sha256"
+          sha256sum "$out/tool-versions.txt" | cut -d' ' -f1 | cmp - "$cache/tool-versions.sha256"
+          (cd "$cache"; sha256sum -c archive.sha256)
+          tar --zstd -tf "$cache/packages.tar.zst" | awk '
+            !/^packages\// || /(^|\/)\.\.(\/|$)/ { bad=1 }
+            END { if (bad || !NR) exit 1 }
+          '
+          mkdir -p lean/.lake
+          /usr/bin/time -f 'dependency restore wall=%e s' tar --zstd -xf "$cache/packages.tar.zst" -C lean/.lake --no-same-owner --no-same-permissions
+          test -d lean/.lake/packages
+          test ! -L lean/.lake/packages
+          test ! -e lean/.lake/build
+          touch "$RUNNER_TEMP/restored-packages.marker"
       - name: Extract, check and require the pinned Aeneas proof
         run: |
-          /usr/bin/time -f 'proof/check wall=%e s' bash -euo pipefail -c '
+          /usr/bin/time -f 'extract-check wall=%e s' bash -euo pipefail -c '
             out="$RUNNER_TEMP/prebuilt-formal"
             export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
             export LEAN_RUST_CLI="$(head -n 1 "$out/tool-dirs")/lean-rust"
@@ -157,7 +224,7 @@ jobs:
           '
       - name: Build the executable Lean oracle
         run: |
-          /usr/bin/time -f 'proof/check wall=%e s' bash -euo pipefail -c '
+          /usr/bin/time -f 'oracle-build wall=%e s' bash -euo pipefail -c '
             out="$RUNNER_TEMP/prebuilt-formal"
             export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
             export LEAN_RUST_CLI="$(head -n 1 "$out/tool-dirs")/lean-rust"
@@ -200,7 +267,7 @@ jobs:
         run: bash scripts/test_utf16_gate_restore.sh
       - name: Run negative proof-gate scenarios
         run: |
-          /usr/bin/time -f 'proof/check wall=%e s' bash -euo pipefail -c '
+          /usr/bin/time -f 'negative-scenarios wall=%e s' bash -euo pipefail -c '
             out="$RUNNER_TEMP/prebuilt-formal"
             export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
             export LEAN_RUST_CLI="$(head -n 1 "$out/tool-dirs")/lean-rust"
@@ -209,3 +276,13 @@ jobs:
           '
       - name: Verify the checkout remains clean
         run: test -z "$(git status --porcelain --untracked-files=all)"
+
+      - name: Report dependency rebuilds
+        if: always() && matrix.lake == 'restored'
+        shell: bash
+        run: |
+          set -euo pipefail
+          marker="$RUNNER_TEMP/restored-packages.marker"
+          test -e "$marker"
+          printf 'Dependency olean/trace artifacts rewritten: '
+          find verification/utf16/lean/.lake/packages -type f \( -name '*.olean' -o -name '*.trace' \) -newer "$marker" | wc -l

@@ -476,14 +476,7 @@ fn project_known_block(
         }
         RichBlockKind::Details(details) => {
             let have_content = project_inline(cursor, &details.summary, index, depth, diagnostics);
-            project_nested_blocks(
-                cursor,
-                &details.blocks,
-                index,
-                depth,
-                diagnostics,
-                have_content,
-            );
+            project_nested_blocks(cursor, &details.blocks, index, depth, diagnostics, have_content);
         }
         RichBlockKind::Table(table) => {
             let mut have_content = false;
@@ -1414,9 +1407,9 @@ mod tests {
     fn mixed_block_and_wrapper_nesting_is_bounded() {
         // Neither chain alone reaches the limit, but their combined depth
         // does: every recursive edge counts one level.
-        let mut block = RichBlock::Known(Box::new(RichBlockKind::Paragraph(
-            RichBlockParagraph { text: bold_wrapper_chain(30, "core") },
-        )));
+        let mut block = RichBlock::Known(Box::new(RichBlockKind::Paragraph(RichBlockParagraph {
+            text: bold_wrapper_chain(30, "core"),
+        })));
         for _ in 0..30 {
             block = serde_json::from_value::<RichBlock>(serde_json::json!({
                 "type": "blockquote",

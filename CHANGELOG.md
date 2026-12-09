@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `TopicId` is now backed by `i64` instead of `i32`, covering the
+  documented 52-bit direct-messages topic identifier domain.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

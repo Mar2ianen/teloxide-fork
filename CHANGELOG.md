@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `ChatMemberUpdated::mentioned_users` (and `Update::mentioned_users` for
+  both member-update variants) now includes the invite-link creator.
 - `teloxide-core` `Percentage` deserialization now rejects values outside the
   documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no

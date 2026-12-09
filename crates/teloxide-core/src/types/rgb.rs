@@ -32,6 +32,10 @@ impl Rgb {
     /// Convert a big endian `u32` representing the RGB color into a [`Rgb`]
     /// struct.
     ///
+    /// Only the low 24 bits are used: a value above `0xFFFFFF` keeps its red,
+    /// green and blue bytes and silently discards the high byte. The wire
+    /// deserializer rejects such values instead.
+    ///
     /// # Example
     ///
     /// ```
@@ -73,6 +77,9 @@ impl<'de> Deserialize<'de> for Rgb {
             where
                 E: serde::de::Error,
             {
+                if v > 0x00FF_FFFF {
+                    return Err(E::custom("rgb value doesn't fit 24 bits"));
+                }
                 Ok(Self::Value::from_u32(v))
             }
 
@@ -193,6 +200,57 @@ mod tests {
     use serde::{Deserialize, Serialize};
 
     use super::*;
+
+    #[test]
+    fn rgb_accepts_the_24_bit_wire_range() {
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        struct Struct {
+            color: Rgb,
+        }
+
+        for (wire, expected) in [
+            (0, Rgb { r: 0, g: 0, b: 0 }),
+            (0x00FF_FFFF, Rgb { r: 0xFF, g: 0xFF, b: 0xFF }),
+            (0x00AA_BBCC, Rgb { r: 0xAA, g: 0xBB, b: 0xCC }),
+        ] {
+            let json = format!(r#"{{"color":{wire}}}"#);
+            let decoded: Struct = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded.color, expected, "{wire}");
+            assert_eq!(serde_json::to_string(&decoded).unwrap(), json, "{wire}");
+        }
+    }
+
+    #[test]
+    fn rgb_rejects_wire_values_above_24_bits() {
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        struct Struct {
+            color: Rgb,
+        }
+
+        for wire in [0x0100_0000u32, 0xFFFF_FFFF] {
+            let json = format!(r#"{{"color":{wire}}}"#);
+            let error = serde_json::from_str::<Struct>(&json).unwrap_err();
+            assert!(error.to_string().contains("24 bits"), "{wire}: {error}");
+        }
+    }
+
+    #[test]
+    fn rgb_from_u32_keeps_the_documented_truncation() {
+        assert_eq!(Rgb::from_u32(0x0100_0000), Rgb { r: 0, g: 0, b: 0 });
+        assert_eq!(Rgb::from_u32(0x01AA_BBCC), Rgb { r: 0xAA, g: 0xBB, b: 0xCC });
+    }
+
+    #[test]
+    fn argb_still_uses_the_full_32_bit_range() {
+        #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+        struct ArgbStruct {
+            color: Argb,
+        }
+
+        let json = format!(r#"{{"color":{}}}"#, 0xFFFF_FFFFu32);
+        let decoded: ArgbStruct = serde_json::from_str(&json).unwrap();
+        assert_eq!(decoded.color, Argb { a: 0xFF, r: 0xFF, g: 0xFF, b: 0xFF });
+    }
 
     #[test]
     fn rgb() {

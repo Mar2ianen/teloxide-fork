@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Add `completed_by_chat` to `ChecklistTask`; direct struct literals
+  must initialize the new field (use `None` when the task was not completed
+  by a chat).
+
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
 - [**BC**] Add `caption`, `caption_entities`, and

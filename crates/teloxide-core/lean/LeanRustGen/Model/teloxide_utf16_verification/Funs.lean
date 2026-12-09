@@ -21,6 +21,28 @@ set_option maxRecDepth 2048
 
 namespace teloxide_utf16_verification
 
+/-- [teloxide_utf16_verification::cache_policy::invalidates_cache]:
+    Source: 'src/cache_policy.rs', lines 40:0-42:1 -/
+def cache_policy.invalidates_cache
+  (disposition : cache_policy.MutationDisposition) : Result Bool := do
+  match disposition with
+  | cache_policy.MutationDisposition.Applied => ok true
+  | cache_policy.MutationDisposition.NotApplied => ok false
+  | cache_policy.MutationDisposition.Indeterminate => ok true
+
+/-- [teloxide_utf16_verification::cache_policy::drop_disposition]:
+    Source: 'src/cache_policy.rs', lines 51:0-57:1 -/
+def cache_policy.drop_disposition
+  (started : Bool) (resolved : Bool) :
+  Result cache_policy.MutationDisposition
+  := do
+  if started
+  then
+    if resolved
+    then ok cache_policy.MutationDisposition.NotApplied
+    else ok cache_policy.MutationDisposition.Indeterminate
+  else ok cache_policy.MutationDisposition.NotApplied
+
 /-- [teloxide_utf16_verification::chat_permissions_inheritance::inherit]:
     Source: 'src/chat_permissions_inheritance.rs', lines 1:0-6:1 -/
 def chat_permissions_inheritance.inherit
@@ -1550,5 +1572,29 @@ def model_percentage_checked_value
     Visibility: public -/
 def model_inaccessible_message (timestamp : Std.I64) : Result Bool := do
   inaccessible_message_policy.is_inaccessible timestamp
+
+/-- [teloxide_utf16_verification::model_invalidates_cache]:
+    Source: 'src/lib.rs', lines 722:0-731:1
+    Visibility: public -/
+def model_invalidates_cache (disposition : Std.U8) : Result Bool := do
+  let md ←
+    if disposition = 0#u8
+    then ok cache_policy.MutationDisposition.Applied
+    else
+      if disposition = 1#u8
+      then ok cache_policy.MutationDisposition.NotApplied
+      else ok cache_policy.MutationDisposition.Indeterminate
+  cache_policy.invalidates_cache md
+
+/-- [teloxide_utf16_verification::model_drop_disposition]:
+    Source: 'src/lib.rs', lines 736:0-742:1
+    Visibility: public -/
+def model_drop_disposition
+  (started : Bool) (resolved : Bool) : Result Std.U8 := do
+  let md ← cache_policy.drop_disposition started resolved
+  match md with
+  | cache_policy.MutationDisposition.Applied => ok 0#u8
+  | cache_policy.MutationDisposition.NotApplied => ok 1#u8
+  | cache_policy.MutationDisposition.Indeterminate => ok 2#u8
 
 end teloxide_utf16_verification

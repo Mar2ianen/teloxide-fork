@@ -41,6 +41,8 @@ fixture_files=(
   "crates/teloxide-core/src/types/update_policy.rs"
   "crates/teloxide/src/dispatching/dialogue/get_or_default.rs"
   "crates/teloxide-core/lean/Spec/GetOrDefault.lean"
+  "crates/teloxide-core/src/adaptors/cache_me/policy.rs"
+  "crates/teloxide-core/lean/Spec/CacheInvalidation.lean"
 )
 
 new_sandbox() {
@@ -205,6 +207,8 @@ printf 'dirt\n' > "\$message_policy"
 printf 'dirt\n' > "\$update_policy"
 printf 'dirt\n' > "\$production_dialogue"
 printf 'dirt\n' > "\$dialogue_spec"
+printf 'dirt\n' > "\$cache_policy"
+printf 'dirt\n' > "\$cache_spec"
 
 restore_between_scenarios "harness normal-restoration scenario"
 
@@ -216,6 +220,8 @@ cmp -s "\$message_policy" "\$tmp/message_policy.rs" || { echo "message policy mi
 cmp -s "\$update_policy" "\$tmp/update_policy.rs" || { echo "update policy mismatch" >&2; exit 1; }
 cmp -s "\$production_dialogue" "\$tmp/get_or_default.rs" || { echo "dialogue production mismatch" >&2; exit 1; }
 cmp -s "\$dialogue_spec" "\$tmp/Spec.GetOrDefault.lean" || { echo "dialogue spec mismatch" >&2; exit 1; }
+cmp -s "\$cache_policy" "\$tmp/cache_policy.rs" || { echo "cache policy mismatch" >&2; exit 1; }
+cmp -s "\$cache_spec" "\$tmp/Spec.CacheInvalidation.lean" || { echo "cache spec mismatch" >&2; exit 1; }
 
 (cleanup) || { echo "cleanup failed on the normal path" >&2; exit 1; }
 [ ! -d "\$tmp" ] || { echo "recovery directory kept after a successful cleanup" >&2; exit 1; }

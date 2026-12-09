@@ -100,3 +100,9 @@ def teloxide_utf16_verification.model_percentage_checked_value.rs : type_of% @te
 
 @[extern "rs:crate::model_inaccessible_message(_)"]
 def teloxide_utf16_verification.model_inaccessible_message.rs : type_of% @teloxide_utf16_verification.model_inaccessible_message := @teloxide_utf16_verification.model_inaccessible_message
+
+@[extern "rs:crate::model_invalidates_cache(_)"]
+def teloxide_utf16_verification.model_invalidates_cache.rs : type_of% @teloxide_utf16_verification.model_invalidates_cache := @teloxide_utf16_verification.model_invalidates_cache
+
+@[extern "rs:crate::model_drop_disposition(_,_)"]
+def teloxide_utf16_verification.model_drop_disposition.rs : type_of% @teloxide_utf16_verification.model_drop_disposition := @teloxide_utf16_verification.model_drop_disposition

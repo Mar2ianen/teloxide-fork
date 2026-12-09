@@ -29,6 +29,18 @@ impl InputFileLike for InputPaidMedia {
             file.move_into(into);
         }
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        for file in self.files() {
+            file.copy_attachment_into(into);
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        for file in self.files_mut() {
+            file.move_attachment_into(into);
+        }
+    }
 }
 
 /// Converts paid media into its main file.

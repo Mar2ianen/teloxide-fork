@@ -131,6 +131,56 @@ impl InputFileLike for InlineQueryResult {
             Self::Game(_) => {}
         }
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::CachedAudio(v) => v.input_message_content.copy_attachment_into(into),
+            Self::CachedDocument(v) => v.input_message_content.copy_attachment_into(into),
+            Self::CachedGif(v) => v.input_message_content.copy_attachment_into(into),
+            Self::CachedMpeg4Gif(v) => v.input_message_content.copy_attachment_into(into),
+            Self::CachedPhoto(v) => v.input_message_content.copy_attachment_into(into),
+            Self::CachedSticker(v) => v.input_message_content.copy_attachment_into(into),
+            Self::CachedVideo(v) => v.input_message_content.copy_attachment_into(into),
+            Self::CachedVoice(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Article(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Audio(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Contact(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Document(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Gif(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Location(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Mpeg4Gif(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Photo(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Venue(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Video(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Voice(v) => v.input_message_content.copy_attachment_into(into),
+            Self::Game(_) => {}
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::CachedAudio(v) => v.input_message_content.move_attachment_into(into),
+            Self::CachedDocument(v) => v.input_message_content.move_attachment_into(into),
+            Self::CachedGif(v) => v.input_message_content.move_attachment_into(into),
+            Self::CachedMpeg4Gif(v) => v.input_message_content.move_attachment_into(into),
+            Self::CachedPhoto(v) => v.input_message_content.move_attachment_into(into),
+            Self::CachedSticker(v) => v.input_message_content.move_attachment_into(into),
+            Self::CachedVideo(v) => v.input_message_content.move_attachment_into(into),
+            Self::CachedVoice(v) => v.input_message_content.move_attachment_into(into),
+            Self::Article(v) => v.input_message_content.move_attachment_into(into),
+            Self::Audio(v) => v.input_message_content.move_attachment_into(into),
+            Self::Contact(v) => v.input_message_content.move_attachment_into(into),
+            Self::Document(v) => v.input_message_content.move_attachment_into(into),
+            Self::Gif(v) => v.input_message_content.move_attachment_into(into),
+            Self::Location(v) => v.input_message_content.move_attachment_into(into),
+            Self::Mpeg4Gif(v) => v.input_message_content.move_attachment_into(into),
+            Self::Photo(v) => v.input_message_content.move_attachment_into(into),
+            Self::Venue(v) => v.input_message_content.move_attachment_into(into),
+            Self::Video(v) => v.input_message_content.move_attachment_into(into),
+            Self::Voice(v) => v.input_message_content.move_attachment_into(into),
+            Self::Game(_) => {}
+        }
+    }
 }
 
 mod raw {

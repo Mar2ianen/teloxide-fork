@@ -100,6 +100,32 @@ impl InputFileLike for InputMessageContent {
             | Self::SharedWidget(_) => {}
         }
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Rich(value) => value.copy_attachment_into(into),
+            Self::Text(_)
+            | Self::Location(_)
+            | Self::Venue(_)
+            | Self::Contact(_)
+            | Self::Invoice(_)
+            | Self::Widget(_)
+            | Self::SharedWidget(_) => {}
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Rich(value) => value.move_attachment_into(into),
+            Self::Text(_)
+            | Self::Location(_)
+            | Self::Venue(_)
+            | Self::Contact(_)
+            | Self::Invoice(_)
+            | Self::Widget(_)
+            | Self::SharedWidget(_) => {}
+        }
+    }
 }
 /// Represents the content of a text message to be sent as the result of an
 /// inline query.

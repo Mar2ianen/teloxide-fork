@@ -123,6 +123,16 @@ impl InputFileLike for InputRichMessage {
         self.files_mut().for_each(|file| file.move_into(into));
         self.blocks.move_into(into);
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.files().for_each(|file| file.copy_attachment_into(into));
+        self.blocks.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.files_mut().for_each(|file| file.move_attachment_into(into));
+        self.blocks.move_attachment_into(into);
+    }
 }
 
 /// A media element embedded in an outgoing rich message.
@@ -263,6 +273,14 @@ impl InputFileLike for InputMediaVoiceNote {
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.media.move_into(into);
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_attachment_into(into);
+    }
 }
 
 /// A block in an outgoing rich message.
@@ -355,6 +373,64 @@ impl InputFileLike for InputRichBlock {
             | Self::Thinking(_) => {}
         }
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::List(value) => value.items.copy_attachment_into(into),
+            Self::Blockquote(value) => value.blocks.copy_attachment_into(into),
+            Self::ExpandableBlockquote(value) => value.blocks.copy_attachment_into(into),
+            Self::Collage(value) => value.blocks.copy_attachment_into(into),
+            Self::Slideshow(value) => value.blocks.copy_attachment_into(into),
+            Self::Details(value) => value.blocks.copy_attachment_into(into),
+            Self::Buttons(_) => {}
+            Self::Document(value) => value.document.copy_attachment_into(into),
+            Self::Animation(value) => value.animation.copy_attachment_into(into),
+            Self::Audio(value) => value.audio.copy_attachment_into(into),
+            Self::Photo(value) => value.photo.copy_attachment_into(into),
+            Self::Video(value) => value.video.copy_attachment_into(into),
+            Self::VoiceNote(value) => value.voice_note.copy_attachment_into(into),
+            Self::Paragraph(_)
+            | Self::Heading(_)
+            | Self::Pre(_)
+            | Self::Footer(_)
+            | Self::Divider(_)
+            | Self::MathematicalExpression(_)
+            | Self::Anchor(_)
+            | Self::Pullquote(_)
+            | Self::Table(_)
+            | Self::Map(_)
+            | Self::Thinking(_) => {}
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::List(value) => value.items.move_attachment_into(into),
+            Self::Blockquote(value) => value.blocks.move_attachment_into(into),
+            Self::ExpandableBlockquote(value) => value.blocks.move_attachment_into(into),
+            Self::Collage(value) => value.blocks.move_attachment_into(into),
+            Self::Slideshow(value) => value.blocks.move_attachment_into(into),
+            Self::Details(value) => value.blocks.move_attachment_into(into),
+            Self::Buttons(_) => {}
+            Self::Document(value) => value.document.move_attachment_into(into),
+            Self::Animation(value) => value.animation.move_attachment_into(into),
+            Self::Audio(value) => value.audio.move_attachment_into(into),
+            Self::Photo(value) => value.photo.move_attachment_into(into),
+            Self::Video(value) => value.video.move_attachment_into(into),
+            Self::VoiceNote(value) => value.voice_note.move_attachment_into(into),
+            Self::Paragraph(_)
+            | Self::Heading(_)
+            | Self::Pre(_)
+            | Self::Footer(_)
+            | Self::Divider(_)
+            | Self::MathematicalExpression(_)
+            | Self::Anchor(_)
+            | Self::Pullquote(_)
+            | Self::Table(_)
+            | Self::Map(_)
+            | Self::Thinking(_) => {}
+        }
+    }
 }
 
 macro_rules! input_rich_text_block {
@@ -425,6 +501,14 @@ impl InputFileLike for InputRichBlockListItem {
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.blocks.move_into(into);
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.blocks.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.blocks.move_attachment_into(into);
     }
 }
 
@@ -589,6 +673,14 @@ impl InputFileLike for InputRichMessageContent {
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.rich_message.move_into(into);
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.rich_message.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.rich_message.move_attachment_into(into);
     }
 }
 

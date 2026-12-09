@@ -46,6 +46,34 @@ impl InputFileLike for InputMedia {
             }
         }
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Photo(media) => media.copy_attachment_into(into),
+            Self::Video(media) => media.copy_attachment_into(into),
+            Self::Animation(media) => media.copy_attachment_into(into),
+            Self::Audio(media) => media.copy_attachment_into(into),
+            Self::Document(media) => media.copy_attachment_into(into),
+            Self::LivePhoto(media) => {
+                media.media.copy_attachment_into(into);
+                media.photo.copy_attachment_into(into);
+            }
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Photo(media) => media.move_attachment_into(into),
+            Self::Video(media) => media.move_attachment_into(into),
+            Self::Animation(media) => media.move_attachment_into(into),
+            Self::Audio(media) => media.move_attachment_into(into),
+            Self::Document(media) => media.move_attachment_into(into),
+            Self::LivePhoto(media) => {
+                media.media.move_attachment_into(into);
+                media.photo.move_attachment_into(into);
+            }
+        }
+    }
 }
 
 impl InputFileLike for InputMediaPhoto {
@@ -55,6 +83,14 @@ impl InputFileLike for InputMediaPhoto {
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.media.move_into(into);
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_attachment_into(into);
     }
 }
 
@@ -70,6 +106,18 @@ impl InputFileLike for InputMediaVideo {
         self.thumbnail.move_into(into);
         self.cover.move_into(into);
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_attachment_into(into);
+        self.thumbnail.copy_attachment_into(into);
+        self.cover.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_attachment_into(into);
+        self.thumbnail.move_attachment_into(into);
+        self.cover.move_attachment_into(into);
+    }
 }
 
 impl InputFileLike for InputMediaAnimation {
@@ -81,6 +129,16 @@ impl InputFileLike for InputMediaAnimation {
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.media.move_into(into);
         self.thumbnail.move_into(into);
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_attachment_into(into);
+        self.thumbnail.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_attachment_into(into);
+        self.thumbnail.move_attachment_into(into);
     }
 }
 
@@ -94,6 +152,16 @@ impl InputFileLike for InputMediaAudio {
         self.media.move_into(into);
         self.thumbnail.move_into(into);
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_attachment_into(into);
+        self.thumbnail.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_attachment_into(into);
+        self.thumbnail.move_attachment_into(into);
+    }
 }
 
 impl InputFileLike for InputMediaDocument {
@@ -105,6 +173,16 @@ impl InputFileLike for InputMediaDocument {
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.media.move_into(into);
         self.thumbnail.move_into(into);
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_attachment_into(into);
+        self.thumbnail.copy_attachment_into(into);
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_attachment_into(into);
+        self.thumbnail.move_attachment_into(into);
     }
 }
 

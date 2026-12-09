@@ -53,6 +53,14 @@ enum CommandAttrKind {
     HideAliases,
 }
 
+fn is_literal_doc_comment(attr: &Attribute) -> bool {
+    is_doc_comment(attr)
+        && matches!(
+            attr.meta.require_name_value().map(|attribute| &attribute.value),
+            Ok(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(_), .. }))
+        )
+}
+
 impl CommandAttrs {
     pub fn from_attributes(attributes: &[Attribute]) -> Result<Self> {
         use CommandAttrKind::*;
@@ -63,24 +71,9 @@ impl CommandAttrs {
         // are deliberately ignored here; an explicit
         // `#[command(description = "...")]` still applies. Other doc forms
         // (`#[doc(hidden)]`) are left for rustc.
-        let attributes: Vec<Attribute> = attributes
-            .iter()
-            .filter(|attr| {
-                if !is_doc_comment(attr) {
-                    return true;
-                }
-                matches!(
-                    attr.meta.require_name_value(),
-                    Ok(name_value)
-                        if matches!(&name_value.value, syn::Expr::Lit(lit) if matches!(lit.lit, syn::Lit::Str(_)))
-                )
-            })
-            .cloned()
-            .collect();
-
         fold_attrs(
-            &attributes,
-            |attr| is_command_attribute(attr) || is_doc_comment(attr),
+            attributes,
+            |attr| is_command_attribute(attr) || is_literal_doc_comment(attr),
             CommandAttr::parse,
             Self {
                 prefix: None,

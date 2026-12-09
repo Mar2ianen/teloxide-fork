@@ -728,6 +728,8 @@ fn expression_doc_attributes_are_ignored_not_rejected() {
         #[doc = include_str!("command_help.md")]
         #[command(description = "Explicit help")]
         ShowHelp,
+        #[doc(hidden)]
+        /// Start the bot.
         #[doc = concat!("expr", "ignored")]
         Start,
     }
@@ -738,6 +740,7 @@ fn expression_doc_attributes_are_ignored_not_rejected() {
     let descriptions = Commands::descriptions().to_string();
     assert!(descriptions.contains("Show help."), "{descriptions}");
     assert!(descriptions.contains("Explicit help"), "{descriptions}");
+    assert!(descriptions.contains("Start the bot."), "{descriptions}");
     assert!(!descriptions.contains("exprignored"), "{descriptions}");
     assert!(!descriptions.contains("Help text from a file."), "{descriptions}");
 }

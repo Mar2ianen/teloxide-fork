@@ -42,10 +42,10 @@ jobs:
 
       - name: Apply exact authored candidate
         run: |
-          test "$(git rev-parse HEAD^)" = 104edaf31d08ed234c2cda2e311014d062fe95d2
+          test "$(git rev-parse HEAD^^)" = 104edaf31d08ed234c2cda2e311014d062fe95d2
           git apply --index .github/diagnostics/inaccessible-message-port.patch
-          git restore --staged --source=HEAD^ .github/workflows/regenerate-inaccessible-message.yml .github/diagnostics/inaccessible-message-port.patch
-          test "$(git write-tree)" = c531174f2570a7cc68e2736deb75f71b6ec2ee46
+          git restore --staged --source=HEAD^^ .github/workflows/regenerate-inaccessible-message.yml .github/diagnostics/inaccessible-message-port.patch
+          test "$(git write-tree)" = 960b22c71e57885c4c8af6e6cc9074ee38dd411d
           git add .github/workflows/regenerate-inaccessible-message.yml .github/diagnostics/inaccessible-message-port.patch
       - name: Regenerate and validate pinned Aeneas evidence
         run: |

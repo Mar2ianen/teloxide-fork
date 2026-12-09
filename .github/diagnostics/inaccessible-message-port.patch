@@ -26,7 +26,7 @@ index 66b5337b..061fb56f 100644
    error to the other uploads instead of leaving them pending. The last clone
    also reuses an already buffered upload instead of reading again from EOF.
 diff --git a/crates/teloxide-core/lean/Proofs/AxiomAudit.lean b/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
-index 86d45aa4..fa40a581 100644
+index 86d45aa4..fa8395c4 100644
 --- a/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
 +++ b/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
 @@ -20,6 +20,7 @@ import Proofs.HelpUsername
@@ -46,6 +46,11 @@ index 86d45aa4..fa40a581 100644
  
  private def utf16TheoremEnvironmentMarker
      (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
+@@ -184,3 +185,4 @@ run_cmd do
+ #print axioms Teloxide.RendererLiteral.markdown_non_ascii
+ #print axioms Teloxide.RendererLiteral.html_non_ascii
+ #print axioms teloxide_utf16_verification.model_percentage_checked_value.proof.refines
++#print axioms teloxide_utf16_verification.model_inaccessible_message.proof.refines
 diff --git a/crates/teloxide-core/lean/Proofs/InaccessibleMessage.lean b/crates/teloxide-core/lean/Proofs/InaccessibleMessage.lean
 new file mode 100644
 index 00000000..1362aa40

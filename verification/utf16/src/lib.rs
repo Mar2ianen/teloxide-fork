@@ -6,6 +6,8 @@ mod wire_policy;
 mod message_policy;
 #[path = "update_policy.rs"]
 mod update_policy;
+#[path = "get_or_default.rs"]
+mod get_or_default;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -105,6 +107,36 @@ pub fn model_byte_range_in(
     length: usize,
 ) -> Option<(usize, usize)> {
     utf16_offset::byte_range_in(boundaries, offset, length)
+}
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.GetOrDefault"])]
+    pub mod get_or_default_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    /- The store/return policy lives in `Teloxide.GetOrDefault.freshPolicy`
+       (Spec/GetOrDefault.lean). This wrapper DELEGATES to that canonical
+       definition (α instantiated to the extracted u64 model type) instead
+       of restating its body, so the refinement obligation below depends on
+       the exact canonical spec: a change to the independent spec changes
+       this wrapper and invalidates the refinement. -/
+    def freshPolicy (fresh : Std.U64) : Std.U64 × Std.U64 :=
+      Teloxide.GetOrDefault.freshPolicy (α := Std.U64) fresh
+    "#
+}
+
+/// Pinned instance of the production store/return policy
+/// (`get_or_default::fresh_policy`, generic in the dialogue type): both
+/// result slots carry the same single default at the `u64` verification
+/// instance. This pins the pair identity of the policy only; persistence
+/// semantics for arbitrary production `D: Clone` (well-behaved `Clone`,
+/// storage round-trip effects) are outside the proved domain.
+#[lean_rust::model(
+    refines = get_or_default_spec::fresh_policy
+)]
+pub fn model_fresh_policy_u64(default: u64) -> (u64, u64) {
+    get_or_default::fresh_policy(default)
 }
 
 #[lean_rust::model(
@@ -546,4 +578,80 @@ pub fn model_chat_permissions(
     let (topics, reactions, edit_tag) =
         chat_permissions_inheritance::inherit_permissions(pin, send, topics, reactions, edit_tag);
     (topics, (reactions, edit_tag))
+}
+
+#[path = "help_username.rs"]
+mod help_username;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod help_username_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The username from get_me replaces any previous help suffix; None clears it.
+    def replace (_previous from_me : Option String) : Option String := from_me
+    "#
+}
+
+#[lean_rust::model(refines = help_username_spec::replace)]
+pub fn model_replace_help_username(
+    previous: Option<String>,
+    from_me: Option<String>,
+) -> Option<String> {
+    help_username::replace_help_username(previous, from_me)
+}
+
+#[path = "polling_subscription.rs"]
+mod polling_subscription;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.PollingSubscription"])]
+    pub mod polling_subscription_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def after_response (pending : Option U64) (succeeded stopping : Bool) : Option U64 :=
+      Teloxide.PollingSubscription.afterResponse pending succeeded stopping
+    "#
+}
+
+#[lean_rust::model(refines = polling_subscription_spec::after_response)]
+pub fn model_polling_subscription(
+    pending: Option<u64>,
+    succeeded: bool,
+    stopping: bool,
+) -> Option<u64> {
+    polling_subscription::after_response(pending, succeeded, stopping)
+}
+
+mod renderer_literal_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod renderer_literal_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def markdown_reserved (scalar : Std.U32) : Bool :=
+      ([92#u32, 95#u32, 42#u32, 91#u32, 93#u32, 40#u32, 41#u32, 126#u32, 96#u32,
+        62#u32, 35#u32, 43#u32, 45#u32, 61#u32, 124#u32, 123#u32, 125#u32, 46#u32,
+        33#u32] : List Std.U32).contains scalar
+
+    def html_escape_kind (scalar : Std.U32) : Std.U8 :=
+      if scalar = 38#u32 then 38#u8
+      else if scalar = 60#u32 then 60#u8
+      else if scalar = 62#u32 then 62#u8
+      else 0#u8
+    "#
+}
+
+#[lean_rust::model(refines = renderer_literal_policy_spec::markdown_reserved)]
+pub fn model_renderer_markdown_reserved(scalar: u32) -> bool {
+    renderer_literal_policy::markdown_reserved(scalar)
+}
+
+#[lean_rust::model(refines = renderer_literal_policy_spec::html_escape_kind)]
+pub fn model_renderer_html_escape_kind(scalar: u32) -> u8 {
+    renderer_literal_policy::html_escape_kind(scalar)
 }

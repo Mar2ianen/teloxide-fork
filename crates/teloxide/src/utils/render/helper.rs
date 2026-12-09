@@ -75,12 +75,12 @@ mod tests {
                 "message_id": 1,
                 "date": 0,
                 "chat": {"id": 1, "type": "private", "first_name": "A"},
-                "text": "plain"
+                "text": "plain <🦀> & a.b"
             }"#,
         );
 
-        assert_eq!(message.html_text(), Some("plain".to_owned()));
-        assert_eq!(message.markdown_text(), Some("plain".to_owned()));
+        assert_eq!(message.html_text(), Some("plain &lt;🦀&gt; &amp; a.b".to_owned()));
+        assert_eq!(message.markdown_text(), Some(r"plain <🦀\> & a\.b".to_owned()));
     }
 
     #[test]
@@ -91,11 +91,11 @@ mod tests {
                 "date": 0,
                 "chat": {"id": 1, "type": "private", "first_name": "A"},
                 "photo": [{"file_id": "f", "file_unique_id": "u", "width": 1, "height": 1}],
-                "caption": "cap"
+                "caption": "cap <🦀> & a.b"
             }"#,
         );
 
-        assert_eq!(message.html_caption(), Some("cap".to_owned()));
-        assert_eq!(message.markdown_caption(), Some("cap".to_owned()));
+        assert_eq!(message.html_caption(), Some("cap &lt;🦀&gt; &amp; a.b".to_owned()));
+        assert_eq!(message.markdown_caption(), Some(r"cap <🦀\> & a\.b".to_owned()));
     }
 }

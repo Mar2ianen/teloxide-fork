@@ -32,12 +32,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Escape literal text in HTML and MarkdownV2 even when `Renderer` has no
+  renderable entities. Do not pre-escape text passed to `Renderer`.
+- Command help no longer panics when the `get_me` response omits the bot username.
 - `Renderer` equality now compares formatting kinds and payloads, including link URLs,
   mention IDs, code languages, custom emoji IDs, and date-time values and formats.
   HTML and Markdown rendering are unchanged.
 - Star transaction streams advance by the actual page length and finish at the first empty page.
 
 
+- `dialogue::enter` now uses one default value for both storage and the handler
+  when initializing a missing dialogue or applying the configured default
+  recovery. Direct `Dialogue::get_or_default` calls keep the released
+  `D: Default` bound and legacy behavior; with a nondeterministic `Default`,
+  the value returned by that method can differ from the value stored.
 - Render nested message entities in containment order when they share a boundary.
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as

@@ -1,4 +1,4 @@
-//! Exercises the public axum router adapter with a pre-bound listener.
+//! Exercises the public webhook listener and router adapter.
 //! No webhook request is delivered, and the Bot API is a local HTTP mock.
 #![cfg(feature = "webhooks-axum")]
 
@@ -11,6 +11,8 @@ use std::{
     time::Duration,
 };
 
+use futures::{FutureExt, StreamExt};
+
 use axum::{
     extract::State,
     http::{StatusCode, Uri},
@@ -20,13 +22,14 @@ use axum::{
 use teloxide::{
     update_listeners::{
         webhooks::{self, Options},
-        UpdateListener,
+        AsUpdateStream, UpdateListener,
     },
     Bot,
 };
 use tokio::{
     net::{TcpListener, TcpStream},
     sync::oneshot,
+    task::JoinHandle,
     time::timeout,
 };
 
@@ -61,8 +64,7 @@ async fn bot_api(
     (status, Json(serde_json::json!({"ok": status.is_success(), "result": true})))
 }
 
-#[tokio::test]
-async fn axum_stops_gracefully_without_incoming_requests() {
+async fn mock_bot_api() -> (Bot, Arc<Calls>, oneshot::Sender<()>, JoinHandle<std::io::Result<()>>) {
     let api = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let api_url = format!("http://{}", api.local_addr().unwrap()).parse().unwrap();
     let calls = Arc::new(Calls::default());
@@ -77,12 +79,18 @@ async fn axum_stops_gracefully_without_incoming_requests() {
             .await
     });
 
+    (Bot::new("123:offline").set_api_url(api_url), calls, api_stop, api_task)
+}
+
+#[tokio::test]
+async fn axum_router_stops_gracefully_without_incoming_requests() {
+    let (bot, calls, api_stop, api_task) = mock_bot_api().await;
+
     // This public adapter returns the same stop future used by webhooks::axum,
     // but lets the test own the already-bound socket and await server exit.
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let webhook_addr = socket.local_addr().unwrap();
     let opts = Options::new(webhook_addr, "https://example.org/tg".parse().unwrap());
-    let bot = Bot::new("123:offline").set_api_url(api_url);
     let (mut updates, stop_flag, app) = timeout(DEADLINE, webhooks::axum_to_router(bot, opts))
         .await
         .expect("registering the webhook timed out")
@@ -109,6 +117,38 @@ async fn axum_stops_gracefully_without_incoming_requests() {
         .expect("checking the closed socket timed out")
         .expect_err("webhook socket still accepts connections");
     assert_eq!(refusal.kind(), ErrorKind::ConnectionRefused);
+
+    api_stop.send(()).unwrap();
+    timeout(DEADLINE, api_task).await.unwrap().unwrap().unwrap();
+    assert_eq!(calls.set.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.delete.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.unexpected.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn axum_stops_gracefully_without_incoming_requests() {
+    let (bot, calls, api_stop, api_task) = mock_bot_api().await;
+    // The high-level listener binds its own socket. Port zero avoids a
+    // reserve/release race and no webhook request is needed to trigger shutdown.
+    let opts =
+        Options::new("127.0.0.1:0".parse().unwrap(), "https://example.org/tg".parse().unwrap());
+    let mut listener = timeout(DEADLINE, webhooks::axum(bot, opts))
+        .await
+        .expect("registering the webhook timed out")
+        .expect("mock setWebhook must succeed");
+    assert_eq!(calls.set.load(Ordering::Relaxed), 1);
+    let stop = listener.stop_token();
+    let mut updates = std::pin::pin!(listener.as_stream());
+    assert!(updates.next().now_or_never().is_none(), "webhook stream closed before stop");
+    assert_eq!(calls.delete.load(Ordering::Relaxed), 0);
+
+    stop.stop();
+    // With no incoming request the router keeps the only sender. EOF observes
+    // that the spawned server has released it after running the delete future.
+    assert!(timeout(DEADLINE, updates.next())
+        .await
+        .expect("spawned webhook server did not release its router")
+        .is_none());
 
     api_stop.send(()).unwrap();
     timeout(DEADLINE, api_task).await.unwrap().unwrap().unwrap();

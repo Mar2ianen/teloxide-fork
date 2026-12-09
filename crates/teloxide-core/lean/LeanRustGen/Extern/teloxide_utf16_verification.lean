@@ -8,6 +8,9 @@ def teloxide_utf16_verification.model_byte_offset_in.rs : type_of% @teloxide_utf
 @[extern "rs:crate::model_byte_range_in(&,_,_)"]
 def teloxide_utf16_verification.model_byte_range_in.rs : type_of% @teloxide_utf16_verification.model_byte_range_in := @teloxide_utf16_verification.model_byte_range_in
 
+@[extern "rs:crate::model_fresh_policy_u64(_)"]
+def teloxide_utf16_verification.model_fresh_policy_u64.rs : type_of% @teloxide_utf16_verification.model_fresh_policy_u64 := @teloxide_utf16_verification.model_fresh_policy_u64
+
 @[extern "rs:crate::model_select_actor_shape(_,_)"]
 def teloxide_utf16_verification.model_select_actor_shape.rs : type_of% @teloxide_utf16_verification.model_select_actor_shape := @teloxide_utf16_verification.model_select_actor_shape
 
@@ -79,3 +82,15 @@ def teloxide_utf16_verification.model_star_offset.rs : type_of% @teloxide_utf16_
 
 @[extern "rs:crate::model_chat_permissions(_,_,_,_,_)"]
 def teloxide_utf16_verification.model_chat_permissions.rs : type_of% @teloxide_utf16_verification.model_chat_permissions := @teloxide_utf16_verification.model_chat_permissions
+
+@[extern "rs:crate::model_replace_help_username(_,_)"]
+def teloxide_utf16_verification.model_replace_help_username.rs : type_of% @teloxide_utf16_verification.model_replace_help_username := @teloxide_utf16_verification.model_replace_help_username
+
+@[extern "rs:crate::model_polling_subscription(_,_,_)"]
+def teloxide_utf16_verification.model_polling_subscription.rs : type_of% @teloxide_utf16_verification.model_polling_subscription := @teloxide_utf16_verification.model_polling_subscription
+
+@[extern "rs:crate::model_renderer_markdown_reserved(_)"]
+def teloxide_utf16_verification.model_renderer_markdown_reserved.rs : type_of% @teloxide_utf16_verification.model_renderer_markdown_reserved := @teloxide_utf16_verification.model_renderer_markdown_reserved
+
+@[extern "rs:crate::model_renderer_html_escape_kind(_)"]
+def teloxide_utf16_verification.model_renderer_html_escape_kind.rs : type_of% @teloxide_utf16_verification.model_renderer_html_escape_kind := @teloxide_utf16_verification.model_renderer_html_escape_kind

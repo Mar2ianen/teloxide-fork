@@ -1,11 +1,10 @@
 #![cfg(feature = "tdlib-oracle")]
 
-use std::{
-    cell::RefCell,
-    io::{BufReader, Read, Write},
-    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
-    time::{Duration, Instant},
-};
+pub mod support;
+
+use std::{cell::RefCell, io::Write, process::Stdio};
+
+use support::{OracleError, REQUESTS_PER_WORKER, ROTATE_AFTER, oracle_command};
 
 use proptest::{
     prelude::*,
@@ -14,7 +13,7 @@ use proptest::{
 };
 use telegram_entity_proptest::FormattedText;
 use teloxide::utils::render::Renderer;
-use teloxide_core::types::{MessageEntity, MessageEntityKind as Kind};
+use teloxide_core::types::{CustomEmojiId, MessageEntity, MessageEntityKind as Kind, User, UserId};
 
 fn text() -> impl Strategy<Value = String> {
     prop::collection::vec(
@@ -203,133 +202,22 @@ impl Entity {
 
 type Parsed = (String, Vec<Entity>);
 
-#[derive(Debug, PartialEq, Eq)]
-enum OracleError {
-    Rejected(String),
-    Infrastructure(String),
-}
-
-impl From<std::io::Error> for OracleError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Infrastructure(error.to_string())
-    }
-}
-
-fn oracle_command() -> Result<Command, OracleError> {
-    let binary = std::env::var_os("TDLIB_MARKDOWN_ORACLE").ok_or_else(|| {
-        OracleError::Infrastructure(
-            "TDLIB_MARKDOWN_ORACLE must point to the TDLib oracle executable".into(),
-        )
-    })?;
-    // The test oracle is Linux-only. Limit blocked I/O and pathological parser
-    // hangs.
-    let mut command = Command::new("timeout");
-    command.args(["-k", "1s", "15s"]).arg(binary);
-    Ok(command)
-}
-
-const MAX_REQUEST: usize = 64 * 1024;
-const MAX_RESPONSE: usize = 1024 * 1024;
-const REQUESTS_PER_WORKER: usize = 4096;
-// Rotate ahead of the hard timeout even when generating cases is the slow part.
-const ROTATE_AFTER: Duration = Duration::from_secs(5);
-
-struct Worker {
-    child: Child,
-    input: Option<ChildStdin>,
-    output: BufReader<ChildStdout>,
-    started: Instant,
-}
-
-impl Worker {
-    fn start(format: Format) -> Result<Self, OracleError> {
-        let mut child = oracle_command()?
-            .arg("--batch")
-            .args(format.args())
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
-        let input = child.stdin.take();
-        let output = BufReader::new(child.stdout.take().expect("piped oracle stdout"));
-        Ok(Self { child, input, output, started: Instant::now() })
-    }
-
-    fn request(&mut self, rendered: &str) -> Result<Parsed, OracleError> {
-        // Check before allocating or writing to the pipe.
-        if rendered.len() > MAX_REQUEST {
-            return Err(OracleError::Infrastructure("oversized oracle request".into()));
-        }
-        let input = self.input.as_mut().expect("live oracle input");
-        input.write_all(&(rendered.len() as u32).to_be_bytes())?;
-        input.write_all(rendered.as_bytes())?;
-        input.flush()?;
-
-        let mut header = [0; 5];
-        self.output.read_exact(&mut header)?;
-        let size = u32::from_be_bytes(header[1..].try_into().expect("four-byte size")) as usize;
-        if size > MAX_RESPONSE {
-            return Err(OracleError::Infrastructure("oversized oracle response".into()));
-        }
-        let mut payload = vec![0; size];
-        self.output.read_exact(&mut payload)?;
-        let payload = String::from_utf8(payload)
-            .map_err(|error| OracleError::Infrastructure(error.to_string()))?;
-        match header[0] {
-            0 => parse_framed_response(&payload).map_err(OracleError::Infrastructure),
-            1 => Err(OracleError::Rejected(payload)),
-            status => Err(OracleError::Infrastructure(format!("unknown oracle status {status}"))),
-        }
-    }
-
-    fn finish(mut self) -> Result<(), OracleError> {
-        self.input.take();
-        let status = self.child.wait()?;
-        if status.success() {
-            Ok(())
-        } else {
-            Err(OracleError::Infrastructure(format!("oracle worker exited with {status}")))
-        }
-    }
-}
-
-impl Drop for Worker {
-    fn drop(&mut self) {
-        self.input.take();
-        // Normally exits on EOF; the external deadline also bounds panic/unwind
-        // cleanup.
-        let _ = self.child.wait();
-    }
-}
-
 struct Batch {
     format: Format,
-    worker: Option<Worker>,
-    remaining: usize,
+    raw: support::Batch,
 }
 
 impl Batch {
     fn new(format: Format) -> Self {
-        Self { format, worker: None, remaining: 0 }
+        Self { format, raw: support::Batch::new(format.args()) }
     }
 
     fn request(&mut self, rendered: &str) -> Result<Parsed, OracleError> {
-        if self.remaining == 0
-            || self.worker.as_ref().is_some_and(|worker| worker.started.elapsed() >= ROTATE_AFTER)
-        {
-            self.finish()?;
-            self.worker = Some(Worker::start(self.format)?);
-            self.remaining = REQUESTS_PER_WORKER;
-        }
-        self.remaining -= 1;
-        self.worker.as_mut().expect("live oracle worker").request(rendered)
+        parse_framed_response(&self.raw.request(rendered)?).map_err(OracleError::Infrastructure)
     }
 
     fn finish(&mut self) -> Result<(), OracleError> {
-        self.remaining = 0;
-        if let Some(worker) = self.worker.take() {
-            worker.finish()?;
-        }
-        Ok(())
+        self.raw.finish()
     }
 }
 
@@ -389,7 +277,7 @@ fn assert_roundtrip(batch: &mut Batch, case: &FormattedText) -> Result<(), TestC
         Err(OracleError::Rejected(error)) => {
             return Err(TestCaseError::fail(format!(
                 "{format:?}: TDLib rejected {rendered:?}: {error}"
-            )))
+            )));
         }
         Err(OracleError::Infrastructure(error)) => {
             panic!("{format:?}: oracle infrastructure: {error}")
@@ -431,11 +319,114 @@ fn tdlib_renderer_roundtrip_html() {
     run_cases(Format::Html, 128, 0x5444_4c49_4245_4e54, html_case());
 }
 
-// Italic/Underline currently add visible CRs (#157); Pre adds a visible newline
-// after its closing fence. Neither is included in this Markdown grammar.
+// Italic/Underline currently add visible CRs (#157). The random Markdown
+// grammar does not yet include them or fenced Pre.
 #[test]
 fn tdlib_renderer_roundtrip_markdown() {
     run_cases(Format::MarkdownV2, 1024, 0x5444_4c49_4245_4d44, markdown_case());
+}
+
+// Unicode Private Use Areas; the last two scalars of each supplementary
+// plane are noncharacters, not private-use characters.
+const PUA_RANGES: [(u32, u32); 3] =
+    [(0xe000, 0xf8ff), (0xf0000, 0xffffd), (0x100000, 0x10fffd)];
+
+// Numeric glyph mappings, not font files or artwork, from Nerd Fonts v3.5.1:
+// https://github.com/ryanoasis/nerd-fonts/blob/b894ea7803af6aade63d60a4381e006098ec9c4d/glyphnames.json
+const NERD_GLYPHS: [char; 7] = [
+    '\u{e7a8}', // dev-rust
+    '\u{e709}', // dev-github
+    '\u{f17c}', // fa-linux
+    '\u{f1617}', // md-language_rust
+    '\u{f06a9}', // md-robot
+    '\u{f408}', // oct-mark_github
+    '\u{ea85}', // cod-terminal
+];
+
+fn private_use_scalar() -> impl Strategy<Value = char> {
+    prop_oneof![
+        (0xe000u32..=0xf8ff).prop_map(|value| char::from_u32(value).unwrap()),
+        (0xf0000u32..=0xffffd).prop_map(|value| char::from_u32(value).unwrap()),
+        (0x100000u32..=0x10fffd).prop_map(|value| char::from_u32(value).unwrap()),
+        prop::sample::select(NERD_GLYPHS.to_vec()),
+    ]
+}
+
+fn private_use_nested_case(before: char, inside: char, after: char) -> FormattedText {
+    let prefix = format!("🦀{before}Ж");
+    let body = format!("e\u{301}&{inside}_");
+    let start = prefix.encode_utf16().count();
+    let entities = vec![
+        MessageEntity::bold(start, body.encode_utf16().count()),
+        MessageEntity::new(Kind::Strikethrough, start + 3, inside.len_utf16()),
+    ];
+    FormattedText { text: format!("{prefix}{body}🪐{after}"), entities }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_private_use_exhaustive() {
+    // At most 64 separated bold entities per request. Each PUA scalar is
+    // tested as plain text and as its own UTF-16 entity, not just as part of
+    // a large formatted range. The ASCII separator prevents entity merging.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        let mut covered = 0;
+        for (first, last) in PUA_RANGES {
+            for start in (first..=last).step_by(64) {
+                let mut text = String::from("🦀Ж");
+                let mut offset = 3;
+                let mut entities = Vec::new();
+                for value in start..=(start + 63).min(last) {
+                    let glyph = char::from_u32(value).unwrap();
+                    entities.push(MessageEntity::bold(offset, glyph.len_utf16()));
+                    text.push(glyph);
+                    text.push('a');
+                    offset += glyph.len_utf16() + 1;
+                    covered += 1;
+                }
+                text.push_str("e\u{301}🪐");
+                let plain = FormattedText { text: text.clone(), entities: Vec::new() };
+                let tagged = FormattedText { text, entities };
+                for case in [&plain, &tagged] {
+                    assert_roundtrip(&mut batch, case).unwrap_or_else(|error| {
+                        panic!("{format:?}: PUA chunk starting U+{start:X}: {error}")
+                    });
+                }
+            }
+        }
+        assert_eq!(covered, 137_468);
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_nerd_font_glyphs() {
+    // Fixed glyph fixtures and all six endpoints; exercise the same scalar
+    // before, inside and after nested entities, including astral offsets.
+    let boundaries = PUA_RANGES
+        .into_iter()
+        .flat_map(|(first, last)| [first, last])
+        .map(|value| char::from_u32(value).unwrap());
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for glyph in NERD_GLYPHS.into_iter().chain(boundaries.clone()) {
+            let case = private_use_nested_case(glyph, glyph, glyph);
+            assert_roundtrip(&mut batch, &case)
+                .unwrap_or_else(|error| panic!("{format:?}: U+{:X}: {error}", u32::from(glyph)));
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_generated_private_use() {
+    // Give each PUA region explicit weight instead of relying on the
+    // distribution of arbitrary Unicode characters. Keep old seeds intact.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let strategy = (private_use_scalar(), private_use_scalar(), private_use_scalar())
+            .prop_map(|(before, inside, after)| private_use_nested_case(before, inside, after));
+        run_cases(format, 1024, 0x5444_4c49_4250_5541, strategy);
+    }
 }
 
 #[test]
@@ -453,6 +444,124 @@ fn tdlib_renderer_roundtrip_html_pre() {
         .unwrap_or_else(|error| panic!("HTML: {error:?}; rendered = {rendered:?}"));
     assert_eq!(actual.0, text, "HTML: rendered = {rendered:?}");
     assert_eq!(actual.1, expected, "HTML: rendered = {rendered:?}");
+}
+
+fn assert_payload_rows(batch: &mut Batch, text: &str, entities: &[MessageEntity], rows: &[&str]) {
+    let output = batch.format.render(&Renderer::new(text, entities));
+    let (actual_text, actual_entities) = batch
+        .request(&output)
+        .unwrap_or_else(|error| panic!("{:?}: {error:?}; output = {output:?}", batch.format));
+    let mut expected = rows.iter().map(|row| Entity::from_row(row).unwrap()).collect::<Vec<_>>();
+    expected.sort_unstable();
+    assert_eq!(actual_text, text, "output = {output:?}");
+    assert_eq!(actual_entities, expected, "output = {output:?}");
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_plain_text() {
+    // Includes every reserved MarkdownV2 character, HTML delimiters and
+    // literal entity syntax. Starting with an astral scalar also distinguishes
+    // UTF-16 and byte offsets for the metadata-only case.
+    let samples = [
+        r"🦀@name _*[]()~`>#+-=|{}.!\ &<> &lt; &#62; &amp; 🪐",
+        "🦀@name <b>not a tag</b>\n>not a quote",
+        r"🦀@name \* \\ \[literal\](url)",
+        "🦀@name e\u{301} \u{00a0} текст 🪐",
+    ];
+    let mention = MessageEntity::new(Kind::Mention, 2, 5);
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for text in samples {
+            for entities in [&[][..], std::slice::from_ref(&mention)] {
+                assert_payload_rows(&mut batch, text, entities, &[]);
+            }
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_generated_plain_text() {
+    // Weight literal syntax heavily so adjacent delimiters, escaping runs,
+    // escapes that already look valid, and HTML entities occur frequently.
+    let alphabet = "_*[]()~`>#+-=|{}.!\\&<;0129az\n\t🦀中é\u{301}\u{00a0}";
+    let literal = prop::sample::select(alphabet.chars().collect::<Vec<_>>());
+    let arbitrary = any::<char>().prop_filter("printable scalar", |c| !c.is_control());
+    let strategy = prop::collection::vec(prop_oneof![5 => literal, 1 => arbitrary], 0..96)
+        .prop_map(|chars| FormattedText {
+            text: std::iter::once('🦀').chain(chars).chain(std::iter::once('🪐')).collect(),
+            entities: Vec::new(),
+        });
+
+    for format in [Format::MarkdownV2, Format::Html] {
+        run_cases(format, 1024, 0x5444_4c49_4250_4c4e, strategy.clone());
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_date_time_formats() {
+    // Official Bot API grammar: r|w?[dD]?[tT]?. Rows describe the pinned
+    // TDLib FormattedDate public flags, not the renderer's markup.
+    let mut cases = vec![(None, 0), (Some("r".to_owned()), 1)];
+    for (week, week_flag) in [("", 0), ("w", 32)] {
+        for (day, day_flag) in [("", 0), ("d", 8), ("D", 16)] {
+            for (time, time_flag) in [("", 0), ("t", 2), ("T", 4)] {
+                cases.push((Some(format!("{week}{day}{time}")), week_flag | day_flag | time_flag));
+            }
+        }
+    }
+
+    let text = "🦀then & 🪐now";
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for unix_time in [1, 1_700_000_000, i64::from(i32::MAX)] {
+            for (date_time_format, flags) in &cases {
+                let entity = MessageEntity::new(
+                    Kind::DateTime {
+                        unix_time: Some(unix_time),
+                        date_time_format: date_time_format.clone(),
+                    },
+                    2,
+                    12,
+                );
+                let row = format!("date_time 2 12 {unix_time} {flags}");
+                assert_payload_rows(&mut batch, text, &[entity], &[row.as_str()]);
+            }
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_ids() {
+    // A real TextMention entity, not a text link constructed by text_mention_id().
+    let user = User {
+        id: UserId(123_456_789),
+        is_bot: false,
+        first_name: "Different from visible text".into(),
+        last_name: None,
+        username: None,
+        language_code: None,
+        is_premium: false,
+        added_to_attachment_menu: false,
+    };
+    let text = "🦀Ada🪐";
+    let mention = MessageEntity::text_mention(user, 2, 5);
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        assert_payload_rows(
+            &mut batch,
+            text,
+            std::slice::from_ref(&mention),
+            &["text_mention 2 5 123456789"],
+        );
+        batch.finish().unwrap();
+    }
+
+    let mut batch = Batch::new(Format::Html);
+    let emoji = MessageEntity::custom_emoji(CustomEmojiId("5319016738882238329".into()), 2, 2);
+    assert_payload_rows(&mut batch, "🦀🪐!", &[emoji], &["custom_emoji 2 2 5319016738882238329"]);
+    batch.finish().unwrap();
 }
 
 #[test]
@@ -491,16 +600,16 @@ fn tdlib_batch_keeps_case_boundaries_after_rejection() {
 fn tdlib_batch_rotates_worker_by_age_and_request_count() {
     let mut batch = Batch::new(Format::MarkdownV2);
     let parsed = batch.request("*abc*").unwrap();
-    assert_eq!(batch.remaining, REQUESTS_PER_WORKER - 1);
+    assert_eq!(batch.raw.remaining, REQUESTS_PER_WORKER - 1);
 
-    batch.remaining = 1;
-    batch.worker.as_mut().unwrap().started -= ROTATE_AFTER;
+    batch.raw.remaining = 1;
+    batch.raw.worker.as_mut().unwrap().started -= ROTATE_AFTER;
     assert_eq!(batch.request("*abc*").unwrap(), parsed);
-    assert_eq!(batch.remaining, REQUESTS_PER_WORKER - 1);
+    assert_eq!(batch.raw.remaining, REQUESTS_PER_WORKER - 1);
 
-    batch.remaining = 0;
+    batch.raw.remaining = 0;
     assert_eq!(batch.request("*abc*").unwrap(), parsed);
-    assert_eq!(batch.remaining, REQUESTS_PER_WORKER - 1);
+    assert_eq!(batch.raw.remaining, REQUESTS_PER_WORKER - 1);
     batch.finish().unwrap();
 }
 

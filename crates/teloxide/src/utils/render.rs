@@ -8,10 +8,19 @@ pub use helper::RenderMessageTextHelper;
 
 mod helper;
 mod html;
+pub(super) mod literal_policy;
 mod markdown;
 mod tag;
+mod tag_order;
 
 /// Parses text and message entities to produce the final formatted output.
+///
+/// Equality is structural: it compares the text, ordered rendering tags
+/// (boundary, UTF-16 offset, entity index, kind and payload), and the ordered
+/// sequence of passthrough entity kinds and their payloads. Passthrough
+/// offsets and lengths are not stored. A rendered text mention stores the
+/// user's ID, not their profile. Equality does not compare the output of
+/// `as_html` or `as_markdown`.
 #[derive(Clone, Eq, PartialEq)]
 pub struct Renderer<'a> {
     text: &'a str,
@@ -101,7 +110,7 @@ impl<'a> Renderer<'a> {
             tags.push(Tag::end(kind, entity.offset + entity.length, index));
         }
 
-        tags.sort_unstable();
+        tags.sort_unstable_by(|left, right| left.cmp_position(right, entities));
 
         Self { text, tags, passthrough_entities }
     }
@@ -128,11 +137,11 @@ impl<'a> Renderer<'a> {
     /// and writes the text with the appropriate tags to a buffer, which is then
     /// returned as a `String`.
     ///
-    /// If input have no tags we just return the original text as-is.
+    /// If there are no tags, escape the text without computing UTF-16 offsets.
     #[must_use]
     fn format(&self, writer: &TagWriter) -> String {
         if self.tags.is_empty() {
-            return self.text.to_owned();
+            return (writer.escape_text_fn)(self.text);
         }
 
         let mut buffer =
@@ -199,6 +208,25 @@ mod test {
     use super::*;
 
     #[test]
+    fn plain_and_tagged_literal_body_match_for_all_unicode_scalars() {
+        let text: String = (0..=0x10ffff).filter_map(char::from_u32).collect();
+        let entity =
+            [MessageEntity { kind: MEK::Bold, offset: 0, length: text.encode_utf16().count() }];
+        let plain = Renderer::new(&text, &[]);
+        let tagged = Renderer::new(&text, &entity);
+        let html = tagged.as_html();
+        let markdown = tagged.as_markdown();
+        assert!(
+            html.strip_prefix("<b>").and_then(|s| s.strip_suffix("</b>"))
+                == Some(plain.as_html().as_str())
+        );
+        assert!(
+            markdown.strip_prefix('*').and_then(|s| s.strip_suffix('*'))
+                == Some(plain.as_markdown().as_str())
+        );
+    }
+
+    #[test]
     fn test_render_simple() {
         let text = "Bold italic <underline_";
         let entities = vec![
@@ -233,10 +261,7 @@ mod test {
             "Some <pre>pre</pre>, <code>normal</code> and <pre><code \
              class=\"language-rust\">rusty</code></pre> code",
         );
-        assert_eq!(
-            render.as_markdown(),
-            "Some ```\npre```\n, `normal` and ```rust\nrusty```\n code",
-        );
+        assert_eq!(render.as_markdown(), "Some ```\npre```, `normal` and ```rust\nrusty``` code",);
     }
 
     #[test]
@@ -290,12 +315,12 @@ mod test {
             MessageEntity { kind: MEK::Underline, offset: 17, length: 4 },
             MessageEntity { kind: MEK::Strikethrough, offset: 17, length: 4 },
             MessageEntity {
-                kind: MEK::TextLink { url: reqwest::Url::parse("https://t.me/").unwrap() },
+                kind: MEK::TextLink { url: url::Url::parse("https://t.me/").unwrap() },
                 offset: 23,
                 length: 8,
             },
             MessageEntity {
-                kind: MEK::TextLink { url: reqwest::Url::parse("tg://user?id=1234567").unwrap() },
+                kind: MEK::TextLink { url: url::Url::parse("tg://user?id=1234567").unwrap() },
                 offset: 32,
                 length: 3,
             },
@@ -350,7 +375,7 @@ mod test {
         assert!(render.has_passthrough_entities());
         assert_eq!(render.passthrough_entities().count(), 3);
         assert_eq!(render.as_html(), text);
-        assert_eq!(render.as_markdown(), text);
+        assert_eq!(render.as_markdown(), r"@name \#tag https://example\.com");
     }
 
     #[test]
@@ -369,7 +394,7 @@ mod test {
         let entities = vec![
             MessageEntity {
                 kind: MEK::TextLink {
-                    url: reqwest::Url::parse("https://example.com/a)?x=1&y=2").unwrap(),
+                    url: url::Url::parse("https://example.com/a)?x=1&y=2").unwrap(),
                 },
                 offset: 0,
                 length: 4,
@@ -399,7 +424,7 @@ mod test {
         assert_eq!(
             render.as_markdown(),
             "[link](https://example.com/a\\)?x=1&y=2) \
-             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```\n"
+             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
         );
     }
 }

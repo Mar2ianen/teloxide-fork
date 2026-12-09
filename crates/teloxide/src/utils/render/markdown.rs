@@ -1,6 +1,10 @@
-use crate::utils::markdown::ESCAPE_CHARS;
-
 use super::{ComplexTag, Kind, NewLineRepeatedTag, Place, SimpleTag, Tag, TagWriter};
+
+mod pre_fence;
+use pre_fence::PRE_CLOSE;
+
+mod custom_emoji_policy;
+use custom_emoji_policy::CUSTOM_EMOJI_OPEN;
 
 pub static MARKDOWN: TagWriter = TagWriter {
     bold: SimpleTag::new("*", "*"),
@@ -11,13 +15,14 @@ pub static MARKDOWN: TagWriter = TagWriter {
     strikethrough: SimpleTag::new("~", "~"),
     spoiler: SimpleTag::new("||", "||"),
     code: SimpleTag::new("`", "`"),
-    pre_no_lang: SimpleTag::new("```\n", "```\n"),
-    pre: ComplexTag::new("```", "\n", "```\n"),
+    pre_no_lang: SimpleTag::new("```\n", PRE_CLOSE),
+    pre: ComplexTag::new("```", "\n", PRE_CLOSE),
     text_link: ComplexTag::new("[", "](", ")"),
     text_mention: ComplexTag::new("[", "](tg://user?id=", ")"),
-    custom_emoji: ComplexTag::new("[", "](tg://emoji?id=", ")"),
+    custom_emoji: ComplexTag::new(CUSTOM_EMOJI_OPEN, "](tg://emoji?id=", ")"),
     write_tag_fn: write_tag,
-    write_char_fn: write_char,
+    write_char_fn: crate::utils::markdown::write_escaped_text_char,
+    escape_text_fn: crate::utils::markdown::escape,
 };
 
 fn write_tag(tag: &Tag, buf: &mut String) {
@@ -112,13 +117,6 @@ fn write_pre_language(language: &str, buf: &mut String) {
         }
         buf.push(ch);
     }
-}
-
-fn write_char(ch: char, buf: &mut String) {
-    if ESCAPE_CHARS.contains(&ch) {
-        buf.push('\\');
-    }
-    buf.push(ch);
 }
 
 #[cfg(test)]

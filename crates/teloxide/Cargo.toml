@@ -27,6 +27,8 @@ outbound = []
 # Optional runtime layers that are useful to applications but are not part of
 # the core Telegram transport.
 drafter = ["tokio/sync", "tokio/time", "tokio/macros"]
+# Reports errors from Star transaction pagination; the legacy stream remains available.
+star-transaction-stream = []
 # `time-rendering` remains a feature-level compatibility alias for applications
 # that used the former time renderer. The formatter API itself changed when
 # the shared semantic Rich Text pipeline was introduced.
@@ -149,7 +151,7 @@ pretty_env_logger = "0.5.0"
 serde = "1"
 serde_json = "1"
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread", "macros", "test-util"] }
-reqwest = "0.13.3"
+reqwest = { version = "0.13.3", default-features = false }
 chrono = "0.4"
 tokio-stream = "0.1"
 

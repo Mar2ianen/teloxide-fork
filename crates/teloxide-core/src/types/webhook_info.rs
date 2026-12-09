@@ -13,7 +13,11 @@ use crate::types::AllowedUpdate;
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct WebhookInfo {
     /// Webhook URL, `None` if webhook is not set up.
+    ///
+    /// The field is required by the Bot API: a bot without a webhook reports an
+    /// empty string, so `None` still has to be serialized.
     #[serde(with = "crate::types::option_url_from_string")]
+    #[serialize_always]
     #[cfg_attr(test, schemars(with = "String"))] // Lack of Option is on purpose
     pub url: Option<reqwest::Url>,
 
@@ -73,4 +77,70 @@ fn empty_url() {
 
     let json = r#"{"ok":true,"result":{"url":"","has_custom_certificate":false,"pending_update_count":0,"allowed_updates":["message"]}}"#;
     serde_json::from_str::<crate::net::TelegramResponse<WebhookInfo>>(json).unwrap();
+}
+
+#[cfg(test)]
+fn no_webhook() -> WebhookInfo {
+    WebhookInfo {
+        url: None,
+        has_custom_certificate: false,
+        pending_update_count: 0,
+        ip_address: None,
+        last_error_date: None,
+        last_error_message: None,
+        last_synchronization_error_date: None,
+        max_connections: None,
+        allowed_updates: None,
+    }
+}
+
+#[test]
+fn no_webhook_serializes_the_required_empty_url() {
+    let info = no_webhook();
+    let json = serde_json::to_value(&info).unwrap();
+
+    assert_eq!(json["url"], "");
+    assert_eq!(
+        json,
+        serde_json::json!({
+            "url": "",
+            "has_custom_certificate": false,
+            "pending_update_count": 0
+        })
+    );
+
+    let decoded: WebhookInfo = serde_json::from_value(json).unwrap();
+    assert_eq!(decoded, info);
+}
+
+#[test]
+fn nonempty_url_round_trips_unchanged() {
+    let info = WebhookInfo {
+        url: Some("https://example.com/hook?secret=1".parse().unwrap()),
+        ..no_webhook()
+    };
+    let json = serde_json::to_value(&info).unwrap();
+
+    assert_eq!(json["url"], "https://example.com/hook?secret=1");
+    assert_eq!(serde_json::from_value::<WebhookInfo>(json).unwrap(), info);
+}
+
+#[test]
+fn response_envelope_round_trips_a_bot_without_a_webhook() {
+    let json = r#"{"ok":true,"result":{"url":"","has_custom_certificate":false,"pending_update_count":0}}"#;
+    let response = serde_json::from_str::<crate::net::TelegramResponse<WebhookInfo>>(json).unwrap();
+    let crate::net::TelegramResponse::Ok { response, .. } = response else {
+        panic!("expected an Ok response")
+    };
+
+    let encoded = serde_json::to_value(&response).unwrap();
+    assert_eq!(encoded["url"], "");
+
+    let envelope = serde_json::json!({"ok": true, "result": encoded});
+    let decoded = serde_json::from_value::<crate::net::TelegramResponse<WebhookInfo>>(envelope)
+        .unwrap_or_else(|error| panic!("re-decoded envelope: {error}"));
+    let crate::net::TelegramResponse::Ok { response: decoded, .. } = decoded else {
+        panic!("expected an Ok response")
+    };
+    assert_eq!(decoded, response);
 }

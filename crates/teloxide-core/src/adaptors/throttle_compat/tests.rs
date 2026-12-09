@@ -564,6 +564,7 @@ impl Requester for FakeBot {
 struct StatefulError {
     retry_calls: Arc<AtomicUsize>,
     request_lifetime: Option<std::sync::Weak<()>>,
+    lifecycle: Option<Arc<LifecycleProbe>>,
 }
 
 impl std::fmt::Display for StatefulError {
@@ -582,6 +583,10 @@ impl AsResponseParameters for StatefulError {
                 "inner request dropped before retry classification"
             );
         }
+        if let Some(probe) = &self.lifecycle {
+            probe.drops.lock().unwrap().push("classify");
+            probe.classified.notify_one();
+        }
         if self.retry_calls.fetch_add(1, Ordering::SeqCst) == 0 {
             Some(Seconds::from_seconds(10))
         } else {
@@ -591,6 +596,22 @@ impl AsResponseParameters for StatefulError {
 
     fn response_parameters(&self) -> Option<ResponseParameters> {
         self.retry_after().map(ResponseParameters::RetryAfter)
+    }
+}
+
+#[derive(Debug, Default)]
+struct LifecycleProbe {
+    pending: bool,
+    classified: tokio::sync::Notify,
+    entered: tokio::sync::Notify,
+    drops: Mutex<Vec<&'static str>>,
+}
+
+struct MarkDrop(Arc<LifecycleProbe>, &'static str);
+
+impl Drop for MarkDrop {
+    fn drop(&mut self) {
+        self.0.drops.lock().unwrap().push(self.1);
     }
 }
 
@@ -604,6 +625,8 @@ struct StatefulRequest<P: Payload> {
     executions: Arc<AtomicUsize>,
     retry_calls: Arc<AtomicUsize>,
     lifetime: Option<Arc<()>>,
+    lifecycle: Option<Arc<LifecycleProbe>>,
+    request_drop: Option<Arc<MarkDrop>>,
 }
 
 impl<P: Payload> HasPayload for StatefulRequest<P> {
@@ -633,6 +656,12 @@ where
             result: self.send_ref_result,
             request_lifetime: self.lifetime.as_ref().map(Arc::downgrade),
             _payload: PhantomData,
+            _attempt_drop: self
+                .lifecycle
+                .as_ref()
+                .map(|probe| MarkDrop(probe.clone(), "owned drop")),
+            lifecycle: self.lifecycle,
+            _request_drop: self.request_drop,
         }
     }
 
@@ -643,6 +672,12 @@ where
             result: self.send_ref_result.clone(),
             request_lifetime: self.lifetime.as_ref().map(Arc::downgrade),
             _payload: PhantomData,
+            _attempt_drop: self
+                .lifecycle
+                .as_ref()
+                .map(|probe| MarkDrop(probe.clone(), "shared drop")),
+            lifecycle: self.lifecycle.clone(),
+            _request_drop: None,
         }
     }
 }
@@ -665,6 +700,9 @@ struct StatefulSend<P: Payload> {
     result: Result<P::Output, StatefulError>,
     request_lifetime: Option<std::sync::Weak<()>>,
     _payload: PhantomData<fn() -> P>,
+    _attempt_drop: Option<MarkDrop>,
+    lifecycle: Option<Arc<LifecycleProbe>>,
+    _request_drop: Option<Arc<MarkDrop>>,
 }
 
 impl<P: Payload> Unpin for StatefulSend<P> {}
@@ -677,10 +715,17 @@ where
 
     fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
+        if let Some(probe) = &this.lifecycle {
+            if probe.pending {
+                probe.entered.notify_one();
+                return Poll::Pending;
+            }
+        }
         if this.executions.fetch_add(1, Ordering::SeqCst) == 0 {
             Poll::Ready(Err(StatefulError {
                 retry_calls: this.retry_calls.clone(),
                 request_lifetime: this.request_lifetime.clone(),
+                lifecycle: this.lifecycle.clone(),
             }))
         } else {
             Poll::Ready(this.result.clone())
@@ -708,6 +753,8 @@ impl Requester for StatefulBot {
             executions: Arc::new(AtomicUsize::new(0)),
             retry_calls: Arc::new(AtomicUsize::new(0)),
             lifetime: None,
+            lifecycle: None,
+            request_drop: None,
         }
     }
 
@@ -2197,7 +2244,11 @@ async fn compat_shared_no_retry_keeps_request_alive_during_classification() {
 
     let lifetime = Arc::new(());
     let probe = Arc::downgrade(&lifetime);
-    Arc::get_mut(&mut request.request).unwrap().lifetime = Some(lifetime);
+    let trace = Arc::new(LifecycleProbe::default());
+    let inner = Arc::get_mut(&mut request.request).unwrap();
+    inner.lifetime = Some(lifetime);
+    inner.lifecycle = Some(trace.clone());
+    inner.request_drop = Some(Arc::new(MarkDrop(trace.clone(), "request drop")));
 
     // Keep only the shared send future alive. The inner request is required
     // through the response-parameter callback, not merely through send_ref.
@@ -2206,7 +2257,93 @@ async fn compat_shared_no_retry_keeps_request_alive_during_classification() {
     let error = tokio::time::timeout(Duration::from_secs(1), send).await.unwrap().unwrap_err();
     assert_eq!(error.retry_calls.load(Ordering::SeqCst), 1);
     assert!(probe.upgrade().is_none(), "inner request remains after send completes");
+    assert_eq!(*trace.drops.lock().unwrap(), ["shared drop", "classify", "request drop"]);
     actor_task.abort();
+}
+
+#[tokio::test(start_paused = true)]
+async fn compat_cancellation_drops_attempt_before_request() {
+    // All paths reach a real pending inner send before the outer task is
+    // aborted. When retrying, even an owned outer send borrows the request.
+    for (retry, fallback) in [(false, false), (true, false), (false, true), (true, true)] {
+        for shared in [false, true] {
+            let settings = Settings { retry, limits: default_limits(), ..<_>::default() };
+            let (compat, actor) = ThrottleCompat::with_settings(StatefulBot, settings);
+            let worker = if fallback {
+                drop(actor);
+                None
+            } else {
+                Some(tokio::spawn(actor))
+            };
+            let probe = Arc::new(LifecycleProbe { pending: true, ..<_>::default() });
+            let mut wrap = compat.send_message("x").chat_id(ChatId(1));
+            let request = Arc::get_mut(&mut wrap.request).unwrap();
+            request.lifecycle = Some(probe.clone());
+            request.request_drop = Some(Arc::new(MarkDrop(probe.clone(), "request drop")));
+            let retry_calls = request.retry_calls.clone();
+            let send = if shared {
+                let send = wrap.send_ref();
+                drop(wrap);
+                send
+            } else {
+                wrap.send()
+            };
+
+            let task = tokio::spawn(send);
+            tokio::time::timeout(Duration::from_secs(1), probe.entered.notified())
+                .await
+                .expect("inner send never reached Pending");
+            assert!(probe.drops.lock().unwrap().is_empty());
+            task.abort();
+            assert!(task.await.unwrap_err().is_cancelled());
+
+            let attempt = if shared || (retry && !fallback) { "shared drop" } else { "owned drop" };
+            assert_eq!(
+                *probe.drops.lock().unwrap(),
+                [attempt, "request drop"],
+                "retry={retry} fallback={fallback} shared={shared}",
+            );
+            assert_eq!(retry_calls.load(Ordering::SeqCst), 0);
+            if let Some(worker) = worker {
+                worker.abort();
+            }
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn compat_cancellation_during_retry_delay_releases_request() {
+    for shared in [false, true] {
+        let (compat, actor) = ThrottleCompat::with_settings(
+            StatefulBot,
+            Settings { limits: default_limits(), ..<_>::default() },
+        );
+        let worker = tokio::spawn(actor);
+        let trace = Arc::new(LifecycleProbe::default());
+        let mut wrap = compat.send_message("x").chat_id(ChatId(1));
+        let inner = Arc::get_mut(&mut wrap.request).unwrap();
+        inner.lifecycle = Some(trace.clone());
+        inner.request_drop = Some(Arc::new(MarkDrop(trace.clone(), "request drop")));
+        let counters = (inner.executions.clone(), inner.retry_calls.clone());
+        let send = if shared {
+            let send = wrap.send_ref();
+            drop(wrap);
+            send
+        } else {
+            wrap.send()
+        };
+        let task = tokio::spawn(send);
+        // RetryAfter is 10 seconds. Only the first error can have been
+        // classified before the one-second timeout, without real sleeps.
+        tokio::time::timeout(Duration::from_secs(1), trace.classified.notified()).await.unwrap();
+        assert_eq!(*trace.drops.lock().unwrap(), ["shared drop", "classify"]);
+        task.abort();
+        assert!(task.await.unwrap_err().is_cancelled());
+        assert_eq!(*trace.drops.lock().unwrap(), ["shared drop", "classify", "request drop"]);
+        assert_eq!(counters.0.load(Ordering::SeqCst), 1);
+        assert_eq!(counters.1.load(Ordering::SeqCst), 1);
+        worker.abort();
+    }
 }
 
 #[tokio::test(start_paused = true)]

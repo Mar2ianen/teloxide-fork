@@ -18,7 +18,7 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 10
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           extra_nix_config: |
@@ -42,9 +42,9 @@ jobs:
 
       - name: Apply exact authored candidate
         run: |
-          test "$(git rev-parse HEAD^^)" = 104edaf31d08ed234c2cda2e311014d062fe95d2
+          git merge-base --is-ancestor 104edaf31d08ed234c2cda2e311014d062fe95d2 HEAD
           git apply --index .github/diagnostics/inaccessible-message-port.patch
-          git restore --staged --source=HEAD^^ .github/workflows/regenerate-inaccessible-message.yml .github/diagnostics/inaccessible-message-port.patch
+          git restore --staged --source=104edaf31d08ed234c2cda2e311014d062fe95d2 .github/workflows/regenerate-inaccessible-message.yml .github/diagnostics/inaccessible-message-port.patch
           test "$(git write-tree)" = 960b22c71e57885c4c8af6e6cc9074ee38dd411d
           git add .github/workflows/regenerate-inaccessible-message.yml .github/diagnostics/inaccessible-message-port.patch
       - name: Regenerate and validate pinned Aeneas evidence

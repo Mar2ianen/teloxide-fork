@@ -50,6 +50,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `teloxide-core` `KeyboardButtonPollType` now decodes an omitted `type`
   discriminator and unrecognized type strings as `Any`, matching the Bot API
   server; existing variants and wire output are unchanged.
+- `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
+  instead of wrapping them into a negative date.
+- `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of
+  silently discarding the high byte; `Rgb::from_u32` keeps its truncating
+  contract and `Argb` is unchanged.
 - `teloxide-core` special-account predicates (`User::is_anonymous`,
   `User::is_channel`, `User::is_telegram`) no longer panic in debug builds when
   the account profile differs from the historical values.

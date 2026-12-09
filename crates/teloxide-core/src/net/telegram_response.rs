@@ -2,7 +2,7 @@ use serde::Deserialize;
 
 use crate::{
     requests::ResponseResult,
-    types::{False, ResponseParameters, True},
+    types::{ChatId, False, ResponseParameters, Seconds, True},
     ApiError, RequestError,
 };
 
@@ -28,9 +28,41 @@ pub(crate) enum TelegramResponse<R> {
         // // This field is present in the json sent by telegram, but isn't currently used anywhere
         // // and as such - ignored
         // error_code: u16,
-        #[serde(rename = "parameters")]
+        #[serde(rename = "parameters", default, deserialize_with = "deserialize_parameters")]
         response_parameters: Option<ResponseParameters>,
     },
+}
+
+/// Projects the `parameters` object of an error response onto the released
+/// [`ResponseParameters`] shape.
+///
+/// Telegram may add new hints to `parameters` at any time. Unknown fields and
+/// malformed known values are therefore ignored instead of rejecting the
+/// surrounding error response: the original [`ApiError`] is more useful than a
+/// JSON diagnostic. When both known hints are present, `retry_after` wins
+/// because throttling adaptors consume it directly.
+pub(crate) fn legacy_response_parameters(value: &serde_json::Value) -> Option<ResponseParameters> {
+    let object = value.as_object()?;
+
+    if let Some(retry_after) = object
+        .get("retry_after")
+        .and_then(|value| serde_json::from_value::<Seconds>(value.clone()).ok())
+    {
+        return Some(ResponseParameters::RetryAfter(retry_after));
+    }
+
+    object
+        .get("migrate_to_chat_id")
+        .and_then(|value| serde_json::from_value::<ChatId>(value.clone()).ok())
+        .map(ResponseParameters::MigrateToChatId)
+}
+
+fn deserialize_parameters<'de, D>(deserializer: D) -> Result<Option<ResponseParameters>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    Ok(value.as_ref().and_then(legacy_response_parameters))
 }
 
 impl<R> From<TelegramResponse<R>> for ResponseResult<R> {

@@ -2111,13 +2111,16 @@ impl Requester for Bot {
 
     type SetGameScore = JsonRequest<payloads::SetGameScore>;
 
-    fn set_game_score(
+    fn set_game_score<C>(
         &self,
         user_id: UserId,
         score: u64,
-        chat_id: u32,
+        chat_id: C,
         message_id: MessageId,
-    ) -> Self::SetGameScore {
+    ) -> Self::SetGameScore
+    where
+        C: Into<ChatId>,
+    {
         Self::SetGameScore::new(
             self.clone(),
             payloads::SetGameScore::new(user_id, score, chat_id, message_id),

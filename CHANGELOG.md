@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `SetGameScore.chat_id` is now a numeric `ChatId` instead of `u32`, so
+  negative group/supergroup ids and ids above `u32::MAX` can be addressed;
+  the requester method accepts `Into<ChatId>` like other chat params.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

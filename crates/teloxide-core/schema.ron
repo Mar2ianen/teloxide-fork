@@ -6596,7 +6596,11 @@ Schema(
                 ),
                 Param(
                     name: "chat_id",
-                    ty: u32,
+                    // Numeric ChatId (signed wide dialog IDs), not u32:
+                    // group/supergroup ids are negative and user ids can
+                    // exceed u32 (#361). Score stays permissive u64 pending
+                    // pinned-server confirmation vs the int32 contract.
+                    ty: RawTy("ChatId"),
                     descr: Doc(md: "Unique identifier for the target chat")
                 ),
                 Param(

@@ -490,8 +490,8 @@ fn project_known_block(
             if let Some(caption) = &table.caption {
                 have_content = project_inline(cursor, caption, index, depth, diagnostics);
             }
-            if have_content {
-                // The caption and the table body are separate lines.
+            if have_content && !table.cells.is_empty() {
+                // A present first row is a segment even if it is empty.
                 cursor.push_str("\n");
             }
             // Rows and cells are separated positionally: empty rows and
@@ -1213,6 +1213,71 @@ mod tests {
         assert_eq!(projection.blocks()[0].kind, ProjectedBlockKind::Table);
         assert!(projection.diagnostics().is_empty());
         assert_spans_consistent(&projection);
+    }
+
+    #[test]
+    fn table_caption_and_row_separators_match_fragment_join() {
+        let row_cases: [&[&str]; 4] = [&[], &[""], &["界", ""], &["", "🦀"]];
+        for caption in [None, Some("caption 🪶")] {
+            for row_count in 0..=2 {
+                for mut shape in 0..row_cases.len().pow(row_count) {
+                    let mut rows = Vec::new();
+                    for _ in 0..row_count {
+                        rows.push(row_cases[shape % row_cases.len()]);
+                        shape /= row_cases.len();
+                    }
+                    let cells: Vec<Vec<_>> = rows
+                        .iter()
+                        .map(|row| {
+                            row.iter()
+                                .map(|text| {
+                                    serde_json::json!({
+                                        "text": text,
+                                        "align": "left",
+                                        "valign": "top",
+                                    })
+                                })
+                                .collect()
+                        })
+                        .collect();
+                    let table = serde_json::from_value::<RichBlock>(serde_json::json!({
+                        "type": "table",
+                        "caption": caption,
+                        "cells": cells,
+                    }))
+                    .expect("the table must deserialize");
+                    let fragments: Vec<_> = caption
+                        .into_iter()
+                        .map(str::to_owned)
+                        .chain(rows.iter().map(|row| row.join("\t")))
+                        .collect();
+                    let expected = fragments.join("\n");
+                    let message = RichMessage {
+                        blocks: vec![paragraph("🦀"), table, paragraph("界")],
+                        is_rtl: None,
+                    };
+
+                    let projection = project_rich_message(&message);
+                    if expected.is_empty() {
+                        assert_eq!(projection.text(), "🦀\n界");
+                        assert_eq!(projection.blocks().len(), 2);
+                        assert_eq!(
+                            projection.diagnostics(),
+                            &[ProjectionDiagnostic::TextlessBlock { index: 1, kind: "table" }]
+                        );
+                    } else {
+                        assert_eq!(projection.text(), format!("🦀\n{expected}\n界"));
+                        assert_eq!(projection.blocks().len(), 3);
+                        let block = &projection.blocks()[1];
+                        assert_eq!(block.kind, ProjectedBlockKind::Table);
+                        assert_eq!(block.span.bytes, 5..5 + expected.len());
+                        assert_eq!(block.span.utf16, 3..3 + expected.encode_utf16().count());
+                        assert!(projection.diagnostics().is_empty());
+                    }
+                    assert_spans_consistent(&projection);
+                }
+            }
+        }
     }
 
     #[test]

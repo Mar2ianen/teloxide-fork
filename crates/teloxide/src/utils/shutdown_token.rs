@@ -1,22 +1,17 @@
 use std::{
     fmt,
     future::Future,
-    sync::{
-        atomic::{AtomicU8, Ordering},
-        Arc,
-    },
+    sync::{Arc, Mutex},
 };
 
-use tokio::sync::Notify;
+use tokio::sync::watch;
 
 /// A token which used to shutdown [`Dispatcher`].
 ///
 /// [`Dispatcher`]: crate::dispatching::Dispatcher
 #[derive(Clone)]
 pub struct ShutdownToken {
-    // FIXME: use a single arc
     dispatcher_state: Arc<DispatcherState>,
-    shutdown_notify_back: Arc<Notify>,
 }
 
 /// This error is returned from [`ShutdownToken::shutdown`] when trying to
@@ -33,58 +28,152 @@ impl ShutdownToken {
     ///
     /// If you don't need to wait for shutdown, the returned future can be
     /// ignored.
+    ///
+    /// The returned future resolves when the dispatch cycle this call belongs
+    /// to has fully finished (the update listener is stopped and all workers
+    /// have drained their queues). It resolves even if it is first polled
+    /// only after the shutdown has already completed, and several callers may
+    /// wait on the same shutdown concurrently.
+    ///
+    /// The returned future keeps the token's lifetime (it must not outlive
+    /// the token it was created from). Its auto-trait bounds follow the
+    /// concrete opaque type and are pinned by the dispatcher's own usage;
+    /// no additional `Sync` guarantee is promised here.
+    ///
+    /// Completion is tied to the dispatcher returning from its dispatch
+    /// cycle. If the dispatching task is cancelled before that, the future
+    /// stays pending; the token and its state live as long as any
+    /// [`ShutdownToken`] clone does, so the future itself never observes a
+    /// closed channel.
     pub fn shutdown(&self) -> Result<impl Future<Output = ()> + '_, IdleShutdownError> {
-        match shutdown_inner(&self.dispatcher_state) {
-            Ok(()) | Err(Ok(AlreadyShuttingDown)) => Ok(async move {
-                log::info!("Trying to shutdown the dispatcher...");
-                self.shutdown_notify_back.notified().await
-            }),
-            Err(Err(err)) => Err(err),
-        }
+        let state: &Arc<DispatcherState> = &self.dispatcher_state;
+
+        // Admission, the decision to join an in-flight shutdown and the
+        // capture of the completion target are ONE transition under the
+        // lifecycle lock: `done` cannot complete a shutdown in between, so
+        // an accepted caller's target is always the very completion its
+        // cycle will produce (or has just produced).
+        let target = {
+            let mut lifecycle = state.lifecycle.lock().expect("the lifecycle lock is not poisoned");
+            match lifecycle.phase {
+                Phase::Running => {
+                    lifecycle.phase = Phase::ShuttingDown;
+                    lifecycle.completions + 1
+                }
+                Phase::ShuttingDown => {
+                    // Join the shutdown that is already in flight: it
+                    // completes with exactly one more completion.
+                    lifecycle.completions + 1
+                }
+                Phase::Idle => return Err(IdleShutdownError),
+            }
+        };
+        state.bump_version();
+
+        let mut version = state.state_version.subscribe();
+        // Mark the version observed at creation time as seen, so the wait is
+        // driven by the canonical state rather than by notification
+        // registration order.
+        let _ = version.borrow_and_update();
+
+        Ok(async move {
+            log::info!("Trying to shutdown the dispatcher...");
+            loop {
+                // The canonical completion count, read from the same
+                // synchronized state the completion is recorded in.
+                if state.completions() >= target {
+                    return;
+                }
+                if version.changed().await.is_err() {
+                    // The sender lives in the shared state that the borrowed
+                    // token keeps alive: the channel cannot close while this
+                    // future exists. Reached only if that invariant is broken;
+                    // resolving keeps a broken waiter from hanging forever.
+                    return;
+                }
+            }
+        })
     }
 
     pub(crate) fn new() -> Self {
+        let (state_version, _) = watch::channel(0_u64);
         Self {
             dispatcher_state: Arc::new(DispatcherState {
-                inner: AtomicU8::new(ShutdownState::Idle as _),
-                notify: <_>::default(),
+                lifecycle: Mutex::new(Lifecycle { phase: Phase::Idle, completions: 0 }),
+                state_version,
             }),
-            shutdown_notify_back: <_>::default(),
         }
     }
 
+    /// Waits until a shutdown has been requested.
+    ///
+    /// This observation is level-triggered: it resolves when the canonical
+    /// state already holds a shutdown request, or when one is made after this
+    /// call — regardless of whether an observer was registered, or even
+    /// polled, while the request happened. A waiter that only registers after
+    /// processing an update still observes a stop that was requested in
+    /// between.
     pub(crate) async fn wait_for_changes(&self) {
-        self.dispatcher_state.notify.notified().await;
+        let state: &Arc<DispatcherState> = &self.dispatcher_state;
+        let mut version = state.state_version.subscribe();
+        let _ = version.borrow_and_update();
+
+        loop {
+            // Check the canonical state, not the notification: a stop
+            // requested before (or between) polls must be observed here.
+            if state.is_shutting_down() {
+                return;
+            }
+            if version.changed().await.is_err() {
+                // The sender lives in the shared state that the borrowed
+                // token keeps alive; see `shutdown`.
+                std::future::pending::<()>().await;
+            }
+        }
     }
 
     pub(crate) fn start_dispatching(&self) {
-        if let Err(actual) =
-            self.dispatcher_state.compare_exchange(ShutdownState::Idle, ShutdownState::Running)
-        {
+        let mut lifecycle =
+            self.dispatcher_state.lifecycle.lock().expect("the lifecycle lock is not poisoned");
+        if lifecycle.phase != Phase::Idle {
             panic!(
-                "Dispatching is already running: expected `{:?}` state, found `{:?}`",
-                ShutdownState::Idle,
-                actual
+                "Dispatching is already running: expected `Idle` state, found `{:?}`",
+                lifecycle.phase
             );
         }
+        lifecycle.phase = Phase::Running;
+        drop(lifecycle);
+        self.dispatcher_state.bump_version();
     }
 
     pub(crate) fn is_shutting_down(&self) -> bool {
-        matches!(self.dispatcher_state.load(), ShutdownState::ShuttingDown)
+        self.dispatcher_state.is_shutting_down()
     }
 
     pub(crate) fn done(&self) {
-        if self.is_shutting_down() {
-            // Stopped because of a `shutdown` call.
+        // The phase transition and the completion record are one atomic
+        // transition under the lifecycle lock: a shutdown request can be
+        // admitted either entirely before (and is satisfied by the increment)
+        // or entirely after this `done` (and is rejected as idle) — it can
+        // never fall into a gap.
+        let completed_a_shutdown = {
+            let mut lifecycle =
+                self.dispatcher_state.lifecycle.lock().expect("the lifecycle lock is not poisoned");
+            let was_shutting_down = lifecycle.phase == Phase::ShuttingDown;
+            lifecycle.phase = Phase::Idle;
+            if was_shutting_down {
+                lifecycle.completions += 1;
+            }
+            was_shutting_down
+        };
 
-            // Notify `shutdown`s that we finished
-            self.shutdown_notify_back.notify_waiters();
+        self.dispatcher_state.bump_version();
+
+        if completed_a_shutdown {
             log::info!("Dispatching has been shut down.");
         } else {
             log::info!("Dispatching has been stopped (listener returned `None`).");
         }
-
-        self.dispatcher_state.store(ShutdownState::Idle);
     }
 }
 
@@ -97,71 +186,305 @@ impl fmt::Display for IdleShutdownError {
 impl std::error::Error for IdleShutdownError {}
 
 struct DispatcherState {
-    inner: AtomicU8,
-    notify: Notify,
+    /// The canonical lifecycle state: the dispatch phase and the number of
+    /// dispatch cycles that have completed a requested shutdown. Every
+    /// transition (admission, target capture, join decision, completion) is
+    /// an atomic step under this lock; the `state_version` channel below is
+    /// a derived mirror used only for waking observers, never a second
+    /// source of truth.
+    lifecycle: Mutex<Lifecycle>,
+    /// Bumped on every lifecycle transition. Observers wait on it and
+    /// re-read the canonical state, which makes observation
+    /// level-triggered: coalesced or unobserved transitions are caught by
+    /// the canonical re-check.
+    state_version: watch::Sender<u64>,
 }
 
 impl DispatcherState {
-    // Ordering::Relaxed: only one atomic variable, nothing to synchronize.
-    fn load(&self) -> ShutdownState {
-        ShutdownState::from_u8(self.inner.load(Ordering::Relaxed))
+    fn is_shutting_down(&self) -> bool {
+        self.lifecycle.lock().expect("the lifecycle lock is not poisoned").phase
+            == Phase::ShuttingDown
     }
 
-    fn store(&self, new: ShutdownState) {
-        self.inner.store(new as _, Ordering::Relaxed);
-        self.notify.notify_waiters();
+    fn completions(&self) -> u64 {
+        self.lifecycle.lock().expect("the lifecycle lock is not poisoned").completions
     }
 
-    fn compare_exchange(
-        &self,
-        current: ShutdownState,
-        new: ShutdownState,
-    ) -> Result<ShutdownState, ShutdownState> {
-        self.inner
-            .compare_exchange(current as _, new as _, Ordering::Relaxed, Ordering::Relaxed)
-            .map(ShutdownState::from_u8)
-            .map_err(ShutdownState::from_u8)
-            // FIXME: `Result::inspect` when :(
-            .inspect(|_| self.notify.notify_waiters())
+    fn bump_version(&self) {
+        self.state_version.send_modify(|version| {
+            *version += 1;
+        });
     }
 }
 
-#[repr(u8)]
-#[derive(Debug)]
-enum ShutdownState {
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Phase {
     Running,
     ShuttingDown,
     Idle,
 }
 
-impl ShutdownState {
-    fn from_u8(n: u8) -> Self {
-        const RUNNING: u8 = ShutdownState::Running as u8;
-        const SHUTTING_DOWN: u8 = ShutdownState::ShuttingDown as u8;
-        const IDLE: u8 = ShutdownState::Idle as u8;
-
-        match n {
-            RUNNING => ShutdownState::Running,
-            SHUTTING_DOWN => ShutdownState::ShuttingDown,
-            IDLE => ShutdownState::Idle,
-            _ => unreachable!(),
-        }
-    }
+/// The canonical lifecycle state: the dispatch phase and the number of
+/// completed shutdowns. Guarded by the `Mutex` in [`DispatcherState`].
+struct Lifecycle {
+    phase: Phase,
+    completions: u64,
 }
 
-struct AlreadyShuttingDown;
+#[cfg(test)]
+mod tests {
+    use super::*;
 
-fn shutdown_inner(
-    state: &DispatcherState,
-) -> Result<(), Result<AlreadyShuttingDown, IdleShutdownError>> {
-    use ShutdownState::*;
+    /// A late waiter — a `shutdown` future that is first polled only after
+    /// the shutdown has already completed — must resolve instead of waiting
+    /// for a notification that has already fired.
+    #[tokio::test]
+    async fn late_waiter_resolves_after_completion() {
+        let token = ShutdownToken::new();
 
-    let res = state.compare_exchange(Running, ShuttingDown);
+        token.start_dispatching();
+        let future = token.shutdown().expect("the dispatcher is running");
 
-    match res {
-        Ok(_) => Ok(()),
-        Err(ShuttingDown) => Err(Ok(AlreadyShuttingDown)),
-        Err(Idle) => Err(Err(IdleShutdownError)),
-        Err(Running) => unreachable!(),
+        // Complete the shutdown while the future has not been polled yet.
+        token.done();
+
+        future.await;
+        assert_eq!(token.dispatcher_state.completions(), 1);
+    }
+
+    /// Boundary test: an admission interleaved between the start of a
+    /// dispatch cycle and its `done` — whose target is captured after
+    /// `done` finished — must still resolve. Admission and target capture
+    /// are one atomic transition, so the captured target is the completion
+    /// `done` has just recorded.
+    #[tokio::test]
+    async fn completion_between_admission_and_first_poll_resolves() {
+        let token = ShutdownToken::new();
+
+        token.start_dispatching();
+        let future = token.shutdown().expect("the dispatcher is running");
+        // The cycle ends (naturally or via shutdown) after the admission.
+        token.done();
+
+        tokio::pin!(future);
+        assert!(matches!(futures::poll!(future.as_mut()), std::task::Poll::Ready(())));
+        assert_eq!(token.dispatcher_state.completions(), 1);
+    }
+
+    /// A cycle that ends without a shutdown request does not record a
+    /// completion, and a shutdown requested after it is rejected as idle.
+    #[tokio::test]
+    async fn completion_before_admission_is_rejected_as_idle() {
+        let token = ShutdownToken::new();
+
+        token.start_dispatching();
+        // The cycle ends without a shutdown request.
+        token.done();
+
+        assert!(token.shutdown().is_err());
+        assert_eq!(token.dispatcher_state.completions(), 0);
+    }
+
+    /// Several waiters created before and after the completion must all
+    /// resolve.
+    #[tokio::test]
+    async fn multiple_concurrent_and_late_waiters_resolve() {
+        use std::task::Poll;
+
+        let token = ShutdownToken::new();
+
+        token.start_dispatching();
+        let early = token.shutdown().expect("the dispatcher is running");
+        tokio::pin!(early);
+        // Register the first waiter: while the shutdown is not complete, the
+        // future is pending.
+        assert!(matches!(futures::poll!(early.as_mut()), Poll::Pending));
+
+        // A second caller joining the same shutdown, whose future has not
+        // been polled at all yet.
+        let second = token.shutdown().expect("the dispatcher is shutting down");
+
+        token.done();
+
+        // Both waiters resolve: the registered one and the never-polled one.
+        assert!(matches!(futures::poll!(early.as_mut()), Poll::Ready(())));
+        tokio::pin!(second);
+        assert!(matches!(futures::poll!(second.as_mut()), Poll::Ready(())));
+
+        // A waiter created after the completion is rejected: the dispatcher
+        // is idle after shutdown.
+        assert!(token.shutdown().is_err());
+    }
+
+    /// A completion from one dispatch cycle must not satisfy a waiter of a
+    /// later cycle: after a restart, a new shutdown waits for the new
+    /// completion.
+    #[tokio::test]
+    async fn restart_requires_a_new_completion() {
+        use std::task::Poll;
+
+        let token = ShutdownToken::new();
+
+        // Cycle 1: a completed shutdown; the waiter is only awaited after the
+        // completion, covering the late-poll path too.
+        token.start_dispatching();
+        let first = token.shutdown().expect("the dispatcher is running");
+        token.done();
+        first.await;
+        assert_eq!(token.dispatcher_state.completions(), 1);
+
+        // Cycle 2: a new shutdown must wait for a *new* completion.
+        token.start_dispatching();
+        let second = token.shutdown().expect("the dispatcher is running");
+        tokio::pin!(second);
+
+        // The waiter is not satisfied by the previous cycle's completion.
+        assert!(matches!(futures::poll!(second.as_mut()), Poll::Pending));
+        assert!(matches!(futures::poll!(second.as_mut()), Poll::Pending));
+
+        token.done();
+        assert!(matches!(futures::poll!(second.as_mut()), Poll::Ready(())));
+        assert_eq!(token.dispatcher_state.completions(), 2);
+    }
+
+    /// Shutting down an idle dispatcher is rejected, both before any dispatch
+    /// and after a cycle that ended without a shutdown request.
+    #[tokio::test]
+    async fn idle_shutdown_is_rejected() {
+        let token = ShutdownToken::new();
+
+        assert!(token.shutdown().is_err(), "an idle dispatcher cannot be shut down");
+
+        // A cycle that ends without a shutdown request leaves the dispatcher
+        // idle and must not increment the completion counter.
+        token.start_dispatching();
+        token.done();
+        assert_eq!(token.dispatcher_state.completions(), 0);
+        assert!(token.shutdown().is_err(), "an idle dispatcher cannot be shut down");
+    }
+
+    /// The stop observation is level-triggered: a waiter that was never
+    /// polled while the stop was requested still observes it on its first
+    /// poll. With a notify-based signal this waiter would be lost.
+    #[tokio::test]
+    async fn wait_for_changes_observes_a_stop_without_a_registered_waiter() {
+        use std::task::Poll;
+
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+
+        // Created but never polled while the stop happens: no waiter is
+        // registered at notification time.
+        let wait = token.wait_for_changes();
+        tokio::pin!(wait);
+
+        drop(token.shutdown().expect("the dispatcher is running"));
+        assert!(matches!(futures::poll!(wait.as_mut()), Poll::Ready(())));
+    }
+
+    /// Transitions that are not a shutdown must not resolve the observation,
+    /// and a stop requested after them must still be observed.
+    #[tokio::test]
+    async fn wait_for_changes_resolves_only_on_a_stop() {
+        use std::task::Poll;
+
+        let token = ShutdownToken::new();
+
+        let wait = token.wait_for_changes();
+        tokio::pin!(wait);
+
+        // A cycle starts (a transition) — not a stop.
+        token.start_dispatching();
+        assert!(matches!(futures::poll!(wait.as_mut()), Poll::Pending));
+
+        // A cycle ends without a shutdown request — still not a stop.
+        token.done();
+        assert!(matches!(futures::poll!(wait.as_mut()), Poll::Pending));
+
+        // A stop requested after those transitions is observed.
+        token.start_dispatching();
+        drop(token.shutdown().expect("the dispatcher is running"));
+        assert!(matches!(futures::poll!(wait.as_mut()), Poll::Ready(())));
+    }
+
+    /// Boundary test: a stop requested while an observer is parked mid-wait
+    /// resolves it, including when the request interleaves with the
+    /// observer's registration.
+    #[tokio::test]
+    async fn wait_for_changes_observes_a_stop_requested_while_waiting() {
+        use std::task::Poll;
+
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+
+        let wait = token.wait_for_changes();
+        tokio::pin!(wait);
+        // Register the observer.
+        assert!(matches!(futures::poll!(wait.as_mut()), Poll::Pending));
+
+        drop(token.shutdown().expect("the dispatcher is running"));
+        assert!(matches!(futures::poll!(wait.as_mut()), Poll::Ready(())));
+    }
+
+    /// Concurrency evidence for the lifecycle lock invariants: admissions,
+    /// joins and completions interleaved across threads must never lose a
+    /// waiter. Every admitted future resolves, the completion count never
+    /// exceeds the number of admissions, and the final phase is `Idle`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn concurrent_admission_join_and_completion_never_lose_a_waiter() {
+        use std::{
+            sync::atomic::{AtomicU64, Ordering},
+            time::Duration,
+        };
+
+        const WAITERS: usize = 8;
+        const ADMISSIONS_PER_WAITER: usize = 200;
+
+        let token = ShutdownToken::new();
+        let admissions = Arc::new(AtomicU64::new(0));
+
+        // Back-to-back dispatch cycles, each ending in `done`, while
+        // waiters admit concurrently from other threads.
+        let dispatcher = tokio::spawn({
+            let token = token.clone();
+            async move {
+                for _ in 0..WAITERS * ADMISSIONS_PER_WAITER / 4 {
+                    token.start_dispatching();
+                    tokio::task::yield_now().await;
+                    token.done();
+                }
+            }
+        });
+
+        let mut waiters = Vec::new();
+        for _ in 0..WAITERS {
+            let token = token.clone();
+            let admissions = Arc::clone(&admissions);
+            waiters.push(tokio::spawn(async move {
+                for _ in 0..ADMISSIONS_PER_WAITER {
+                    if let Ok(future) = token.shutdown() {
+                        admissions.fetch_add(1, Ordering::Relaxed);
+                        future.await;
+                    }
+                }
+            }));
+        }
+
+        tokio::time::timeout(Duration::from_secs(30), async move {
+            dispatcher.await.expect("the dispatcher task must not panic");
+            for waiter in waiters {
+                waiter.await.expect("a waiter task must not panic");
+            }
+        })
+        .await
+        .expect("admitted shutdown futures must resolve without hanging");
+
+        let completions = token.dispatcher_state.completions();
+        assert!(completions > 0, "at least one cycle must have completed a shutdown");
+        assert!(
+            completions <= admissions.load(Ordering::Relaxed),
+            "completions must never exceed admissions"
+        );
+        assert!(!token.is_shutting_down(), "every cycle must have ended in `done`");
     }
 }

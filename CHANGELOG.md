@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `DispatcherBuilder::worker_queue_size` now panics on 0 or a size above
+  `tokio::sync::Semaphore::MAX_PERMITS` at configuration time, instead of
+  inside `mpsc::channel` when the first worker spawns.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

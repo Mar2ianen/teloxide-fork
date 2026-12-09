@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `AffiliateInfo` fields are public, so affiliate commissions and signed
+  refund amounts are readable without reserializing the object.
 - `ChatAction::ChooseSticker` (teloxide-core) completes the documented
   `sendChatAction` action set.
 

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `AffiliateInfo` fields are public, so downstream crates can inspect the
+  affiliate user/chat, commission, and signed `amount`/`nanostar_amount`
+  refunds without reserializing the object. The wire format is unchanged.
+
 - Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
   `sendChatAction`. Adding an enum variant is a breaking change for downstream
   exhaustive matches.

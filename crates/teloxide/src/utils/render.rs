@@ -295,12 +295,12 @@ mod test {
             MessageEntity { kind: MEK::Underline, offset: 17, length: 4 },
             MessageEntity { kind: MEK::Strikethrough, offset: 17, length: 4 },
             MessageEntity {
-                kind: MEK::TextLink { url: reqwest::Url::parse("https://t.me/").unwrap() },
+                kind: MEK::TextLink { url: url::Url::parse("https://t.me/").unwrap() },
                 offset: 23,
                 length: 8,
             },
             MessageEntity {
-                kind: MEK::TextLink { url: reqwest::Url::parse("tg://user?id=1234567").unwrap() },
+                kind: MEK::TextLink { url: url::Url::parse("tg://user?id=1234567").unwrap() },
                 offset: 32,
                 length: 3,
             },
@@ -374,7 +374,7 @@ mod test {
         let entities = vec![
             MessageEntity {
                 kind: MEK::TextLink {
-                    url: reqwest::Url::parse("https://example.com/a)?x=1&y=2").unwrap(),
+                    url: url::Url::parse("https://example.com/a)?x=1&y=2").unwrap(),
                 },
                 offset: 0,
                 length: 4,

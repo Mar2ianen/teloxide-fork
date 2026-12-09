@@ -8,6 +8,9 @@ def teloxide_utf16_verification.model_byte_offset_in.rs : type_of% @teloxide_utf
 @[extern "rs:crate::model_byte_range_in(&,_,_)"]
 def teloxide_utf16_verification.model_byte_range_in.rs : type_of% @teloxide_utf16_verification.model_byte_range_in := @teloxide_utf16_verification.model_byte_range_in
 
+@[extern "rs:crate::model_fresh_policy_u64(_)"]
+def teloxide_utf16_verification.model_fresh_policy_u64.rs : type_of% @teloxide_utf16_verification.model_fresh_policy_u64 := @teloxide_utf16_verification.model_fresh_policy_u64
+
 @[extern "rs:crate::model_select_actor_shape(_,_)"]
 def teloxide_utf16_verification.model_select_actor_shape.rs : type_of% @teloxide_utf16_verification.model_select_actor_shape := @teloxide_utf16_verification.model_select_actor_shape
 
@@ -77,8 +80,14 @@ def teloxide_utf16_verification.model_markdown_italic_needs_separator.rs : type_
 @[extern "rs:crate::model_markdown_underline_needs_separator(&)"]
 def teloxide_utf16_verification.model_markdown_underline_needs_separator.rs : type_of% @teloxide_utf16_verification.model_markdown_underline_needs_separator := @teloxide_utf16_verification.model_markdown_underline_needs_separator
 
+@[extern "rs:crate::model_registration_name(&,_)"]
+def teloxide_utf16_verification.model_registration_name.rs : type_of% @teloxide_utf16_verification.model_registration_name := @teloxide_utf16_verification.model_registration_name
+
 @[extern "rs:crate::model_star_offset(_,_)"]
 def teloxide_utf16_verification.model_star_offset.rs : type_of% @teloxide_utf16_verification.model_star_offset := @teloxide_utf16_verification.model_star_offset
 
 @[extern "rs:crate::model_chat_permissions(_,_,_,_,_)"]
 def teloxide_utf16_verification.model_chat_permissions.rs : type_of% @teloxide_utf16_verification.model_chat_permissions := @teloxide_utf16_verification.model_chat_permissions
+
+@[extern "rs:crate::model_replace_help_username(_,_)"]
+def teloxide_utf16_verification.model_replace_help_username.rs : type_of% @teloxide_utf16_verification.model_replace_help_username := @teloxide_utf16_verification.model_replace_help_username

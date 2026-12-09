@@ -159,10 +159,10 @@ erase a minimized mismatch.
 
 The Aeneas extraction harness is an isolated Cargo workspace. It imports
 production helpers through source symlinks and keeps Lean/Charon/Aeneas
-dependencies out of normal Teloxide builds. Its 27 reviewed refinements cover
+dependencies out of normal Teloxide builds. Its 30 reviewed refinements cover
 UTF-16 lookup, actor/message/update policies, parser defaults, multipart, links
 and rendering, ephemeral addresses, storage paths, pagination, permissions,
-and custom emoji. The message-policy subset includes discriminator and
+custom emoji, command naming, dialogue defaults, and help usernames. The message-policy subset includes discriminator and
 input-content shape selection, variant field ownership, and the eligibility
 policy for serde_json number reconstruction. The Serde/parser boundary itself
 remains outside the proof: these source-linked proofs cover pure policy helpers,
@@ -279,12 +279,12 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The kernel audit covers 95 public Lean declarations
+  specification level. The kernel audit covers 100 public Lean declarations
   and 22 private helpers used transitively by the refinements. The UTF-16
   subset includes 34 public theorems and four of those private helpers. The
   reviewed standard-kernel axiom set is exactly
   `Classical.choice`, `Quot.sound`, and `propext`. The extraction lock records
-  all 27 Aeneas refinement theorem dependencies.
+  all 30 Aeneas refinement theorem dependencies.
 - **TESTED:** the Rust offset map and both entity parsers are compared with an
   independent scalar-encoding oracle and the compiled Lean oracle. The pinned
   Unicode 17 corpus contains 5,968 unique source sequences and 31 separate

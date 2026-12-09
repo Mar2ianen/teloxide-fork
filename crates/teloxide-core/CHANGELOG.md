@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `User::is_anonymous`, `User::is_channel` and `User::is_telegram` classify
+  solely by the documented special account id; debug builds no longer panic when
+  the mutable profile fields differ from the historical values.
+
 - Preserve unknown message content as opaque `MessageKind::Unknown` data and
   retain unrecognized top-level fields on common messages through
   `MessageCommon::api_kwargs`. The new `UnknownMessageContent`,

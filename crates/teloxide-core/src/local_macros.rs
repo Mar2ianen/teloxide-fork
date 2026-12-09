@@ -1896,9 +1896,9 @@ macro_rules! requester_forward {
     (@method set_game_score $body:ident $ty:ident) => {
         type SetGameScore = $ty![SetGameScore];
 
-        fn set_game_score(&self, user_id: UserId, score: u64, chat_id: u32, message_id: MessageId) -> Self::SetGameScore {
+        fn set_game_score<C>(&self, user_id: UserId, score: u64, chat_id: C, message_id: MessageId) -> Self::SetGameScore where C: Into<ChatId> {
             let this = self;
-            $body!(set_game_score this (user_id: UserId, score: u64, chat_id: u32, message_id: MessageId))
+            $body!(set_game_score this (user_id: UserId, score: u64, chat_id: C, message_id: MessageId))
         }
     };
     (@method set_game_score_inline $body:ident $ty:ident) => {

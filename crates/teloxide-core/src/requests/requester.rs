@@ -1678,13 +1678,15 @@ pub trait Requester {
     type SetGameScore: Request<Payload = SetGameScore, Err = Self::Err>;
 
     /// For Telegram documentation see [`SetGameScore`].
-    fn set_game_score(
+    fn set_game_score<C>(
         &self,
         user_id: UserId,
         score: u64,
-        chat_id: u32,
+        chat_id: C,
         message_id: MessageId,
-    ) -> Self::SetGameScore;
+    ) -> Self::SetGameScore
+    where
+        C: Into<ChatId>;
 
     type SetGameScoreInline: Request<Payload = SetGameScoreInline, Err = Self::Err>;
 

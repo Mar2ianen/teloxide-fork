@@ -1438,7 +1438,7 @@ trait ErasableRequester<'a> {
         &self,
         user_id: UserId,
         score: u64,
-        chat_id: u32,
+        chat_id: ChatId,
         message_id: MessageId,
     ) -> ErasedRequest<'a, SetGameScore, Self::Err>;
 
@@ -2970,7 +2970,7 @@ where
         &self,
         user_id: UserId,
         score: u64,
-        chat_id: u32,
+        chat_id: ChatId,
         message_id: MessageId,
     ) -> ErasedRequest<'a, SetGameScore, Self::Err> {
         Requester::set_game_score(self, user_id, score, chat_id, message_id).erase()

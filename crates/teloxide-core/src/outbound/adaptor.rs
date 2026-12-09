@@ -2509,8 +2509,14 @@ mod tests {
         assert_eq!(hint.scope, OutboundScope::Global);
 
         // Обычный set_game_score адресует чат, в котором лежит сообщение.
-        let hint = SetGameScore::new(UserId(7), 10, 42, MessageId(1)).outbound_hint();
+        let hint = SetGameScore::new(UserId(7), 10, ChatId(42), MessageId(1)).outbound_hint();
         assert_eq!(hint.scope, OutboundScope::Chat(OutboundChatKey::id(42)));
+
+        // Negative supergroup ids and ids above u32::MAX keep their exact
+        // outbound identity.
+        let hint = SetGameScore::new(UserId(7), 10, ChatId(-1001234567890123), MessageId(1))
+            .outbound_hint();
+        assert_eq!(hint.scope, OutboundScope::Chat(OutboundChatKey::id(-1001234567890123)));
 
         // get_game_high_scores: Common target → чат, Inline → global.
         let hint = GetGameHighScores::new(

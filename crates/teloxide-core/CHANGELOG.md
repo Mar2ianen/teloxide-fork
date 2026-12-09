@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Percentage` deserialization now rejects values outside the documented
+  `0..=100` range instead of bypassing the invariant enforced by `from_u8`
+  and `TryFrom<u8>`.
+
 - A cancelled read from a cloned reader-backed `InputFile` now returns an I/O
   error to the other uploads instead of leaving them pending. The last clone
   also reuses an already buffered upload instead of reading again from EOF.

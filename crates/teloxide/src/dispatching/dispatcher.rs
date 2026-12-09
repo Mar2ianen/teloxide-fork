@@ -157,10 +157,9 @@ where
     /// distribution key keep their order.
     ///
     /// The limit counts updates admitted by the dispatching loop: an update
-    /// holds its permit from the moment the loop has taken it from the
-    /// update source and until it is neither queued in a worker channel nor
-    /// running inside a handler anymore. It is *not* a global memory cap and
-    /// does not bound:
+    /// holds its permit from successful admission through delivery and
+    /// processing, including error reporting for an undeliverable update.
+    /// The limit is *not* a global memory cap and does not bound:
     ///
     /// - the one update the loop has already pulled from the update source but
     ///   not yet admitted (at most one at a time),
@@ -169,6 +168,10 @@ where
     /// - updates buffered inside an update listener (e.g. a webhook server's
     ///   queue) before the dispatching loop sees them,
     /// - idle per-key workers spawned on demand and their channel allocations.
+    ///
+    /// Graceful shutdown does not discard an update already waiting for
+    /// admission. It waits for capacity and proceeds with the listener's
+    /// existing shutdown and drain behavior once that dispatch attempt finishes.
     ///
     /// By default there is no global limit.
     ///
@@ -2114,13 +2117,52 @@ mod tests {
         // otherwise the global limit would leak a slot per cancel.
         worker.handle.abort();
 
-        tokio::time::timeout(Duration::from_secs(5), async {
-            while semaphore.available_permits() < 2 {
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-        })
+        let error = tokio::time::timeout(Duration::from_secs(5), worker.handle)
+            .await
+            .expect("the aborted worker must terminate")
+            .expect_err("the blocked worker cannot finish before cancellation");
+        assert!(error.is_cancelled());
+        assert_eq!(semaphore.available_permits(), 2, "cancellation releases both permits");
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    #[tokio::test]
+    async fn update_queue_limit_cancellation_while_waiting_for_admission() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let mut dispatcher =
+            Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), dptree::entry())
+                .worker_error_handler(test_policy(&policy_errors))
+                .update_queue_limit(1)
+                .build();
+        dispatcher.set_worker_factory(dead_worker_factory);
+
+        let semaphore = Arc::clone(dispatcher.update_limit.as_ref().expect("limit configured"));
+        let held = semaphore.clone().acquire_owned().await.expect("semaphore is open");
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        {
+            let admission = dispatcher.process_update(Ok(update(1)), &listener_error_handler);
+            tokio::pin!(admission);
+            assert!(futures::poll!(admission.as_mut()).is_pending());
+        }
+        assert_eq!(semaphore.available_permits(), 0);
+        assert!(policy_errors.lock().expect("test mutex is not poisoned").is_empty());
+
+        drop(held);
+        assert_eq!(semaphore.available_permits(), 1);
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.process_update(Ok(update(2)), &listener_error_handler),
+        )
         .await
-        .expect("both permits must be released when the worker task is cancelled");
+        .expect("a cancelled admission must not prevent a later update from entering");
+
+        assert_eq!(semaphore.available_permits(), 1);
+        let errors = policy_errors.lock().expect("test mutex is not poisoned");
+        assert!(matches!(
+            errors.as_slice(),
+            [WorkerError::UpdateUndeliverable { update, .. }] if update.id == UpdateId(2)
+        ));
     }
 
     #[tokio::test]

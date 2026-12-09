@@ -139,3 +139,58 @@ fn derived_command_header_preserves_arguments_across_destination_classes() {
         }
     }
 }
+
+#[test]
+fn plain_header_preserves_literal_prefix_and_non_whitespace_scalars() {
+    assert_eq!(
+        parse_command_with_prefix("@ ", "@ go\u{200B} \u{2003}arg", ""),
+        Some(("go\u{200B}", vec!["arg"])),
+    );
+    assert_eq!(parse_command_with_prefix("@ ", "! go", ""), None);
+    assert_eq!(parse_command("/go@Qé\u{2003}arg", "qé"), Some(("go", vec!["arg"])));
+    assert_eq!(parse_command("/go@QÉ", "qé"), None);
+    assert_eq!(parse_command("/go@qé", "qe\u{0301}"), None);
+}
+
+#[cfg(feature = "macros")]
+#[test]
+fn derived_header_keeps_literal_separator_remainder_and_error_precedence() {
+    use teloxide::utils::command::{BotCommands, ParseError};
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(prefix = "бот ", rename_rule = "lowercase", command_separator = "::")]
+    enum Command {
+        #[command(alias = "advance")]
+        Go(String),
+    }
+
+    assert_eq!(
+        Command::parse("бот advance@Qé::: arg::tail ", "qé").unwrap(),
+        Command::Go(": arg::tail ".to_owned()),
+    );
+    assert_eq!(Command::parse("бот go", "").unwrap(), Command::Go(String::new()));
+    assert!(matches!(
+        Command::parse("бот go@QÉ::arg", "qé"),
+        Err(ParseError::WrongBotName(ref suffix)) if suffix == "QÉ"
+    ));
+    assert!(matches!(
+        Command::parse("бот other@Qé::arg", "qé"),
+        Err(ParseError::UnknownCommand(ref key)) if key == "бот other"
+    ));
+    assert!(matches!(
+        Command::parse("бот other@Qé@discarded::arg", "qé"),
+        Err(ParseError::WrongBotName(ref suffix)) if suffix == "Qé@discarded"
+    ));
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase", command_separator = "@")]
+    enum AtSeparator {
+        Go(String),
+    }
+
+    // The configured separator wins before destination validation.
+    assert_eq!(
+        AtSeparator::parse("/go@other@tail", "").unwrap(),
+        AtSeparator::Go("other@tail".to_owned()),
+    );
+}

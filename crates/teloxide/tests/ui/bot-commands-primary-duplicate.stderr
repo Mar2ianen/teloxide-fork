@@ -1,0 +1,5 @@
+error: command `/start` is defined more than once
+ --> tests/ui/bot-commands-primary-duplicate.rs:7:15
+  |
+7 |     #[command(rename = "start")]
+  |               ^^^^^^^^^^^^^^^^

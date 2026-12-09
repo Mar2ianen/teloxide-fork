@@ -70,7 +70,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   accepting a truncated address. `WrongBotName` includes the full invalid
   suffix. The derive still splits arguments using its configured
   `command_separator`; prefixes that overlap that separator are unchanged.
-
+- Derived `BotCommands` now reject primary commands and aliases that resolve to
+  the same effective prefixed name, pointing at the offending
+  `rename`/`rename_rule`/`alias` attribute or variant. Different prefixes and
+  disjoint names remain allowed; self-aliases and repeated aliases within one
+  variant are dropped as unreachable.
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without

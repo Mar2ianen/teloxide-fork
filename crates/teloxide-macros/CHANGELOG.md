@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject `BotCommands` enums whose primary commands and aliases resolve to the same
+  effective prefixed name, with a compile error pointing at the offending
+  `rename`/`rename_rule`/`alias` attribute or variant. The same name under
+  different prefixes and otherwise disjoint names remain allowed. Aliases equal
+  to their own command or repeated within one variant are unreachable and are
+  dropped from the help message instead of being reported as errors.
 - Omit parser prefixes from `BotCommands::bot_commands()` names for Telegram registration, without changing parsing or help output.
 
 ## 0.11.2-rc.1 - 2026-11-09

@@ -1,0 +1,5 @@
+error: command `/foo_bar` is defined more than once
+ --> tests/ui/bot-commands-rename-rule-duplicate.rs:7:15
+  |
+7 |     #[command(rename = "foo_bar")]
+  |               ^^^^^^^^^^^^^^^^^^

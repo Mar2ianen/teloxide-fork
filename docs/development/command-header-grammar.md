@@ -42,6 +42,12 @@ prefixed canonical keys first, then prefixed aliases. Otherwise return
 `UnknownCommand` carrying the key. Pass the original raw argument suffix to
 the selected parser; argument parsing itself is not specified here.
 
+Derivation rejects an enum when a canonical prefixed key or an alias equals a
+different canonical key or alias in the same enum; the same unprefixed name
+under different prefixes stays distinct. An alias equal to the variant's own
+canonical key, and a repeated alias within one variant, are unreachable behind
+the canonical arm and are dropped before validation and help rendering.
+
 ## Evidence boundary
 
 The literal prefix and first separator/AT offsets are uniquely determined;

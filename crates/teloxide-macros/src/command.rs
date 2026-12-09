@@ -16,6 +16,8 @@ pub(crate) struct Command {
     pub description: Option<(String, bool, Span)>,
     /// Name of the command, with all renames already applied.
     pub name: String,
+    /// Span of the name definition, used for ambiguity diagnostics.
+    pub name_span: Span,
     /// The aliases of the command.
     pub aliases: Option<(Vec<String>, Span)>,
     /// Parser for arguments of this command.
@@ -29,6 +31,7 @@ pub(crate) struct Command {
 impl Command {
     pub fn new(
         name: &str,
+        variant_span: Span,
         attributes: &[syn::Attribute],
         global_options: &CommandEnum,
     ) -> Result<Self> {
@@ -53,6 +56,12 @@ impl Command {
             ));
         }
 
+        let name_span = rename
+            .as_ref()
+            .map(|(_, span)| *span)
+            .or_else(|| rename_rule.as_ref().map(|(_, span)| *span))
+            .unwrap_or(variant_span);
+
         let name = match (rename, rename_rule) {
             (Some((rename, _)), None) => rename,
             (Some(_), Some((_, sp))) => {
@@ -72,12 +81,29 @@ impl Command {
         let hidden = hide.is_some();
         let hidden_aliases = hide_aliases.is_some();
 
-        Ok(Self { prefix, description, parser, name, aliases, hidden, hidden_aliases })
+        // Aliases are matched after all primary commands, so an alias equal to the
+        // variant's own name, or a repeated alias, can never be reached. Drop them
+        // here so diagnostics and the help message show each alias once.
+        let aliases = aliases.map(|(aliases, sp)| {
+            let mut seen = std::collections::HashSet::new();
+            let aliases = aliases
+                .into_iter()
+                .filter(|alias| alias != &name && seen.insert(alias.clone()))
+                .collect();
+
+            (aliases, sp)
+        });
+
+        Ok(Self { prefix, description, parser, name, name_span, aliases, hidden, hidden_aliases })
     }
 
     pub fn get_prefixed_command(&self) -> String {
         let Self { prefix, name, .. } = self;
         format!("{prefix}{name}")
+    }
+
+    pub fn aliases_span(&self) -> Span {
+        self.aliases.as_ref().map(|(_, span)| *span).unwrap_or(self.name_span)
     }
 
     pub fn get_prefixed_aliases(&self) -> Option<Vec<String>> {

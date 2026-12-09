@@ -579,3 +579,79 @@ pub fn model_chat_permissions(
         chat_permissions_inheritance::inherit_permissions(pin, send, topics, reactions, edit_tag);
     (topics, (reactions, edit_tag))
 }
+
+#[path = "help_username.rs"]
+mod help_username;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod help_username_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The username from get_me replaces any previous help suffix; None clears it.
+    def replace (_previous from_me : Option String) : Option String := from_me
+    "#
+}
+
+#[lean_rust::model(refines = help_username_spec::replace)]
+pub fn model_replace_help_username(
+    previous: Option<String>,
+    from_me: Option<String>,
+) -> Option<String> {
+    help_username::replace_help_username(previous, from_me)
+}
+
+#[path = "polling_subscription.rs"]
+mod polling_subscription;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.PollingSubscription"])]
+    pub mod polling_subscription_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def after_response (pending : Option U64) (succeeded stopping : Bool) : Option U64 :=
+      Teloxide.PollingSubscription.afterResponse pending succeeded stopping
+    "#
+}
+
+#[lean_rust::model(refines = polling_subscription_spec::after_response)]
+pub fn model_polling_subscription(
+    pending: Option<u64>,
+    succeeded: bool,
+    stopping: bool,
+) -> Option<u64> {
+    polling_subscription::after_response(pending, succeeded, stopping)
+}
+
+mod renderer_literal_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod renderer_literal_policy_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def markdown_reserved (scalar : Std.U32) : Bool :=
+      ([92#u32, 95#u32, 42#u32, 91#u32, 93#u32, 40#u32, 41#u32, 126#u32, 96#u32,
+        62#u32, 35#u32, 43#u32, 45#u32, 61#u32, 124#u32, 123#u32, 125#u32, 46#u32,
+        33#u32] : List Std.U32).contains scalar
+
+    def html_escape_kind (scalar : Std.U32) : Std.U8 :=
+      if scalar = 38#u32 then 38#u8
+      else if scalar = 60#u32 then 60#u8
+      else if scalar = 62#u32 then 62#u8
+      else 0#u8
+    "#
+}
+
+#[lean_rust::model(refines = renderer_literal_policy_spec::markdown_reserved)]
+pub fn model_renderer_markdown_reserved(scalar: u32) -> bool {
+    renderer_literal_policy::markdown_reserved(scalar)
+}
+
+#[lean_rust::model(refines = renderer_literal_policy_spec::html_escape_kind)]
+pub fn model_renderer_html_escape_kind(scalar: u32) -> u8 {
+    renderer_literal_policy::html_escape_kind(scalar)
+}

@@ -14,7 +14,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 115
     env:
-      BASE: 9d0898393756b9893653c1d6ed507d6888dd7cf3
+      BASE: 2bd613261f4101822e12be748edcec097d51916e
       LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -25,7 +25,7 @@ jobs:
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
-      - name: Time cold, warm, shared and relocated dependencies
+      - name: Time cold, warm and independently restored dependencies
         shell: bash
         run: |
           set -euo pipefail
@@ -95,6 +95,17 @@ jobs:
           cmp "$source_lean/lake-manifest.json" "$fresh_lean/lake-manifest.json"
           cmp "$source_lean/lean-toolchain" "$fresh_lean/lean-toolchain"
           mkdir -p "$fresh_lean/.lake"
+          # Seal exactly the post-warm dependency state BEFORE either control runs.
+          # The live-directory control may rewrite its own copy; never use its
+          # outputs as the input for the restored-directory control.
+          command -v zstd >/dev/null
+          archive="$RUNNER_TEMP/formal-deps.tar.zst"
+          test ! -e "$archive"
+          export ROUND=dependency-snapshot
+          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND archive %e %U %S %M %x" \
+            tar --use-compress-program="zstd -1 -T2" -cf "$archive" -C "$source_lean/.lake" packages
+          du -h "$archive"
+          sha256sum "$archive"
           ln -s "$source_lean/.lake/packages" "$fresh_lean/.lake/packages"
           export ROUND=warm-deps
           (
@@ -106,8 +117,10 @@ jobs:
             /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" \
               nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
           )
-          # Portability control: move the built dependencies to a different
-          # absolute path, without keeping the original path available.
+          # Portability control: restore the sealed package snapshot to a
+          # different absolute path. The original source path must be absent.
+          # This measures same-run archive transport cost, not CI trust or
+          # cross-run cache hits. It never uses Teloxide build outputs.
           relocated="$RUNNER_TEMP/formal-relocated-packages"
           git worktree add --detach "$relocated" "$BASE"
           relocated_lean=$(realpath "$relocated/verification/utf16/lean")
@@ -121,8 +134,11 @@ jobs:
           mkdir -p "$relocated_lean/.lake"
           export ROUND=relocated-deps
           du -sh "$source_lean/.lake/packages"
-          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND move-packages %e %U %S %M %x" \
-            mv -- "$source_lean/.lake/packages" "$relocated_lean/.lake/packages"
+          mv -- "$source_lean/.lake/packages" "$RUNNER_TEMP/formal-packages-used-by-live-control"
+          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND restore-packages %e %U %S %M %x" \
+            tar --zstd -xf "$archive" -C "$relocated_lean/.lake"
+          export DEPS_MARKER="$RUNNER_TEMP/formal-dependency-restore.marker"
+          touch "$DEPS_MARKER"
           test ! -e "$source_lean/.lake/packages"
           test -d "$relocated_lean/.lake/packages"
           test ! -e "$relocated/target"
@@ -133,6 +149,11 @@ jobs:
             /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" \
               nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
           )
+          # A new timestamp means Lake wrote a dependency artifact after restore.
+          # This is a rebuild signal, not a proof of cache provenance.
+          printf 'Relocated dependency olean/trace artifacts rewritten: '
+          find "$relocated_lean/.lake/packages" -type f \( -name '*.olean' -o -name '*.trace' \) \
+            -newer "$DEPS_MARKER" | wc -l
       - name: Show measurements, including on failure
         if: always()
         shell: bash

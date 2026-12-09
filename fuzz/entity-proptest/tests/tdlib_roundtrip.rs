@@ -4,7 +4,7 @@ pub mod support;
 
 use std::{cell::RefCell, io::Write, process::Stdio};
 
-use support::{oracle_command, OracleError, REQUESTS_PER_WORKER, ROTATE_AFTER};
+use support::{OracleError, REQUESTS_PER_WORKER, ROTATE_AFTER, oracle_command};
 
 use proptest::{
     prelude::*,
@@ -277,7 +277,7 @@ fn assert_roundtrip(batch: &mut Batch, case: &FormattedText) -> Result<(), TestC
         Err(OracleError::Rejected(error)) => {
             return Err(TestCaseError::fail(format!(
                 "{format:?}: TDLib rejected {rendered:?}: {error}"
-            )))
+            )));
         }
         Err(OracleError::Infrastructure(error)) => {
             panic!("{format:?}: oracle infrastructure: {error}")
@@ -326,6 +326,109 @@ fn tdlib_renderer_roundtrip_markdown() {
     run_cases(Format::MarkdownV2, 1024, 0x5444_4c49_4245_4d44, markdown_case());
 }
 
+// Unicode Private Use Areas; the last two scalars of each supplementary
+// plane are noncharacters, not private-use characters.
+const PUA_RANGES: [(u32, u32); 3] =
+    [(0xe000, 0xf8ff), (0xf0000, 0xffffd), (0x100000, 0x10fffd)];
+
+// Numeric glyph mappings, not font files or artwork, from Nerd Fonts v3.5.1:
+// https://github.com/ryanoasis/nerd-fonts/blob/b894ea7803af6aade63d60a4381e006098ec9c4d/glyphnames.json
+const NERD_GLYPHS: [char; 7] = [
+    '\u{e7a8}', // dev-rust
+    '\u{e709}', // dev-github
+    '\u{f17c}', // fa-linux
+    '\u{f1617}', // md-language_rust
+    '\u{f06a9}', // md-robot
+    '\u{f408}', // oct-mark_github
+    '\u{ea85}', // cod-terminal
+];
+
+fn private_use_scalar() -> impl Strategy<Value = char> {
+    prop_oneof![
+        (0xe000u32..=0xf8ff).prop_map(|value| char::from_u32(value).unwrap()),
+        (0xf0000u32..=0xffffd).prop_map(|value| char::from_u32(value).unwrap()),
+        (0x100000u32..=0x10fffd).prop_map(|value| char::from_u32(value).unwrap()),
+        prop::sample::select(NERD_GLYPHS.to_vec()),
+    ]
+}
+
+fn private_use_nested_case(before: char, inside: char, after: char) -> FormattedText {
+    let prefix = format!("🦀{before}Ж");
+    let body = format!("e\u{301}&{inside}_");
+    let start = prefix.encode_utf16().count();
+    let entities = vec![
+        MessageEntity::bold(start, body.encode_utf16().count()),
+        MessageEntity::new(Kind::Strikethrough, start + 3, inside.len_utf16()),
+    ];
+    FormattedText { text: format!("{prefix}{body}🪐{after}"), entities }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_private_use_exhaustive() {
+    // At most 64 separated bold entities per request. Each PUA scalar is
+    // tested as plain text and as its own UTF-16 entity, not just as part of
+    // a large formatted range. The ASCII separator prevents entity merging.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        let mut covered = 0;
+        for (first, last) in PUA_RANGES {
+            for start in (first..=last).step_by(64) {
+                let mut text = String::from("🦀Ж");
+                let mut offset = 3;
+                let mut entities = Vec::new();
+                for value in start..=(start + 63).min(last) {
+                    let glyph = char::from_u32(value).unwrap();
+                    entities.push(MessageEntity::bold(offset, glyph.len_utf16()));
+                    text.push(glyph);
+                    text.push('a');
+                    offset += glyph.len_utf16() + 1;
+                    covered += 1;
+                }
+                text.push_str("e\u{301}🪐");
+                let plain = FormattedText { text: text.clone(), entities: Vec::new() };
+                let tagged = FormattedText { text, entities };
+                for case in [&plain, &tagged] {
+                    assert_roundtrip(&mut batch, case).unwrap_or_else(|error| {
+                        panic!("{format:?}: PUA chunk starting U+{start:X}: {error}")
+                    });
+                }
+            }
+        }
+        assert_eq!(covered, 137_468);
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_nerd_font_glyphs() {
+    // Fixed glyph fixtures and all six endpoints; exercise the same scalar
+    // before, inside and after nested entities, including astral offsets.
+    let boundaries = PUA_RANGES
+        .into_iter()
+        .flat_map(|(first, last)| [first, last])
+        .map(|value| char::from_u32(value).unwrap());
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for glyph in NERD_GLYPHS.into_iter().chain(boundaries.clone()) {
+            let case = private_use_nested_case(glyph, glyph, glyph);
+            assert_roundtrip(&mut batch, &case)
+                .unwrap_or_else(|error| panic!("{format:?}: U+{:X}: {error}", u32::from(glyph)));
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_generated_private_use() {
+    // Give each PUA region explicit weight instead of relying on the
+    // distribution of arbitrary Unicode characters. Keep old seeds intact.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let strategy = (private_use_scalar(), private_use_scalar(), private_use_scalar())
+            .prop_map(|(before, inside, after)| private_use_nested_case(before, inside, after));
+        run_cases(format, 1024, 0x5444_4c49_4250_5541, strategy);
+    }
+}
+
 #[test]
 fn tdlib_renderer_roundtrip_html_pre() {
     // Pre ranges each include a newline; only the second carries a language
@@ -352,6 +455,47 @@ fn assert_payload_rows(batch: &mut Batch, text: &str, entities: &[MessageEntity]
     expected.sort_unstable();
     assert_eq!(actual_text, text, "output = {output:?}");
     assert_eq!(actual_entities, expected, "output = {output:?}");
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_plain_text() {
+    // Includes every reserved MarkdownV2 character, HTML delimiters and
+    // literal entity syntax. Starting with an astral scalar also distinguishes
+    // UTF-16 and byte offsets for the metadata-only case.
+    let samples = [
+        r"🦀@name _*[]()~`>#+-=|{}.!\ &<> &lt; &#62; &amp; 🪐",
+        "🦀@name <b>not a tag</b>\n>not a quote",
+        r"🦀@name \* \\ \[literal\](url)",
+        "🦀@name e\u{301} \u{00a0} текст 🪐",
+    ];
+    let mention = MessageEntity::new(Kind::Mention, 2, 5);
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for text in samples {
+            for entities in [&[][..], std::slice::from_ref(&mention)] {
+                assert_payload_rows(&mut batch, text, entities, &[]);
+            }
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_generated_plain_text() {
+    // Weight literal syntax heavily so adjacent delimiters, escaping runs,
+    // escapes that already look valid, and HTML entities occur frequently.
+    let alphabet = "_*[]()~`>#+-=|{}.!\\&<;0129az\n\t🦀中é\u{301}\u{00a0}";
+    let literal = prop::sample::select(alphabet.chars().collect::<Vec<_>>());
+    let arbitrary = any::<char>().prop_filter("printable scalar", |c| !c.is_control());
+    let strategy = prop::collection::vec(prop_oneof![5 => literal, 1 => arbitrary], 0..96)
+        .prop_map(|chars| FormattedText {
+            text: std::iter::once('🦀').chain(chars).chain(std::iter::once('🪐')).collect(),
+            entities: Vec::new(),
+        });
+
+    for format in [Format::MarkdownV2, Format::Html] {
+        run_cases(format, 1024, 0x5444_4c49_4250_4c4e, strategy.clone());
+    }
 }
 
 #[test]

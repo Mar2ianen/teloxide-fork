@@ -5,6 +5,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_n
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
@@ -12,7 +13,9 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
@@ -168,3 +171,27 @@ def teloxide_utf16_verification.model_star_offset.impl : type_of% @star_offset_s
 def teloxide_utf16_verification.model_chat_permissions.impl : type_of% @chat_permissions_spec.effective := @chat_permissions_spec.effective
 
 @[csimp] theorem teloxide_utf16_verification.model_chat_permissions.csimp : @chat_permissions_spec.effective = @teloxide_utf16_verification.model_chat_permissions.impl := rfl
+
+/-- `help_username_spec.replace` runs the Rust function `crate::model_replace_help_username`: `teloxide_utf16_verification.model_replace_help_username.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_replace_help_username(_,_)"]
+def teloxide_utf16_verification.model_replace_help_username.impl : type_of% @help_username_spec.replace := @help_username_spec.replace
+
+@[csimp] theorem teloxide_utf16_verification.model_replace_help_username.csimp : @help_username_spec.replace = @teloxide_utf16_verification.model_replace_help_username.impl := rfl
+
+/-- `polling_subscription_spec.after_response` runs the Rust function `crate::model_polling_subscription`: `teloxide_utf16_verification.model_polling_subscription.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_subscription(_,_,_)"]
+def teloxide_utf16_verification.model_polling_subscription.impl : type_of% @polling_subscription_spec.after_response := @polling_subscription_spec.after_response
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_subscription.csimp : @polling_subscription_spec.after_response = @teloxide_utf16_verification.model_polling_subscription.impl := rfl
+
+/-- `renderer_literal_policy_spec.markdown_reserved` runs the Rust function `crate::model_renderer_markdown_reserved`: `teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_renderer_markdown_reserved(_)"]
+def teloxide_utf16_verification.model_renderer_markdown_reserved.impl : type_of% @renderer_literal_policy_spec.markdown_reserved := @renderer_literal_policy_spec.markdown_reserved
+
+@[csimp] theorem teloxide_utf16_verification.model_renderer_markdown_reserved.csimp : @renderer_literal_policy_spec.markdown_reserved = @teloxide_utf16_verification.model_renderer_markdown_reserved.impl := rfl
+
+/-- `renderer_literal_policy_spec.html_escape_kind` runs the Rust function `crate::model_renderer_html_escape_kind`: `teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_renderer_html_escape_kind(_)"]
+def teloxide_utf16_verification.model_renderer_html_escape_kind.impl : type_of% @renderer_literal_policy_spec.html_escape_kind := @renderer_literal_policy_spec.html_escape_kind
+
+@[csimp] theorem teloxide_utf16_verification.model_renderer_html_escape_kind.csimp : @renderer_literal_policy_spec.html_escape_kind = @teloxide_utf16_verification.model_renderer_html_escape_kind.impl := rfl

@@ -9,10 +9,6 @@ mod separator_policy;
 use link_destination_policy::link_url_escape;
 use separator_policy::{italic_needs_separator, underline_needs_separator};
 
-pub(super) const ESCAPE_CHARS: [char; 19] = [
-    '\\', '_', '*', '[', ']', '(', ')', '~', '`', '>', '#', '+', '-', '=', '|', '{', '}', '.', '!',
-];
-
 /// Applies the bold font style to the string.
 ///
 /// Passed string will not be automatically escaped because it can contain
@@ -140,13 +136,19 @@ pub fn code_inline(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn escape(s: &str) -> String {
-    s.chars().fold(String::with_capacity(s.len()), |mut s, c| {
-        if ESCAPE_CHARS.contains(&c) {
-            s.push('\\');
-        }
-        s.push(c);
-        s
-    })
+    let mut output = String::with_capacity(s.len());
+    for c in s.chars() {
+        write_escaped_text_char(c, &mut output);
+    }
+    output
+}
+
+#[inline]
+pub(super) fn write_escaped_text_char(ch: char, buf: &mut String) {
+    if super::render::literal_policy::markdown_reserved(u32::from(ch)) {
+        buf.push('\\');
+    }
+    buf.push(ch);
 }
 
 /// Escapes closing parentheses and backslashes in a MarkdownV2 link

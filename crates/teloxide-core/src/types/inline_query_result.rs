@@ -1900,6 +1900,49 @@ mod tests {
     }
 
     #[test]
+    fn foreign_variant_fields_are_ignored_in_both_orders() {
+        // A field that does not belong to the selected variant must stay
+        // ignored (as the released decoder had it), even when its value does
+        // not match the type the same name has in another variant.
+        for wire in [
+            r#"{"type":"game","id":"id","game_short_name":"g","latitude":"not-a-number"}"#,
+            r#"{"type":"game","id":"id","game_short_name":"g","latitude":{"$serde_json::private::Number":"1"}}"#,
+            r#"{"type":"article","id":"id","title":"t","input_message_content":{"message_text":"x"},"video_width":"wide"}"#,
+        ] {
+            let direct: InlineQueryResult = serde_json::from_str(wire).unwrap();
+            let late = move_keys_to_end(wire, &["type"]);
+            let late_decoded: InlineQueryResult = serde_json::from_str(&late).unwrap();
+            assert_eq!(late_decoded, direct, "{late}");
+        }
+    }
+
+    #[test]
+    fn entry_points_agree_on_nested_and_ap_numbers() {
+        // The same wire through `from_str`, `from_slice`, `from_reader` and
+        // `from_value` decodes identically, including genuine numbers with
+        // `type` last (under `arbitrary_precision` these arrive at generic
+        // capture as marker maps).
+        let wire = r#"{"id":"id","input_message_content":{"latitude":1.5,"longitude":2.5},"video_url":"http://video_url/","mime_type":"video/mp4","thumbnail_url":"http://thumb_url/","title":"title","video_width":1280,"type":"video"}"#;
+        let expected: InlineQueryResult = serde_json::from_str(wire).unwrap();
+        assert_eq!(serde_json::from_slice::<InlineQueryResult>(wire.as_bytes()).unwrap(), expected);
+        assert_eq!(
+            serde_json::from_reader::<_, InlineQueryResult>(wire.as_bytes()).unwrap(),
+            expected
+        );
+        let value: serde_json::Value = serde_json::from_str(wire).unwrap();
+        assert_eq!(serde_json::from_value::<InlineQueryResult>(value).unwrap(), expected);
+
+        // Boundary (documented in `wire_decode`): a literal marker object is
+        // reconstructed as a number only where the format presents genuine
+        // numbers that way. With `type` first the streaming typed read
+        // rejects it through every entry point.
+        let marker_first = r#"{"type":"location","id":"id","latitude":{"$serde_json::private::Number":"1"},"longitude":1.0,"title":"title"}"#;
+        assert!(serde_json::from_str::<InlineQueryResult>(marker_first).is_err());
+        assert!(serde_json::from_slice::<InlineQueryResult>(marker_first.as_bytes()).is_err());
+        assert!(serde_json::from_reader::<_, InlineQueryResult>(marker_first.as_bytes()).is_err());
+    }
+
+    #[test]
     fn ron_decodes_with_type_and_kind_in_any_order() {
         // Differential parity with the released decoder: RON (a
         // human-readable non-JSON format) keeps working with `type` and the

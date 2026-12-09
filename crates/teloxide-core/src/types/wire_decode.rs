@@ -240,7 +240,7 @@ impl<'de> Deserialize<'de> for RawOrValue {
 /// schema-known numeric fields are read typed instead (see
 /// [`CaptureStrategy::TypedFields`]), so this capture never has to decide
 /// whether an `arbitrary_precision` marker map is a genuine number.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum CapturedValue {
     Null,
     Bool(bool),
@@ -314,17 +314,23 @@ impl<'de> DeserializeSeed<'de> for CapturedSeed {
 /// With `arbitrary_precision`, serde_json presents a genuine number token
 /// to generic visitors as a singleton marker map whose inner value comes
 /// from an owned-string deserializer (`visit_string`), while the same
-/// object written literally in JSON text arrives from the stream parser
-/// (`visit_borrowed_str`/`visit_str`). That observable difference is what
-/// lets generic capture reconstruct genuine numbers without accepting
-/// literal marker objects. If serde_json ever presents genuine inner
-/// values as borrowed strings, this fails closed: genuine numbers are then
-/// rejected in generic capture instead of literal markers being accepted.
-struct MapValueVisitor {
-    owned_string: std::rc::Rc<std::cell::Cell<bool>>,
+/// object written literally in JSON text arrives from the `from_str`/
+/// `from_slice` stream parser (`visit_borrowed_str`/`visit_str`). That
+/// observable difference is what lets generic capture reconstruct genuine
+/// numbers without accepting literal marker objects on those entry points.
+/// It is not a Serde contract: `from_reader` (owned reads) and `from_value`
+/// present literal inner strings as owned too, so a literal marker object
+/// in a generic-captured position is reconstructed as a number there.
+/// Schema-known numeric fields do not depend on this: they are converted
+/// from the captured value and a still-map capture fails their concrete
+/// conversion on replay into the selected variant, while typed streaming
+/// reads (type-first fast path, `InputMessageContent` numerics) reject
+/// marker objects on every entry point.
+struct MapValueVisitor<'a> {
+    owned_string: &'a std::cell::Cell<bool>,
 }
 
-impl<'de> Visitor<'de> for MapValueVisitor {
+impl<'de> Visitor<'de> for MapValueVisitor<'_> {
     type Value = CapturedValue;
 
     fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -411,11 +417,11 @@ impl<'de> Visitor<'de> for MapValueVisitor {
     }
 }
 
-struct MapValueSeed {
-    owned_string: std::rc::Rc<std::cell::Cell<bool>>,
+struct MapValueSeed<'a> {
+    owned_string: &'a std::cell::Cell<bool>,
 }
 
-impl<'de> DeserializeSeed<'de> for MapValueSeed {
+impl<'de> DeserializeSeed<'de> for MapValueSeed<'_> {
     type Value = CapturedValue;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
@@ -512,13 +518,13 @@ impl<'de> Visitor<'de> for CapturedVisitor {
     fn visit_map<A: MapAccess<'de>>(self, mut object: A) -> Result<Self::Value, A::Error> {
         let mut values = Vec::with_capacity(object.size_hint().unwrap_or(0));
         let mut seen = HashSet::new();
+        let flavor = std::cell::Cell::new(false);
         let mut owned_string = false;
         while let Some(key) = object.next_key::<String>()? {
             if !seen.insert(key.clone()) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }
-            let flavor = std::rc::Rc::new(std::cell::Cell::new(false));
-            let value = object.next_value_seed(MapValueSeed { owned_string: flavor.clone() })?;
+            let value = object.next_value_seed(MapValueSeed { owned_string: &flavor })?;
             // Only the first entry's flavor is meaningful for the singleton
             // reconstruction check below; later entries keep plain capture.
             if values.is_empty() {
@@ -864,164 +870,72 @@ impl StoredValue {
     }
 }
 
-/// Reads an optional typed field from any format.
+fn captured_as_f64(value: &CapturedValue) -> Option<f64> {
+    match value {
+        CapturedValue::I64(value) => Some(*value as f64),
+        CapturedValue::U64(value) => Some(*value as f64),
+        CapturedValue::F64(value) => Some(*value),
+        CapturedValue::I128(value) => Some(*value as f64),
+        CapturedValue::U128(value) => Some(*value as f64),
+        _ => None,
+    }
+}
+
+fn captured_as_u32(value: &CapturedValue) -> Option<u32> {
+    match value {
+        CapturedValue::I64(value) => u32::try_from(*value).ok(),
+        CapturedValue::U64(value) => u32::try_from(*value).ok(),
+        CapturedValue::I128(value) => u32::try_from(*value).ok(),
+        CapturedValue::U128(value) => u32::try_from(*value).ok(),
+        _ => None,
+    }
+}
+
+/// Captures a schema-known field before the variant is selected.
 ///
-/// The lenient seed accepts the shapes each format actually produces for an
-/// optional field: explicit null/`None`, a wrapped `Some(..)`, or the bare
-/// value (RON hand-written or required-field form). Capture goes through
-/// [`CapturedValue`] and is then converted with the concrete type, so JSON
-/// `arbitrary_precision` genuine numbers keep the distinction made by
-/// [`CapturedVisitor::visit_map`] and object-shaped numeric input still
-/// fails the concrete conversion.
-struct LenientOptionSeed<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> DeserializeSeed<'de> for LenientOptionSeed<T> {
-    type Value = Option<T>;
-
-    fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        deserializer.deserialize_any(LenientVisitor::<T>(PhantomData))
-    }
-}
-
-struct LenientVisitor<T>(PhantomData<T>);
-
-impl<'de, T: Deserialize<'de>> Visitor<'de> for LenientVisitor<T> {
-    type Value = Option<T>;
-
-    fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("an optional value")
-    }
-
-    fn visit_none<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(None)
-    }
-
-    fn visit_unit<E: de::Error>(self) -> Result<Self::Value, E> {
-        Ok(None)
-    }
-
-    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        T::deserialize(deserializer).map(Some)
-    }
-
-    fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::Bool(value))
-    }
-
-    fn visit_i64<E: de::Error>(self, value: i64) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::I64(value))
-    }
-
-    fn visit_i128<E: de::Error>(self, value: i128) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::I128(value))
-    }
-
-    fn visit_u64<E: de::Error>(self, value: u64) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::U64(value))
-    }
-
-    fn visit_u128<E: de::Error>(self, value: u128) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::U128(value))
-    }
-
-    fn visit_f64<E: de::Error>(self, value: f64) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::F64(value))
-    }
-
-    fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::String(value.to_owned()))
-    }
-
-    fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::String(value.to_owned()))
-    }
-
-    fn visit_string<E: de::Error>(self, value: String) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::String(value))
-    }
-
-    fn visit_bytes<E: de::Error>(self, value: &[u8]) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::Bytes(value.to_owned()))
-    }
-
-    fn visit_byte_buf<E: de::Error>(self, value: Vec<u8>) -> Result<Self::Value, E> {
-        finish_lenient(CapturedValue::Bytes(value))
-    }
-
-    fn visit_seq<A: SeqAccess<'de>>(self, sequence: A) -> Result<Self::Value, A::Error> {
-        finish_lenient(CapturedVisitor.visit_seq(sequence)?)
-    }
-
-    fn visit_map<A: MapAccess<'de>>(self, object: A) -> Result<Self::Value, A::Error> {
-        finish_lenient(CapturedVisitor.visit_map(object)?)
-    }
-
-    fn visit_enum<A: EnumAccess<'de>>(self, data: A) -> Result<Self::Value, A::Error> {
-        finish_lenient(CapturedVisitor.visit_enum(data)?)
-    }
-
-    fn visit_newtype_struct<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        finish_lenient(CapturedValue::deserialize(deserializer)?)
-    }
-}
-
-fn finish_lenient<'de, T: Deserialize<'de>, E: de::Error>(
-    captured: CapturedValue,
-) -> Result<Option<T>, E> {
-    T::deserialize(CapturedDeserializer(captured, PhantomData)).map(Some)
-}
-
+/// The value is captured generically first and only then converted to the
+/// known type. A failed conversion keeps the generic capture, so replay
+/// into the selected variant decides: a field that does not belong to the
+/// variant stays ignored (as the released decoder had it), while a field
+/// that does belong still fails with its concrete type error. Typed
+/// streaming reads on the type-first path are unaffected.
 fn capture_typed<'de, A: MapAccess<'de>>(
     map: &mut A,
     kind: FieldKind,
 ) -> Result<CapturedValue, A::Error> {
+    let captured = map.next_value::<CapturedValue>()?;
     Ok(match kind {
-        FieldKind::Str => match map.next_value_seed(LenientOptionSeed::<String>(PhantomData))? {
-            Some(value) => CapturedValue::String(value),
-            None => CapturedValue::Null,
-        },
-        FieldKind::F64 => CapturedValue::F64(map.next_value::<f64>()?),
-        FieldKind::F64Optional => match map.next_value::<Option<f64>>()? {
+        FieldKind::Str | FieldKind::Bool => captured,
+        FieldKind::F64 | FieldKind::F64Optional => match captured_as_f64(&captured) {
             Some(value) => CapturedValue::F64(value),
-            None => CapturedValue::Null,
+            None => captured,
         },
-        FieldKind::U32 => match map.next_value_seed(LenientOptionSeed::<u32>(PhantomData))? {
+        FieldKind::U32 => match captured_as_u32(&captured) {
             Some(value) => CapturedValue::U64(u64::from(value)),
-            None => CapturedValue::Null,
-        },
-        FieldKind::Bool => match map.next_value_seed(LenientOptionSeed::<bool>(PhantomData))? {
-            Some(value) => CapturedValue::Bool(value),
-            None => CapturedValue::Null,
+            None => captured,
         },
         FieldKind::Content => {
-            match map.next_value_seed(LenientOptionSeed::<crate::types::InputMessageContent>(
+            match crate::types::InputMessageContent::deserialize(CapturedDeserializer::<A::Error>(
+                captured.clone(),
                 PhantomData,
-            ))? {
-                Some(value) => {
-                    let value = serde_json::to_value(value).map_err(de::Error::custom)?;
-                    captured_from_value(value)
-                }
-                None => CapturedValue::Null,
+            )) {
+                Ok(value) => match serde_json::to_value(value) {
+                    Ok(value) => captured_from_value(value),
+                    Err(_) => captured,
+                },
+                Err(_) => captured,
             }
         }
         FieldKind::Entities => {
-            match map.next_value_seed(LenientOptionSeed::<Vec<crate::types::MessageEntity>>(
+            match Vec::<crate::types::MessageEntity>::deserialize(CapturedDeserializer::<A::Error>(
+                captured.clone(),
                 PhantomData,
-            ))? {
-                Some(value) => {
-                    let value = serde_json::to_value(value).map_err(de::Error::custom)?;
-                    captured_from_value(value)
-                }
-                None => CapturedValue::Null,
+            )) {
+                Ok(value) => match serde_json::to_value(value) {
+                    Ok(value) => captured_from_value(value),
+                    Err(_) => captured,
+                },
+                Err(_) => captured,
             }
         }
     })

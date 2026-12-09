@@ -49,11 +49,7 @@ jobs:
     needs:
       - fmt
       - test
-      - downstream-fixture
       - check-examples
-      - typed-reply-filter
-      - clippy
-      - doc
 
     steps:
       - name: Check whether the needed jobs succeeded or failed
@@ -75,7 +71,7 @@ jobs:
         uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: ${{ env.rust_nightly }}
-          components: rustfmt
+          components: rustfmt, clippy
 
       - name: Audit Bot API 10.4 and 10.5 against frozen official specifications
         run: |
@@ -85,6 +81,17 @@ jobs:
       - name: Check formatting
         run: |
           cargo fmt --all -- --check
+
+      - name: Cache Dependencies
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+
+      - name: clippy
+        run: |
+          cargo clippy --all-targets --features "full nightly"
+
+      - name: rustdoc
+        run: |
+          cargo docs # from .cargo/config.toml
 
   test:
     name: Test
@@ -242,25 +249,11 @@ jobs:
         run: |
           cargo +stable check --locked --no-default-features
 
-  downstream-fixture:
-    name: Compile and run the downstream get_or_default fixture
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
-        with:
-          toolchain: stable
-
-      - name: Cache Dependencies
+      - name: Cache downstream fixture dependencies
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           workspaces: tests/downstream/get-or-default
+          key: downstream-fixture
 
       # The fixture consumes `teloxide` through path dependencies from outside
       # the workspace, with a committed lockfile pinning a dependency set that
@@ -270,82 +263,25 @@ jobs:
         run: cargo +stable run --locked
         working-directory: tests/downstream/get-or-default
 
-  typed-reply-filter:
-    name: typed reply filter
-    runs-on: ubuntu-latest
-    env:
-      CARGO_PROFILE_DEV_DEBUG: "0"
-      CARGO_PROFILE_TEST_DEBUG: "0"
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Install Rust stable
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
-        with:
-          toolchain: stable
-
-      - name: Cache Dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-
       - name: Run legacy reply filter regression
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
           cargo +stable test --locked -p teloxide --test di_reply_collision
 
       - name: Run typed reply filter integration tests
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
           cargo +stable test --locked -p teloxide \
             --features typed-reply-filter,tracing --test di_reply_collision
 
       - name: Run typed reply filter doctests
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
           cargo +stable test --locked -p teloxide \
             --features typed-reply-filter --doc
-
-  clippy:
-    name: Run linter
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Install Rust ${{ env.rust_nightly }}
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
-        with:
-          toolchain: ${{ env.rust_nightly }}
-          components: clippy
-
-      - name: Cache Dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-
-      - name: clippy
-        run: |
-          cargo clippy --all-targets --features "full nightly"
-
-  doc:
-    name: check docs
-    runs-on: ubuntu-latest
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          persist-credentials: false
-
-      - name: Install Rust ${{ env.rust_nightly }}
-        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
-        with:
-          toolchain: ${{ env.rust_nightly }}
-
-      - name: Cache Dependencies
-        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
-
-      - name: rustdoc
-        run: |
-          cargo docs # from .cargo/config.toml

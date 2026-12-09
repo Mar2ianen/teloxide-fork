@@ -84,7 +84,7 @@ async fn webhook_delivers_unknown_kind_until_listener_stops() {
     let UpdateKind::Error(raw) = update.kind else {
         panic!("unknown update kind must reach the listener as Error");
     };
-    assert_eq!(raw, serde_json::from_str::<serde_json::Value>(input).unwrap());
+    assert_eq!(raw, serde_json::json!({ "future_update_kind": { "value": true } }));
 
     stop.stop();
     let response = client.post(&url).body(input).send().await.unwrap();

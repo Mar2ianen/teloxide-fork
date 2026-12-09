@@ -7,6 +7,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_em
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.inaccessible_message_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
@@ -203,6 +204,12 @@ def teloxide_utf16_verification.model_renderer_html_escape_kind.impl : type_of% 
 def teloxide_utf16_verification.model_percentage_checked_value.impl : type_of% @percentage_spec.checked_value := @percentage_spec.checked_value
 
 @[csimp] theorem teloxide_utf16_verification.model_percentage_checked_value.csimp : @percentage_spec.checked_value = @teloxide_utf16_verification.model_percentage_checked_value.impl := rfl
+
+/-- `inaccessible_message_spec.is_inaccessible` runs the Rust function `crate::model_inaccessible_message`: `teloxide_utf16_verification.model_inaccessible_message.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_inaccessible_message(_)"]
+def teloxide_utf16_verification.model_inaccessible_message.impl : type_of% @inaccessible_message_spec.is_inaccessible := @inaccessible_message_spec.is_inaccessible
+
+@[csimp] theorem teloxide_utf16_verification.model_inaccessible_message.csimp : @inaccessible_message_spec.is_inaccessible = @teloxide_utf16_verification.model_inaccessible_message.impl := rfl
 
 /-- `cache_invalidation_spec.drop_disposition` runs the Rust function `crate::model_drop_disposition`: `teloxide_utf16_verification.model_drop_disposition.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_drop_disposition(_,_)"]

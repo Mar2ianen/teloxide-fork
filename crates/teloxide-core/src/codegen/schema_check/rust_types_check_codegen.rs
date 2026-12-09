@@ -953,7 +953,7 @@ mod tests {
         exceptions.extend(vec![
             // file_size has a fallback
             Exception::IgnoreFieldRequiredName { field_name: "file_size".to_owned() },
-            // It doesn't exist in InaccessibleMessage because its always 0
+            // It is not a struct field: the wire value is the constant 0 discriminator
             Exception::IgnoreFieldRequiredObjectName {
                 object: "MaybeInaccessibleMessage".to_owned(),
                 field_name: "date".to_owned(),
@@ -1012,7 +1012,7 @@ mod tests {
                 object: "User".to_owned(),
                 field_name: "supports_inline_queries".to_owned(),
             },
-            // Date is always 0, so we omit it
+            // Date is the constant 0 wire discriminator, not a struct field
             Exception::IgnoreObjectField {
                 object: "InaccessibleMessage".to_owned(),
                 field_name: "date".to_owned(),

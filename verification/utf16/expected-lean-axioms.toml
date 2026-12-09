@@ -443,6 +443,10 @@ name = "teloxide_utf16_verification.model_percentage_checked_value.proof.refines
 axioms = ["propext", "Classical.choice", "Quot.sound"]
 
 [[theorem]]
+name = "teloxide_utf16_verification.model_inaccessible_message.proof.refines"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_invalidates_cache.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 

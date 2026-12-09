@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ChatAction::ChooseSticker` (teloxide-core) completes the documented
+  `sendChatAction` action set.
+
 - `BotMessagesExt::try_iter_star_transactions` reports pagination errors instead of treating them as the end of the stream (opt in with `star-transaction-stream`).
 
 - Opt-in `atomic-dialogue-storage`: conditional insert without overwriting an
@@ -26,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rich content; exhaustive matches must handle the new `Rich` variant.
   Rich payloads decode through `InputMessageContent`; the nested Rich and
   input-media DTOs remain serialize-only.
+- [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
+  over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
   Add `photo: None` to existing struct literals that do not provide it.
   `Message::photo()` and `filter_photo` now also match live-photo messages

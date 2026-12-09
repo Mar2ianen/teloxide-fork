@@ -25,6 +25,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `Download::download_file_stream` for `Bot` now also serves local
+  Bot API files (loopback API URL + absolute path) from disk, consistent
+  with `download_file`, and its stream error type is `DownloadError`
+  (network errors wrap `reqwest::Error`, local reads wrap the io error)
+  instead of bare `reqwest::Error`.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

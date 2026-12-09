@@ -778,36 +778,48 @@ where
         key: Option<Key>,
         item: UpdateWithPermit,
     ) -> Result<(), (UpdateWithPermit, WorkerTermination)> {
-        let worker = match key {
-            Some(ref key) => {
+        // Keep the worker registered across the send await: removing it
+        // first meant that cancelling the dispatch future while the send
+        // was pending destroyed the local `Worker` (detaching its task)
+        // and let a fresh worker for the same key race the detached one,
+        // breaking per-key order and the dispatcher's accounting. Borrowing
+        // the channel from the map keeps ownership tracked; if this future
+        // is cancelled mid-send, the in-flight item is dropped (releasing
+        // its permit) but the worker stays registered.
+        match &key {
+            Some(key) => {
                 if !self.workers.contains_key(key) {
                     self.workers.insert(key.clone(), self.new_worker());
                 }
-                self.workers.remove(key).expect("worker was inserted just above")
             }
             None => {
                 if self.default_worker.is_none() {
                     self.default_worker = Some(self.new_default_worker());
                 }
-                self.default_worker.take().expect("worker was inserted just above")
+            }
+        }
+
+        let send_result = match &key {
+            Some(key) => {
+                self.workers.get(key).expect("worker was inserted just above").tx.send(item).await
+            }
+            None => {
+                self.default_worker
+                    .as_ref()
+                    .expect("worker was inserted just above")
+                    .tx
+                    .send(item)
+                    .await
             }
         };
 
-        match worker.tx.send(item).await {
-            Ok(()) => {
-                // Put the worker back so that updates for the same key keep
-                // their order.
-                match key {
-                    Some(key) => {
-                        self.workers.insert(key, worker);
-                    }
-                    None => {
-                        self.default_worker = Some(worker);
-                    }
-                }
-                Ok(())
-            }
+        match send_result {
+            Ok(()) => Ok(()),
             Err(SendError(item)) => {
+                let worker = match &key {
+                    Some(key) => self.workers.remove(key).expect("worker was inserted just above"),
+                    None => self.default_worker.take().expect("worker was inserted just above"),
+                };
                 // The channel is closed, which means the worker task has
                 // terminated. Learn why it stopped so that the caller can
                 // spawn a fresh worker and retry the dispatch. The item's
@@ -2979,5 +2991,76 @@ mod tests {
         assert_eq!(handler_state.running, 0);
 
         server.stop();
+    }
+    #[tokio::test]
+    async fn cancelled_pending_send_keeps_worker_tracked_and_ordered() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        use crate::dispatching::distribution::default_distribution_function;
+
+        fn item(update: Update) -> UpdateWithPermit {
+            #[cfg(feature = "update-queue-limit")]
+            {
+                UpdateWithPermit { update, permit: None }
+            }
+            #[cfg(not(feature = "update-queue-limit"))]
+            {
+                UpdateWithPermit { update }
+            }
+        }
+
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(Notify::new());
+        let seen_check = Arc::clone(&seen);
+        let started_check = Arc::clone(&started);
+        let release_check = Arc::clone(&release);
+        let first_call = Arc::new(AtomicBool::new(true));
+        let handler = dptree::entry().endpoint(move |update: Update| {
+            let seen = Arc::clone(&seen);
+            let started = Arc::clone(&started);
+            let release = Arc::clone(&release);
+            let first_call = Arc::clone(&first_call);
+            async move {
+                if first_call.swap(false, Ordering::SeqCst) {
+                    started.store(true, Ordering::SeqCst);
+                    release.notified().await;
+                }
+                seen.lock().expect("test mutex is not poisoned").push(update.id);
+                Ok::<(), Infallible>(())
+            }
+        });
+
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
+        let key = default_distribution_function(&update(1)).expect("fixture update has a chat");
+
+        assert!(dispatcher.try_dispatch_update(Some(key.clone()), item(update(1))).await.is_ok());
+        wait_until(|| started_check.load(Ordering::SeqCst)).await;
+        // Queue capacity 1: this fills the single slot behind the blocked handler.
+        assert!(dispatcher.try_dispatch_update(Some(key.clone()), item(update(2))).await.is_ok());
+
+        // The next send pends on the full queue; cancelling it must not
+        // detach the worker or lose ownership tracking.
+        {
+            let pending = dispatcher.try_dispatch_update(Some(key.clone()), item(update(3)));
+            tokio::pin!(pending);
+            assert!(matches!(futures::poll!(pending.as_mut()), std::task::Poll::Pending));
+        }
+        assert!(
+            dispatcher.workers.contains_key(&key),
+            "worker ownership must survive a cancelled pending send"
+        );
+
+        release_check.notify_one();
+        wait_until(|| seen_check.lock().unwrap().len() == 2).await;
+
+        assert!(dispatcher.try_dispatch_update(Some(key), item(update(4))).await.is_ok());
+        wait_until(|| seen_check.lock().unwrap().len() == 3).await;
+        assert_eq!(
+            *seen_check.lock().unwrap(),
+            vec![UpdateId(1), UpdateId(2), UpdateId(4)],
+            "per-key order is preserved and the cancelled item is dropped explicitly"
+        );
     }
 }

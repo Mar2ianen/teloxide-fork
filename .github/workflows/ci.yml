@@ -3,6 +3,7 @@ on:
     branches: [ master, next ]
   pull_request:
     branches: [ master, next ]
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   merge_group:
   workflow_dispatch:
 
@@ -98,7 +99,14 @@ jobs:
         run: |
           cargo docs # from .cargo/config.toml
 
+  # Drafts still run fmt/audits; ready PRs and owned integration branches run everything.
   test:
+    if: >-
+      ${{ github.event_name != 'pull_request' ||
+          github.base_ref != 'next' ||
+          !github.event.pull_request.draft ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           startsWith(github.head_ref, 'integrate/')) }}
     name: Test
     runs-on: ubuntu-latest
     env:
@@ -231,6 +239,12 @@ jobs:
           cargo +${{ matrix.toolchain }} test --locked --doc --verbose ${{ matrix.features }}
 
   check-examples:
+    if: >-
+      ${{ github.event_name != 'pull_request' ||
+          github.base_ref != 'next' ||
+          !github.event.pull_request.draft ||
+          (github.event.pull_request.head.repo.full_name == github.repository &&
+           startsWith(github.head_ref, 'integrate/')) }}
     runs-on: ubuntu-latest
 
     steps:

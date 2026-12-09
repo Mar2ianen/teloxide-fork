@@ -121,15 +121,21 @@ pub fn code_inline(s: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn escape(s: &str) -> String {
-    s.chars().fold(String::with_capacity(s.len()), |mut s, c| {
-        match c {
-            '&' => s.push_str("&amp;"),
-            '<' => s.push_str("&lt;"),
-            '>' => s.push_str("&gt;"),
-            c => s.push(c),
-        }
-        s
-    })
+    let mut output = String::with_capacity(s.len());
+    for c in s.chars() {
+        write_escaped_text_char(c, &mut output);
+    }
+    output
+}
+
+#[inline]
+pub(super) fn write_escaped_text_char(ch: char, buf: &mut String) {
+    match super::render::literal_policy::html_escape_kind(u32::from(ch)) {
+        b'&' => buf.push_str("&amp;"),
+        b'<' => buf.push_str("&lt;"),
+        b'>' => buf.push_str("&gt;"),
+        _ => buf.push(ch),
+    }
 }
 
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \

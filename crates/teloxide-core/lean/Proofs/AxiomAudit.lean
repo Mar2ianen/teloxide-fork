@@ -17,6 +17,9 @@ import Proofs.StarOffset
 import Proofs.ChatPermissions
 import Proofs.CommandName
 import Proofs.HelpUsername
+import Proofs.PollingSubscription
+import Proofs.RendererLiteralPolicy
+import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
@@ -26,7 +29,9 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.RendererTagOrder, `Proofs.RendererTagOrder, `Proofs.MarkdownPreFence, `Proofs.CustomEmoji,
     `Spec.MarkdownSeparator, `Proofs.MarkdownSeparator, `Proofs.StarOffset, `Proofs.ChatPermissions,
     `Proofs.CommandName,
-    `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername]
+    `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
+    `Spec.PollingSubscription, `Proofs.PollingSubscription,
+    `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -165,3 +170,15 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_chat_permissions.proof.refines
 #print axioms teloxide_utf16_verification.model_registration_name.proof.refines
 #print axioms teloxide_utf16_verification.model_replace_help_username.proof.refines
+#print axioms Teloxide.PollingSubscription.failed_preserves
+#print axioms Teloxide.PollingSubscription.shutdown_preserves
+#print axioms Teloxide.PollingSubscription.acknowledged_clears
+#print axioms Teloxide.PollingSubscription.cleared_stays_clear
+#print axioms teloxide_utf16_verification.model_polling_subscription.proof.refines
+
+#print axioms teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines
+#print axioms teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines
+#print axioms Teloxide.RendererLiteral.markdown_roundtrip
+#print axioms Teloxide.RendererLiteral.html_roundtrip
+#print axioms Teloxide.RendererLiteral.markdown_non_ascii
+#print axioms Teloxide.RendererLiteral.html_non_ascii

@@ -42,9 +42,9 @@ jobs:
 
       - name: Apply exact authored candidate
         run: |
-          test "$(git rev-parse HEAD^)" = 2f6ded80c981919b83861b3ad40d483fc9ef720b
+          test "$(git rev-parse HEAD~2)" = 2f6ded80c981919b83861b3ad40d483fc9ef720b
           git apply --index .github/diagnostics/rich-input-combined-port.patch
-          git restore --staged --source=HEAD^ .github/workflows/regenerate-rich-input-combined.yml .github/diagnostics/rich-input-combined-port.patch
+          git restore --staged --source=HEAD~2 .github/workflows/regenerate-rich-input-combined.yml .github/diagnostics/rich-input-combined-port.patch
           test "$(git write-tree)" = 1ec095f601db4e7e4ced45062a87f304fe92e1b1
           git add .github/workflows/regenerate-rich-input-combined.yml .github/diagnostics/rich-input-combined-port.patch
       - name: Regenerate and validate pinned Aeneas evidence

@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `OnError::on_error` accepts `Arc<Eh>` with `Eh: ?Sized`, so one erased
+  `Arc<dyn ErrorHandler<E> + Send + Sync>` can be shared with both
+  `DispatcherBuilder::error_handler` and `Result::on_error`.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

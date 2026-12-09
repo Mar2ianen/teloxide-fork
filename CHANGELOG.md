@@ -25,6 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `LabeledPrice::amount` (and its constructor/setter) is now `i64`
+  instead of `u32`, so negative discount components in an invoice price
+  breakdown are representable.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

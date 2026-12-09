@@ -18,11 +18,14 @@ pub struct LabeledPrice {
     ///
     /// [currency]: https://core.telegram.org/bots/payments#supported-currencies
     /// [`currencies.json`]: https://core.telegram.org/bots/payments/currencies.json
-    pub amount: u32,
+    ///
+    /// Signed: discount components may be negative while the invoice total
+    /// stays positive.
+    pub amount: i64,
 }
 
 impl LabeledPrice {
-    pub fn new<S>(label: S, amount: u32) -> Self
+    pub fn new<S>(label: S, amount: i64) -> Self
     where
         S: Into<String>,
     {
@@ -38,7 +41,7 @@ impl LabeledPrice {
     }
 
     #[must_use]
-    pub fn amount(mut self, val: u32) -> Self {
+    pub fn amount(mut self, val: i64) -> Self {
         self.amount = val;
         self
     }
@@ -54,5 +57,13 @@ mod tests {
         let expected = r#"{"label":"Label","amount":60}"#;
         let actual = serde_json::to_string(&labeled_price).unwrap();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn negative_discount_component_round_trips() {
+        let labeled_price = LabeledPrice::new("Discount", -500);
+        let expected = r#"{"label":"Discount","amount":-500}"#;
+        assert_eq!(serde_json::to_string(&labeled_price).unwrap(), expected);
+        assert_eq!(serde_json::from_str::<LabeledPrice>(expected).unwrap(), labeled_price);
     }
 }

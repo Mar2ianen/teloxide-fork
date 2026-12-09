@@ -1,0 +1,40 @@
+name: Compare aggregate CI runner startup
+on:
+  push:
+    branches: [verify/slim-ci-gate]
+permissions: {}
+jobs:
+  compare:
+    name: Aggregate gate on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-latest, ubuntu-slim]
+    steps:
+      - name: Confirm accepted matrix
+        uses: re-actors/alls-green@05ac9388f0aebcb5727afa17fcccfecd6f8ec5fe
+        with:
+          jobs: '{"fmt":{"result":"success"},"test":{"result":"success"},"check-examples":{"result":"success"}}'
+      - name: Reject a failed required job
+        id: failed
+        continue-on-error: true
+        uses: re-actors/alls-green@05ac9388f0aebcb5727afa17fcccfecd6f8ec5fe
+        with:
+          jobs: '{"fmt":{"result":"success"},"test":{"result":"failure"},"check-examples":{"result":"success"}}'
+      - name: Reject a skipped required job
+        id: skipped
+        continue-on-error: true
+        uses: re-actors/alls-green@05ac9388f0aebcb5727afa17fcccfecd6f8ec5fe
+        with:
+          jobs: '{"fmt":{"result":"success"},"test":{"result":"skipped"},"check-examples":{"result":"success"}}'
+      - name: Assert both negative controls were rejected
+        if: always()
+        shell: bash
+        env:
+          FAILED: ${{ steps.failed.outcome }}
+          SKIPPED: ${{ steps.skipped.outcome }}
+        run: |
+          test "$FAILED" = failure
+          test "$SKIPPED" = failure

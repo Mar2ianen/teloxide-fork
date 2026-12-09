@@ -32,8 +32,10 @@ where
 {
     let mut form = val.serialize(MultipartSerializer::new())?;
 
-    let mut vec = Vec::with_capacity(1);
-    val.move_files(&mut |f| vec.push(f));
+    // Lazily allocated: `Vec::new` does not allocate, and
+    // `move_attachments` only reports files that need a multipart part.
+    let mut vec = Vec::new();
+    val.move_attachments(&mut |f| vec.push(f));
     let iter = vec.into_iter();
 
     let fut = async move {
@@ -60,8 +62,11 @@ where
     T: Serialize + MultipartPayload,
 {
     let mut form = val.serialize(MultipartSerializer::new())?;
-    let mut vec = Vec::with_capacity(1);
-    val.copy_files(&mut |f| vec.push(f));
+    // Lazily allocated: `Vec::new` does not allocate, and
+    // `copy_attachments` only reports files that need a multipart part,
+    // so remote files are neither cloned into the vec nor allocated for.
+    let mut vec = Vec::new();
+    val.copy_attachments(&mut |f| vec.push(f));
 
     let iter = vec.into_iter();
 

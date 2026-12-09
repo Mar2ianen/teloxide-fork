@@ -403,6 +403,18 @@ macro_rules! impl_payload {
                     crate::types::InputFileLike::move_into(&mut self.$multipart_attr, into);
                 )*
             }
+
+            fn copy_attachments(&self, into: &mut dyn FnMut(crate::types::InputFile)) {
+                $(
+                    crate::types::InputFileLike::copy_attachment_into(&self.$multipart_attr, into);
+                )*
+            }
+
+            fn move_attachments(&mut self, into: &mut dyn FnMut(crate::types::InputFile)) {
+                $(
+                    crate::types::InputFileLike::move_attachment_into(&mut self.$multipart_attr, into);
+                )*
+            }
         }
     };
     (@[] $($ignored:tt)*) => {}

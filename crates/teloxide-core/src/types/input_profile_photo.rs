@@ -57,4 +57,18 @@ impl InputFileLike for InputProfilePhoto {
             Self::Animated(photo) => photo.animation.move_into(into),
         }
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Static(photo) => photo.photo.copy_attachment_into(into),
+            Self::Animated(photo) => photo.animation.copy_attachment_into(into),
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Static(photo) => photo.photo.move_attachment_into(into),
+            Self::Animated(photo) => photo.animation.move_attachment_into(into),
+        }
+    }
 }

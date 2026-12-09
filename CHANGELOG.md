@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Multipart form building no longer pre-allocates an attachment buffer or
+  clones server-stored (URL/file-id) files it would discard: attachment
+  traversal reports only uploadable files, while the public
+  `MultipartPayload::copy_files`/`move_files` contract is unchanged.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

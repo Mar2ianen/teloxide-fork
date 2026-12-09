@@ -476,6 +476,21 @@ pub(crate) trait InputFileLike {
     fn copy_into(&self, into: &mut dyn FnMut(InputFile));
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile));
+
+    /// Like [`Self::copy_into`], but only reports files that need a
+    /// multipart attachment ([`InputFile::needs_attach`]); remote files
+    /// (URL/file-id) are not cloned or reported. The default delegates to
+    /// `copy_into` for implementations whose children are not overridden.
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.copy_into(into)
+    }
+
+    /// Like [`Self::move_into`], but only reports attachments; remote
+    /// files are still taken (leaving the usual placeholder) without
+    /// being reported.
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.move_into(into)
+    }
 }
 
 impl InputFileLike for InputFile {
@@ -485,6 +500,19 @@ impl InputFileLike for InputFile {
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         into(self.take())
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        if self.needs_attach() {
+            into(self.clone())
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        let file = self.take();
+        if file.needs_attach() {
+            into(file)
+        }
     }
 }
 
@@ -501,6 +529,18 @@ where
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
             this.move_into(into)
+        }
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        if let Some(this) = self {
+            this.copy_attachment_into(into)
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        if let Some(this) = self {
+            this.move_attachment_into(into)
         }
     }
 }
@@ -520,6 +560,18 @@ where
             value.move_into(into);
         }
     }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        for value in self {
+            value.copy_attachment_into(into);
+        }
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        for value in self {
+            value.move_attachment_into(into);
+        }
+    }
 }
 
 impl InputFileLike for InputSticker {
@@ -529,6 +581,14 @@ impl InputFileLike for InputSticker {
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.sticker.move_into(into)
+    }
+
+    fn copy_attachment_into(&self, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.copy_attachment_into(into)
+    }
+
+    fn move_attachment_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.move_attachment_into(into)
     }
 }
 

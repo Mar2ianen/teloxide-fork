@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `AffiliateInfo` fields are public, so affiliate commissions and signed
+  refund amounts are readable without reserializing the object.
 - `ChatAction::ChooseSticker` (teloxide-core) completes the documented
   `sendChatAction` action set.
 
@@ -47,6 +49,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `teloxide-core` `KeyboardButtonPollType` now decodes an omitted `type`
+  discriminator and unrecognized type strings as `Any`, matching the Bot API
+  server; existing variants and wire output are unchanged.
 - `teloxide-core` now serializes the required `date: 0` discriminator for
   inaccessible messages, so `MaybeInaccessibleMessage` round-trips.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
@@ -59,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the account profile differs from the historical values.
 - `teloxide-core` `WebhookInfo` now keeps the required `url` field when
   serializing a bot without a webhook, emitting the documented empty string.
+- `ChatMemberUpdated::mentioned_users` (and `Update::mentioned_users` for
+  both member-update variants) now includes the invite-link creator.
 - `teloxide-core` `Percentage` deserialization now rejects values outside the
   documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no

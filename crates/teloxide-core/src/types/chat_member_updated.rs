@@ -43,7 +43,8 @@ pub struct ChatMemberUpdated {
 
 impl ChatMemberUpdated {
     /// Returns all users that are "contained" in this `ChatMemberUpdated`
-    /// structure.
+    /// structure: the performer of the change, the new chat member, and the
+    /// creator of the invite link when the update carries one.
     ///
     /// This might be useful to track information about users.
     ///
@@ -61,5 +62,69 @@ impl ChatMemberUpdated {
             &self.new_chat_member.user,
         ]
         .into_iter()
+        .chain(self.invite_link.iter().map(|invite_link| &invite_link.creator))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::types::{ChatMemberUpdated, UserId};
+
+    fn chat_member_updated(invite_creator: Option<u64>) -> ChatMemberUpdated {
+        let invite_link = match invite_creator {
+            Some(id) => format!(
+                r#","invite_link": {{
+                    "invite_link": "https://t.me/+invite",
+                    "creator": {{"id": {id}, "is_bot": false, "first_name": "creator"}},
+                    "creates_join_request": false,
+                    "is_primary": false,
+                    "is_revoked": false
+                }}"#
+            ),
+            None => String::new(),
+        };
+
+        serde_json::from_str(&format!(
+            r#"{{
+                "chat": {{"id": -100, "title": "group", "type": "supergroup"}},
+                "from": {{"id": 1, "is_bot": false, "first_name": "performer"}},
+                "date": 1,
+                "old_chat_member": {{
+                    "user": {{"id": 2, "is_bot": false, "first_name": "old"}},
+                    "status": "member"
+                }},
+                "new_chat_member": {{
+                    "user": {{"id": 3, "is_bot": false, "first_name": "new"}},
+                    "status": "member"
+                }}
+                {invite_link}
+            }}"#
+        ))
+        .unwrap()
+    }
+
+    fn mentioned_user_ids(update: &ChatMemberUpdated) -> Vec<UserId> {
+        update.mentioned_users().map(|user| user.id).collect()
+    }
+
+    #[test]
+    fn mentioned_users_includes_performer_new_member_and_invite_creator() {
+        let update = chat_member_updated(Some(4));
+
+        assert_eq!(mentioned_user_ids(&update), [UserId(1), UserId(3), UserId(4)]);
+    }
+
+    #[test]
+    fn mentioned_users_without_invite_link_skips_the_creator() {
+        let update = chat_member_updated(None);
+
+        assert_eq!(mentioned_user_ids(&update), [UserId(1), UserId(3)]);
+    }
+
+    #[test]
+    fn mentioned_users_ignores_the_old_member_and_preserves_duplicate_ids() {
+        let update = chat_member_updated(Some(3));
+
+        assert_eq!(mentioned_user_ids(&update), [UserId(1), UserId(3), UserId(3)]);
     }
 }

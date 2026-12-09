@@ -46,6 +46,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Rgb` rejects wire values above `0xFFFFFF` instead of silently discarding the
+  high byte. `Rgb::from_u32` keeps its documented truncating contract and `Argb`
+  still accepts the full 32-bit range.
+
 - `Percentage` deserialization now rejects values outside the documented
   `0..=100` range instead of bypassing the invariant enforced by `from_u8`
   and `TryFrom<u8>`.

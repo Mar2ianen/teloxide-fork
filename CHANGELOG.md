@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of
+  silently discarding the high byte; `Rgb::from_u32` keeps its truncating
+  contract and `Argb` is unchanged.
 - `teloxide-core` `Percentage` deserialization now rejects values outside the
   documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no

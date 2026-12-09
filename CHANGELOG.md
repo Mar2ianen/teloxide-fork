@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `FileMeta.size` is now `Option<u64>` instead of `u32` with a `u32::MAX`
+  fallback: wide sizes up to the documented 52-bit domain decode exactly,
+  and a missing size stays absent (`None`) on round trips.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

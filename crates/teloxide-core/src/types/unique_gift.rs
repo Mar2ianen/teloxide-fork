@@ -139,7 +139,7 @@ mod tests {
             file: FileMeta {
                 id: "CAACAgIAAxUAAWMwcTidRlq7bai-xUkcHQLa6vgJAALZBwACwRieC1FFIeQlHsPdKQQ".into(),
                 unique_id: "AgAD2QcAAsEYngs".into(),
-                size: 25734,
+                size: Some(25734),
             },
             width: 463,
             height: 512,

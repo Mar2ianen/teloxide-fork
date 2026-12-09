@@ -403,8 +403,8 @@ mod tests {
         assert_eq!(sticker.mask_position().unwrap().point, MaskPoint::Forehead);
         assert_eq!(sticker.is_animated(), false);
         assert_eq!(sticker.is_video(), false);
-        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, 11028);
-        assert_eq!(sticker.file.size, 18290);
+        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, Some(11028));
+        assert_eq!(sticker.file.size, Some(18290));
         assert_eq!(sticker.width, 512);
         assert_eq!(sticker.height, 512);
 
@@ -443,8 +443,8 @@ mod tests {
         assert_eq!(sticker.premium_animation(), None);
         assert_eq!(sticker.is_animated(), false);
         assert_eq!(sticker.is_video(), false);
-        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, 4558);
-        assert_eq!(sticker.file.size, 25734);
+        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, Some(4558));
+        assert_eq!(sticker.file.size, Some(25734));
         assert_eq!(sticker.width, 463);
         assert_eq!(sticker.height, 512);
         assert_eq!(sticker.set_name.as_deref(), Some("menhera2"));
@@ -476,7 +476,7 @@ mod tests {
         assert_eq!(sticker.is_video(), false);
         assert_eq!(sticker.thumbnail, None);
         assert_eq!(sticker.emoji, None);
-        assert_eq!(sticker.file.size, 25734);
+        assert_eq!(sticker.file.size, Some(25734));
         assert_eq!(sticker.width, 463);
         assert_eq!(sticker.height, 512);
         assert_eq!(sticker.set_name, None);

@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content and updates, before extension-field ownership is assigned.
 
 ### Fixed
+- [**BC**] `FileMeta.size` changed from `u32` (with `u32::MAX` fallback
+  for missing sizes) to `Option<u64>`: wrap existing values in `Some(..)`
+  and handle `None` for absent sizes. Wide sizes up to 52 bits now decode
+  exactly instead of being truncated or rejected.
+
 
 - `UntilDate` rejects unsigned timestamps above `i64::MAX` instead of wrapping
   them into a negative date; `0`/`Forever` and valid timestamps are unchanged.

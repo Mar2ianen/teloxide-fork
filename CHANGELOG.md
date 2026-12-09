@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Legacy `Renderer::as_markdown` no longer emits literal carriage returns
+  after italic/underline markers; visible text and entity ranges are now
+  preserved exactly (previously each marker leaked a U+000D into the
+  output and shifted re-parsed ranges).
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

@@ -14,7 +14,7 @@ fn shared_edges_follow_containment_for_every_input_permutation() {
             "<b><i>😀<tg-spoiler>a</tg-spoiler></i>bc</b>",
             "entity permutation {indices:?}"
         );
-        assert_eq!(renderer.as_markdown(), "*_\r😀||a||_\rbc*", "entity permutation {indices:?}");
+        assert_eq!(renderer.as_markdown(), "*_😀||a||_bc*", "entity permutation {indices:?}");
     }
 }
 

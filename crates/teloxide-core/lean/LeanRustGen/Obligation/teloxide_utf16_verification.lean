@@ -13,7 +13,9 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_tag_order_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
@@ -21,7 +23,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_po
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -134,3 +136,15 @@ def teloxide_utf16_verification.model_chat_permissions.obligation.refines : Prop
 /-- `refines` of `crate::model_replace_help_username`. -/
 def teloxide_utf16_verification.model_replace_help_username.obligation.refines : Prop :=
   ∀ previous from_me, teloxide_utf16_verification.model_replace_help_username previous from_me = ok (_root_.help_username_spec.replace previous from_me)
+
+/-- `refines` of `crate::model_polling_subscription`. -/
+def teloxide_utf16_verification.model_polling_subscription.obligation.refines : Prop :=
+  ∀ pending succeeded stopping, teloxide_utf16_verification.model_polling_subscription pending succeeded stopping = ok (_root_.polling_subscription_spec.after_response pending succeeded stopping)
+
+/-- `refines` of `crate::model_renderer_markdown_reserved`. -/
+def teloxide_utf16_verification.model_renderer_markdown_reserved.obligation.refines : Prop :=
+  ∀ scalar, teloxide_utf16_verification.model_renderer_markdown_reserved scalar = ok (_root_.renderer_literal_policy_spec.markdown_reserved scalar)
+
+/-- `refines` of `crate::model_renderer_html_escape_kind`. -/
+def teloxide_utf16_verification.model_renderer_html_escape_kind.obligation.refines : Prop :=
+  ∀ scalar, teloxide_utf16_verification.model_renderer_html_escape_kind scalar = ok (_root_.renderer_literal_policy_spec.html_escape_kind scalar)

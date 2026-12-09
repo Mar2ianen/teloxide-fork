@@ -77,16 +77,19 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                         // Numeric wire fields are read as their actual types
                         // before buffering, so an object-shaped value cannot
                         // be normalized into a number by arbitrary_precision.
-                        "latitude" | "longitude" | "horizontal_accuracy" => {
-                            take_json_value::<f64, _>(&mut map)?
-                        }
-                        "heading" => take_json_value::<u16, _>(&mut map)?,
-                        "live_period"
-                        | "max_tip_amount"
+                        // Required coordinates stay required; the remaining
+                        // fields are `Option` in their DTOs, so they are read
+                        // as `Option<T>` and an explicit `null` keeps decoding
+                        // (it becomes `None`), matching the released decoder.
+                        "latitude" | "longitude" => take_json_value::<f64, _>(&mut map)?,
+                        "horizontal_accuracy" => take_json_value::<Option<f64>, _>(&mut map)?,
+                        "heading" => take_json_value::<Option<u16>, _>(&mut map)?,
+                        "live_period" => take_json_value::<Option<LivePeriod>, _>(&mut map)?,
+                        "max_tip_amount"
                         | "photo_size"
                         | "photo_width"
                         | "photo_height"
-                        | "proximity_alert_radius" => take_json_value::<u32, _>(&mut map)?,
+                        | "proximity_alert_radius" => take_json_value::<Option<u32>, _>(&mut map)?,
                         "rich_message" => {
                             // RawValue keeps the original JSON representation for
                             // the typed JSON decoder. It is JSON-specific, so retain

@@ -109,6 +109,58 @@ fn legacy_input_message_content_keeps_cbor_deserialization() {
 }
 
 #[test]
+fn cbor_optional_numeric_fields_accept_explicit_null() {
+    let omitted =
+        object([("latitude", CborValue::Float(1.25)), ("longitude", CborValue::Float(2.5))]);
+    let nulls = object([
+        ("latitude", CborValue::Float(1.25)),
+        ("longitude", CborValue::Float(2.5)),
+        ("horizontal_accuracy", CborValue::Null),
+        ("heading", CborValue::Null),
+        ("live_period", CborValue::Null),
+        ("proximity_alert_radius", CborValue::Null),
+    ]);
+    for fixture in [omitted.clone(), nulls] {
+        let cbor = serde_cbor::to_vec(&fixture).expect("encode CBOR location");
+        let content =
+            serde_cbor::from_slice::<InputMessageContent>(&cbor).expect("CBOR input content");
+        assert_eq!(
+            content,
+            serde_cbor::from_slice::<InputMessageContent>(&serde_cbor::to_vec(&omitted).unwrap())
+                .unwrap()
+        );
+    }
+
+    let invoice = object([
+        ("title", CborValue::Text("t".to_owned())),
+        ("description", CborValue::Text("d".to_owned())),
+        ("payload", CborValue::Text("p".to_owned())),
+        ("currency", CborValue::Text("USD".to_owned())),
+        (
+            "prices",
+            CborValue::Array(vec![object([
+                ("label", CborValue::Text("l".to_owned())),
+                ("amount", CborValue::Integer(1)),
+            ])]),
+        ),
+        ("max_tip_amount", CborValue::Null),
+        ("photo_size", CborValue::Null),
+        ("photo_width", CborValue::Null),
+        ("photo_height", CborValue::Null),
+    ]);
+    let cbor = serde_cbor::to_vec(&invoice).expect("encode CBOR invoice");
+    let content =
+        serde_cbor::from_slice::<InputMessageContent>(&cbor).expect("CBOR invoice content");
+    let InputMessageContent::Invoice(invoice) = content else {
+        panic!("expected Invoice");
+    };
+    assert_eq!(invoice.max_tip_amount, None);
+    assert_eq!(invoice.photo_size, None);
+    assert_eq!(invoice.photo_width, None);
+    assert_eq!(invoice.photo_height, None);
+}
+
+#[test]
 fn rich_input_message_content_keeps_cbor_deserialization() {
     let fixture = serde_json::json!({
         "rich_message": {

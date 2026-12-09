@@ -1757,4 +1757,99 @@ mod tests {
             assert!(serde_json::from_str::<InlineQueryResult>(wire).is_err(), "{wire}");
         }
     }
+
+    #[test]
+    fn optional_numeric_fields_accept_explicit_null() {
+        // Direct `InputMessageContent` location: omitted and explicit `null`
+        // for the optional numeric fields decode identically, and present
+        // values are preserved.
+        let omitted: InputMessageContent =
+            serde_json::from_str(r#"{"latitude":55.75,"longitude":37.6173}"#).unwrap();
+        let nulls: InputMessageContent = serde_json::from_str(
+            r#"{"latitude":55.75,"longitude":37.6173,"horizontal_accuracy":null,"heading":null,"live_period":null,"proximity_alert_radius":null}"#,
+        )
+        .unwrap();
+        assert_eq!(omitted, nulls);
+
+        let values: InputMessageContent = serde_json::from_str(
+            r#"{"latitude":55.75,"longitude":37.6173,"horizontal_accuracy":10.5,"heading":90,"live_period":900,"proximity_alert_radius":1000}"#,
+        )
+        .unwrap();
+        let InputMessageContent::Location(location) = values else {
+            panic!("expected a location shape");
+        };
+        assert_eq!(location.horizontal_accuracy, Some(10.5));
+        assert_eq!(location.heading, Some(90));
+        assert_eq!(location.live_period, Some(crate::types::LivePeriod::from_u32(900)));
+        assert_eq!(location.proximity_alert_radius, Some(1000));
+
+        // Direct invoice: the optional tip/photo fields follow the same rule.
+        let invoice_base = r#"{"title":"t","description":"d","payload":"p","currency":"USD","prices":[{"label":"l","amount":1}]"#;
+        let omitted: InputMessageContent =
+            serde_json::from_str(&format!("{invoice_base}}}")).unwrap();
+        let nulls: InputMessageContent = serde_json::from_str(&format!(
+            "{invoice_base},\"max_tip_amount\":null,\"photo_size\":null,\"photo_width\":null,\"\
+             photo_height\":null}}"
+        ))
+        .unwrap();
+        assert_eq!(omitted, nulls);
+
+        let values: InputMessageContent = serde_json::from_str(&format!(
+            "{invoice_base},\"max_tip_amount\":145,\"photo_size\":2048,\"photo_width\":640,\"\
+             photo_height\":480}}"
+        ))
+        .unwrap();
+        let InputMessageContent::Invoice(invoice) = values else {
+            panic!("expected an invoice shape");
+        };
+        assert_eq!(invoice.max_tip_amount, Some(145));
+        assert_eq!(invoice.photo_size, Some(2048));
+        assert_eq!(invoice.photo_width, Some(640));
+        assert_eq!(invoice.photo_height, Some(480));
+
+        // The same values through `InlineQueryResult`, with `type` first and
+        // last (the late-tag fallback rebuilds `input_message_content`).
+        for wire in [
+            r#"{"type":"article","id":"id","title":"t","input_message_content":{"latitude":55.75,"longitude":37.6173,"horizontal_accuracy":null,"heading":null}}"#,
+            r#"{"type":"article","id":"id","title":"t","input_message_content":{"title":"t","description":"d","payload":"p","currency":"USD","prices":[{"label":"l","amount":1}],"max_tip_amount":null,"photo_size":null}}"#,
+        ] {
+            let direct: InlineQueryResult = serde_json::from_str(wire).unwrap();
+            let late = move_keys_to_end(wire, &["type"]);
+            let late_decoded: InlineQueryResult = serde_json::from_str(&late).unwrap();
+            assert_eq!(late_decoded, direct, "{late}");
+        }
+
+        // Object-shaped values for the optional numeric fields are still
+        // rejected, in both dispatch orders.
+        for wire in [
+            r#"{"latitude":55.75,"longitude":37.6173,"horizontal_accuracy":{"$serde_json::private::Number":"1"}}"#,
+            r#"{"type":"article","id":"id","title":"t","input_message_content":{"latitude":55.75,"longitude":37.6173,"horizontal_accuracy":{"$serde_json::private::Number":"1"}}}"#,
+        ] {
+            if wire.starts_with("{\"type\"") {
+                assert!(serde_json::from_str::<InlineQueryResult>(wire).is_err(), "{wire}");
+            } else {
+                assert!(serde_json::from_str::<InputMessageContent>(wire).is_err(), "{wire}");
+            }
+        }
+    }
+
+    #[test]
+    fn ron_type_first_decodes_and_late_tag_is_rejected() {
+        // Parity with the released decoder for the streaming (type-first)
+        // RON path. Late `type`/kind keys fall back to JSON-specific raw
+        // buffering, so RON is rejected on those paths; this narrowing is
+        // documented for maintainer agreement (see the PR review).
+        let first: InlineQueryResult = ron::from_str(
+            r#"{"type": "location", "id": "id", "latitude": 55.75, "longitude": 37.6173, "title": "t"}"#,
+        )
+        .unwrap();
+        assert!(matches!(first, InlineQueryResult::Location(_)));
+
+        for wire in [
+            r#"{"id": "id", "latitude": 55.75, "longitude": 37.6173, "title": "t", "type": "location"}"#,
+            r#"{"type": "video", "id": "id", "input_message_content": {"latitude": 1.5, "longitude": 2.5}, "video_url": "http://video_url/", "mime_type": "video/mp4", "thumbnail_url": "http://thumb_url/", "title": "title"}"#,
+        ] {
+            assert!(ron::from_str::<InlineQueryResult>(wire).is_err(), "{wire}");
+        }
+    }
 }

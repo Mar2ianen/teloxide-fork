@@ -1,0 +1,1106 @@
+diff --git a/crates/teloxide-core/lean/Proofs/AxiomAudit.lean b/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+index 86d45aa4..180ed2a5 100644
+--- a/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
++++ b/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+@@ -20,6 +20,7 @@ import Proofs.HelpUsername
+ import Proofs.PollingSubscription
+ import Proofs.RendererLiteralPolicy
+ import Proofs.Percentage
++import Proofs.CacheInvalidation
+ import Spec.RendererLiteral
+ import Spec.NedoBotUnblock
+ 
+@@ -32,7 +33,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
+     `Proofs.CommandName,
+     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
+     `Spec.PollingSubscription, `Proofs.PollingSubscription,
+-    `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage]
++    `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage,
++    `Spec.CacheInvalidation, `Proofs.CacheInvalidation]
+ 
+ private def utf16TheoremEnvironmentMarker
+     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
+@@ -184,3 +186,5 @@ run_cmd do
+ #print axioms Teloxide.RendererLiteral.markdown_non_ascii
+ #print axioms Teloxide.RendererLiteral.html_non_ascii
+ #print axioms teloxide_utf16_verification.model_percentage_checked_value.proof.refines
++#print axioms teloxide_utf16_verification.model_invalidates_cache.proof.refines
++#print axioms teloxide_utf16_verification.model_drop_disposition.proof.refines
+diff --git a/crates/teloxide-core/lean/Proofs/CacheInvalidation.lean b/crates/teloxide-core/lean/Proofs/CacheInvalidation.lean
+new file mode 100644
+index 00000000..2d7dd3d2
+--- /dev/null
++++ b/crates/teloxide-core/lean/Proofs/CacheInvalidation.lean
+@@ -0,0 +1,36 @@
++import Spec.CacheInvalidation
++import LeanRustGen.Obligation.teloxide_utf16_verification
++
++open Aeneas Aeneas.Std Result
++
++namespace teloxide_utf16_verification
++
++unseal Result in
++@[utf16_audit]
++theorem model_invalidates_cache.proof.refines :
++    model_invalidates_cache.obligation.refines := by
++  intro disposition hvalid
++  unfold model_invalidates_cache cache_policy.invalidates_cache
++    cache_invalidation_spec.invalidates Teloxide.CacheInvalidation.invalidates
++    Teloxide.CacheInvalidation.validDisposition
++    Teloxide.CacheInvalidation.applied
++    Teloxide.CacheInvalidation.notApplied
++    Teloxide.CacheInvalidation.indeterminate at *
++  rcases hvalid with h | h | h
++  · rw [h]; simp
++  · rw [h]; simp
++  · rw [h]; simp
++
++unseal Result in
++@[utf16_audit]
++theorem model_drop_disposition.proof.refines :
++    model_drop_disposition.obligation.refines := by
++  intro started resolved
++  unfold model_drop_disposition cache_policy.drop_disposition
++    cache_invalidation_spec.drop_disposition
++    Teloxide.CacheInvalidation.dropDisposition
++  cases started <;> cases resolved <;>
++    simp [Teloxide.CacheInvalidation.notApplied,
++      Teloxide.CacheInvalidation.indeterminate]
++
++end teloxide_utf16_verification
+diff --git a/crates/teloxide-core/lean/Spec/CacheInvalidation.lean b/crates/teloxide-core/lean/Spec/CacheInvalidation.lean
+new file mode 100644
+index 00000000..56b528d2
+--- /dev/null
++++ b/crates/teloxide-core/lean/Spec/CacheInvalidation.lean
+@@ -0,0 +1,41 @@
++import Aeneas
++
++/-!
++Independent truth-table specification for the `CacheMe` invalidation policy.
++
++The specification is intentionally written from the intended contract, not by
++calling the extracted production function. `Applied` and `Indeterminate`
++outcomes invalidate the cache; a dropped future invalidates only when it had
++started and had not resolved. The Rust refinement proof links this file to the
++source-extracted production helper.
++-/
++
++namespace Teloxide.CacheInvalidation
++
++open Aeneas Aeneas.Std
++
++def applied : U8 := 0#u8
++def notApplied : U8 := 1#u8
++def indeterminate : U8 := 2#u8
++
++/-- The model's disposition input denotes one of the three real variants. -/
++def validDisposition (disposition : U8) : Prop :=
++  disposition = applied ∨ disposition = notApplied ∨ disposition = indeterminate
++
++/-- A cached `getMe` result is stale after an applied mutation and after an
++unknown outcome; only the proven-not-sent case keeps it. -/
++def invalidates (disposition : U8) : Bool :=
++  if disposition = applied then true
++  else if disposition = indeterminate then true
++  else false
++
++/-- A drop invalidates only while the request was in flight. A future dropped
++before its first poll never reached the wire; a resolved future already
++applied the `Ready` branch policy. -/
++def dropDisposition (started resolved : Bool) : U8 :=
++  if started then
++    if resolved then notApplied else indeterminate
++  else
++    notApplied
++
++end Teloxide.CacheInvalidation
+diff --git a/crates/teloxide-core/src/adaptors/cache_me.rs b/crates/teloxide-core/src/adaptors/cache_me.rs
+index 56cb6cc1..408ed4bc 100644
+--- a/crates/teloxide-core/src/adaptors/cache_me.rs
++++ b/crates/teloxide-core/src/adaptors/cache_me.rs
+@@ -19,10 +19,22 @@ use crate::{
+     types::*,
+ };
+ 
++mod policy;
++
++use policy::{drop_disposition, invalidates_cache, MutationDisposition};
++
+ /// `get_me` cache.
+ ///
+ /// Bot's user is hardly ever changed, so sometimes it's reasonable to cache
+ /// response from `get_me` method.
++///
++/// Self-mutating methods invalidate the cache on every outcome that does not
++/// definitively answer whether the mutation was applied — and on every error
++/// outcome in general: the adaptor must stay usable with arbitrary user
++/// error types it cannot classify (see [`InvalidateOnSuccess`]), so any
++/// error, including a definitive Telegram refusal, is treated as
++/// potentially-applied. The cost is at most one extra `getMe` after a
++/// refused mutation; correctness is unaffected.
+ #[derive(Clone, Debug)]
+ pub struct CacheMe<B> {
+     bot: B,
+@@ -365,8 +377,24 @@ impl<R: Request<Payload = GetMe>> IntoFuture for CachedMeRequest<R> {
+     }
+ }
+ 
+-/// Forwards a self-mutating method and invalidates the shared cache only after
+-/// Telegram confirms success. Unsent or failed requests leave it untouched.
++/// Forwards a self-mutating method and invalidates the shared cache on every
++/// non-definitive outcome.
++///
++/// The cache is never *refreshed* from a mutation response: these methods
++/// return `True`, not `Me`, so there is nothing to refresh with. Instead the
++/// cached generation is dropped and the next `getMe` repopulates it from the
++/// server. The cache is dropped when the mutation was confirmed applied and
++/// on every error outcome — including definitive refusals, which the adaptor
++/// cannot recognize without a trait bound on the bot's arbitrary error type
++/// (see [`CacheMe`]). It is kept only when nothing was sent at all: a future
++/// dropped before its first poll never reached the wire.
++///
++/// Note on cancellation: dropping the future in flight invalidates the
++/// cache, but the underlying request may still complete server-side after
++/// the drop. A `getMe` issued later may then observe and cache the
++/// pre-mutation bot state, which stays cached until the next invalidation.
++/// The adaptor cannot observe such late completions, so freshness after a
++/// cancelled mutation is best-effort, not guaranteed.
+ #[must_use = "Requests are lazy and do nothing unless sent"]
+ pub struct InvalidateMeRequest<R: Request>(R, Arc<RwLock<Arc<OnceCell<Me>>>>);
+ 
+@@ -379,11 +407,16 @@ where
+     type SendRef = InvalidateOnSuccess<R::SendRef>;
+ 
+     fn send(self) -> Self::Send {
+-        InvalidateOnSuccess { inner: self.0.send(), cache: self.1 }
++        InvalidateOnSuccess { inner: self.0.send(), cache: self.1, started: false, resolved: false }
+     }
+ 
+     fn send_ref(&self) -> Self::SendRef {
+-        InvalidateOnSuccess { inner: self.0.send_ref(), cache: Arc::clone(&self.1) }
++        InvalidateOnSuccess {
++            inner: self.0.send_ref(),
++            cache: Arc::clone(&self.1),
++            started: false,
++            resolved: false,
++        }
+     }
+ }
+ 
+@@ -399,7 +432,10 @@ impl<R: Request> HasPayload for InvalidateMeRequest<R> {
+     }
+ }
+ 
+-impl<R: Request> IntoFuture for InvalidateMeRequest<R> {
++impl<R> IntoFuture for InvalidateMeRequest<R>
++where
++    R: Request,
++{
+     type Output = Result<crate::requests::Output<R>, R::Err>;
+     type IntoFuture = InvalidateOnSuccess<R::Send>;
+ 
+@@ -408,11 +444,17 @@ impl<R: Request> IntoFuture for InvalidateMeRequest<R> {
+     }
+ }
+ 
+-#[pin_project::pin_project]
++#[pin_project::pin_project(PinnedDrop)]
+ pub struct InvalidateOnSuccess<F> {
+     #[pin]
+     inner: F,
+     cache: Arc<RwLock<Arc<OnceCell<Me>>>>,
++    // Plain bools, not Cell<bool>: Cell is not Sync, which would remove Sync
++    // from this publicly named future where the inner future was Sync. The
++    // fields are only accessed through the pin projection, which yields
++    // exclusive &mut access in poll and drop.
++    started: bool,
++    resolved: bool,
+ }
+ 
+ impl<F, T, E> Future for InvalidateOnSuccess<F>
+@@ -423,16 +465,70 @@ where
+ 
+     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+         let this = self.project();
++        *this.started = true;
+         match this.inner.poll(cx) {
+             Poll::Ready(Ok(result)) => {
+-                *this.cache.write().unwrap() = Arc::new(OnceCell::new());
++                *this.resolved = true;
++                if invalidates_cache(MutationDisposition::Applied) {
++                    swap_generation(this.cache);
++                }
+                 Poll::Ready(Ok(result))
+             }
+-            other => other,
++            Poll::Ready(Err(error)) => {
++                *this.resolved = true;
++                // The future's error type is the bot's arbitrary `Err`, which
++                // the adaptor cannot classify without a trait bound on every
++                // `Requester` user (an API break). Every error outcome is
++                // therefore treated as potentially-applied: correctness is
++                // preserved universally, at the cost of one extra `getMe`
++                // after a definitively refused mutation.
++                if invalidates_cache(MutationDisposition::Indeterminate) {
++                    swap_generation(this.cache);
++                }
++                Poll::Ready(Err(error))
++            }
++            Poll::Pending => Poll::Pending,
+         }
+     }
+ }
+ 
++/// Replaces the shared cache generation, dropping all cached responses.
++fn swap_generation(cache: &RwLock<Arc<OnceCell<Me>>>) {
++    *cache.write().unwrap() = Arc::new(OnceCell::new());
++}
++
++#[pin_project::pinned_drop]
++impl<F> PinnedDrop for InvalidateOnSuccess<F> {
++    fn drop(self: Pin<&mut Self>) {
++        let this = self.project();
++        if invalidates_cache(drop_disposition(*this.started, *this.resolved)) {
++            swap_generation(this.cache);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    /// `InvalidateOnSuccess` must not lose `Sync` where the inner future has
++    /// it: the started/resolved flags are plain bools behind the pin
++    /// projection, not `Cell<bool>` (which is not `Sync`).
++    #[test]
++    fn invalidate_on_success_stays_sync() {
++        fn assert_sync<T: Sync>() {}
++        assert_sync::<InvalidateOnSuccess<std::future::Ready<Result<u8, std::io::Error>>>>();
++    }
++
++    #[test]
++    fn error_outcomes_are_treated_as_indeterminate() {
++        // The adaptor cannot classify arbitrary user error types without a
++        // trait bound on every `Requester` user, so any error outcome maps to
++        // `Indeterminate` and invalidates the cache.
++        assert!(invalidates_cache(MutationDisposition::Indeterminate));
++    }
++}
++
+ type ReadyMe<Err> = Ready<Result<Me, Err>>;
+ 
+ #[pin_project::pin_project]
+diff --git a/crates/teloxide-core/src/adaptors/cache_me/policy.rs b/crates/teloxide-core/src/adaptors/cache_me/policy.rs
+new file mode 100644
+index 00000000..419c6f34
+--- /dev/null
++++ b/crates/teloxide-core/src/adaptors/cache_me/policy.rs
+@@ -0,0 +1,77 @@
++//! Pure invalidation policy for cached bot information after a self-mutating
++//! Bot API call.
++//!
++//! Error outcomes are not classified by [`RequestError`] variant: every
++//! error — reqwest, serde, I/O or a custom user error type — carries the same
++//! [`MutationDisposition::Indeterminate`] disposition, because the adaptor
++//! cannot classify arbitrary user error types without a trait bound on every
++//! `Requester` user. Everything else — the drop decision and the outcome
++//! decision — is expressed here as a total function over the disposition, and
++//! is formally specified in the source-linked verification workspace (see
++//! `Spec/CacheInvalidation.lean`).
++//!
++//! [`RequestError`]: crate::errors::RequestError
++
++/// Semantic disposition of a self-mutating Bot API call.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) enum MutationDisposition {
++    /// The server confirmed that the mutation was applied.
++    Applied,
++
++    /// The adaptor can prove the mutation was not even sent: the request
++    /// future was dropped before its first poll and never reached the wire.
++    /// Error outcomes do *not* map here — the adaptor cannot classify
++    /// arbitrary user error types without a trait bound on every `Requester`
++    /// user, so they are treated as [`MutationDisposition::Indeterminate`].
++    NotApplied,
++
++    /// The final effect of the mutation on the server is unknown: the call
++    /// was started but its outcome never became definitive.
++    Indeterminate,
++}
++
++/// Decides whether a cached `getMe` result may still describe the bot after a
++/// self-mutating call with the given disposition.
++///
++/// The cache is kept only when the adaptor can prove nothing was sent;
++/// a confirmed application and an unknown outcome both make the cached
++/// information potentially stale.
++#[must_use]
++pub(crate) const fn invalidates_cache(disposition: MutationDisposition) -> bool {
++    matches!(disposition, MutationDisposition::Applied | MutationDisposition::Indeterminate)
++}
++
++/// Classifies a drop of the request future into a disposition.
++///
++/// A future that resolved already applied the outcome policy at its `Ready`
++/// branch, and a future dropped before its first poll never reached the wire,
++/// so neither can make the cache stale. A future dropped in flight after it
++/// started leaves the outcome unknown.
++#[must_use]
++pub(crate) const fn drop_disposition(started: bool, resolved: bool) -> MutationDisposition {
++    if started && !resolved {
++        MutationDisposition::Indeterminate
++    } else {
++        MutationDisposition::NotApplied
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_applied_and_indeterminate_outcomes_invalidate() {
++        assert!(invalidates_cache(MutationDisposition::Applied));
++        assert!(invalidates_cache(MutationDisposition::Indeterminate));
++        assert!(!invalidates_cache(MutationDisposition::NotApplied));
++    }
++
++    #[test]
++    fn only_in_flight_drops_invalidate() {
++        assert_eq!(drop_disposition(false, false), MutationDisposition::NotApplied);
++        assert_eq!(drop_disposition(true, false), MutationDisposition::Indeterminate);
++        assert_eq!(drop_disposition(false, true), MutationDisposition::NotApplied);
++        assert_eq!(drop_disposition(true, true), MutationDisposition::NotApplied);
++    }
++}
+diff --git a/crates/teloxide-core/tests/bot_api_10_5_mock.rs b/crates/teloxide-core/tests/bot_api_10_5_mock.rs
+index a9dcf824..f9e78283 100644
+--- a/crates/teloxide-core/tests/bot_api_10_5_mock.rs
++++ b/crates/teloxide-core/tests/bot_api_10_5_mock.rs
+@@ -228,7 +228,7 @@ async fn cache_me_invalidates_all_clones_after_successful_settings_update() {
+         let mut me_fetches = 0;
+         let mut settings_calls = 0;
+         let deadline = std::time::Instant::now() + Duration::from_secs(10);
+-        while calls.len() < 7 && std::time::Instant::now() < deadline {
++        while calls.len() < 8 && std::time::Instant::now() < deadline {
+             let (mut client, _) = match listener.accept() {
+                 Ok(connection) => connection,
+                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+@@ -309,26 +309,27 @@ async fn cache_me_invalidates_all_clones_after_successful_settings_update() {
+     drop(bot.set_my_settings());
+     assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-1");
+ 
+-    // An API error must also preserve the previously known bot info.
++    // The adaptor cannot classify an arbitrary `Requester::Err`, so an API
++    // error is treated as potentially applied and invalidates the cache.
+     assert!(cloned.set_my_settings().await.is_err());
+-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-1");
++    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-2");
+ 
+     // A successful settings update invalidates the entire clone family.
+     cloned.set_my_settings().await.unwrap();
+-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-2");
+-    assert_eq!(cloned.get_me().await.unwrap().user.first_name, "generation-2");
++    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-3");
++    assert_eq!(cloned.get_me().await.unwrap().user.first_name, "generation-3");
+ 
+     // setMyName also changes getMe data, so it needs the same invalidation.
+     cloned.set_my_name().await.unwrap();
+-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-3");
++    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-4");
+ 
+     // clear() is shared, not a clone-local Arc::make_mut operation.
+     assert!(cloned.clear().is_some());
+-    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-4");
++    assert_eq!(bot.get_me().await.unwrap().user.first_name, "generation-5");
+ 
+     let calls = server.join().unwrap();
+-    assert_eq!(calls.len(), 7);
+-    assert_eq!(calls.iter().filter(|request| request.contains("/getme ")).count(), 4);
++    assert_eq!(calls.len(), 8);
++    assert_eq!(calls.iter().filter(|request| request.contains("/getme ")).count(), 5);
+     assert_eq!(calls.iter().filter(|request| request.contains("/setmysettings ")).count(), 2);
+     assert_eq!(calls.iter().filter(|request| request.contains("/setmyname ")).count(), 1);
+ }
+diff --git a/crates/teloxide-core/tests/cache_me_downstream_compat.rs b/crates/teloxide-core/tests/cache_me_downstream_compat.rs
+new file mode 100644
+index 00000000..7726e08a
+--- /dev/null
++++ b/crates/teloxide-core/tests/cache_me_downstream_compat.rs
+@@ -0,0 +1,68 @@
++//! Downstream compatibility fixtures for the `CacheMe` adaptor.
++//!
++//! Released contract, restored and guarded: `CacheMe<B>` implements
++//! [`Requester`] for *every* `B: Requester`, regardless of `B::Err` —
++//! building, sending and awaiting requests, self-mutating ones included,
++//! compiles for a custom error type with no trait implementation and no
++//! extra bounds. The invalidation policy is decided without inspecting the
++//! user error type (every error outcome invalidates), so no per-type
++//! classification is ever required downstream.
++//!
++//! The generic functions below are never called: their bodies are
++//! type-checked at definition time against the generic bounds, which is
++//! exactly the compile-time contract under test. No network and no concrete
++//! bot with a custom error type is required.
++//!
++//! [`Requester`]: teloxide_core::requests::Requester
++
++#![cfg(feature = "cache_me")]
++
++use std::future::{Future, IntoFuture};
++
++use teloxide_core::{adaptors::CacheMe, prelude::*, requests::Request, RequestError};
++
++/// A downstream error type wrapping `RequestError`, as composed adaptors and
++/// user crates commonly define. Deliberately implements no adaptor traits.
++#[derive(Debug)]
++struct CustomError(RequestError);
++
++impl std::fmt::Display for CustomError {
++    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
++        self.0.fmt(f)
++    }
++}
++
++impl std::error::Error for CustomError {
++    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
++        self.0.source()
++    }
++}
++
++/// The full released contract for a custom error type: the `Requester` impl
++/// exists, non-mutating methods build and send, self-mutating methods build,
++/// send and await.
++#[test]
++fn released_generic_contract_holds_for_custom_error_types() {
++    #[allow(dead_code)] // type-checked at definition, never monomorphized
++    fn check<B>(bot: B)
++    where
++        B: Requester<Err = CustomError>,
++    {
++        let cache = CacheMe::new(bot);
++
++        // The contract itself: `CacheMe<B>: Requester` without further
++        // bounds. On the regression this guards against, this line alone
++        // fails to compile.
++        fn assert_requester<R: Requester>(_: &R) {}
++        assert_requester(&cache);
++
++        // A non-mutating method: build and send.
++        let _get_me = cache.get_me().send();
++
++        // A self-mutating method: build, send and await. `InvalidateOnSuccess`
++        // implements `Future` unconditionally, so accepting it as a future
++        // proves the await path needs no error-type traits.
++        fn assert_future<F: Future>(_: F) {}
++        assert_future(cache.set_my_name().into_future());
++    }
++}
+diff --git a/crates/teloxide-core/tests/cache_me_invalidation.rs b/crates/teloxide-core/tests/cache_me_invalidation.rs
+new file mode 100644
+index 00000000..0d1d16e9
+--- /dev/null
++++ b/crates/teloxide-core/tests/cache_me_invalidation.rs
+@@ -0,0 +1,475 @@
++//! Regression tests for the `CacheMe` invalidation policy on mutation
++//! outcomes that Telegram has not definitively answered.
++//!
++//! The policy under test:
++//!
++//! - a mutation confirmed applied invalidates the cache;
++//! - a mutation whose outcome is unknown — dropped in flight after it was
++//!   started, a transport failure, an unparseable response — invalidates the
++//!   cache, because it may have been applied;
++//! - every error outcome invalidates the cache, including a definitive Telegram
++//!   refusal: the adaptor must stay usable with arbitrary user error types it
++//!   cannot classify without a trait bound on every `Requester` user, so
++//!   refusals are treated as potentially-applied. The cost is one extra
++//!   `getMe`; correctness is unaffected;
++//! - a mutation future dropped before its first poll never reached the wire and
++//!   must not invalidate the cache.
++//!
++//! Every scenario drives a real HTTP conversation against a local mock Bot
++//! API server. The server answers the first `getMe` with one bot name and any
++//! later `getMe` with a different one, so serving a request from the cache is
++//! always distinguishable from reaching the network.
++
++#![cfg(feature = "cache_me")]
++
++use std::{
++    future::Future,
++    io::{Read, Write},
++    net::{TcpListener, TcpStream},
++    pin::Pin,
++    sync::{
++        atomic::{AtomicUsize, Ordering},
++        mpsc, Arc,
++    },
++    thread,
++    time::Duration,
++};
++
++use serde_json::json;
++use teloxide_core::{adaptors::CacheMe, prelude::*, Bot};
++
++const WAIT: Duration = Duration::from_secs(5);
++
++const CACHED_NAME: &str = "cached-state";
++const FRESH_NAME: &str = "fresh-state";
++
++fn self_info(first_name: &str) -> serde_json::Value {
++    json!({
++        "id": 123,
++        "is_bot": true,
++        "first_name": first_name,
++        "can_join_groups": false,
++        "can_read_all_group_messages": false,
++        "supports_inline_queries": false,
++        "needs_inline_query_location": false,
++        "can_connect_to_business": false,
++        "supports_guest_queries": false,
++        "supports_join_request_queries": false,
++        "has_topics_enabled": false,
++        "allows_users_to_create_topics": false,
++        "has_topic_sidebar": false,
++        "can_manage_bots": false,
++        "has_main_web_app": false
++    })
++}
++
++/// Reads one HTTP request, tolerating peers that vanish without sending one.
++///
++/// Returns the lowercased request line and headers, or `None` on EOF, reset
++/// or read timeout. Used instead of `support::read_http_request` because
++/// dropped in-flight requests may close a connection before any bytes arrive.
++fn read_request_tolerant(stream: &mut TcpStream) -> Option<String> {
++    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
++    let mut buf = Vec::new();
++    let mut chunk = [0_u8; 4096];
++    let header_end = loop {
++        if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
++            break pos + 4;
++        }
++        match stream.read(&mut chunk) {
++            Ok(0) | Err(_) => return None,
++            Ok(size) => buf.extend_from_slice(&chunk[..size]),
++        }
++        if buf.len() > 64 * 1024 {
++            return None;
++        }
++    };
++    let headers = std::str::from_utf8(&buf[..header_end]).ok()?;
++    let content_length = headers
++        .lines()
++        .skip(1)
++        .find_map(|line| {
++            let (name, value) = line.split_once(':')?;
++            name.eq_ignore_ascii_case("content-length")
++                .then_some(value.trim().parse::<usize>().ok()?)
++        })
++        .unwrap_or(0);
++    let mut body = buf[header_end..].to_vec();
++    while body.len() < content_length {
++        match stream.read(&mut chunk) {
++            Ok(0) | Err(_) => break,
++            Ok(size) => body.extend_from_slice(&chunk[..size]),
++        }
++    }
++    Some(headers.to_ascii_lowercase())
++}
++
++fn request_path(request: &str) -> Option<&str> {
++    let request_line = request.lines().next()?;
++    let path = request_line.split_whitespace().nth(1)?;
++    path.split('?').next()
++}
++
++fn write_body(stream: &mut TcpStream, body: &str) {
++    let _ = write!(
++        stream,
++        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: \
++         close\r\n\r\n{}",
++        body.len(),
++        body
++    );
++}
++
++fn write_result(stream: &mut TcpStream, result: serde_json::Value) {
++    let body = json!({"ok": true, "result": result}).to_string();
++    write_body(stream, &body);
++}
++
++fn write_api_error(stream: &mut TcpStream) {
++    let body = json!({
++        "ok": false,
++        "error_code": 400,
++        "description": "Bad Request: name is too long"
++    })
++    .to_string();
++    write_body(stream, &body);
++}
++
++fn is_get_me(path: &str) -> bool {
++    path.ends_with("/getme")
++}
++
++fn is_set_my_name(path: &str) -> bool {
++    path.ends_with("/setmyname")
++}
++
++/// A handle for stopping the loop-based mock server.
++struct ServerHandle {
++    stop: mpsc::Sender<()>,
++    addr: std::net::SocketAddr,
++    join: thread::JoinHandle<()>,
++}
++
++impl ServerHandle {
++    /// Stops the server thread. A dummy connection unblocks the accepting
++    /// loop; the connection carries no request and is skipped by the server.
++    fn stop(self) {
++        let _ = self.stop.send(());
++        let _ = TcpStream::connect(self.addr);
++        let _ = self.join.join();
++    }
++}
++
++/// Starts a loop-based mock Bot API server.
++///
++/// `handle` runs for every fully-read request and decides the response;
++/// connections that vanish before a complete request arrives are skipped,
++/// which is required for dropped in-flight requests. The handler runs on a
++/// single dedicated thread, so ordinary interior mutability is enough to keep
++/// per-test state.
++fn spawn_server(
++    handle: impl Fn(&str, &mut TcpStream) + Send + 'static,
++) -> (reqwest::Url, ServerHandle) {
++    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++    let addr = listener.local_addr().unwrap();
++    let url: reqwest::Url = format!("http://{addr}").parse().unwrap();
++    let (stop_tx, stop_rx) = mpsc::channel::<()>();
++    let join = thread::spawn(move || loop {
++        if stop_rx.try_recv().is_ok() {
++            return;
++        }
++        let (mut conn, _) = match listener.accept() {
++            Ok(accepted) => accepted,
++            Err(_) => return,
++        };
++        if stop_rx.try_recv().is_ok() {
++            return;
++        }
++        match read_request_tolerant(&mut conn) {
++            Some(request) => match request_path(&request) {
++                Some(path) => handle(path, &mut conn),
++                None => continue,
++            },
++            None => continue,
++        }
++    });
++    (url, ServerHandle { stop: stop_tx, addr, join })
++}
++
++/// A `getMe` responder that names the first response `CACHED_NAME` and every
++/// later one `FRESH_NAME`, making cache hits network-observable.
++#[derive(Default)]
++struct CountingGetMe {
++    count: AtomicUsize,
++}
++
++impl CountingGetMe {
++    fn respond(&self, conn: &mut TcpStream) {
++        let served = self.count.fetch_add(1, Ordering::SeqCst);
++        let name = if served == 0 { CACHED_NAME } else { FRESH_NAME };
++        write_result(conn, self_info(name));
++    }
++}
++
++/// Polls the future once inside the current async context and reports whether
++/// it is still pending.
++async fn poll_is_pending<F: Future>(fut: &mut Pin<Box<F>>) -> bool {
++    std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx).is_pending())).await
++}
++
++/// A dropped in-flight mutation leaves the outcome unknown: the cache must be
++/// invalidated so the next `get_me` observes the real bot state.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn dropped_in_flight_mutation_invalidates_cache() {
++    let get_me = Arc::new(CountingGetMe::default());
++    let responder = Arc::clone(&get_me);
++
++    let (url, server) = spawn_server(move |path, conn| {
++        if is_get_me(path) {
++            responder.respond(conn);
++        }
++        // A setmyname request belongs to the already-dropped future: abandon
++        // the connection without responding.
++    });
++
++    let cached = CacheMe::new(Bot::new("123:offline").set_api_url(url));
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(me.user.first_name, CACHED_NAME);
++
++    let mut mutation = Box::pin(cached.set_my_name().send());
++    assert!(poll_is_pending(&mut mutation).await, "mutation should start in flight");
++    drop(mutation);
++
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(
++        me.user.first_name, FRESH_NAME,
++        "get_me after a dropped in-flight mutation must not be served from the stale cache"
++    );
++    assert_eq!(get_me.count.load(Ordering::SeqCst), 2);
++    server.stop();
++}
++
++/// A mutation future dropped before its first poll never reached the wire:
++/// the cache must stay valid and the next `get_me` must be served locally.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn never_polled_drop_keeps_cache() {
++    let get_me = Arc::new(CountingGetMe::default());
++    let responder = Arc::clone(&get_me);
++
++    let (url, server) = spawn_server(move |path, conn| {
++        if is_get_me(path) {
++            responder.respond(conn);
++        }
++    });
++
++    let cached = CacheMe::new(Bot::new("123:offline").set_api_url(url));
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(me.user.first_name, CACHED_NAME);
++
++    // Both lazy levels of the request must be safe to drop without polling.
++    drop(cached.set_my_name());
++    drop(cached.set_my_name().send());
++
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(
++        me.user.first_name, CACHED_NAME,
++        "get_me after a never-polled drop must be served from the still-valid cache"
++    );
++    assert_eq!(get_me.count.load(Ordering::SeqCst), 1);
++    server.stop();
++}
++
++/// A definitive Telegram rejection still invalidates the cache: the adaptor
++/// cannot classify arbitrary user error types without a trait bound on every
++/// `Requester` user, so refusals are treated as potentially-applied. The
++/// cached value is dropped and the next `getMe` observes the real (unchanged)
++/// state from the network.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn confirmed_api_rejection_invalidates_cache() {
++    let get_me = Arc::new(CountingGetMe::default());
++    let responder = Arc::clone(&get_me);
++
++    let (url, server) = spawn_server(move |path, conn| {
++        if is_get_me(path) {
++            responder.respond(conn);
++        } else if is_set_my_name(path) {
++            write_api_error(conn);
++        }
++    });
++
++    let cached = CacheMe::new(Bot::new("123:offline").set_api_url(url));
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(me.user.first_name, CACHED_NAME);
++
++    let error = cached.set_my_name().await.unwrap_err();
++    assert!(
++        matches!(error, teloxide_core::RequestError::Api(_)),
++        "expected a definitive API rejection, got: {error:?}"
++    );
++
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(
++        me.user.first_name, FRESH_NAME,
++        "get_me after an API rejection must reach the network: the refusal is treated as \
++         potentially-applied"
++    );
++    assert_eq!(get_me.count.load(Ordering::SeqCst), 2);
++    server.stop();
++}
++
++/// A transport-level failure after the request was sent leaves the outcome
++/// unknown: the mutation may have been applied, so the cache must be
++/// invalidated and the next `get_me` must observe the real state.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn transport_failure_invalidates_cache() {
++    let get_me = Arc::new(CountingGetMe::default());
++    let responder = Arc::clone(&get_me);
++
++    let (url, server) = spawn_server(move |path, conn| {
++        if is_get_me(path) {
++            responder.respond(conn);
++        } else if is_set_my_name(path) {
++            // Read the request, then vanish without responding.
++            let _ = conn.shutdown(std::net::Shutdown::Both);
++        }
++    });
++
++    let cached = CacheMe::new(Bot::new("123:offline").set_api_url(url));
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(me.user.first_name, CACHED_NAME);
++
++    let error = cached.set_my_name().await.unwrap_err();
++    assert!(
++        matches!(error, teloxide_core::RequestError::Network(_)),
++        "expected a transport failure, got: {error:?}"
++    );
++
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(
++        me.user.first_name, FRESH_NAME,
++        "get_me after a transport failure must not be served from the stale cache"
++    );
++    assert_eq!(get_me.count.load(Ordering::SeqCst), 2);
++    server.stop();
++}
++
++/// An unparseable response leaves the outcome unknown: the mutation may have
++/// succeeded even though the answer could not be decoded.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn unparseable_response_invalidates_cache() {
++    let get_me = Arc::new(CountingGetMe::default());
++    let responder = Arc::clone(&get_me);
++
++    let (url, server) = spawn_server(move |path, conn| {
++        if is_get_me(path) {
++            responder.respond(conn);
++        } else if is_set_my_name(path) {
++            // ok:true with an unusable result: the server may have applied
++            // the mutation, but the client cannot know it from this answer.
++            write_body(conn, r#"{"ok": true, "result": null}"#);
++        }
++    });
++
++    let cached = CacheMe::new(Bot::new("123:offline").set_api_url(url));
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(me.user.first_name, CACHED_NAME);
++
++    let error = cached.set_my_name().await.unwrap_err();
++    assert!(
++        matches!(error, teloxide_core::RequestError::InvalidJson { .. }),
++        "expected an unparseable response, got: {error:?}"
++    );
++
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(
++        me.user.first_name, FRESH_NAME,
++        "get_me after an unparseable response must not be served from the stale cache"
++    );
++    assert_eq!(get_me.count.load(Ordering::SeqCst), 2);
++    server.stop();
++}
++
++/// Concurrent mutations: one is dropped in flight, the other is definitively
++/// rejected afterwards. The rejection completing after the drop must not
++/// resurrect the cache: the next `get_me` must still reach the network.
++#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
++async fn rejection_after_dropped_in_flight_mutation_keeps_cache_invalidated() {
++    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
++    let url: reqwest::Url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
++    let (both_accepted_tx, both_accepted_rx) = mpsc::channel::<()>();
++    let (release_tx, release_rx) = mpsc::channel::<()>();
++
++    let server = thread::spawn(move || {
++        // 1. The initial getMe fills the cache.
++        let (mut conn, _) = listener.accept().unwrap();
++        let request = read_request_tolerant(&mut conn).expect("initial getMe request");
++        assert!(request_path(&request).is_some_and(is_get_me));
++        write_result(&mut conn, self_info(CACHED_NAME));
++
++        // 2. Two concurrent setmyname connections; read both fully.
++        let (mut first, _) = listener.accept().unwrap();
++        read_request_tolerant(&mut first).expect("first mutation request");
++        let (mut second, _) = listener.accept().unwrap();
++        read_request_tolerant(&mut second).expect("second mutation request");
++        both_accepted_tx.send(()).unwrap();
++
++        // 3. Respond with the definitive rejection only after the caller has dropped
++        //    one of the in-flight futures.
++        release_rx.recv_timeout(WAIT).unwrap();
++        write_api_error(&mut first);
++        write_api_error(&mut second);
++
++        // 4. Serve the post-drop getMe with the fresh state.
++        let (mut conn, _) = listener.accept().unwrap();
++        let request = read_request_tolerant(&mut conn).expect("final getMe request");
++        assert!(request_path(&request).is_some_and(is_get_me));
++        write_result(&mut conn, self_info(FRESH_NAME));
++    });
++
++    let cached = CacheMe::new(Bot::new("123:offline").set_api_url(url));
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(me.user.first_name, CACHED_NAME);
++
++    // Mutation A is awaited to completion (a definitive rejection).
++    let rejected = {
++        let cached = cached.clone();
++        tokio::spawn(async move { cached.set_my_name().await })
++    };
++
++    // Mutation B is started, left in flight, then dropped. The request bytes
++    // are written across several polls, so B keeps being polled until the
++    // server confirms that both mutation requests were read.
++    let mut dropped = Box::pin(cached.set_my_name().send());
++    assert!(poll_is_pending(&mut dropped).await, "mutation should start in flight");
++
++    let wait_start = std::time::Instant::now();
++    loop {
++        match both_accepted_rx.try_recv() {
++            Ok(()) => break,
++            Err(mpsc::TryRecvError::Disconnected) => panic!("server thread died"),
++            Err(mpsc::TryRecvError::Empty) => {}
++        }
++        assert!(wait_start.elapsed() < WAIT, "server never saw both mutations");
++        std::future::poll_fn(|cx| {
++            let _ = dropped.as_mut().poll(cx);
++            std::task::Poll::Ready(())
++        })
++        .await;
++        tokio::time::sleep(Duration::from_millis(10)).await;
++    }
++    drop(dropped);
++    release_tx.send(()).unwrap();
++
++    let error = rejected.await.unwrap().unwrap_err();
++    assert!(
++        matches!(error, teloxide_core::RequestError::Api(_)),
++        "expected a definitive API rejection, got: {error:?}"
++    );
++
++    let me = cached.get_me().await.unwrap();
++    assert_eq!(
++        me.user.first_name, FRESH_NAME,
++        "the late rejection must not resurrect the cache invalidated by the dropped mutation"
++    );
++    server.join().unwrap();
++}
+diff --git a/scripts/check_utf16_source_link.py b/scripts/check_utf16_source_link.py
+index 97927410..9418730a 100755
+--- a/scripts/check_utf16_source_link.py
++++ b/scripts/check_utf16_source_link.py
+@@ -9,6 +9,10 @@ from pathlib import Path
+ 
+ 
+ EXPECTED_LINKS = {
++    "cache_policy.rs": (
++        "../../../crates/teloxide-core/src/adaptors/cache_me/policy.rs",
++        "crates/teloxide-core/src/adaptors/cache_me/policy.rs",
++    ),
+     "polling_subscription.rs": (
+         "../../../crates/teloxide/src/update_listeners/polling/subscription.rs",
+         "crates/teloxide/src/update_listeners/polling/subscription.rs",
+diff --git a/verification/utf16/expected-lean-axioms.toml b/verification/utf16/expected-lean-axioms.toml
+index 137ff96f..3ebaf48d 100644
+--- a/verification/utf16/expected-lean-axioms.toml
++++ b/verification/utf16/expected-lean-axioms.toml
+@@ -441,3 +441,11 @@ axioms = ["propext", "Classical.choice", "Quot.sound"]
+ [[theorem]]
+ name = "teloxide_utf16_verification.model_percentage_checked_value.proof.refines"
+ axioms = ["propext", "Classical.choice", "Quot.sound"]
++
++[[theorem]]
++name = "teloxide_utf16_verification.model_invalidates_cache.proof.refines"
++axioms = ["Classical.choice", "Quot.sound", "propext"]
++
++[[theorem]]
++name = "teloxide_utf16_verification.model_drop_disposition.proof.refines"
++axioms = ["Classical.choice", "Quot.sound", "propext"]
+diff --git a/verification/utf16/expected-obligations.toml b/verification/utf16/expected-obligations.toml
+index 9fe928a2..c0b1822f 100644
+--- a/verification/utf16/expected-obligations.toml
++++ b/verification/utf16/expected-obligations.toml
+@@ -325,3 +325,27 @@ items = [
+ label = "refines"
+ spec = "percentage_spec.checked_value"
+ axioms = ["propext", "Classical.choice", "Quot.sound"]
++
++[[obligation]]
++rust_model = "crate::model_invalidates_cache"
++lean_model = "teloxide_utf16_verification.model_invalidates_cache"
++items = [
++  "crate::model_invalidates_cache",
++  "crate::cache_policy::MutationDisposition",
++  "crate::cache_policy::invalidates_cache",
++]
++label = "refines"
++spec = "cache_invalidation_spec.invalidates"
++axioms = ["Classical.choice", "Quot.sound", "propext"]
++
++[[obligation]]
++rust_model = "crate::model_drop_disposition"
++lean_model = "teloxide_utf16_verification.model_drop_disposition"
++items = [
++  "crate::model_drop_disposition",
++  "crate::cache_policy::MutationDisposition",
++  "crate::cache_policy::drop_disposition",
++]
++label = "refines"
++spec = "cache_invalidation_spec.drop_disposition"
++axioms = ["Classical.choice", "Quot.sound", "propext"]
+diff --git a/verification/utf16/src/cache_policy.rs b/verification/utf16/src/cache_policy.rs
+new file mode 120000
+index 00000000..2fd2a0e1
+--- /dev/null
++++ b/verification/utf16/src/cache_policy.rs
+@@ -0,0 +1 @@
++../../../crates/teloxide-core/src/adaptors/cache_me/policy.rs
+\ No newline at end of file
+diff --git a/verification/utf16/src/lib.rs b/verification/utf16/src/lib.rs
+index e1e0601b..aa086135 100644
+--- a/verification/utf16/src/lib.rs
++++ b/verification/utf16/src/lib.rs
+@@ -675,3 +675,49 @@ lean_rust::lean! {
+ pub fn model_percentage_checked_value(value: u8) -> Option<u8> {
+     percentage_policy::checked_value(value)
+ }
++
++#[path = "cache_policy.rs"]
++mod cache_policy;
++
++lean_rust::lean! {
++    #[lean(imports = ["Spec.CacheInvalidation"])]
++    pub mod cache_invalidation_spec;
++    r#"
++    open Aeneas Aeneas.Std
++
++    def valid_disposition (disposition : Std.U8) : Prop :=
++      Teloxide.CacheInvalidation.validDisposition disposition
++
++    def invalidates (disposition : Std.U8) : Bool :=
++      Teloxide.CacheInvalidation.invalidates disposition
++
++    def drop_disposition (started resolved : Bool) : Std.U8 :=
++      Teloxide.CacheInvalidation.dropDisposition started resolved
++    "#
++}
++
++#[lean_rust::model(
++    refines = cache_invalidation_spec::invalidates,
++    requires = "Teloxide.CacheInvalidation.validDisposition"
++)]
++pub fn model_invalidates_cache(disposition: u8) -> bool {
++    let md = if disposition == 0 {
++        cache_policy::MutationDisposition::Applied
++    } else if disposition == 1 {
++        cache_policy::MutationDisposition::NotApplied
++    } else {
++        cache_policy::MutationDisposition::Indeterminate
++    };
++    cache_policy::invalidates_cache(md)
++}
++
++#[lean_rust::model(
++    refines = cache_invalidation_spec::drop_disposition
++)]
++pub fn model_drop_disposition(started: bool, resolved: bool) -> u8 {
++    match cache_policy::drop_disposition(started, resolved) {
++        cache_policy::MutationDisposition::Applied => 0,
++        cache_policy::MutationDisposition::NotApplied => 1,
++        cache_policy::MutationDisposition::Indeterminate => 2,
++    }
++}

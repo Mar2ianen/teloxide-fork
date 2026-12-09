@@ -1,0 +1,85 @@
+name: Regenerate CacheMe Aeneas evidence
+on:
+  push:
+    branches: [verify/cache-me-evidence]
+permissions:
+  contents: read
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  formal-and-executable-oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      TELOXIDE_UTF16_REGRESSION_DIR: ${{ github.workspace }}/crates/teloxide-core/target/test-tmp/utf16-differential-failures
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+      # Reuse only pinned third-party Lake dependencies. Current project proofs,
+      # generated evidence, Rust targets and the executable oracle are rebuilt.
+      - name: Restore pinned Lake dependencies
+        id: lake-dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: formal-lake-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/utf16-verification.yml', 'crates/teloxide-core/lean/lean-toolchain', 'crates/teloxide-core/lean/lake-manifest.json', 'crates/teloxide-core/lean/lakefile.toml') }}-exact
+      - name: Require an exact Lake cache hit or use a clean build
+        if: steps.lake-dependencies.outputs.cache-hit != 'true'
+        run: rm -rf -- crates/teloxide-core/lean/.lake/packages
+
+      - name: Apply exact authored candidate
+        run: |
+          test "$(git rev-parse HEAD^)" = 45eb596ed272d1351353dd43fcbbe514fc3f3aba
+          git apply --index .github/diagnostics/cache-me-port.patch
+          git restore --staged --source=HEAD^ .github/workflows/regenerate-cache-me.yml .github/diagnostics/cache-me-port.patch
+          test "$(git write-tree)" = 1e9104bcd96965d25aafa96d8d120d51f27a51c9
+          git add .github/workflows/regenerate-cache-me.yml .github/diagnostics/cache-me-port.patch
+      - name: Regenerate and validate pinned Aeneas evidence
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            rustc --version
+
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            cargo lean-rust check
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" \
+              "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" \
+              "$GITHUB_WORKSPACE"
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+
+          '
+      - name: Export only generated evidence
+        run: |
+          set -euo pipefail
+          git add -N -- crates/teloxide-core/lean/LeanRustGen/ verification/utf16/lean-rust.lock crates/teloxide-core/lean/External.lean
+          git diff --name-only
+          git diff --name-only | python3 -c 'import sys; p=sys.stdin.read().splitlines(); assert p and all(x.startswith("crates/teloxide-core/lean/LeanRustGen/") or x in ("verification/utf16/lean-rust.lock", "crates/teloxide-core/lean/External.lean") for x in p), p'
+          git diff --binary -- crates/teloxide-core/lean/LeanRustGen/ verification/utf16/lean-rust.lock crates/teloxide-core/lean/External.lean > "$RUNNER_TEMP/generated.patch"
+          sha256sum "$RUNNER_TEMP/generated.patch"
+      - name: Upload generated evidence for review
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cache-me-aeneas
+          path: ${{ runner.temp }}/generated.patch
+          retention-days: 3
+          if-no-files-found: error

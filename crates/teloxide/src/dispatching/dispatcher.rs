@@ -1105,8 +1105,7 @@ async fn handle_update_catching_panics<Err>(
     // Counts the update against the global queued/running limit for as long
     // as this future is alive; dropped together with it, including on a
     // contained handler panic.
-    #[cfg(feature = "update-queue-limit")]
-    _permit: Option<OwnedSemaphorePermit>,
+    #[cfg(feature = "update-queue-limit")] _permit: Option<OwnedSemaphorePermit>,
 ) where
     Err: Send + Sync + 'static,
 {

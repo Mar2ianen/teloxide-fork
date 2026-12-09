@@ -57,8 +57,7 @@ pub struct SuccessfulPayment {
     pub shipping_option_id: Option<String>,
 
     /// Order info provided by the user.
-    #[serde(default)]
-    pub order_info: OrderInfo,
+    pub order_info: Option<OrderInfo>,
 
     /// Telegram payment identifier.
     pub telegram_payment_charge_id: TelegramTransactionId,
@@ -84,5 +83,22 @@ mod tests {
 
         assert_eq!(serde_json::to_string(&telegram_payment_charge_id).unwrap(), json);
         assert_eq!(telegram_payment_charge_id, serde_json::from_str(json).unwrap());
+    }
+    #[test]
+    fn order_info_presence_round_trips() {
+        let base = r#"{"currency":"USD","total_amount":145,"invoice_payload":"p","telegram_payment_charge_id":"tg","provider_payment_charge_id":"prov""#;
+
+        let absent: SuccessfulPayment = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!(absent.order_info, None);
+        assert_eq!(serde_json::to_string(&absent).unwrap(), format!("{base}}}"));
+
+        let empty: SuccessfulPayment =
+            serde_json::from_str(&format!(r#"{base},"order_info":{{}}}} "#)).unwrap();
+        assert_eq!(empty.order_info, Some(OrderInfo::default()));
+        assert!(serde_json::to_string(&empty).unwrap().contains(r#""order_info":{}"#));
+
+        let populated: SuccessfulPayment =
+            serde_json::from_str(&format!(r#"{base},"order_info":{{"name":"Ann"}}}}"#)).unwrap();
+        assert_eq!(populated.order_info.expect("populated").name.as_deref(), Some("Ann"));
     }
 }

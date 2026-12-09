@@ -57,6 +57,41 @@ pub struct PreCheckoutQuery {
     pub shipping_option_id: Option<String>,
 
     /// Order info provided by the user.
-    #[serde(default)]
-    pub order_info: OrderInfo,
+    pub order_info: Option<OrderInfo>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::UserId;
+
+    fn user() -> User {
+        serde_json::from_str(r#"{"id":7,"is_bot":false,"first_name":"Ann"}"#).unwrap()
+    }
+
+    #[test]
+    fn order_info_presence_round_trips() {
+        let base = format!(
+            r#"{{"id":"q1","from":{},"currency":"USD","total_amount":145,"invoice_payload":"p""#,
+            serde_json::to_string(&user()).unwrap()
+        );
+        let _ = UserId(7);
+
+        let absent: PreCheckoutQuery = serde_json::from_str(&format!("{base}}}")).unwrap();
+        assert_eq!(absent.order_info, None);
+        assert_eq!(serde_json::to_string(&absent).unwrap(), format!("{base}}}"));
+
+        let empty: PreCheckoutQuery =
+            serde_json::from_str(&format!(r#"{base},"order_info":{{}}}} "#)).unwrap();
+        assert_eq!(empty.order_info, Some(OrderInfo::default()));
+        assert!(serde_json::to_string(&empty).unwrap().contains(r#""order_info":{}"#));
+
+        let populated: PreCheckoutQuery = serde_json::from_str(&format!(
+            r#"{base},"order_info":{{"name":"Ann","email":"a@example.com"}}}}"#
+        ))
+        .unwrap();
+        let info = populated.order_info.expect("populated order info");
+        assert_eq!(info.name.as_deref(), Some("Ann"));
+        assert_eq!(info.email.as_deref(), Some("a@example.com"));
+    }
 }

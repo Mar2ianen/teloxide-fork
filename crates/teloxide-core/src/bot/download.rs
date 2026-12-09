@@ -87,7 +87,6 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::net::Download as _;
 
     async fn download_with_api_url(api_url: &str, path: &str) -> Result<Vec<u8>, DownloadError> {
         let bot = Bot::new("123:test").set_api_url(api_url.parse().unwrap());

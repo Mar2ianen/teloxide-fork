@@ -42,6 +42,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject invalid outgoing reply-keyboard button styles before sending an HTTP request.
+
 - Do not inject a default parse mode when the corresponding entity list is
   explicitly supplied, even if it is empty. Explicit parse modes are unchanged.
 

@@ -47,6 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `D: Default` bound and legacy behavior; with a nondeterministic `Default`,
   the value returned by that method can differ from the value stored.
 - Render nested message entities in containment order when they share a boundary.
+- Command parsing no longer panics when a literal custom prefix contains
+  whitespace. The plain helper rejects empty command names; both it and
+  derived `BotCommands` reject empty or repeated `@` bot suffixes instead of
+  accepting a truncated address. `WrongBotName` includes the full invalid
+  suffix. The derive still splits arguments using its configured
+  `command_separator`; prefixes that overlap that separator are unchanged.
+
 - Decode `Update::id` through a typed `UpdateId` instead of a JSON value, so
   marker-shaped objects such as
   `{"$serde_json::private::Number":"42"}` are rejected with and without

@@ -1,0 +1,436 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 2336104f..61571be8 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -44,6 +44,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ ### Fixed
+ - `teloxide-core` `Percentage` deserialization now rejects values outside the
+   documented `0..=100` range.
++- `teloxide-core` now serializes the required `date: 0` discriminator for
++  inaccessible messages, so `MaybeInaccessibleMessage` round-trips.
+ - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no
+   renderable entities. Do not pre-escape text passed to `Renderer`.
+ - Command help no longer panics when the `get_me` response omits the bot username.
+diff --git a/crates/teloxide-core/CHANGELOG.md b/crates/teloxide-core/CHANGELOG.md
+index 66b5337b..061fb56f 100644
+--- a/crates/teloxide-core/CHANGELOG.md
++++ b/crates/teloxide-core/CHANGELOG.md
+@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+   `0..=100` range instead of bypassing the invariant enforced by `from_u8`
+   and `TryFrom<u8>`.
+ 
++- Serialize the required `date: 0` discriminator for `InaccessibleMessage`, so
++  `MaybeInaccessibleMessage` and the messages containing it round-trip.
++
+ - A cancelled read from a cloned reader-backed `InputFile` now returns an I/O
+   error to the other uploads instead of leaving them pending. The last clone
+   also reuses an already buffered upload instead of reading again from EOF.
+diff --git a/crates/teloxide-core/lean/Proofs/AxiomAudit.lean b/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+index 86d45aa4..fa40a581 100644
+--- a/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
++++ b/crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+@@ -20,6 +20,7 @@ import Proofs.HelpUsername
+ import Proofs.PollingSubscription
+ import Proofs.RendererLiteralPolicy
+ import Proofs.Percentage
++import Proofs.InaccessibleMessage
+ import Spec.RendererLiteral
+ import Spec.NedoBotUnblock
+ 
+@@ -32,7 +33,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
+     `Proofs.CommandName,
+     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
+     `Spec.PollingSubscription, `Proofs.PollingSubscription,
+-    `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage]
++    `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage]
+ 
+ private def utf16TheoremEnvironmentMarker
+     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
+diff --git a/crates/teloxide-core/lean/Proofs/InaccessibleMessage.lean b/crates/teloxide-core/lean/Proofs/InaccessibleMessage.lean
+new file mode 100644
+index 00000000..1362aa40
+--- /dev/null
++++ b/crates/teloxide-core/lean/Proofs/InaccessibleMessage.lean
+@@ -0,0 +1,15 @@
++import LeanRustGen.Obligation.teloxide_utf16_verification
++
++open Aeneas Aeneas.Std Result
++
++namespace teloxide_utf16_verification
++
++unseal Result in
++@[utf16_audit]
++theorem model_inaccessible_message.proof.refines :
++    model_inaccessible_message.obligation.refines := by
++  intro timestamp
++  simp [model_inaccessible_message, inaccessible_message_policy.is_inaccessible,
++    inaccessible_message_policy.INACCESSIBLE_DATE, inaccessible_message_spec.is_inaccessible]
++
++end teloxide_utf16_verification
+\ No newline at end of file
+diff --git a/crates/teloxide-core/src/codegen/schema_check/rust_types_check_codegen.rs b/crates/teloxide-core/src/codegen/schema_check/rust_types_check_codegen.rs
+index ccf0e5ec..8a65cbc3 100644
+--- a/crates/teloxide-core/src/codegen/schema_check/rust_types_check_codegen.rs
++++ b/crates/teloxide-core/src/codegen/schema_check/rust_types_check_codegen.rs
+@@ -953,7 +953,7 @@ mod tests {
+         exceptions.extend(vec![
+             // file_size has a fallback
+             Exception::IgnoreFieldRequiredName { field_name: "file_size".to_owned() },
+-            // It doesn't exist in InaccessibleMessage because its always 0
++            // It is not a struct field: the wire value is the constant 0 discriminator
+             Exception::IgnoreFieldRequiredObjectName {
+                 object: "MaybeInaccessibleMessage".to_owned(),
+                 field_name: "date".to_owned(),
+@@ -1012,7 +1012,7 @@ mod tests {
+                 object: "User".to_owned(),
+                 field_name: "supports_inline_queries".to_owned(),
+             },
+-            // Date is always 0, so we omit it
++            // Date is the constant 0 wire discriminator, not a struct field
+             Exception::IgnoreObjectField {
+                 object: "InaccessibleMessage".to_owned(),
+                 field_name: "date".to_owned(),
+diff --git a/crates/teloxide-core/src/types.rs b/crates/teloxide-core/src/types.rs
+index e5b433d1..52629878 100644
+--- a/crates/teloxide-core/src/types.rs
++++ b/crates/teloxide-core/src/types.rs
+@@ -303,6 +303,7 @@ mod giveaway_completed;
+ mod giveaway_created;
+ mod giveaway_winners;
+ mod inaccessible_message;
++mod inaccessible_message_policy;
+ mod inline_keyboard_button;
+ mod inline_keyboard_markup;
+ mod inline_query_results_button;
+diff --git a/crates/teloxide-core/src/types/inaccessible_message.rs b/crates/teloxide-core/src/types/inaccessible_message.rs
+index dfda88bb..446fe0e3 100644
+--- a/crates/teloxide-core/src/types/inaccessible_message.rs
++++ b/crates/teloxide-core/src/types/inaccessible_message.rs
+@@ -1,10 +1,11 @@
+-use serde::{Deserialize, Serialize};
++use serde::{Deserialize, Serialize, Serializer};
+ 
++use super::inaccessible_message_policy;
+ use crate::types::{Chat, MessageId};
+ 
+ /// This object describes a message that was deleted or is otherwise
+ /// inaccessible to the bot.
+-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++#[derive(Clone, Debug, PartialEq, Deserialize)]
+ #[cfg_attr(test, derive(schemars::JsonSchema))]
+ pub struct InaccessibleMessage {
+     /// Chat the message belonged to
+@@ -13,3 +14,69 @@ pub struct InaccessibleMessage {
+     #[serde(flatten)]
+     pub message_id: MessageId,
+ }
++
++/// Constant `date` discriminator required by the Bot API wire format.
++#[derive(Serialize)]
++struct InaccessibleMessageWire<'a> {
++    chat: &'a Chat,
++    #[serde(flatten)]
++    message_id: MessageId,
++    date: i64,
++}
++
++impl Serialize for InaccessibleMessage {
++    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
++    where
++        S: Serializer,
++    {
++        InaccessibleMessageWire {
++            chat: &self.chat,
++            message_id: self.message_id,
++            date: inaccessible_message_policy::INACCESSIBLE_DATE,
++        }
++        .serialize(serializer)
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use serde_json::Value;
++
++    use super::*;
++
++    fn inaccessible_json() -> &'static str {
++        r#"{
++            "chat": {
++                "id": 42,
++                "first_name": "Вадим Игоревич",
++                "last_name": "Сырцев",
++                "username": "syrtcevvi",
++                "type": "private"
++            },
++            "message_id": 4,
++            "date": 0
++        }"#
++    }
++
++    #[test]
++    fn serialization_emits_the_zero_date_discriminator() {
++        let message: InaccessibleMessage = serde_json::from_str(inaccessible_json()).unwrap();
++        let encoded = serde_json::to_value(&message).unwrap();
++
++        assert_eq!(encoded["date"], 0);
++        assert_eq!(encoded["message_id"], 4);
++        assert_eq!(encoded["chat"]["id"], 42);
++    }
++
++    #[test]
++    fn json_round_trip_preserves_the_message() {
++        let message: InaccessibleMessage = serde_json::from_str(inaccessible_json()).unwrap();
++        let encoded = serde_json::to_string(&message).unwrap();
++        let decoded: InaccessibleMessage = serde_json::from_str(&encoded).unwrap();
++
++        assert_eq!(decoded, message);
++
++        let encoded: Value = serde_json::from_str(&encoded).unwrap();
++        assert_eq!(encoded.as_object().unwrap().len(), 3, "unexpected field set {encoded}");
++    }
++}
+diff --git a/crates/teloxide-core/src/types/inaccessible_message_policy.rs b/crates/teloxide-core/src/types/inaccessible_message_policy.rs
+new file mode 100644
+index 00000000..36f32185
+--- /dev/null
++++ b/crates/teloxide-core/src/types/inaccessible_message_policy.rs
+@@ -0,0 +1,15 @@
++//! Wire rule distinguishing inaccessible messages from regular ones.
++//!
++//! Telegram describes a deleted or otherwise inaccessible message with the same
++//! object shape as a regular message whose `date` is zero, so the discriminator
++//! is part of the encoded message rather than a separate field set. Both the
++//! decoder and the encoder consult this policy so they cannot drift apart.
++
++/// The `date` value Telegram uses for an inaccessible message.
++pub(crate) const INACCESSIBLE_DATE: i64 = 0;
++
++/// Returns whether a message `date` denotes an inaccessible message.
++#[must_use]
++pub(crate) fn is_inaccessible(timestamp: i64) -> bool {
++    timestamp == INACCESSIBLE_DATE
++}
+diff --git a/crates/teloxide-core/src/types/maybe_inaccessible_message.rs b/crates/teloxide-core/src/types/maybe_inaccessible_message.rs
+index 5195a66b..ec8420cf 100644
+--- a/crates/teloxide-core/src/types/maybe_inaccessible_message.rs
++++ b/crates/teloxide-core/src/types/maybe_inaccessible_message.rs
+@@ -1,5 +1,6 @@
+ use serde::{Deserialize, Serialize};
+ 
++use super::inaccessible_message_policy;
+ use crate::types::{Chat, InaccessibleMessage, Message, MessageId};
+ 
+ /// This object describes a message that can be inaccessible to the bot. It can
+@@ -47,7 +48,7 @@ impl<'de> Deserialize<'de> for MaybeInaccessibleMessage {
+         let message: Message = Message::deserialize(deserializer)?;
+ 
+         // Thank you, TBA 7.0 authors!
+-        if message.date.timestamp() == 0 {
++        if inaccessible_message_policy::is_inaccessible(message.date.timestamp()) {
+             return Ok(MaybeInaccessibleMessage::Inaccessible(InaccessibleMessage {
+                 chat: message.chat,
+                 message_id: message.id,
+@@ -98,4 +99,62 @@ mod tests {
+         assert!(regular_message.is_ok());
+         assert!(matches!(regular_message.unwrap(), MaybeInaccessibleMessage::Regular(_)));
+     }
++
++    const INACCESSIBLE_MESSAGE: &str = r#"{
++        "chat": {"id": 42, "first_name": "Вадим", "type": "private"},
++        "message_id": 4,
++        "date": 0
++    }"#;
++
++    const REGULAR_MESSAGE: &str = r#"{
++        "chat": {"id": 42, "first_name": "Вадим", "type": "private"},
++        "message_id": 4,
++        "date": 1567927221
++    }"#;
++
++    #[test]
++    fn inaccessible_variant_round_trips_with_the_zero_date() {
++        let message: MaybeInaccessibleMessage = serde_json::from_str(INACCESSIBLE_MESSAGE).unwrap();
++        assert!(matches!(message, MaybeInaccessibleMessage::Inaccessible(_)));
++
++        let encoded = serde_json::to_value(&message).unwrap();
++        assert_eq!(encoded["date"], 0);
++
++        let decoded: MaybeInaccessibleMessage = serde_json::from_value(encoded).unwrap();
++        assert_eq!(decoded, message);
++    }
++
++    #[test]
++    fn regular_variant_round_trips_without_changing_the_date() {
++        let message: MaybeInaccessibleMessage = serde_json::from_str(REGULAR_MESSAGE).unwrap();
++        assert!(matches!(message, MaybeInaccessibleMessage::Regular(_)));
++
++        let encoded = serde_json::to_value(&message).unwrap();
++        assert_eq!(encoded["date"], 1567927221);
++
++        let decoded: MaybeInaccessibleMessage = serde_json::from_value(encoded).unwrap();
++        assert_eq!(decoded, message);
++    }
++
++    #[test]
++    fn callback_query_round_trips_an_inaccessible_message() {
++        let json = format!(
++            r#"{{
++                "id": "4382bfdd79f20cd826",
++                "from": {{"id": 42, "is_bot": false, "first_name": "Вадим"}},
++                "message": {INACCESSIBLE_MESSAGE},
++                "chat_instance": "-9223372036854775808",
++                "data": "button"
++            }}"#
++        );
++
++        let query: crate::types::CallbackQuery = serde_json::from_str(&json).unwrap();
++        assert!(matches!(query.message, Some(MaybeInaccessibleMessage::Inaccessible(_))));
++
++        let encoded = serde_json::to_value(&query).unwrap();
++        assert_eq!(encoded["message"]["date"], 0);
++
++        let decoded: crate::types::CallbackQuery = serde_json::from_value(encoded).unwrap();
++        assert_eq!(decoded, query);
++    }
+ }
+diff --git a/crates/teloxide/tests/inaccessible_message_serde_contract.rs b/crates/teloxide/tests/inaccessible_message_serde_contract.rs
+new file mode 100644
+index 00000000..6d77a4dd
+--- /dev/null
++++ b/crates/teloxide/tests/inaccessible_message_serde_contract.rs
+@@ -0,0 +1,53 @@
++#![cfg(feature = "cbor-serializer")]
++
++use serde_cbor::{from_slice, to_vec, Value};
++use teloxide::types::{InaccessibleMessage, MaybeInaccessibleMessage};
++
++const INACCESSIBLE_MESSAGE: &str = r#"{
++    "chat": {"id": 42, "first_name": "Вадим", "type": "private"},
++    "message_id": 4,
++    "date": 0
++}"#;
++
++const REGULAR_MESSAGE: &str = r#"{
++    "chat": {"id": 42, "first_name": "Вадим", "type": "private"},
++    "message_id": 4,
++    "date": 1567927221
++}"#;
++
++fn date_of(value: &Value) -> Option<i128> {
++    match value {
++        Value::Map(entries) => entries.iter().find_map(|(key, value)| match (key, value) {
++            (Value::Text(name), Value::Integer(date)) if name == "date" => Some(*date),
++            _ => None,
++        }),
++        _ => None,
++    }
++}
++
++#[test]
++fn inaccessible_message_cbor_round_trips_with_the_zero_date() {
++    let message: InaccessibleMessage = serde_json::from_str(INACCESSIBLE_MESSAGE).unwrap();
++    let wire = to_vec(&message).unwrap();
++
++    assert_eq!(date_of(&from_slice::<Value>(&wire).unwrap()), Some(0));
++    assert_eq!(from_slice::<InaccessibleMessage>(&wire).unwrap(), message);
++}
++
++#[test]
++fn inaccessible_variant_cbor_round_trips_with_the_zero_date() {
++    let message: MaybeInaccessibleMessage = serde_json::from_str(INACCESSIBLE_MESSAGE).unwrap();
++    let wire = to_vec(&message).unwrap();
++
++    assert_eq!(date_of(&from_slice::<Value>(&wire).unwrap()), Some(0));
++    assert_eq!(from_slice::<MaybeInaccessibleMessage>(&wire).unwrap(), message);
++}
++
++#[test]
++fn regular_variant_cbor_round_trips_without_changing_the_date() {
++    let message: MaybeInaccessibleMessage = serde_json::from_str(REGULAR_MESSAGE).unwrap();
++    let wire = to_vec(&message).unwrap();
++
++    assert_eq!(date_of(&from_slice::<Value>(&wire).unwrap()), Some(1567927221));
++    assert_eq!(from_slice::<MaybeInaccessibleMessage>(&wire).unwrap(), message);
++}
+diff --git a/scripts/check_utf16_source_link.py b/scripts/check_utf16_source_link.py
+index 97927410..719708f9 100755
+--- a/scripts/check_utf16_source_link.py
++++ b/scripts/check_utf16_source_link.py
+@@ -9,6 +9,10 @@ from pathlib import Path
+ 
+ 
+ EXPECTED_LINKS = {
++    "inaccessible_message_policy.rs": (
++        "../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs",
++        "crates/teloxide-core/src/types/inaccessible_message_policy.rs",
++    ),
+     "polling_subscription.rs": (
+         "../../../crates/teloxide/src/update_listeners/polling/subscription.rs",
+         "crates/teloxide/src/update_listeners/polling/subscription.rs",
+diff --git a/verification/utf16/expected-lean-axioms.toml b/verification/utf16/expected-lean-axioms.toml
+index 137ff96f..8cdba5c7 100644
+--- a/verification/utf16/expected-lean-axioms.toml
++++ b/verification/utf16/expected-lean-axioms.toml
+@@ -441,3 +441,7 @@ axioms = ["propext", "Classical.choice", "Quot.sound"]
+ [[theorem]]
+ name = "teloxide_utf16_verification.model_percentage_checked_value.proof.refines"
+ axioms = ["propext", "Classical.choice", "Quot.sound"]
++
++[[theorem]]
++name = "teloxide_utf16_verification.model_inaccessible_message.proof.refines"
++axioms = ["propext", "Classical.choice", "Quot.sound"]
+diff --git a/verification/utf16/expected-obligations.toml b/verification/utf16/expected-obligations.toml
+index 9fe928a2..48e977f3 100644
+--- a/verification/utf16/expected-obligations.toml
++++ b/verification/utf16/expected-obligations.toml
+@@ -325,3 +325,14 @@ items = [
+ label = "refines"
+ spec = "percentage_spec.checked_value"
+ axioms = ["propext", "Classical.choice", "Quot.sound"]
++
++[[obligation]]
++rust_model = "crate::model_inaccessible_message"
++lean_model = "teloxide_utf16_verification.model_inaccessible_message"
++items = [
++  "crate::inaccessible_message_policy::is_inaccessible",
++  "crate::model_inaccessible_message",
++]
++label = "refines"
++spec = "inaccessible_message_spec.is_inaccessible"
++axioms = ["propext", "Classical.choice", "Quot.sound"]
+diff --git a/verification/utf16/src/inaccessible_message_policy.rs b/verification/utf16/src/inaccessible_message_policy.rs
+new file mode 120000
+index 00000000..8dec804a
+--- /dev/null
++++ b/verification/utf16/src/inaccessible_message_policy.rs
+@@ -0,0 +1 @@
++../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs
+\ No newline at end of file
+diff --git a/verification/utf16/src/lib.rs b/verification/utf16/src/lib.rs
+index e1e0601b..5ac22b1c 100644
+--- a/verification/utf16/src/lib.rs
++++ b/verification/utf16/src/lib.rs
+@@ -675,3 +675,22 @@ lean_rust::lean! {
+ pub fn model_percentage_checked_value(value: u8) -> Option<u8> {
+     percentage_policy::checked_value(value)
+ }
++
++#[path = "inaccessible_message_policy.rs"]
++mod inaccessible_message_policy;
++
++lean_rust::lean! {
++    #[lean(imports = ["Aeneas"])]
++    pub mod inaccessible_message_spec;
++    r#"
++    open Aeneas Aeneas.Std
++
++    -- Telegram marks a deleted or otherwise inaccessible message with date 0.
++    def is_inaccessible (timestamp : I64) : Bool := timestamp = 0#i64
++    "#
++}
++
++#[lean_rust::model(refines = inaccessible_message_spec::is_inaccessible)]
++pub fn model_inaccessible_message(timestamp: i64) -> bool {
++    inaccessible_message_policy::is_inaccessible(timestamp)
++}

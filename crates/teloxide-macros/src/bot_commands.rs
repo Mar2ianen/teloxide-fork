@@ -12,12 +12,13 @@ use syn::{ext::IdentExt, DeriveInput};
 /// and a caller-local `teloxide` module cannot shadow the absolute path.
 fn teloxide_crate_path() -> TokenStream {
     match proc_macro_crate::crate_name("teloxide") {
-        Ok(proc_macro_crate::FoundCrate::Itself) => quote!(crate),
+        // The package also contains examples and doctests, where `crate`
+        // is not the library. The library provides this same absolute alias.
+        Ok(proc_macro_crate::FoundCrate::Itself) | Err(_) => quote!(::teloxide),
         Ok(proc_macro_crate::FoundCrate::Name(name)) => {
             let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
             quote!(::#ident)
         }
-        Err(_) => quote!(::teloxide),
     }
 }
 

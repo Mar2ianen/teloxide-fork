@@ -1,0 +1,150 @@
+name: Clippy diagnostic archive
+
+on:
+  push:
+    branches: [audit/clippy-next-493dbca5]
+  pull_request:
+    paths:
+      - .github/workflows/clippy-diagnostic-audit.yml
+      - .github/audit/clippy-diagnostic.py
+
+permissions:
+  contents: read
+
+concurrency:
+  group: clippy-diagnostic-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  AUDIT_SHA: 493dbca5ea3b08cfd5acd0023837ffe7f35c8b1e
+
+jobs:
+  audit:
+    if: github.ref_name == 'audit/clippy-next-493dbca5' || (github.head_ref == 'audit/clippy-next-493dbca5' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - {package: teloxide-core, part: 0, total: 6}
+          - {package: teloxide-core, part: 1, total: 6}
+          - {package: teloxide-core, part: 2, total: 6}
+          - {package: teloxide-core, part: 3, total: 6}
+          - {package: teloxide-core, part: 4, total: 6}
+          - {package: teloxide-core, part: 5, total: 6}
+          - {package: teloxide-macros, part: 0, total: 1}
+          - {package: teloxide, part: 0, total: 12}
+          - {package: teloxide, part: 1, total: 12}
+          - {package: teloxide, part: 2, total: 12}
+          - {package: teloxide, part: 3, total: 12}
+          - {package: teloxide, part: 4, total: 12}
+          - {package: teloxide, part: 5, total: 12}
+          - {package: teloxide, part: 6, total: 12}
+          - {package: teloxide, part: 7, total: 12}
+          - {package: teloxide, part: 8, total: 12}
+          - {package: teloxide, part: 9, total: 12}
+          - {package: teloxide, part: 10, total: 12}
+          - {package: teloxide, part: 11, total: 12}
+    name: Clippy ${{ matrix.package }} ${{ matrix.part }}
+    env:
+      AUDIT_PACKAGE: ${{ matrix.package }}
+      AUDIT_SHARD: ${{ matrix.part }}
+      AUDIT_TOTAL: ${{ matrix.total }}
+      CARGO_TERM_COLOR: never
+      CARGO_INCREMENTAL: 0
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      RUSTFLAGS: "--cfg CI_REDIS --cfg CI_POSTGRES"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.AUDIT_SHA }}
+          path: source
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+          components: clippy, rustfmt
+      - name: Install pinned cargo-hack
+        working-directory: source
+        run: cargo +stable install cargo-hack --version 0.6.44 --locked
+      - name: Enumerate with cargo-hack and record every compiler invocation
+        working-directory: source
+        env:
+          AUDIT_OUT: ${{ runner.temp }}/clippy-report
+        run: python3 -B ../harness/.github/audit/clippy-diagnostic.py
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: clippy-shard-${{ matrix.package }}-${{ matrix.part }}
+          path: ${{ runner.temp }}/clippy-report
+          if-no-files-found: warn
+          retention-days: 7
+
+  bundle:
+    if: always() && (github.ref_name == 'audit/clippy-next-493dbca5' || github.head_ref == 'audit/clippy-next-493dbca5')
+    needs: audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          path: report
+          pattern: clippy-shard-*
+      - name: Make a single diagnostic archive and coverage index
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import collections, json, os, pathlib
+          root = pathlib.Path('report')
+          root.mkdir(exist_ok=True)
+          expected = {(pkg,i) for pkg,n in [('teloxide-core',6),('teloxide-macros',1),('teloxide',12)] for i in range(n)}
+          found = set()
+          plans, records, statuses = {}, {}, collections.Counter()
+          for f in sorted(root.glob('clippy-shard-*/environment.json')):
+              env = json.loads(f.read_text())
+              pkg = env['package']
+              assert env['commit'] == os.environ['AUDIT_SHA'], env['commit']
+              p = f.with_name('plan.json')
+              if p.exists():
+                  plan = json.loads(p.read_text())
+                  if pkg in plans:
+                      assert plan == plans[pkg], f'inconsistent plan in {p}'
+                  plans[pkg] = plan
+              rr = f.with_name('results.json')
+              if rr.exists():
+                  assert (pkg,env['shard']) not in found
+                  found.add((pkg,env['shard']))
+                  for r in json.loads(rr.read_text()):
+                      key = (pkg,r['id'])
+                      assert key not in records
+                      records[key] = {'crate':pkg,'report_folder':f.parent.name,**r}
+                      statuses[r['status']] += 1
+          actual = list(records.values())
+          missing = [{'crate':pkg,**p} for pkg,plan in plans.items() for p in plan if (pkg,p['id']) not in records]
+          for name,data in {
+            'index.json': {'commit':os.environ['AUDIT_SHA'],'status_counts':dict(statuses),
+                           'plans':{p:len(x) for p,x in plans.items()},
+                           'missing_shards':sorted(expected-found),'missing_planned_configurations':missing,
+                           'coverage_limit':'Full cargo-hack feature powersets only for core and macros. Teloxide: depth <= 2 and explicit larger profiles.'},
+            'all-runs.json': actual,
+            'non-success.json': [r for r in actual if r['status']!='ok'],
+            'compiler-errors.json': [r for r in actual if r['status']=='compiler_error'],
+          }.items():
+              (root/name).write_text(json.dumps(data,ensure_ascii=False,indent=2)+'\n')
+          print((root/'index.json').read_text()[:10000])
+          PY
+          tar --zstd -cf "teloxide-clippy-${AUDIT_SHA:0:8}.tar.zst" -C report .
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: teloxide-clippy-diagnostics-${{ env.AUDIT_SHA }}
+          path: teloxide-clippy-*.tar.zst
+          if-no-files-found: error
+          retention-days: 14

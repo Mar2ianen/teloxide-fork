@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Decode the existing `InputMessageContent::Rich` variant without changing
+  the decoding of the other content forms or adding public nested deserializers.
+
 - `ChatAction::ChooseSticker` (teloxide-core) completes the documented
   `sendChatAction` action set.
 

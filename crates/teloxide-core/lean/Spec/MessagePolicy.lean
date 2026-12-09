@@ -5,7 +5,9 @@ import Spec.AxiomAudit
 Executable policy specification for message discriminator selection and
 variant-specific ownership. The Rust helpers extracted into this file are
 used by the production `MessageKind` parser; string-to-code mapping and Serde
-payload parsing remain outside this pure policy boundary.
+payload parsing remain outside this pure policy boundary. Input-content
+classification proves selection from the eight already-derived shape flags;
+field-name interpretation and Serde decoding remain outside that boundary.
 -/
 
 namespace Teloxide.MessagePolicy
@@ -28,6 +30,144 @@ def voice : U8 := 20#u8
 /-- The slot a discriminator may be written to, or `none` for a full buffer. -/
 def discriminatorSlot (bufferLen count : Usize) : Option Usize :=
   if count < bufferLen then some count else none
+
+def inputContentShapeIndices (shapes : List Bool) : List Nat :=
+  (List.range shapes.length).filter (fun index => (shapes[index]?).getD false)
+
+@[utf16_audit]
+private theorem range_succ_as_map (length : Nat) :
+    List.range (length + 1) = 0 :: (List.range length).map Nat.succ := by
+  induction length with
+  | zero => simp
+  | succ length ih =>
+      calc
+        List.range (Nat.succ length + 1) =
+            List.range (length + 1) ++ [length + 1] := by
+          rw [show Nat.succ length + 1 = (length + 1) + 1 by rfl, List.range_succ]
+        _ = (0 :: (List.range length).map Nat.succ) ++ [length + 1] := by rw [ih]
+        _ = 0 :: ((List.range length).map Nat.succ ++ [length + 1]) := by rfl
+        _ = 0 :: (List.range (length + 1)).map Nat.succ := by
+          rw [List.range_succ]
+          simp [List.map_append]
+
+@[utf16_audit]
+private theorem filter_map_succ (present : Bool) (shapes : List Bool)
+    (indices : List Nat) :
+    (indices.map Nat.succ).filter (fun index => ((present :: shapes)[index]?).getD false) =
+      (indices.filter (fun index => (shapes[index]?).getD false)).map Nat.succ := by
+  induction indices with
+  | nil => rfl
+  | cons index indices ih =>
+      simp only [List.map_cons, List.filter_cons]
+      by_cases h : (shapes[index]?).getD false = true <;> simp [h, ih]
+
+def inputContentShapeCode (index : Nat) : U8 :=
+  match index with
+  | 0 => 1#u8
+  | 1 => 2#u8
+  | 2 => 3#u8
+  | 3 => 4#u8
+  | 4 => 5#u8
+  | 5 => 6#u8
+  | 6 => 7#u8
+  | 7 => 8#u8
+  | _ => 255#u8
+
+@[utf16_audit]
+theorem inputContentShapeIndices_cons (present : Bool) (shapes : List Bool) :
+    inputContentShapeIndices (present :: shapes) =
+      (if present then [0] else []) ++
+      (inputContentShapeIndices shapes).map Nat.succ := by
+  unfold inputContentShapeIndices
+  simp only [List.length_cons]
+  rw [range_succ_as_map]
+  cases present <;> simp [filter_map_succ]
+
+/-- Selects a unique present shape by its position, rejecting multiple
+present shapes and preserving an already-selected code. This list-based
+semantics is independent of the extracted slice loop. -/
+def selectInputContentShapeLoopSpec
+    (shapes : List Bool) (selected : U8) (index : Nat) : U8 :=
+  match inputContentShapeIndices shapes with
+  | [] => selected
+  | [offset] =>
+      if selected = 0#u8 then inputContentShapeCode (index + offset) else 255#u8
+  | _ => 255#u8
+
+@[utf16_audit]
+theorem selectInputContentShapeLoopSpec_cons_false
+    (shapes : List Bool) (selected : U8) (index : Nat) :
+    selectInputContentShapeLoopSpec (false :: shapes) selected index =
+      selectInputContentShapeLoopSpec shapes selected (index + 1) := by
+  unfold selectInputContentShapeLoopSpec
+  rw [inputContentShapeIndices_cons]
+  cases hindices : inputContentShapeIndices shapes with
+      | nil => simp
+      | cons offset rest =>
+          cases rest with
+          | nil =>
+              by_cases hselected : selected = 0#u8
+              · simp [hselected]
+                congr 1
+                calc
+                  index + (offset + 1) = (index + offset) + 1 := by
+                    rw [← Nat.add_assoc]
+                  _ = index + 1 + offset := by
+                    rw [Nat.add_right_comm]
+              · simp [hselected]
+          | cons next rest =>
+               simp [List.map_cons]
+
+@[utf16_audit]
+theorem selectInputContentShapeLoopSpec_cons_true
+    (shapes : List Bool) (selected : U8) (index : Nat) :
+    selectInputContentShapeLoopSpec (true :: shapes) selected index =
+      if selected = 0#u8 then
+        if inputContentShapeIndices shapes = [] then inputContentShapeCode index else 255#u8
+      else 255#u8 := by
+  unfold selectInputContentShapeLoopSpec
+  rw [inputContentShapeIndices_cons]
+  cases hindices : inputContentShapeIndices shapes with
+  | nil => simp
+  | cons offset rest => simp
+
+@[utf16_audit]
+private theorem inputContentShapeCode_ne_zero (index : Nat) :
+    inputContentShapeCode index ≠ 0#u8 := by
+  unfold inputContentShapeCode
+  split <;> decide
+
+@[utf16_audit]
+theorem selectInputContentShapeLoopSpec_cons_true_from_zero
+    (shapes : List Bool) (index : Nat) :
+    selectInputContentShapeLoopSpec (true :: shapes) 0#u8 index =
+      selectInputContentShapeLoopSpec shapes (inputContentShapeCode index) (index + 1) := by
+  rw [selectInputContentShapeLoopSpec_cons_true]
+  cases hindices : inputContentShapeIndices shapes with
+  | nil => simp [selectInputContentShapeLoopSpec, hindices]
+  | cons offset rest =>
+      have hcode := inputContentShapeCode_ne_zero index
+      cases rest with
+      | nil => simp [selectInputContentShapeLoopSpec, hindices, hcode]
+      | cons next rest => simp [selectInputContentShapeLoopSpec, hindices]
+
+/-- Selects the sole present input-content shape from eight independently
+derived presence flags. Zero means no recognized shape; 255 means ambiguous
+shape input or a malformed flag vector. -/
+def selectInputContentShape (shapes : List Bool) : U8 :=
+  if shapes.length != 8 then
+    255#u8
+  else
+    match inputContentShapeIndices shapes with
+    | [] => 0#u8
+    | [index] => inputContentShapeCode index
+    | _ => 255#u8
+
+/-- Only one-member maps from human-readable inputs are eligible for
+serde_json's arbitrary-precision number reconstruction convention. -/
+def shouldAttemptJsonNumberReconstruction
+    (humanReadable : Bool) (memberCount : Usize) : Bool :=
+  if humanReadable then decide (memberCount = 1#usize) else false
 
 def animationDocumentPair (left right : U8) : Bool :=
   (left == animation && right == document) ||
@@ -109,6 +249,30 @@ def fieldIsOwned (selected field : U8) : Bool :=
       | 1#8#uscalar | 9#8#uscalar | 10#8#uscalar | 18#8#uscalar => true
       | _ => false
     | _ => false
+
+@[utf16_audit]
+theorem input_content_shape_none :
+    selectInputContentShape (List.replicate 8 false) = 0#u8 := by
+  decide
+
+@[utf16_audit]
+theorem input_content_shape_codes :
+    selectInputContentShape [true, false, false, false, false, false, false, false] = 1#u8 ∧
+    selectInputContentShape [false, true, false, false, false, false, false, false] = 2#u8 ∧
+    selectInputContentShape [false, false, true, false, false, false, false, false] = 3#u8 ∧
+    selectInputContentShape [false, false, false, true, false, false, false, false] = 4#u8 ∧
+    selectInputContentShape [false, false, false, false, true, false, false, false] = 5#u8 ∧
+    selectInputContentShape [false, false, false, false, false, true, false, false] = 6#u8 ∧
+    selectInputContentShape [false, false, false, false, false, false, true, false] = 7#u8 ∧
+    selectInputContentShape [false, false, false, false, false, false, false, true] = 8#u8 := by
+  decide
+
+@[utf16_audit]
+theorem input_content_shape_conflicts :
+    selectInputContentShape [true, true, false, false, false, false, false, false] = 255#u8 ∧
+    selectInputContentShape [false, false, true, false, true, false, false, false] = 255#u8 ∧
+    selectInputContentShape (List.replicate 7 false) = 255#u8 := by
+  decide
 
 @[utf16_audit]
 theorem animation_document_alias_order :

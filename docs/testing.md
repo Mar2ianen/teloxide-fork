@@ -157,6 +157,14 @@ treated as a shrunk counterexample. The formal verification workflow uploads
 these JSON records for 14 days when a job fails, so runner cleanup does not
 erase a minimized mismatch.
 
+The standalone Rich input decoder is exercised through
+`InputMessageContent` in JSON (including `arbitrary_precision`) and native
+CBOR. Tests cover late tagged blocks, conflicting envelope shapes, numeric
+fields, and the unchanged legacy RON and nested inline-location paths. Local
+uploads and multipart `attach://` references cannot be reconstituted from a
+standalone input object. Lossless Rich decoding through serde-buffered
+`InlineQueryResult` remains separate from this change.
+
 The Aeneas extraction harness is an isolated Cargo workspace. It imports the
 production UTF-16 lookup, actor-wire, and message-dispatch policy helpers
 through source symlinks and keeps Lean/Charon/Aeneas dependencies out of normal

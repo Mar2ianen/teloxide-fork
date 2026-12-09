@@ -1,6 +1,79 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::types::{InputFile, InputFileLike, MessageEntity, ParseMode, Seconds};
+
+pub(super) struct WireFileReference(InputFile);
+
+impl<'de> Deserialize<'de> for WireFileReference {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        super::input_file::deserialize_file_reference(deserializer).map(Self)
+    }
+}
+
+impl From<WireFileReference> for InputFile {
+    fn from(value: WireFileReference) -> Self {
+        value.0
+    }
+}
+
+#[derive(Default)]
+pub(super) struct WireOptionalFileReference(Option<InputFile>);
+
+impl<'de> Deserialize<'de> for WireOptionalFileReference {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        super::input_file::deserialize_optional_file_reference(deserializer).map(Self)
+    }
+}
+
+impl From<WireOptionalFileReference> for Option<InputFile> {
+    fn from(value: WireOptionalFileReference) -> Self {
+        value.0
+    }
+}
+
+macro_rules! input_media_wire {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident => $wire:ident {
+            $(
+                $(#[$field_meta:meta])*
+                pub $field:ident: $ty:ty => $wire_ty:ty
+            ),* $(,)?
+        }
+    ) => {
+        $(#[$meta])*
+        #[derive(Clone, Debug, PartialEq, Serialize)]
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub struct $name {
+            $(
+                $(#[$field_meta])*
+                pub $field: $ty,
+            )*
+        }
+
+        #[derive(Deserialize)]
+        pub(super) struct $wire {
+            $(
+                $(#[$field_meta])*
+                pub $field: $wire_ty,
+            )*
+        }
+
+        impl From<$wire> for $name {
+            fn from(wire: $wire) -> Self {
+                Self {
+                    $($field: wire.$field.into(),)*
+                }
+            }
+        }
+    };
+}
 
 /// This object represents the content of a media message to be sent.
 ///
@@ -108,38 +181,38 @@ impl InputFileLike for InputMediaDocument {
     }
 }
 
-/// Represents a photo to be sent.
-///
-/// [The official docs](https://core.telegram.org/bots/api#inputmediaphoto).
-#[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputMediaPhoto {
-    /// File to send.
-    pub media: InputFile,
-
-    /// Caption of the photo to be sent, 0-1024 characters.
-    pub caption: Option<String>,
-
-    /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
-    /// italic, fixed-width text or inline URLs] in the media caption.
+input_media_wire! {
+    /// Represents a photo to be sent.
     ///
-    /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
-    /// [HTML]: https://core.telegram.org/bots/api#html-style
-    /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
-    pub parse_mode: Option<ParseMode>,
+    /// [The official docs](https://core.telegram.org/bots/api#inputmediaphoto).
+    #[serde_with::skip_serializing_none]
+    pub struct InputMediaPhoto => WireInputMediaPhoto {
+        /// File to send.
+        pub media: InputFile => WireFileReference,
 
-    /// List of special entities that appear in the caption, which can be
-    /// specified instead of `parse_mode`.
-    pub caption_entities: Option<Vec<MessageEntity>>,
+        /// Caption of the photo to be sent, 0-1024 characters.
+        pub caption: Option<String> => Option<String>,
 
-    /// Pass `true`, if the caption must be shown above the message media.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub show_caption_above_media: bool,
+        /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
+        /// italic, fixed-width text or inline URLs] in the media caption.
+        ///
+        /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
+        /// [HTML]: https://core.telegram.org/bots/api#html-style
+        /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
+        pub parse_mode: Option<ParseMode> => Option<ParseMode>,
 
-    /// Pass `true` if the photo needs to be covered with a spoiler animation.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub has_spoiler: bool,
+        /// List of special entities that appear in the caption, which can be
+        /// specified instead of `parse_mode`.
+        pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>,
+
+        /// Pass `true`, if the caption must be shown above the message media.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub show_caption_above_media: bool => bool,
+
+        /// Pass `true` if the photo needs to be covered with a spoiler animation.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub has_spoiler: bool => bool,
+    }
 }
 
 impl InputMediaPhoto {
@@ -280,67 +353,69 @@ pub struct InputMediaVenue {
     pub google_place_type: Option<String>,
 }
 
-/// Represents a video to be sent.
-///
-/// [The official docs](https://core.telegram.org/bots/api#inputmediavideo).
-#[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputMediaVideo {
-    // File to send.
-    pub media: InputFile,
-
-    /// Thumbnail of the file sent; can be ignored if thumbnail generation
-    /// for the file is supported server-side. The thumbnail should be in
-    /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
-    /// height should not exceed 320. Ignored if the file is not uploaded
-    /// using multipart/form-data.
-    pub thumbnail: Option<InputFile>,
-
-    /// Cover for the video in the message. Pass a file_id to send a file that
-    /// exists on the Telegram servers (recommended), pass an HTTP URL for
-    /// Telegram to get a file from the Internet, or pass
-    /// “attach://<file_attach_name>” to upload a new one using
-    /// multipart/form-data under <file_attach_name> name
-    pub cover: Option<InputFile>,
-
-    /// Start timestamp for the video in the message
-    pub start_timestamp: Option<Seconds>,
-
-    /// Caption of the video to be sent, 0-1024 characters.
-    pub caption: Option<String>,
-
-    /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
-    /// italic, fixed-width text or inline URLs] in the media caption.
+input_media_wire! {
+    /// Represents a video to be sent.
     ///
-    /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
-    /// [HTML]: https://core.telegram.org/bots/api#html-style
-    /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
-    pub parse_mode: Option<ParseMode>,
+    /// [The official docs](https://core.telegram.org/bots/api#inputmediavideo).
+    #[serde_with::skip_serializing_none]
+    pub struct InputMediaVideo => WireInputMediaVideo {
+        /// File to send.
+        pub media: InputFile => WireFileReference,
 
-    /// List of special entities that appear in the caption, which can be
-    /// specified instead of `parse_mode`.
-    pub caption_entities: Option<Vec<MessageEntity>>,
+        /// Thumbnail of the file sent; can be ignored if thumbnail generation
+        /// for the file is supported server-side. The thumbnail should be in
+        /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
+        /// height should not exceed 320. Ignored if the file is not uploaded
+        /// using multipart/form-data.
+        #[serde(default)]
+        pub thumbnail: Option<InputFile> => WireOptionalFileReference,
 
-    /// Pass `true`, if the caption must be shown above the message media.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub show_caption_above_media: bool,
+        /// Cover for the video in the message. Pass a file_id to send a file that
+        /// exists on the Telegram servers (recommended), pass an HTTP URL for
+        /// Telegram to get a file from the Internet, or pass
+        /// “attach://<file_attach_name>” to upload a new one using
+        /// multipart/form-data under <file_attach_name> name
+        #[serde(default)]
+        pub cover: Option<InputFile> => WireOptionalFileReference,
 
-    /// Video width.
-    pub width: Option<u16>,
+        /// Start timestamp for the video in the message
+        pub start_timestamp: Option<Seconds> => Option<Seconds>,
 
-    /// Video height.
-    pub height: Option<u16>,
+        /// Caption of the video to be sent, 0-1024 characters.
+        pub caption: Option<String> => Option<String>,
 
-    /// Video duration.
-    pub duration: Option<u16>,
+        /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
+        /// italic, fixed-width text or inline URLs] in the media caption.
+        ///
+        /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
+        /// [HTML]: https://core.telegram.org/bots/api#html-style
+        /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
+        pub parse_mode: Option<ParseMode> => Option<ParseMode>,
 
-    /// Pass `true`, if the uploaded video is suitable for streaming.
-    pub supports_streaming: Option<bool>,
+        /// List of special entities that appear in the caption, which can be
+        /// specified instead of `parse_mode`.
+        pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>,
 
-    /// Pass `true` if the video needs to be covered with a spoiler animation.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub has_spoiler: bool,
+        /// Pass `true`, if the caption must be shown above the message media.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub show_caption_above_media: bool => bool,
+
+        /// Video width.
+        pub width: Option<u16> => Option<u16>,
+
+        /// Video height.
+        pub height: Option<u16> => Option<u16>,
+
+        /// Video duration.
+        pub duration: Option<u16> => Option<u16>,
+
+        /// Pass `true`, if the uploaded video is suitable for streaming.
+        pub supports_streaming: Option<bool> => Option<bool>,
+
+        /// Pass `true` if the video needs to be covered with a spoiler animation.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub has_spoiler: bool => bool,
+    }
 }
 
 impl InputMediaVideo {
@@ -437,56 +512,57 @@ impl InputMediaVideo {
     }
 }
 
-/// Represents an animation file (GIF or H.264/MPEG-4 AVC video without
-/// sound) to be sent.
-///
-/// [The official docs](https://core.telegram.org/bots/api#inputmediaanimation).
-#[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputMediaAnimation {
-    /// File to send.
-    pub media: InputFile,
-
-    /// Thumbnail of the file sent; can be ignored if thumbnail generation
-    /// for the file is supported server-side. The thumbnail should be in
-    /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
-    /// height should not exceed 320. Ignored if the file is not uploaded
-    /// using multipart/form-data.
-    pub thumbnail: Option<InputFile>,
-
-    /// Caption of the animation to be sent, 0-1024 characters.
-    pub caption: Option<String>,
-
-    /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
-    /// italic, fixed-width text or inline URLs] in the media caption.
+input_media_wire! {
+    /// Represents an animation file (GIF or H.264/MPEG-4 AVC video without
+    /// sound) to be sent.
     ///
-    /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
-    /// [HTML]: https://core.telegram.org/bots/api#html-style
-    /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
-    pub parse_mode: Option<ParseMode>,
+    /// [The official docs](https://core.telegram.org/bots/api#inputmediaanimation).
+    #[serde_with::skip_serializing_none]
+    pub struct InputMediaAnimation => WireInputMediaAnimation {
+        /// File to send.
+        pub media: InputFile => WireFileReference,
 
-    /// List of special entities that appear in the caption, which can be
-    /// specified instead of `parse_mode`.
-    pub caption_entities: Option<Vec<MessageEntity>>,
+        /// Thumbnail of the file sent; can be ignored if thumbnail generation
+        /// for the file is supported server-side. The thumbnail should be in
+        /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
+        /// height should not exceed 320. Ignored if the file is not uploaded
+        /// using multipart/form-data.
+        #[serde(default)]
+        pub thumbnail: Option<InputFile> => WireOptionalFileReference,
 
-    /// Pass `true`, if the caption must be shown above the message media.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub show_caption_above_media: bool,
+        /// Caption of the animation to be sent, 0-1024 characters.
+        pub caption: Option<String> => Option<String>,
 
-    /// Animation width.
-    pub width: Option<u16>,
+        /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
+        /// italic, fixed-width text or inline URLs] in the media caption.
+        ///
+        /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
+        /// [HTML]: https://core.telegram.org/bots/api#html-style
+        /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
+        pub parse_mode: Option<ParseMode> => Option<ParseMode>,
 
-    /// Animation height.
-    pub height: Option<u16>,
+        /// List of special entities that appear in the caption, which can be
+        /// specified instead of `parse_mode`.
+        pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>,
 
-    /// Animation duration.
-    pub duration: Option<u16>,
+        /// Pass `true`, if the caption must be shown above the message media.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub show_caption_above_media: bool => bool,
 
-    /// Pass `true` if the animation needs to be covered with a spoiler
-    /// animation.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub has_spoiler: bool,
+        /// Animation width.
+        pub width: Option<u16> => Option<u16>,
+
+        /// Animation height.
+        pub height: Option<u16> => Option<u16>,
+
+        /// Animation duration.
+        pub duration: Option<u16> => Option<u16>,
+
+        /// Pass `true` if the animation needs to be covered with a spoiler
+        /// animation.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        pub has_spoiler: bool => bool,
+    }
 }
 
 impl InputMediaAnimation {
@@ -565,46 +641,47 @@ impl InputMediaAnimation {
     }
 }
 
-/// Represents an audio file to be treated as music to be sent.
-///
-/// [The official docs](https://core.telegram.org/bots/api#inputmediaaudio).
-#[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputMediaAudio {
-    /// File to send.
-    pub media: InputFile,
-
-    /// Thumbnail of the file sent; can be ignored if thumbnail generation
-    /// for the file is supported server-side. The thumbnail should be in
-    /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
-    /// height should not exceed 320. Ignored if the file is not uploaded
-    /// using multipart/form-data.
-    pub thumbnail: Option<InputFile>,
-
-    /// Caption of the audio to be sent, 0-1024 characters.
-    pub caption: Option<String>,
-
-    /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
-    /// italic, fixed-width text or inline URLs] in the media caption.
+input_media_wire! {
+    /// Represents an audio file to be treated as music to be sent.
     ///
-    /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
-    /// [HTML]: https://core.telegram.org/bots/api#html-style
-    /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
-    pub parse_mode: Option<ParseMode>,
+    /// [The official docs](https://core.telegram.org/bots/api#inputmediaaudio).
+    #[serde_with::skip_serializing_none]
+    pub struct InputMediaAudio => WireInputMediaAudio {
+        /// File to send.
+        pub media: InputFile => WireFileReference,
 
-    /// List of special entities that appear in the caption, which can be
-    /// specified instead of `parse_mode`.
-    pub caption_entities: Option<Vec<MessageEntity>>,
+        /// Thumbnail of the file sent; can be ignored if thumbnail generation
+        /// for the file is supported server-side. The thumbnail should be in
+        /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
+        /// height should not exceed 320. Ignored if the file is not uploaded
+        /// using multipart/form-data.
+        #[serde(default)]
+        pub thumbnail: Option<InputFile> => WireOptionalFileReference,
 
-    /// Duration of the audio in seconds.
-    pub duration: Option<u16>,
+        /// Caption of the audio to be sent, 0-1024 characters.
+        pub caption: Option<String> => Option<String>,
 
-    /// Performer of the audio.
-    pub performer: Option<String>,
+        /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
+        /// italic, fixed-width text or inline URLs] in the media caption.
+        ///
+        /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
+        /// [HTML]: https://core.telegram.org/bots/api#html-style
+        /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
+        pub parse_mode: Option<ParseMode> => Option<ParseMode>,
 
-    /// Title of the audio.
-    pub title: Option<String>,
+        /// List of special entities that appear in the caption, which can be
+        /// specified instead of `parse_mode`.
+        pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>,
+
+        /// Duration of the audio in seconds.
+        pub duration: Option<u16> => Option<u16>,
+
+        /// Performer of the audio.
+        pub performer: Option<String> => Option<String>,
+
+        /// Title of the audio.
+        pub title: Option<String> => Option<String>,
+    }
 }
 
 impl InputMediaAudio {
@@ -674,42 +751,43 @@ impl InputMediaAudio {
     }
 }
 
-/// Represents a general file to be sent.
-///
-/// [The official docs](https://core.telegram.org/bots/api#inputmediadocument).
-#[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputMediaDocument {
-    /// File to send.
-    pub media: InputFile,
-
-    /// Thumbnail of the file sent; can be ignored if thumbnail generation
-    /// for the file is supported server-side. The thumbnail should be in
-    /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
-    /// height should not exceed 320. Ignored if the file is not uploaded
-    /// using multipart/form-data.
-    pub thumbnail: Option<InputFile>,
-
-    /// Caption of the document to be sent, 0-1024 characters.
-    pub caption: Option<String>,
-
-    /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
-    /// italic, fixed-width text or inline URLs] in the media caption.
+input_media_wire! {
+    /// Represents a general file to be sent.
     ///
-    /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
-    /// [HTML]: https://core.telegram.org/bots/api#html-style
-    /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
-    pub parse_mode: Option<ParseMode>,
+    /// [The official docs](https://core.telegram.org/bots/api#inputmediadocument).
+    #[serde_with::skip_serializing_none]
+    pub struct InputMediaDocument => WireInputMediaDocument {
+        /// File to send.
+        pub media: InputFile => WireFileReference,
 
-    /// List of special entities that appear in the caption, which can be
-    /// specified instead of `parse_mode`.
-    pub caption_entities: Option<Vec<MessageEntity>>,
+        /// Thumbnail of the file sent; can be ignored if thumbnail generation
+        /// for the file is supported server-side. The thumbnail should be in
+        /// JPEG format and less than 200 kB in size. A thumbnail‘s width and
+        /// height should not exceed 320. Ignored if the file is not uploaded
+        /// using multipart/form-data.
+        #[serde(default)]
+        pub thumbnail: Option<InputFile> => WireOptionalFileReference,
 
-    /// Disables automatic server-side content type detection for files uploaded
-    /// using multipart/form-data. Always true, if the document is sent as part
-    /// of an album.
-    pub disable_content_type_detection: Option<bool>,
+        /// Caption of the document to be sent, 0-1024 characters.
+        pub caption: Option<String> => Option<String>,
+
+        /// Send [Markdown] or [HTML], if you want Telegram apps to show [bold,
+        /// italic, fixed-width text or inline URLs] in the media caption.
+        ///
+        /// [Markdown]: https://core.telegram.org/bots/api#markdown-style
+        /// [HTML]: https://core.telegram.org/bots/api#html-style
+        /// [bold, italic, fixed-width text or inline URLs]: https://core.telegram.org/bots/api#formatting-options
+        pub parse_mode: Option<ParseMode> => Option<ParseMode>,
+
+        /// List of special entities that appear in the caption, which can be
+        /// specified instead of `parse_mode`.
+        pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>,
+
+        /// Disables automatic server-side content type detection for files uploaded
+        /// using multipart/form-data. Always true, if the document is sent as part
+        /// of an album.
+        pub disable_content_type_detection: Option<bool> => Option<bool>,
+    }
 }
 
 impl InputMediaDocument {

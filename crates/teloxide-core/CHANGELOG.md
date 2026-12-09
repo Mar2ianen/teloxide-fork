@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Decode the existing `InputMessageContent::Rich` variant without changing
+  the decoding of the other content forms or adding public nested deserializers.
+
 - Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
   `sendChatAction`. Adding an enum variant is a breaking change for downstream
   exhaustive matches.

@@ -13,6 +13,39 @@ use serde::{Deserialize, Serialize};
 pub struct ChecklistTaskId(pub i32);
 
 /// Describes a task in a checklist.
+///
+/// # Migrating struct literals
+///
+/// Initialize [`completed_by_chat`](Self::completed_by_chat) to `None` if no
+/// chat completed the task. JSON objects can still omit the field.
+///
+/// ```
+/// use teloxide_core::types::{ChecklistTask, ChecklistTaskId};
+///
+/// let task = ChecklistTask {
+///     id: ChecklistTaskId(1),
+///     text: "Check the logs".into(),
+///     text_entities: None,
+///     completed_by_user: None,
+///     completed_by_chat: None,
+///     completion_date: None,
+/// };
+/// assert!(!task.is_completed());
+/// ```
+///
+/// Omitting the new field from a Rust struct literal is a compile-time error:
+///
+/// ```compile_fail,E0063
+/// use teloxide_core::types::{ChecklistTask, ChecklistTaskId};
+///
+/// let _ = ChecklistTask {
+///     id: ChecklistTaskId(1),
+///     text: "Check the logs".into(),
+///     text_entities: None,
+///     completed_by_user: None,
+///     completion_date: None,
+/// };
+/// ```
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug)]
 #[derive(PartialEq, Eq, Hash)]

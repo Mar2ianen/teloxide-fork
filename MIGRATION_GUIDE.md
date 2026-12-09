@@ -3,6 +3,13 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — checklist task completion
+
+`ChecklistTask` now preserves the optional chat that completed a task.
+Add `completed_by_chat: None` to existing struct literals if there is no chat
+to record. Existing JSON without that field remains valid. The completion
+date still determines `is_completed()`.
+
 ### teloxide-core (next integration) — persisted chat permissions
 
 In Telegram objects, omitted `can_manage_topics` and `can_edit_tag` now inherit

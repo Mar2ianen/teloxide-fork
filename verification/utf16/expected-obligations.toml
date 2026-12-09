@@ -297,3 +297,19 @@ items = ["crate::model_polling_subscription", "crate::polling_subscription::afte
 label = "refines"
 spec = "polling_subscription_spec.after_response"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_renderer_markdown_reserved"
+lean_model = "teloxide_utf16_verification.model_renderer_markdown_reserved"
+items = ["crate::model_renderer_markdown_reserved", "crate::renderer_literal_policy::markdown_reserved"]
+label = "refines"
+spec = "renderer_literal_policy_spec.markdown_reserved"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[obligation]]
+rust_model = "crate::model_renderer_html_escape_kind"
+lean_model = "teloxide_utf16_verification.model_renderer_html_escape_kind"
+items = ["crate::model_renderer_html_escape_kind", "crate::renderer_literal_policy::html_escape_kind"]
+label = "refines"
+spec = "renderer_literal_policy_spec.html_escape_kind"
+axioms = ["propext", "Classical.choice", "Quot.sound"]

@@ -88,3 +88,9 @@ def teloxide_utf16_verification.model_replace_help_username.rs : type_of% @telox
 
 @[extern "rs:crate::model_polling_subscription(_,_,_)"]
 def teloxide_utf16_verification.model_polling_subscription.rs : type_of% @teloxide_utf16_verification.model_polling_subscription := @teloxide_utf16_verification.model_polling_subscription
+
+@[extern "rs:crate::model_renderer_markdown_reserved(_)"]
+def teloxide_utf16_verification.model_renderer_markdown_reserved.rs : type_of% @teloxide_utf16_verification.model_renderer_markdown_reserved := @teloxide_utf16_verification.model_renderer_markdown_reserved
+
+@[extern "rs:crate::model_renderer_html_escape_kind(_)"]
+def teloxide_utf16_verification.model_renderer_html_escape_kind.rs : type_of% @teloxide_utf16_verification.model_renderer_html_escape_kind := @teloxide_utf16_verification.model_renderer_html_escape_kind

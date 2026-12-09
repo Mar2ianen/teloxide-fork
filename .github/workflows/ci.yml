@@ -90,6 +90,10 @@ jobs:
         run: |
           cargo clippy --all-targets --features "full nightly"
 
+      - name: Lint opt-in dispatcher queue accounting
+        run: |
+          cargo clippy --locked --all-targets --features full,nightly,update-queue-limit
+
       - name: rustdoc
         run: |
           cargo docs # from .cargo/config.toml
@@ -215,6 +219,11 @@ jobs:
           cargo +${{ matrix.toolchain }} test --locked -p teloxide \
             --features "full atomic-dialogue-storage" --lib --test dialogue_atomic \
             --test sqlite --test postgres --test redis
+
+      - name: Test opt-in dispatcher queue accounting
+        if: ${{ matrix.rust == 'stable' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide --features full,update-queue-limit --lib dispatching::dispatcher::tests
 
       - name: Test documentation tests
         if: ${{ matrix.rust != 'msrv' }}

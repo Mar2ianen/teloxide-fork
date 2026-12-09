@@ -42,6 +42,49 @@ fn registration_serializes_names_without_the_default_prefix() {
 
 #[test]
 #[cfg(feature = "macros")]
+fn raw_identifiers_use_semantic_command_names() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    enum Commands {
+        /// Set the type.
+        #[expect(non_camel_case_types, reason = "exercise a raw Rust keyword")]
+        r#type,
+        /// Show help.
+        #[command(rename_rule = "lowercase")]
+        r#ShowHelp(String),
+        /// Use the explicit name.
+        #[command(rename = "explicit")]
+        r#Ignored,
+    }
+
+    assert_eq!(Commands::parse("/type", "").unwrap(), Commands::r#type);
+    assert_eq!(
+        Commands::parse("/showhelp@MY_BOT details", "my_bot").unwrap(),
+        Commands::r#ShowHelp("details".to_owned())
+    );
+    assert_eq!(Commands::parse("/explicit", "").unwrap(), Commands::r#Ignored);
+    for invalid in ["/r#type", "/r#showhelp", "/Ignored"] {
+        assert!(matches!(Commands::parse(invalid, ""), Err(ParseError::UnknownCommand(_))));
+    }
+    assert_eq!(
+        Commands::descriptions().to_string(),
+        "/type — Set the type.\n/showhelp — Show help.\n/explicit — Use the explicit name."
+    );
+
+    let payload = teloxide::payloads::SetMyCommands::new(Commands::bot_commands());
+    assert_eq!(
+        serde_json::to_value(payload).unwrap(),
+        serde_json::json!({
+            "commands": [
+                {"command": "type", "description": "Set the type."},
+                {"command": "showhelp", "description": "Show help."},
+                {"command": "explicit", "description": "Use the explicit name."},
+            ],
+        })
+    );
+}
+
+#[test]
+#[cfg(feature = "macros")]
 fn registration_ignores_custom_prefix_and_aliases_without_changing_parsing_or_help() {
     #[derive(BotCommands, Debug, PartialEq)]
     #[command(prefix = "!!", rename_rule = "snake_case")]

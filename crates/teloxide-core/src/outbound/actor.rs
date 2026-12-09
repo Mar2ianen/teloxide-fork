@@ -1376,8 +1376,8 @@ mod tests {
     use std::{
         num::{NonZeroU32, NonZeroUsize},
         sync::{
-            atomic::{AtomicBool, AtomicUsize, Ordering},
-            Arc, Barrier, Mutex,
+            atomic::{AtomicUsize, Ordering},
+            mpsc, Arc, Mutex,
         },
     };
 
@@ -1775,14 +1775,17 @@ mod tests {
     }
 
     struct BlockingObserver {
-        entered: Arc<AtomicBool>,
-        release: Arc<Barrier>,
+        first: Mutex<Option<(tokio::sync::oneshot::Sender<()>, mpsc::Receiver<()>)>>,
     }
 
     impl OutboundObserver for BlockingObserver {
         fn observe(&self, _event: OutboundEvent) {
-            self.entered.store(true, Ordering::SeqCst);
-            self.release.wait();
+            let first = self.first.lock().unwrap().take();
+            if let Some((entered, release)) = first {
+                let _ = entered.send(());
+                // Dropping the test's sender (even on panic) releases this callback.
+                let _ = release.recv();
+            }
         }
     }
 
@@ -1841,37 +1844,31 @@ mod tests {
         assert!(panicking_calls.load(Ordering::SeqCst) >= 2);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn slow_observer_does_not_block_actor_commands() {
         let queue = OutboundQueue::new_spawn(settings()).unwrap();
         let handle = queue.handle().clone();
-        let entered = Arc::new(AtomicBool::new(false));
-        let release = Arc::new(Barrier::new(2));
+        let (entered_tx, entered_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = mpsc::channel();
         handle.set_observer(Arc::new(BlockingObserver {
-            entered: entered.clone(),
-            release: release.clone(),
+            first: Mutex::new(Some((entered_tx, release_rx))),
         }));
-        assert!(handle.snapshot().await.is_some());
 
-        let permit = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
-        for _ in 0..1_000 {
-            if entered.load(Ordering::SeqCst) {
-                break;
-            }
-            tokio::task::yield_now().await;
-        }
-        assert!(entered.load(Ordering::SeqCst));
-
-        permit.complete(OutboundCompletion::Success);
-        for _ in 0..(OBSERVER_CHANNEL_CAPACITY + 8) {
+        let result = tokio::time::timeout(Duration::from_secs(5), async {
+            assert!(handle.snapshot().await.is_some());
             let permit = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
-            permit.complete(OutboundCompletion::Success);
-        }
+            entered_rx.await.expect("observer callback did not start");
 
-        let snapshot =
-            tokio::time::timeout(Duration::from_secs(1), handle.snapshot()).await.unwrap().unwrap();
-        assert_eq!(snapshot.pending, 0);
-        release.wait();
+            permit.complete(OutboundCompletion::Success);
+            for _ in 0..(OBSERVER_CHANNEL_CAPACITY + 8) {
+                let permit = handle.acquire(metadata(OutboundPriority::NORMAL)).await.unwrap();
+                permit.complete(OutboundCompletion::Success);
+            }
+            assert_eq!(handle.snapshot().await.unwrap().pending, 0);
+        })
+        .await;
+        drop(release_tx);
+        result.expect("observer did not start or blocked actor commands");
     }
 
     #[tokio::test(start_paused = true)]

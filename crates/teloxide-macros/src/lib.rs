@@ -5,6 +5,7 @@ mod bot_commands;
 mod command;
 mod command_attr;
 mod command_enum;
+mod command_name;
 mod error;
 mod fields_parse;
 mod rename_rules;

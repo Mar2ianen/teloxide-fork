@@ -3,15 +3,32 @@ import Proofs.Utf16
 import Proofs.MessagePolicy
 import Proofs.UpdatePolicy
 import Proofs.MarkdownLink
+import Proofs.MarkdownSeparator
 import Proofs.ParseModePolicy
 import Proofs.MultipartPolicy
 import Proofs.EphemeralAddress
+import Proofs.SqlitePath
+import Proofs.CustomEmoji
+import Proofs.MessageLink
+import Proofs.MarkdownPreFence
+import Proofs.RendererTagOrder
+import Proofs.GetOrDefault
+import Proofs.StarOffset
+import Proofs.ChatPermissions
+import Proofs.CommandName
+import Proofs.HelpUsername
+import Proofs.PollingSubscription
 import Spec.NedoBotUnblock
 
 private def utf16AuditSourceModules : Array Lean.Name :=
   #[`Spec.Utf16, `Spec.AeneasLookup, `Spec.NedoBotUnblock, `Spec.MessagePolicy,
     `Spec.UpdatePolicy, `Proofs.Utf16, `Proofs.MessagePolicy, `Proofs.UpdatePolicy, `Proofs.MarkdownLink,
-    `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress]
+    `Proofs.ParseModePolicy, `Proofs.MultipartPolicy, `Proofs.EphemeralAddress, `Proofs.SqlitePath, `Proofs.MessageLink,
+    `Spec.RendererTagOrder, `Proofs.RendererTagOrder, `Proofs.MarkdownPreFence, `Proofs.CustomEmoji,
+    `Spec.MarkdownSeparator, `Proofs.MarkdownSeparator, `Proofs.StarOffset, `Proofs.ChatPermissions,
+    `Proofs.CommandName,
+    `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
+    `Spec.PollingSubscription, `Proofs.PollingSubscription]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -38,8 +55,9 @@ private def utf16TheoremEnvironmentMarker
   return some ("UTF16_ENV_UNTAGGED_THEOREM " ++ visibility ++ " " ++ userName.toString)
 
 /-!
-Kernel-reported axiom audit for every public theorem in the UTF-16 and NedoBot
-wire-policy specifications, Aeneas bridge, and production refinement proofs.
+Kernel-reported axiom audit for every public theorem in the UTF-16, NedoBot
+wire-policy and dialogue store/return specifications, Aeneas bridge, and
+production refinement proofs.
 Keep this list in sync with verification/utf16/expected-lean-axioms.toml; the
 Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
@@ -128,3 +146,29 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_should_apply_default.proof.refines
 #print axioms teloxide_utf16_verification.model_empty_json_object.proof.refines
 #print axioms teloxide_utf16_verification.model_ephemeral_address.proof.refines
+#print axioms teloxide_utf16_verification.model_sqlite_path.proof.refines
+#print axioms Teloxide.RendererTagOrder.outer_opens_first
+#print axioms Teloxide.RendererTagOrder.inner_closes_first
+#print axioms Teloxide.RendererTagOrder.equal_span_reverses_close
+#print axioms teloxide_utf16_verification.model_renderer_shared_edge_precedes.proof.refines
+#print axioms teloxide_utf16_verification.model_renderer_outer_opens_first
+#print axioms teloxide_utf16_verification.model_renderer_inner_closes_first
+#print axioms teloxide_utf16_verification.model_message_link.proof.refines
+#print axioms teloxide_utf16_verification.model_custom_emoji_open.proof.refines
+#print axioms teloxide_utf16_verification.model_pre_close.proof.refines
+#print axioms teloxide_utf16_verification.model_markdown_italic_needs_separator.proof.refines
+#print axioms teloxide_utf16_verification.model_markdown_underline_needs_separator.proof.refines
+#print axioms teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec
+#print axioms teloxide_utf16_verification.markdown_separator_policy.underline_needs_separator_loop.spec.mvcgen_spec
+#print axioms Teloxide.GetOrDefault.freshPolicy_stored_equals_returned
+#print axioms teloxide_utf16_verification.model_fresh_policy_u64.proof.refines
+#print axioms teloxide_utf16_verification.get_or_default_spec.fresh_policy.bridge
+#print axioms teloxide_utf16_verification.model_star_offset.proof.refines
+#print axioms teloxide_utf16_verification.model_chat_permissions.proof.refines
+#print axioms teloxide_utf16_verification.model_registration_name.proof.refines
+#print axioms teloxide_utf16_verification.model_replace_help_username.proof.refines
+#print axioms Teloxide.PollingSubscription.failed_preserves
+#print axioms Teloxide.PollingSubscription.shutdown_preserves
+#print axioms Teloxide.PollingSubscription.acknowledged_clears
+#print axioms Teloxide.PollingSubscription.cleared_stays_clear
+#print axioms teloxide_utf16_verification.model_polling_subscription.proof.refines

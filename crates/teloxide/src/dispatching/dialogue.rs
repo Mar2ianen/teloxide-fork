@@ -113,7 +113,10 @@ use std::{fmt::Debug, marker::PhantomData, sync::Arc};
 use super::DpHandlerDescription;
 
 mod get_chat_id;
+mod get_or_default;
 mod storage;
+
+use get_or_default::fresh_policy;
 
 const TELOXIDE_DIALOGUE_BEHAVIOUR: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 
@@ -194,15 +197,48 @@ where
 
     /// Like [`Dialogue::get`] but returns a default value if there is no
     /// dialogue.
+    ///
+    /// If there is no dialogue, this method stores one `D::default()` value
+    /// and returns a separately constructed default after the write succeeds.
+    /// A nondeterministic `Default` can therefore produce different stored
+    /// and returned values. The released `D: Default` bound is preserved:
+    /// [`Storage::update_dialogue`] consumes the stored value, so this method
+    /// cannot generically return the persisted value without a stronger
+    /// storage or type contract. The [`enter`] handler uses a private
+    /// clone-aware path and the formally verified `fresh_policy` helper.
+    ///
+    /// A stored dialogue is returned without constructing a default.
+    ///
+    /// Initialization is not atomic. Concurrent calls may both observe a
+    /// missing dialogue and write their own defaults; the last write wins.
+    /// Each `enter` handler receives its own initialized value, which may
+    /// subsequently be overwritten by a competing call. Callers that need a
+    /// single initialization point must synchronize externally; atomic
+    /// initialization is planned for Storage v2.
     pub async fn get_or_default(&self) -> Result<D, S::Error>
     where
         D: Default,
     {
+        self.get_or_default_with_policy(|| (D::default(), || D::default())).await
+    }
+
+    // `finish_return` is called only after the single storage write succeeds.
+    // Keeping it lazy preserves the public method's legacy default/write
+    // ordering while allowing `enter` to return the same fresh value it stores.
+    async fn get_or_default_with_policy<Prepare, Finish>(
+        &self,
+        prepare: Prepare,
+    ) -> Result<D, S::Error>
+    where
+        Prepare: FnOnce() -> (D, Finish),
+        Finish: FnOnce() -> D,
+    {
         match self.get().await? {
-            Some(d) => Ok(d),
+            Some(existing) => Ok(existing),
             None => {
-                self.storage.clone().update_dialogue(self.chat_id, D::default()).await?;
-                Ok(D::default())
+                let (to_store, finish_return) = prepare();
+                self.storage.clone().update_dialogue(self.chat_id, to_store).await?;
+                Ok(finish_return())
             }
         }
     }
@@ -334,16 +370,22 @@ where
         Some(Dialogue::new(storage, chat_id))
     })
     .filter_map_async(|dialogue: Dialogue<D, S>| async move {
-        match dialogue.get_or_default().await {
+        match dialogue
+            .get_or_default_with_policy(|| {
+                let (to_store, to_return) = fresh_policy(D::default());
+                (to_store, move || to_return)
+            })
+            .await
+        {
             Ok(dialogue) => Some(dialogue),
             Err(err) => {
                 let behaviour =
                     behaviour_on_error(std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).ok().as_deref());
                 match behaviour {
                     BehaviourOnError::Default => {
-                        let default = D::default();
-                        dialogue.update(default.clone()).await.ok()?;
-                        Some(default)
+                        let (to_store, to_return) = fresh_policy(D::default());
+                        dialogue.update(to_store).await.ok()?;
+                        Some(to_return)
                     }
                     BehaviourOnError::LogAndSkip => {
                         log::error!("dialogue.get_or_default() failed: {err:?}");

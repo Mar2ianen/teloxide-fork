@@ -862,8 +862,11 @@ pub(crate) fn validate_edit_message_text_inline(
     validate_rich_message_at(rich_message, RichMessageContext::EditInline, &mut path)
 }
 
-const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary"];
-const REPLY_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
+// The pinned Bot API server conversion (`get_button_style` in
+// telegram-bot-api) ASCII-lowercases the style and accepts these values for
+// both ordinary reply and ordinary inline keyboards; "" and "default"
+// select the default style. Rich buttons keep their separate contract.
+const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
 
 #[derive(Clone, Copy)]
 enum NativeKeyboardLayout {
@@ -873,19 +876,11 @@ enum NativeKeyboardLayout {
 
 impl NativeKeyboardLayout {
     fn styles(self) -> &'static [&'static str] {
-        match self {
-            Self::Inline => NATIVE_BUTTON_STYLES,
-            Self::Reply => REPLY_BUTTON_STYLES,
-        }
+        NATIVE_BUTTON_STYLES
     }
 
     fn accepts_style(self, style: &str) -> bool {
-        match self {
-            Self::Inline => self.styles().contains(&style),
-            // Preserve ordinary reply-keyboard requests accepted by the server:
-            // ASCII case is ignored, and "" and "default" select default style.
-            Self::Reply => self.styles().iter().any(|allowed| allowed.eq_ignore_ascii_case(style)),
-        }
+        self.styles().iter().any(|allowed| allowed.eq_ignore_ascii_case(style))
     }
 }
 

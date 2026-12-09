@@ -717,11 +717,17 @@ def states(path):
 
 current, baseline = map(states, sys.argv[1:])
 target = ("crate::model_invalidates_cache", "refines", "cache_invalidation_spec.invalidates")
-if current.keys() != baseline.keys() or baseline.get(target) != "proved":
+sibling = ("crate::model_drop_disposition", "refines", "cache_invalidation_spec.drop_disposition")
+if current.keys() != baseline.keys() or any(baseline.get(key) != "proved" for key in (target, sibling)):
     raise SystemExit("cache mutation changed the obligation inventory or used an unproved baseline")
-changed = {key for key, status in current.items() if status != baseline[key]}
-if changed != {target} or current.get(target) != "failed":
-    raise SystemExit(f"unexpected CacheMe refinement mutation result: {changed}, {current.get(target)!r}")
+changed = {key: status for key, status in current.items() if status != baseline[key]}
+# Both proofs elaborate in Proofs.CacheInvalidation. If the mutated theorem
+# breaks the module, Lean Rust can mark its sibling failed too. This is not
+# evidence of a drop-disposition counterexample. Every obligation outside
+# that proof unit must keep its status; the restored gate must prove both.
+if changed not in ({target: "failed"}, {target: "failed", sibling: "failed"}):
+    raise SystemExit(f"unexpected CacheMe refinement mutation result: {changed}")
+print(f"CacheMe refinement mutation rejected: {changed}")
 PY_MUTANT
 expect_failure cache-invalidation-semantic-drift-strict-build \
   'not proved|failed' strict_build

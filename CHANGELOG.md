@@ -28,7 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies
-  without one are answered `422` instead of `200`.
+  without one are answered `422` instead of `200`. Telegram may retry non-2xx
+  responses. Acknowledgement means enqueueing in memory, not durable delivery.
 
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.

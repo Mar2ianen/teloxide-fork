@@ -203,6 +203,15 @@ where
 /// let _ready: Router = app.with_state(AppState { name: "ready".into() });
 /// ```
 ///
+/// ## Delivery acknowledgement
+///
+/// A successful response means an update was accepted into the in-memory listener queue,
+/// not that it was processed or durably stored. A JSON update that fails typed decoding
+/// but has exactly one valid update identifier enters the queue as
+/// [`UpdateKind::Malformed`]. If it cannot be quarantined, the handler returns `422`;
+/// this is a non-acknowledgement and Telegram may retry it. Axum body extraction errors
+/// (such as invalid UTF-8) are handled before decoding. A closed queue returns `503`.
+///
 /// ## Note about the stop-future
 ///
 /// This function returns a future that is resolved when `.stop()` is called on
@@ -248,53 +257,34 @@ pub fn axum_no_setup(
             Some(tx) => tx,
         };
 
-        match serde_json::from_str::<Update>(&input) {
+        let update = match serde_json::from_str::<Update>(&input) {
             Ok(mut update) => {
                 // See HACK comment in
                 // `teloxide_core::net::request::deserialize_update_response`.
                 restore_raw_update(&mut update, &input);
-
-                // A closed receiver (the listener was dropped) must not
-                // panic the handler: answering 503 lets Telegram retry the
-                // delivery once the bot is back.
-                if let Err(err) = tx.send(Ok(update)) {
-                    log::error!("Webhook update receiver is closed, update dropped: {err}");
-                    return StatusCode::SERVICE_UNAVAILABLE;
-                }
+                update
             }
-            Err(error) => {
-                // Align with the polling quarantine semantics: an update
-                // that fails typed decoding is still delivered (as
-                // `UpdateKind::Malformed`, raw payload preserved) when it
-                // carries exactly one trustworthy `update_id`. Without one
-                // the delivery must not be acknowledged as handled.
-                match quarantine_update(&input) {
-                    Some(update) => {
-                        log::warn!(
-                            "Webhook update {} failed typed decoding and was quarantined: {}",
-                            update.id.0,
-                            update_parse_error_summary(&error, input.len())
-                        );
-                        if let Err(err) = tx.send(Ok(update)) {
-                            log::error!(
-                                "Webhook update receiver is closed, quarantined update dropped: \
-                                 {err}"
-                            );
-                            return StatusCode::SERVICE_UNAVAILABLE;
-                        }
-                    }
-                    None => {
-                        log::error!(
-                            "{}\n\
-                             This may be a bug in teloxide-core; please open an issue here: \
-                             https://github.com/teloxide/teloxide/issues.",
-                            update_parse_error_summary(&error, input.len())
-                        );
-                        return StatusCode::UNPROCESSABLE_ENTITY;
-                    }
+            Err(error) => match quarantine_update(&input) {
+                Some(update) => {
+                    log::warn!(
+                        "Webhook update {} failed typed decoding: {}",
+                        update.id.0,
+                        update_parse_error_summary(&error, input.len())
+                    );
+                    update
                 }
-            }
+                None => {
+                    log::error!("{}", update_parse_error_summary(&error, input.len()));
+                    return StatusCode::UNPROCESSABLE_ENTITY;
+                }
+            },
         };
+
+        // Acknowledge only after the listener's in-memory queue accepts the update.
+        if let Err(err) = tx.send(Ok(update)) {
+            log::error!("Webhook update receiver is closed, update dropped: {err}");
+            return StatusCode::SERVICE_UNAVAILABLE;
+        }
 
         StatusCode::OK
     }
@@ -479,10 +469,18 @@ mod tests {
         assert_eq!(message.text(), Some("fixture"));
     }
 
+    // A duplicated non-`update_id` key makes typed decoding fail, but
+    // the update still carries one trustworthy `update_id`.
+    const MALFORMED_WITH_ID: &str = concat!(
+        r#"{"update_id":9,"message":{"message_id":1,"date":1700000000,"#,
+        r#""chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"one"},"#,
+        r#""message":{"message_id":2,"date":1700000000,"chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"two"}}"#,
+    );
+
     #[tokio::test]
     async fn webhook_quarantines_malformed_update_with_valid_id() {
         use axum::{body::Body, http::Request, Router};
-        use futures::{FutureExt, StreamExt};
+        use futures::StreamExt;
         use tower::ServiceExt;
 
         use crate::update_listeners::AsUpdateStream;
@@ -495,13 +493,7 @@ mod tests {
         let app: Router = router;
         let mut updates = std::pin::pin!(listener.as_stream());
 
-        // A duplicated non-`update_id` key makes typed decoding fail, but
-        // the update still carries one trustworthy `update_id`.
-        let body = concat!(
-            r#"{"update_id":9,"message":{"message_id":1,"date":1700000000,"#,
-            r#""chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"one"},"#,
-            r#""message":{"message_id":2,"date":1700000000,"chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"two"}}"#,
-        );
+        let body = MALFORMED_WITH_ID;
         let response =
             app.oneshot(Request::post("/telegram").body(Body::from(body)).unwrap()).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -517,6 +509,25 @@ mod tests {
         };
         assert_eq!(quarantined.id(), update.id);
         assert_eq!(quarantined.raw(), body);
+    }
+
+    #[tokio::test]
+    async fn webhook_does_not_acknowledge_quarantine_when_listener_is_dropped() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.com/telegram".parse().unwrap(),
+        );
+        let (listener, _stop, router) = axum_no_setup(options);
+        drop(listener);
+
+        let response = router
+            .oneshot(Request::post("/telegram").body(Body::from(MALFORMED_WITH_ID)).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[tokio::test]

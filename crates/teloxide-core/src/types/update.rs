@@ -265,8 +265,8 @@ impl QuarantinedUpdate {
     ///
     /// Succeeds only when the payload is a JSON object carrying exactly one
     /// valid `update_id` (duplicates, a missing or mistyped identifier are
-    /// rejected), so the identifier is trustworthy enough to acknowledge
-    /// the delivery without loss.
+    /// rejected). This validates only the identifier, not the rest of the payload.
+    /// Constructing this value does not acknowledge or persist a delivery.
     pub fn new(raw: Box<RawValue>) -> serde_json::Result<Self> {
         let id = strict_update_id(&raw)?;
         Ok(Self { id, raw })

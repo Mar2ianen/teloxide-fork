@@ -216,7 +216,10 @@ async fn tracing_preserves_typed_reply_and_fallback_dependencies() {
         .chain(Message::filter_reply_to_message_typed())
         .chain(Message::filter_text())
         .endpoint(|message: Message, reply: ReplyToMessage, text: String, extra: u8| async move {
-            assert_eq!((message.id.0, reply.0.id.0, text.as_str(), extra), (100, 50, "replying", 7));
+            assert_eq!(
+                (message.id.0, reply.0.id.0, text.as_str(), extra),
+                (100, 50, "replying", 7)
+            );
             Ok(())
         });
     let seen = |extra: u8| {
@@ -224,19 +227,23 @@ async fn tracing_preserves_typed_reply_and_fallback_dependencies() {
         Span::none()
     };
 
+    let fallback = |update: Update, extra: u8| async move {
+        let UpdateKind::Message(message) = update.kind else {
+            panic!("expected message fixture");
+        };
+        assert_eq!((message.id.0, extra), (200, 7), "only non-replies reach the fallback");
+        Ok(())
+    };
+
     for wrapped in [
         typed.clone().instrument_with(seen),
         typed.instrument_with_async(move |extra: u8| async move { seen(extra) }),
     ] {
-        let handler = dptree::entry().branch(wrapped).endpoint(|update: Update, extra: u8| {
-            async move {
-                let UpdateKind::Message(message) = update.kind else {
-                    panic!("expected message fixture");
-                };
-                assert_eq!((message.id.0, extra), (200, 7), "only non-replies reach the fallback");
-                Ok(())
-            }
-        });
+        // dptree 0.5.1 copies a terminal child's signature for entry().branch(child).
+        // Start with a message predicate so the branch has a continuation.
+        let handler = dptree::filter(|update: Update| matches!(update.kind, UpdateKind::Message(_)))
+            .branch(wrapped)
+            .endpoint(fallback);
         for (id, reply) in [(100, Some(50)), (200, None)] {
             let update = update_from_message_json(message_json(id, reply, false));
             let deps = dptree::deps![update, 7_u8];

@@ -28,12 +28,17 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
         .collect::<Result<Unzip<Vec<_>, Vec<_>>>>()?;
 
     let type_name = &input.ident;
+    // Preserve the enum's generics and `where` clause on the trait impl.
+    // The macro adds no bounds of its own: parsed field types must satisfy
+    // the parser requirements (e.g. `FromStr` for the default/split
+    // parsers) through the caller's own bounds.
+    let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let fn_descriptions = impl_descriptions(&var_info, &command_enum);
     let fn_parse = impl_parse(&var_info, &var_init, &command_enum.command_separator);
     let fn_commands = impl_commands(&var_info);
 
     let trait_impl = quote! {
-        impl teloxide::utils::command::BotCommands for #type_name {
+        impl #impl_generics teloxide::utils::command::BotCommands for #type_name #ty_generics #where_clause {
             #fn_descriptions
             #fn_parse
             #fn_commands

@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BotCommands` derive now preserves generic parameters (type, lifetime
+  and const) and `where` clauses on the generated impl instead of emitting
+  a bare type name and silently dropping the caller's bounds. No bounds
+  are added by the macro.
 - Omit parser prefixes from `BotCommands::bot_commands()` names for Telegram registration, without changing parsing or help output.
 
 ## 0.11.2-rc.1 - 2026-11-09

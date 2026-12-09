@@ -25,6 +25,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Edit-in-place drafter backends (`EditInPlaceBackend`,
+  `RichEditInPlaceBackend`) now reject ephemeral send options at
+  configuration time instead of accepting them and then editing/deleting
+  the ephemeral message through ordinary methods against ID 0.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

@@ -717,3 +717,72 @@ fn custom_result() {
     #[allow(dead_code)]
     enum DefaultCommands {}
 }
+
+#[test]
+#[cfg(feature = "macros")]
+fn prefix_and_bot_name_boundaries_match_generated_parse() {
+    use teloxide::utils::command::parse_command_with_prefix;
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "snake_case")]
+    enum Commands {
+        /// Show help.
+        ShowHelp,
+        /// Start.
+        Start,
+    }
+
+    // (text, bot_name, expected command name from parse_command_with_prefix)
+    for (text, expected) in [
+        ("/show_help", Some("show_help")),
+        ("/show_help arg", Some("show_help")),
+        ("/show_help@MyBot", Some("show_help")),
+        ("/show_help@mybot", Some("show_help")),
+        ("/show_help@OtherBot", None),
+        ("/show_help@", None),
+        ("/show_help@my@bot", None),
+        ("/@MyBot", None),
+        ("/", None),
+        ("/ show_help", None),
+        ("show_help", None),
+    ] {
+        let parsed = parse_command_with_prefix("/", text, "MyBot");
+        assert_eq!(parsed.map(|(command, _)| command), expected, "{text:?}");
+        // The generated parser agrees on acceptance for `/`-prefixed input.
+        let generated = Commands::parse(text, "MyBot");
+        assert_eq!(generated.is_ok(), expected.is_some(), "{text:?}");
+        if let Some(expected_command) = expected {
+            let generated_name = match generated.unwrap() {
+                Commands::ShowHelp => "show_help",
+                Commands::Start => "start",
+            };
+            assert_eq!(generated_name, expected_command, "{text:?}");
+        }
+    }
+
+    // Empty and multiword prefixes are defined by the literal strip plus the
+    // whitespace-after-prefix guard.
+    assert_eq!(parse_command_with_prefix("", "cmd x", ""), Some(("cmd", vec!["x"])));
+    assert_eq!(parse_command_with_prefix("", " cmd", ""), Some(("cmd", vec![])));
+    assert_eq!(parse_command_with_prefix("a b", "a bcmd x", ""), Some(("cmd", vec!["x"])));
+    assert_eq!(parse_command_with_prefix("a b", "a b cmd x", ""), None);
+    assert_eq!(parse_command_with_prefix("a b", "a cmd x", ""), None);
+
+    // Unicode prefixes slice on char boundaries only.
+    assert_eq!(parse_command_with_prefix("🦀", "🦀cmd x", ""), Some(("cmd", vec!["x"])));
+    assert_eq!(parse_command_with_prefix("🦀", "🦀 cmd", ""), None);
+
+    // Malformed bot suffixes and empty commands never parse.
+    for text in ["/cmd@", "/cmd@a@b", "/@bot", "/@"] {
+        assert_eq!(parse_command_with_prefix("/", text, "bot"), None, "{text:?}");
+    }
+
+    // Intentional separator difference: the free function splits arguments on
+    // any whitespace, the generated parser on its configured separator
+    // (a single space by default).
+    assert_eq!(
+        parse_command_with_prefix("/", "/show_help\targ", "MyBot"),
+        Some(("show_help", vec!["arg"]))
+    );
+    assert!(Commands::parse("/show_help\targ", "MyBot").is_err());
+}

@@ -6,6 +6,8 @@ pub mod markdown;
 pub mod render;
 #[cfg(feature = "rich-text")]
 pub mod rich_text;
+#[cfg(feature = "rich-text-projection")]
+pub mod rich_text_projection;
 pub(crate) mod shutdown_token;
 #[cfg(any(feature = "time-rendering", feature = "rich-text"))]
 pub mod time;

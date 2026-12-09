@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Decode Rich payloads through the public `InputMessageContent` deserializer.
+  Rich message, block, media and nested input-media DTOs remain serialize-only.
+  `InputMessageContent` selects exactly one of its eight recognized shapes.
 - Preserve unknown message content as opaque `MessageKind::Unknown` data and
   retain unrecognized top-level fields on common messages through
   `MessageCommon::api_kwargs`. The new `UnknownMessageContent`,
@@ -26,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `InputMessageContent` rejects ambiguous combinations of recognized
+  shapes instead of trying an unrelated untagged variant. Exhaustive matches
+  must handle its new `Rich` variant.
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
 - [**BC**] Add `caption`, `caption_entities`, and

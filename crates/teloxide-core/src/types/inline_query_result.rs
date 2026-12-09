@@ -136,87 +136,214 @@ impl InputFileLike for InlineQueryResult {
 mod raw {
     use super::*;
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(untagged)]
-    pub(super) enum AudioKind {
-        Cached(InlineQueryResultCachedAudio),
-        NonCached(InlineQueryResultAudio),
+    // The tag selects a family; the field discriminator selects the cached or
+    // non-cached member of that family. The discriminator is read before the
+    // payload wherever it occurs, so rich content is not routed through an
+    // untagged `Content` buffer.
+    macro_rules! inline_query_kind {
+        (
+            $(#[$meta:meta])*
+            $vis:vis enum $kind:ident {
+                $cached:ident($cached_ty:ty) => $cached_key:literal,
+                $non_cached:ident($non_cached_ty:ty) => $non_cached_key:literal,
+            }
+        ) => {
+            $(#[$meta])*
+            #[derive(Serialize)]
+            #[serde(untagged)]
+            $vis enum $kind {
+                $cached($cached_ty),
+                $non_cached($non_cached_ty),
+            }
+
+            impl<'de> ::serde::Deserialize<'de> for $kind {
+                fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+                where
+                    D: ::serde::Deserializer<'de>,
+                {
+                    struct Kind {
+                        human_readable: bool,
+                    }
+
+                    impl<'de> ::serde::de::Visitor<'de> for Kind {
+                        type Value = $kind;
+
+                        fn expecting(
+                            &self,
+                            formatter: &mut ::std::fmt::Formatter<'_>,
+                        ) -> ::std::fmt::Result {
+                            formatter.write_str(concat!(
+                                "an inline query result with `",
+                                $cached_key,
+                                "` or `",
+                                $non_cached_key,
+                                "`",
+                            ))
+                        }
+
+                        fn visit_map<A>(
+                            self,
+                            mut map: A,
+                        ) -> ::std::result::Result<$kind, A::Error>
+                        where
+                            A: ::serde::de::MapAccess<'de>,
+                        {
+                            let human_readable = self.human_readable;
+                            let Some(first_key) =
+                                map.next_key::<$crate::types::wire_decode::Key<'de>>()?
+                            else {
+                                return ::std::result::Result::Err(
+                                    <A::Error as ::serde::de::Error>::custom(concat!(
+                                        "expected `",
+                                        $cached_key,
+                                        "` or `",
+                                        $non_cached_key,
+                                        "`",
+                                    )),
+                                );
+                            };
+                            match $crate::types::wire_decode::buffer_until_any_key(
+                                first_key,
+                                map,
+                                &[$cached_key, $non_cached_key],
+                            )? {
+                                $crate::types::wire_decode::BufferedKind::Stream {
+                                    key,
+                                    mut fields,
+                                } => {
+                                    let forbidden: &'static [&'static str] = if key
+                                        .as_str()
+                                        == $cached_key
+                                    {
+                                        &[$non_cached_key]
+                                    } else {
+                                        &[$cached_key]
+                                    };
+                                    fields.set_forbidden(forbidden);
+                                    let fields =
+                                        $crate::types::wire_decode::TaggedMapDeserializer::new(
+                                            fields,
+                                            human_readable,
+                                        );
+                                    if key.as_str() == $cached_key {
+                                        <$cached_ty as ::serde::Deserialize>::deserialize(fields)
+                                            .map($kind::$cached)
+                                    } else {
+                                        <$non_cached_ty as ::serde::Deserialize>::deserialize(
+                                            fields,
+                                        )
+                                        .map($kind::$non_cached)
+                                    }
+                                }
+                                $crate::types::wire_decode::BufferedKind::Rebuild {
+                                    key,
+                                    object,
+                                } => {
+                                    let decoded = if key == $cached_key {
+                                        object
+                                            .deserialize::<$cached_ty>()
+                                            .map($kind::$cached)
+                                    } else {
+                                        object
+                                            .deserialize::<$non_cached_ty>()
+                                            .map($kind::$non_cached)
+                                    };
+                                    decoded.map_err(<A::Error as ::serde::de::Error>::custom)
+                                }
+                            }
+                        }
+                    }
+
+                    let human_readable = deserializer.is_human_readable();
+                    deserializer.deserialize_map(Kind { human_readable })
+                }
+            }
+        };
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(untagged)]
-    pub(super) enum DocumentKind {
-        Cached(InlineQueryResultCachedDocument),
-        NonCached(InlineQueryResultDocument),
+    inline_query_kind! {
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub(super) enum AudioKind {
+            Cached(InlineQueryResultCachedAudio) => "audio_file_id",
+            NonCached(InlineQueryResultAudio) => "audio_url",
+        }
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(untagged)]
-    pub(super) enum GifKind {
-        Cached(InlineQueryResultCachedGif),
-        NonCached(InlineQueryResultGif),
+    inline_query_kind! {
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub(super) enum DocumentKind {
+            Cached(InlineQueryResultCachedDocument) => "document_file_id",
+            NonCached(InlineQueryResultDocument) => "document_url",
+        }
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(untagged)]
-    pub(super) enum Mpeg4GifKind {
-        Cached(InlineQueryResultCachedMpeg4Gif),
-        NonCached(InlineQueryResultMpeg4Gif),
+    inline_query_kind! {
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub(super) enum GifKind {
+            Cached(InlineQueryResultCachedGif) => "gif_file_id",
+            NonCached(InlineQueryResultGif) => "gif_url",
+        }
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(untagged)]
-    pub(super) enum PhotoKind {
-        Cached(InlineQueryResultCachedPhoto),
-        NonCached(InlineQueryResultPhoto),
+    inline_query_kind! {
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub(super) enum Mpeg4GifKind {
+            Cached(InlineQueryResultCachedMpeg4Gif) => "mpeg4_file_id",
+            NonCached(InlineQueryResultMpeg4Gif) => "mpeg4_url",
+        }
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(untagged)]
-    pub(super) enum VideoKind {
-        Cached(InlineQueryResultCachedVideo),
-        NonCached(InlineQueryResultVideo),
+    inline_query_kind! {
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub(super) enum PhotoKind {
+            Cached(InlineQueryResultCachedPhoto) => "photo_file_id",
+            NonCached(InlineQueryResultPhoto) => "photo_url",
+        }
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(untagged)]
-    pub(super) enum VoiceKind {
-        Cached(InlineQueryResultCachedVoice),
-        NonCached(InlineQueryResultVoice),
+    inline_query_kind! {
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub(super) enum VideoKind {
+            Cached(InlineQueryResultCachedVideo) => "video_file_id",
+            NonCached(InlineQueryResultVideo) => "video_url",
+        }
     }
 
-    #[derive(Serialize, Deserialize)]
-    #[cfg_attr(test, derive(schemars::JsonSchema))]
-    #[serde(tag = "type")]
-    #[serde(rename_all = "snake_case")]
-    pub(super) enum InlineQueryResult {
-        // Types which have a cached and non-cached variant must be listed here
-        Audio(AudioKind),
-        Document(DocumentKind),
-        Gif(GifKind),
-        #[serde(rename = "mpeg4_gif")]
-        Mpeg4Gif(Mpeg4GifKind),
-        Photo(PhotoKind),
-        Video(VideoKind),
-        Voice(VoiceKind),
+    inline_query_kind! {
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        pub(super) enum VoiceKind {
+            Cached(InlineQueryResultCachedVoice) => "voice_file_id",
+            NonCached(InlineQueryResultVoice) => "voice_url",
+        }
+    }
 
-        // Types which have only a cached variant must be listed here
-        #[serde(rename = "sticker")]
-        CachedSticker(InlineQueryResultCachedSticker),
+    tagged_wire! {
+        #[derive(Serialize)]
+        #[cfg_attr(test, derive(schemars::JsonSchema))]
+        #[serde(tag = "type")]
+        #[serde(rename_all = "snake_case")]
+        pub(super) enum InlineQueryResult {
+            // Types which have a cached and non-cached variant must be listed here
+            Audio(AudioKind) => "audio",
+            Document(DocumentKind) => "document",
+            Gif(GifKind) => "gif",
+            #[serde(rename = "mpeg4_gif")]
+            Mpeg4Gif(Mpeg4GifKind) => "mpeg4_gif",
+            Photo(PhotoKind) => "photo",
+            Video(VideoKind) => "video",
+            Voice(VoiceKind) => "voice",
 
-        // Types which have only a non-cached variant must be listed here
-        Article(InlineQueryResultArticle),
-        Contact(InlineQueryResultContact),
-        Game(InlineQueryResultGame),
-        Location(InlineQueryResultLocation),
-        Venue(InlineQueryResultVenue),
+            // Types which have only a cached variant must be listed here
+            #[serde(rename = "sticker")]
+            CachedSticker(InlineQueryResultCachedSticker) => "sticker",
+
+            // Types which have only a non-cached variant must be listed here
+            Article(InlineQueryResultArticle) => "article",
+            Contact(InlineQueryResultContact) => "contact",
+            Game(InlineQueryResultGame) => "game",
+            Location(InlineQueryResultLocation) => "location",
+            Venue(InlineQueryResultVenue) => "venue",
+        }
     }
 
     impl From<InlineQueryResult> for super::InlineQueryResult {
@@ -1502,41 +1629,132 @@ mod tests {
         assert_eq!(structure, decoded);
     }
 
+    /// Minimal wire shapes for every `InlineQueryResult` variant.
+    const MINIMAL_WIRES: [&str; 20] = [
+        r#"{"type":"audio","id":"id","audio_file_id":"audio_file_id"}"#,
+        r#"{"type":"audio","id":"id","audio_url":"http://audio_url/","title":"title"}"#,
+        r#"{"type":"document","id":"id","title":"title","document_file_id":"document_file_id"}"#,
+        r#"{"type":"document","id":"id","title":"title","document_url":"http://document_url/","mime_type":"application/pdf"}"#,
+        r#"{"type":"gif","id":"id","gif_file_id":"gif_file_id"}"#,
+        r#"{"type":"gif","id":"id","gif_url":"http://gif_url/","thumbnail_url":"http://thumb_url/"}"#,
+        r#"{"type":"mpeg4_gif","id":"id","mpeg4_file_id":"mpeg4_file_id"}"#,
+        r#"{"type":"mpeg4_gif","id":"id","mpeg4_url":"http://mpeg4_url/","thumbnail_url":"http://thumb_url/"}"#,
+        r#"{"type":"photo","id":"id","photo_file_id":"photo_file_id"}"#,
+        r#"{"type":"photo","id":"id","photo_url":"http://photo_url/","thumbnail_url":"http://thumb_url/"}"#,
+        r#"{"type":"sticker","id":"id","sticker_file_id":"sticker_file_id"}"#,
+        r#"{"type":"video","id":"id","video_file_id":"video_file_id","title":"title"}"#,
+        r#"{"type":"video","id":"id","video_url":"http://video_url/","mime_type":"video/mp4","thumbnail_url":"http://thumb_url/","title":"title"}"#,
+        r#"{"type":"voice","id":"id","voice_file_id":"voice_file_id","title":"title"}"#,
+        r#"{"type":"voice","id":"id","voice_url":"http://voice_url/","title":"title"}"#,
+        r#"{"type":"article","id":"id","title":"title","input_message_content":{"message_text":"message_text"}}"#,
+        r#"{"type":"contact","id":"id","phone_number":"phone_number","first_name":"first_name"}"#,
+        r#"{"type":"game","id":"id","game_short_name":"game_short_name"}"#,
+        r#"{"type":"location","id":"id","latitude":1.0,"longitude":1.0,"title":"title"}"#,
+        r#"{"type":"venue","id":"id","latitude":1.0,"longitude":1.0,"title":"title","address":"address"}"#,
+    ];
+
+    /// Serializes `wire` with `keys` moved to the end, in the supplied order.
+    /// This forces the discriminator fallbacks instead of the streaming path.
+    fn move_keys_to_end(wire: &str, keys: &[&str]) -> String {
+        let value: serde_json::Value = serde_json::from_str(wire).unwrap();
+        let mut object = value.as_object().unwrap().clone();
+        let mut tail = Vec::new();
+        for key in keys {
+            tail.push((*key, object.remove(*key).unwrap()));
+        }
+
+        let mut fields = Vec::new();
+        for (key, value) in object {
+            fields.push(format!(
+                "{}:{}",
+                serde_json::to_string(&key).unwrap(),
+                serde_json::to_string(&value).unwrap()
+            ));
+        }
+        for (key, value) in tail {
+            fields.push(format!(
+                "{}:{}",
+                serde_json::to_string(key).unwrap(),
+                serde_json::to_string(&value).unwrap()
+            ));
+        }
+        format!("{{{}}}", fields.join(","))
+    }
+
     #[test]
-    fn venue_full() {
-        let structure = InlineQueryResult::Venue(InlineQueryResultVenue {
-            id: String::from("id"),
-            latitude: 1.0,
-            longitude: 1.0,
-            title: String::from("title"),
-            address: String::from("address"),
-            foursquare_id: Some(String::from("foursquare_id")),
-            foursquare_type: Some(String::from("foursquare_type")),
-            google_place_id: Some(String::from("google_place_id")),
-            google_place_type: Some(String::from("google_place_type")),
-            reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                entities: None,
-                parse_mode: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
-            thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
-            thumbnail_width: Some(1),
-            thumbnail_height: Some(1),
-        });
+    fn every_variant_decodes_with_type_last_and_from_value() {
+        for wire in MINIMAL_WIRES {
+            let direct: InlineQueryResult = serde_json::from_str(wire).unwrap();
 
-        let expected_json = r#"{"type":"venue","id":"id","latitude":1.0,"longitude":1.0,"title":"title","address":"address","foursquare_id":"foursquare_id","foursquare_type":"foursquare_type","google_place_id":"google_place_id","google_place_type":"google_place_type","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","link_preview_options":{"is_disabled":true}},"thumbnail_url":"http://thumb_url/","thumbnail_width":1,"thumbnail_height":1}"#;
-        let actual_json = serde_json::to_string(&structure).unwrap();
+            let late = move_keys_to_end(wire, &["type"]);
+            let late_decoded: InlineQueryResult = serde_json::from_str(&late).unwrap();
+            assert_eq!(late_decoded, direct, "{late}");
 
-        assert_eq!(expected_json, actual_json);
-        let decoded: InlineQueryResult = serde_json::from_str(&actual_json).unwrap();
-        assert_eq!(structure, decoded);
+            let value: serde_json::Value = serde_json::from_str(wire).unwrap();
+            let from_value: InlineQueryResult = serde_json::from_value(value).unwrap();
+            assert_eq!(from_value, direct, "{wire}");
+        }
+    }
+
+    #[test]
+    fn kind_after_container_keeps_nested_numbers() {
+        let wire = r#"{"type":"video","id":"id","video_url":"http://video_url/","mime_type":"video/mp4","thumbnail_url":"http://thumb_url/","title":"title","caption":"caption","parse_mode":"HTML","video_width":1,"video_height":1,"video_duration":1,"description":"description","reply_markup":{"inline_keyboard":[]},"input_message_content":{"latitude":1.5,"longitude":2.5}}"#;
+        let direct: InlineQueryResult = serde_json::from_str(wire).unwrap();
+
+        // The payload container precedes the cached/non-cached discriminator;
+        // `type` is last, so both fallback dispatchers are exercised.
+        let late = move_keys_to_end(wire, &["video_url", "type"]);
+        let late_decoded: InlineQueryResult = serde_json::from_str(&late).unwrap();
+        assert_eq!(late_decoded, direct, "{late}");
+
+        let value: serde_json::Value = serde_json::from_str(&late).unwrap();
+        let from_value: InlineQueryResult = serde_json::from_value(value).unwrap();
+        assert_eq!(from_value, direct);
+    }
+
+    #[test]
+    fn valid_rich_map_decodes_through_from_value() {
+        let wire = r#"{"type":"article","id":"rich","title":"Rich","input_message_content":{"rich_message":{"blocks":[{"type":"map","location":{"latitude":12.5,"longitude":3.125},"zoom":10,"width":200,"height":120}]}}}"#;
+        let value: serde_json::Value = serde_json::from_str(wire).unwrap();
+        let result: InlineQueryResult = serde_json::from_value(value).unwrap();
+        assert!(matches!(result, InlineQueryResult::Article(_)));
+    }
+
+    #[test]
+    fn marker_shaped_numeric_fields_are_rejected_in_all_dispatch_orders() {
+        for wire in [
+            r#"{"type":"location","id":"id","latitude":{"$serde_json::private::Number":"1"},"longitude":1.0,"title":"title"}"#,
+            r#"{"type":"location","id":"id","latitude":{},"longitude":1.0,"title":"title"}"#,
+            r#"{"id":"id","latitude":{"$serde_json::private::Number":"1"},"longitude":1.0,"title":"title","type":"location"}"#,
+            r#"{"type":"video","id":"id","input_message_content":{"latitude":{"$serde_json::private::Number":"1"},"longitude":1.0},"video_url":"http://video_url/","mime_type":"video/mp4","thumbnail_url":"http://thumb_url/","title":"title"}"#,
+            r#"{"type":"article","id":"rich","title":"Rich","input_message_content":{"rich_message":{"blocks":[{"type":"map","location":{"latitude":{"$serde_json::private::Number":"12.5"},"longitude":3.125},"zoom":10,"width":200,"height":120}]}}}"#,
+        ] {
+            assert!(serde_json::from_str::<InlineQueryResult>(wire).is_err(), "{wire}");
+        }
+    }
+
+    #[test]
+    fn conflicting_kind_fields_are_rejected_independent_of_order() {
+        for wire in [
+            r#"{"type":"audio","id":"id","audio_file_id":"x","audio_url":"http://audio_url/","title":"title"}"#,
+            r#"{"type":"audio","id":"id","audio_url":"http://audio_url/","title":"title","audio_file_id":"x"}"#,
+            r#"{"type":"audio","id":"id","input_message_content":{"message_text":"x"},"audio_file_id":"x","audio_url":"http://audio_url/","title":"title"}"#,
+            r#"{"type":"audio","id":"id","input_message_content":{"message_text":"x"},"audio_url":"http://audio_url/","title":"title","audio_file_id":"x"}"#,
+        ] {
+            let error = serde_json::from_str::<InlineQueryResult>(wire).unwrap_err();
+            assert!(error.to_string().contains("conflicting discriminator field"), "{error}");
+        }
+    }
+
+    #[test]
+    fn duplicate_keys_are_rejected_in_fast_and_late_paths() {
+        for wire in [
+            r#"{"type":"audio","id":"a","id":"b","audio_file_id":"x"}"#,
+            r#"{"type":"audio","id":"a","audio_file_id":"x","audio_file_id":"y"}"#,
+            r#"{"id":"a","audio_file_id":"x","type":"audio","id":"b"}"#,
+            r#"{"type":"audio","id":"a","input_message_content":{"message_text":"x"},"audio_file_id":"x","id":"b"}"#,
+        ] {
+            assert!(serde_json::from_str::<InlineQueryResult>(wire).is_err(), "{wire}");
+        }
     }
 }

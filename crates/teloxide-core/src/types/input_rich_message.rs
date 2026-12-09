@@ -5,15 +5,52 @@ use crate::types::{
 };
 use serde::{de, Deserialize, Deserializer, Serialize};
 
-use super::unique_json_value::UniqueJsonValue;
+macro_rules! rich_wire_struct {
+    (
+        $(#[$meta:meta])*
+        pub struct $name:ident => $wire:ident {
+            $(
+                $(#[$field_meta:meta])*
+                pub $field:ident: $public_ty:ty => $wire_ty:ty => $convert:path;
+            )*
+        }
+    ) => {
+        $(#[$meta])*
+        pub struct $name {
+            $(
+                $(#[$field_meta])*
+                pub $field: $public_ty,
+            )*
+        }
 
-// A single spelling table drives both wire directions. Select the payload
-// before deserializing it: an internally tagged serde derive would buffer
-// fractional numbers in the map representation under arbitrary_precision.
+        #[derive(Deserialize)]
+        struct $wire {
+            $(
+                $(#[$field_meta])*
+                pub $field: $wire_ty,
+            )*
+        }
+
+        impl From<$wire> for $name {
+            fn from(_wire: $wire) -> Self {
+                Self {
+                    $($field: $convert(_wire.$field),)*
+                }
+            }
+        }
+    };
+}
+
+// A single spelling table drives the public serializer and private wire
+// decoder. The fast path selects the payload from a leading `type` field and
+// decodes its fields as typed values; later tags use a raw-value fallback.
 macro_rules! rich_tagged_input {
-    ($(#[$meta:meta])* pub enum $name:ident {
-        $($(#[$attr:meta])* $variant:ident($payload:ty) => $tag:literal),+ $(,)?
-    }) => {
+    (
+        $(#[$meta:meta])*
+        pub enum $name:ident => $wire:ident {
+            $($(#[$attr:meta])* $variant:ident($payload:ty => $wire_payload:ty) => $tag:literal),+ $(,)?
+        }
+    ) => {
         $(#[$meta])*
         #[derive(Clone, Debug, PartialEq, Serialize)]
         #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -22,19 +59,16 @@ macro_rules! rich_tagged_input {
             $($(#[$attr])* #[serde(rename = $tag)] $variant($payload)),+
         }
 
-        impl<'de> Deserialize<'de> for $name {
-            fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-                let UniqueJsonValue(mut value) = UniqueJsonValue::deserialize(deserializer)?;
-                let tag = value
-                    .as_object_mut()
-                    .ok_or_else(|| de::Error::custom(concat!("expected an object for ", stringify!($name))))?
-                    .remove("type")
-                    .ok_or_else(|| de::Error::missing_field("type"))?;
-                let tag = tag.as_str().ok_or_else(|| de::Error::custom("type must be a string"))?;
-                match tag {
-                    $($tag => serde_json::from_value(value)
-                        .map(Self::$variant).map_err(de::Error::custom)),+,
-                    other => Err(de::Error::unknown_variant(other, &[$($tag),+])),
+        tagged_wire! {
+            enum $wire {
+                $($(#[$attr])* $variant($wire_payload) => $tag),+
+            }
+        }
+
+        impl From<$wire> for $name {
+            fn from(wire: $wire) -> Self {
+                match wire {
+                    $($wire::$variant(payload) => Self::$variant(payload.into())),+
                 }
             }
         }
@@ -48,6 +82,9 @@ macro_rules! rich_tagged_input {
 /// checked with [`ValidateWith<RichMessageContext>`] before dispatch. This
 /// validation does not prove that Telegram will accept permissions or other
 /// server-side capabilities.
+///
+/// JSON decoding is supported through [`crate::types::InputMessageContent`]. It
+/// cannot recover local upload bytes or resolve `attach://` references.
 ///
 /// [`ValidateWith<RichMessageContext>`]: crate::requests::ValidateWith
 /// [`RichMessageContext`]: crate::requests::RichMessageContext
@@ -149,41 +186,72 @@ impl InputRichMessage {
     }
 }
 
-impl<'de> Deserialize<'de> for InputRichMessage {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        #[derive(Deserialize)]
-        struct Wire {
-            blocks: Option<Vec<InputRichBlock>>,
-            html: Option<String>,
-            markdown: Option<String>,
-            media: Option<Vec<InputRichMessageMedia>>,
-            is_rtl: Option<bool>,
-            skip_entity_detection: Option<bool>,
-        }
+#[derive(Deserialize)]
+struct WireInputRichMessage {
+    blocks: Option<Vec<WireInputRichBlock>>,
+    html: Option<String>,
+    markdown: Option<String>,
+    media: Option<Vec<WireInputRichMessageMedia>>,
+    is_rtl: Option<bool>,
+    skip_entity_detection: Option<bool>,
+}
 
-        struct WireMap;
-        impl<'de> de::Visitor<'de> for WireMap {
-            type Value = Wire;
+struct WireInputRichMessageObject(WireInputRichMessage);
+
+impl<'de> Deserialize<'de> for WireInputRichMessageObject {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct Object;
+
+        impl<'de> de::Visitor<'de> for Object {
+            type Value = WireInputRichMessage;
 
             fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
                 formatter.write_str("a rich message object")
             }
 
-            fn visit_map<A: de::MapAccess<'de>>(self, map: A) -> Result<Wire, A::Error> {
-                Wire::deserialize(de::value::MapAccessDeserializer::new(map))
+            fn visit_map<A>(self, map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                WireInputRichMessage::deserialize(de::value::MapAccessDeserializer::new(map))
             }
         }
 
-        let wire = deserializer.deserialize_map(WireMap)?;
+        deserializer.deserialize_map(Object).map(Self)
+    }
+}
+
+impl InputRichMessage {
+    pub(crate) fn from_wire(text: &str) -> serde_json::Result<Self> {
+        super::unique_json_value::validate_unique_json_keys(text)?;
+        let WireInputRichMessageObject(wire) = serde_json::from_str(text)?;
+        Self::from_wire_fields(wire)
+    }
+
+    pub(crate) fn from_buffered_value(value: serde_json::Value) -> serde_json::Result<Self> {
+        let WireInputRichMessageObject(wire) = serde_json::from_value(value)?;
+        Self::from_wire_fields(wire)
+    }
+
+    fn from_wire_fields<E>(wire: WireInputRichMessage) -> Result<Self, E>
+    where
+        E: de::Error,
+    {
         let mut message = match (wire.blocks, wire.html, wire.markdown) {
-            (Some(blocks), None, None) => Self::blocks(blocks),
+            (Some(blocks), None, None) => {
+                Self::blocks(blocks.into_iter().map(InputRichBlock::from))
+            }
             (None, Some(html), None) => Self::html(html),
             (None, None, Some(markdown)) => Self::markdown(markdown),
             _ => {
                 return Err(de::Error::custom("expected exactly one of blocks, html, or markdown"))
             }
         };
-        message.media = wire.media;
+        message.media =
+            wire.media.map(|media| media.into_iter().map(InputRichMessageMedia::from).collect());
         message.is_rtl = wire.is_rtl;
         message.skip_entity_detection = wire.skip_entity_detection;
         Ok(message)
@@ -202,15 +270,18 @@ impl InputFileLike for InputRichMessage {
     }
 }
 
-/// A media element embedded in an outgoing rich message.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichMessageMedia {
-    /// Identifier used by a `tg://photo`, `tg://video`, `tg://audio`, or
-    /// `tg://document` link.
-    pub id: String,
-    /// The referenced media.
-    pub media: InputRichMessageMediaContent,
+rich_wire_struct! {
+    /// A media element embedded in an outgoing rich message.
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichMessageMedia => WireInputRichMessageMedia {
+        /// Identifier used by a `tg://photo`, `tg://video`, `tg://audio`, or
+        /// `tg://document` link.
+        pub id: String => String => rich_identity;
+        /// The referenced media.
+        pub media: InputRichMessageMediaContent => WireInputRichMessageMediaContent
+            => std::convert::Into::into;
+    }
 }
 
 impl InputRichMessageMedia {
@@ -229,13 +300,13 @@ impl InputRichMessageMedia {
 
 rich_tagged_input! {
     /// Media kinds supported inside rich messages.
-    pub enum InputRichMessageMediaContent {
-        Animation(InputMediaAnimation) => "animation",
-        Audio(InputMediaAudio) => "audio",
-        Document(InputMediaDocument) => "document",
-        Photo(InputMediaPhoto) => "photo",
-        Video(InputMediaVideo) => "video",
-        VoiceNote(InputMediaVoiceNote) => "voice_note",
+    pub enum InputRichMessageMediaContent => WireInputRichMessageMediaContent {
+        Animation(InputMediaAnimation => super::input_media::WireInputMediaAnimation) => "animation",
+        Audio(InputMediaAudio => super::input_media::WireInputMediaAudio) => "audio",
+        Document(InputMediaDocument => super::input_media::WireInputMediaDocument) => "document",
+        Photo(InputMediaPhoto => super::input_media::WireInputMediaPhoto) => "photo",
+        Video(InputMediaVideo => super::input_media::WireInputMediaVideo) => "video",
+        VoiceNote(InputMediaVoiceNote => WireInputMediaVoiceNote) => "voice_note",
     }
 }
 
@@ -293,17 +364,19 @@ impl InputRichMessageMediaContent {
     }
 }
 
-/// A voice-note media element used in a rich message.
-#[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputMediaVoiceNote {
-    #[serde(deserialize_with = "super::input_file::deserialize_file_reference")]
-    pub media: InputFile,
-    pub caption: Option<String>,
-    pub parse_mode: Option<ParseMode>,
-    pub caption_entities: Option<Vec<MessageEntity>>,
-    pub duration: Option<u16>,
+rich_wire_struct! {
+    /// A voice-note media element used in a rich message.
+    #[serde_with::skip_serializing_none]
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputMediaVoiceNote => WireInputMediaVoiceNote {
+        pub media: InputFile => super::input_media::WireFileReference => std::convert::Into::into;
+        pub caption: Option<String> => Option<String> => rich_identity;
+        pub parse_mode: Option<ParseMode> => Option<ParseMode> => rich_identity;
+        pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>
+            => rich_identity;
+        pub duration: Option<u16> => Option<u16> => rich_identity;
+    }
 }
 
 impl InputMediaVoiceNote {
@@ -344,32 +417,36 @@ impl InputFileLike for InputMediaVoiceNote {
 
 rich_tagged_input! {
     /// A block in an outgoing rich message.
-    pub enum InputRichBlock {
-        Paragraph(InputRichBlockParagraph) => "paragraph",
-        Heading(InputRichBlockSectionHeading) => "heading",
-        Pre(InputRichBlockPreformatted) => "pre",
-        Footer(InputRichBlockFooter) => "footer",
-        Divider(InputRichBlockDivider) => "divider",
-        MathematicalExpression(InputRichBlockMathematicalExpression) => "mathematical_expression",
-        Anchor(InputRichBlockAnchor) => "anchor",
-        List(InputRichBlockList) => "list",
-        Blockquote(InputRichBlockBlockQuotation) => "blockquote",
-        ExpandableBlockquote(InputRichBlockExpandableBlockQuotation) => "expandable_blockquote",
-        Pullquote(InputRichBlockPullQuotation) => "pullquote",
-        Collage(InputRichBlockCollage) => "collage",
-        Slideshow(InputRichBlockSlideshow) => "slideshow",
-        Table(InputRichBlockTable) => "table",
-        Buttons(InputRichBlockButtons) => "buttons",
-        Document(InputRichBlockDocument) => "document",
-        Details(InputRichBlockDetails) => "details",
-        Map(InputRichBlockMap) => "map",
-        Animation(InputRichBlockAnimation) => "animation",
-        Audio(InputRichBlockAudio) => "audio",
-        Photo(InputRichBlockPhoto) => "photo",
-        Video(InputRichBlockVideo) => "video",
-        VoiceNote(InputRichBlockVoiceNote) => "voice_note",
+    pub enum InputRichBlock => WireInputRichBlock {
+        Paragraph(InputRichBlockParagraph => WireInputRichBlockParagraph) => "paragraph",
+        Heading(InputRichBlockSectionHeading => WireInputRichBlockSectionHeading) => "heading",
+        Pre(InputRichBlockPreformatted => WireInputRichBlockPreformatted) => "pre",
+        Footer(InputRichBlockFooter => WireInputRichBlockFooter) => "footer",
+        Divider(InputRichBlockDivider => WireInputRichBlockDivider) => "divider",
+        MathematicalExpression(
+            InputRichBlockMathematicalExpression => WireInputRichBlockMathematicalExpression
+        ) => "mathematical_expression",
+        Anchor(InputRichBlockAnchor => WireInputRichBlockAnchor) => "anchor",
+        List(InputRichBlockList => WireInputRichBlockList) => "list",
+        Blockquote(InputRichBlockBlockQuotation => WireInputRichBlockBlockQuotation) => "blockquote",
+        ExpandableBlockquote(
+            InputRichBlockExpandableBlockQuotation => WireInputRichBlockExpandableBlockQuotation
+        ) => "expandable_blockquote",
+        Pullquote(InputRichBlockPullQuotation => WireInputRichBlockPullQuotation) => "pullquote",
+        Collage(InputRichBlockCollage => WireInputRichBlockCollage) => "collage",
+        Slideshow(InputRichBlockSlideshow => WireInputRichBlockSlideshow) => "slideshow",
+        Table(InputRichBlockTable => WireInputRichBlockTable) => "table",
+        Buttons(InputRichBlockButtons => WireInputRichBlockButtons) => "buttons",
+        Document(InputRichBlockDocument => WireInputRichBlockDocument) => "document",
+        Details(InputRichBlockDetails => WireInputRichBlockDetails) => "details",
+        Map(InputRichBlockMap => WireInputRichBlockMap) => "map",
+        Animation(InputRichBlockAnimation => WireInputRichBlockAnimation) => "animation",
+        Audio(InputRichBlockAudio => WireInputRichBlockAudio) => "audio",
+        Photo(InputRichBlockPhoto => WireInputRichBlockPhoto) => "photo",
+        Video(InputRichBlockVideo => WireInputRichBlockVideo) => "video",
+        VoiceNote(InputRichBlockVoiceNote => WireInputRichBlockVoiceNote) => "voice_note",
         /// Only valid when sending a rich message draft.
-        Thinking(InputRichBlockThinking) => "thinking",
+        Thinking(InputRichBlockThinking => WireInputRichBlockThinking) => "thinking",
     }
 }
 
@@ -433,65 +510,96 @@ impl InputFileLike for InputRichBlock {
     }
 }
 
-macro_rules! input_rich_text_block {
-    ($($type:ident),+ $(,)?) => {
-        $(
-            #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-            #[cfg_attr(test, derive(schemars::JsonSchema))]
-            pub struct $type {
-                pub text: RichText,
-            }
-        )+
-    };
+fn rich_identity<T>(value: T) -> T {
+    value
 }
 
-input_rich_text_block!(InputRichBlockParagraph, InputRichBlockFooter);
-
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockSectionHeading {
-    pub text: RichText,
-    pub size: u8,
+fn rich_blocks_to_public(blocks: Vec<WireInputRichBlock>) -> Vec<InputRichBlock> {
+    blocks.into_iter().map(InputRichBlock::from).collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockPreformatted {
-    pub text: RichText,
-    pub language: Option<String>,
+fn rich_list_items_to_public(
+    items: Vec<WireInputRichBlockListItem>,
+) -> Vec<InputRichBlockListItem> {
+    items.into_iter().map(InputRichBlockListItem::from).collect()
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockDivider {}
-
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockMathematicalExpression {
-    pub expression: String,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockParagraph => WireInputRichBlockParagraph {
+        pub text: RichText => RichText => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockAnchor {
-    pub name: String,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockFooter => WireInputRichBlockFooter {
+        pub text: RichText => RichText => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockList {
-    pub items: Vec<InputRichBlockListItem>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockSectionHeading => WireInputRichBlockSectionHeading {
+        pub text: RichText => RichText => rich_identity;
+        pub size: u8 => u8 => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockListItem {
-    pub blocks: Vec<InputRichBlock>,
-    pub has_checkbox: Option<bool>,
-    pub is_checked: Option<bool>,
-    pub value: Option<i64>,
-    #[serde(rename = "type")]
-    pub type_field: Option<String>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockPreformatted => WireInputRichBlockPreformatted {
+        pub text: RichText => RichText => rich_identity;
+        pub language: Option<String> => Option<String> => rich_identity;
+    }
+}
+
+rich_wire_struct! {
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockDivider => WireInputRichBlockDivider {}
+}
+
+rich_wire_struct! {
+    #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockMathematicalExpression => WireInputRichBlockMathematicalExpression {
+        pub expression: String => String => rich_identity;
+    }
+}
+
+rich_wire_struct! {
+    #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockAnchor => WireInputRichBlockAnchor {
+        pub name: String => String => rich_identity;
+    }
+}
+
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockList => WireInputRichBlockList {
+        pub items: Vec<InputRichBlockListItem> => Vec<WireInputRichBlockListItem>
+            => rich_list_items_to_public;
+    }
+}
+
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockListItem => WireInputRichBlockListItem {
+        pub blocks: Vec<InputRichBlock> => Vec<WireInputRichBlock> => rich_blocks_to_public;
+        pub has_checkbox: Option<bool> => Option<bool> => rich_identity;
+        pub is_checked: Option<bool> => Option<bool> => rich_identity;
+        pub value: Option<i64> => Option<i64> => rich_identity;
+        #[serde(rename = "type")]
+        pub type_field: Option<String> => Option<String> => rich_identity;
+    }
 }
 
 impl InputFileLike for InputRichBlockListItem {
@@ -504,62 +612,78 @@ impl InputFileLike for InputRichBlockListItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde_with::skip_serializing_none]
-pub struct InputRichBlockBlockQuotation {
-    pub blocks: Vec<InputRichBlock>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credit: Option<RichText>,
+rich_wire_struct! {
+    #[serde_with::skip_serializing_none]
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockBlockQuotation => WireInputRichBlockBlockQuotation {
+        pub blocks: Vec<InputRichBlock> => Vec<WireInputRichBlock> => rich_blocks_to_public;
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub credit: Option<RichText> => Option<RichText> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde_with::skip_serializing_none]
-pub struct InputRichBlockExpandableBlockQuotation {
-    pub blocks: Vec<InputRichBlock>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credit: Option<RichText>,
+rich_wire_struct! {
+    #[serde_with::skip_serializing_none]
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockExpandableBlockQuotation
+        => WireInputRichBlockExpandableBlockQuotation {
+        pub blocks: Vec<InputRichBlock> => Vec<WireInputRichBlock> => rich_blocks_to_public;
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub credit: Option<RichText> => Option<RichText> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde_with::skip_serializing_none]
-pub struct InputRichBlockPullQuotation {
-    pub text: RichText,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub credit: Option<RichText>,
+rich_wire_struct! {
+    #[serde_with::skip_serializing_none]
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockPullQuotation => WireInputRichBlockPullQuotation {
+        pub text: RichText => RichText => rich_identity;
+        #[serde(skip_serializing_if = "Option::is_none")]
+        pub credit: Option<RichText> => Option<RichText> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockCollage {
-    pub blocks: Vec<InputRichBlock>,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockCollage => WireInputRichBlockCollage {
+        pub blocks: Vec<InputRichBlock> => Vec<WireInputRichBlock> => rich_blocks_to_public;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockSlideshow {
-    pub blocks: Vec<InputRichBlock>,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockSlideshow => WireInputRichBlockSlideshow {
+        pub blocks: Vec<InputRichBlock> => Vec<WireInputRichBlock> => rich_blocks_to_public;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockTable {
-    pub cells: Vec<Vec<RichBlockTableCell>>,
-    pub is_bordered: Option<bool>,
-    pub is_striped: Option<bool>,
-    pub is_compact: Option<bool>,
-    pub caption: Option<RichText>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockTable => WireInputRichBlockTable {
+        pub cells: Vec<Vec<RichBlockTableCell>> => Vec<Vec<RichBlockTableCell>>
+            => rich_identity;
+        pub is_bordered: Option<bool> => Option<bool> => rich_identity;
+        pub is_striped: Option<bool> => Option<bool> => rich_identity;
+        pub is_compact: Option<bool> => Option<bool> => rich_identity;
+        pub caption: Option<RichText> => Option<RichText> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockButtons {
-    pub buttons: Vec<RichMessageButton>,
-    pub align: Option<String>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockButtons => WireInputRichBlockButtons {
+        pub buttons: Vec<RichMessageButton> => Vec<RichMessageButton> => rich_identity;
+        pub align: Option<String> => Option<String> => rich_identity;
+    }
 }
 
 impl InputRichBlockButtons {
@@ -576,75 +700,98 @@ impl InputRichBlockButtons {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockDocument {
-    pub document: InputMediaDocument,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockDocument => WireInputRichBlockDocument {
+        pub document: InputMediaDocument => super::input_media::WireInputMediaDocument
+            => std::convert::Into::into;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockDetails {
-    pub summary: RichText,
-    pub blocks: Vec<InputRichBlock>,
-    pub is_open: Option<bool>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockDetails => WireInputRichBlockDetails {
+        pub summary: RichText => RichText => rich_identity;
+        pub blocks: Vec<InputRichBlock> => Vec<WireInputRichBlock> => rich_blocks_to_public;
+        pub is_open: Option<bool> => Option<bool> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockMap {
-    pub location: Location,
-    pub zoom: u8,
-    pub width: u32,
-    pub height: u32,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockMap => WireInputRichBlockMap {
+        pub location: Location => Location => rich_identity;
+        pub zoom: u8 => u8 => rich_identity;
+        pub width: u32 => u32 => rich_identity;
+        pub height: u32 => u32 => rich_identity;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockAnimation {
-    pub animation: InputMediaAnimation,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockAnimation => WireInputRichBlockAnimation {
+        pub animation: InputMediaAnimation => super::input_media::WireInputMediaAnimation
+            => std::convert::Into::into;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockAudio {
-    pub audio: InputMediaAudio,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockAudio => WireInputRichBlockAudio {
+        pub audio: InputMediaAudio => super::input_media::WireInputMediaAudio
+            => std::convert::Into::into;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockPhoto {
-    pub photo: InputMediaPhoto,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockPhoto => WireInputRichBlockPhoto {
+        pub photo: InputMediaPhoto => super::input_media::WireInputMediaPhoto
+            => std::convert::Into::into;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockVideo {
-    pub video: InputMediaVideo,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockVideo => WireInputRichBlockVideo {
+        pub video: InputMediaVideo => super::input_media::WireInputMediaVideo
+            => std::convert::Into::into;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockVoiceNote {
-    pub voice_note: InputMediaVoiceNote,
-    pub caption: Option<RichBlockCaption>,
+rich_wire_struct! {
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockVoiceNote => WireInputRichBlockVoiceNote {
+        pub voice_note: InputMediaVoiceNote => WireInputMediaVoiceNote => std::convert::Into::into;
+        pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
+    }
 }
 
-/// Only valid in `sendRichMessageDraft`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-pub struct InputRichBlockThinking {
-    pub text: RichText,
+rich_wire_struct! {
+    /// Only valid in `sendRichMessageDraft`.
+    #[derive(Clone, Debug, PartialEq, Serialize)]
+    #[cfg_attr(test, derive(schemars::JsonSchema))]
+    pub struct InputRichBlockThinking => WireInputRichBlockThinking {
+        pub text: RichText => RichText => rich_identity;
+    }
 }
 
 /// Rich message content used by inline, guest, and Web App query results.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct InputRichMessageContent {
     /// Rich message payload.
@@ -683,6 +830,10 @@ mod tests {
     use super::*;
     use crate::types::FileId;
 
+    fn decode_rich(wire: &str) -> serde_json::Result<InputRichMessage> {
+        InputRichMessage::from_wire(wire)
+    }
+
     #[test]
     fn rich_html_serializes_without_unused_variants() {
         let value = serde_json::to_value(
@@ -711,7 +862,7 @@ mod tests {
                     {"id": "voice", "media": {"type": "voice_note", "media": "opaque-file_id"}}
                 ]
             });
-            let rich: InputRichMessage = serde_json::from_str(&input.to_string()).unwrap();
+            let rich = decode_rich(&input.to_string()).unwrap();
             assert_eq!(rich.html_ref(), (source == "html").then_some("text"));
             assert_eq!(rich.markdown_ref(), (source == "markdown").then_some("text"));
             assert_eq!(
@@ -731,14 +882,26 @@ mod tests {
             {"type":"map","location":{"latitude":12.25,"longitude":3.125},"zoom":10,"width":200,"height":120},
             {"type":"video","video":{"media":"video-id","thumbnail":"thumb-id","cover":"https://example.invalid/cover.jpg"}}
         ]}]}"#;
-        let rich: InputRichMessage = serde_json::from_str(wire).unwrap();
+        let rich = decode_rich(wire).unwrap();
         let value = serde_json::to_value(&rich).unwrap();
         let nested = &value["blocks"][0]["blocks"];
         assert_eq!(nested[0]["location"]["latitude"], 12.25);
         assert_eq!(nested[0]["location"]["longitude"], 3.125);
         assert_eq!(nested[1]["video"]["thumbnail"], "thumb-id");
         assert_eq!(nested[1]["video"]["cover"], "https://example.invalid/cover.jpg");
-        assert_eq!(serde_json::from_value::<InputRichMessage>(value).unwrap(), rich);
+        assert_eq!(decode_rich(&value.to_string()).unwrap(), rich);
+    }
+
+    #[test]
+    fn rich_wire_rejects_marker_numeric_fields_and_duplicate_decoded_keys() {
+        for wire in [
+            r#"{"blocks":[{"type":"map","location":{"latitude":{"$serde_json::private::Number":"12.5"},"longitude":3.125},"zoom":10,"width":200,"height":120}]}"#,
+            r#"{"blocks":[{"type":"map","location":{"latitude":12.5,"\u006catitude":13.5,"longitude":3.125},"zoom":10,"width":200,"height":120}]}"#,
+            r#"{"blocks":[{"type":"paragraph","\u0074ype":"paragraph","text":"text"}]}"#,
+            r#"{"blocks":[{"type":"paragraph","text":"text"}],"future":{"nested":1,"nested":2}}"#,
+        ] {
+            assert!(decode_rich(wire).is_err(), "{wire}");
+        }
     }
 
     #[test]
@@ -750,7 +913,7 @@ mod tests {
             r#"{"blocks":[{"type":"unrecognized"}]}"#,
             r#"{"blocks":[{"type":"paragraph","type":"paragraph","text":"text"}]}"#,
         ] {
-            assert!(serde_json::from_str::<InputRichMessage>(wire).is_err(), "{wire}");
+            assert!(decode_rich(wire).is_err(), "{wire}");
         }
     }
 
@@ -763,14 +926,14 @@ mod tests {
             ))),
         )]);
         let wire = serde_json::to_string(&message).unwrap();
-        let error = serde_json::from_str::<InputRichMessage>(&wire).unwrap_err();
+        let error = decode_rich(&wire).unwrap_err();
         assert!(error.to_string().contains("attach://"), "{error}");
 
         for path in ["file:///tmp/sample", "/tmp/sample"] {
             let input = serde_json::json!({
                 "blocks": [{"type":"document", "document": {"media": path}}]
             });
-            assert!(serde_json::from_value::<InputRichMessage>(input).is_err());
+            assert!(decode_rich(&input.to_string()).is_err());
         }
     }
 

@@ -28,9 +28,13 @@ transitively_audited_private_theorems = [
   "Teloxide.MessagePolicy.classifyStep_swap_of_photo_livePhoto",
   "Teloxide.MessagePolicy.classifyStep_swap_of_compatible",
   "Teloxide.MessagePolicy.classifyStep_venue",
+  "Teloxide.MessagePolicy.filter_map_succ",
+  "Teloxide.MessagePolicy.inputContentShapeCode_ne_zero",
+  "Teloxide.MessagePolicy.range_succ_as_map",
   "teloxide_utf16_verification.byteOffset_eq_none_of_no_index",
   "teloxide_utf16_verification.byteOffset_eq_some_of_index",
   "teloxide_utf16_verification.coordinate_strict",
+  "teloxide_utf16_verification.input_content_shape_code_match",
   "teloxide_utf16_verification.result_eq_ok_of_message_policy_spec",
   "teloxide_utf16_verification.result_eq_ok_of_spec_eq",
 ]
@@ -212,6 +216,14 @@ name = "teloxide_utf16_verification.message_policy.classify_discriminators_loop.
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
+name = "teloxide_utf16_verification.message_policy.select_input_content_shape_loop.spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.message_policy.select_input_content_shape_loop.spec.mvcgen_spec"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
 name = "Teloxide.MessagePolicy.animation_document_alias_order"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
@@ -225,6 +237,34 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "Teloxide.MessagePolicy.service_media_conflict_order"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.input_content_shape_none"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.input_content_shape_codes"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.input_content_shape_conflicts"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.inputContentShapeIndices_cons"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_false"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_true"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_true_from_zero"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
@@ -265,6 +305,14 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_message_field_is_owned.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_select_input_content_shape.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_json_number_reconstruction.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]

@@ -20,6 +20,12 @@ def teloxide_utf16_verification.model_classify_message_discriminators.rs : type_
 @[extern "rs:crate::model_message_field_is_owned(_,_)"]
 def teloxide_utf16_verification.model_message_field_is_owned.rs : type_of% @teloxide_utf16_verification.model_message_field_is_owned := @teloxide_utf16_verification.model_message_field_is_owned
 
+@[extern "rs:crate::model_select_input_content_shape(&)"]
+def teloxide_utf16_verification.model_select_input_content_shape.rs : type_of% @teloxide_utf16_verification.model_select_input_content_shape := @teloxide_utf16_verification.model_select_input_content_shape
+
+@[extern "rs:crate::model_json_number_reconstruction(_,_)"]
+def teloxide_utf16_verification.model_json_number_reconstruction.rs : type_of% @teloxide_utf16_verification.model_json_number_reconstruction := @teloxide_utf16_verification.model_json_number_reconstruction
+
 @[extern "rs:crate::model_discriminator_slot(_,_)"]
 def teloxide_utf16_verification.model_discriminator_slot.rs : type_of% @teloxide_utf16_verification.model_discriminator_slot := @teloxide_utf16_verification.model_discriminator_slot
 

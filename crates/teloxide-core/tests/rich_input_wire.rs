@@ -1,0 +1,90 @@
+use teloxide_core::types::{InputMessageContent, InputRichMessage};
+
+const MARKER_LATITUDE: &str = r#"{"$serde_json::private::Number":"12.5"}"#;
+
+fn rich_with_map(latitude: &str) -> String {
+    format!(
+        r#"{{"blocks":[{{"type":"map","location":{{"latitude":{latitude},"longitude":3.125}},"zoom":10,"width":200,"height":120}}]}}"#
+    )
+}
+
+fn decode_rich(wire: &str) -> Result<InputRichMessage, serde_json::Error> {
+    let content = format!(r#"{{"rich_message":{wire}}}"#);
+    match serde_json::from_str::<InputMessageContent>(&content)? {
+        InputMessageContent::Rich(content) => Ok(content.rich_message),
+        _ => unreachable!("the envelope contains only the rich_message discriminator"),
+    }
+}
+
+#[test]
+fn rich_blocks_reject_marker_shaped_numeric_fields() {
+    let wire = rich_with_map(MARKER_LATITUDE);
+    assert!(
+        decode_rich(&wire).is_err(),
+        "object-shaped latitude must not decode as f64, including with arbitrary_precision"
+    );
+}
+
+#[test]
+fn rich_blocks_reject_duplicate_decoded_numeric_keys() {
+    let wire = r#"{"blocks":[{"type":"map","location":{"latitude":12.5,"\u006catitude":13.5,"longitude":3.125},"zoom":10,"width":200,"height":120}]}"#;
+    assert!(decode_rich(wire).is_err());
+}
+
+#[test]
+fn rich_blocks_keep_genuine_fractional_numbers() {
+    let wire = rich_with_map("12.5");
+    let rich = decode_rich(&wire).unwrap();
+    let value = serde_json::to_value(&rich).unwrap();
+    assert_eq!(value["blocks"][0]["location"]["latitude"], 12.5);
+    assert_eq!(value["blocks"][0]["location"]["longitude"], 3.125);
+
+    let wide = rich_with_map("1.234567890123456789e100");
+    let rich = decode_rich(&wide).unwrap();
+    let value = serde_json::to_value(rich).unwrap();
+    let expected = serde_json::from_str::<f64>("1.234567890123456789e100").unwrap();
+    assert_eq!(value["blocks"][0]["location"]["latitude"].as_f64(), Some(expected));
+}
+
+#[test]
+fn input_message_content_rejects_marker_shaped_numeric_fields() {
+    for wire in [
+        r#"{"latitude":{"$serde_json::private::Number":"1.25"},"longitude":2.5}"#,
+        r#"{"rich_message":{"blocks":[{"type":"map","location":{"latitude":{"$serde_json::private::Number":"12.5"},"longitude":3.125},"zoom":10,"width":200,"height":120}]}}"#,
+    ] {
+        assert!(serde_json::from_str::<InputMessageContent>(wire).is_err(), "{wire}");
+    }
+}
+
+#[test]
+fn input_message_content_accepts_type_later_fallback() {
+    let wire = r#"{"blocks":[{"location":{"latitude":12.5,"longitude":3.125},"zoom":10,"width":200,"height":120,"type":"map"}]}"#;
+    let rich = decode_rich(wire).unwrap();
+    assert!(rich.blocks_ref().is_some());
+
+    let malformed = r#"{"blocks":[{"location":{"latitude":{"$serde_json::private::Number":"12.5"},"longitude":3.125},"zoom":10,"width":200,"height":120,"type":"map"}]}"#;
+    assert!(decode_rich(malformed).is_err());
+}
+
+#[test]
+fn conflicting_content_shapes_are_rejected_before_decoding_rich_payload() {
+    let wire = r#"{"message_text":"text","rich_message":{"blocks":[{"type":"unknown"}]}}"#;
+    let error = serde_json::from_str::<InputMessageContent>(wire).unwrap_err();
+    assert!(error.to_string().contains("conflicting shapes"), "{error}");
+}
+
+#[test]
+fn normalized_value_cannot_recover_marker_shaped_rich_numeric_input() {
+    let wire = rich_with_map(MARKER_LATITUDE);
+    let envelope = format!(r#"{{"rich_message":{wire}}}"#);
+    let value: serde_json::Value = serde_json::from_str(&envelope).unwrap();
+    if value["rich_message"]["blocks"][0]["location"]["latitude"].as_f64() == Some(12.5) {
+        // arbitrary_precision normalizes this object before the type decoder
+        // receives the Value; raw-text decoding remains the authoritative
+        // rejection boundary.
+        assert!(serde_json::from_value::<InputMessageContent>(value).is_ok());
+    } else {
+        assert!(value["rich_message"]["blocks"][0]["location"]["latitude"].is_object());
+        assert!(serde_json::from_value::<InputMessageContent>(value).is_err());
+    }
+}

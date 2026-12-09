@@ -101,7 +101,7 @@ def utf16_offset.byte_offset_in
   utf16_offset.byte_offset_in_loop boundaries utf16 0#usize high
 
 /-- [teloxide_utf16_verification::model_byte_offset_in]:
-    Source: 'src/lib.rs', lines 90:0-95:1
+    Source: 'src/lib.rs', lines 98:0-103:1
     Visibility: public -/
 def model_byte_offset_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (utf16 : Std.Usize) :
@@ -133,7 +133,7 @@ def utf16_offset.byte_range_in
         | some stop => ok (some (start, stop))
 
 /-- [teloxide_utf16_verification::model_byte_range_in]:
-    Source: 'src/lib.rs', lines 102:0-108:1
+    Source: 'src/lib.rs', lines 110:0-116:1
     Visibility: public -/
 def model_byte_range_in
   (boundaries : Slice (Std.Usize × Std.Usize)) (offset : Std.Usize)
@@ -156,7 +156,7 @@ def wire_policy.select_actor_shape
     else ok wire_policy.ActorShape.Missing
 
 /-- [teloxide_utf16_verification::model_select_actor_shape]:
-    Source: 'src/lib.rs', lines 113:0-122:1
+    Source: 'src/lib.rs', lines 121:0-130:1
     Visibility: public -/
 def model_select_actor_shape
   (user_present : Bool) (chat_present : Bool) : Result Std.U8 := do
@@ -181,7 +181,7 @@ def wire_policy.actor_wire_key
   else ok wire_policy.ActorWireKey.User
 
 /-- [teloxide_utf16_verification::model_actor_wire_key]:
-    Source: 'src/lib.rs', lines 127:0-141:1
+    Source: 'src/lib.rs', lines 135:0-149:1
     Visibility: public -/
 def model_actor_wire_key
   (is_poll : Bool) (is_chat : Bool) : Result Std.U8 := do
@@ -225,7 +225,7 @@ def model_actor_wire_key
 def message_policy.NO_DISCRIMINATOR : Std.U8 := 0#u8
 
 /-- [teloxide_utf16_verification::message_policy::classify_candidate]:
-    Source: 'src/message_policy.rs', lines 102:0-124:1 -/
+    Source: 'src/message_policy.rs', lines 150:0-172:1 -/
 def message_policy.classify_candidate
   (selected : Std.U8) (conflicting : Bool) (candidate : Std.U8) :
   Result (Std.U8 × Bool)
@@ -621,7 +621,7 @@ def message_policy.classify_candidate
 def message_policy.CONFLICTING_DISCRIMINATORS : Std.U8 := core.num.U8.MAX
 
 /-- [teloxide_utf16_verification::message_policy::classify_discriminators]: loop 0:
-    Source: 'src/message_policy.rs', lines 89:4-93:5 -/
+    Source: 'src/message_policy.rs', lines 137:4-141:5 -/
 @[rust_loop]
 def message_policy.classify_discriminators_loop
   (discriminators : Slice Std.U8) (selected : Std.U8) (conflicting : Bool)
@@ -641,7 +641,7 @@ def message_policy.classify_discriminators_loop
 partial_fixpoint
 
 /-- [teloxide_utf16_verification::message_policy::classify_discriminators]:
-    Source: 'src/message_policy.rs', lines 84:0-100:1 -/
+    Source: 'src/message_policy.rs', lines 132:0-148:1 -/
 def message_policy.classify_discriminators
   (discriminators : Slice Std.U8) : Result Std.U8 := do
   let (selected, conflicting) ←
@@ -655,7 +655,7 @@ def message_policy.classify_discriminators
     else ok selected
 
 /-- [teloxide_utf16_verification::model_classify_message_discriminators]:
-    Source: 'src/lib.rs', lines 146:0-148:1
+    Source: 'src/lib.rs', lines 154:0-156:1
     Visibility: public -/
 def model_classify_message_discriminators
   (discriminators : Slice Std.U8) : Result Std.U8 := do
@@ -666,7 +666,7 @@ def model_classify_message_discriminators
 @[global_simps, irreducible] def message_policy.TEXT : Std.U8 := 17#u8
 
 /-- [teloxide_utf16_verification::message_policy::field_is_owned]:
-    Source: 'src/message_policy.rs', lines 132:0-172:1 -/
+    Source: 'src/message_policy.rs', lines 180:0-220:1 -/
 def message_policy.field_is_owned
   (selected : Std.U8) (field : Std.U8) : Result Bool := do
   if selected = field
@@ -750,14 +750,83 @@ def message_policy.field_is_owned
       | _ => ok false
 
 /-- [teloxide_utf16_verification::model_message_field_is_owned]:
-    Source: 'src/lib.rs', lines 153:0-155:1
+    Source: 'src/lib.rs', lines 161:0-163:1
     Visibility: public -/
 def model_message_field_is_owned
   (selected : Std.U8) (field : Std.U8) : Result Bool := do
   message_policy.field_is_owned selected field
 
+/-- [teloxide_utf16_verification::message_policy::select_input_content_shape]: loop 0:
+    Source: 'src/message_policy.rs', lines 57:4-77:1 -/
+@[rust_loop]
+def message_policy.select_input_content_shape_loop
+  (shapes : Slice Bool) (selected : Std.U8) (index : Std.Usize) :
+  Result Std.U8
+  := do
+  let i := Slice.len shapes
+  if index < i
+  then
+    let b ← Slice.index_usize shapes index
+    if b
+    then
+      if selected != message_policy.NO_DISCRIMINATOR
+      then ok message_policy.CONFLICTING_DISCRIMINATORS
+      else
+        let selected1 ←
+          match index.val with
+          | 0 => ok 1#u8
+          | 1 => ok 2#u8
+          | 2 => ok 3#u8
+          | 3 => ok 4#u8
+          | 4 => ok 5#u8
+          | 5 => ok 6#u8
+          | 6 => ok 7#u8
+          | 7 => ok 8#u8
+          | _ => ok message_policy.CONFLICTING_DISCRIMINATORS
+        let index1 ← index + 1#usize
+        message_policy.select_input_content_shape_loop shapes selected1 index1
+    else
+      let index1 ← index + 1#usize
+      message_policy.select_input_content_shape_loop shapes selected index1
+  else ok selected
+partial_fixpoint
+
+/-- [teloxide_utf16_verification::message_policy::select_input_content_shape]:
+    Source: 'src/message_policy.rs', lines 50:0-77:1 -/
+def message_policy.select_input_content_shape
+  (shapes : Slice Bool) : Result Std.U8 := do
+  let i := Slice.len shapes
+  if i != 8#usize
+  then ok message_policy.CONFLICTING_DISCRIMINATORS
+  else
+    message_policy.select_input_content_shape_loop shapes
+      message_policy.NO_DISCRIMINATOR 0#usize
+
+/-- [teloxide_utf16_verification::model_select_input_content_shape]:
+    Source: 'src/lib.rs', lines 168:0-170:1
+    Visibility: public -/
+def model_select_input_content_shape
+  (shapes : Slice Bool) : Result Std.U8 := do
+  message_policy.select_input_content_shape shapes
+
+/-- [teloxide_utf16_verification::message_policy::should_attempt_json_number_reconstruction]:
+    Source: 'src/message_policy.rs', lines 85:0-90:1 -/
+def message_policy.should_attempt_json_number_reconstruction
+  (human_readable : Bool) (member_count : Std.Usize) : Result Bool := do
+  if human_readable
+  then ok (member_count = 1#usize)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_json_number_reconstruction]:
+    Source: 'src/lib.rs', lines 175:0-177:1
+    Visibility: public -/
+def model_json_number_reconstruction
+  (human_readable : Bool) (member_count : Std.Usize) : Result Bool := do
+  message_policy.should_attempt_json_number_reconstruction human_readable
+    member_count
+
 /-- [teloxide_utf16_verification::message_policy::discriminator_slot]:
-    Source: 'src/message_policy.rs', lines 55:0-61:1 -/
+    Source: 'src/message_policy.rs', lines 103:0-109:1 -/
 def message_policy.discriminator_slot
   (buffer_len : Std.Usize) (count : Std.Usize) :
   Result (Option Std.Usize)
@@ -767,7 +836,7 @@ def message_policy.discriminator_slot
   else ok none
 
 /-- [teloxide_utf16_verification::model_discriminator_slot]:
-    Source: 'src/lib.rs', lines 160:0-162:1
+    Source: 'src/lib.rs', lines 182:0-184:1
     Visibility: public -/
 def model_discriminator_slot
   (buffer_len : Std.Usize) (count : Std.Usize) :
@@ -776,7 +845,7 @@ def model_discriminator_slot
   message_policy.discriminator_slot buffer_len count
 
 /-- [teloxide_utf16_verification::update_id_state_from_code]:
-    Source: 'src/lib.rs', lines 167:0-175:1 -/
+    Source: 'src/lib.rs', lines 189:0-197:1 -/
 def update_id_state_from_code
   (code : Std.U8) (value : Std.U32) : Result update_policy.UpdateIdState := do
   if code = 0#u8
@@ -787,7 +856,7 @@ def update_id_state_from_code
     else ok update_policy.UpdateIdState.Duplicate
 
 /-- [teloxide_utf16_verification::update_id_state_code]:
-    Source: 'src/lib.rs', lines 177:0-183:1 -/
+    Source: 'src/lib.rs', lines 199:0-205:1 -/
 def update_id_state_code
   (state : update_policy.UpdateIdState) : Result Std.U8 := do
   match state with
@@ -796,7 +865,7 @@ def update_id_state_code
   | update_policy.UpdateIdState.Duplicate => ok 2#u8
 
 /-- [teloxide_utf16_verification::stored_update_kind_from_code]:
-    Source: 'src/lib.rs', lines 185:0-193:1 -/
+    Source: 'src/lib.rs', lines 207:0-215:1 -/
 def stored_update_kind_from_code
   (code : Std.U8) : Result update_policy.StoredUpdateWireKind := do
   if code = 0#u8
@@ -807,7 +876,7 @@ def stored_update_kind_from_code
     else ok update_policy.StoredUpdateWireKind.Other
 
 /-- [teloxide_utf16_verification::stored_update_action_code]:
-    Source: 'src/lib.rs', lines 195:0-201:1 -/
+    Source: 'src/lib.rs', lines 217:0-223:1 -/
 def stored_update_action_code
   (action : update_policy.StoredUpdateAction) : Result Std.U8 := do
   match action with
@@ -825,7 +894,7 @@ def update_policy.update_id_may_be_set
   | update_policy.UpdateIdState.Duplicate => ok false
 
 /-- [teloxide_utf16_verification::model_update_id_may_be_set]:
-    Source: 'src/lib.rs', lines 206:0-208:1
+    Source: 'src/lib.rs', lines 228:0-230:1
     Visibility: public -/
 def model_update_id_may_be_set (state : Std.U8) : Result Bool := do
   let uis ← update_id_state_from_code state 0#u32
@@ -846,7 +915,7 @@ def update_policy.observe_update_id
     ok update_policy.UpdateIdState.Duplicate
 
 /-- [teloxide_utf16_verification::model_observe_update_id]:
-    Source: 'src/lib.rs', lines 213:0-218:1
+    Source: 'src/lib.rs', lines 235:0-240:1
     Visibility: public -/
 def model_observe_update_id
   (state : Std.U8) (value : Std.U32) : Result Std.U8 := do
@@ -864,7 +933,7 @@ def update_policy.update_id_value
   | update_policy.UpdateIdState.Duplicate => ok none
 
 /-- [teloxide_utf16_verification::model_update_id_value]:
-    Source: 'src/lib.rs', lines 223:0-225:1
+    Source: 'src/lib.rs', lines 245:0-247:1
     Visibility: public -/
 def model_update_id_value
   (state : Std.U8) (value : Std.U32) : Result (Option Std.U32) := do
@@ -906,7 +975,7 @@ def update_policy.stored_update_action
   else ok update_policy.StoredUpdateAction.Reject
 
 /-- [teloxide_utf16_verification::model_stored_update_action]:
-    Source: 'src/lib.rs', lines 230:0-244:1
+    Source: 'src/lib.rs', lines 252:0-266:1
     Visibility: public -/
 def model_stored_update_action
   (header_valid : Bool) (kind : Std.U8) (has_update : Bool)
@@ -926,7 +995,7 @@ def update_policy.quarantine_ids_match
   ok (stored_id = payload_id)
 
 /-- [teloxide_utf16_verification::model_quarantine_ids_match]:
-    Source: 'src/lib.rs', lines 249:0-251:1
+    Source: 'src/lib.rs', lines 271:0-273:1
     Visibility: public -/
 def model_quarantine_ids_match
   (stored_id : Std.U32) (payload_id : Std.U32) : Result Bool := do
@@ -942,7 +1011,7 @@ def markdown_link_policy.link_url_escape (byte : Std.U8) : Result Bool := do
   | _ => ok false
 
 /-- [teloxide_utf16_verification::model_link_url_escape]:
-    Source: 'src/lib.rs', lines 268:0-270:1
+    Source: 'src/lib.rs', lines 290:0-292:1
     Visibility: public -/
 def model_link_url_escape (byte : Std.U8) : Result Bool := do
   markdown_link_policy.link_url_escape byte
@@ -971,7 +1040,7 @@ def renderer_tag_order.shared_edge_order
            else ok Ordering.eq
 
 /-- [teloxide_utf16_verification::model_renderer_shared_edge_precedes]:
-    Source: 'src/lib.rs', lines 288:0-301:1
+    Source: 'src/lib.rs', lines 310:0-323:1
     Visibility: public -/
 def model_renderer_shared_edge_precedes
   (left_extent : Std.Usize) (right_extent : Std.Usize) (left_index : Std.Usize)
@@ -995,7 +1064,7 @@ def parse_mode_policy.should_apply_default
   else ok (¬ has_mode)
 
 /-- [teloxide_utf16_verification::model_should_apply_default]:
-    Source: 'src/lib.rs', lines 317:0-319:1
+    Source: 'src/lib.rs', lines 339:0-341:1
     Visibility: public -/
 def model_should_apply_default
   (has_entities : Bool) (has_mode : Bool) : Result Bool := do
@@ -1008,13 +1077,13 @@ def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
   Array.make 2#usize [ 123#u8, 125#u8 ]
 
 /-- [teloxide_utf16_verification::model_empty_json_object]:
-    Source: 'src/lib.rs', lines 338:0-340:1
+    Source: 'src/lib.rs', lines 360:0-362:1
     Visibility: public -/
 def model_empty_json_object : Result (Array Std.U8 2#usize) := do
   ok multipart_policy.EMPTY_JSON_OBJECT
 
 /-- [teloxide_utf16_verification::model_ephemeral_address]:
-    Source: 'src/lib.rs', lines 357:0-365:1
+    Source: 'src/lib.rs', lines 379:0-387:1
     Visibility: public -/
 def model_ephemeral_address
   (address : Option (Bool × Bool)) : Result Std.U8 := do
@@ -1255,7 +1324,7 @@ def sqlite_path_policy.classify_sqlite_path
     else ok sqlite_path_policy.SqlitePathKind.Literal
 
 /-- [teloxide_utf16_verification::model_sqlite_path]:
-    Source: 'src/lib.rs', lines 386:0-393:1
+    Source: 'src/lib.rs', lines 408:0-415:1
     Visibility: public -/
 def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
   let spk ← sqlite_path_policy.classify_sqlite_path path
@@ -1278,7 +1347,7 @@ def message_link_policy.positive_link_id (id : Std.I32) : Result Bool := do
   ok (id > 0#i32)
 
 /-- [teloxide_utf16_verification::model_message_link]:
-    Source: 'src/lib.rs', lines 412:0-415:1
+    Source: 'src/lib.rs', lines 434:0-437:1
     Visibility: public -/
 def model_message_link
   (id : Std.I32) (ephemeral : Bool) (receiver : Bool) : Result Bool := do
@@ -1293,13 +1362,13 @@ def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
   ok (Array.make 3#usize [ 96#u8, 96#u8, 96#u8 ])
 
 /-- [teloxide_utf16_verification::model_pre_close]:
-    Source: 'src/lib.rs', lines 433:0-435:1
+    Source: 'src/lib.rs', lines 455:0-457:1
     Visibility: public -/
 def model_pre_close : Result (Array Std.U8 3#usize) := do
   pre_fence.pre_close_bytes
 
 /-- [teloxide_utf16_verification::model_custom_emoji_open]:
-    Source: 'src/lib.rs', lines 453:0-455:1
+    Source: 'src/lib.rs', lines 475:0-477:1
     Visibility: public -/
 def model_custom_emoji_open : Result (Array Std.U8 2#usize) := do
   ok custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES
@@ -1319,7 +1388,7 @@ def markdown_separator_policy.italic_needs_separator
   else ok false
 
 /-- [teloxide_utf16_verification::model_markdown_italic_needs_separator]:
-    Source: 'src/lib.rs', lines 474:0-476:1
+    Source: 'src/lib.rs', lines 496:0-498:1
     Visibility: public -/
 def model_markdown_italic_needs_separator
   (input : Slice Std.U8) : Result Bool := do
@@ -1362,7 +1431,7 @@ def markdown_separator_policy.underline_needs_separator
       ok (¬ slash_odd)
 
 /-- [teloxide_utf16_verification::model_markdown_underline_needs_separator]:
-    Source: 'src/lib.rs', lines 479:0-481:1
+    Source: 'src/lib.rs', lines 501:0-503:1
     Visibility: public -/
 def model_markdown_underline_needs_separator
   (input : Slice Std.U8) : Result Bool := do
@@ -1379,14 +1448,14 @@ def star_offset.advance_star_transaction_offset
   | core.result.Result.Err _ => ok none
 
 /-- [teloxide_utf16_verification::model_star_offset]:
-    Source: 'src/lib.rs', lines 502:0-504:1
+    Source: 'src/lib.rs', lines 524:0-526:1
     Visibility: public -/
 def model_star_offset
   (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
   star_offset.advance_star_transaction_offset offset page_len
 
 /-- [teloxide_utf16_verification::model_chat_permissions]:
-    Source: 'src/lib.rs', lines 519:0-529:1
+    Source: 'src/lib.rs', lines 541:0-551:1
     Visibility: public -/
 def model_chat_permissions
   (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)

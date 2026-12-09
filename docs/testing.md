@@ -157,21 +157,25 @@ treated as a shrunk counterexample. The formal verification workflow uploads
 these JSON records for 14 days when a job fails, so runner cleanup does not
 erase a minimized mismatch.
 
-The Aeneas extraction harness is an isolated Cargo workspace. It imports the
-production UTF-16 lookup, actor-wire, and message-dispatch policy helpers
-through source symlinks and keeps Lean/Charon/Aeneas dependencies out of normal
-Teloxide builds. Its six reviewed refinements cover UTF-16 offset/range lookup,
-actor-shape and wire-key selection, discriminator classification, and message
-field ownership. The Serde/parser boundary itself remains outside the proof:
-the source-linked C04 proof covers the pure message-policy helpers (including
-discriminator selection and variant field ownership), but not `Update`/`Message`
-deserialization, `UpdateId`, duplicate-key rejection, or quarantine persistence.
+The Aeneas extraction harness is an isolated Cargo workspace. It imports
+production helpers through source symlinks and keeps Lean/Charon/Aeneas
+dependencies out of normal Teloxide builds. Its 27 reviewed refinements cover
+UTF-16 lookup, actor/message/update policies, parser defaults, multipart, links
+and rendering, ephemeral addresses, storage paths, pagination, permissions,
+and custom emoji. The message-policy subset includes discriminator and
+input-content shape selection, variant field ownership, and the eligibility
+policy for serde_json number reconstruction. The Serde/parser boundary itself
+remains outside the proof: these source-linked proofs cover pure policy helpers,
+but not `Update`/`Message` deserialization, `UpdateId`, duplicate-key rejection,
+or quarantine persistence.
 The existing Aeneas extraction workflow does not model Serde's generic
 `MapAccess` visitors or serde_json/CBOR format behavior. Proving those would
 require extracting or duplicating a format parser rather than proving the
 production pure helpers, so this pass stops at that boundary. JSON text versus
 `serde_json::Value` property tests, JSON/CBOR contract fixtures, duplicate-key
 regressions, and the `updates` fuzz target exercise the external boundary.
+Streaming tagged-enum dispatch, raw-value buffering, and conflicting inline
+query result discriminators are part of that same tested boundary.
 
 ```sh
 cd verification/utf16
@@ -275,12 +279,12 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The kernel audit covers 58 public UTF-16, actor-wire,
-  and message-policy declarations plus 14 private helpers used transitively
-  by the refinements. The UTF-16 subset includes 34 public theorems and four of
-  those private helpers. The reviewed standard-kernel axiom set is exactly
+  specification level. The kernel audit covers 95 public Lean declarations
+  and 22 private helpers used transitively by the refinements. The UTF-16
+  subset includes 34 public theorems and four of those private helpers. The
+  reviewed standard-kernel axiom set is exactly
   `Classical.choice`, `Quot.sound`, and `propext`. The extraction lock records
-  all six Aeneas refinement theorem dependencies.
+  all 27 Aeneas refinement theorem dependencies.
 - **TESTED:** the Rust offset map and both entity parsers are compared with an
   independent scalar-encoding oracle and the compiled Lean oracle. The pinned
   Unicode 17 corpus contains 5,968 unique source sequences and 31 separate

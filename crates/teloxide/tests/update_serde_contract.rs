@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value as CborValue;
-use teloxide::types::{Update, UpdateKind};
+use teloxide::types::{InlineQueryResult, InputMessageContent, Update, UpdateKind};
 
 fn object<const N: usize>(entries: [(&'static str, CborValue); N]) -> CborValue {
     CborValue::Map(
@@ -96,6 +96,76 @@ fn update_kind_known_and_unknown_fixtures_match_json_value_and_cbor() {
 }
 
 #[test]
+fn legacy_input_message_content_keeps_cbor_deserialization() {
+    let fixture =
+        object([("latitude", CborValue::Float(1.25)), ("longitude", CborValue::Float(2.5))]);
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode CBOR");
+    let content = serde_cbor::from_slice::<InputMessageContent>(&cbor).expect("CBOR input content");
+
+    let InputMessageContent::Location(location) = content else {
+        panic!("expected Location");
+    };
+    assert_eq!((location.latitude, location.longitude), (1.25, 2.5));
+}
+
+#[test]
+fn rich_input_message_content_keeps_cbor_deserialization() {
+    let fixture = serde_json::json!({
+        "rich_message": {
+            "blocks": [
+                {
+                    "type": "photo",
+                    "photo": { "media": "existing-file-id" }
+                }
+            ]
+        }
+    });
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode rich content");
+    let content =
+        serde_cbor::from_slice::<InputMessageContent>(&cbor).expect("CBOR rich input content");
+
+    let InputMessageContent::Rich(content) = content else {
+        panic!("expected Rich content");
+    };
+    assert!(content.rich_message.blocks_ref().is_some());
+}
+
+#[test]
+fn cbor_object_shaped_json_number_cannot_be_a_location_coordinate() {
+    let number_marker =
+        object([("$serde_json::private::Number", CborValue::Text("12.5".to_owned()))]);
+    let fixture = object([("latitude", number_marker), ("longitude", CborValue::Float(3.125))]);
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode marker-shaped CBOR coordinate");
+
+    assert!(
+        serde_cbor::from_slice::<InputMessageContent>(&cbor).is_err(),
+        "a CBOR map is not a numeric latitude, even when serde_json arbitrary_precision is enabled"
+    );
+}
+
+#[test]
+fn cbor_object_shaped_json_number_stays_an_object_with_arbitrary_precision() {
+    let number_marker =
+        object([("$serde_json::private::Number", CborValue::Text("12.5".to_owned()))]);
+    let location = object([("latitude", number_marker), ("longitude", CborValue::Float(3.125))]);
+    let block = object([
+        ("type", CborValue::Text("map".to_owned())),
+        ("location", location),
+        ("zoom", CborValue::Integer(10)),
+        ("width", CborValue::Integer(200)),
+        ("height", CborValue::Integer(120)),
+    ]);
+    let rich = object([("blocks", CborValue::Array(vec![block]))]);
+    let fixture = object([("rich_message", rich)]);
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode marker-shaped CBOR object");
+
+    assert!(
+        serde_cbor::from_slice::<InputMessageContent>(&cbor).is_err(),
+        "a CBOR map must not be reinterpreted as serde_json's private number representation"
+    );
+}
+
+#[test]
 fn update_id_requires_an_unsigned_integer() {
     let valid = r#"{"update_id":42,"future_update":{}}"#;
     assert_eq!(serde_json::from_str::<Update>(valid).unwrap().id.0, 42);
@@ -176,4 +246,60 @@ fn cbor_unknown_content_rejects_recursively_duplicated_keys() {
     wire.extend_from_slice(&[0xa2, 0x61, b'x', 1, 0x61, b'x', 2]);
 
     assert!(serde_cbor::from_slice::<Update>(&wire).is_err());
+}
+
+#[test]
+fn inline_query_result_keeps_cbor_roundtrip() {
+    let fixture = serde_json::json!({
+        "type": "video",
+        "id": "id",
+        "video_url": "http://video_url/",
+        "mime_type": "video/mp4",
+        "thumbnail_url": "http://thumb_url/",
+        "title": "title",
+        "input_message_content": {"latitude": 1.5, "longitude": 2.5}
+    });
+    let result: InlineQueryResult = serde_json::from_value(fixture).expect("JSON fixture");
+    let cbor = serde_cbor::to_vec(&result).expect("encode CBOR");
+    let decoded = serde_cbor::from_slice::<InlineQueryResult>(&cbor).expect("CBOR result");
+
+    assert_eq!(decoded, result);
+}
+
+#[test]
+fn inline_query_result_cbor_accepts_type_and_kind_after_payload() {
+    let fixture = object([
+        ("id", CborValue::Text("id".to_owned())),
+        (
+            "input_message_content",
+            object([("latitude", CborValue::Float(1.5)), ("longitude", CborValue::Float(2.5))]),
+        ),
+        ("audio_url", CborValue::Text("http://audio_url/".to_owned())),
+        ("title", CborValue::Text("title".to_owned())),
+        ("type", CborValue::Text("audio".to_owned())),
+    ]);
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode reordered CBOR");
+    let decoded = serde_cbor::from_slice::<InlineQueryResult>(&cbor).expect("CBOR result");
+
+    let InlineQueryResult::Audio(audio) = decoded else {
+        panic!("expected the non-cached Audio variant");
+    };
+    assert_eq!(audio.id, "id");
+    assert!(matches!(audio.input_message_content, Some(InputMessageContent::Location(_))));
+}
+
+#[test]
+fn inline_query_result_cbor_rejects_marker_shaped_coordinate() {
+    let number_marker =
+        object([("$serde_json::private::Number", CborValue::Text("12.5".to_owned()))]);
+    let fixture = object([
+        ("type", CborValue::Text("location".to_owned())),
+        ("id", CborValue::Text("id".to_owned())),
+        ("latitude", number_marker),
+        ("longitude", CborValue::Float(3.125)),
+        ("title", CborValue::Text("title".to_owned())),
+    ]);
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode marker-shaped CBOR coordinate");
+
+    assert!(serde_cbor::from_slice::<InlineQueryResult>(&cbor).is_err());
 }

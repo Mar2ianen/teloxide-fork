@@ -3,6 +3,7 @@ use serde::{
     Deserialize,
 };
 use serde_json::{Number, Value};
+use std::collections::HashSet;
 
 /// JSON value deserializer that rejects duplicate decoded object keys
 /// recursively.
@@ -12,16 +13,115 @@ use serde_json::{Number, Value};
 /// information is lost.
 pub(crate) struct UniqueJsonValue(pub(crate) Value);
 
+/// Validates that every JSON object in `text` uses unique decoded keys,
+/// without building a `Value` tree.
+pub(crate) fn validate_unique_json_keys(text: &str) -> serde_json::Result<()> {
+    serde_json::from_str::<ValidatedJson>(text).map(|_| ())
+}
+
+struct ValidatedJson;
+
+impl<'de> Deserialize<'de> for ValidatedJson {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        deserializer.deserialize_any(ValidatedValueVisitor)
+    }
+}
+
+struct ValidatedValueVisitor;
+
+impl<'de> Visitor<'de> for ValidatedValueVisitor {
+    type Value = ValidatedJson;
+
+    fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("a JSON value with unique decoded object keys")
+    }
+
+    fn visit_bool<E>(self, _value: bool) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_i64<E>(self, _value: i64) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_i128<E>(self, _value: i128) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_u64<E>(self, _value: u64) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_u128<E>(self, _value: u128) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_f64<E>(self, _value: f64) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_str<E>(self, _value: &str) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_string<E>(self, _value: String) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_none<E>(self) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_some<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        ValidatedJson::deserialize(deserializer)
+    }
+
+    fn visit_unit<E>(self) -> Result<Self::Value, E> {
+        Ok(ValidatedJson)
+    }
+
+    fn visit_seq<A>(self, mut sequence: A) -> Result<Self::Value, A::Error>
+    where
+        A: SeqAccess<'de>,
+    {
+        while sequence.next_element::<ValidatedJson>()?.is_some() {}
+        Ok(ValidatedJson)
+    }
+
+    fn visit_map<A>(self, mut object: A) -> Result<Self::Value, A::Error>
+    where
+        A: MapAccess<'de>,
+    {
+        let mut keys = HashSet::new();
+        while let Some(key) = object.next_key::<String>()? {
+            if !keys.insert(key) {
+                return Err(de::Error::custom("duplicate decoded JSON object key"));
+            }
+            object.next_value::<ValidatedJson>()?;
+        }
+        Ok(ValidatedJson)
+    }
+}
+
 impl<'de> Deserialize<'de> for UniqueJsonValue {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor).map(Self)
+        let human_readable = deserializer.is_human_readable();
+        deserializer.deserialize_any(UniqueValueVisitor { human_readable }).map(Self)
     }
 }
 
-struct UniqueValueVisitor;
+struct UniqueValueVisitor {
+    human_readable: bool,
+}
 
 impl<'de> Visitor<'de> for UniqueValueVisitor {
     type Value = Value;
@@ -76,7 +176,7 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     where
         D: Deserializer<'de>,
     {
-        UniqueValueSeed.deserialize(deserializer)
+        UniqueValueSeed { human_readable: self.human_readable }.deserialize(deserializer)
     }
 
     fn visit_unit<E>(self) -> Result<Self::Value, E> {
@@ -88,7 +188,9 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) = sequence.next_element_seed(UniqueValueSeed)? {
+        while let Some(value) =
+            sequence.next_element_seed(UniqueValueSeed { human_readable: self.human_readable })?
+        {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -103,13 +205,17 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
             if values.contains_key(&key) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }
-            let value = object.next_value_seed(UniqueValueSeed)?;
+            let value =
+                object.next_value_seed(UniqueValueSeed { human_readable: self.human_readable })?;
             values.insert(key, value);
         }
 
         // Delegate number reconstruction to serde_json instead of spelling
         // or interpreting its private arbitrary-precision marker here.
-        if values.len() == 1 {
+        if crate::types::message_policy::should_attempt_json_number_reconstruction(
+            self.human_readable,
+            values.len(),
+        ) {
             if let Ok(number) = Number::deserialize(&values) {
                 return Ok(Value::Number(number));
             }
@@ -119,7 +225,9 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     }
 }
 
-struct UniqueValueSeed;
+struct UniqueValueSeed {
+    human_readable: bool,
+}
 
 impl<'de> DeserializeSeed<'de> for UniqueValueSeed {
     type Value = Value;
@@ -128,7 +236,7 @@ impl<'de> DeserializeSeed<'de> for UniqueValueSeed {
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor)
+        deserializer.deserialize_any(UniqueValueVisitor { human_readable: self.human_readable })
     }
 }
 
@@ -150,6 +258,8 @@ mod tests {
         assert!(
             serde_json::from_str::<UniqueJsonValue>(r#"{"nested":[{"x":1,"\u0078":2}]}"#).is_err()
         );
+        assert!(validate_unique_json_keys(r#"{"nested":[{"x":1,"\u0078":2}]}"#).is_err());
+        assert!(validate_unique_json_keys(r#"{"nested":[{"x":1,"y":2}]}"#).is_ok());
     }
 
     #[test]

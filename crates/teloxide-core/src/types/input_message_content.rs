@@ -1,9 +1,14 @@
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::{
+    de::{self, DeserializeOwned, MapAccess},
+    Deserialize, Deserializer, Serialize,
+};
+use serde_json::{value::RawValue, Map, Value};
+use std::collections::HashSet;
 
 use crate::types::{
-    InputFile, InputFileLike, InputRichMessageContent, LabeledPrice, LinkPreviewOptions,
-    LivePeriod, MessageEntity, ParseMode,
+    InputFile, InputFileLike, InputRichMessage, InputRichMessageContent, LabeledPrice,
+    LinkPreviewOptions, LivePeriod, MessageEntity, ParseMode,
 };
 
 /// This object represents the content of a message to be sent as a result of an
@@ -21,58 +26,149 @@ pub enum InputMessageContent {
     Invoice(InputMessageContentInvoice),
     Widget(crate::types::InputWidgetMessageContent),
     SharedWidget(crate::types::InputSharedWidgetMessageContent),
-    /// Rich content. Standalone JSON cannot resolve multipart attachment names.
+    /// Rich content. JSON decoding cannot resolve local uploads or `attach://`
+    /// references and supports HTTP(S) URLs and existing file IDs only.
     Rich(InputRichMessageContent),
+}
+
+fn take_json_value<'de, T, A>(map: &mut A) -> Result<Value, A::Error>
+where
+    T: DeserializeOwned + Serialize,
+    A: MapAccess<'de>,
+{
+    let value = map.next_value::<T>()?;
+    serde_json::to_value(value).map_err(de::Error::custom)
 }
 
 impl<'de> Deserialize<'de> for InputMessageContent {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
-        use serde::de::Error;
-        use serde_json::Value;
+        enum RichInput {
+            Raw(Box<RawValue>),
+            Buffered(Value),
+        }
 
-        // Buffer once for field-order independence and duplicate detection.
-        // Select a shape before invoking exactly one concrete typed decoder.
-        let crate::types::UniqueJsonValue(value) =
-            crate::types::UniqueJsonValue::deserialize(deserializer)?;
-        let fields = value
-            .as_object()
-            .ok_or_else(|| D::Error::custom("input message content must be an object"))?;
-        let has = |key| fields.contains_key(key);
-        let venue =
-            ["address", "foursquare_id", "foursquare_type", "google_place_id", "google_place_type"]
+        struct ContentVisitor {
+            human_readable: bool,
+        }
+
+        impl<'de> de::Visitor<'de> for ContentVisitor {
+            type Value = InputMessageContent;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an input message content object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut fields = Map::new();
+                let mut seen = HashSet::new();
+                let mut rich = None;
+                let human_readable = self.human_readable;
+                while let Some(key) = map.next_key::<String>()? {
+                    if !seen.insert(key.clone()) {
+                        return Err(de::Error::custom("duplicate decoded JSON object key"));
+                    }
+                    let value = match key.as_str() {
+                        // Numeric wire fields are read as their actual types
+                        // before buffering, so an object-shaped value cannot
+                        // be normalized into a number by arbitrary_precision.
+                        "latitude" | "longitude" | "horizontal_accuracy" => {
+                            take_json_value::<f64, _>(&mut map)?
+                        }
+                        "heading" => take_json_value::<u16, _>(&mut map)?,
+                        "live_period"
+                        | "max_tip_amount"
+                        | "photo_size"
+                        | "photo_width"
+                        | "photo_height"
+                        | "proximity_alert_radius" => take_json_value::<u32, _>(&mut map)?,
+                        "rich_message" => {
+                            // RawValue keeps the original JSON representation for
+                            // the typed JSON decoder. It is JSON-specific, so retain
+                            // the generic duplicate-safe Value path for formats
+                            // such as CBOR.
+                            rich = Some(if human_readable {
+                                RichInput::Raw(map.next_value::<Box<RawValue>>()?)
+                            } else {
+                                let crate::types::UniqueJsonValue(value) =
+                                    map.next_value::<crate::types::UniqueJsonValue>()?;
+                                RichInput::Buffered(value)
+                            });
+                            Value::Null
+                        }
+                        _ => {
+                            let crate::types::UniqueJsonValue(value) =
+                                map.next_value::<crate::types::UniqueJsonValue>()?;
+                            value
+                        }
+                    };
+                    fields.insert(key, value);
+                }
+
+                let has = |key: &str| fields.contains_key(key);
+                let venue = [
+                    "address",
+                    "foursquare_id",
+                    "foursquare_type",
+                    "google_place_id",
+                    "google_place_type",
+                ]
                 .into_iter()
                 .any(has)
-                || ((has("latitude") || has("longitude")) && has("title"));
+                    || ((has("latitude") || has("longitude")) && has("title"));
+                let shapes = [
+                    has("message_text"),
+                    !venue && (has("latitude") || has("longitude")),
+                    venue,
+                    has("phone_number") || has("first_name"),
+                    ["prices", "payload", "currency", "provider_token"].into_iter().any(has),
+                    has("html"),
+                    has("widget_id"),
+                    rich.is_some(),
+                ];
+                let shape = crate::types::message_policy::select_input_content_shape(&shapes);
+                if shape == crate::types::message_policy::NO_DISCRIMINATOR {
+                    return Err(de::Error::custom("input message content has no recognized shape"));
+                }
+                if shape == crate::types::message_policy::CONFLICTING_DISCRIMINATORS {
+                    return Err(de::Error::custom("input message content has conflicting shapes"));
+                }
 
-        type Decode = fn(Value) -> serde_json::Result<InputMessageContent>;
-        let shapes: [(bool, Decode); 8] = [
-            (has("message_text"), |v| serde_json::from_value(v).map(Self::Text)),
-            (!venue && (has("latitude") || has("longitude")), |v| {
-                serde_json::from_value(v).map(Self::Location)
-            }),
-            (venue, |v| serde_json::from_value(v).map(Self::Venue)),
-            (has("phone_number") || has("first_name"), |v| {
-                serde_json::from_value(v).map(Self::Contact)
-            }),
-            (["prices", "payload", "currency", "provider_token"].into_iter().any(has), |v| {
-                serde_json::from_value(v).map(Self::Invoice)
-            }),
-            (has("html"), |v| serde_json::from_value(v).map(Self::Widget)),
-            (has("widget_id"), |v| serde_json::from_value(v).map(Self::SharedWidget)),
-            (has("rich_message"), |v| serde_json::from_value(v).map(Self::Rich)),
-        ];
-        let mut selected =
-            shapes.into_iter().filter_map(|(present, decode)| present.then_some(decode));
-        let decode = selected
-            .next()
-            .ok_or_else(|| D::Error::custom("input message content has no recognized shape"))?;
-        if selected.next().is_some() {
-            return Err(D::Error::custom("input message content has conflicting shapes"));
+                let decoded = match shape {
+                    1 => {
+                        serde_json::from_value(Value::Object(fields)).map(InputMessageContent::Text)
+                    }
+                    2 => serde_json::from_value(Value::Object(fields))
+                        .map(InputMessageContent::Location),
+                    3 => serde_json::from_value(Value::Object(fields))
+                        .map(InputMessageContent::Venue),
+                    4 => serde_json::from_value(Value::Object(fields))
+                        .map(InputMessageContent::Contact),
+                    5 => serde_json::from_value(Value::Object(fields))
+                        .map(InputMessageContent::Invoice),
+                    6 => serde_json::from_value(Value::Object(fields))
+                        .map(InputMessageContent::Widget),
+                    7 => serde_json::from_value(Value::Object(fields))
+                        .map(InputMessageContent::SharedWidget),
+                    8 => match rich.expect("the selected rich shape has a payload") {
+                        RichInput::Raw(raw) => InputRichMessage::from_wire(raw.get()),
+                        RichInput::Buffered(value) => InputRichMessage::from_buffered_value(value),
+                    }
+                    .map(InputRichMessageContent::new)
+                    .map(InputMessageContent::Rich),
+                    _ => unreachable!("selection is one of the eight shape codes"),
+                };
+                decoded.map_err(de::Error::custom)
+            }
         }
-        decode(value).map_err(D::Error::custom)
+
+        let human_readable = deserializer.is_human_readable();
+        deserializer.deserialize_map(ContentVisitor { human_readable })
     }
 }
 impl InputFileLike for InputMessageContent {
@@ -825,6 +921,24 @@ mod tests {
         };
         assert_eq!((venue.latitude, venue.longitude), (1.25, 2.5));
         assert_eq!(venue.address, "address");
+    }
+
+    #[test]
+    fn wire_decoding_rejects_marker_numeric_objects_in_legacy_and_rich_shapes() {
+        let fractions = r#"{"latitude":1.25,"longitude":2.5,"horizontal_accuracy":1.25e2}"#;
+        let InputMessageContent::Location(location) = serde_json::from_str(fractions).unwrap()
+        else {
+            panic!("expected Location");
+        };
+        assert_eq!((location.latitude, location.longitude), (1.25, 2.5));
+        assert_eq!(location.horizontal_accuracy, Some(125.0));
+
+        for wire in [
+            r#"{"latitude":{"$serde_json::private::Number":"1.25"},"longitude":2.5}"#,
+            r#"{"rich_message":{"blocks":[{"type":"map","location":{"latitude":{"$serde_json::private::Number":"12.5"},"longitude":3.125},"zoom":10,"width":200,"height":120}]}}"#,
+        ] {
+            assert!(serde_json::from_str::<InputMessageContent>(wire).is_err(), "{wire}");
+        }
     }
 
     #[test]

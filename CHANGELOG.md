@@ -47,6 +47,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
+  instead of wrapping them into a negative date.
 - `teloxide-core` `Percentage` deserialization now rejects values outside the
   documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no

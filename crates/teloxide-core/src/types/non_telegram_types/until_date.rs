@@ -43,7 +43,10 @@ impl<'de> Deserialize<'de> for UntilDate {
             where
                 E: serde::de::Error,
             {
-                self.visit_i64(v as _)
+                let timestamp = i64::try_from(v).map_err(|_| {
+                    E::custom("timestamp does not fit into a signed 64-bit integer")
+                })?;
+                self.visit_i64(timestamp)
             }
         }
 
@@ -60,5 +63,60 @@ impl Serialize for UntilDate {
             UntilDate::Date(dt) => dt.timestamp(),
             UntilDate::Forever => 0,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeZone;
+
+    use super::*;
+
+    fn decode_u64(value: u64) -> Result<UntilDate, serde::de::value::Error> {
+        let deserializer = serde::de::value::U64Deserializer::<serde::de::value::Error>::new(value);
+        UntilDate::deserialize(deserializer)
+    }
+
+    #[test]
+    fn unsigned_visitor_keeps_zero_forever_and_valid_timestamps() {
+        assert_eq!(decode_u64(0).unwrap(), UntilDate::Forever);
+        assert_eq!(
+            decode_u64(1_620_000_000).unwrap(),
+            UntilDate::Date(Utc.timestamp_opt(1_620_000_000, 0).unwrap())
+        );
+        assert_eq!(decode_u64(i64::MAX as u64).unwrap_err().to_string(), "invalid timestump");
+    }
+
+    #[test]
+    fn unsigned_visitor_rejects_values_above_i64_max_without_wrapping() {
+        for value in [i64::MAX as u64 + 1, u64::MAX] {
+            let error = decode_u64(value).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                "timestamp does not fit into a signed 64-bit integer",
+                "{value}"
+            );
+        }
+    }
+
+    #[test]
+    fn json_keeps_zero_and_valid_timestamps_and_rejects_overflow() {
+        assert_eq!(serde_json::from_str::<UntilDate>("0").unwrap(), UntilDate::Forever);
+        assert_eq!(
+            serde_json::from_str::<UntilDate>("1620000000").unwrap(),
+            UntilDate::Date(Utc.timestamp_opt(1_620_000_000, 0).unwrap())
+        );
+        assert!(serde_json::from_str::<UntilDate>("18446744073709551615").is_err());
+        assert!(serde_json::from_str::<UntilDate>("-1").is_ok());
+    }
+
+    #[test]
+    fn serialization_keeps_the_wire_representation() {
+        assert_eq!(serde_json::to_string(&UntilDate::Forever).unwrap(), "0");
+        assert_eq!(
+            serde_json::to_string(&UntilDate::Date(Utc.timestamp_opt(1_620_000_000, 0).unwrap()))
+                .unwrap(),
+            "1620000000"
+        );
     }
 }

@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `UntilDate` rejects unsigned timestamps above `i64::MAX` instead of wrapping
+  them into a negative date; `0`/`Forever` and valid timestamps are unchanged.
+
 - `Percentage` deserialization now rejects values outside the documented
   `0..=100` range instead of bypassing the invariant enforced by `from_u8`
   and `TryFrom<u8>`.

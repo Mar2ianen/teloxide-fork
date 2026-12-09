@@ -171,7 +171,8 @@ where
     ///
     /// Graceful shutdown does not discard an update already waiting for
     /// admission. It waits for capacity and proceeds with the listener's
-    /// existing shutdown and drain behavior once that dispatch attempt finishes.
+    /// existing shutdown and drain behavior once that dispatch attempt
+    /// finishes.
     ///
     /// By default there is no global limit.
     ///

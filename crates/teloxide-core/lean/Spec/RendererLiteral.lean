@@ -1,4 +1,4 @@
-import Init
+import Spec.AxiomAudit
 
 /- A model of literal-text escaping, not of all Telegram HTML or MarkdownV2.
 The input to each decoder is a stream of Unicode scalars. -/
@@ -18,8 +18,10 @@ def markdownDecode : List Char → List Char
   | c :: rest => c :: markdownDecode rest
   | [] => []
 
+@[utf16_audit]
 private theorem backslashReserved : markdownReserved '\\' = true := by decide
 
+@[utf16_audit]
 private theorem markdownStep (c : Char) (tail : List Char) :
     markdownDecode (markdownChar c ++ tail) = c :: markdownDecode tail := by
   by_cases h : c = '\\'
@@ -32,6 +34,7 @@ private theorem markdownStep (c : Char) (tail : List Char) :
       | cons head tail => simp [markdownDecode, h]
     · simp [markdownChar, hr, markdownDecode]
 
+@[utf16_audit]
 theorem markdown_roundtrip (text : List Char) :
     markdownDecode (text.flatMap markdownChar) = text := by
   induction text with
@@ -51,6 +54,7 @@ def htmlDecode : List Char → List Char
   | c :: rest => c :: htmlDecode rest
   | [] => []
 
+@[utf16_audit]
 private theorem htmlStep (c : Char) (tail : List Char) :
     htmlDecode (htmlChar c ++ tail) = c :: htmlDecode tail := by
   by_cases ha : c = '&'
@@ -64,12 +68,14 @@ private theorem htmlStep (c : Char) (tail : List Char) :
         simp [htmlChar, htmlDecode]
       · simp [htmlChar, ha, hl, hg, htmlDecode]
 
+@[utf16_audit]
 theorem html_roundtrip (text : List Char) :
     htmlDecode (text.flatMap htmlChar) = text := by
   induction text with
   | nil => rfl
   | cons c rest ih => simpa [List.flatMap_cons, htmlStep] using congrArg (c :: ·) ih
 
+@[utf16_audit]
 theorem markdown_non_ascii (c : Char) (h : 128 ≤ c.toNat) :
     markdownChar c = [c] := by
   unfold markdownChar markdownReserved
@@ -78,6 +84,7 @@ theorem markdown_non_ascii (c : Char) (h : 128 ≤ c.toNat) :
     | rfl
     | exfalso; revert h; decide
 
+@[utf16_audit]
 theorem html_non_ascii (c : Char) (h : 128 ≤ c.toNat) :
     htmlChar c = [c] := by
   unfold htmlChar

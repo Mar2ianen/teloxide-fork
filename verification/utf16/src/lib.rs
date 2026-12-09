@@ -602,6 +602,29 @@ pub fn model_replace_help_username(
     help_username::replace_help_username(previous, from_me)
 }
 
+#[path = "polling_subscription.rs"]
+mod polling_subscription;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.PollingSubscription"])]
+    pub mod polling_subscription_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def after_response (pending : Option U64) (succeeded stopping : Bool) : Option U64 :=
+      Teloxide.PollingSubscription.afterResponse pending succeeded stopping
+    "#
+}
+
+#[lean_rust::model(refines = polling_subscription_spec::after_response)]
+pub fn model_polling_subscription(
+    pending: Option<u64>,
+    succeeded: bool,
+    stopping: bool,
+) -> Option<u64> {
+    polling_subscription::after_response(pending, succeeded, stopping)
+}
+
 mod renderer_literal_policy;
 
 lean_rust::lean! {

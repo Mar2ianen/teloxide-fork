@@ -38,6 +38,25 @@ jobs:
             python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
             LEAN_RUST_REQUIRE=proved cargo build --locked
           '
+      - name: Query the Lean kernel for the new renderer theorems
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            cd "$GITHUB_WORKSPACE/crates/teloxide-core/lean"
+            lake build Proofs
+            cat > "$RUNNER_TEMP/renderer-axioms.lean" <<EOF
+          import Proofs.RendererLiteralPolicy
+          import Spec.RendererLiteral
+          #print axioms teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines
+          #print axioms teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines
+          #print axioms Teloxide.RendererLiteral.markdown_roundtrip
+          #print axioms Teloxide.RendererLiteral.html_roundtrip
+          #print axioms Teloxide.RendererLiteral.markdown_non_ascii
+          #print axioms Teloxide.RendererLiteral.html_non_ascii
+          EOF
+            lake env lean "$RUNNER_TEMP/renderer-axioms.lean"
+          '
       - name: Save reproducible extraction evidence
         if: always()
         shell: bash

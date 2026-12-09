@@ -15,7 +15,8 @@ pub static HTML: TagWriter = TagWriter {
     text_mention: ComplexTag::new("<a href=\"tg://user?id=", "\">", "</a>"),
     custom_emoji: ComplexTag::new("<tg-emoji emoji-id=\"", "\">", "</tg-emoji>"),
     write_tag_fn: write_tag,
-    write_char_fn: write_char,
+    write_char_fn: crate::utils::html::write_escaped_text_char,
+    escape_text_fn: crate::utils::html::escape,
 };
 
 fn write_tag(tag: &Tag, buf: &mut String) {
@@ -102,15 +103,6 @@ fn write_attribute(value: &str, buf: &mut String) {
             '"' => buf.push_str("&quot;"),
             ch => buf.push(ch),
         }
-    }
-}
-
-fn write_char(ch: char, buf: &mut String) {
-    match ch {
-        '&' => buf.push_str("&amp;"),
-        '<' => buf.push_str("&lt;"),
-        '>' => buf.push_str("&gt;"),
-        c => buf.push(c),
     }
 }
 

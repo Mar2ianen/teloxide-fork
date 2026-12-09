@@ -147,6 +147,7 @@ pub struct TagWriter {
     pub custom_emoji: ComplexTag,
     pub write_tag_fn: fn(&Tag, buf: &mut String),
     pub write_char_fn: fn(char, buf: &mut String),
+    pub escape_text_fn: fn(&str) -> String,
 }
 
 impl TagWriter {

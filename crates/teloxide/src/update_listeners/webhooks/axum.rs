@@ -9,7 +9,7 @@ use tokio::sync::mpsc;
 use crate::{
     requests::Requester,
     stop::StopFlag,
-    types::{Update, UpdateKind},
+    types::{QuarantinedUpdate, Update, UpdateKind},
     update_listeners::{webhooks::Options, UpdateListener},
 };
 
@@ -263,12 +263,36 @@ pub fn axum_no_setup(
                 }
             }
             Err(error) => {
-                log::error!(
-                    "{}\n\
-                     This may be a bug in teloxide-core; please open an issue here: \
-                     https://github.com/teloxide/teloxide/issues.",
-                    update_parse_error_summary(&error, input.len())
-                );
+                // Align with the polling quarantine semantics: an update
+                // that fails typed decoding is still delivered (as
+                // `UpdateKind::Malformed`, raw payload preserved) when it
+                // carries exactly one trustworthy `update_id`. Without one
+                // the delivery must not be acknowledged as handled.
+                match quarantine_update(&input) {
+                    Some(update) => {
+                        log::warn!(
+                            "Webhook update {} failed typed decoding and was quarantined: {}",
+                            update.id.0,
+                            update_parse_error_summary(&error, input.len())
+                        );
+                        if let Err(err) = tx.send(Ok(update)) {
+                            log::error!(
+                                "Webhook update receiver is closed, quarantined update dropped: \
+                                 {err}"
+                            );
+                            return StatusCode::SERVICE_UNAVAILABLE;
+                        }
+                    }
+                    None => {
+                        log::error!(
+                            "{}\n\
+                             This may be a bug in teloxide-core; please open an issue here: \
+                             https://github.com/teloxide/teloxide/issues.",
+                            update_parse_error_summary(&error, input.len())
+                        );
+                        return StatusCode::UNPROCESSABLE_ENTITY;
+                    }
+                }
             }
         };
 
@@ -306,6 +330,15 @@ fn update_parse_error_summary(error: &serde_json::Error, body_len: usize) -> Str
         error.line(),
         error.column()
     )
+}
+
+/// Builds the quarantined form of a webhook body that failed typed
+/// decoding, mirroring the polling decoder: succeeds only when the payload
+/// carries exactly one trustworthy `update_id`.
+fn quarantine_update(input: &str) -> Option<Update> {
+    let raw = serde_json::from_str::<Box<serde_json::value::RawValue>>(input).ok()?;
+    let quarantined = QuarantinedUpdate::new(raw).ok()?;
+    Some(Update { id: quarantined.id(), kind: UpdateKind::Malformed(quarantined) })
 }
 
 fn restore_raw_update(update: &mut Update, input: &str) {
@@ -444,6 +477,87 @@ mod tests {
             panic!("expected a decoded message");
         };
         assert_eq!(message.text(), Some("fixture"));
+    }
+
+    #[tokio::test]
+    async fn webhook_quarantines_malformed_update_with_valid_id() {
+        use axum::{body::Body, http::Request, Router};
+        use futures::{FutureExt, StreamExt};
+        use tower::ServiceExt;
+
+        use crate::update_listeners::AsUpdateStream;
+
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.com/telegram".parse().unwrap(),
+        );
+        let (mut listener, _stop, router) = axum_no_setup(options);
+        let app: Router = router;
+        let mut updates = std::pin::pin!(listener.as_stream());
+
+        // A duplicated non-`update_id` key makes typed decoding fail, but
+        // the update still carries one trustworthy `update_id`.
+        let body = concat!(
+            r#"{"update_id":9,"message":{"message_id":1,"date":1700000000,"#,
+            r#""chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"one"},"#,
+            r#""message":{"message_id":2,"date":1700000000,"chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"two"}}"#,
+        );
+        let response =
+            app.oneshot(Request::post("/telegram").body(Body::from(body)).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+
+        let update = tokio::time::timeout(std::time::Duration::from_secs(1), updates.next())
+            .await
+            .expect("quarantined update must reach the listener")
+            .expect("listener must stay open")
+            .unwrap();
+        assert_eq!(update.id, teloxide_core::types::UpdateId(9));
+        let UpdateKind::Malformed(quarantined) = update.kind else {
+            panic!("expected a quarantined update, got {:?}", update.kind);
+        };
+        assert_eq!(quarantined.id(), update.id);
+        assert_eq!(quarantined.raw(), body);
+    }
+
+    #[tokio::test]
+    async fn webhook_rejects_unquarantinable_updates_without_acknowledging() {
+        use axum::{body::Body, http::Request, Router};
+        use futures::{FutureExt, StreamExt};
+        use tower::ServiceExt;
+
+        use crate::update_listeners::AsUpdateStream;
+
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.com/telegram".parse().unwrap(),
+        );
+        let (mut listener, _stop, router) = axum_no_setup(options);
+        let app: Router = router;
+        let mut updates = std::pin::pin!(listener.as_stream());
+
+        for body in [
+            // Missing update_id.
+            r#"{"message":{"message_id":1,"date":1700000000,"chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"fixture"}}"#,
+            // Duplicate update_id.
+            r#"{"update_id":9,"update_id":10,"message":{"message_id":"bad","date":1700000000,"chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"fixture"}}"#,
+            // Mistyped update_id.
+            r#"{"update_id":"nine","message":{"message_id":1,"date":1700000000,"chat":{"id":42,"type":"private","first_name":"Fixture"},"text":"fixture"}}"#,
+            // Not a JSON object at all.
+            r#"["not","an","update"]"#,
+            // Not JSON.
+            "not json",
+        ] {
+            let response = app
+                .clone()
+                .oneshot(Request::post("/telegram").body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY, "body: {body}");
+            assert!(
+                updates.next().now_or_never().is_none(),
+                "unquarantinable update reached listener: {body}"
+            );
+        }
     }
 
     #[test]

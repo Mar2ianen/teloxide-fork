@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
+  `sendChatAction`. Adding an enum variant is a breaking change for downstream
+  exhaustive matches.
+
 - Preserve unknown message content as opaque `MessageKind::Unknown` data and
   retain unrecognized top-level fields on common messages through
   `MessageCommon::api_kwargs`. The new `UnknownMessageContent`,

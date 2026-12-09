@@ -200,6 +200,13 @@ jobs:
           cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
             --features star-transaction-stream --test star_transaction_pagination
 
+      - name: Test opt-in atomic dialogue storage
+        if: ${{ matrix.rust == 'stable' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide \
+            --features "full atomic-dialogue-storage" --lib --test dialogue_atomic \
+            --test sqlite --test postgres --test redis
+
       - name: Test documentation tests
         if: ${{ matrix.rust != 'msrv' }}
         run: |

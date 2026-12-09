@@ -52,6 +52,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Multipart serialization of unsupported custom payload shapes (tuple/map/unit
+  field values, `None` values, non-string flattened map keys) now returns a
+  typed serialization error instead of panicking.
+- Multipart JSON parts now append each field/element directly into the
+  single output buffer (no per-field intermediate JSON string) and JSON
+  escape field keys instead of interpolating them raw.
 - `teloxide-core` `KeyboardButtonPollType` now decodes an omitted `type`
   discriminator and unrecognized type strings as `Any`, matching the Bot API
   server; existing variants and wire output are unchanged.

@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `teloxide-core` special-account predicates (`User::is_anonymous`,
+  `User::is_channel`, `User::is_telegram`) no longer panic in debug builds when
+  the account profile differs from the historical values.
+- `teloxide-core` `WebhookInfo` now keeps the required `url` field when
+  serializing a bot without a webhook, emitting the documented empty string.
 - `teloxide-core` `Percentage` deserialization now rejects values outside the
   documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Expose `VideoChatEnded::duration`, returning the video chat duration as
+  `Seconds`; the field itself stays private.
 - Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
   `sendChatAction`. Adding an enum variant is a breaking change for downstream
   exhaustive matches.

@@ -34,7 +34,7 @@ pub struct SuccessfulPayment {
     /// the majority of currencies).
     ///
     /// [`currencies.json`]: https://core.telegram.org/bots/payments/currencies.json
-    pub total_amount: u32,
+    pub total_amount: i64,
 
     /// Bot specified invoice payload.
     pub invoice_payload: String,
@@ -84,5 +84,12 @@ mod tests {
 
         assert_eq!(serde_json::to_string(&telegram_payment_charge_id).unwrap(), json);
         assert_eq!(telegram_payment_charge_id, serde_json::from_str(json).unwrap());
+    }
+    #[test]
+    fn total_amount_above_u32_round_trips() {
+        let wire = r#"{"currency":"USD","total_amount":4294967296,"invoice_payload":"p","telegram_payment_charge_id":"tg","provider_payment_charge_id":"prov"}"#;
+        let payment: SuccessfulPayment = serde_json::from_str(wire).unwrap();
+        assert_eq!(payment.total_amount, 4_294_967_296);
+        assert!(serde_json::to_string(&payment).unwrap().contains(r#""total_amount":4294967296"#));
     }
 }

@@ -438,13 +438,13 @@ pub struct InputMessageContentInvoice {
     /// US$ 1.45 pass max_tip_amount = 145. See the exp parameter in
     /// currencies.json, it shows the number of digits past the decimal point
     /// for each currency (2 for the majority of currencies). Defaults to 0
-    pub max_tip_amount: Option<u32>,
+    pub max_tip_amount: Option<i64>,
 
     /// List of suggested amounts of tip in the smallest units of the currency
     /// (integer, not float/double). At most 4 suggested tip amounts can be
     /// specified. The suggested tip amounts must be positive, passed in a
     /// strictly increased order and must not exceed max_tip_amount.
-    pub suggested_tip_amounts: Option<Vec<u32>>,
+    pub suggested_tip_amounts: Option<Vec<i64>>,
 
     /// ----A JSON-serialized object for data about the invoice, which will be
     /// shared with the payment provider. A detailed description of the required
@@ -585,14 +585,14 @@ impl InputMessageContentInvoice {
     }
 
     #[must_use]
-    pub fn max_tip_amount(mut self, val: u32) -> Self {
+    pub fn max_tip_amount(mut self, val: i64) -> Self {
         self.max_tip_amount = Some(val);
         self
     }
 
     pub fn suggested_tip_amounts<T>(mut self, val: T) -> Self
     where
-        T: IntoIterator<Item = u32>,
+        T: IntoIterator<Item = i64>,
     {
         self.suggested_tip_amounts = Some(val.into_iter().collect());
         self

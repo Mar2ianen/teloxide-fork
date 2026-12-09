@@ -11,6 +11,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Expose `VideoChatEnded::duration`, returning the video chat duration as
   `Seconds`; the field itself stays private.
+- `AffiliateInfo` fields are public, so downstream crates can inspect the
+  affiliate user/chat, commission, and signed `amount`/`nanostar_amount`
+  refunds without reserializing the object. The wire format is unchanged.
+
 - Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
   `sendChatAction`. Adding an enum variant is a breaking change for downstream
   exhaustive matches.
@@ -63,6 +67,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the mutable profile fields differ from the historical values.
 - `WebhookInfo` now always serializes its required `url` field, using the
   documented empty string when no webhook is configured.
+- `ChatMemberUpdated::mentioned_users` now yields the invite-link creator when
+  the update carries an invite link, in addition to the performer and the new
+  chat member. `Update::mentioned_users` inherits the fix for both
+  `chat_member` and `my_chat_member` updates. The old chat member is still
+  skipped and duplicate users remain possible.
 
 - `Percentage` deserialization now rejects values outside the documented
   `0..=100` range instead of bypassing the invariant enforced by `from_u8`

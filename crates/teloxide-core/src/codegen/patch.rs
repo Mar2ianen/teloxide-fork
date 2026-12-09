@@ -80,8 +80,8 @@ static DOC_PATCHES: &[(Target, Patch)] = &[
             field_name: Some("action"),
         },
         Patch::ReplaceLink {
-            name: "audio files",
-            value: "crate::payloads::SendAudio",
+            name: "voice notes",
+            value: "crate::payloads::SendVoice",
         },
     ),
     (

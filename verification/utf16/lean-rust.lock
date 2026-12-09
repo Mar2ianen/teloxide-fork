@@ -579,6 +579,25 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/RendererLiteralPolicy.lean:18"
 
 [[model]]
+rust = "crate::model_percentage_checked_value"
+lean = "teloxide_utf16_verification.model_percentage_checked_value"
+items = [
+  { rust = "crate::model_percentage_checked_value", hash = "sha256:a8809ef5e705e21e19889a89fd3e872650f4eecd058bb1c86b848e337de20f67" },
+  { rust = "crate::percentage_policy::checked_value", hash = "sha256:23911c94fbe2af9793c883e796432ccfea2caa0ea989fb3611cfa120d375a5e5" },
+  { rust = "crate::percentage_policy::is_valid", hash = "sha256:ebe9290e352f1ca8cc41cadb784044c9dcec0e5722a838a935d84b0336a71805" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "percentage_spec.checked_value"
+spec_block = "crate::percentage_spec"
+spec_hash = "sha256:6885fd23615b5adcdf43bbb588c39f9e89f23a80509287193757a7ac8cb67e53"
+hash = "sha256:302793f9c37956ed7b4a94a60e67412d342f82e51044cbd5f3fac43e81db22a1"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/Percentage.lean:8"
+
+[[model]]
 rust = "crate::model_inaccessible_message"
 lean = "teloxide_utf16_verification.model_inaccessible_message"
 items = [

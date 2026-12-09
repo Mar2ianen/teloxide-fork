@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "inaccessible_message_policy.rs": (
+        "../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+        "crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+    ),
     "polling_subscription.rs": (
         "../../../crates/teloxide/src/update_listeners/polling/subscription.rs",
         "crates/teloxide/src/update_listeners/polling/subscription.rs",
@@ -93,9 +97,9 @@ EXPECTED_LINKS = {
         "../../../crates/teloxide/src/utils/command/help_username.rs",
         "crates/teloxide/src/utils/command/help_username.rs",
     ),
-    "inaccessible_message_policy.rs": (
-        "../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs",
-        "crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+    "percentage_policy.rs": (
+        "../../../crates/teloxide-core/src/types/percentage/percentage_policy.rs",
+        "crates/teloxide-core/src/types/percentage/percentage_policy.rs",
     ),
 }
 

@@ -315,6 +315,18 @@ spec = "renderer_literal_policy_spec.html_escape_kind"
 axioms = ["propext", "Classical.choice", "Quot.sound"]
 
 [[obligation]]
+rust_model = "crate::model_percentage_checked_value"
+lean_model = "teloxide_utf16_verification.model_percentage_checked_value"
+items = [
+  "crate::model_percentage_checked_value",
+  "crate::percentage_policy::checked_value",
+  "crate::percentage_policy::is_valid",
+]
+label = "refines"
+spec = "percentage_spec.checked_value"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[obligation]]
 rust_model = "crate::model_inaccessible_message"
 lean_model = "teloxide_utf16_verification.model_inaccessible_message"
 items = [

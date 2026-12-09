@@ -14,6 +14,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.pre_fence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_literal_policy_spec
@@ -196,6 +197,12 @@ def teloxide_utf16_verification.model_renderer_markdown_reserved.impl : type_of%
 def teloxide_utf16_verification.model_renderer_html_escape_kind.impl : type_of% @renderer_literal_policy_spec.html_escape_kind := @renderer_literal_policy_spec.html_escape_kind
 
 @[csimp] theorem teloxide_utf16_verification.model_renderer_html_escape_kind.csimp : @renderer_literal_policy_spec.html_escape_kind = @teloxide_utf16_verification.model_renderer_html_escape_kind.impl := rfl
+
+/-- `percentage_spec.checked_value` runs the Rust function `crate::model_percentage_checked_value`: `teloxide_utf16_verification.model_percentage_checked_value.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_percentage_checked_value(_)"]
+def teloxide_utf16_verification.model_percentage_checked_value.impl : type_of% @percentage_spec.checked_value := @percentage_spec.checked_value
+
+@[csimp] theorem teloxide_utf16_verification.model_percentage_checked_value.csimp : @percentage_spec.checked_value = @teloxide_utf16_verification.model_percentage_checked_value.impl := rfl
 
 /-- `inaccessible_message_spec.is_inaccessible` runs the Rust function `crate::model_inaccessible_message`: `teloxide_utf16_verification.model_inaccessible_message.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_inaccessible_message(_)"]

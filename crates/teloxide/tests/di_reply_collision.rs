@@ -241,9 +241,10 @@ async fn tracing_preserves_typed_reply_and_fallback_dependencies() {
     ] {
         // dptree 0.5.1 copies a terminal child's signature for entry().branch(child).
         // Start with a message predicate so the branch has a continuation.
-        let handler = dptree::filter(|update: Update| matches!(update.kind, UpdateKind::Message(_)))
-            .branch(wrapped)
-            .endpoint(fallback);
+        let handler =
+            dptree::filter(|update: Update| matches!(update.kind, UpdateKind::Message(_)))
+                .branch(wrapped)
+                .endpoint(fallback);
         for (id, reply) in [(100, Some(50)), (200, None)] {
             let update = update_from_message_json(message_json(id, reply, false));
             let deps = dptree::deps![update, 7_u8];

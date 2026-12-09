@@ -5,7 +5,7 @@ use crate::{
 
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
-use syn::DeriveInput;
+use syn::{ext::IdentExt, DeriveInput};
 
 pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
     let data_enum = get_enum_data(&input)?;
@@ -15,7 +15,8 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
         .variants
         .iter()
         .map(|variant| {
-            let command = Command::new(&variant.ident.to_string(), &variant.attrs, &command_enum)?;
+            let name = variant.ident.unraw().to_string();
+            let command = Command::new(&name, &variant.attrs, &command_enum)?;
 
             let variant_name = &variant.ident;
             let self_variant = quote! { Self::#variant_name };

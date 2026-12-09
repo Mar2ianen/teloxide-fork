@@ -13,7 +13,6 @@ use crate::{
         OutboundPermit, OutboundPriority, OutboundQueue, OutboundScope,
     },
     requests::{HasPayload, Output, Payload, Request},
-    types::Seconds,
 };
 
 /// Request returned by [`ThrottleCompat`](super::ThrottleCompat) methods.
@@ -44,18 +43,24 @@ pub struct CompatSend<R: Request>(BoxedSend<R>);
 /// `send_ref()`; an outer `send_ref()` always shares the `Arc`.
 enum ShareableRequest<R> {
     Shared(Arc<R>),
-    // `Option` is used to `take` ownership on the final owned execution.
-    Owned(Option<R>),
+    Owned(R),
 }
 
-impl<R: HasPayload> ShareableRequest<R> {
-    fn payload_ref(&self) -> &R::Payload {
+impl<R> ShareableRequest<R> {
+    fn request(&self) -> &R {
         match self {
-            Self::Shared(shared) => shared.payload_ref(),
-            Self::Owned(owned) => owned
-                .as_ref()
-                .expect("the owned request is only taken in the final iteration")
-                .payload_ref(),
+            Self::Shared(shared) => shared,
+            Self::Owned(owned) => owned,
+        }
+    }
+}
+
+impl<R: Request> ShareableRequest<R> {
+    async fn send_once(self) -> Result<Output<R>, R::Err> {
+        match self {
+            Self::Shared(shared) => shared.send_ref().await,
+            // A custom requester can distinguish IntoFuture from Request::send.
+            Self::Owned(owned) => owned.await,
         }
     }
 }
@@ -86,7 +91,7 @@ where
         // The legacy `Arc::try_unwrap`: an owned send only stays owned
         // when no wrapper clone shares the request.
         let request = match Arc::try_unwrap(self.request) {
-            Ok(owned) => ShareableRequest::Owned(Some(owned)),
+            Ok(owned) => ShareableRequest::Owned(owned),
             Err(shared) => ShareableRequest::Shared(shared),
         };
         CompatSend(Box::pin(compat_send(request, self.queue, self.state)))
@@ -135,7 +140,7 @@ where
     R: Request,
     R::Payload: OutboundPayload,
 {
-    let hint = request.payload_ref().outbound_hint();
+    let hint = request.request().payload_ref().outbound_hint();
     OutboundMetadata {
         scope: hint.scope,
         class: hint.class,
@@ -154,9 +159,9 @@ where
 /// pending and released when the grant arrives, exactly like the legacy
 /// worker popping a request from its queue before sending it. The outcome
 /// is classified like the previous worker contract's request loop (see
-/// [`finish`]).
+/// [`finish_attempt`]).
 async fn compat_send<R>(
-    mut request: ShareableRequest<R>,
+    request: ShareableRequest<R>,
     queue: OutboundQueue,
     state: Arc<CompatState>,
 ) -> Result<Output<R>, R::Err>
@@ -193,7 +198,7 @@ where
         // backlog; `QueueFull` can only follow a cancel the actor has not
         // processed yet (the semaphore permits == the queue's own backlog
         // bound, held while the jobs are pending): the slot stays with
-        // THIS request, so drop it and retry until the actor drains the
+        // THIS request, so keep it and retry until the actor drains the
         // cancel — dropping the slot would hand it to the next waiter and
         // invert the FIFO order.
         let grant = loop {
@@ -211,10 +216,7 @@ where
                     // slow or hanging direct send must not hold them.
                     log::error!("ThrottleCompat: outbound queue unavailable, sending directly");
                     drop(slot);
-                    return match &mut request {
-                        ShareableRequest::Shared(shared) => shared.send_ref().await,
-                        ShareableRequest::Owned(owned) => owned.take().unwrap().await,
-                    };
+                    return request.send_once().await;
                 }
             }
         };
@@ -249,124 +251,57 @@ where
                 state.deferred_full.store(false, Ordering::SeqCst);
                 log::error!("ThrottleCompat: outbound queue unavailable, sending directly");
                 drop(slot);
-                return match &mut request {
-                    ShareableRequest::Shared(shared) => shared.send_ref().await,
-                    ShareableRequest::Owned(owned) => owned.take().unwrap().await,
-                };
+                return request.send_once().await;
             }
         };
         drop(slot);
 
-        // The inner path follows the legacy table exactly: `retry = true`
-        // always uses `send_ref` (even for an owned request), an outer
-        // `send_ref` (shared) uses `send_ref`, and only a truly owned
-        // `send` with retries disabled uses `send` — and, like the legacy
-        // `owned.take().unwrap().await`, through `IntoFuture`, NOT
-        // through `Request::send` (a custom requester may distinguish the
-        // two). The owned branch consumes the request and is therefore
-        // the final iteration.
-        let outcome = match (retry, &mut request) {
-            (true, request) => {
-                let request = match request {
-                    ShareableRequest::Shared(shared) => &**shared,
-                    ShareableRequest::Owned(owned) => {
-                        owned.as_ref().expect("an owned request is not taken while retries are on")
-                    }
-                };
-                request.send_ref().await
-            }
-            (false, ShareableRequest::Shared(shared)) => shared.send_ref().await,
-            (false, ShareableRequest::Owned(owned)) => owned.take().unwrap().await,
-        };
-        // The outcome is classified EXACTLY ONCE: the
-        // `AsResponseParameters` trait does not require `retry_after` to
-        // be pure, and a stateful implementation would make repeated
-        // calls diverge (a retry could turn into a plain failure). The
-        // single result drives the completion, the retry deadline, the
-        // retry decision and the compat-side freeze deadline below.
-        let retry_after = outcome.as_ref().err().and_then(AsResponseParameters::retry_after);
-        // ONE observation anchor: the scheduler penalty, the local retry
-        // sleep and the compat-side freeze deadline are all derived from
-        // this single timestamp. With three independent `Instant::now()`
-        // calls a preempted request could produce a window in which the
-        // monitor considers the freeze over while the scheduler still
-        // holds the global penalty.
-        let observed_at = tokio::time::Instant::now();
-        if let Some(seconds) = retry_after {
-            // The freeze deadline is recorded even when the request will
-            // not be retried (the previous worker contract freezes regardless of the
-            // retry flag).
-            super::record_freeze_at(&state, observed_at, seconds.duration());
+        // With retries off the request is terminal and can be consumed.
+        // On the retry path it stays intact across every new admission.
+        if !retry {
+            // Keep a shared request alive until finish_attempt has called the
+            // error's response-parameter hook. send_once would drop it early.
+            let outcome = match request {
+                ShareableRequest::Shared(ref shared) => shared.send_ref().await,
+                ShareableRequest::Owned(owned) => owned.await,
+            };
+            return finish_attempt(permit, outcome, &state).0;
         }
-        let retry_until = retry_after.map(|seconds| observed_at + seconds.duration());
-        let result: Result<Output<R>, R::Err> =
-            finish::<R>(permit, outcome, retry_after, observed_at);
-        match result {
-            Ok(output) => return Ok(output),
-            Err(error) => {
-                if retry && retry_after.is_some() {
-                    // The previous worker contract sleeps until the freeze expires
-                    // OUTSIDE the queue and only then re-sends: a request
-                    // that arrived during the freeze keeps its place
-                    // ahead of the retry, and the retry occupies no
-                    // pending slot while it sleeps. The penalty deadline
-                    // is anchored at the same observed moment (the
-                    // completion command carries the observation
-                    // timestamp), so the re-enqueue is granted right
-                    // after the freeze.
-                    if let Some(until) = retry_until {
-                        tokio::time::sleep_until(until).await;
-                    }
-                    continue;
-                }
-                return Err(error);
-            }
+
+        let outcome = request.request().send_ref().await;
+        let (outcome, retry_until) = finish_attempt(permit, outcome, &state);
+        match retry_until {
+            // Sleep outside the queue so new arrivals keep their place ahead
+            // of any retry, which holds no pending slot while it sleeps.
+            Some(until) => tokio::time::sleep_until(until).await,
+            None => return outcome,
         }
     }
 }
 
-/// Completes the permit according to the PRE-CLASSIFIED outcome and
-/// returns the outcome unchanged:
-///
-/// - `retry_after` — registers the GLOBAL penalty (the previous worker contract
-///   freezes everything);
-/// - otherwise `Ok` — success;
-/// - otherwise — failure.
-///
-/// The completion is NON-BLOCKING: the compatibility request loop returns its
-/// result right after the inner request finished (the worker is only told
-/// about a `RetryAfter` freeze, and even that without waiting for the
-/// worker to apply it), so the compatibility layer must not stall a
-/// granted request on an actor round-trip. Ordering is preserved anyway:
-/// the completion is sent synchronously into the actor's lifecycle
-/// channel, and the actor drains lifecycle commands (applying the penalty)
-/// before it considers any later enqueue from the same caller.
-///
-/// `retry_after` is classified by the caller exactly once and passed in:
-/// [`AsResponseParameters::retry_after`] is not required to be pure, so
-/// the completion must not re-examine the error. `observed_at` is the
-/// single observation anchor shared with the scheduler penalty.
-fn finish<R>(
+/// Finishes one attempt without awaiting an actor round-trip. The actor
+/// drains the lifecycle command before considering a later enqueue.
+fn finish_attempt<T, E: AsResponseParameters>(
     permit: OutboundPermit,
-    outcome: Result<Output<R>, R::Err>,
-    retry_after: Option<Seconds>,
-    observed_at: tokio::time::Instant,
-) -> Result<Output<R>, R::Err>
-where
-    R: Request,
-{
-    match retry_after {
-        Some(seconds) => permit.complete_observed_at(
-            OutboundCompletion::RetryAfter {
-                scope: OutboundScope::Global,
-                duration: seconds.duration(),
-            },
-            observed_at,
-        ),
-        None => match &outcome {
-            Ok(_) => permit.complete_observed_at(OutboundCompletion::Success, observed_at),
-            Err(_) => permit.complete_observed_at(OutboundCompletion::Failed, observed_at),
-        },
-    }
-    outcome
+    outcome: Result<T, E>,
+    state: &CompatState,
+) -> (Result<T, E>, Option<tokio::time::Instant>) {
+    // The classification may be stateful. Freeze, scheduler completion and
+    // retry therefore share one RetryAfter observation and timestamp.
+    let retry_after = outcome.as_ref().err().and_then(AsResponseParameters::retry_after);
+    let observed_at = tokio::time::Instant::now();
+    let (completion, retry_until) = match retry_after {
+        Some(seconds) => {
+            let duration = seconds.duration();
+            super::record_freeze_at(state, observed_at, duration);
+            (
+                OutboundCompletion::RetryAfter { scope: OutboundScope::Global, duration },
+                Some(observed_at + duration),
+            )
+        }
+        None if outcome.is_ok() => (OutboundCompletion::Success, None),
+        None => (OutboundCompletion::Failed, None),
+    };
+    permit.complete_observed_at(completion, observed_at);
+    (outcome, retry_until)
 }

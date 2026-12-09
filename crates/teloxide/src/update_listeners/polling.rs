@@ -117,6 +117,20 @@ where
     ///
     /// See also: [`polling_default`], [`Polling`].
     pub fn build(self) -> Polling<R> {
+        // Fields are public, so direct assignment can bypass the setters;
+        // validate the same invariants centrally here (see `limit` and the
+        // `timeout` setter) instead of failing later inside `as_stream`.
+        if let Some(limit) = self.limit {
+            assert_ne!(limit, 0, "limit can't be 0");
+            assert!(limit <= 100, "maximum limit is 100, can't set limit to `{limit}`");
+        }
+        if let Some(timeout) = self.timeout {
+            assert!(
+                timeout.as_secs() <= u32::MAX as u64,
+                "timeout is too big, it must fit into u32 seconds"
+            );
+        }
+
         let Self { bot, timeout, limit, allowed_updates, drop_pending_updates, backoff_strategy } =
             self;
         let (token, flag) = mk_stop_token();
@@ -528,4 +542,37 @@ fn polling_is_send() {
     assert_send(&polling.stop_token());
 
     fn assert_send(_: &impl Send) {}
+}
+
+#[test]
+#[should_panic(expected = "limit can't be 0")]
+fn builder_build_rejects_directly_assigned_zero_limit() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(0);
+    let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "maximum limit is 100")]
+fn builder_build_rejects_directly_assigned_limit_above_100() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(101);
+    let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "timeout is too big")]
+fn builder_build_rejects_directly_assigned_oversized_timeout() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.timeout = Some(Duration::from_secs(u32::MAX as u64 + 1));
+    let _ = builder.build();
+}
+
+#[test]
+fn builder_build_accepts_boundary_values() {
+    let _ = Polling::builder(crate::Bot::new("TOKEN"))
+        .limit(1)
+        .timeout(Duration::from_secs(u32::MAX as u64))
+        .build();
+    let _ = Polling::builder(crate::Bot::new("TOKEN")).limit(100).build();
 }

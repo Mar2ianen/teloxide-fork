@@ -1,0 +1,5 @@
+error: command `/start` is defined more than once
+ --> tests/ui/bot-commands-colliding-prefixes.rs:7:28
+  |
+7 |     #[command(prefix = "", rename = "/start")]
+  |                            ^^^^^^^^^^^^^^^^^

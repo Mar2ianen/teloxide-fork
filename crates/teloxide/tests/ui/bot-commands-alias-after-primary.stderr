@@ -1,0 +1,5 @@
+error: alias `/start` conflicts with an existing command
+ --> tests/ui/bot-commands-alias-after-primary.rs:7:32
+  |
+7 |     #[command(rename = "stop", alias = "start")]
+  |                                ^^^^^^^^^^^^^^^

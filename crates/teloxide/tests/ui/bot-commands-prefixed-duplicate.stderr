@@ -1,0 +1,5 @@
+error: command `!start` is defined more than once
+ --> tests/ui/bot-commands-prefixed-duplicate.rs:7:29
+  |
+7 |     #[command(prefix = "!", rename = "start")]
+  |                             ^^^^^^^^^^^^^^^^

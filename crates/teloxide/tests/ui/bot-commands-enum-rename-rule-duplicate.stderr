@@ -1,0 +1,5 @@
+error: command `/http_server` is defined more than once
+ --> tests/ui/bot-commands-enum-rename-rule-duplicate.rs:7:5
+  |
+7 |     HttpServer,
+  |     ^^^^^^^^^^

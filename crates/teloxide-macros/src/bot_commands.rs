@@ -3,6 +3,8 @@ use crate::{
     fields_parse::impl_parse_args, unzip::Unzip, Result,
 };
 
+use std::collections::hash_map::Entry;
+
 use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 use syn::{ext::IdentExt, DeriveInput};
@@ -16,7 +18,7 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
         .iter()
         .map(|variant| {
             let name = variant.ident.unraw().to_string();
-            let command = Command::new(&name, &variant.attrs, &command_enum)?;
+            let command = Command::new(&name, variant.ident.span(), &variant.attrs, &command_enum)?;
 
             let variant_name = &variant.ident;
             let self_variant = quote! { Self::#variant_name };
@@ -26,6 +28,8 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
             Ok((parse, command))
         })
         .collect::<Result<Unzip<Vec<_>, Vec<_>>>>()?;
+
+    validate_command_uniqueness(&var_info)?;
 
     let type_name = &input.ident;
     let fn_descriptions = impl_descriptions(&var_info, &command_enum);
@@ -41,6 +45,67 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
     };
 
     Ok(trait_impl)
+}
+
+/// Rejects primary commands and aliases that would resolve to the same
+/// prefixed wire name.
+///
+/// Names are matched exactly, after per-variant `rename`/`rename_rule` and
+/// prefix application. Different effective names, including the same name
+/// under different prefixes, remain allowed. Within one variant an alias equal
+/// to its own primary command (or a repeated alias) is ignored: it was already
+/// unreachable behind the canonical match arm. Hidden commands and hidden
+/// aliases still participate because they are parsed.
+fn validate_command_uniqueness(infos: &[Command]) -> Result<()> {
+    #[derive(Clone, Copy)]
+    enum Definition {
+        Primary,
+        Alias,
+    }
+
+    let mut definitions = std::collections::HashMap::<String, Definition>::new();
+
+    for command in infos {
+        let primary = command.get_prefixed_command();
+        match definitions.entry(primary.clone()) {
+            Entry::Occupied(entry) => {
+                let message = match entry.get() {
+                    Definition::Primary => {
+                        format!("command `{primary}` is defined more than once")
+                    }
+                    Definition::Alias => {
+                        format!("command `{primary}` conflicts with an existing alias")
+                    }
+                };
+                return Err(crate::error::compile_error_at(&message, command.name_span));
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(Definition::Primary);
+            }
+        }
+
+        for alias in command.get_prefixed_aliases().unwrap_or_default() {
+            if alias == primary {
+                continue;
+            }
+            match definitions.entry(alias.clone()) {
+                Entry::Occupied(entry) => {
+                    let message = match entry.get() {
+                        Definition::Primary => {
+                            format!("alias `{alias}` conflicts with an existing command")
+                        }
+                        Definition::Alias => format!("alias `{alias}` is defined more than once"),
+                    };
+                    return Err(crate::error::compile_error_at(&message, command.aliases_span()));
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(Definition::Alias);
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn impl_commands(infos: &[Command]) -> proc_macro2::TokenStream {

@@ -709,6 +709,28 @@ fn hide_aliases_with_aliases() {
 
 #[test]
 #[cfg(feature = "macros")]
+fn same_effective_name_under_different_prefixes_is_allowed() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    enum Commands {
+        #[command(prefix = "/", rename = "start", aliases = ["start", "s", "s"])]
+        SlashStart,
+        #[command(prefix = "!", rename = "start", aliases = ["start", "s"])]
+        BangStart,
+    }
+
+    assert_eq!(Commands::parse("/start", "").unwrap(), Commands::SlashStart);
+    assert_eq!(Commands::parse("/s", "").unwrap(), Commands::SlashStart);
+    assert_eq!(Commands::parse("!start", "").unwrap(), Commands::BangStart);
+    assert_eq!(Commands::parse("!s", "").unwrap(), Commands::BangStart);
+    assert!(Commands::parse("start", "").is_err());
+
+    // A self-alias and repeated aliases are unreachable in the generated parser and
+    // are dropped from the help message.
+    assert_eq!(Commands::descriptions().to_string(), "/start, /s\n!start, !s");
+}
+
+#[test]
+#[cfg(feature = "macros")]
 fn custom_result() {
     #[allow(dead_code)]
     type Result = ();

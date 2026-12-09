@@ -1,0 +1,5 @@
+error: alias `/s` is defined more than once
+ --> tests/ui/bot-commands-alias-duplicate.rs:7:15
+  |
+7 |     #[command(alias = "s")]
+  |               ^^^^^^^^^^^

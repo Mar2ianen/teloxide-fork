@@ -23,7 +23,6 @@ fn cbor_decodes_omitted_and_unknown_discriminators_as_any() {
         vec![],
         vec![("type", CborValue::Text(String::new()))],
         vec![("type", CborValue::Text("future".to_owned()))],
-        vec![("type", CborValue::Null)],
     ] {
         let wire = serde_cbor::to_vec(&CborValue::Map(
             entries
@@ -84,4 +83,21 @@ fn cbor_keyboard_buttons_decode_and_round_trip_poll_requests() {
             serde_cbor::from_slice::<CborValue>(&serde_cbor::to_vec(&button).unwrap()).unwrap();
         assert_eq!(reencoded, poll_button(encoded(&expected)), "{poll:?}");
     }
+}
+
+#[test]
+fn cbor_rejects_null_without_losing_legacy_string_sequences() {
+    for value in [
+        object([("type", CborValue::Null)]),
+        CborValue::Array(vec![CborValue::Null]),
+        CborValue::Array(vec![CborValue::Text("quiz".to_owned()), CborValue::Null]),
+    ] {
+        let wire = serde_cbor::to_vec(&value).unwrap();
+        assert!(serde_cbor::from_slice::<KeyboardButtonPollType>(&wire).is_err(), "{value:?}");
+    }
+    let wire = serde_cbor::to_vec(&["quiz"]).unwrap();
+    assert_eq!(
+        serde_cbor::from_slice::<KeyboardButtonPollType>(&wire).unwrap(),
+        KeyboardButtonPollType::Quiz,
+    );
 }

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
+  `sendChatAction`. Adding an enum variant is a breaking change for downstream
+  exhaustive matches.
+
 - Preserve unknown message content as opaque `MessageKind::Unknown` data and
   retain unrecognized top-level fields on common messages through
   `MessageCommon::api_kwargs`. The new `UnknownMessageContent`,
@@ -46,6 +50,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   discriminator and unrecognized type strings as `Any`, matching the pinned
   Bot API 10.5 server. `Quiz`/`Regular` decoding and the existing wire encoding,
   including the empty string for `Any`, are unchanged.
+
+- `User::is_anonymous`, `User::is_channel` and `User::is_telegram` classify
+  solely by the documented special account id; debug builds no longer panic when
+  the mutable profile fields differ from the historical values.
+- `WebhookInfo` now always serializes its required `url` field, using the
+  documented empty string when no webhook is configured.
+
+- `Percentage` deserialization now rejects values outside the documented
+  `0..=100` range instead of bypassing the invariant enforced by `from_u8`
+  and `TryFrom<u8>`.
 
 - A cancelled read from a cloned reader-backed `InputFile` now returns an I/O
   error to the other uploads instead of leaving them pending. The last clone

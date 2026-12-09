@@ -93,6 +93,10 @@ EXPECTED_LINKS = {
         "../../../crates/teloxide/src/utils/command/help_username.rs",
         "crates/teloxide/src/utils/command/help_username.rs",
     ),
+    "percentage_policy.rs": (
+        "../../../crates/teloxide-core/src/types/percentage/percentage_policy.rs",
+        "crates/teloxide-core/src/types/percentage/percentage_policy.rs",
+    ),
 }
 
 

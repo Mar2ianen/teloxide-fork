@@ -1513,4 +1513,25 @@ def renderer_literal_policy.html_escape_kind
 def model_renderer_html_escape_kind (scalar : Std.U32) : Result Std.U8 := do
   renderer_literal_policy.html_escape_kind scalar
 
+/-- [teloxide_utf16_verification::percentage_policy::is_valid]:
+    Source: 'src/percentage_policy.rs', lines 2:0-4:1 -/
+def percentage_policy.is_valid (value : Std.U8) : Result Bool := do
+  ok (value <= 100#u8)
+
+/-- [teloxide_utf16_verification::percentage_policy::checked_value]:
+    Source: 'src/percentage_policy.rs', lines 7:0-13:1 -/
+def percentage_policy.checked_value
+  (value : Std.U8) : Result (Option Std.U8) := do
+  let b ← percentage_policy.is_valid value
+  if b
+  then ok (some value)
+  else ok none
+
+/-- [teloxide_utf16_verification::model_percentage_checked_value]:
+    Source: 'src/lib.rs', lines 675:0-677:1
+    Visibility: public -/
+def model_percentage_checked_value
+  (value : Std.U8) : Result (Option Std.U8) := do
+  percentage_policy.checked_value value
+
 end teloxide_utf16_verification

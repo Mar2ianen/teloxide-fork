@@ -37,6 +37,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: nightly-2025-06-12
+      # Reuse only pinned third-party Lake dependencies. Current project proofs,
+      # generated evidence, Rust targets and the executable oracle are rebuilt.
+      - name: Restore pinned Lake dependencies
+        id: lake-dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: formal-lake-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/utf16-verification.yml', 'crates/teloxide-core/lean/lean-toolchain', 'crates/teloxide-core/lean/lake-manifest.json', 'crates/teloxide-core/lean/lakefile.toml') }}-exact
+      - name: Require an exact Lake cache hit or use a clean build
+        if: steps.lake-dependencies.outputs.cache-hit != 'true'
+        run: rm -rf -- crates/teloxide-core/lean/.lake/packages
+
       - name: Extract, check and require the pinned Aeneas proof
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
@@ -113,3 +126,12 @@ jobs:
           '
       - name: Verify the checkout remains clean
         run: test -z "$(git status --porcelain --untracked-files=all)"
+      # Only a green run from a push to next seeds the shared cache. PR and
+      # scheduled jobs never publish cache entries.
+      - name: Save pinned Lake dependencies
+        if: github.event_name == 'push' && github.ref == 'refs/heads/next' && steps.lake-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: ${{ steps.lake-dependencies.outputs.cache-primary-key }}

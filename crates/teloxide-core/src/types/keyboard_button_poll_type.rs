@@ -1,4 +1,6 @@
-use serde::{Deserialize, Serialize};
+use std::fmt;
+
+use serde::{de, Deserialize, Serialize};
 
 /// This object represents type of a poll, which is allowed to be created and
 /// sent when the corresponding button is pressed.
@@ -28,17 +30,60 @@ impl<'de> Deserialize<'de> for KeyboardButtonPollType {
         D: serde::Deserializer<'de>,
     {
         #[derive(Deserialize)]
-        struct RawRequestPoll {
-            #[serde(rename = "type")]
-            poll_type: Option<String>,
+        #[serde(untagged)]
+        enum Field<'a> {
+            Text(#[serde(borrow)] std::borrow::Cow<'a, str>),
+            Other(de::IgnoredAny),
         }
 
-        let RawRequestPoll { poll_type } = RawRequestPoll::deserialize(deserializer)?;
-        Ok(match poll_type.as_deref() {
-            Some("quiz") => Self::Quiz,
-            Some("regular") => Self::Regular,
-            _ => Self::Any,
-        })
+        fn parse_tag(tag: &str) -> Option<KeyboardButtonPollType> {
+            match tag {
+                "quiz" => Some(KeyboardButtonPollType::Quiz),
+                "regular" => Some(KeyboardButtonPollType::Regular),
+                "" => Some(KeyboardButtonPollType::Any),
+                _ => None,
+            }
+        }
+
+        struct PollTypeVisitor;
+
+        impl<'de> de::Visitor<'de> for PollTypeVisitor {
+            type Value = KeyboardButtonPollType;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a poll type object")
+            }
+
+            fn visit_map<A: de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                let mut poll_type = None;
+                while let Some(field) = map.next_key()? {
+                    if matches!(field, Field::Text(name) if name == "type") {
+                        if poll_type.is_some() {
+                            return Err(de::Error::duplicate_field("type"));
+                        }
+                        // The key may be omitted, but an explicit value must be a string.
+                        poll_type = Some(map.next_value::<String>()?);
+                    } else {
+                        map.next_value::<de::IgnoredAny>()?;
+                    }
+                }
+                Ok(poll_type.as_deref().and_then(parse_tag).unwrap_or(Self::Value::Any))
+            }
+
+            fn visit_seq<A: de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                // Keep the historical single-tag positional form without
+                // extending it to the omitted/unknown object-field cases.
+                let tag: String =
+                    seq.next_element()?.ok_or_else(|| de::Error::missing_field("type"))?;
+                if seq.next_element::<de::IgnoredAny>()?.is_some() {
+                    return Err(de::Error::invalid_length(2, &"exactly one poll type tag"));
+                }
+                parse_tag(&tag)
+                    .ok_or_else(|| de::Error::unknown_variant(&tag, &["quiz", "regular", ""]))
+            }
+        }
+
+        deserializer.deserialize_any(PollTypeVisitor)
     }
 }
 
@@ -60,6 +105,49 @@ mod tests {
 
         for (json, expected) in cases {
             assert_eq!(serde_json::from_str::<KeyboardButtonPollType>(json).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn only_a_missing_type_may_replace_a_string() {
+        for json in [
+            r#"{"type":null}"#,
+            r#"{"type":7}"#,
+            r#"{"type":"quiz","type":"regular"}"#,
+            r#"[]"#,
+            r#"[null]"#,
+            r#"["quiz",null]"#,
+            r#"["future"]"#,
+        ] {
+            assert!(serde_json::from_str::<KeyboardButtonPollType>(json).is_err(), "{json}");
+        }
+
+        for (json, expected) in [
+            (r#"["quiz"]"#, KeyboardButtonPollType::Quiz),
+            (r#"["regular"]"#, KeyboardButtonPollType::Regular),
+            (r#"[""]"#, KeyboardButtonPollType::Any),
+        ] {
+            assert_eq!(serde_json::from_str::<KeyboardButtonPollType>(json).unwrap(), expected);
+        }
+    }
+
+    #[test]
+    fn existing_ron_encodings_round_trip() {
+        for (wire, value) in [
+            (r#"(type:"quiz")"#, KeyboardButtonPollType::Quiz),
+            (r#"(type:"regular")"#, KeyboardButtonPollType::Regular),
+            (r#"(type:"")"#, KeyboardButtonPollType::Any),
+        ] {
+            assert_eq!(ron::from_str::<KeyboardButtonPollType>(wire).unwrap(), value);
+            let map = wire.replace("(type:", r#"{"type":"#).replace(')', "}");
+            assert_eq!(ron::from_str::<KeyboardButtonPollType>(&map).unwrap(), value);
+            assert_eq!(ron::to_string(&value).unwrap(), wire);
+            let named = ron::ser::to_string_pretty(
+                &value,
+                ron::ser::PrettyConfig::new().struct_names(true),
+            )
+            .unwrap();
+            assert_eq!(ron::from_str::<KeyboardButtonPollType>(&named).unwrap(), value);
         }
     }
 

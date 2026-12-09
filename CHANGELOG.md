@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `ChatAction::ChooseSticker` (teloxide-core) completes the documented
+  `sendChatAction` action set.
+
 - `BotMessagesExt::try_iter_star_transactions` reports pagination errors instead of treating them as the end of the stream (opt in with `star-transaction-stream`).
 
 - Opt-in `atomic-dialogue-storage`: conditional insert without overwriting an
@@ -22,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
+  over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
   Add `photo: None` to existing struct literals that do not provide it.
   `Message::photo()` and `filter_photo` now also match live-photo messages
@@ -45,6 +50,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `teloxide-core` `KeyboardButtonPollType` now decodes an omitted `type`
   discriminator and unrecognized type strings as `Any`, matching the Bot API
   server; existing variants and wire output are unchanged.
+- `teloxide-core` special-account predicates (`User::is_anonymous`,
+  `User::is_channel`, `User::is_telegram`) no longer panic in debug builds when
+  the account profile differs from the historical values.
+- `teloxide-core` `WebhookInfo` now keeps the required `url` field when
+  serializing a bot without a webhook, emitting the documented empty string.
+- `teloxide-core` `Percentage` deserialization now rejects values outside the
+  documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no
   renderable entities. Do not pre-escape text passed to `Renderer`.
 - Command help no longer panics when the `get_me` response omits the bot username.

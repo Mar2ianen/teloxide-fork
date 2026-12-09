@@ -191,8 +191,8 @@ fn rich_input_message_content_keeps_cbor_deserialization() {
         }
     });
     let cbor = serde_cbor::to_vec(&fixture).expect("encode rich content");
-    let content =
-        serde_cbor::from_slice::<teloxide::types::InputMessageContent>(&cbor).expect("CBOR rich input content");
+    let content = serde_cbor::from_slice::<teloxide::types::InputMessageContent>(&cbor)
+        .expect("CBOR rich input content");
 
     let teloxide::types::InputMessageContent::Rich(content) = content else {
         panic!("expected Rich content");

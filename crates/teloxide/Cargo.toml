@@ -32,6 +32,8 @@ typed-reply-filter = []
 drafter = ["tokio/sync", "tokio/time", "tokio/macros"]
 # Reports errors from Star transaction pagination; the legacy stream remains available.
 star-transaction-stream = []
+# Opt-in global bound on queued and running dispatcher updates.
+update-queue-limit = []
 # `time-rendering` remains a feature-level compatibility alias for applications
 # that used the former time renderer. The formatter API itself changed when
 # the shared semantic Rich Text pipeline was introduced.

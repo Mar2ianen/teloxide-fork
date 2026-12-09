@@ -11,7 +11,7 @@ use crate::types::{Chat, MessageId, User};
 pub enum MessageOrigin {
     User {
         /// Date the message was sent originally in Unix time
-        #[serde(default, with = "crate::types::serde_date_from_unix_timestamp")]
+        #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
         #[cfg_attr(test, schemars(with = "i64"))]
         date: DateTime<Utc>,
         /// User that sent the message originally
@@ -19,7 +19,7 @@ pub enum MessageOrigin {
     },
     HiddenUser {
         /// Date the message was sent originally in Unix time
-        #[serde(default, with = "crate::types::serde_date_from_unix_timestamp")]
+        #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
         #[cfg_attr(test, schemars(with = "i64"))]
         date: DateTime<Utc>,
         /// Name of the user that sent the message originally
@@ -27,7 +27,7 @@ pub enum MessageOrigin {
     },
     Chat {
         /// Date the message was sent originally in Unix time
-        #[serde(default, with = "crate::types::serde_date_from_unix_timestamp")]
+        #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
         #[cfg_attr(test, schemars(with = "i64"))]
         date: DateTime<Utc>,
         /// Chat that sent the message originally
@@ -38,7 +38,7 @@ pub enum MessageOrigin {
     },
     Channel {
         /// Date the message was sent originally in Unix time
-        #[serde(default, with = "crate::types::serde_date_from_unix_timestamp")]
+        #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
         #[cfg_attr(test, schemars(with = "i64"))]
         date: DateTime<Utc>,
         /// Channel chat to which the message was originally sent
@@ -59,5 +59,56 @@ impl MessageOrigin {
             Self::Chat { date, .. } => date,
             Self::Channel { date, .. } => date,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::types::Message;
+
+    const USER: &str = r#"{"id":7,"is_bot":false,"first_name":"Ann"}"#;
+    const CHAT: &str = r#"{"id":42,"type":"private","first_name":"Ann"}"#;
+
+    fn origin_with_date(date: &str) -> Vec<String> {
+        vec![
+            format!(r#"{{"type":"user","date":{date},"sender_user":{USER}}}"#),
+            format!(r#"{{"type":"hidden_user","date":{date},"sender_user_name":"source"}}"#),
+            format!(r#"{{"type":"chat","date":{date},"sender_chat":{CHAT}}}"#),
+            format!(r#"{{"type":"channel","date":{date},"chat":{CHAT},"message_id":5}}"#),
+        ]
+    }
+
+    #[test]
+    fn valid_and_zero_dates_decode_for_all_variants() {
+        for wire in origin_with_date("1700000000") {
+            let origin: MessageOrigin = serde_json::from_str(&wire).unwrap();
+            assert_eq!(origin.date().timestamp(), 1700000000, "{wire}");
+        }
+        for wire in origin_with_date("0") {
+            let origin: MessageOrigin = serde_json::from_str(&wire).unwrap();
+            assert_eq!(origin.date().timestamp(), 0, "{wire}");
+        }
+    }
+
+    #[test]
+    fn missing_or_invalid_dates_are_rejected_for_all_variants() {
+        for wire in origin_with_date(r#""soon""#) {
+            assert!(serde_json::from_str::<MessageOrigin>(&wire).is_err(), "{wire}");
+        }
+        for wire in [
+            format!(r#"{{"type":"user","sender_user":{USER}}}"#),
+            r#"{"type":"hidden_user","sender_user_name":"source"}"#.to_owned(),
+            format!(r#"{{"type":"chat","sender_chat":{CHAT}}}"#),
+            format!(r#"{{"type":"channel","chat":{CHAT},"message_id":5}}"#),
+        ] {
+            assert!(serde_json::from_str::<MessageOrigin>(&wire).is_err(), "{wire}");
+        }
+
+        // The containing message inherits the rejection.
+        let message = format!(
+            r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"forward_origin":{{"type":"hidden_user","sender_user_name":"source"}}}}"#
+        );
+        assert!(serde_json::from_str::<Message>(&message).is_err());
     }
 }

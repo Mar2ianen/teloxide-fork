@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `teloxide-core` keeps the original `ApiError` for error responses whose
+  `parameters` object has unknown, empty or malformed contents, while
+  preserving known `retry_after`/`migrate_to_chat_id` mapping.
 - `teloxide-core` `Percentage` deserialization now rejects values outside the
   documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no

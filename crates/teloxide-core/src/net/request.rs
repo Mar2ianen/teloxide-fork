@@ -13,8 +13,8 @@ use serde::{de::DeserializeOwned, Deserialize};
 use crate::{
     net::TelegramResponse,
     requests::ResponseResult,
-    types::{False, QuarantinedUpdate, ResponseParameters, True},
-    ApiError, RequestError,
+    types::{QuarantinedUpdate, True},
+    RequestError,
 };
 
 const DELAY_ON_SERVER_ERROR: Duration = Duration::from_secs(10);
@@ -160,25 +160,13 @@ fn deserialize_update_response(
         ok: bool,
         #[serde(borrow)]
         result: Option<&'a serde_json::value::RawValue>,
-        #[serde(borrow)]
-        description: Option<&'a serde_json::value::RawValue>,
-        #[serde(borrow)]
-        parameters: Option<&'a serde_json::value::RawValue>,
     }
 
     let response = serde_json::from_str::<RawUpdateResponse<'_>>(text)?;
     if !response.ok {
-        let Some(description) = response.description else {
-            return Err(<serde_json::Error as serde::de::Error>::custom(
-                "Telegram error response is missing `description`",
-            ));
-        };
-        let error = serde_json::from_str::<ApiError>(description.get())?;
-        let parameters = response
-            .parameters
-            .map(|raw| serde_json::from_str::<ResponseParameters>(raw.get()))
-            .transpose()?;
-        return Ok(TelegramResponse::Err { ok: False, error, response_parameters: parameters });
+        // Error responses contain no updates, so the ordinary response decoder
+        // (including its lenient `parameters` projection) can handle them.
+        return deserialize_telegram_response::<Vec<Update>>(text);
     }
 
     let Some(result) = response.result else {
@@ -276,6 +264,92 @@ mod tests {
 
         let res = deserialize_response::<Vec<Update>>(json).unwrap();
         assert_matches!(res, [Update { id: UpdateId(0), kind: UpdateKind::PollAnswer(_) }]);
+    }
+
+    fn assert_error_both_paths(json: &str, check: impl Fn(&RequestError) -> bool) {
+        let ordinary = deserialize_response::<True>(json.to_owned()).map(|_| ());
+        let updates = deserialize_response::<Vec<Update>>(json.to_owned()).map(|_| ());
+
+        for (path, result) in [("ordinary request", ordinary), ("getUpdates", updates)] {
+            match result {
+                Ok(()) => panic!("{path} unexpectedly decoded {json}"),
+                Err(error) => assert!(check(&error), "{path}: {json}: {error:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn api_errors_survive_unknown_empty_and_malformed_parameters() {
+        for parameters in [
+            r#""parameters":{"future_hint":1}"#,
+            r#""parameters":{}"#,
+            r#""parameters":null"#,
+            r#""parameters":false"#,
+            r#""parameters":[]"#,
+            r#""parameters":"future""#,
+            r#""parameters":{"retry_after":"soon"}"#,
+            r#""parameters":{"retry_after":-1}"#,
+            r#""parameters":{"migrate_to_chat_id":"chat"}"#,
+        ] {
+            let json = format!(
+                r#"{{"ok":false,"description":"Forbidden: bot was blocked by the user",{parameters}}}"#
+            );
+            assert_error_both_paths(&json, |error| {
+                matches!(error, RequestError::Api(ApiError::BotBlocked))
+            });
+        }
+
+        let json = r#"{"ok":false,"description":"Unknown description that won't match anything","parameters":{"future_hint":1}}"#;
+        assert_error_both_paths(
+            json,
+            |error| matches!(error, RequestError::Api(ApiError::Unknown(description)) if description == "Unknown description that won't match anything"),
+        );
+    }
+
+    #[test]
+    fn known_parameters_survive_unknown_siblings_in_both_paths() {
+        let json = r#"{"ok":false,"description":"ignored","parameters":{"retry_after":7,"future_hint":true}}"#;
+        assert_error_both_paths(
+            json,
+            |error| matches!(error, RequestError::RetryAfter(seconds) if seconds.seconds() == 7),
+        );
+
+        let json = r#"{"ok":false,"description":"ignored","parameters":{"migrate_to_chat_id":123456,"future_hint":true}}"#;
+        assert_error_both_paths(json, |error| {
+            matches!(error, RequestError::MigrateToChatId(ChatId(123456)))
+        });
+    }
+
+    #[test]
+    fn retry_after_wins_when_both_known_parameters_are_present() {
+        let json = r#"{"ok":false,"description":"ignored","parameters":{"retry_after":7,"migrate_to_chat_id":123456}}"#;
+        assert_error_both_paths(
+            json,
+            |error| matches!(error, RequestError::RetryAfter(seconds) if seconds.seconds() == 7),
+        );
+    }
+
+    #[test]
+    fn valid_migration_hint_survives_a_malformed_retry_hint() {
+        let json = r#"{"ok":false,"description":"ignored","parameters":{"retry_after":"soon","migrate_to_chat_id":123456}}"#;
+        assert_error_both_paths(json, |error| {
+            matches!(error, RequestError::MigrateToChatId(ChatId(123456)))
+        });
+    }
+
+    #[test]
+    fn error_envelopes_still_require_a_string_description() {
+        for json in [r#"{"ok":false,"description":123}"#, r#"{"ok":false}"#] {
+            let ordinary = deserialize_response::<True>(json.to_owned()).map(|_| ());
+            let updates = deserialize_response::<Vec<Update>>(json.to_owned()).map(|_| ());
+
+            for (path, result) in [("ordinary request", ordinary), ("getUpdates", updates)] {
+                assert!(
+                    matches!(result, Err(RequestError::InvalidJson { .. })),
+                    "{path}: {json}: {result:?}"
+                );
+            }
+        }
     }
 
     #[test]

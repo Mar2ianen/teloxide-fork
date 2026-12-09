@@ -46,6 +46,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Error responses keep their `ApiError` when the `parameters` object contains
+  unknown fields, is empty, or carries a malformed known hint. `retry_after` and
+  `migrate_to_chat_id` still project to `RequestError::RetryAfter` and
+  `RequestError::MigrateToChatId` alongside unknown fields; when both are
+  present, `RetryAfter` wins. Missing or non-string `description` still fails
+  decoding.
+
 - `Percentage` deserialization now rejects values outside the documented
   `0..=100` range instead of bypassing the invariant enforced by `from_u8`
   and `TryFrom<u8>`.

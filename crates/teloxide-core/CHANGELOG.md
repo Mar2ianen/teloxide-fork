@@ -42,8 +42,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Cancelled reads from a cloned reader-backed `InputFile` now return an I/O
-  error to the other uploads instead of leaving them pending.
+- A cancelled read from a cloned reader-backed `InputFile` now returns an I/O
+  error to the other uploads instead of leaving them pending. The last clone
+  also reuses an already buffered upload instead of reading again from EOF.
+
+- Reject invalid outgoing reply-keyboard button styles before sending an HTTP request.
 
 - Do not inject a default parse mode when the corresponding entity list is
   explicitly supplied, even if it is empty. Explicit parse modes are unchanged.

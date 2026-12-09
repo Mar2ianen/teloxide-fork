@@ -363,21 +363,19 @@ impl Read {
     }
 
     pub(crate) async fn into_part(mut self, filename: Cow<'static, str>) -> Part {
-        if !self.inner.is_taken() {
-            let res = ArcBox::<TakeCell<dyn AsyncRead + Send + Unpin>>::try_from(self.inner);
-            match res {
-                // Fast/easy path: this is the only file copy, so we can just forward the underlying
-                // `dyn AsyncRead` via some adaptors to reqwest.
-                Ok(arc_box) => {
-                    let fr = FramedRead::new(ExclusiveArcAsyncRead(arc_box), BytesDecoder);
-
-                    let body = Body::wrap_stream(fr);
-                    return Part::stream(body).file_name(filename);
+        let exclusive = ArcBox::<TakeCell<dyn AsyncRead + Send + Unpin>>::try_from(self.inner);
+        self.inner = match exclusive {
+            Ok(mut reader) => {
+                // Check after acquiring unique ownership. A concurrent clone may have
+                // finished reading and dropped its Arc just before the conversion.
+                if !reader.is_taken_unsync() {
+                    let stream = FramedRead::new(ExclusiveArcAsyncRead(reader), BytesDecoder);
+                    return Part::stream(Body::wrap_stream(stream)).file_name(filename);
                 }
-                // move the arc back into `self`
-                Err(i) => self.inner = i,
+                reader.into()
             }
-        }
+            Err(shared) => shared,
+        };
 
         // Slow path: either wait until someone will read the whole `dyn AsyncRead` into
         // a buffer, or be the one who reads
@@ -569,19 +567,24 @@ mod tests {
         let bytes = (0..(2 * 1024 + 17)).map(|i| (i % 251) as u8).collect::<Vec<_>>();
         let single = InputFile::read(io::Cursor::new(bytes.clone())).file_name("single.bin");
         let shared = InputFile::read(io::Cursor::new(bytes.clone())).file_name("shared.bin");
+        let late = shared.clone();
         let (first, second) =
             tokio::join!(shared.clone().into_part().unwrap(), shared.into_part().unwrap());
+        // The last clone is now the sole owner of an already consumed reader.
+        // It must use the retained result, rather than stream from EOF.
+        let late = late.into_part().unwrap().await;
         let form = Form::new()
             .part("single", single.into_part().unwrap().await)
             .part("first", first)
-            .part("second", second);
+            .part("second", second)
+            .part("late", late);
         let mut request = reqwest::Client::new()
             .post("http://localhost.invalid")
             .multipart(form)
             .build()
             .unwrap();
         let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
-        assert_eq!(body.windows(bytes.len()).filter(|window| *window == bytes).count(), 3);
+        assert_eq!(body.windows(bytes.len()).filter(|window| *window == bytes).count(), 4);
     }
 
     #[tokio::test]

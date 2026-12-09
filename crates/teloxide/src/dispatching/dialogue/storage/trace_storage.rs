@@ -52,9 +52,11 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            let to = format!("{dialogue:#?}");
+            let rendered = log::log_enabled!(log::Level::Trace).then(|| format!("{dialogue:#?}"));
             <S as Storage<D>>::update_dialogue(self.inner.clone(), chat_id, dialogue).await?;
-            log::trace!("Updated a dialogue #{chat_id}: {to:#?}");
+            if let Some(rendered) = rendered {
+                log::trace!("Updated a dialogue #{chat_id}: {rendered}");
+            }
             Ok(())
         })
     }

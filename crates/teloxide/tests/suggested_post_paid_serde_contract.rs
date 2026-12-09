@@ -96,3 +96,14 @@ fn cbor_update_round_trips_a_ton_payment_above_u32_max() {
     };
     assert_eq!(message.suggested_post_paid().unwrap().amount, Some(4_294_967_296));
 }
+
+#[test]
+fn cbor_still_rejects_negative_amounts() {
+    let wire = object([
+        ("currency", CborValue::Text("TON".to_owned())),
+        ("amount", CborValue::Integer(-1)),
+    ]);
+    let bytes = serde_cbor::to_vec(&wire).unwrap();
+    let error = serde_cbor::from_slice::<SuggestedPostPaid>(&bytes).unwrap_err();
+    assert!(error.to_string().contains("paid amount cannot be negative"), "{error}");
+}

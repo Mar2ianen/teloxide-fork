@@ -24,14 +24,50 @@ pub struct SuggestedPostPaid {
     ///
     /// Valid amounts can exceed `u32::MAX`: [`SuggestedPostPrice`] documents
     /// nanotoncoin prices up to 10^13, so the value is stored in a 64-bit
-    /// integer.
+    /// integer. Negative values remain invalid when decoding.
+    ///
+    /// Migrating from the former `Option<u32>` field requires widening
+    /// existing values before assignment:
+    ///
+    /// ```
+    /// # use teloxide_core::types::SuggestedPostPaid;
+    /// # let mut paid = SuggestedPostPaid {
+    /// #     suggested_post_message: None, currency: "TON".into(),
+    /// #     amount: None, star_amount: None,
+    /// # };
+    /// let amount: u32 = 1_000_000;
+    /// paid.amount = Some(i64::from(amount));
+    /// ```
+    ///
+    /// The former direct assignment no longer compiles:
+    ///
+    /// ```compile_fail,E0308
+    /// # use teloxide_core::types::SuggestedPostPaid;
+    /// # let mut paid = SuggestedPostPaid {
+    /// #     suggested_post_message: None, currency: "TON".into(),
+    /// #     amount: None, star_amount: None,
+    /// # };
+    /// let amount: u32 = 1_000_000;
+    /// paid.amount = Some(amount);
+    /// ```
     ///
     /// [`SuggestedPostPrice`]: crate::types::SuggestedPostPrice
+    #[serde(default, deserialize_with = "deserialize_paid_amount")]
     pub amount: Option<i64>,
 
     /// The amount of Telegram Stars that was received by the channel; for
     /// payments in Telegram Stars only
     pub star_amount: Option<StarAmount>,
+}
+
+fn deserialize_paid_amount<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match Option::<i64>::deserialize(deserializer)? {
+        Some(amount) if amount < 0 => Err(serde::de::Error::custom("paid amount cannot be negative")),
+        amount => Ok(amount),
+    }
 }
 
 #[cfg(test)]
@@ -59,6 +95,13 @@ mod tests {
             assert_eq!(serde_json::to_string(&paid).unwrap(), json, "{amount}");
             assert_eq!(decode(&serde_json::to_string(&paid).unwrap()), paid, "{amount}");
         }
+    }
+
+    #[test]
+    fn still_rejects_negative_amounts() {
+        let wire = r#"{"currency":"TON","amount":-1}"#;
+        let error = serde_json::from_str::<SuggestedPostPaid>(wire).unwrap_err();
+        assert!(error.to_string().contains("paid amount cannot be negative"), "{error}");
     }
 
     #[test]

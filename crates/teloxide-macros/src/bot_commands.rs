@@ -7,7 +7,22 @@ use proc_macro2::TokenStream;
 use quote::{quote, quote_spanned};
 use syn::{ext::IdentExt, DeriveInput};
 
+/// The path the generated code uses to refer to the `teloxide` runtime
+/// crate, resolved once per expansion: a renamed dependency keeps working,
+/// and a caller-local `teloxide` module cannot shadow the absolute path.
+fn teloxide_crate_path() -> TokenStream {
+    match proc_macro_crate::crate_name("teloxide") {
+        Ok(proc_macro_crate::FoundCrate::Itself) => quote!(crate),
+        Ok(proc_macro_crate::FoundCrate::Name(name)) => {
+            let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
+            quote!(::#ident)
+        }
+        Err(_) => quote!(::teloxide),
+    }
+}
+
 pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
+    let crate_path = teloxide_crate_path();
     let data_enum = get_enum_data(&input)?;
     let command_enum = CommandEnum::from_attributes(&input.attrs)?;
 
@@ -21,19 +36,20 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
             let variant_name = &variant.ident;
             let self_variant = quote! { Self::#variant_name };
 
-            let parse = impl_parse_args(&variant.fields, self_variant, &command.parser);
+            let parse =
+                impl_parse_args(&variant.fields, self_variant, &command.parser, &crate_path);
 
             Ok((parse, command))
         })
         .collect::<Result<Unzip<Vec<_>, Vec<_>>>>()?;
 
     let type_name = &input.ident;
-    let fn_descriptions = impl_descriptions(&var_info, &command_enum);
-    let fn_parse = impl_parse(&var_info, &var_init, &command_enum.command_separator);
-    let fn_commands = impl_commands(&var_info);
+    let fn_descriptions = impl_descriptions(&var_info, &command_enum, &crate_path);
+    let fn_parse = impl_parse(&var_info, &var_init, &command_enum.command_separator, &crate_path);
+    let fn_commands = impl_commands(&var_info, &crate_path);
 
     let trait_impl = quote! {
-        impl teloxide::utils::command::BotCommands for #type_name {
+        impl #crate_path::utils::command::BotCommands for #type_name {
             #fn_descriptions
             #fn_parse
             #fn_commands
@@ -43,7 +59,7 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
     Ok(trait_impl)
 }
 
-fn impl_commands(infos: &[Command]) -> proc_macro2::TokenStream {
+fn impl_commands(infos: &[Command], crate_path: &TokenStream) -> TokenStream {
     let commands = infos.iter().filter(|command| command.description_is_enabled()).map(|command| {
         let name = registration_name(&command.prefix, command.name.clone());
         let description = command.description().unwrap_or_default();
@@ -51,14 +67,18 @@ fn impl_commands(infos: &[Command]) -> proc_macro2::TokenStream {
     });
 
     quote! {
-        fn bot_commands() -> ::std::vec::Vec<teloxide::types::BotCommand> {
-            use teloxide::types::BotCommand;
+        fn bot_commands() -> ::std::vec::Vec<#crate_path::types::BotCommand> {
+            use #crate_path::types::BotCommand;
             ::std::vec![#(#commands),*]
         }
     }
 }
 
-fn impl_descriptions(infos: &[Command], global: &CommandEnum) -> proc_macro2::TokenStream {
+fn impl_descriptions(
+    infos: &[Command],
+    global: &CommandEnum,
+    crate_path: &TokenStream,
+) -> TokenStream {
     let command_descriptions = infos
         .iter()
         .filter(|command| command.description_is_enabled())
@@ -84,8 +104,8 @@ fn impl_descriptions(infos: &[Command], global: &CommandEnum) -> proc_macro2::To
     };
 
     quote! {
-        fn descriptions() -> teloxide::utils::command::CommandDescriptions<'static> {
-            use teloxide::utils::command::{CommandDescriptions, CommandDescription};
+        fn descriptions() -> #crate_path::utils::command::CommandDescriptions<'static> {
+            use #crate_path::utils::command::{CommandDescriptions, CommandDescription};
             use std::borrow::Cow;
 
             #(#warnings)*
@@ -100,17 +120,18 @@ fn impl_descriptions(infos: &[Command], global: &CommandEnum) -> proc_macro2::To
 
 fn impl_parse(
     infos: &[Command],
-    variants_initialization: &[proc_macro2::TokenStream],
+    variants_initialization: &[TokenStream],
     command_separator: &str,
+    crate_path: &TokenStream,
 ) -> proc_macro2::TokenStream {
     let matching_values = infos.iter().map(|c| c.get_prefixed_command());
     let aliases = infos.iter().map(|c| c.get_prefixed_aliases().unwrap_or_default());
 
     quote! {
-         fn parse(s: &str, bot_name: &str) -> ::std::result::Result<Self, teloxide::utils::command::ParseError> {
+         fn parse(s: &str, bot_name: &str) -> ::std::result::Result<Self, #crate_path::utils::command::ParseError> {
               // FIXME: we should probably just call a helper function from `teloxide`, instead of parsing command syntax ourselves
               use std::str::FromStr;
-              use teloxide::utils::command::ParseError;
+              use #crate_path::utils::command::ParseError;
 
               // 2 is used to only split once (=> in two parts),
               // we only need to split the command and the rest of arguments.

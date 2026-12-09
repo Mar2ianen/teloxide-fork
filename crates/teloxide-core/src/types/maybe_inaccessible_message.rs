@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use super::inaccessible_message_policy;
 use crate::types::{Chat, InaccessibleMessage, Message, MessageId};
 
 /// This object describes a message that can be inaccessible to the bot. It can
@@ -47,7 +48,7 @@ impl<'de> Deserialize<'de> for MaybeInaccessibleMessage {
         let message: Message = Message::deserialize(deserializer)?;
 
         // Thank you, TBA 7.0 authors!
-        if message.date.timestamp() == 0 {
+        if inaccessible_message_policy::is_inaccessible(message.date.timestamp()) {
             return Ok(MaybeInaccessibleMessage::Inaccessible(InaccessibleMessage {
                 chat: message.chat,
                 message_id: message.id,
@@ -97,5 +98,63 @@ mod tests {
         let regular_message = serde_json::from_str::<MaybeInaccessibleMessage>(json);
         assert!(regular_message.is_ok());
         assert!(matches!(regular_message.unwrap(), MaybeInaccessibleMessage::Regular(_)));
+    }
+
+    const INACCESSIBLE_MESSAGE: &str = r#"{
+        "chat": {"id": 42, "first_name": "Вадим", "type": "private"},
+        "message_id": 4,
+        "date": 0
+    }"#;
+
+    const REGULAR_MESSAGE: &str = r#"{
+        "chat": {"id": 42, "first_name": "Вадим", "type": "private"},
+        "message_id": 4,
+        "date": 1567927221
+    }"#;
+
+    #[test]
+    fn inaccessible_variant_round_trips_with_the_zero_date() {
+        let message: MaybeInaccessibleMessage = serde_json::from_str(INACCESSIBLE_MESSAGE).unwrap();
+        assert!(matches!(message, MaybeInaccessibleMessage::Inaccessible(_)));
+
+        let encoded = serde_json::to_value(&message).unwrap();
+        assert_eq!(encoded["date"], 0);
+
+        let decoded: MaybeInaccessibleMessage = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, message);
+    }
+
+    #[test]
+    fn regular_variant_round_trips_without_changing_the_date() {
+        let message: MaybeInaccessibleMessage = serde_json::from_str(REGULAR_MESSAGE).unwrap();
+        assert!(matches!(message, MaybeInaccessibleMessage::Regular(_)));
+
+        let encoded = serde_json::to_value(&message).unwrap();
+        assert_eq!(encoded["date"], 1567927221);
+
+        let decoded: MaybeInaccessibleMessage = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, message);
+    }
+
+    #[test]
+    fn callback_query_round_trips_an_inaccessible_message() {
+        let json = format!(
+            r#"{{
+                "id": "4382bfdd79f20cd826",
+                "from": {{"id": 42, "is_bot": false, "first_name": "Вадим"}},
+                "message": {INACCESSIBLE_MESSAGE},
+                "chat_instance": "-9223372036854775808",
+                "data": "button"
+            }}"#
+        );
+
+        let query: crate::types::CallbackQuery = serde_json::from_str(&json).unwrap();
+        assert!(matches!(query.message, Some(MaybeInaccessibleMessage::Inaccessible(_))));
+
+        let encoded = serde_json::to_value(&query).unwrap();
+        assert_eq!(encoded["message"]["date"], 0);
+
+        let decoded: crate::types::CallbackQuery = serde_json::from_value(encoded).unwrap();
+        assert_eq!(decoded, query);
     }
 }

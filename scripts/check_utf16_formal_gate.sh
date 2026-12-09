@@ -16,6 +16,8 @@ message_policy="$repo/crates/teloxide-core/src/types/message_policy.rs"
 update_policy="$repo/crates/teloxide-core/src/types/update_policy.rs"
 production_dialogue="$repo/crates/teloxide/src/dispatching/dialogue/get_or_default.rs"
 dialogue_spec="$repo/crates/teloxide-core/lean/Spec/GetOrDefault.lean"
+cache_policy="$repo/crates/teloxide-core/src/adaptors/cache_me/policy.rs"
+cache_spec="$repo/crates/teloxide-core/lean/Spec/CacheInvalidation.lean"
 verification="$repo/verification/utf16"
 report_dir="${UTF16_FORMAL_GATE_REPORT_DIR:-$repo/target/utf16-formal-gate/reports}"
 mkdir -p "$report_dir"
@@ -30,6 +32,8 @@ cp -p "$message_policy" "$tmp/message_policy.rs"
 cp -p "$update_policy" "$tmp/update_policy.rs"
 cp -p "$production_dialogue" "$tmp/get_or_default.rs"
 cp -p "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
+cp -p "$cache_policy" "$tmp/cache_policy.rs"
+cp -p "$cache_spec" "$tmp/Spec.CacheInvalidation.lean"
 
 # Restores every tracked source from the recovery directory and verifies
 # each copy byte-for-byte. Every command's status is accumulated explicitly:
@@ -46,6 +50,8 @@ restore_files() {
   cp -p "$tmp/update_policy.rs" "$update_policy" || status=1
   cp -p "$tmp/get_or_default.rs" "$production_dialogue" || status=1
   cp -p "$tmp/Spec.GetOrDefault.lean" "$dialogue_spec" || status=1
+  cp -p "$tmp/cache_policy.rs" "$cache_policy" || status=1
+  cp -p "$tmp/Spec.CacheInvalidation.lean" "$cache_spec" || status=1
   cmp -s "$proof" "$tmp/Utf16.lean" || status=1
   cmp -s "$spec" "$tmp/Spec.Utf16.lean" || status=1
   cmp -s "$lock" "$tmp/lean-rust.lock" || status=1
@@ -54,6 +60,8 @@ restore_files() {
   cmp -s "$update_policy" "$tmp/update_policy.rs" || status=1
   cmp -s "$production_dialogue" "$tmp/get_or_default.rs" || status=1
   cmp -s "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean" || status=1
+  cmp -s "$cache_policy" "$tmp/cache_policy.rs" || status=1
+  cmp -s "$cache_spec" "$tmp/Spec.CacheInvalidation.lean" || status=1
   if [ "$status" -ne 0 ]; then
     echo "restore_files: restoration failed; recovery data kept at $tmp" >&2
     return 1
@@ -663,6 +671,68 @@ expect_failure get-or-default-semantic-drift-strict-build \
   'not proved|failed' strict_build
 restore_between_scenarios get-or-default-semantic-drift
 
+# A change to the actual linked Rust policy must invalidate extracted evidence.
+python3 - "$cache_policy" <<'PY_MUTANT'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "matches!(disposition, MutationDisposition::Applied | MutationDisposition::Indeterminate)"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one canonical invalidation expression")
+path.write_text(text.replace(old, "matches!(disposition, MutationDisposition::Applied)", 1))
+PY_MUTANT
+expect_failure cache-invalidation-source-freshness \
+  'source changed since.*extract|stale' lean_check
+restore_between_scenarios cache-invalidation-source-freshness
+
+# Change the independent truth table instead of refreshing the Rust lock:
+# the same mismatch must fail refinement, not merely a source hash check.
+cp -p "$lock" "$tmp/cache-baseline.lock"
+python3 - "$cache_spec" <<'PY_MUTANT'
+from pathlib import Path
+import sys
+
+path = Path(sys.argv[1])
+text = path.read_text()
+old = "  else if disposition = indeterminate then true\n"
+if text.count(old) != 1:
+    raise SystemExit("expected exactly one indeterminate truth-table branch")
+path.write_text(text.replace(old, "", 1))
+PY_MUTANT
+run_success cache-invalidation-semantic-drift-check lean_check
+python3 - "$lock" "$tmp/cache-baseline.lock" <<'PY_MUTANT'
+from pathlib import Path
+import sys
+import tomllib
+
+def states(path):
+    data = tomllib.loads(Path(path).read_text())
+    return {
+        (model["rust"], obligation["label"], obligation["spec"]): obligation["status"]
+        for model in data["model"]
+        for obligation in model.get("obligation", [])
+    }
+
+current, baseline = map(states, sys.argv[1:])
+target = ("crate::model_invalidates_cache", "refines", "cache_invalidation_spec.invalidates")
+sibling = ("crate::model_drop_disposition", "refines", "cache_invalidation_spec.drop_disposition")
+if current.keys() != baseline.keys() or any(baseline.get(key) != "proved" for key in (target, sibling)):
+    raise SystemExit("cache mutation changed the obligation inventory or used an unproved baseline")
+changed = {key: status for key, status in current.items() if status != baseline[key]}
+# Both proofs elaborate in Proofs.CacheInvalidation. If the mutated theorem
+# breaks the module, Lean Rust can mark its sibling failed too. This is not
+# evidence of a drop-disposition counterexample. Every obligation outside
+# that proof unit must keep its status; the restored gate must prove both.
+if changed not in ({target: "failed"}, {target: "failed", sibling: "failed"}):
+    raise SystemExit(f"unexpected CacheMe refinement mutation result: {changed}")
+print(f"CacheMe refinement mutation rejected: {changed}")
+PY_MUTANT
+expect_failure cache-invalidation-semantic-drift-strict-build \
+  'not proved|failed' strict_build
+restore_between_scenarios cache-invalidation-semantic-drift
+
 # Break the recursive measure itself, rather than merely replacing its proof.
 restore_files
 python3 - "$proof" <<'PY'
@@ -717,6 +787,8 @@ cmp -s "$lock" "$tmp/lean-rust.lock"
 cmp -s "$production" "$tmp/utf16_offset.rs"
 cmp -s "$production_dialogue" "$tmp/get_or_default.rs"
 cmp -s "$dialogue_spec" "$tmp/Spec.GetOrDefault.lean"
+cmp -s "$cache_policy" "$tmp/cache_policy.rs"
+cmp -s "$cache_spec" "$tmp/Spec.CacheInvalidation.lean"
 printf 'Finished: %s\n' "$(date --iso-8601=seconds)" >>"$summary"
 printf 'PASS: all negative scenarios rejected; all source and lock files restored\n' |
   tee -a "$summary"

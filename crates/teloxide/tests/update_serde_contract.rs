@@ -177,3 +177,25 @@ fn cbor_unknown_content_rejects_recursively_duplicated_keys() {
 
     assert!(serde_cbor::from_slice::<Update>(&wire).is_err());
 }
+
+#[test]
+fn rich_input_message_content_keeps_cbor_deserialization() {
+    let fixture = serde_json::json!({
+        "rich_message": {
+            "blocks": [
+                {
+                    "type": "photo",
+                    "photo": { "media": "existing-file-id" }
+                }
+            ]
+        }
+    });
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode rich content");
+    let content = serde_cbor::from_slice::<teloxide::types::InputMessageContent>(&cbor)
+        .expect("CBOR rich input content");
+
+    let teloxide::types::InputMessageContent::Rich(content) = content else {
+        panic!("expected Rich content");
+    };
+    assert!(content.rich_message.blocks_ref().is_some());
+}

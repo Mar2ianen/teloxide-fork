@@ -41,6 +41,54 @@ pub(crate) fn is_media_discriminator(discriminator: u8) -> bool {
     (ANIMATION..=LAST_MEDIA_DISCRIMINATOR).contains(&discriminator)
 }
 
+/// Selects exactly one of the eight input-message-content shapes.
+///
+/// The returned code is the one-based index of the selected shape, `0` when
+/// none is present, and [`CONFLICTING_DISCRIMINATORS`] for multiple shapes or
+/// an invalid input length.
+#[must_use]
+pub(crate) fn select_input_content_shape(shapes: &[bool]) -> u8 {
+    if shapes.len() != 8 {
+        return CONFLICTING_DISCRIMINATORS;
+    }
+
+    let mut selected = NO_DISCRIMINATOR;
+    let mut index = 0;
+    while index < shapes.len() {
+        if shapes[index] {
+            if selected != NO_DISCRIMINATOR {
+                return CONFLICTING_DISCRIMINATORS;
+            }
+            selected = match index {
+                0 => 1,
+                1 => 2,
+                2 => 3,
+                3 => 4,
+                4 => 5,
+                5 => 6,
+                6 => 7,
+                7 => 8,
+                _ => CONFLICTING_DISCRIMINATORS,
+            };
+        }
+        index += 1;
+    }
+    selected
+}
+
+/// Returns whether a one-member map may be offered to `serde_json::Number`
+/// for number reconstruction.
+///
+/// The arbitrary-precision number representation is a serde_json convention;
+/// non-human-readable formats such as CBOR must keep ordinary maps as objects.
+#[must_use]
+pub(crate) fn should_attempt_json_number_reconstruction(
+    human_readable: bool,
+    member_count: usize,
+) -> bool {
+    human_readable && member_count == 1
+}
+
 pub(crate) const CAPTION: u8 = 100;
 pub(crate) const CAPTION_ENTITIES: u8 = 101;
 pub(crate) const ENTITIES: u8 = 102;
@@ -174,6 +222,36 @@ pub(crate) fn field_is_owned(selected: u8, field: u8) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn input_content_shape_selection_accepts_exactly_one_of_eight() {
+        assert_eq!(select_input_content_shape(&[false; 8]), NO_DISCRIMINATOR);
+        assert_eq!(select_input_content_shape(&[true]), CONFLICTING_DISCRIMINATORS);
+        assert_eq!(select_input_content_shape(&[false; 9]), CONFLICTING_DISCRIMINATORS);
+
+        for selected in 0..8 {
+            let mut shapes = [false; 8];
+            shapes[selected] = true;
+            assert_eq!(select_input_content_shape(&shapes), selected as u8 + 1);
+        }
+
+        for left in 0..8 {
+            for right in left + 1..8 {
+                let mut shapes = [false; 8];
+                shapes[left] = true;
+                shapes[right] = true;
+                assert_eq!(select_input_content_shape(&shapes), CONFLICTING_DISCRIMINATORS);
+            }
+        }
+    }
+
+    #[test]
+    fn json_number_reconstruction_requires_human_readable_single_member_map() {
+        assert!(should_attempt_json_number_reconstruction(true, 1));
+        assert!(!should_attempt_json_number_reconstruction(false, 1));
+        assert!(!should_attempt_json_number_reconstruction(true, 0));
+        assert!(!should_attempt_json_number_reconstruction(true, 2));
+    }
 
     const AUXILIARY_FIELDS: &[u8] = &[
         CAPTION,

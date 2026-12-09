@@ -109,11 +109,11 @@ items = [
 label = "refines"
 spec = "message_policy_spec.classify_discriminators"
 spec_block = "crate::message_policy_spec"
-spec_hash = "sha256:70a2ba6280050652fa9ffd85f6de7088da0875bb7bf5859b406012932e9babc3"
-hash = "sha256:4bf7af38aae799aab8f201f72fd5f0a088f6f86381bf231285dfb02148b5e4b8"
+spec_hash = "sha256:3ea9c7f47b842a34122466726c1530a02909e3fed379faa0a003fd9cac806f38"
+hash = "sha256:5118f0d720ac8f12360315662009c48d2613946a7835003bb724af7371f6978d"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/MessagePolicy.lean:115"
+proof = "lean/Proofs/MessagePolicy.lean:241"
 
 [[model]]
 rust = "crate::model_message_field_is_owned"
@@ -127,11 +127,47 @@ items = [
 label = "refines"
 spec = "message_policy_spec.field_is_owned"
 spec_block = "crate::message_policy_spec"
-spec_hash = "sha256:70a2ba6280050652fa9ffd85f6de7088da0875bb7bf5859b406012932e9babc3"
-hash = "sha256:7f096faa6fbb30b5e25f644f025fd16e12758b15c460eec0207c93b41b8d4197"
+spec_hash = "sha256:3ea9c7f47b842a34122466726c1530a02909e3fed379faa0a003fd9cac806f38"
+hash = "sha256:37cfbbd0230c2298445812378da6e95d55baf56aa29628d0d384f838ffae7a46"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
-proof = "lean/Proofs/MessagePolicy.lean:158"
+proof = "lean/Proofs/MessagePolicy.lean:284"
+
+[[model]]
+rust = "crate::model_select_input_content_shape"
+lean = "teloxide_utf16_verification.model_select_input_content_shape"
+items = [
+  { rust = "crate::message_policy::select_input_content_shape", hash = "sha256:50aababbf0361f93fb476213444472d488f98b9099b727b1ce8b1855ae53ea6c" },
+  { rust = "crate::model_select_input_content_shape", hash = "sha256:59d1875e9a8ad39f2e5f98d50a5dcb787728bac8aa0996d1401752af40c12a57" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "message_policy_spec.input_content_shape"
+spec_block = "crate::message_policy_spec"
+spec_hash = "sha256:3ea9c7f47b842a34122466726c1530a02909e3fed379faa0a003fd9cac806f38"
+hash = "sha256:b6544b3cbe5362001e1b1768ffd52b88285fc5f6414e4cc1bd58dc1cc6ca1bdc"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MessagePolicy.lean:293"
+
+[[model]]
+rust = "crate::model_json_number_reconstruction"
+lean = "teloxide_utf16_verification.model_json_number_reconstruction"
+items = [
+  { rust = "crate::message_policy::should_attempt_json_number_reconstruction", hash = "sha256:28dfe51e174f8bf304e00cc3f6a6bd7f6b93b80e453c43eef257b770e4490750" },
+  { rust = "crate::model_json_number_reconstruction", hash = "sha256:3ce53557d9a2967142893ef5ccde7ae7ec8f4dd58a1a9adf0f56abf40dda7c74" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "message_policy_spec.json_number_reconstruction"
+spec_block = "crate::message_policy_spec"
+spec_hash = "sha256:3ea9c7f47b842a34122466726c1530a02909e3fed379faa0a003fd9cac806f38"
+hash = "sha256:3b2fa5eb70f0e49f4ffeaf5006c0308137566dd5e78af7a6b7a6cc1035825ffa"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/MessagePolicy.lean:336"
 
 [[model]]
 rust = "crate::model_discriminator_slot"
@@ -145,8 +181,8 @@ items = [
 label = "refines"
 spec = "message_policy_spec.discriminator_slot"
 spec_block = "crate::message_policy_spec"
-spec_hash = "sha256:70a2ba6280050652fa9ffd85f6de7088da0875bb7bf5859b406012932e9babc3"
-hash = "sha256:4b7701668ebd367ec1cf855f49b4ce5d01044a51460e43366b6ea1b102060f03"
+spec_hash = "sha256:3ea9c7f47b842a34122466726c1530a02909e3fed379faa0a003fd9cac806f38"
+hash = "sha256:fb89ce7c16650662efb32405d12ef3784fee0e9e6042a3aec7eb7f71bf5b9816"
 status = "proved"
 axioms = ["Quot.sound", "propext"]
 proof = "lean/Proofs/UpdatePolicy.lean:9"
@@ -596,3 +632,59 @@ hash = "sha256:302793f9c37956ed7b4a94a60e67412d342f82e51044cbd5f3fac43e81db22a1"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/Percentage.lean:8"
+
+[[model]]
+rust = "crate::model_inaccessible_message"
+lean = "teloxide_utf16_verification.model_inaccessible_message"
+items = [
+  { rust = "crate::inaccessible_message_policy::is_inaccessible", hash = "sha256:e67176689f54b2947de89afa214be92bf10570f09beace666939c637a94c078a" },
+  { rust = "crate::model_inaccessible_message", hash = "sha256:7d1f8b7eb70a52995bb6254d57ac3178271c7191d613f451951dd1decf946d46" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "inaccessible_message_spec.is_inaccessible"
+spec_block = "crate::inaccessible_message_spec"
+spec_hash = "sha256:81ecbad511874ce049908e316c6a927d190b2ff56a3ccea083a811a923f2771a"
+hash = "sha256:7ba807222205efbb54208eb41cf56f9c6819b8b9313a64d6f16b514de653aaaf"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/InaccessibleMessage.lean:8"
+
+[[model]]
+rust = "crate::model_invalidates_cache"
+lean = "teloxide_utf16_verification.model_invalidates_cache"
+items = [
+  { rust = "crate::cache_policy::MutationDisposition", hash = "sha256:1b0e0299c7d440f7728ffc60169fdd56fdfb2273e185918bcd00d885b137973d" },
+  { rust = "crate::cache_policy::invalidates_cache", hash = "sha256:09f9d78b79de46ce976b01490d132cff4f1664100ad38868374ad26126e782bf" },
+  { rust = "crate::model_invalidates_cache", hash = "sha256:2b75bd94ae03260916625e4b189df826dcbd8fbc40453f53b1233146d0a8f392" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "cache_invalidation_spec.invalidates"
+spec_block = "crate::cache_invalidation_spec"
+spec_hash = "sha256:48c52ca15280f2ce824cc8d417e1982211baf6d72453b4e89c220fd3392661f9"
+hash = "sha256:028129661f0719822c468be9647d12a54cecf0e84a9e6c8011182205985ff9f4"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/CacheInvalidation.lean:9"
+
+[[model]]
+rust = "crate::model_drop_disposition"
+lean = "teloxide_utf16_verification.model_drop_disposition"
+items = [
+  { rust = "crate::cache_policy::MutationDisposition", hash = "sha256:1b0e0299c7d440f7728ffc60169fdd56fdfb2273e185918bcd00d885b137973d" },
+  { rust = "crate::cache_policy::drop_disposition", hash = "sha256:fec487eca38bbeb2d702318ce51c98d5dc4cf531ebcccaaf7df351431b7f3a25" },
+  { rust = "crate::model_drop_disposition", hash = "sha256:a4540b4ebeb3f1854f3f8a6eee4467e43abbdfe14403e4d5c7dbae21e6141664" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "cache_invalidation_spec.drop_disposition"
+spec_block = "crate::cache_invalidation_spec"
+spec_hash = "sha256:48c52ca15280f2ce824cc8d417e1982211baf6d72453b4e89c220fd3392661f9"
+hash = "sha256:e4fe4ccbdd2e796afd0aba7dde1c154e7c66c97c5185244ce8df4e7604a2b33b"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/CacheInvalidation.lean:25"

@@ -72,6 +72,28 @@ spec = "message_policy_spec.field_is_owned"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[obligation]]
+rust_model = "crate::model_select_input_content_shape"
+lean_model = "teloxide_utf16_verification.model_select_input_content_shape"
+items = [
+  "crate::model_select_input_content_shape",
+  "crate::message_policy::select_input_content_shape",
+]
+label = "refines"
+spec = "message_policy_spec.input_content_shape"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_json_number_reconstruction"
+lean_model = "teloxide_utf16_verification.model_json_number_reconstruction"
+items = [
+  "crate::model_json_number_reconstruction",
+  "crate::message_policy::should_attempt_json_number_reconstruction",
+]
+label = "refines"
+spec = "message_policy_spec.json_number_reconstruction"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
 rust_model = "crate::model_discriminator_slot"
 lean_model = "teloxide_utf16_verification.model_discriminator_slot"
 items = [
@@ -325,3 +347,38 @@ items = [
 label = "refines"
 spec = "percentage_spec.checked_value"
 axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[obligation]]
+rust_model = "crate::model_inaccessible_message"
+lean_model = "teloxide_utf16_verification.model_inaccessible_message"
+items = [
+  "crate::inaccessible_message_policy::is_inaccessible",
+  "crate::model_inaccessible_message",
+]
+label = "refines"
+spec = "inaccessible_message_spec.is_inaccessible"
+axioms = ["propext", "Classical.choice", "Quot.sound"]
+
+[[obligation]]
+rust_model = "crate::model_invalidates_cache"
+lean_model = "teloxide_utf16_verification.model_invalidates_cache"
+items = [
+  "crate::model_invalidates_cache",
+  "crate::cache_policy::MutationDisposition",
+  "crate::cache_policy::invalidates_cache",
+]
+label = "refines"
+spec = "cache_invalidation_spec.invalidates"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drop_disposition"
+lean_model = "teloxide_utf16_verification.model_drop_disposition"
+items = [
+  "crate::model_drop_disposition",
+  "crate::cache_policy::MutationDisposition",
+  "crate::cache_policy::drop_disposition",
+]
+label = "refines"
+spec = "cache_invalidation_spec.drop_disposition"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

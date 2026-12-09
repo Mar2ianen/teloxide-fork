@@ -252,8 +252,12 @@ impl SerializeMap for MultipartMapSerializer {
     where
         T: Serialize,
     {
-        if let Ok(serde_json::Value::String(s)) = serde_json::to_value(key) {
-            self.key = Some(s);
+        // Propagate serialization failures and reject non-string keys
+        // instead of silently discarding them (which previously surfaced
+        // later as a panic in `serialize_value`).
+        match serde_json::to_value(key)? {
+            serde_json::Value::String(s) => self.key = Some(s),
+            _ => return Err(Error::UnsupportedShape("non-string map key")),
         }
 
         Ok(())
@@ -263,7 +267,10 @@ impl SerializeMap for MultipartMapSerializer {
     where
         T: Serialize,
     {
-        let key = self.key.take().expect("Value serialized before key or key is not string");
+        let key = self
+            .key
+            .take()
+            .ok_or(Error::UnsupportedShape("map value serialized before its key"))?;
 
         let part = value.serialize(PartSerializer {})?;
 
@@ -388,18 +395,18 @@ impl Serializer for PartSerializer {
     // Unimplemented
 
     fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
-        unimplemented!(
-            "We use `#[serde_with::skip_serializing_none]` everywhere so `None`s are not \
-             serialized"
-        )
+        // Generated payloads use `#[serde_with::skip_serializing_none]`, so
+        // `None` never reaches a part. A custom payload that serializes
+        // `None` as a field value gets a typed error instead of a panic.
+        Err(Error::UnsupportedShape("`None` field value (skip serializing `None`s)"))
     }
 
     fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("unit field value"))
     }
 
     fn serialize_unit_struct(self, _: &'static str) -> Result<Self::Ok, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("unit struct field value"))
     }
 
     fn serialize_newtype_variant<T: ?Sized>(
@@ -412,11 +419,11 @@ impl Serializer for PartSerializer {
     where
         T: Serialize,
     {
-        unimplemented!()
+        Err(Error::UnsupportedShape("newtype variant field value"))
     }
 
     fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("tuple field value"))
     }
 
     fn serialize_tuple_struct(
@@ -424,7 +431,7 @@ impl Serializer for PartSerializer {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("tuple struct field value"))
     }
 
     fn serialize_tuple_variant(
@@ -434,11 +441,11 @@ impl Serializer for PartSerializer {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("tuple variant field value"))
     }
 
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("map field value"))
     }
 
     fn serialize_struct_variant(
@@ -448,7 +455,7 @@ impl Serializer for PartSerializer {
         _variant: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("struct variant field value"))
     }
 }
 

@@ -355,3 +355,87 @@ async fn multipart_preserves_empty_json_objects() {
         }
     }
 }
+
+#[test]
+fn unsupported_custom_payload_shapes_return_typed_errors() {
+    use std::collections::BTreeMap;
+
+    use serde::Serialize;
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    macro_rules! payload {
+        ($name:ident, $body:tt) => {
+            #[derive(Serialize)]
+            struct $name $body
+
+            impl Payload for $name {
+                const NAME: &'static str = "test";
+                type Output = bool;
+            }
+
+            impl MultipartPayload for $name {
+                fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+                fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+            }
+        };
+    }
+
+    payload!(TuplePayload, { value: (u32, u32) });
+    payload!(UnitPayload, { value: () });
+    payload!(NonePayload, { value: Option<u32> });
+    payload!(MapPayload, { value: BTreeMap<String, u32> });
+    payload!(BadKeyPayload, {
+        #[serde(flatten)]
+        extra: BTreeMap<u32, String>,
+    });
+
+    fn unsupported<T>(result: Result<T, super::error::Error>) {
+        assert!(matches!(result, Err(super::error::Error::UnsupportedShape(_))));
+    }
+
+    unsupported(to_form_ref(&TuplePayload { value: (1, 2) }));
+    unsupported(to_form_ref(&UnitPayload { value: () }));
+    unsupported(to_form_ref(&NonePayload { value: None }));
+    unsupported(to_form_ref(&MapPayload { value: BTreeMap::from([("k".to_owned(), 1)]) }));
+    unsupported(to_form_ref(&BadKeyPayload { extra: BTreeMap::from([(1, "x".to_owned())]) }));
+}
+
+#[tokio::test]
+async fn string_key_flatten_map_still_serializes() {
+    use std::collections::BTreeMap;
+
+    use serde::Serialize;
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    #[derive(Serialize)]
+    struct FlattenPayload {
+        name: String,
+        #[serde(flatten)]
+        extra: BTreeMap<String, String>,
+    }
+
+    impl Payload for FlattenPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for FlattenPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let payload = FlattenPayload {
+        name: "n".to_owned(),
+        extra: BTreeMap::from([("k1".to_owned(), "v1".to_owned())]),
+    };
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+    assert_eq!(parts["name"], b"n");
+    assert_eq!(parts["k1"], b"v1");
+}

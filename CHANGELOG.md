@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Multipart JSON parts now append each field/element directly into the
+  single output buffer (no per-field intermediate JSON string) and JSON
+  escape field keys instead of interpolating them raw.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

@@ -355,3 +355,52 @@ async fn multipart_preserves_empty_json_objects() {
         }
     }
 }
+
+#[tokio::test]
+async fn json_parts_escape_keys_and_preserve_nested_values() {
+    use serde::{ser::SerializeStruct, Serialize, Serializer};
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    struct Nested;
+
+    impl Serialize for Nested {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut state = serializer.serialize_struct("Nested", 2)?;
+            state.serialize_field("we\"ird\\key", "héllo\n")?;
+            state.serialize_field("count", &2u32)?;
+            state.end()
+        }
+    }
+
+    #[derive(Serialize)]
+    struct TestPayload {
+        nested: Nested,
+        sequence: Vec<Nested>,
+    }
+
+    impl Payload for TestPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for TestPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let payload = TestPayload { nested: Nested, sequence: vec![Nested, Nested] };
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+
+    let object = r#"{"we\"ird\\key":"héllo\n","count":2}"#;
+    assert_eq!(parts["nested"], object.as_bytes());
+    assert_eq!(parts["sequence"], format!("[{object},{object}]").as_bytes());
+    // The escaped form parses back to the original key and values.
+    let parsed: Value = serde_json::from_slice(&parts["nested"]).unwrap();
+    assert_eq!(parsed["we\"ird\\key"], "héllo\n");
+}

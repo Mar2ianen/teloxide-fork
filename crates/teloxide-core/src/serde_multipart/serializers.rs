@@ -25,7 +25,10 @@ struct PartSerializer;
 
 /// Struct or Seq -> Json -> Part serializer
 struct JsonPartSerializer {
-    buf: String,
+    // Values are appended directly into this buffer with
+    // `serde_json::to_writer`, avoiding a per-field intermediate `String`
+    // that is then copied into the growing output.
+    buf: Vec<u8>,
     state: PartSerializerStructState,
 }
 
@@ -367,11 +370,11 @@ impl Serializer for PartSerializer {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        Ok(JsonPartSerializer { buf: String::new(), state: PartSerializerStructState::Empty })
+        Ok(JsonPartSerializer { buf: Vec::new(), state: PartSerializerStructState::Empty })
     }
 
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        Ok(JsonPartSerializer { buf: String::new(), state: PartSerializerStructState::Empty })
+        Ok(JsonPartSerializer { buf: Vec::new(), state: PartSerializerStructState::Empty })
     }
 
     fn serialize_newtype_struct<T: ?Sized>(
@@ -464,18 +467,21 @@ impl SerializeStruct for JsonPartSerializer {
     where
         T: Serialize,
     {
-        use std::fmt::Write;
         use PartSerializerStructState::*;
 
-        let value = serde_json::to_string(value)?;
         match self.state {
             Empty => {
                 self.state = Rest;
-
-                write!(&mut self.buf, "{{\"{key}\":{value}")?
+                self.buf.push(b'{');
             }
-            Rest => write!(&mut self.buf, ",\"{key}\":{value}")?,
+            Rest => self.buf.push(b','),
         }
+
+        // `to_writer` appends the already-quoted, escaped key and the
+        // value directly into the output buffer.
+        serde_json::to_writer(&mut self.buf, &key)?;
+        self.buf.push(b':');
+        serde_json::to_writer(&mut self.buf, value)?;
 
         Ok(())
     }
@@ -486,9 +492,11 @@ impl SerializeStruct for JsonPartSerializer {
         match self.state {
             Empty => Ok(Part::text(empty_json_object())),
             Rest => {
-                self.buf += "}";
+                self.buf.push(b'}');
 
-                Ok(Part::text(self.buf))
+                Ok(Part::text(String::from_utf8(self.buf).map_err(|error| {
+                    Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+                })?))
             }
         }
     }
@@ -503,18 +511,17 @@ impl SerializeSeq for JsonPartSerializer {
     where
         T: Serialize,
     {
-        use std::fmt::Write;
         use PartSerializerStructState::*;
 
-        let value = serde_json::to_string(value)?;
         match self.state {
             Empty => {
                 self.state = Rest;
-
-                write!(&mut self.buf, "[{value}")?
+                self.buf.push(b'[');
             }
-            Rest => write!(&mut self.buf, ",{value}")?,
+            Rest => self.buf.push(b','),
         }
+
+        serde_json::to_writer(&mut self.buf, value)?;
 
         Ok(())
     }
@@ -525,9 +532,11 @@ impl SerializeSeq for JsonPartSerializer {
         match self.state {
             Empty => Ok(Part::text("[]")),
             Rest => {
-                self.buf += "]";
+                self.buf.push(b']');
 
-                Ok(Part::text(self.buf))
+                Ok(Part::text(String::from_utf8(self.buf).map_err(|error| {
+                    Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+                })?))
             }
         }
     }

@@ -13,7 +13,7 @@ pub struct VideoChatEnded {
 
 impl VideoChatEnded {
     /// Returns the video chat duration in seconds.
-    pub const fn duration(self) -> Seconds {
+    pub const fn duration(&self) -> Seconds {
         self.duration
     }
 }

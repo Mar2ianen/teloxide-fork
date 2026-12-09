@@ -874,14 +874,8 @@ enum NativeKeyboardLayout {
     Reply,
 }
 
-impl NativeKeyboardLayout {
-    fn styles(self) -> &'static [&'static str] {
-        NATIVE_BUTTON_STYLES
-    }
-
-    fn accepts_style(self, style: &str) -> bool {
-        self.styles().iter().any(|allowed| allowed.eq_ignore_ascii_case(style))
-    }
+fn accepts_native_button_style(style: &str) -> bool {
+    NATIVE_BUTTON_STYLES.iter().any(|allowed| allowed.eq_ignore_ascii_case(style))
 }
 
 fn validate_native_keyboard_styles<B>(
@@ -892,7 +886,7 @@ fn validate_native_keyboard_styles<B>(
 ) -> Result<(), RequestValidationError> {
     for (row_index, row) in keyboard.iter().enumerate() {
         for (button_index, button) in row.iter().enumerate() {
-            if style_of(button).is_some_and(|style| !layout.accepts_style(style)) {
+            if style_of(button).is_some_and(|style| !accepts_native_button_style(style)) {
                 let mut path = RequestFieldPath::field(field);
                 match layout {
                     NativeKeyboardLayout::Reply => path.push_field("keyboard"),
@@ -903,7 +897,7 @@ fn validate_native_keyboard_styles<B>(
                 path.push_field("style");
                 return Err(RequestValidationError::InvalidValue {
                     path,
-                    reason: InvalidValueReason::MustBeOneOf(layout.styles()),
+                    reason: InvalidValueReason::MustBeOneOf(NATIVE_BUTTON_STYLES),
                 });
             }
         }

@@ -1180,6 +1180,43 @@ mod test {
     }
 
     #[test]
+    fn suggested_post_paid_amount_above_u32_max_round_trips() {
+        let json = r#"{
+            "update_id": 42,
+            "message": {
+                "message_id": 27,
+                "date": 1721162577,
+                "chat": {
+                    "id": -1002236736395,
+                    "title": "Test",
+                    "type": "channel"
+                },
+                "suggested_post_paid": {
+                    "currency": "TON",
+                    "amount": 4294967296
+                }
+            }
+        }"#;
+
+        let update: Update = serde_json::from_str(json).unwrap();
+        let UpdateKind::Message(message) = &update.kind else {
+            panic!("expected a message update");
+        };
+        let paid = message.suggested_post_paid().unwrap();
+        assert_eq!(paid.currency, "TON");
+        assert_eq!(paid.amount, Some(4_294_967_296));
+
+        let encoded = serde_json::to_value(&update).unwrap();
+        assert_eq!(encoded["message"]["suggested_post_paid"]["amount"], 4_294_967_296_i64);
+
+        let decoded: Update = serde_json::from_value(encoded).unwrap();
+        let UpdateKind::Message(message) = decoded.kind else {
+            panic!("expected a message update");
+        };
+        assert_eq!(message.suggested_post_paid().unwrap().amount, Some(4_294_967_296));
+    }
+
+    #[test]
     fn de_private_chat_text_message() {
         let text = r#"
   {

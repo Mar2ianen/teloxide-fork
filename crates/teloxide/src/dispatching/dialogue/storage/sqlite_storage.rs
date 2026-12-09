@@ -172,6 +172,37 @@ async fn get_dialogue(
     Ok(bytes)
 }
 
+#[cfg(feature = "atomic-dialogue-storage")]
+impl<S, D> super::AtomicStorage<D> for SqliteStorage<S>
+where
+    S: Send + Sync + Serializer<D> + 'static,
+    D: Send + Serialize + DeserializeOwned + 'static,
+    <S as Serializer<D>>::Error: Debug + Display,
+{
+    fn insert_dialogue_if_absent(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        dialogue: D,
+    ) -> BoxFuture<'static, Result<bool, Self::Error>>
+    where
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            let bytes =
+                self.serializer.serialize(&dialogue).map_err(SqliteStorageError::SerdeError)?;
+            let result = sqlx::query(
+                "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES (?, ?) ON \
+                 CONFLICT(chat_id) DO NOTHING",
+            )
+            .bind(chat_id.0)
+            .bind(bytes)
+            .execute(&self.pool)
+            .await?;
+            Ok(result.rows_affected() != 0)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

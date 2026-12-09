@@ -51,6 +51,8 @@ postgres-storage-nativetls = [
 ]
 postgres-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
 redis-storage = ["deadpool-redis"]
+# Opt-in atomic conditional dialogue initialization.
+atomic-dialogue-storage = []
 
 cbor-serializer = ["serde_cbor"]
 bincode-serializer = ["bincode"]

@@ -5,7 +5,14 @@
 
 #![cfg(feature = "webhooks-axum")]
 
-use teloxide::update_listeners::webhooks::{self, Options};
+use futures::{FutureExt, StreamExt};
+use teloxide::{
+    types::UpdateKind,
+    update_listeners::{
+        webhooks::{self, Options},
+        AsUpdateStream, UpdateListener,
+    },
+};
 
 async fn spawn_router(router: axum::Router) -> (std::net::SocketAddr, tokio::task::JoinHandle<()>) {
     let tcp = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -53,24 +60,34 @@ async fn webhook_returns_503_when_receiver_is_closed() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn webhook_answers_ok_while_receiver_is_open() {
-    let (_listener, _stop_flag, router) = webhooks::axum_no_setup(Options::new(
+async fn webhook_delivers_unknown_kind_until_listener_stops() {
+    let (mut listener, _stop_flag, router) = webhooks::axum_no_setup(Options::new(
         "127.0.0.1:0".parse().unwrap(),
         "https://example.org/tg".parse().unwrap(),
     ));
 
+    let stop = listener.stop_token();
+    let mut updates = std::pin::pin!(listener.as_stream());
     let (address, _server) = spawn_router(router).await;
     let url = format!("http://{address}/tg");
+    let client = reqwest::Client::new();
+    let input = r#"{"update_id":5,"future_update_kind":{"value":true}}"#;
 
-    // Control path: with the receiver open, the same request is accepted.
-    // The update is consumed by the listener's stream (not polled here), so
-    // only the HTTP answer matters.
-    let response = reqwest::Client::new()
-        .post(&url)
-        .body(r#"{"update_id":5,"future_update_kind":true}"#)
-        .send()
-        .await
-        .expect("handler must answer");
-
+    let response = client.post(&url).body(input).send().await.unwrap();
     assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let update = tokio::time::timeout(std::time::Duration::from_secs(1), updates.next())
+        .await
+        .expect("accepted update must be enqueued")
+        .unwrap()
+        .unwrap();
+    assert_eq!(update.id.0, 5);
+    let UpdateKind::Error(raw) = update.kind else {
+        panic!("unknown update kind must reach the listener as Error");
+    };
+    assert_eq!(raw, serde_json::from_str::<serde_json::Value>(input).unwrap());
+
+    stop.stop();
+    let response = client.post(&url).body(input).send().await.unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!matches!(updates.next().now_or_never(), Some(Some(_))));
 }

@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `SetWebhook.max_connections` (and the facade webhook `Options` setter)
+  is now `u32`, covering the local Bot API server range up to 100000
+  instead of saturating at the `u8` maximum of 255.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

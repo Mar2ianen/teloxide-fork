@@ -39,12 +39,13 @@ pub struct Options {
     pub certificate: Option<InputFile>,
 
     /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
+    /// for update delivery, 1-100 on the cloud Bot API (up to 100000 with a
+    /// local Bot API server). Defaults to 40. Use lower values to limit the
+    /// load on your bot's server, and higher values to increase your bot's
     /// throughput.
     ///
     /// Default - None.
-    pub max_connections: Option<u8>,
+    pub max_connections: Option<u32>,
 
     /// Pass `true` to drop all pending updates.
     ///
@@ -92,10 +93,11 @@ impl Options {
     }
 
     /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
+    /// for update delivery, 1-100 on the cloud Bot API (up to 100000 with a
+    /// local Bot API server). Defaults to 40. Use lower values to limit the
+    /// load on your bot's server, and higher values to increase your bot's
     /// throughput.
-    pub fn max_connections(self, v: u8) -> Self {
+    pub fn max_connections(self, v: u32) -> Self {
         Self { max_connections: Some(v), ..self }
     }
 

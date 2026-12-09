@@ -258,8 +258,11 @@ Schema(
                 ),
                 Param(
                     name: "max_connections",
-                    ty: Option(u8),
-                    descr: Doc(md: "Maximum allowed number of simultaneous HTTPS connections to the webhook for update delivery, 1-100. Defaults to 40. Use lower values to limit the load on your bot's server, and higher values to increase your bot's throughput.")
+                    // Widened beyond the cloud 1-100 range: a local Bot API
+                    // server accepts up to 100000 (see #367). The client does
+                    // not infer the server mode; values are sent as given.
+                    ty: Option(u32),
+                    descr: Doc(md: "Maximum allowed number of simultaneous HTTPS connections to the webhook for update delivery, 1-100 on the cloud Bot API (up to 100000 when using a local Bot API server). Defaults to 40. Use lower values to limit the load on your bot's server, and higher values to increase your bot's throughput.")
                 ),
                 Param(
                     name: "allowed_updates",

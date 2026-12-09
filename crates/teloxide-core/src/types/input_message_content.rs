@@ -7,8 +7,8 @@ use serde_json::{value::RawValue, Map, Value};
 use std::collections::HashSet;
 
 use crate::types::{
-    InputFile, InputFileLike, InputRichMessage, InputRichMessageContent, LabeledPrice,
-    LinkPreviewOptions, LivePeriod, MessageEntity, ParseMode,
+    wire_decode::Key, InputFile, InputFileLike, InputRichMessage, InputRichMessageContent,
+    LabeledPrice, LinkPreviewOptions, LivePeriod, MessageEntity, ParseMode,
 };
 
 /// This object represents the content of a message to be sent as a result of an
@@ -69,8 +69,8 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                 let mut seen = HashSet::new();
                 let mut rich = None;
                 let human_readable = self.human_readable;
-                while let Some(key) = map.next_key::<String>()? {
-                    if !seen.insert(key.clone()) {
+                while let Some(key) = map.next_key::<Key<'de>>()? {
+                    if !seen.insert(key.as_str().to_owned()) {
                         return Err(de::Error::custom("duplicate decoded JSON object key"));
                     }
                     let value = match key.as_str() {
@@ -110,7 +110,7 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                             value
                         }
                     };
-                    fields.insert(key, value);
+                    fields.insert(key.into_owned(), value);
                 }
 
                 let has = |key: &str| fields.contains_key(key);
@@ -171,7 +171,7 @@ impl<'de> Deserialize<'de> for InputMessageContent {
         }
 
         let human_readable = deserializer.is_human_readable();
-        deserializer.deserialize_map(ContentVisitor { human_readable })
+        deserializer.deserialize_any(ContentVisitor { human_readable })
     }
 }
 impl InputFileLike for InputMessageContent {

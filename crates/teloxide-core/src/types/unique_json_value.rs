@@ -119,6 +119,41 @@ impl<'de> Deserialize<'de> for UniqueJsonValue {
     }
 }
 
+/// A map key read through `deserialize_identifier`, so identifier-keyed
+/// formats (RON struct forms) work next to quoted string keys (JSON, CBOR).
+struct LenientKey(String);
+
+impl<'de> Deserialize<'de> for LenientKey {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct KeyVisitor;
+
+        impl<'de> Visitor<'de> for KeyVisitor {
+            type Value = LenientKey;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a map key")
+            }
+
+            fn visit_borrowed_str<E: de::Error>(self, key: &'de str) -> Result<Self::Value, E> {
+                Ok(LenientKey(key.to_owned()))
+            }
+
+            fn visit_str<E: de::Error>(self, key: &str) -> Result<Self::Value, E> {
+                Ok(LenientKey(key.to_owned()))
+            }
+
+            fn visit_string<E: de::Error>(self, key: String) -> Result<Self::Value, E> {
+                Ok(LenientKey(key))
+            }
+        }
+
+        deserializer.deserialize_identifier(KeyVisitor)
+    }
+}
+
 struct UniqueValueVisitor {
     human_readable: bool,
 }
@@ -201,7 +236,7 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: MapAccess<'de>,
     {
         let mut values = serde_json::Map::new();
-        while let Some(key) = object.next_key::<String>()? {
+        while let Some(LenientKey(key)) = object.next_key::<LenientKey>()? {
             if values.contains_key(&key) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }

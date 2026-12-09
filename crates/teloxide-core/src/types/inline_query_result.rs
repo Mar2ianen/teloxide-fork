@@ -320,7 +320,7 @@ mod raw {
                     }
 
                     let human_readable = deserializer.is_human_readable();
-                    deserializer.deserialize_map(Kind { human_readable })
+                    deserializer.deserialize_any(Kind { human_readable })
                 }
             }
         };
@@ -1940,6 +1940,67 @@ mod tests {
         assert!(serde_json::from_str::<InlineQueryResult>(marker_first).is_err());
         assert!(serde_json::from_slice::<InlineQueryResult>(marker_first.as_bytes()).is_err());
         assert!(serde_json::from_reader::<_, InlineQueryResult>(marker_first.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn ron_struct_form_decodes_into_input_message_content() {
+        // RON's ordinary struct form (what `ron::to_string` emits for an
+        // untagged payload), not just the quoted map form.
+        let text: InputMessageContent = ron::from_str(r#"(message_text:"x")"#).unwrap();
+        assert!(matches!(text, InputMessageContent::Text(_)));
+
+        let location: InputMessageContent =
+            ron::from_str(r#"(latitude:55.75,longitude:37.6173)"#).unwrap();
+        let InputMessageContent::Location(location) = location else {
+            panic!("expected a location shape");
+        };
+        assert_eq!(location.latitude.to_bits(), 55.75_f64.to_bits());
+
+        let encoded = ron::to_string(&text).unwrap();
+        let decoded: InputMessageContent = ron::from_str(&encoded).unwrap();
+        assert_eq!(decoded, text);
+    }
+
+    #[test]
+    fn negative_zero_latitude_keeps_its_sign_in_both_orders() {
+        for lexeme in ["-0", "-0.0", "-0e0"] {
+            let first_wire = format!(
+                r#"{{"type":"location","id":"id","latitude":{lexeme},"longitude":1.0,"title":"title"}}"#
+            );
+            let last_wire = format!(
+                r#"{{"id":"id","latitude":{lexeme},"longitude":1.0,"title":"title","type":"location"}}"#
+            );
+            let InlineQueryResult::Location(first) = serde_json::from_str(&first_wire).unwrap()
+            else {
+                panic!("expected location")
+            };
+            let InlineQueryResult::Location(last) = serde_json::from_str(&last_wire).unwrap()
+            else {
+                panic!("expected location")
+            };
+            assert_eq!(first.latitude.to_bits(), (-0.0_f64).to_bits(), "{lexeme} first");
+            assert_eq!(last.latitude.to_bits(), first.latitude.to_bits(), "{lexeme} last");
+        }
+        for lexeme in ["0", "0.0"] {
+            let last_wire = format!(
+                r#"{{"id":"id","latitude":{lexeme},"longitude":1.0,"title":"title","type":"location"}}"#
+            );
+            let InlineQueryResult::Location(last) = serde_json::from_str(&last_wire).unwrap()
+            else {
+                panic!("expected location")
+            };
+            assert_eq!(last.latitude.to_bits(), 0.0_f64.to_bits(), "{lexeme} last");
+        }
+    }
+
+    #[test]
+    fn overflowing_latitude_is_rejected_in_both_orders() {
+        for wire in [
+            r#"{"type":"location","id":"id","latitude":1e400,"longitude":1.0,"title":"title"}"#,
+            r#"{"id":"id","latitude":1e400,"longitude":1.0,"title":"title","type":"location"}"#,
+        ] {
+            assert!(serde_json::from_str::<InlineQueryResult>(wire).is_err(), "{wire}");
+        }
     }
 
     #[test]

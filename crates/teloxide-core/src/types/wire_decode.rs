@@ -250,6 +250,10 @@ pub(crate) enum CapturedValue {
     I128(i128),
     U128(u128),
     String(String),
+    /// A genuine `arbitrary_precision` number reconstructed from its wire
+    /// lexeme. The lexeme is kept verbatim so typed replay parses it with
+    /// the target type (`-0` stays negative zero for `f64`, `0` for ints).
+    Number(String),
     Bytes(Vec<u8>),
     Seq(Vec<CapturedValue>),
     Map(Vec<(String, CapturedValue)>),
@@ -267,6 +271,7 @@ impl CapturedValue {
                 | Self::I128(_)
                 | Self::U128(_)
                 | Self::String(_)
+                | Self::Number(_)
         )
     }
 
@@ -280,6 +285,7 @@ impl CapturedValue {
             Self::I128(_) => Unexpected::Other("i128"),
             Self::U128(_) => Unexpected::Other("u128"),
             Self::String(value) => Unexpected::Str(value),
+            Self::Number(_) => Unexpected::Other("number"),
             Self::Bytes(value) => Unexpected::Bytes(value),
             Self::Seq(_) => Unexpected::Seq,
             Self::Map(_) => Unexpected::Map,
@@ -520,8 +526,8 @@ impl<'de> Visitor<'de> for CapturedVisitor {
         let mut seen = HashSet::new();
         let flavor = std::cell::Cell::new(false);
         let mut owned_string = false;
-        while let Some(key) = object.next_key::<String>()? {
-            if !seen.insert(key.clone()) {
+        while let Some(key) = object.next_key::<Key<'de>>()? {
+            if !seen.insert(key.as_str().to_owned()) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }
             let value = object.next_value_seed(MapValueSeed { owned_string: &flavor })?;
@@ -530,7 +536,7 @@ impl<'de> Visitor<'de> for CapturedVisitor {
             if values.is_empty() {
                 owned_string = flavor.get();
             }
-            values.push((key, value));
+            values.push((key.into_owned(), value));
         }
         // With `arbitrary_precision`, serde_json presents a genuine number
         // token to generic visitors as a singleton marker map, while the
@@ -544,7 +550,7 @@ impl<'de> Visitor<'de> for CapturedVisitor {
         if values.len() == 1 && owned_string {
             let map_value = captured_to_value(CapturedValue::Map(values));
             if let Ok(number) = serde_json::Number::deserialize(&map_value) {
-                return Ok(captured_from_value(Value::Number(number)));
+                return Ok(CapturedValue::Number(number.to_string()));
             }
             return Ok(captured_from_value(map_value));
         }
@@ -564,6 +570,25 @@ impl<'de> Visitor<'de> for CapturedVisitor {
 /// so replay failures surface in the enclosing format's error type.
 pub(crate) struct CapturedDeserializer<E>(CapturedValue, PhantomData<E>);
 
+// Reconstructed lexemes are parsed with the exact target type
+// (`deserialize_any` below delegates to serde_json's number deserializer):
+// `-0` stays negative zero for `f64` and an ordinary `0` for integers, and
+// integers never round-trip through `f64`.
+macro_rules! deserialize_number {
+    ($name:ident, $visit:ident, $ty:ty) => {
+        fn $name<V: Visitor<'de>>(self, visitor: V) -> Result<V::Value, E> {
+            match self.0 {
+                CapturedValue::Number(ref lexeme) => {
+                    let value: $ty = serde_json::from_str(lexeme)
+                        .map_err(|error| E::custom(error.to_string()))?;
+                    visitor.$visit(value)
+                }
+                other => CapturedDeserializer(other, PhantomData).deserialize_any(visitor),
+            }
+        }
+    };
+}
+
 impl<'de, E: de::Error> Deserializer<'de> for CapturedDeserializer<E> {
     type Error = E;
 
@@ -577,6 +602,13 @@ impl<'de, E: de::Error> Deserializer<'de> for CapturedDeserializer<E> {
             CapturedValue::I128(value) => visitor.visit_i128(value),
             CapturedValue::U128(value) => visitor.visit_u128(value),
             CapturedValue::String(value) => visitor.visit_string(value),
+            CapturedValue::Number(lexeme) => {
+                // Delegate to serde_json's own number deserializer (error
+                // mapped into the caller's error type): it owns the lexeme
+                // semantics, including which conversions overflow.
+                let number: serde_json::Number = lexeme.parse().map_err(E::custom)?;
+                number.deserialize_any(visitor).map_err(|error| E::custom(error.to_string()))
+            }
             CapturedValue::Bytes(value) => visitor.visit_byte_buf(value),
             CapturedValue::Seq(values) => visitor
                 .visit_seq(CapturedSeqAccess { iter: values.into_iter(), error: PhantomData }),
@@ -629,8 +661,21 @@ impl<'de, E: de::Error> Deserializer<'de> for CapturedDeserializer<E> {
         false
     }
 
+    deserialize_number!(deserialize_i8, visit_i8, i8);
+    deserialize_number!(deserialize_i16, visit_i16, i16);
+    deserialize_number!(deserialize_i32, visit_i32, i32);
+    deserialize_number!(deserialize_i64, visit_i64, i64);
+    deserialize_number!(deserialize_i128, visit_i128, i128);
+    deserialize_number!(deserialize_u8, visit_u8, u8);
+    deserialize_number!(deserialize_u16, visit_u16, u16);
+    deserialize_number!(deserialize_u32, visit_u32, u32);
+    deserialize_number!(deserialize_u64, visit_u64, u64);
+    deserialize_number!(deserialize_u128, visit_u128, u128);
+    deserialize_number!(deserialize_f32, visit_f32, f32);
+    deserialize_number!(deserialize_f64, visit_f64, f64);
+
     serde::forward_to_deserialize_any! {
-        bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
+        bool char str string
         bytes byte_buf unit unit_struct seq tuple tuple_struct map struct
         identifier ignored_any
     }
@@ -772,17 +817,7 @@ fn captured_from_value(value: Value) -> CapturedValue {
     match value {
         Value::Null => CapturedValue::Null,
         Value::Bool(value) => CapturedValue::Bool(value),
-        Value::Number(number) => {
-            if let Some(value) = number.as_i64() {
-                CapturedValue::I64(value)
-            } else if let Some(value) = number.as_u64() {
-                CapturedValue::U64(value)
-            } else if let Some(value) = number.as_f64() {
-                CapturedValue::F64(value)
-            } else {
-                CapturedValue::String(number.to_string())
-            }
-        }
+        Value::Number(number) => CapturedValue::Number(number.to_string()),
         Value::String(value) => CapturedValue::String(value),
         Value::Array(values) => {
             CapturedValue::Seq(values.into_iter().map(captured_from_value).collect())
@@ -807,6 +842,9 @@ fn captured_to_value(value: CapturedValue) -> Value {
         CapturedValue::U128(value) => u64::try_from(value)
             .map_or_else(|_| Value::String(value.to_string()), |value| Value::Number(value.into())),
         CapturedValue::String(value) => Value::String(value),
+        CapturedValue::Number(lexeme) => {
+            lexeme.parse().unwrap_or_else(|_| serde_json::Number::from(0).into())
+        }
         CapturedValue::Bytes(values) => {
             Value::Array(values.into_iter().map(|value| Value::Number(value.into())).collect())
         }
@@ -872,6 +910,10 @@ impl StoredValue {
 
 fn captured_as_f64(value: &CapturedValue) -> Option<f64> {
     match value {
+        // Under `arbitrary_precision`, a `-0` token reaches generic capture
+        // as `visit_i64(0)` while `0` arrives as `visit_u64(0)`; the signed
+        // zero therefore unambiguously denotes negative zero here.
+        CapturedValue::I64(0) => Some(-0.0),
         CapturedValue::I64(value) => Some(*value as f64),
         CapturedValue::U64(value) => Some(*value as f64),
         CapturedValue::F64(value) => Some(*value),
@@ -1346,5 +1388,56 @@ impl<'de, A: MapAccess<'de>> Deserializer<'de> for TaggedMapDeserializer<A> {
         bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string
         bytes byte_buf option unit unit_struct newtype_struct seq tuple
         tuple_struct map struct enum identifier ignored_any
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde::de::DeserializeOwned;
+
+    fn replay<T: DeserializeOwned>(lexeme: &str) -> Result<T, serde_json::Error> {
+        T::deserialize(CapturedDeserializer::<serde_json::Error>(
+            CapturedValue::Number(lexeme.to_owned()),
+            PhantomData,
+        ))
+    }
+
+    #[test]
+    fn lexeme_replay_preserves_sign_of_float_targets() {
+        for lexeme in ["-0", "-0.0", "-0e0"] {
+            let value: f64 = replay(lexeme).unwrap();
+            assert_eq!(value.to_bits(), (-0.0_f64).to_bits(), "{lexeme}");
+        }
+        for lexeme in ["0", "0.0"] {
+            let value: f64 = replay(lexeme).unwrap();
+            assert_eq!(value.to_bits(), 0.0_f64.to_bits(), "{lexeme}");
+        }
+    }
+
+    #[test]
+    fn lexeme_replay_is_exact_for_integer_targets() {
+        // 2^53 + 1 must not round-trip through f64.
+        assert_eq!(replay::<i64>("9007199254740993").unwrap(), 9_007_199_254_740_993);
+        assert_eq!(replay::<u64>("9007199254740993").unwrap(), 9_007_199_254_740_993);
+        assert_eq!(replay::<u64>("18446744073709551615").unwrap(), u64::MAX);
+        assert!(replay::<i64>("18446744073709551615").is_err());
+        assert_eq!(replay::<i64>("-9223372036854775808").unwrap(), i64::MIN);
+        assert_eq!(replay::<u128>("340282366920938463463374607431768211455").unwrap(), u128::MAX);
+        assert_eq!(replay::<i128>("-170141183460469231731687303715884105728").unwrap(), i128::MIN);
+    }
+
+    #[test]
+    fn lexeme_replay_overflow_follows_serde_json_stream_semantics() {
+        // `1e400` is rejected for float and integer targets alike, matching
+        // serde_json's streaming number parser in both dispatch orders at
+        // the DTO level; it never silently becomes infinity or an f64-folded
+        // integer through generic capture.
+        assert!(replay::<f64>("1e400").is_err());
+        assert!(replay::<i64>("1e400").is_err());
+        assert!(replay::<u32>("1e400").is_err());
+        // serde_json's streaming integer parse rejects `-0` (it visits a
+        // float), and replay follows the same semantics.
+        assert!(replay::<i64>("-0").is_err());
     }
 }

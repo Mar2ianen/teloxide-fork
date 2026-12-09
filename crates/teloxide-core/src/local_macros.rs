@@ -2376,7 +2376,7 @@ macro_rules! tagged_wire {
                 }
 
                 let human_readable = deserializer.is_human_readable();
-                deserializer.deserialize_map(Tagged { human_readable })
+                deserializer.deserialize_any(Tagged { human_readable })
             }
         }
     };

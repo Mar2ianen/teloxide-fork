@@ -3,6 +3,34 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+### teloxide-core (next integration) — typed input-content decoding
+
+`InputMessageContent` now selects exactly one recognized shape and includes a
+`Rich` variant. Update exhaustive matches for that variant. Objects with no
+recognized shape or multiple recognized shapes now fail instead of being
+silently interpreted as another untagged variant; unknown extra fields on a
+recognized shape are ignored, not retained.
+
+Rich payloads are decoded only through `InputMessageContent`; `InputRichMessage`,
+`InputRichBlock`, rich media content and their nested input-media DTOs remain
+serialize-only. The enclosing decoder accepts `type` in any field order and
+retains the existing CBOR behavior, including Rich content. There is no new
+Cargo feature.
+
+`InlineQueryResult` uses the same streaming dispatch. Its cached and non-cached
+members share a wire `type` and are selected by `*_file_id` or `*_url`, so an
+object that contains both fields is rejected instead of silently choosing the
+cached member. JSON number representation is preserved for nested content
+regardless of the outer field order.
+
+Rich file references resolve only HTTP(S) URLs and existing Telegram file IDs.
+Decoding cannot reconstruct local upload bytes or resolve `attach://` names;
+keep those `InputFile` values and multipart data in the outbound request path.
+JSON decoding reads typed numeric fields before buffering. Decode directly
+from JSON text when the original wire shape matters: an already-normalized
+`serde_json::Value` cannot recover an object shape that
+`serde_json/arbitrary_precision` has normalized to a number.
+
 ### teloxide-core (next integration) — persisted chat permissions
 
 In Telegram objects, omitted `can_manage_topics` and `can_edit_tag` now inherit

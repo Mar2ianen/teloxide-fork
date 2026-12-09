@@ -2255,3 +2255,129 @@ fn codegen_requester_forward() {
 
     ensure_file_contents(&path, &contents);
 }
+
+/// Implements a streaming `Deserialize` for a private tagged wire enum.
+///
+/// A leading `type` field selects the payload without buffering. If the tag
+/// appears later, preceding fields are buffered without discarding the original
+/// JSON number representation. The tag table is declared once here and is also
+/// used by `rich_tagged_input!`.
+macro_rules! tagged_wire {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $wire:ident {
+            $($(#[$attr:meta])* $variant:ident($payload:ty) => $tag:literal),+ $(,)?
+        },
+        $strategy:expr
+    ) => {
+        $(#[$meta])*
+        $vis enum $wire {
+            $($(#[$attr])* $variant($payload)),+
+        }
+
+        impl $wire {
+            fn from_tag<'de, A>(
+                tag: &str,
+                fields: A,
+                human_readable: bool,
+            ) -> ::std::result::Result<Self, A::Error>
+            where
+                A: ::serde::de::MapAccess<'de>,
+            {
+                match tag {
+                    $($tag => <$payload as ::serde::Deserialize>::deserialize(
+                        $crate::types::wire_decode::TaggedMapDeserializer::new(
+                            fields,
+                            human_readable,
+                        ),
+                    )
+                    .map($wire::$variant),)+
+                    other => ::std::result::Result::Err(
+                        <A::Error as ::serde::de::Error>::unknown_variant(other, &[$($tag),+]),
+                    ),
+                }
+            }
+
+            fn from_buffered<E>(
+                tag: &str,
+                object: $crate::types::wire_decode::BufferedObject,
+            ) -> ::std::result::Result<Self, E>
+            where
+                E: ::serde::de::Error,
+            {
+                match tag {
+                    $($tag => object.deserialize::<$payload>()
+                        .map($wire::$variant)
+                        .map_err(E::custom),)+
+                    other => ::std::result::Result::Err(E::unknown_variant(other, &[$($tag),+])),
+                }
+            }
+        }
+
+        impl<'de> ::serde::Deserialize<'de> for $wire {
+            fn deserialize<D>(deserializer: D) -> ::std::result::Result<Self, D::Error>
+            where
+                D: ::serde::Deserializer<'de>,
+            {
+                struct Tagged {
+                    human_readable: bool,
+                }
+
+                impl<'de> ::serde::de::Visitor<'de> for Tagged {
+                    type Value = $wire;
+
+                    fn expecting(
+                        &self,
+                        formatter: &mut ::std::fmt::Formatter<'_>,
+                    ) -> ::std::fmt::Result {
+                        formatter.write_str(concat!("a ", stringify!($wire), " object"))
+                    }
+
+                    fn visit_map<A>(
+                        self,
+                        mut map: A,
+                    ) -> ::std::result::Result<$wire, A::Error>
+                    where
+                        A: ::serde::de::MapAccess<'de>,
+                    {
+                        let human_readable = self.human_readable;
+                        match map.next_key::<$crate::types::wire_decode::Key<'de>>()? {
+                            Some(key) if key.as_str() == "type" => {
+                                let tag = map.next_value::<String>()?;
+                                let fields =
+                                    $crate::types::wire_decode::UniqueKeyMap::new(map, &["type"]);
+                                $wire::from_tag(&tag, fields, human_readable)
+                            }
+                            Some(key) => {
+                                match $crate::types::wire_decode::buffer_until_tag(
+                                    key, map, "type", $strategy,
+                                )? {
+                                    $crate::types::wire_decode::BufferedTag::Stream {
+                                        tag,
+                                        fields,
+                                    } => {
+                                        let fields =
+                                            $crate::types::wire_decode::UniqueKeyMap::new(
+                                                fields, &["type"],
+                                            );
+                                        $wire::from_tag(&tag, fields, human_readable)
+                                    }
+                                    $crate::types::wire_decode::BufferedTag::Rebuild {
+                                        tag,
+                                        object,
+                                    } => $wire::from_buffered(&tag, object),
+                                }
+                            }
+                            None => ::std::result::Result::Err(
+                                <A::Error as ::serde::de::Error>::missing_field("type"),
+                            ),
+                        }
+                    }
+                }
+
+                let human_readable = deserializer.is_human_readable();
+                deserializer.deserialize_map(Tagged { human_readable })
+            }
+        }
+    };
+}

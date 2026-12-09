@@ -53,6 +53,14 @@ lean_rust::lean! {
     def field_is_owned (selected field : Std.U8) : Bool :=
       Teloxide.MessagePolicy.fieldIsOwned selected field
 
+    def input_content_shape (shapes : Slice Bool) : Std.U8 :=
+      Teloxide.MessagePolicy.selectInputContentShape shapes.val
+
+    def json_number_reconstruction
+        (human_readable : Bool) (member_count : Std.Usize) : Bool :=
+      Teloxide.MessagePolicy.shouldAttemptJsonNumberReconstruction
+        human_readable member_count
+
     def discriminator_slot (buffer_len count : Std.Usize) : Option Std.Usize :=
       Teloxide.MessagePolicy.discriminatorSlot buffer_len count
     "#
@@ -184,6 +192,20 @@ pub fn model_classify_message_discriminators(discriminators: &[u8]) -> u8 {
 )]
 pub fn model_message_field_is_owned(selected: u8, field: u8) -> bool {
     message_policy::field_is_owned(selected, field)
+}
+
+#[lean_rust::model(
+    refines = message_policy_spec::input_content_shape
+)]
+pub fn model_select_input_content_shape(shapes: &[bool]) -> u8 {
+    message_policy::select_input_content_shape(shapes)
+}
+
+#[lean_rust::model(
+    refines = message_policy_spec::json_number_reconstruction
+)]
+pub fn model_json_number_reconstruction(human_readable: bool, member_count: usize) -> bool {
+    message_policy::should_attempt_json_number_reconstruction(human_readable, member_count)
 }
 
 #[lean_rust::model(

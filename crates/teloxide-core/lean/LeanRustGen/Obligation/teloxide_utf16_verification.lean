@@ -54,6 +54,14 @@ def teloxide_utf16_verification.model_classify_message_discriminators.obligation
 def teloxide_utf16_verification.model_message_field_is_owned.obligation.refines : Prop :=
   ∀ selected field, teloxide_utf16_verification.model_message_field_is_owned selected field = ok (_root_.message_policy_spec.field_is_owned selected field)
 
+/-- `refines` of `crate::model_select_input_content_shape`. -/
+def teloxide_utf16_verification.model_select_input_content_shape.obligation.refines : Prop :=
+  ∀ shapes, teloxide_utf16_verification.model_select_input_content_shape shapes = ok (_root_.message_policy_spec.input_content_shape shapes)
+
+/-- `refines` of `crate::model_json_number_reconstruction`. -/
+def teloxide_utf16_verification.model_json_number_reconstruction.obligation.refines : Prop :=
+  ∀ human_readable member_count, teloxide_utf16_verification.model_json_number_reconstruction human_readable member_count = ok (_root_.message_policy_spec.json_number_reconstruction human_readable member_count)
+
 /-- `refines` of `crate::model_discriminator_slot`. -/
 def teloxide_utf16_verification.model_discriminator_slot.obligation.refines : Prop :=
   ∀ buffer_len count, teloxide_utf16_verification.model_discriminator_slot buffer_len count = ok (_root_.message_policy_spec.discriminator_slot buffer_len count)

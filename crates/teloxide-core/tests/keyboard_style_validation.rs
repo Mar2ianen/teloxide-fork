@@ -220,3 +220,46 @@ fn native_keyboard_styles_cover_every_ascii_case_spelling() {
         assert!(Payload::validate(&reply).is_err(), "reply {style:?}");
     }
 }
+
+#[test]
+fn request_users_max_quantity_is_validated_on_outbound_only() {
+    use teloxide_core::types::{ButtonRequest, KeyboardButtonRequestUsers, RequestId};
+
+    fn request_users_button(max_quantity: u8) -> KeyboardButton {
+        let mut request_users = KeyboardButtonRequestUsers::new(RequestId(1));
+        request_users.max_quantity = max_quantity;
+        let mut button = KeyboardButton::new("styled");
+        button.request = Some(ButtonRequest::RequestUsers(request_users));
+        button
+    }
+
+    // Omitted quantity defaults to 1 and stays off the wire.
+    let defaulted = payload(ReplyMarkup::keyboard([[request_users_button(1)]]));
+    assert!(Payload::validate(&defaulted).is_ok());
+    let serialized = serde_json::to_value(&defaulted).unwrap();
+    assert!(serialized["reply_markup"]["keyboard"][0][0]["request_users"]["max_quantity"].is_null());
+
+    for quantity in [1_u8, 10] {
+        let payload = payload(ReplyMarkup::keyboard([[request_users_button(quantity)]]));
+        assert!(Payload::validate(&payload).is_ok(), "{quantity}");
+    }
+
+    for quantity in [0_u8, 11, 255] {
+        let payload = payload(ReplyMarkup::keyboard([[request_users_button(quantity)]]));
+        let Err(RequestValidationError::InvalidValue {
+            path,
+            reason: InvalidValueReason::MustBeInRange { min, max },
+        }) = Payload::validate(&payload)
+        else {
+            panic!("quantity {quantity} must be rejected on outbound validation");
+        };
+        assert_eq!(path.to_string(), "reply_markup.keyboard[0][0].request_users.max_quantity");
+        assert_eq!((min, max), (1, 10));
+    }
+
+    // Incoming wire values outside the range still decode (open input); the
+    // outbound validator is where the contract is enforced.
+    let decoded: KeyboardButtonRequestUsers =
+        serde_json::from_str(r#"{"request_id":1,"max_quantity":255}"#).unwrap();
+    assert_eq!(decoded.max_quantity, 255);
+}

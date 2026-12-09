@@ -961,12 +961,38 @@ pub(crate) fn validate_reply_markup(
 
     match markup {
         ReplyMarkup::InlineKeyboard(markup) => validate_inline_keyboard_markup(markup, field),
-        ReplyMarkup::Keyboard(markup) => validate_native_keyboard_styles(
-            &markup.keyboard,
-            field,
-            NativeKeyboardLayout::Reply,
-            |button| button.style.as_deref(),
-        ),
+        ReplyMarkup::Keyboard(markup) => {
+            validate_native_keyboard_styles(
+                &markup.keyboard,
+                field,
+                NativeKeyboardLayout::Reply,
+                |button| button.style.as_deref(),
+            )?;
+            // The setter asserts this range, but the public field and wire
+            // decoding bypass it; enforce the documented 1..=10 contract at
+            // the outbound validation boundary (incoming stays open).
+            for (row_index, row) in markup.keyboard.iter().enumerate() {
+                for (button_index, button) in row.iter().enumerate() {
+                    if let Some(crate::types::ButtonRequest::RequestUsers(request_users)) =
+                        &button.request
+                    {
+                        if !(1..=10).contains(&request_users.max_quantity) {
+                            let mut path = RequestFieldPath::field(field);
+                            path.push_field("keyboard");
+                            path.push_index(row_index);
+                            path.push_index(button_index);
+                            path.push_field("request_users");
+                            path.push_field("max_quantity");
+                            return Err(RequestValidationError::InvalidValue {
+                                path,
+                                reason: InvalidValueReason::MustBeInRange { min: 1, max: 10 },
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
         ReplyMarkup::KeyboardRemove(_) | ReplyMarkup::ForceReply(_) => Ok(()),
     }
 }

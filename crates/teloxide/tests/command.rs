@@ -717,3 +717,27 @@ fn custom_result() {
     #[allow(dead_code)]
     enum DefaultCommands {}
 }
+
+#[test]
+#[cfg(feature = "macros")]
+fn expression_doc_attributes_are_ignored_not_rejected() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "snake_case")]
+    enum Commands {
+        /// Show help.
+        #[doc = include_str!("command_help.md")]
+        #[command(description = "Explicit help")]
+        ShowHelp,
+        #[doc = concat!("expr", "ignored")]
+        Start,
+    }
+
+    assert_eq!(Commands::parse("/show_help", "").unwrap(), Commands::ShowHelp);
+    assert_eq!(Commands::parse("/start", "").unwrap(), Commands::Start);
+
+    let descriptions = Commands::descriptions().to_string();
+    assert!(descriptions.contains("Show help."), "{descriptions}");
+    assert!(descriptions.contains("Explicit help"), "{descriptions}");
+    assert!(!descriptions.contains("exprignored"), "{descriptions}");
+    assert!(!descriptions.contains("Help text from a file."), "{descriptions}");
+}

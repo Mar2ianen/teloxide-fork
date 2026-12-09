@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Non-literal `#[doc = ...]` expressions (`include_str!`, `concat!`, …) on
+  `BotCommands` enums/variants are now ignored instead of failing the
+  derive; literal doc comments and explicit `#[command(description = ...)]`
+  keep their existing behavior.
+
 - Omit parser prefixes from `BotCommands::bot_commands()` names for Telegram registration, without changing parsing or help output.
 
 ## 0.11.2-rc.1 - 2026-11-09

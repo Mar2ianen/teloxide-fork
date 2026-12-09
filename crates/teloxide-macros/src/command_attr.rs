@@ -57,8 +57,29 @@ impl CommandAttrs {
     pub fn from_attributes(attributes: &[Attribute]) -> Result<Self> {
         use CommandAttrKind::*;
 
+        // `#[doc = ...]` values other than string literals (for example
+        // `include_str!` or `concat!` expressions) cannot be read as
+        // descriptions without evaluating them in the proc macro, so they
+        // are deliberately ignored here; an explicit
+        // `#[command(description = "...")]` still applies. Other doc forms
+        // (`#[doc(hidden)]`) are left for rustc.
+        let attributes: Vec<Attribute> = attributes
+            .iter()
+            .filter(|attr| {
+                if !is_doc_comment(attr) {
+                    return true;
+                }
+                matches!(
+                    attr.meta.require_name_value(),
+                    Ok(name_value)
+                        if matches!(&name_value.value, syn::Expr::Lit(lit) if matches!(lit.lit, syn::Lit::Str(_)))
+                )
+            })
+            .cloned()
+            .collect();
+
         fold_attrs(
-            attributes,
+            &attributes,
             |attr| is_command_attribute(attr) || is_doc_comment(attr),
             CommandAttr::parse,
             Self {

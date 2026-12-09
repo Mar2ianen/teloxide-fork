@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Expose `VideoChatEnded::duration`, returning the video chat duration as
+  `Seconds`; the field itself stays private.
 - `AffiliateInfo` fields are public, so downstream crates can inspect the
   affiliate user/chat, commission, and signed `amount`/`nanostar_amount`
   refunds without reserializing the object. The wire format is unchanged.
@@ -50,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `KeyboardButtonPollType` now decodes the documented omitted `type`
+  discriminator and unrecognized type strings as `Any`, matching the pinned
+  Bot API 10.5 server. `Quiz`/`Regular` decoding and the existing wire encoding,
+  including the empty string for `Any`, are unchanged.
 - `UntilDate` rejects unsigned timestamps above `i64::MAX` instead of wrapping
   them into a negative date; `0`/`Forever` and valid timestamps are unchanged.
 - `Rgb` rejects wire values above `0xFFFFFF` instead of silently discarding the

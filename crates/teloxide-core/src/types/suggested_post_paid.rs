@@ -65,7 +65,9 @@ where
     D: serde::Deserializer<'de>,
 {
     match Option::<i64>::deserialize(deserializer)? {
-        Some(amount) if amount < 0 => Err(serde::de::Error::custom("paid amount cannot be negative")),
+        Some(amount) if amount < 0 => {
+            Err(serde::de::Error::custom("paid amount cannot be negative"))
+        }
         amount => Ok(amount),
     }
 }

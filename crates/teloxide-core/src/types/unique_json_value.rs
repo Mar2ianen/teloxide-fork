@@ -17,13 +17,53 @@ impl<'de> Deserialize<'de> for UniqueJsonValue {
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor).map(Self)
+        deserializer.deserialize_any(UniqueValueVisitor { owned_string: None }).map(Self)
     }
 }
 
-struct UniqueValueVisitor;
+/// A map key read through `deserialize_identifier`, so identifier-keyed
+/// formats (RON struct forms) work next to quoted string keys (JSON, CBOR).
+struct LenientKey(String);
 
-impl<'de> Visitor<'de> for UniqueValueVisitor {
+impl<'de> Deserialize<'de> for LenientKey {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        struct KeyVisitor;
+
+        impl<'de> Visitor<'de> for KeyVisitor {
+            type Value = LenientKey;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a map key")
+            }
+
+            fn visit_borrowed_str<E: de::Error>(self, key: &'de str) -> Result<Self::Value, E> {
+                Ok(LenientKey(key.to_owned()))
+            }
+
+            fn visit_str<E: de::Error>(self, key: &str) -> Result<Self::Value, E> {
+                Ok(LenientKey(key.to_owned()))
+            }
+
+            fn visit_string<E: de::Error>(self, key: String) -> Result<Self::Value, E> {
+                Ok(LenientKey(key))
+            }
+        }
+
+        deserializer.deserialize_identifier(KeyVisitor)
+    }
+}
+
+struct UniqueValueVisitor<'a> {
+    /// Set when this visitor's own top-level value arrives as an owned
+    /// `String` visit. Used by the enclosing map to recognize genuine
+    /// `arbitrary_precision` number markers (see `visit_map`).
+    owned_string: Option<&'a std::cell::Cell<bool>>,
+}
+
+impl<'de> Visitor<'de> for UniqueValueVisitor<'_> {
     type Value = Value;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -61,10 +101,20 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     }
 
     fn visit_str<E>(self, value: &str) -> Result<Self::Value, E> {
+        if let Some(cell) = self.owned_string {
+            cell.set(true);
+        }
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn visit_borrowed_str<E: de::Error>(self, value: &'de str) -> Result<Self::Value, E> {
         Ok(Value::String(value.to_owned()))
     }
 
     fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        if let Some(cell) = self.owned_string {
+            cell.set(true);
+        }
         Ok(Value::String(value))
     }
 
@@ -76,7 +126,7 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     where
         D: Deserializer<'de>,
     {
-        UniqueValueSeed.deserialize(deserializer)
+        UniqueValueSeed { owned_string: self.owned_string }.deserialize(deserializer)
     }
 
     fn visit_unit<E>(self) -> Result<Self::Value, E> {
@@ -88,7 +138,9 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) = sequence.next_element_seed(UniqueValueSeed)? {
+        while let Some(value) =
+            sequence.next_element_seed(UniqueValueSeed { owned_string: None })?
+        {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -99,17 +151,34 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: MapAccess<'de>,
     {
         let mut values = serde_json::Map::new();
-        while let Some(key) = object.next_key::<String>()? {
+        let flavor = std::cell::Cell::new(false);
+        let mut owned_string = false;
+        while let Some(LenientKey(key)) = object.next_key::<LenientKey>()? {
             if values.contains_key(&key) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }
-            let value = object.next_value_seed(UniqueValueSeed)?;
+            let seed_owned_string = if values.is_empty() { Some(&flavor) } else { None };
+            let value =
+                object.next_value_seed(UniqueValueSeed { owned_string: seed_owned_string })?;
+            if values.is_empty() {
+                owned_string = flavor.get();
+            }
             values.insert(key, value);
         }
 
         // Delegate number reconstruction to serde_json instead of spelling
-        // or interpreting its private arbitrary-precision marker here.
-        if values.len() == 1 {
+        // or interpreting its private arbitrary-precision marker here, but
+        // only for the genuine shape: with `arbitrary_precision`, a genuine
+        // number token arrives as a singleton marker map whose inner value
+        // comes from an owned-string deserializer, while the same object
+        // written literally in JSON text arrives from the stream parser
+        // (`visit_borrowed_str`/`visit_str`). Gating on the owned visit
+        // keeps literal marker objects as objects everywhere this buffer
+        // feeds typed decoding. The flavor is a serde_json presentation
+        // detail, not a Serde contract: formats that present every string
+        // as owned (and already-materialized `Value` input) reconstruct
+        // literal markers too — see the module boundary note.
+        if values.len() == 1 && owned_string {
             if let Ok(number) = Number::deserialize(&values) {
                 return Ok(Value::Number(number));
             }
@@ -119,16 +188,18 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     }
 }
 
-struct UniqueValueSeed;
+struct UniqueValueSeed<'a> {
+    owned_string: Option<&'a std::cell::Cell<bool>>,
+}
 
-impl<'de> DeserializeSeed<'de> for UniqueValueSeed {
+impl<'de> DeserializeSeed<'de> for UniqueValueSeed<'_> {
     type Value = Value;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor)
+        deserializer.deserialize_any(UniqueValueVisitor { owned_string: self.owned_string })
     }
 }
 
@@ -179,11 +250,51 @@ mod tests {
             assert_eq!(serde_json::from_str::<UniqueJsonValue>(wire).unwrap().0, expected);
         }
 
+        // A literal singleton marker object stays an ordinary object in
+        // both serde_json modes; only genuine number tokens (which arrive
+        // through the owned-string inner visit under `arbitrary_precision`,
+        // covered by `preserves_serde_json_number_semantics`) reconstruct.
         let singleton = r#"{"$serde_json::private::Number":"123.5"}"#;
+        let mut only = serde_json::Map::new();
+        only.insert("$serde_json::private::Number".to_owned(), Value::String("123.5".to_owned()));
         assert_eq!(
             serde_json::from_str::<UniqueJsonValue>(singleton).unwrap().0,
-            serde_json::from_str::<Value>(singleton).unwrap()
+            Value::Object(only)
         );
+    }
+
+    #[test]
+    fn literal_marker_object_is_not_coerced_at_typed_fields() {
+        use crate::types::Message;
+
+        // A marker-shaped object where a timestamp belongs must not become
+        // a number through this buffer on the way into typed decoding.
+        let wire = r#"{"message_id":7,"date":{"$serde_json::private::Number":"1700000000"},"chat":{"id":42,"type":"private","first_name":"Fixture"},"from":{"id":7,"is_bot":false,"first_name":"Ann"},"text":"fixture"}"#;
+        assert!(serde_json::from_str::<Message>(wire).is_err());
+
+        // The same shape in an unknown extension field is preserved as an
+        // object rather than coerced to a number. (Under
+        // `arbitrary_precision` the extension lands in `api_kwargs` as a
+        // `serde_json::Value`, whose own reconstruction normalizes it —
+        // the documented already-materialized boundary.)
+        let wire = r#"{"message_id":7,"date":1700000000,"chat":{"id":42,"type":"private","first_name":"Fixture"},"from":{"id":7,"is_bot":false,"first_name":"Ann"},"future_content":{"$serde_json::private::Number":"42"},"text":"fixture"}"#;
+        let message: Message = serde_json::from_str(wire).unwrap();
+        let encoded = serde_json::to_string(&message).unwrap();
+        // Whether the already-materialized `Value` layer reconstructs
+        // marker objects depends on the AP feature being unified into this
+        // build; detect it from serde_json itself instead of cfg.
+        let value_normalizes_markers = matches!(
+            serde_json::from_str::<Value>(r#"{"$serde_json::private::Number":"1"}"#),
+            Ok(Value::Number(_))
+        );
+        if value_normalizes_markers {
+            assert!(encoded.contains(r#""future_content":42"#), "{encoded}");
+        } else {
+            assert!(
+                encoded.contains(r#""future_content":{"$serde_json::private::Number":"42"}"#),
+                "{encoded}"
+            );
+        }
     }
 
     #[test]

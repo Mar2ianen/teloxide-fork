@@ -112,6 +112,13 @@ narrow coverage.
 #print axioms Teloxide.MessagePolicy.venue_location_alias_order
 #print axioms Teloxide.MessagePolicy.photo_live_photo_alias_order
 #print axioms Teloxide.MessagePolicy.service_media_conflict_order
+#print axioms Teloxide.MessagePolicy.input_content_shape_none
+#print axioms Teloxide.MessagePolicy.input_content_shape_codes
+#print axioms Teloxide.MessagePolicy.input_content_shape_conflicts
+#print axioms Teloxide.MessagePolicy.inputContentShapeIndices_cons
+#print axioms Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_false
+#print axioms Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_true
+#print axioms Teloxide.MessagePolicy.selectInputContentShapeLoopSpec_cons_true_from_zero
 #print axioms Teloxide.MessagePolicy.text_does_not_own_caption_entities
 #print axioms Teloxide.MessagePolicy.animation_owns_caption_entities
 #print axioms Teloxide.MessagePolicy.animation_does_not_own_media_group_id
@@ -123,8 +130,12 @@ narrow coverage.
 #print axioms teloxide_utf16_verification.message_policy.classify_candidate.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.message_policy.field_is_owned.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.message_policy.classify_discriminators_loop.spec.mvcgen_spec
+#print axioms teloxide_utf16_verification.message_policy.select_input_content_shape_loop.spec
+#print axioms teloxide_utf16_verification.message_policy.select_input_content_shape_loop.spec.mvcgen_spec
 #print axioms teloxide_utf16_verification.model_classify_message_discriminators.proof.refines
 #print axioms teloxide_utf16_verification.model_message_field_is_owned.proof.refines
+#print axioms teloxide_utf16_verification.model_select_input_content_shape.proof.refines
+#print axioms teloxide_utf16_verification.model_json_number_reconstruction.proof.refines
 #print axioms teloxide_utf16_verification.model_discriminator_slot.proof.refines
 #print axioms teloxide_utf16_verification.model_update_id_may_be_set.proof.refines
 #print axioms teloxide_utf16_verification.model_observe_update_id.proof.refines

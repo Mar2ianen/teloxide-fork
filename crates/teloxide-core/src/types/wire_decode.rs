@@ -372,6 +372,7 @@ impl<'de> Visitor<'de> for MapValueVisitor<'_> {
     }
 
     fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+        self.owned_string.set(true);
         CapturedVisitor.visit_str(value)
     }
 

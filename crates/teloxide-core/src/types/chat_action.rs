@@ -1,5 +1,52 @@
 use serde::{Deserialize, Serialize};
 
+/// A status shown to users while a bot is preparing a response.
+///
+/// # Migrating exhaustive matches
+///
+/// Handle the new `ChooseSticker` variant. A match covering only the previous
+/// ten actions is no longer exhaustive:
+///
+/// ```compile_fail,E0004
+/// use teloxide_core::types::ChatAction;
+///
+/// fn handle(action: ChatAction) {
+///     match action {
+///         ChatAction::Typing
+///         | ChatAction::UploadPhoto
+///         | ChatAction::RecordVideo
+///         | ChatAction::UploadVideo
+///         | ChatAction::RecordVoice
+///         | ChatAction::UploadVoice
+///         | ChatAction::UploadDocument
+///         | ChatAction::FindLocation
+///         | ChatAction::RecordVideoNote
+///         | ChatAction::UploadVideoNote => {}
+///     }
+/// }
+/// ```
+///
+/// Add the new case to keep the match exhaustive:
+///
+/// ```
+/// use teloxide_core::types::ChatAction;
+///
+/// fn handle(action: ChatAction) {
+///     match action {
+///         ChatAction::Typing
+///         | ChatAction::UploadPhoto
+///         | ChatAction::RecordVideo
+///         | ChatAction::UploadVideo
+///         | ChatAction::RecordVoice
+///         | ChatAction::UploadVoice
+///         | ChatAction::UploadDocument
+///         | ChatAction::ChooseSticker
+///         | ChatAction::FindLocation
+///         | ChatAction::RecordVideoNote
+///         | ChatAction::UploadVideoNote => {}
+///     }
+/// }
+/// ```
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ChatAction {

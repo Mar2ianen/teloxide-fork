@@ -7,6 +7,11 @@ use crate::RequestError;
 #[derive(Debug, derive_more::From)]
 pub(crate) enum Error {
     Custom(String),
+    /// A payload shape that multipart serialization does not support
+    /// (e.g. a tuple or map as a field value, or a non-string map key).
+    /// Returned instead of panicking so custom `Payload`/`MultipartPayload`
+    /// implementations fail before any transport call.
+    UnsupportedShape(&'static str),
     TopLevelNotStruct,
     Fmt(std::fmt::Error),
     Io(std::io::Error),
@@ -26,6 +31,9 @@ impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Custom(s) => write!(f, "Custom serde error: {s}"),
+            Self::UnsupportedShape(shape) => {
+                write!(f, "unsupported payload shape for multipart serialization: {shape}")
+            }
             Self::TopLevelNotStruct => write!(f, "Multipart supports only structs at top level"),
             Self::Fmt(inner) => write!(f, "Formatting error: {inner}"),
             Self::Io(inner) => write!(f, "Io error: {inner}"),

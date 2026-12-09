@@ -505,3 +505,75 @@ hash = "sha256:cac6114d96f1ab66e8dda233e2870359e616f7718561c228fbfb79954d1e2179"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/ChatPermissions.lean:8"
+
+[[model]]
+rust = "crate::model_replace_help_username"
+lean = "teloxide_utf16_verification.model_replace_help_username"
+items = [
+  { rust = "crate::help_username::replace_help_username", hash = "sha256:e731e7547b0f137c4c8c54c8d45082733e2a2023e976d687909d2650a0065851" },
+  { rust = "crate::model_replace_help_username", hash = "sha256:afb317e757c6e2694ce0036a3d516497678a5ad78b15d1af90747a37284c138d" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "help_username_spec.replace"
+spec_block = "crate::help_username_spec"
+spec_hash = "sha256:1929e9fd58c06d739f3cac0f307c0010b6a8b6e6b19f020e31c184093e05be54"
+hash = "sha256:b115d42db3ba887c99cf15ce9bc0947f71f098a6170ac4d3d1d9c6cfd9d12367"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/HelpUsername.lean:8"
+
+[[model]]
+rust = "crate::model_polling_subscription"
+lean = "teloxide_utf16_verification.model_polling_subscription"
+items = [
+  { rust = "crate::model_polling_subscription", hash = "sha256:5f1cc7bee83f144b2892c8d87eace90a8628d3d1bab3db943e949911f80b7590" },
+  { rust = "crate::polling_subscription::after_response", hash = "sha256:23263b72d6e8e8e4561a085f9132f909d8845a7d7d6d2b65986edbcfb2915156" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "polling_subscription_spec.after_response"
+spec_block = "crate::polling_subscription_spec"
+spec_hash = "sha256:6a8fc7b645376b56ba246f5f6d3dabc1c4ba8143ea5408d2145052372a2603eb"
+hash = "sha256:4de8c8307a949c38843e4a753a722e6ff7ce0f52772d6e3a5f0f9e32adaa5737"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/PollingSubscription.lean:8"
+
+[[model]]
+rust = "crate::model_renderer_markdown_reserved"
+lean = "teloxide_utf16_verification.model_renderer_markdown_reserved"
+items = [
+  { rust = "crate::model_renderer_markdown_reserved", hash = "sha256:56bb72b3db1a450593ae02dabc66773fbbcad16f84e1dd6b3fe9648cda0b3cba" },
+  { rust = "crate::renderer_literal_policy::markdown_reserved", hash = "sha256:0566fdd2fa56bdc18130c60e57bb7b6f9c2b3d9df5cdaadaa9c3b0a917f66e7c" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "renderer_literal_policy_spec.markdown_reserved"
+spec_block = "crate::renderer_literal_policy_spec"
+spec_hash = "sha256:a48ba1ec50c4253f391c87145acea2a1055d683dad02acdeb44ca5aa6fc200a7"
+hash = "sha256:a06b6e8db0480099479ea5306f069009f1cc469035c7ee9ee688dd649e022efb"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/RendererLiteralPolicy.lean:8"
+
+[[model]]
+rust = "crate::model_renderer_html_escape_kind"
+lean = "teloxide_utf16_verification.model_renderer_html_escape_kind"
+items = [
+  { rust = "crate::model_renderer_html_escape_kind", hash = "sha256:bc0c71602c16e3a53f5051a0cfc5f833c55d790deda392143ce3e287483b9462" },
+  { rust = "crate::renderer_literal_policy::html_escape_kind", hash = "sha256:8d93ffb770a18096c79a0868ca7bbef347429cba7ce21ac08abb141e2dac8011" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "renderer_literal_policy_spec.html_escape_kind"
+spec_block = "crate::renderer_literal_policy_spec"
+spec_hash = "sha256:a48ba1ec50c4253f391c87145acea2a1055d683dad02acdeb44ca5aa6fc200a7"
+hash = "sha256:4afba8bb22006d017c323fa1105a0f2453104a07cef4c96d57b5412b80e8e2fb"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/RendererLiteralPolicy.lean:18"

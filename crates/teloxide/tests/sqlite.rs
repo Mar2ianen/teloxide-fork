@@ -113,8 +113,9 @@ async fn atomic_across_sqlite_pools_preserves_undecodable_row() {
 
     let race_chat = ChatId(1);
     let a = Dialogue::new(first.clone(), race_chat);
-    let b = Dialogue::new(second, race_chat);
+    let b = Dialogue::new(second.clone(), race_chat);
     atomic_dialogue::assert_competing_insert(&a, &b).await;
+    atomic_dialogue::assert_competing_initializers(first.clone(), second, ChatId(3)).await;
 
     let corrupt_chat = ChatId(2);
     let bytes = b"\x00\xffnot-json";

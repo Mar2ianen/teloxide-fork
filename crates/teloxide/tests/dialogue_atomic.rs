@@ -3,7 +3,7 @@
 mod atomic_dialogue;
 
 use std::sync::{
-    atomic::{AtomicU64, AtomicUsize, Ordering},
+    atomic::{AtomicUsize, Ordering},
     Arc,
 };
 
@@ -23,85 +23,10 @@ async fn in_memory_and_wrapped_erased_storage() {
         .await;
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct State(u64);
-
-static NEXT: AtomicU64 = AtomicU64::new(0);
-
-impl Default for State {
-    fn default() -> Self {
-        Self(NEXT.fetch_add(1, Ordering::Relaxed))
-    }
-}
-
-struct FirstReadsMeet {
-    inner: Arc<InMemStorage<State>>,
-    reads: AtomicUsize,
-    barrier: tokio::sync::Barrier,
-}
-
-impl Storage<State> for FirstReadsMeet {
-    type Error = <InMemStorage<State> as Storage<State>>::Error;
-
-    fn remove_dialogue(
-        self: Arc<Self>,
-        chat: ChatId,
-    ) -> BoxFuture<'static, Result<(), Self::Error>> {
-        self.inner.clone().remove_dialogue(chat)
-    }
-
-    fn update_dialogue(
-        self: Arc<Self>,
-        chat: ChatId,
-        value: State,
-    ) -> BoxFuture<'static, Result<(), Self::Error>> {
-        self.inner.clone().update_dialogue(chat, value)
-    }
-
-    fn get_dialogue(
-        self: Arc<Self>,
-        chat: ChatId,
-    ) -> BoxFuture<'static, Result<Option<State>, Self::Error>> {
-        Box::pin(async move {
-            let value = self.inner.clone().get_dialogue(chat).await?;
-            if self.reads.fetch_add(1, Ordering::Relaxed) < 2 {
-                assert!(value.is_none(), "both initializers must observe an empty slot");
-                self.barrier.wait().await;
-            }
-            Ok(value)
-        })
-    }
-}
-
-impl AtomicStorage<State> for FirstReadsMeet {
-    fn insert_dialogue_if_absent(
-        self: Arc<Self>,
-        chat: ChatId,
-        value: State,
-    ) -> BoxFuture<'static, Result<bool, Self::Error>> {
-        self.inner.clone().insert_dialogue_if_absent(chat, value)
-    }
-}
-
 #[tokio::test]
 async fn competing_initializers_agree_and_reads_are_lazy() {
-    let storage = Arc::new(FirstReadsMeet {
-        inner: InMemStorage::new(),
-        reads: AtomicUsize::new(0),
-        barrier: tokio::sync::Barrier::new(2),
-    });
-    let dialogue = Dialogue::<State, _>::new(storage, ChatId(7));
-    let (a, b) = tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        tokio::join!(dialogue.get_or_default_atomic(), dialogue.get_or_default_atomic())
-    })
-    .await
-    .expect("both initializers must complete");
-    let a = a.unwrap();
-    assert_eq!(a, b.unwrap());
-    assert_eq!(dialogue.get().await.unwrap(), Some(a.clone()));
-    let before = NEXT.load(Ordering::Relaxed);
-    assert_eq!(dialogue.get_or_default_atomic().await.unwrap(), a);
-    assert_eq!(NEXT.load(Ordering::Relaxed), before);
+    let storage = InMemStorage::new();
+    atomic_dialogue::assert_competing_initializers(storage.clone(), storage, ChatId(7)).await;
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -46,6 +46,18 @@ async fn test_redis_cbor() {
     test_redis(storage).await;
 }
 
+#[cfg(feature = "atomic-dialogue-storage")]
+#[tokio::test]
+#[cfg_attr(not(CI_REDIS), ignore)]
+async fn atomic_initializers_agree_across_redis_pools() {
+    use teloxide::dispatching::dialogue::serializer::Json;
+
+    let first = RedisStorage::open("redis://127.0.0.1:7777", Json).await.unwrap();
+    let second = RedisStorage::open("redis://127.0.0.1:7777", Json).await.unwrap();
+    let chat = ChatId(i64::from(std::process::id()) + 9_001_900);
+    atomic_dialogue::assert_competing_initializers(first, second, chat).await;
+}
+
 type Dialogue = String;
 
 macro_rules! test_dialogues {

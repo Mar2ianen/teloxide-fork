@@ -117,11 +117,12 @@ async fn atomic_across_postgres_pools_preserves_undecodable_row() {
 
     // The existing JSON test only uses 1, 11 and 256. Choose per-process
     // IDs and do not delete any row before proving this test created it.
-    let id = i64::from(std::process::id()) * 2 + 9_001_900;
+    let id = i64::from(std::process::id()) * 3 + 9_001_900;
     let race_chat = ChatId(id);
     let a = Dialogue::new(first.clone(), race_chat);
-    let b = Dialogue::new(second, race_chat);
+    let b = Dialogue::new(second.clone(), race_chat);
     atomic_dialogue::assert_competing_insert(&a, &b).await;
+    atomic_dialogue::assert_competing_initializers(first.clone(), second, ChatId(id + 2)).await;
 
     let corrupt_chat = ChatId(id + 1);
     let bytes = b"\x00\xffnot-json";

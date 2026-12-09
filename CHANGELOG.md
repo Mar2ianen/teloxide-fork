@@ -37,6 +37,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Escape literal text in HTML and MarkdownV2 even when `Renderer` has no
+  renderable entities. Do not pre-escape text passed to `Renderer`.
 - Command help no longer panics when the `get_me` response omits the bot username.
 - `Renderer` equality now compares formatting kinds and payloads, including link URLs,
   mention IDs, code languages, custom emoji IDs, and date-time values and formats.

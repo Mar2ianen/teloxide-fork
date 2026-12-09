@@ -4,7 +4,7 @@ pub mod support;
 
 use std::{cell::RefCell, io::Write, process::Stdio};
 
-use support::{oracle_command, OracleError, REQUESTS_PER_WORKER, ROTATE_AFTER};
+use support::{OracleError, REQUESTS_PER_WORKER, ROTATE_AFTER, oracle_command};
 
 use proptest::{
     prelude::*,
@@ -277,7 +277,7 @@ fn assert_roundtrip(batch: &mut Batch, case: &FormattedText) -> Result<(), TestC
         Err(OracleError::Rejected(error)) => {
             return Err(TestCaseError::fail(format!(
                 "{format:?}: TDLib rejected {rendered:?}: {error}"
-            )))
+            )));
         }
         Err(OracleError::Infrastructure(error)) => {
             panic!("{format:?}: oracle infrastructure: {error}")
@@ -455,6 +455,47 @@ fn assert_payload_rows(batch: &mut Batch, text: &str, entities: &[MessageEntity]
     expected.sort_unstable();
     assert_eq!(actual_text, text, "output = {output:?}");
     assert_eq!(actual_entities, expected, "output = {output:?}");
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_plain_text() {
+    // Includes every reserved MarkdownV2 character, HTML delimiters and
+    // literal entity syntax. Starting with an astral scalar also distinguishes
+    // UTF-16 and byte offsets for the metadata-only case.
+    let samples = [
+        r"🦀@name _*[]()~`>#+-=|{}.!\ &<> &lt; &#62; &amp; 🪐",
+        "🦀@name <b>not a tag</b>\n>not a quote",
+        r"🦀@name \* \\ \[literal\](url)",
+        "🦀@name e\u{301} \u{00a0} текст 🪐",
+    ];
+    let mention = MessageEntity::new(Kind::Mention, 2, 5);
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for text in samples {
+            for entities in [&[][..], std::slice::from_ref(&mention)] {
+                assert_payload_rows(&mut batch, text, entities, &[]);
+            }
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_generated_plain_text() {
+    // Weight literal syntax heavily so adjacent delimiters, escaping runs,
+    // escapes that already look valid, and HTML entities occur frequently.
+    let alphabet = "_*[]()~`>#+-=|{}.!\\&<;0129az\n\t🦀中é\u{301}\u{00a0}";
+    let literal = prop::sample::select(alphabet.chars().collect::<Vec<_>>());
+    let arbitrary = any::<char>().prop_filter("printable scalar", |c| !c.is_control());
+    let strategy = prop::collection::vec(prop_oneof![5 => literal, 1 => arbitrary], 0..96)
+        .prop_map(|chars| FormattedText {
+            text: std::iter::once('🦀').chain(chars).chain(std::iter::once('🪐')).collect(),
+            entities: Vec::new(),
+        });
+
+    for format in [Format::MarkdownV2, Format::Html] {
+        run_cases(format, 1024, 0x5444_4c49_4250_4c4e, strategy.clone());
+    }
 }
 
 #[test]

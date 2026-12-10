@@ -211,10 +211,18 @@ impl CountingGetMe {
     }
 }
 
-/// Polls the future once inside the current async context and reports whether
-/// it is still pending.
-async fn poll_is_pending<F: Future>(fut: &mut Pin<Box<F>>) -> bool {
-    std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx).is_pending())).await
+/// Drives the request until the mock server confirms receipt. The server
+/// withholds the response until the caller has dropped the mutation.
+async fn wait_for_mutation_request<F: Future>(
+    mutation: Pin<&mut F>,
+    received: &mut tokio::sync::mpsc::Receiver<()>,
+) {
+    tokio::select! {
+        result = tokio::time::timeout(WAIT, received.recv()) => {
+            assert_eq!(result.expect("server never received the mutation"), Some(()));
+        }
+        _ = mutation => panic!("mutation completed before the server released its response"),
+    }
 }
 
 /// A dropped in-flight mutation leaves the outcome unknown: the cache must be
@@ -223,13 +231,17 @@ async fn poll_is_pending<F: Future>(fut: &mut Pin<Box<F>>) -> bool {
 async fn dropped_in_flight_mutation_invalidates_cache() {
     let get_me = Arc::new(CountingGetMe::default());
     let responder = Arc::clone(&get_me);
+    let (seen_tx, mut seen_rx) = tokio::sync::mpsc::channel(1);
+    let (release_tx, release_rx) = mpsc::channel::<()>();
 
     let (url, server) = spawn_server(move |path, conn| {
         if is_get_me(path) {
             responder.respond(conn);
+        } else if is_set_my_name(path) {
+            seen_tx.try_send(()).unwrap();
+            release_rx.recv_timeout(WAIT).unwrap();
+            // The future has been dropped. Close without responding.
         }
-        // A setmyname request belongs to the already-dropped future: abandon
-        // the connection without responding.
     });
 
     let cached = CacheMe::new(Bot::new("123:offline").set_api_url(url));
@@ -237,8 +249,9 @@ async fn dropped_in_flight_mutation_invalidates_cache() {
     assert_eq!(me.user.first_name, CACHED_NAME);
 
     let mut mutation = Box::pin(cached.set_my_name().send());
-    assert!(poll_is_pending(&mut mutation).await, "mutation should start in flight");
+    wait_for_mutation_request(mutation.as_mut(), &mut seen_rx).await;
     drop(mutation);
+    release_tx.send(()).unwrap();
 
     let me = cached.get_me().await.unwrap();
     assert_eq!(
@@ -396,7 +409,7 @@ async fn unparseable_response_invalidates_cache() {
 async fn rejection_after_dropped_in_flight_mutation_keeps_cache_invalidated() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url: reqwest::Url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
-    let (both_accepted_tx, both_accepted_rx) = mpsc::channel::<()>();
+    let (both_accepted_tx, mut both_accepted_rx) = tokio::sync::mpsc::channel(1);
     let (release_tx, release_rx) = mpsc::channel::<()>();
 
     let server = thread::spawn(move || {
@@ -408,10 +421,12 @@ async fn rejection_after_dropped_in_flight_mutation_keeps_cache_invalidated() {
 
         // 2. Two concurrent setmyname connections; read both fully.
         let (mut first, _) = listener.accept().unwrap();
-        read_request_tolerant(&mut first).expect("first mutation request");
+        let first_request = read_request_tolerant(&mut first).expect("first mutation request");
+        assert!(request_path(&first_request).is_some_and(is_set_my_name));
         let (mut second, _) = listener.accept().unwrap();
-        read_request_tolerant(&mut second).expect("second mutation request");
-        both_accepted_tx.send(()).unwrap();
+        let second_request = read_request_tolerant(&mut second).expect("second mutation request");
+        assert!(request_path(&second_request).is_some_and(is_set_my_name));
+        both_accepted_tx.try_send(()).unwrap();
 
         // 3. Respond with the definitive rejection only after the caller has dropped
         //    one of the in-flight futures.
@@ -440,23 +455,7 @@ async fn rejection_after_dropped_in_flight_mutation_keeps_cache_invalidated() {
     // are written across several polls, so B keeps being polled until the
     // server confirms that both mutation requests were read.
     let mut dropped = Box::pin(cached.set_my_name().send());
-    assert!(poll_is_pending(&mut dropped).await, "mutation should start in flight");
-
-    let wait_start = std::time::Instant::now();
-    loop {
-        match both_accepted_rx.try_recv() {
-            Ok(()) => break,
-            Err(mpsc::TryRecvError::Disconnected) => panic!("server thread died"),
-            Err(mpsc::TryRecvError::Empty) => {}
-        }
-        assert!(wait_start.elapsed() < WAIT, "server never saw both mutations");
-        std::future::poll_fn(|cx| {
-            let _ = dropped.as_mut().poll(cx);
-            std::task::Poll::Ready(())
-        })
-        .await;
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    wait_for_mutation_request(dropped.as_mut(), &mut both_accepted_rx).await;
     drop(dropped);
     release_tx.send(()).unwrap();
 

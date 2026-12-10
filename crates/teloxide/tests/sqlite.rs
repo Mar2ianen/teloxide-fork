@@ -1,5 +1,6 @@
 #[cfg(feature = "atomic-dialogue-storage")]
 mod atomic_dialogue;
+mod dialogue_contract;
 
 use std::{
     fmt::{Debug, Display},
@@ -68,7 +69,11 @@ where
     test_dialogues!(storage, None, None, None);
 
     #[cfg(feature = "atomic-dialogue-storage")]
-    atomic_dialogue::assert_atomic_contract(storage.clone()).await;
+    {
+        atomic_dialogue::assert_atomic_contract(storage.clone()).await;
+        dialogue_contract::run_atomic_reference_model(storage.clone(), 77, 200).await;
+        dialogue_contract::cleanup_keys(&storage).await;
+    }
 
     Arc::clone(&storage).update_dialogue(ChatId(1), "ABC".to_owned()).await.unwrap();
     Arc::clone(&storage).update_dialogue(ChatId(11), "DEF".to_owned()).await.unwrap();
@@ -92,6 +97,11 @@ where
         Arc::clone(&storage).remove_dialogue(ChatId(1)).await.unwrap_err(),
         SqliteStorageError::DialogueNotFound
     ));
+
+    // Bounded reference-model contract (#378), starting from the empty
+    // state asserted above; restores emptiness afterwards.
+    dialogue_contract::run_reference_model(storage.clone(), 2026, 300).await;
+    dialogue_contract::cleanup_keys(&storage).await;
 }
 
 #[cfg(feature = "atomic-dialogue-storage")]

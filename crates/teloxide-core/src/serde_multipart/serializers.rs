@@ -255,6 +255,10 @@ impl SerializeMap for MultipartMapSerializer {
     where
         T: Serialize,
     {
+        if self.key.is_some() {
+            return Err(Error::UnsupportedShape("map key serialized before previous key's value"));
+        }
+
         // Propagate serialization failures and reject non-string keys
         // instead of silently discarding them (which previously surfaced
         // later as a panic in `serialize_value`).
@@ -282,6 +286,9 @@ impl SerializeMap for MultipartMapSerializer {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
+        if self.key.is_some() {
+            return Err(Error::UnsupportedShape("map ended before the pending key's value"));
+        }
         Ok(self.form)
     }
 }

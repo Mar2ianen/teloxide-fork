@@ -202,7 +202,7 @@ struct InternalCoalesceKey {
 }
 
 mod window;
-use window::{WindowEvent, WindowSet};
+use window::{chat_window_applies, WindowEvent, WindowSet};
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum PenaltyKey {
@@ -409,6 +409,55 @@ pub(crate) struct SchedulerState {
     global_limits: Vec<WindowLimit>,
 }
 
+/// Canonical weight-fit policy (#353): the capacity of the first
+/// positive-capacity *applicable* window that cannot fit `weight`, in
+/// the established family order global → class-global → chat →
+/// class-chat; `None` when the weight fits everywhere or only
+/// zero-capacity (pause) windows apply. Zero capacity is an explicit
+/// pause, never a fit failure. Used identically by enqueue admission
+/// and by settings-update preflight (with the unchecked families
+/// passed as empty slices), so the two policies cannot drift; runtime
+/// applicability additionally goes through the same
+/// `chat_window_applies` predicate used to build window sets.
+fn first_unfittable_capacity(
+    global: &[WindowLimit],
+    class_global: &[OutboundClassWindowLimit],
+    chat: &[WindowLimit],
+    class_chat: &[OutboundClassWindowLimit],
+    scope: &OutboundScope,
+    class: OutboundClass,
+    weight: u32,
+) -> Option<u32> {
+    if let Some(window) = global.iter().find(|w| w.capacity != 0 && weight > w.capacity) {
+        return Some(window.capacity);
+    }
+    if let Some(window) = class_global
+        .iter()
+        .filter(|window| window.class == class && window.capacity != 0)
+        .find(|window| weight > window.capacity)
+    {
+        return Some(window.capacity);
+    }
+    if let Some(chat_key) = scope.chat_key() {
+        let kind = chat_key.window_chat_kind();
+        if let Some(window) = chat
+            .iter()
+            .filter(|w| chat_window_applies(w.kind, kind))
+            .find(|w| w.capacity != 0 && weight > w.capacity)
+        {
+            return Some(window.capacity);
+        }
+        if let Some(window) = class_chat
+            .iter()
+            .filter(|window| window.class == class && window.capacity != 0)
+            .find(|window| weight > window.capacity)
+        {
+            return Some(window.capacity);
+        }
+    }
+    None
+}
+
 impl SchedulerState {
     #[cfg(test)]
     pub(crate) fn new(
@@ -566,58 +615,20 @@ impl SchedulerState {
         // A job that exceeds a positive-capacity applicable window could
         // never be granted; reject it at enqueue time instead of parking it
         // forever. A zero-capacity window is an explicit pause.
-        let weight = meta.weight.get();
-        if let Some(window) =
-            self.global_limits.iter().find(|w| w.capacity != 0 && weight > w.capacity)
-        {
+        if let Some(capacity) = first_unfittable_capacity(
+            &self.global_limits,
+            &self.class_limits.global,
+            &self.chat_limits,
+            &self.class_limits.chat,
+            &meta.scope,
+            meta.class,
+            meta.weight.get(),
+        ) {
             return Err(EnqueueError::WeightExceedsWindow {
                 scope: meta.scope,
                 weight: meta.weight,
-                capacity: window.capacity,
+                capacity,
             });
-        }
-        if let Some(window) = self
-            .class_limits
-            .global
-            .iter()
-            .filter(|window| window.class == meta.class && window.capacity != 0)
-            .find(|window| weight > window.capacity)
-        {
-            return Err(EnqueueError::WeightExceedsWindow {
-                scope: meta.scope.clone(),
-                weight: meta.weight,
-                capacity: window.capacity,
-            });
-        }
-        if let Some(chat) = meta.scope.chat_key() {
-            let kind = chat.window_chat_kind();
-            if let Some(window) = self
-                .chat_limits
-                .iter()
-                .filter(|w| w.kind == WindowChatKind::Any || w.kind == kind)
-                .find(|w| w.capacity != 0 && weight > w.capacity)
-            {
-                return Err(EnqueueError::WeightExceedsWindow {
-                    scope: meta.scope,
-                    weight: meta.weight,
-                    capacity: window.capacity,
-                });
-            }
-        }
-        if meta.scope.chat_key().is_some() {
-            if let Some(window) = self
-                .class_limits
-                .chat
-                .iter()
-                .filter(|window| window.class == meta.class && window.capacity != 0)
-                .find(|window| weight > window.capacity)
-            {
-                return Err(EnqueueError::WeightExceedsWindow {
-                    scope: meta.scope.clone(),
-                    weight: meta.weight,
-                    capacity: window.capacity,
-                });
-            }
         }
 
         let coalesce_key = match mode {
@@ -2098,30 +2109,20 @@ impl SchedulerState {
         // forever or trip the consume debug assertion. Reject the update
         // as a whole.
         for job in self.jobs.values() {
-            let weight = job.meta.weight.get();
-            if let Some(window) =
-                limits.global.iter().find(|w| w.capacity != 0 && weight > w.capacity)
-            {
+            if let Some(capacity) = first_unfittable_capacity(
+                &limits.global,
+                &[],
+                &limits.chat,
+                &[],
+                &job.meta.scope,
+                job.meta.class,
+                job.meta.weight.get(),
+            ) {
                 return Err(SchedulerConfigError::PendingWeightExceedsWindow {
                     scope: job.meta.scope.clone(),
-                    weight,
-                    capacity: window.capacity,
+                    weight: job.meta.weight.get(),
+                    capacity,
                 });
-            }
-            if let Some(chat) = job.meta.scope.chat_key() {
-                let kind = chat.window_chat_kind();
-                if let Some(window) = limits
-                    .chat
-                    .iter()
-                    .filter(|w| w.kind == WindowChatKind::Any || w.kind == kind)
-                    .find(|w| w.capacity != 0 && weight > w.capacity)
-                {
-                    return Err(SchedulerConfigError::PendingWeightExceedsWindow {
-                        scope: job.meta.scope.clone(),
-                        weight,
-                        capacity: window.capacity,
-                    });
-                }
             }
         }
 
@@ -2208,31 +2209,20 @@ impl SchedulerState {
             }
         }
         for job in self.jobs.values() {
-            if let Some(window) = limits
-                .global
-                .iter()
-                .filter(|window| window.class == job.meta.class && window.capacity != 0)
-                .find(|window| job.meta.weight.get() > window.capacity)
-            {
+            if let Some(capacity) = first_unfittable_capacity(
+                &[],
+                &limits.global,
+                &[],
+                &limits.chat,
+                &job.meta.scope,
+                job.meta.class,
+                job.meta.weight.get(),
+            ) {
                 return Err(SchedulerConfigError::PendingWeightExceedsWindow {
                     scope: job.meta.scope.clone(),
                     weight: job.meta.weight.get(),
-                    capacity: window.capacity,
+                    capacity,
                 });
-            }
-            if job.meta.scope.chat_key().is_some() {
-                if let Some(window) = limits
-                    .chat
-                    .iter()
-                    .filter(|window| window.class == job.meta.class && window.capacity != 0)
-                    .find(|window| job.meta.weight.get() > window.capacity)
-                {
-                    return Err(SchedulerConfigError::PendingWeightExceedsWindow {
-                        scope: job.meta.scope.clone(),
-                        weight: job.meta.weight.get(),
-                        capacity: window.capacity,
-                    });
-                }
             }
         }
 
@@ -4958,5 +4948,294 @@ mod tests {
         let next =
             fifo(&mut s, meta(OutboundScope::Chat(chat), None, OutboundPriority::NORMAL), later);
         assert_eq!(jobs(&s.grant_ready(later)), vec![next]);
+    }
+    #[test]
+    fn enqueue_weight_fit_matrix_matches_canonical_policy() {
+        let w = |capacity: u32| WindowLimit::new(capacity, Duration::from_secs(60));
+        let wk = |capacity: u32, kind: WindowChatKind| {
+            WindowLimit::for_chat_kind(capacity, Duration::from_secs(60), kind)
+        };
+        let cw = |class: u64, capacity: u32| {
+            OutboundClassWindowLimit::new(
+                OutboundClass::new(class),
+                capacity,
+                Duration::from_secs(60),
+            )
+        };
+        let regular = OutboundScope::Chat(OutboundChatKey::id(5));
+        let channel = OutboundScope::Chat(OutboundChatKey::id(-1001234567890));
+
+        // (name, global, class-global, chat, class-chat, scope, class, weight, expected
+        // capacity)
+        type FitCase = (
+            &'static str,
+            Vec<WindowLimit>,
+            Vec<OutboundClassWindowLimit>,
+            Vec<WindowLimit>,
+            Vec<OutboundClassWindowLimit>,
+            OutboundScope,
+            u64,
+            u32,
+            Option<u32>,
+        );
+        let cases: Vec<FitCase> = vec![
+            (
+                "zero capacity is a pause, not a failure",
+                vec![w(0)],
+                vec![],
+                vec![],
+                vec![],
+                OutboundScope::Global,
+                0,
+                3,
+                None,
+            ),
+            (
+                "equality fits",
+                vec![w(2)],
+                vec![],
+                vec![],
+                vec![],
+                OutboundScope::Global,
+                0,
+                2,
+                None,
+            ),
+            (
+                "global too small",
+                vec![w(1)],
+                vec![],
+                vec![],
+                vec![],
+                OutboundScope::Global,
+                0,
+                2,
+                Some(1),
+            ),
+            (
+                "global reported before class-global",
+                vec![w(2)],
+                vec![cw(7, 1)],
+                vec![],
+                vec![],
+                OutboundScope::Global,
+                7,
+                3,
+                Some(2),
+            ),
+            (
+                "class-global too small",
+                vec![w(100)],
+                vec![cw(7, 1)],
+                vec![],
+                vec![],
+                OutboundScope::Global,
+                7,
+                2,
+                Some(1),
+            ),
+            (
+                "class-global mismatch ignored",
+                vec![w(100)],
+                vec![cw(8, 1), cw(7, 100)],
+                vec![],
+                vec![],
+                OutboundScope::Global,
+                7,
+                2,
+                None,
+            ),
+            (
+                "chat kind mismatch ignored",
+                vec![w(100)],
+                vec![],
+                vec![wk(1, WindowChatKind::NonChannel)],
+                vec![],
+                channel.clone(),
+                0,
+                2,
+                None,
+            ),
+            (
+                "chat kind match applies",
+                vec![w(100)],
+                vec![],
+                vec![wk(1, WindowChatKind::NonChannel)],
+                vec![],
+                regular.clone(),
+                0,
+                2,
+                Some(1),
+            ),
+            (
+                "chat reported before class-chat",
+                vec![w(100)],
+                vec![],
+                vec![w(2)],
+                vec![cw(7, 1)],
+                regular.clone(),
+                7,
+                3,
+                Some(2),
+            ),
+            (
+                "class-chat too small",
+                vec![w(100)],
+                vec![],
+                vec![w(100)],
+                vec![cw(7, 1)],
+                regular.clone(),
+                7,
+                2,
+                Some(1),
+            ),
+            (
+                "class-chat mismatch ignored",
+                vec![w(100)],
+                vec![],
+                vec![w(100)],
+                vec![cw(8, 1)],
+                regular.clone(),
+                7,
+                2,
+                None,
+            ),
+            (
+                "global scope ignores chat windows",
+                vec![w(100)],
+                vec![],
+                vec![w(1)],
+                vec![],
+                OutboundScope::Global,
+                0,
+                2,
+                None,
+            ),
+        ];
+
+        for (name, global, class_global, chat, class_chat, scope, class, weight, expected) in cases
+        {
+            let mut s = SchedulerState::new_with_class_limits(
+                OutboundLimits { global, chat },
+                OutboundClassLimits { global: class_global, chat: class_chat },
+                aging(),
+            )
+            .unwrap();
+            let t0 = base();
+            let meta = OutboundMeta {
+                weight: NonZeroU32::new(weight).unwrap(),
+                ..meta_with_class(scope.clone(), None, OutboundPriority::NORMAL, class)
+            };
+            let outcome = s.enqueue(meta, OutboundEnqueueMode::Fifo, usize::MAX, None, t0);
+            match (expected, outcome) {
+                (None, Ok(_)) => {}
+                (
+                    Some(capacity),
+                    Err(EnqueueError::WeightExceedsWindow {
+                        scope: err_scope,
+                        weight: err_weight,
+                        capacity: err_capacity,
+                    }),
+                ) => {
+                    assert_eq!(err_scope, scope, "{name}");
+                    assert_eq!(err_weight.get(), weight, "{name}");
+                    assert_eq!(err_capacity, capacity, "{name}");
+                }
+                (expected, outcome) => {
+                    panic!("{name}: expected capacity {expected:?}, got {outcome:?}")
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn settings_update_weight_fit_agrees_with_enqueue_policy() {
+        let t0 = base();
+        let regular = OutboundScope::Chat(OutboundChatKey::id(5));
+        let channel = OutboundScope::Chat(OutboundChatKey::id(-1001234567890));
+        let build = |scope: OutboundScope, class: u64, weight: u32| {
+            let mut s = scheduler(limits(100), aging());
+            let meta = OutboundMeta {
+                weight: NonZeroU32::new(weight).unwrap(),
+                ..meta_with_class(scope, None, OutboundPriority::NORMAL, class)
+            };
+            let job = s.enqueue(meta, OutboundEnqueueMode::Fifo, usize::MAX, None, t0).unwrap().job;
+            (s, job)
+        };
+
+        // Ordinary update: global too small rejects atomically.
+        let (mut s, job) = build(regular.clone(), 7, 2);
+        let before = s.global_limits().to_vec();
+        assert!(matches!(
+            s.set_limits(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                    chat: vec![],
+                },
+                t0,
+            ),
+            Err(SchedulerConfigError::PendingWeightExceedsWindow { weight: 2, capacity: 1, .. })
+        ));
+        assert_eq!(s.global_limits(), before.as_slice());
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![job], "old limits still admit after rejection");
+
+        // Ordinary update: kind-mismatched chat window does not apply.
+        let (mut s, job) = build(channel.clone(), 0, 2);
+        assert!(s
+            .set_limits(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(100, Duration::from_secs(60))],
+                    chat: vec![WindowLimit::for_chat_kind(
+                        1,
+                        Duration::from_secs(60),
+                        WindowChatKind::NonChannel,
+                    )],
+                },
+                t0,
+            )
+            .is_ok());
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![job]);
+
+        // Ordinary update: equality fits; zero capacity pauses (update ok).
+        let (mut s, _job) = build(regular.clone(), 0, 2);
+        assert!(s
+            .set_limits(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(2, Duration::from_secs(60))],
+                    chat: vec![],
+                },
+                t0,
+            )
+            .is_ok());
+        let (mut s2, _job2) = build(regular.clone(), 0, 2);
+        assert!(s2
+            .set_limits(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(0, Duration::from_secs(60))],
+                    chat: vec![],
+                },
+                t0,
+            )
+            .is_ok());
+        assert!(s2.grant_ready(t0).is_empty(), "zero-capacity update pauses like enqueue");
+
+        // Class update: class-global too small rejects atomically.
+        let (mut s, job) = build(regular.clone(), 7, 2);
+        assert!(matches!(
+            s.set_class_limits(
+                OutboundClassLimits {
+                    global: vec![OutboundClassWindowLimit::new(
+                        OutboundClass::new(7),
+                        1,
+                        Duration::from_secs(60),
+                    )],
+                    chat: vec![],
+                },
+                t0,
+            ),
+            Err(SchedulerConfigError::PendingWeightExceedsWindow { weight: 2, capacity: 1, .. })
+        ));
+        assert!(s.class_limits().global.is_empty());
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![job]);
     }
 }

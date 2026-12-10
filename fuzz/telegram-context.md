@@ -27,3 +27,16 @@ The generated values are synthetic. These are local wire and public API
 invariants, not tests of Telegram server acceptance or proof of coverage
 outside the generated domain. Record a minimized sanitized failure seed
 before changing expectations.
+
+`renderer_blockquote` is separate and enables only the test workspace's
+`renderer` feature. It compares exact HTML and MarkdownV2 on valid
+line-aligned Unicode ranges for both ordinary and expandable blockquotes.
+The expected markup is constructed independently of the renderer's tag
+ordering and offset traversal.
+
+```sh
+cd fuzz
+corpus=$(mktemp -d)
+cp -a seeds/renderer_blockquote/. "$corpus/"
+cargo +nightly fuzz run renderer_blockquote "$corpus" --features renderer -- -seed=20261210 -runs=100000 -max_len=512
+```

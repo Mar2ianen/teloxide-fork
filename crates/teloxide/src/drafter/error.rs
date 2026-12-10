@@ -35,6 +35,7 @@ impl std::error::Error for DraftPushError {}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftConfigError {
     ZeroDuration(&'static str),
+    DurationTooLong(&'static str),
     RetryRange,
     RequestTimeoutNotBelowRefresh,
     RefreshIntervalTooLong,
@@ -44,6 +45,9 @@ impl fmt::Display for DraftConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ZeroDuration(name) => write!(f, "{name} must be greater than zero"),
+            Self::DurationTooLong(name) => {
+                write!(f, "{name} exceeds the maximum supported drafter duration (24 hours)")
+            }
             Self::RetryRange => f.write_str("retry_initial must not exceed retry_max"),
             Self::RequestTimeoutNotBelowRefresh => {
                 f.write_str("request_timeout must be below refresh_interval for expiring backends")

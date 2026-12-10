@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Drafter timing configuration now rejects durations above 24 hours at
+  validation, and machine/terminal deadline arithmetic saturates instead
+  of panicking on absurd durations (including server `RetryAfter`).
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

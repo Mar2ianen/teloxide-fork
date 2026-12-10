@@ -3,7 +3,7 @@ use std::sync::atomic::Ordering;
 use tokio::{sync::oneshot, time::Instant};
 
 use super::{
-    acquire_request_context, await_terminal_call, complete_optional_permit,
+    acquire_request_context, await_terminal_call, complete_optional_permit, instant_after,
     request_scheduler_enabled, split_request_context, terminal_delivery_certainty,
     wait_for_terminal_permit, DeliveryCertainty, DraftAbortError, DraftCommitError,
     DraftFinishError, DraftFlushError, DrafterBackend, DrafterErrorClass, DrafterErrorDisposition,
@@ -38,7 +38,7 @@ where
         };
         let mut payload_invalid = false;
         let mut failure_disposition: Option<DrafterErrorDisposition> = None;
-        let operation_deadline = Instant::now() + self.config.terminal_timeout;
+        let operation_deadline = instant_after(Instant::now(), self.config.terminal_timeout);
         let mut retry_not_before = None;
         let mut retry_count = 0;
         let request_class = self
@@ -184,7 +184,7 @@ where
                             break TerminalOutcome::Backend(error);
                         }
                         retry_count += 1;
-                        retry_not_before = Some(Instant::now() + delay);
+                        retry_not_before = Some(instant_after(Instant::now(), delay));
                         continue;
                     }
                     payload_invalid =
@@ -253,7 +253,7 @@ where
                 request_scheduler_enabled(&self.limiter, self.backend.as_ref())
                     && self.backend.as_ref().is_some_and(DrafterBackend::abort_request_possible);
             if request_scheduling {
-                let cleanup_deadline = Instant::now() + self.config.request_timeout;
+                let cleanup_deadline = instant_after(Instant::now(), self.config.request_timeout);
                 match tokio::time::timeout_at(
                     cleanup_deadline,
                     acquire_request_context(
@@ -286,7 +286,7 @@ where
             } else {
                 let backend = self.backend.as_mut().expect("backend exists for cleanup");
                 backend.set_request_context(None);
-                let cleanup_deadline = Instant::now() + self.config.request_timeout;
+                let cleanup_deadline = instant_after(Instant::now(), self.config.request_timeout);
                 match tokio::time::timeout_at(
                     cleanup_deadline,
                     tokio::time::timeout(self.config.request_timeout, backend.abort()),
@@ -415,7 +415,7 @@ where
             }
         };
         let mut failure_disposition: Option<DrafterErrorDisposition> = None;
-        let operation_deadline = Instant::now() + self.config.terminal_timeout;
+        let operation_deadline = instant_after(Instant::now(), self.config.terminal_timeout);
         let mut retry_not_before = None;
         let mut retry_count = 0;
         let request_class = self
@@ -561,7 +561,7 @@ where
                             break TerminalOutcome::Backend(error);
                         }
                         retry_count += 1;
-                        retry_not_before = Some(Instant::now() + delay);
+                        retry_not_before = Some(instant_after(Instant::now(), delay));
                         continue;
                     }
                     break TerminalOutcome::Backend(error);
@@ -626,7 +626,7 @@ where
                 request_scheduler_enabled(&self.limiter, self.backend.as_ref())
                     && self.backend.as_ref().is_some_and(DrafterBackend::abort_request_possible);
             if request_scheduling {
-                let cleanup_deadline = Instant::now() + self.config.request_timeout;
+                let cleanup_deadline = instant_after(Instant::now(), self.config.request_timeout);
                 match tokio::time::timeout_at(
                     cleanup_deadline,
                     acquire_request_context(
@@ -659,7 +659,7 @@ where
             } else {
                 let backend = self.backend.as_mut().expect("backend exists for cleanup");
                 backend.set_request_context(None);
-                let cleanup_deadline = Instant::now() + self.config.request_timeout;
+                let cleanup_deadline = instant_after(Instant::now(), self.config.request_timeout);
                 match tokio::time::timeout_at(
                     cleanup_deadline,
                     tokio::time::timeout(self.config.request_timeout, backend.abort()),
@@ -752,7 +752,7 @@ where
             && self.backend.as_ref().is_some_and(DrafterBackend::abort_request_possible);
         let timed_result = if request_scheduling {
             let key = self.backend.as_ref().expect("backend exists for abort").rate_limit_key();
-            let cleanup_deadline = Instant::now() + self.config.request_timeout;
+            let cleanup_deadline = instant_after(Instant::now(), self.config.request_timeout);
             match tokio::time::timeout_at(
                 cleanup_deadline,
                 acquire_request_context(

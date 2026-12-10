@@ -115,6 +115,17 @@ enum TerminalOutcome<T, E> {
     Synthetic(TerminalFailure),
 }
 
+/// `now + duration` saturating at the farthest representable instant
+/// near `now`: validated config durations always fit, so saturation only
+/// applies to unvalidated inputs (e.g. server `RetryAfter` delays).
+/// Falling back to `now` alone would make an absurd delay due
+/// immediately, so the cap is one maximum machine duration out.
+pub(super) fn instant_after(now: Instant, duration: Duration) -> Instant {
+    now.checked_add(duration)
+        .or_else(|| now.checked_add(super::config::MAX_MACHINE_DURATION))
+        .unwrap_or(now)
+}
+
 fn terminal_delivery_certainty<T, E>(
     outcome: &TerminalOutcome<T, E>,
     disposition: Option<&DrafterErrorDisposition>,
@@ -505,10 +516,14 @@ where
             let mut deadline = if flush_requested {
                 Instant::now()
             } else {
-                self.source.dirty_since().unwrap_or_else(Instant::now) + self.config.coalesce_window
+                instant_after(
+                    self.source.dirty_since().unwrap_or_else(Instant::now),
+                    self.config.coalesce_window,
+                )
             };
             if let Some(last_attempt) = self.last_attempt {
-                deadline = deadline.max(last_attempt + self.config.min_update_interval);
+                deadline =
+                    deadline.max(instant_after(last_attempt, self.config.min_update_interval));
             }
             if let Some(retry_not_before) = self.retry_not_before {
                 deadline = deadline.max(retry_not_before);
@@ -519,7 +534,8 @@ where
         self.next_watchdog.map(|watchdog| {
             let mut deadline = watchdog;
             if let Some(last_attempt) = self.last_attempt {
-                deadline = deadline.max(last_attempt + self.config.min_update_interval);
+                deadline =
+                    deadline.max(instant_after(last_attempt, self.config.min_update_interval));
             }
             if let Some(retry_not_before) = self.retry_not_before {
                 deadline = deadline.max(retry_not_before);
@@ -548,17 +564,17 @@ where
                 || self
                     .source
                     .dirty_since()
-                    .is_some_and(|since| now >= since + self.config.coalesce_window))
-            && self
-                .last_attempt
-                .is_none_or(|last_attempt| now >= last_attempt + self.config.min_update_interval)
+                    .is_some_and(|since| now >= instant_after(since, self.config.coalesce_window)))
+            && self.last_attempt.is_none_or(|last_attempt| {
+                now >= instant_after(last_attempt, self.config.min_update_interval)
+            })
             && self.retry_not_before.is_none_or(|deadline| now >= deadline);
         let refresh_due = !changed
             && self.capabilities.expires_without_refresh
             && self.next_watchdog.is_some_and(|deadline| now >= deadline)
-            && self
-                .last_attempt
-                .is_none_or(|last_attempt| now >= last_attempt + self.config.min_update_interval)
+            && self.last_attempt.is_none_or(|last_attempt| {
+                now >= instant_after(last_attempt, self.config.min_update_interval)
+            })
             && self.retry_not_before.is_none_or(|deadline| now >= deadline);
         if !changed_due && !refresh_due {
             self.complete_flushes();
@@ -599,7 +615,7 @@ where
             permit = self.limiter.acquire(key, priority, request_class) => match permit {
                 Ok(permit) => permit,
                 Err(error) => {
-                    self.retry_not_before = Some(Instant::now() + self.retry_delay);
+                    self.retry_not_before = Some(instant_after(Instant::now(), self.retry_delay));
                     self.fail_flushes(error);
                     return PreviewRunResult::Continue;
                 }
@@ -679,7 +695,7 @@ where
                 self.next_watchdog = self
                     .capabilities
                     .expires_without_refresh
-                    .then_some(Instant::now() + self.config.refresh_interval);
+                    .then_some(instant_after(Instant::now(), self.config.refresh_interval));
                 self.record(
                     DrafterEventKind::PreviewSuccess,
                     Some(snapshot.revision),
@@ -779,7 +795,7 @@ where
         match class {
             DrafterErrorClass::RetryAfter { delay, scope: _scope } => {
                 self.record(DrafterEventKind::RetryAfter, None, Some(operation));
-                self.retry_not_before = Some(Instant::now() + delay);
+                self.retry_not_before = Some(instant_after(Instant::now(), delay));
             }
             DrafterErrorClass::Transient { retry_safe: true }
                 if self
@@ -788,8 +804,8 @@ where
                     .is_none_or(|max| self.consecutive_preview_failures < max) =>
             {
                 self.record(DrafterEventKind::TransientRetry, None, Some(operation));
-                self.retry_not_before = Some(Instant::now() + self.retry_delay);
-                self.retry_delay = (self.retry_delay * 2).min(self.config.retry_max);
+                self.retry_not_before = Some(instant_after(Instant::now(), self.retry_delay));
+                self.retry_delay = self.retry_delay.saturating_mul(2).min(self.config.retry_max);
             }
             DrafterErrorClass::Transient { retry_safe: false }
             | DrafterErrorClass::InvalidPayload
@@ -888,7 +904,7 @@ where
         }
         let cleanup_request_class = self.cleanup_request_class();
 
-        let cleanup_deadline = Instant::now() + self.config.request_timeout;
+        let cleanup_deadline = instant_after(Instant::now(), self.config.request_timeout);
         if request_scheduling {
             match tokio::time::timeout_at(
                 cleanup_deadline,
@@ -3334,5 +3350,16 @@ mod tests {
         };
         assert_eq!(update_segment, 1);
         drafter.finish("final".to_owned()).await.unwrap();
+    }
+    #[test]
+    fn instant_after_saturates_instead_of_overflowing() {
+        let now = Instant::now();
+        assert_eq!(instant_after(now, Duration::from_secs(5)), now + Duration::from_secs(5));
+        // An absurd (unvalidated) delay saturates one maximum machine
+        // duration out instead of panicking in Instant arithmetic.
+        assert_eq!(
+            instant_after(now, Duration::MAX),
+            now.checked_add(Duration::from_secs(60 * 60 * 24)).unwrap()
+        );
     }
 }

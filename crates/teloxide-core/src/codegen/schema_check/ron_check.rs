@@ -566,4 +566,166 @@ mod tests {
             );
         }
     }
+    // ---- Mutation fixtures for historical schema-gate blind spots (#250) ----
+    //
+    // These construct schema/API pairs in memory (independent of the
+    // checked-in schema files) and assert that the intended check
+    // fails — or, where the current IR/tooling deliberately or
+    // accidentally does not represent the constraint, pin that gap
+    // explicitly so fixing it flips the pin.
+
+    fn ron_param(ty: schema::Type) -> schema::Param {
+        schema::Param {
+            name: "p".to_owned(),
+            ty,
+            descr: schema::Doc { md: String::new(), md_links: Default::default() },
+        }
+    }
+
+    fn api_arg(required: bool, kind: Kind) -> Argument {
+        Argument {
+            name: "p".to_owned(),
+            description: String::new(),
+            required,
+            kind: KindWrapper(kind),
+        }
+    }
+
+    fn int_kind(min: Option<i64>, max: Option<i64>) -> Kind {
+        Kind::Integer { default: None, min, max, enumeration: vec![] }
+    }
+
+    fn check_fixture(ron_ty: schema::Type, api_kind: Kind) -> Vec<ApiCheckError> {
+        let mut errors = vec![];
+        check_type(
+            &ron_ty,
+            &api_kind,
+            "p".to_owned(),
+            "m".to_owned(),
+            &mut errors,
+            &Exceptions::new(vec![]),
+        );
+        errors
+    }
+
+    #[test]
+    fn integer_narrowing_that_cannot_represent_documented_range_fails() {
+        // u8 in schema.ron cannot represent an API integer documented
+        // up to 300 (cf. #236-style widening): the gate must reject.
+        let errors = check_fixture(schema::Type::u8, int_kind(None, Some(300)));
+        assert!(matches!(
+            errors.as_slice(),
+            [ApiCheckError::ParamIsTooRestrictive { param_limit: 255, actual_limit: 300, .. }]
+        ));
+        let errors = check_fixture(schema::Type::u8, int_kind(Some(-1), None));
+        assert!(matches!(
+            errors.as_slice(),
+            [ApiCheckError::ParamIsTooRestrictive { param_limit: 0, actual_limit: -1, .. }]
+        ));
+        // i64 covers the documented range: no error.
+        assert!(check_fixture(schema::Type::i64, int_kind(Some(-5), Some(5000))).is_empty());
+        // u32 cannot represent the full i64 range either.
+        let errors = check_fixture(schema::Type::u32, int_kind(None, Some(i64::MAX)));
+        assert!(matches!(
+            errors.as_slice(),
+            [ApiCheckError::ParamIsTooRestrictive {
+                param_limit: 4294967295,
+                actual_limit: i64::MAX,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn bool_requiredness_mismatch_fails() {
+        let check = |ron_ty: schema::Type, required: bool| {
+            let mut errors = vec![];
+            check_param(
+                &ron_param(ron_ty),
+                &api_arg(required, Kind::Bool { default: None }),
+                "m".to_owned(),
+                false,
+                &mut errors,
+                &Exceptions::new(vec![]),
+            );
+            errors
+        };
+        // Optional in schema.ron but required by the API.
+        let errors = check(schema::Type::Option(Box::new(schema::Type::bool)), true);
+        assert!(matches!(errors.as_slice(), [ApiCheckError::ParamIsNotOptional { .. }]));
+        // Required in schema.ron but optional by the API.
+        let errors = check(schema::Type::bool, false);
+        assert!(matches!(errors.as_slice(), [ApiCheckError::ParamIsNotRequired { .. }]));
+        // Matching requiredness passes, including a defaulted bool.
+        assert!(check(schema::Type::bool, true).is_empty());
+        assert!(check(schema::Type::Option(Box::new(schema::Type::bool)), false).is_empty());
+    }
+
+    #[test]
+    fn true_literal_does_not_match_unrestricted_bool() {
+        // ron `True` against an unrestricted Boolean must fail; against
+        // Bool{default: Some(true)} (the literal-true wire shape) it passes.
+        let errors = check_fixture(schema::Type::True, Kind::Bool { default: None });
+        assert!(matches!(errors.as_slice(), [ApiCheckError::ParamTyDoesNotMatch { .. }]));
+        let errors = check_fixture(schema::Type::True, Kind::Bool { default: Some(false) });
+        assert!(matches!(errors.as_slice(), [ApiCheckError::ParamTyDoesNotMatch { .. }]));
+        assert!(check_fixture(schema::Type::True, Kind::Bool { default: Some(true) }).is_empty());
+        // Deliberate widening exception: ron `bool` against the
+        // literal-true API shape is accepted (bool also admits false at
+        // runtime; schema derivation alone cannot distinguish). Pinned
+        // so tightening this later is a conscious change.
+        assert!(check_fixture(schema::Type::bool, Kind::Bool { default: Some(true) }).is_empty());
+    }
+
+    #[test]
+    fn string_enumeration_loss_is_currently_unrepresentable_pin() {
+        // KNOWN GAP (#250 item 4): `schema::Type` has no enum
+        // representation, so losing a documented string enumeration
+        // alternative cannot be detected by ron_check today. This pin
+        // asserts current behavior; adding enum representation to the
+        // IR must flip it to an error assertion.
+        let errors = check_fixture(
+            schema::Type::String,
+            Kind::String {
+                default: None,
+                min_len: None,
+                max_len: None,
+                enumeration: vec!["a".to_owned(), "b".to_owned()],
+            },
+        );
+        assert!(errors.is_empty(), "gap pin: string enumeration is not compared: {errors:?}");
+    }
+
+    #[test]
+    fn union_arms_are_deliberate_exceptions() {
+        // ron RawTy types (e.g. Recipient) intentionally stand in for
+        // API AnyOf unions, and ron True stands in for True-or-Message
+        // unions (editMessageMedia-style): both are accepted by design.
+        let any_of = Kind::AnyOf {
+            any_of: vec![
+                KindWrapper(Kind::Integer {
+                    default: None,
+                    min: None,
+                    max: None,
+                    enumeration: vec![],
+                }),
+                KindWrapper(Kind::String {
+                    default: None,
+                    min_len: None,
+                    max_len: None,
+                    enumeration: vec![],
+                }),
+            ],
+        };
+        assert!(
+            check_fixture(schema::Type::RawTy("Recipient".to_owned()), any_of.clone()).is_empty()
+        );
+        let true_or_message = Kind::AnyOf {
+            any_of: vec![
+                KindWrapper(Kind::Bool { default: Some(true) }),
+                KindWrapper(Kind::Reference { reference: "Message".to_owned() }),
+            ],
+        };
+        assert!(check_fixture(schema::Type::True, true_or_message).is_empty());
+    }
 }

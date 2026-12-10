@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
-
+- Schema-gate mutation fixtures pin historical checker blind spots\n  (integer narrowing, bool requiredness, literal True, enum and\n  union loss) for the replacement tooling (#250).\n
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies

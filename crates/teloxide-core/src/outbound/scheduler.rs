@@ -1439,8 +1439,9 @@ impl SchedulerState {
     /// After a grant consumed a window, extends the window's hold (if any)
     /// to the moment the next parked candidate fits, so the parked queue
     /// paces itself through the window instead of being re-pushed.
-    fn rearm_reservations(&mut self, candidate: &Candidate, now: Instant) {
-        for window in self.applicable_windows(candidate) {
+    fn rearm_reservations(&mut self, windows: &[WindowRef], now: Instant) {
+        for window in windows {
+            let window = window.clone();
             let until = {
                 let Some(reservation) = self.reservations.get(&window) else { continue };
                 let Some(&head_ref) = reservation.queue.front() else { continue };
@@ -1586,11 +1587,16 @@ impl SchedulerState {
                     // the fresh debit, otherwise the reservation hold
                     // expires early and lighter/newer traffic can overtake
                     // the blocked heavy candidate.
-                    let rearm_candidate = candidate.clone();
+                    // Capture the applicable window identity BEFORE
+                    // granting: `grant` removes the job, so a lookup
+                    // afterwards can no longer tell which per-chat or
+                    // class-specific windows applied (#343). The rearm
+                    // deadlines themselves are computed after the debit.
+                    let windows = self.applicable_windows(&candidate);
                     let job = candidate.job;
                     let correlation_id = self.jobs.get(&job).and_then(|job| job.correlation_id);
                     self.grant(candidate, now);
-                    self.rearm_reservations(&rearm_candidate, now);
+                    self.rearm_reservations(&windows, now);
                     grants.push(Grant { job, correlation_id });
                 }
                 Admission::Blocked { until, reserve } => {
@@ -1763,10 +1769,16 @@ impl SchedulerState {
     /// not capture candidates: the `Reserved` verdict was produced by an
     /// active hold, and the candidate joins that hold.
     fn reservation_window(&self, candidate: &Candidate, now: Instant) -> WindowRef {
+        // Mirror admission's verdict exactly (#343): the first active
+        // reservation that is not this candidate's own. Selecting an
+        // owned reservation here would park the owner in its own queue.
         self.applicable_windows(candidate)
             .into_iter()
-            .find(|window| self.reservation_active(window.clone(), now))
-            .expect("reserved candidate must have an active window")
+            .find(|window| {
+                self.reservation_active(window.clone(), now)
+                    && !self.reservation_owner_is(candidate, window)
+            })
+            .expect("reserved candidate must have an active non-owned window")
     }
 
     /// Admission check: penalties, window capacity and reservations. A
@@ -4958,5 +4970,207 @@ mod tests {
         let next =
             fifo(&mut s, meta(OutboundScope::Chat(chat), None, OutboundPriority::NORMAL), later);
         assert_eq!(jobs(&s.grant_ready(later)), vec![next]);
+    }
+    fn assert_rearm_extends<M>(mut s: SchedulerState, make: M, target: WindowRef)
+    where
+        M: Fn(u32, OutboundPriority) -> OutboundMeta,
+    {
+        let t0 = base();
+        let enq = |s: &mut SchedulerState, weight: u32, prio: OutboundPriority| {
+            s.enqueue(
+                OutboundMeta { weight: NonZeroU32::new(weight).unwrap(), ..make(weight, prio) },
+                OutboundEnqueueMode::Fifo,
+                usize::MAX,
+                None,
+                t0,
+            )
+            .unwrap()
+            .job
+        };
+        let _ = enq;
+        // A (weight 1) occupies one unit of the cap-3 window.
+        let a = enq(&mut s, 1, OutboundPriority::NORMAL);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        // Heavy (weight 3) cannot fit alongside A: it reserves the
+        // target window until A's debit expires at t0+60.
+        let heavy = enq(&mut s, 3, OutboundPriority::NORMAL);
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(
+            s.reservations.get(&target).and_then(|r| r.owner),
+            Some(CandidateRef::Job(heavy))
+        );
+        assert_eq!(s.reservations[&target].until, t0 + Duration::from_secs(60));
+        // Light parks behind the reservation.
+        let light = enq(&mut s, 1, OutboundPriority::HIGHEST);
+        assert!(s.grant_ready(t0).is_empty());
+        assert!(s.reservations[&target].queue.contains(&CandidateRef::Job(light)));
+
+        // Refund A just before the old deadline; Heavy is granted at
+        // t0+59 and debits 3 units then. The post-grant rearm must
+        // extend the reservation to the fresh debit's freeing instant
+        // (t0+119), computed against post-debit state.
+        s.complete(
+            a,
+            OutboundCompletion::NoRequest,
+            t0 + Duration::from_secs(59),
+            t0 + Duration::from_secs(59),
+        );
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(59))), vec![heavy]);
+        assert_eq!(
+            s.reservations[&target].until,
+            t0 + Duration::from_secs(119),
+            "rearm must extend {target:?} against post-grant debit"
+        );
+        // Light stays held past the original deadline.
+        assert!(s.grant_ready(t0 + Duration::from_secs(61)).is_empty());
+    }
+
+    #[test]
+    fn rearm_after_grant_extends_each_applicable_window_family() {
+        let chat1 = OutboundScope::Chat(OutboundChatKey::id(1));
+        // Global (control family; already worked before the fix).
+        assert_rearm_extends(
+            scheduler(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(3, Duration::from_secs(60))],
+                    chat: vec![],
+                },
+                aging(),
+            ),
+            |_, prio| global(prio),
+            WindowRef::Global,
+        );
+        // Class-global.
+        assert_rearm_extends(
+            SchedulerState::new_with_class_limits(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(100, Duration::from_secs(60))],
+                    chat: vec![],
+                },
+                OutboundClassLimits {
+                    global: vec![OutboundClassWindowLimit::new(
+                        OutboundClass::new(7),
+                        3,
+                        Duration::from_secs(60),
+                    )],
+                    chat: vec![],
+                },
+                aging(),
+            )
+            .unwrap(),
+            |_, prio| meta_with_class(OutboundScope::Global, None, prio, 7),
+            WindowRef::ClassGlobal(OutboundClass::new(7)),
+        );
+        // Chat.
+        assert_rearm_extends(
+            scheduler(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(100, Duration::from_secs(60))],
+                    chat: vec![WindowLimit::new(3, Duration::from_secs(60))],
+                },
+                aging(),
+            ),
+            |_, prio| meta(chat1.clone(), None, prio),
+            WindowRef::Chat(OutboundChatKey::id(1)),
+        );
+        // Class-chat.
+        assert_rearm_extends(
+            SchedulerState::new_with_class_limits(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(100, Duration::from_secs(60))],
+                    chat: vec![WindowLimit::new(100, Duration::from_secs(60))],
+                },
+                OutboundClassLimits {
+                    global: vec![],
+                    chat: vec![OutboundClassWindowLimit::new(
+                        OutboundClass::new(7),
+                        3,
+                        Duration::from_secs(60),
+                    )],
+                },
+                aging(),
+            )
+            .unwrap(),
+            |_, prio| meta_with_class(chat1.clone(), None, prio, 7),
+            WindowRef::ClassChat(OutboundChatKey::id(1), OutboundClass::new(7)),
+        );
+    }
+
+    #[test]
+    fn reserved_candidate_parks_in_blocking_window_not_its_own_reservation() {
+        let class_a = OutboundClass::new(1);
+        let mut s = SchedulerState::new_with_class_limits(
+            OutboundLimits {
+                global: vec![WindowLimit::new(100, Duration::from_secs(60))],
+                chat: vec![WindowLimit::new(2, Duration::from_secs(60))],
+            },
+            OutboundClassLimits {
+                global: vec![OutboundClassWindowLimit::new(class_a, 2, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        )
+        .unwrap();
+        let t0 = base();
+        let chat1 = OutboundScope::Chat(OutboundChatKey::id(1));
+        // C0 fills the chat window; A0 takes one class-A global unit.
+        let c0 =
+            fifo(&mut s, meta_with_class(chat1.clone(), None, OutboundPriority::NORMAL, 2), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![c0]);
+        let a0 = fifo(
+            &mut s,
+            meta_with_class(OutboundScope::Global, None, OutboundPriority::NORMAL, 1),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a0]);
+        // H (chat, class A, weight 2) reserves the class-A global window.
+        let h = s
+            .enqueue(
+                OutboundMeta {
+                    weight: NonZeroU32::new(2).unwrap(),
+                    ..meta_with_class(chat1.clone(), None, OutboundPriority::NORMAL, 1)
+                },
+                OutboundEnqueueMode::Fifo,
+                usize::MAX,
+                None,
+                t0,
+            )
+            .unwrap()
+            .job;
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(
+            s.reservations.get(&WindowRef::ClassGlobal(class_a)).and_then(|r| r.owner),
+            Some(CandidateRef::Job(h))
+        );
+        // K (chat, class B, weight 2) reserves the chat window.
+        let k = s
+            .enqueue(
+                OutboundMeta {
+                    weight: NonZeroU32::new(2).unwrap(),
+                    ..meta_with_class(chat1.clone(), None, OutboundPriority::NORMAL, 2)
+                },
+                OutboundEnqueueMode::Fifo,
+                usize::MAX,
+                None,
+                t0,
+            )
+            .unwrap()
+            .job;
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(
+            s.reservations.get(&WindowRef::Chat(OutboundChatKey::id(1))).and_then(|r| r.owner),
+            Some(CandidateRef::Job(k))
+        );
+        // Refunding A0 re-arms H as a candidate while its own class-global
+        // reservation is still active. Admission exempts H there but the
+        // chat reservation (owned by K) produces Reserved: H must park in
+        // the chat queue, not in its own class-global queue.
+        s.complete(a0, OutboundCompletion::NoRequest, t0, t0);
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(s.jobs[&h].parked_in, Some(WindowRef::Chat(OutboundChatKey::id(1))));
+        let chat_queue = &s.reservations[&WindowRef::Chat(OutboundChatKey::id(1))].queue;
+        assert!(chat_queue.contains(&CandidateRef::Job(h)));
+        let own_queue = &s.reservations[&WindowRef::ClassGlobal(class_a)].queue;
+        assert!(!own_queue.contains(&CandidateRef::Job(h)));
     }
 }

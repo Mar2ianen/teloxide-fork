@@ -1224,4 +1224,152 @@ fn test_rust_objects() {{
         contents = reformat(contents);
         ensure_file_contents(&codegen_path, &contents);
     }
+    // ---- Mutation fixtures for historical schema-gate blind spots (#250) ----
+    //
+    // The legacy object checker below is retiring; these fixtures pin
+    // which of its blind spots the replacement tooling must not inherit:
+    // enforcement that exists is asserted to fail on mutation, and
+    // blind spots are pinned explicitly as known gaps.
+
+    fn legacy_property(required: bool, kind: Kind) -> Property {
+        Property {
+            name: "f".to_owned(),
+            description: String::new(),
+            required,
+            kind: KindWrapper(kind),
+        }
+    }
+
+    fn string_kind(enumeration: &[&str]) -> Kind {
+        Kind::String {
+            default: None,
+            min_len: None,
+            max_len: None,
+            enumeration: enumeration.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn string_enum_alternative_loss_is_detected_when_both_present() {
+        let mut errors = vec![];
+        check_struct_kind(
+            &string_kind(&["a"]),
+            &string_kind(&["a", "b"]),
+            "f".to_owned(),
+            "O".to_owned(),
+            &mut errors,
+        );
+        assert!(matches!(errors.as_slice(), [ApiCheckError::EnumsDoNotMatch { .. }]));
+    }
+
+    #[test]
+    fn string_enum_empty_side_skips_comparison_pin() {
+        // KNOWN GAP (#250 item 4): when either enumeration is empty the
+        // legacy checker skips the comparison entirely, so losing every
+        // documented alternative on the Rust side is invisible. Pinning
+        // current behavior; the replacement check must flip this.
+        let mut errors = vec![];
+        check_struct_kind(
+            &string_kind(&[]),
+            &string_kind(&["a", "b"]),
+            "f".to_owned(),
+            "O".to_owned(),
+            &mut errors,
+        );
+        assert!(errors.is_empty(), "gap pin: empty-side enumeration skip: {errors:?}");
+    }
+
+    #[test]
+    fn integer_bounds_are_ignored_by_legacy_checker_pin() {
+        // KNOWN GAP (#250 item 1): check_struct_kind compares only the
+        // Kind discriminant for integers — documented min/max and
+        // enumerations are never compared, so a Rust integer type too
+        // narrow for the documented range passes. (The ron_check gate
+        // covers methods; object fields need the replacement tooling.)
+        let rust_kind = Kind::Integer {
+            default: None,
+            min: Some(i64::from(u8::MIN)),
+            max: Some(i64::from(u8::MAX)),
+            enumeration: vec![],
+        };
+        let api_kind =
+            Kind::Integer { default: None, min: Some(0), max: Some(300), enumeration: vec![] };
+        // 300 is a concrete witness in the API range but outside the Rust domain.
+        assert_eq!(serde_json::from_str::<i64>("300").unwrap(), 300);
+        assert!(serde_json::from_str::<u8>("300").is_err());
+        let mut errors = vec![];
+        check_struct_kind(&rust_kind, &api_kind, "f".to_owned(), "O".to_owned(), &mut errors);
+        assert!(errors.is_empty(), "gap pin: integer bounds ignored: {errors:?}");
+    }
+
+    #[test]
+    fn bool_requiredness_is_skipped_but_other_kinds_are_checked_pin() {
+        let exceptions = Exceptions::new(vec![]);
+        let run = |rust_required: bool, api_required: bool, kind: Kind| {
+            let mut errors = vec![];
+            check_struct_field(
+                &legacy_property(rust_required, kind.clone()),
+                &legacy_property(api_required, kind),
+                "f".to_owned(),
+                "O".to_owned(),
+                &mut errors,
+                &exceptions,
+            );
+            errors
+        };
+        // KNOWN GAP (#250 item 2): Bool requiredness is never compared
+        // by the legacy checker (skip_serializing_if prevalence), so a
+        // required boolean becoming optional/defaulted is invisible.
+        assert!(run(false, true, Kind::Bool { default: None }).is_empty(), "gap pin: bool");
+        // Control: the same mismatch on a String field IS detected.
+        let errors = run(false, true, string_kind(&[]));
+        assert!(matches!(errors.as_slice(), [ApiCheckError::FieldIsNotOptional { .. }]));
+    }
+
+    #[test]
+    fn required_bool_wire_contract_distinguishes_missing_field() {
+        #[derive(Debug, serde::Deserialize, serde::Serialize)]
+        struct Required {
+            f: bool,
+        }
+
+        #[derive(Debug, serde::Deserialize, serde::Serialize)]
+        struct Optional {
+            #[serde(skip_serializing_if = "Option::is_none")]
+            f: Option<bool>,
+        }
+
+        #[derive(Debug, serde::Deserialize)]
+        struct Defaulted {
+            #[serde(default)]
+            f: bool,
+        }
+
+        assert_eq!(serde_json::to_string(&Required { f: false }).unwrap(), r#"{"f":false}"#);
+        assert_eq!(serde_json::to_string(&Optional { f: None }).unwrap(), "{}");
+        assert!(serde_json::from_str::<Required>("{}")
+            .unwrap_err()
+            .to_string()
+            .contains("missing field"));
+        assert_eq!(serde_json::from_str::<Optional>("{}").unwrap().f, None);
+        assert!(!serde_json::from_str::<Defaulted>("{}").unwrap().f);
+    }
+
+    #[test]
+    fn union_member_loss_and_change_are_ignored_by_legacy_checker_pin() {
+        let reference = |name: &str| KindWrapper(Kind::Reference { reference: name.to_owned() });
+        let api = Kind::AnyOf { any_of: vec![reference("Message"), reference("Other")] };
+        let check = |rust: Kind| {
+            let mut errors = vec![];
+            check_struct_kind(&rust, &api, "f".to_owned(), "O".to_owned(), &mut errors);
+            errors
+        };
+
+        assert!(check(api.clone()).is_empty());
+        assert!(check(Kind::AnyOf { any_of: vec![reference("Message")] }).is_empty());
+        assert!(check(Kind::AnyOf { any_of: vec![reference("Message"), reference("Different")] })
+            .is_empty());
+        let errors = check(Kind::Reference { reference: "Message".to_owned() });
+        assert!(matches!(errors.as_slice(), [ApiCheckError::FieldTyDoesNotMatch { .. }]));
+    }
 }

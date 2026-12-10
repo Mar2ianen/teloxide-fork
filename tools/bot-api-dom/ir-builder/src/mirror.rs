@@ -1,15 +1,13 @@
 //! Full-coverage comparisons of the DOM IR against the two legacy
-//! inputs it replaced: `custom_v2.json` snapshot in `legacy/` (test-time schema check)
-//! and `schema.ron` (compile-time payload/requester generation).
+//! inputs it replaced: `custom_v2.json` snapshot in `legacy/` (test-time schema
+//! check) and `schema.ron` (compile-time payload/requester generation).
 //! Every divergence is pinned in a checked-in drift file; any change
 //! to a drift set fails `check` until the pin is deliberately updated
 //! with an explanation (see REPLACEMENT-READINESS.md).
 
 use crate::Diagnostic;
-use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub fn dom_wire(ty: &Value) -> String {
     match ty.get("kind").and_then(Value::as_str) {
@@ -197,147 +195,6 @@ pub fn method_mirror_drift(ir: &Value, mirror: &Value) -> BTreeSet<String> {
     drift
 }
 
-// ---- schema.ron ----
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct Schema {
-    methods: Vec<Method>,
-}
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct Method {
-    names: (String, String, String),
-    return_ty: Type,
-    #[serde(default)]
-    multipart: Vec<String>,
-    #[serde(default)]
-    params: Vec<Param>,
-}
-
-#[derive(Debug, Deserialize)]
-#[allow(dead_code)]
-struct Param {
-    name: String,
-    ty: Type,
-}
-
-#[allow(non_camel_case_types, dead_code)]
-#[derive(Debug, Clone, Deserialize, PartialEq)]
-enum Type {
-    True,
-    u8,
-    u16,
-    u32,
-    i32,
-    u64,
-    i64,
-    f64,
-    bool,
-    String,
-    Option(Box<Type>),
-    ArrayOf(Box<Type>),
-    RawTy(String),
-    Url,
-    DateTime,
-}
-
-/// (wire type, optional) — Url/DateTime are the patch_ty overrides in
-/// crates/teloxide-core/src/codegen/patch.rs (String/Integer in HTML).
-fn ron_wire(ty: &Type) -> (String, bool) {
-    match ty {
-        Type::True => ("True".into(), false),
-        Type::u8 | Type::u16 | Type::u32 | Type::i32 | Type::u64 | Type::i64 | Type::DateTime => {
-            ("Integer".into(), false)
-        }
-        Type::f64 => ("Float".into(), false),
-        Type::bool => ("Boolean".into(), false),
-        Type::String | Type::Url => ("String".into(), false),
-        Type::Option(inner) => {
-            let (w, _) = ron_wire(inner);
-            (w, true)
-        }
-        Type::ArrayOf(inner) => (format!("Array of {}", ron_wire(inner).0), false),
-        Type::RawTy(name) => {
-            if name == "Recipient" {
-                ("Integer or String".into(), false)
-            } else {
-                (name.clone(), false)
-            }
-        }
-    }
-}
-
-/// Method drift DOM IR vs schema.ron (post-patch wire view).
-pub fn ron_drift(ir: &Value, root: &Path) -> Result<BTreeSet<String>, Diagnostic> {
-    let path = root.join("crates/teloxide-core/schema.ron");
-    let text = std::fs::read_to_string(&path).map_err(|e| Diagnostic {
-        code: "E_MIRROR_READ",
-        path: path.display().to_string(),
-        message: e.to_string(),
-    })?;
-    let schema: Schema = ron::from_str(&text).map_err(|e| Diagnostic {
-        code: "E_RON_PARSE",
-        path: path.display().to_string(),
-        message: e.to_string(),
-    })?;
-    let mut drift = BTreeSet::new();
-    let ir_methods = ir["methods"].as_array().cloned().unwrap_or_default();
-    for method in &ir_methods {
-        let name = method["name"].as_str().unwrap_or("?");
-        let Some(ron) = schema.methods.iter().find(|m| m.names.0 == name) else {
-            drift.insert(format!("{name}: method absent in schema.ron"));
-            continue;
-        };
-        for arg in method["args"].as_array().cloned().unwrap_or_default() {
-            let aname = arg["name"].as_str().unwrap_or("?");
-            let key = format!("{name}.{aname}");
-            let Some(param) = ron.params.iter().find(|p| p.name == aname) else {
-                drift.insert(format!("{key}: missing param in schema.ron"));
-                continue;
-            };
-            let (rw, optional) = ron_wire(&param.ty);
-            let dom_required = arg["required"] == Value::Bool(true);
-            if dom_required == optional {
-                // required in DOM but Option in RON (or the reverse)
-                drift.insert(format!(
-                    "{key}: requiredness DOM required={dom_required} ron_optional={optional}"
-                ));
-            }
-            let expected = dom_wire(&arg["type"]);
-            if wire_set(&rw) != wire_set(&expected) {
-                drift.insert(format!("{key}: type ron={rw}, IR says {expected}"));
-            }
-        }
-        for param in &ron.params {
-            let in_ir =
-                method["args"].as_array().is_some_and(|arr| named(arr, &param.name).is_some());
-            if !in_ir {
-                drift.insert(format!(
-                    "{name}.{}: param in schema.ron but not in DOM IR",
-                    param.name
-                ));
-            }
-        }
-        let (rw, _) = ron_wire(&ron.return_ty);
-        let expected = dom_wire(&method["return_type"]);
-        if wire_set(&rw) != wire_set(&expected) {
-            drift.insert(format!("{name}<return>: type ron={rw}, IR says {expected}"));
-        }
-        let dom_mp = method["multipart"] == Value::Bool(true);
-        if dom_mp != !ron.multipart.is_empty() {
-            drift.insert(format!("{name}: multipart DOM={dom_mp} ron={:?}", ron.multipart));
-        }
-    }
-    for ron in &schema.methods {
-        if !ir_methods.iter().any(|m| m["name"].as_str() == Some(ron.names.0.as_str())) {
-            drift.insert(format!("{}: method in schema.ron but not in DOM IR", ron.names.0));
-        }
-    }
-    Ok(drift)
-}
-
 fn load_json(path: &Path) -> Result<Value, Diagnostic> {
     let text = std::fs::read_to_string(path).map_err(|e| Diagnostic {
         code: "E_MIRROR_READ",
@@ -412,27 +269,12 @@ pub fn mirror_checks(ir: &Value, root: &Path, tool_dir: &Path) -> Vec<Diagnostic
         Err(d) => errors.push(d),
     }
 
-    // Methods vs schema.ron: pinned in ron-drift.json.
-    match load_json(&tool_dir.join("ron-drift.json")) {
-        Ok(pinned_json) => {
-            let pinned: BTreeSet<String> = pinned_json
-                .as_array()
-                .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
-                .unwrap_or_default();
-            match ron_drift(ir, root) {
-                Ok(actual) => errors.extend(pin_compare("schema-ron", &actual, &pinned)),
-                Err(d) => errors.push(d),
-            }
-        }
-        Err(d) => errors.push(d),
-    }
-
     let _ = sorted_drfit;
     errors
 }
 
 /// Regenerate the two tool-local pinned drift files from current inputs.
-pub fn emit_drift_pins(ir: &Value, root: &Path, tool_dir: &Path) -> Result<(), Diagnostic> {
+pub fn emit_drift_pins(ir: &Value, _root: &Path, tool_dir: &Path) -> Result<(), Diagnostic> {
     let mirror = load_json(&tool_dir.join("legacy/custom_v2.json"))?;
     let write = |name: &str, set: &BTreeSet<String>| -> Result<(), Diagnostic> {
         let values: Vec<Value> = set.iter().map(|s| Value::String(s.clone())).collect();
@@ -444,6 +286,5 @@ pub fn emit_drift_pins(ir: &Value, root: &Path, tool_dir: &Path) -> Result<(), D
         })
     };
     write("method-mirror-drift.json", &method_mirror_drift(ir, &mirror))?;
-    write("ron-drift.json", &ron_drift(ir, root)?)?;
     Ok(())
 }

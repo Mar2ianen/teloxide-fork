@@ -1,8 +1,6 @@
 //! Credit to https://github.com/ark0f/tg-bot-api and https://github.com/ENCRYPTEDFOREVER/tg-bot-api/tree/bot_api_9_0
-use crate::codegen::project_root;
 use serde::Deserialize;
 use serde_json::Value;
-use std::fs;
 
 /// Schema side of the codegen checks, now sourced from the DOM IR
 /// (`tools/bot-api-dom/expected-ir.json`, generated from the frozen
@@ -15,9 +13,11 @@ use std::fs;
 /// snapshot under `tools/bot-api-dom/legacy/` for pinned drift
 /// comparisons in tests and the DOM lane mirrors.
 pub fn get_api_schema() -> ApiSchema {
-    let path = project_root().join("../../tools/bot-api-dom/expected-ir.json");
-    let text = fs::read_to_string(&path).unwrap();
-    let ir: Value = serde_json::from_str(&text).unwrap();
+    // Embedded canonical IR (single source with schema::get); the DOM
+    // lane CI verifies it is byte-identical to the reproducible
+    // golden in tools/bot-api-dom/.
+    let text = include_str!("../bot_api_ir.json");
+    let ir: Value = serde_json::from_str(text).unwrap();
     from_dom_ir(&ir)
 }
 

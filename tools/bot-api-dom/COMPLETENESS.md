@@ -251,6 +251,28 @@ removed from checking; `InputRichMessageMedia.media` ignored;
 schema_check tests pass, teloxide-core lib 682 pass, workspace lib
 tests pass, DOM lane check pass.
 
+## JSON-IR flip (PR1, base e713df42)
+
+`schema::get()` now lowers the embedded canonical IR
+(`src/codegen/bot_api_ir.json`, byte-identical to the DOM lane
+golden, CI `cmp`) plus `schema_overrides.json` directly to
+`Schema`; `patch_schema`/`patch_ty` apply once as before.
+`schema.ron` deleted; ir-builder candidate/ron-diff tooling and
+pins removed (single lowering implementation in teloxide-core).
+Equivalence: regeneration in base and candidate worktrees
+(`TELOXIDE_CODEGEN_WRITE=1`, pinned rustfmt) produces identical
+bytes for payloads/ (207 files), payloads.rs, requester.rs and
+local_macros.rs; repeat regeneration in candidate is stable.
+Negative controls on the embedded IR: deleting required
+`BotFullInfo.is_bot` fails the DOM subset assert; literal
+True->Boolean fails it too; dropping a union alternative
+(`ReplyParameters.chat_id`) fails the full-object drift pin;
+swapping sendMessage field order fails codegen stale-file assert
+naming `send_message.rs`. No RON in normal dependency edges
+(`cargo tree`); packaged teloxide-core builds standalone.
+Elements-kind union removal is covered by the DOM lane golden
+check, not by test_rust_objects (recorded boundary).
+
 ## Boundary / not verified
 
 - `test_rust_objects` DOM check covers the 8-field subset against

@@ -42,74 +42,9 @@ pub fn build() -> Schema {
     generate(&ir, &overrides).expect("DOM IR lowering to Schema")
 }
 
-// ---------- RON type expression parser (override table values) ----------
-
-fn parse_type_expr(input: &str) -> Result<Type, String> {
-    let mut chars = input.trim().chars().peekable();
-    let ty = parse_type_inner(&mut chars)?;
-    if chars.any(|c| !c.is_whitespace()) {
-        return Err(format!("trailing characters in type expr {input:?}"));
-    }
-    Ok(ty)
+fn decode_override_type(value: &Value) -> Result<Type, String> {
+    serde_json::from_value(value.clone()).map_err(|error| error.to_string())
 }
-
-fn parse_type_inner(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Type, String> {
-    let mut name = String::new();
-    while let Some(&c) = chars.peek() {
-        if c.is_alphanumeric() || c == '_' {
-            name.push(chars.next().unwrap());
-        } else {
-            break;
-        }
-    }
-    match name.as_str() {
-        "Option" | "ArrayOf" => {
-            expect(chars, '(')?;
-            let inner = parse_type_inner(chars)?;
-            expect(chars, ')')?;
-            Ok(if name == "Option" {
-                Type::Option(Box::new(inner))
-            } else {
-                Type::ArrayOf(Box::new(inner))
-            })
-        }
-        "RawTy" => {
-            expect(chars, '(')?;
-            expect(chars, '"')?;
-            let mut s = String::new();
-            while let Some(c) = chars.next() {
-                if c == '"' {
-                    break;
-                }
-                s.push(c);
-            }
-            expect(chars, ')')?;
-            Ok(Type::RawTy(s))
-        }
-        "True" => Ok(Type::True),
-        "u8" => Ok(Type::u8),
-        "u16" => Ok(Type::u16),
-        "u32" => Ok(Type::u32),
-        "i32" => Ok(Type::i32),
-        "u64" => Ok(Type::u64),
-        "i64" => Ok(Type::i64),
-        "f64" => Ok(Type::f64),
-        "bool" => Ok(Type::bool),
-        "String" => Ok(Type::String),
-        "Url" => Ok(Type::Url),
-        "DateTime" => Ok(Type::DateTime),
-        other => Err(format!("unknown RON type {other:?}")),
-    }
-}
-
-fn expect(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, want: char) -> Result<(), String> {
-    match chars.next() {
-        Some(c) if c == want => Ok(()),
-        other => Err(format!("expected {want:?}, found {other:?}")),
-    }
-}
-
-// ---------- DOM -> RON base mapping ----------
 
 fn dom_base(ty: &Value) -> Type {
     match ty.get("kind").and_then(Value::as_str) {
@@ -349,8 +284,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
 
         let return_ty = ov
             .get("return_ty")
-            .and_then(Value::as_str)
-            .map(parse_type_expr)
+            .map(decode_override_type)
             .transpose()
             .map_err(|e| err(e))?
             .unwrap_or_else(|| dom_base(&method["return_type"]));
@@ -372,16 +306,15 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
             let required = arg["required"] == Value::Bool(true);
             let ty = ov["param_ty"]
                 .get(&pname)
-                .and_then(Value::as_str)
-                .map(parse_type_expr)
+                .map(decode_override_type)
                 .transpose()
                 .map_err(|e| err(e))?;
             // NOTE: patch_ty is intentionally NOT applied here. The
-            // candidate file is pre-patch like the current schema.ron;
+            // candidate file is pre-patch like the historical input;
             // codegen::schema::get applies patch_ty (patch.rs) at load
             // time. Applying it here would double-apply (Url/DateTime
             // assertion in patch_types). The patch_ty table stays in
-            // ron-overrides.json as provenance for the 11 entries.
+            // schema_overrides.json as provenance for the 11 entries.
             let ty = ty.unwrap_or_else(|| {
                 let base = dom_base(&arg["type"]);
                 if required {
@@ -406,8 +339,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
             for add in adds {
                 params.push(Param {
                     name: add["name"].as_str().unwrap_or("?").to_string(),
-                    ty: parse_type_expr(add["ty"].as_str().unwrap_or("String"))
-                        .map_err(|e| err(e))?,
+                    ty: decode_override_type(&add["ty"]).map_err(|e| err(e))?,
                     descr: Doc {
                         md: add["descr"]["md"].as_str().unwrap_or("").to_string(),
                         md_links: add["descr"]["md_links"]
@@ -454,7 +386,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
     }
 
     // Synthetic teloxide-only methods (sibling Inline splits, aliases):
-    // verbatim data from ron-overrides.json, no HTML source exists.
+    // verbatim data from schema_overrides.json, no HTML source exists.
     if let Some(synthetic) = overrides["synthetic_methods"].as_object() {
         let mut names: Vec<&String> = synthetic.keys().collect();
         names.sort();
@@ -481,7 +413,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
                 .map(|p| {
                     Ok(Param {
                         name: p["name"].as_str().unwrap_or("?").to_string(),
-                        ty: parse_type_expr(p["ty"].as_str().unwrap_or("String"))?,
+                        ty: decode_override_type(&p["ty"])?,
                         descr: doc_of(&p["descr"]),
                     })
                 })
@@ -489,8 +421,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
                 .map_err(|e| err(e))?;
             methods.push(Method {
                 names: (str_at(0), str_at(1), str_at(2)),
-                return_ty: parse_type_expr(spec["return_ty"].as_str().unwrap_or("True"))
-                    .map_err(|e| err(e))?,
+                return_ty: decode_override_type(&spec["return_ty"]).map_err(|e| err(e))?,
                 doc: doc_of(&spec["doc"]),
                 tg_doc: spec["tg_doc"].as_str().unwrap_or("").to_string(),
                 tg_category: spec["tg_category"].as_str().unwrap_or("").to_string(),
@@ -518,4 +449,16 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
     };
 
     Ok(Schema { api_version, methods, tg_categories })
+}
+
+#[test]
+fn type_overrides_require_structured_json_for_non_scalar_types() {
+    let literal = serde_json::json!({"Option": {"RawTy": "TargetMessage"}});
+    assert_eq!(
+        decode_override_type(&literal).unwrap(),
+        Type::Option(Box::new(Type::RawTy("TargetMessage".into())))
+    );
+    let legacy = serde_json::json!(r#"Option(RawTy("TargetMessage"))"#);
+    assert!(decode_override_type(&legacy).is_err());
+    assert!(decode_override_type(&Value::Null).is_err());
 }

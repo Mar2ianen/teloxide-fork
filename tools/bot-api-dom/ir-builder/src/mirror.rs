@@ -1,15 +1,13 @@
 //! Full-coverage comparisons of the DOM IR against the two legacy
-//! inputs it replaced: `custom_v2.json` snapshot in `legacy/` (test-time schema check)
-//! and `schema.ron` (compile-time payload/requester generation).
+//! inputs it replaced: `custom_v2.json` snapshot in `legacy/` (test-time schema
+//! check) and `schema.ron` (compile-time payload/requester generation).
 //! Every divergence is pinned in a checked-in drift file; any change
 //! to a drift set fails `check` until the pin is deliberately updated
 //! with an explanation (see REPLACEMENT-READINESS.md).
 
 use crate::Diagnostic;
-use serde::Deserialize;
 use serde_json::Value;
-use std::collections::BTreeSet;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub fn dom_wire(ty: &Value) -> String {
     match ty.get("kind").and_then(Value::as_str) {
@@ -276,7 +274,7 @@ pub fn mirror_checks(ir: &Value, root: &Path, tool_dir: &Path) -> Vec<Diagnostic
 }
 
 /// Regenerate the two tool-local pinned drift files from current inputs.
-pub fn emit_drift_pins(ir: &Value, root: &Path, tool_dir: &Path) -> Result<(), Diagnostic> {
+pub fn emit_drift_pins(ir: &Value, _root: &Path, tool_dir: &Path) -> Result<(), Diagnostic> {
     let mirror = load_json(&tool_dir.join("legacy/custom_v2.json"))?;
     let write = |name: &str, set: &BTreeSet<String>| -> Result<(), Diagnostic> {
         let values: Vec<Value> = set.iter().map(|s| Value::String(s.clone())).collect();

@@ -339,6 +339,12 @@ struct Reservation {
     until: Instant,
     queue: VecDeque<CandidateRef>,
     stale: usize,
+    /// Head popped from `queue` by the latest expiry promotion. If
+    /// that candidate is re-parked by a Reserved verdict in the same
+    /// pass (the re-armed reservation still names the departed
+    /// owner), it must return to the front of the queue, not rotate
+    /// behind the remaining parked candidates (#373 succession).
+    promoted: Option<CandidateRef>,
 }
 
 /// The verdict of the admission check for one candidate.
@@ -1391,6 +1397,7 @@ impl SchedulerState {
                                 job.parked_in = None;
                             }
                         }
+                        reservation.promoted = Some(reference);
                         Some(reference)
                     }
                     None => {
@@ -1599,7 +1606,13 @@ impl SchedulerState {
                     if let Some(window) = reserve {
                         let reservation =
                             self.reservations.entry(window.clone()).or_insert_with(|| {
-                                Reservation { owner: None, until, queue: VecDeque::new(), stale: 0 }
+                                Reservation {
+                                    owner: None,
+                                    until,
+                                    queue: VecDeque::new(),
+                                    stale: 0,
+                                    promoted: None,
+                                }
                             });
                         if until > reservation.until || reservation.owner.is_none() {
                             reservation.until = until;
@@ -1619,7 +1632,11 @@ impl SchedulerState {
                     let window = self.reservation_window(&candidate, now);
                     let reference = self.reference_of(&candidate);
                     if let Some(reservation) = self.reservations.get_mut(&window) {
-                        reservation.queue.push_back(reference);
+                        if reservation.promoted == Some(reference) {
+                            reservation.queue.push_front(reference);
+                        } else {
+                            reservation.queue.push_back(reference);
+                        }
                         if let CandidateRef::Job(job_id) = reference {
                             if let Some(job) = self.jobs.get_mut(&job_id) {
                                 job.parked_in = Some(window);
@@ -4958,5 +4975,80 @@ mod tests {
         let next =
             fifo(&mut s, meta(OutboundScope::Chat(chat), None, OutboundPriority::NORMAL), later);
         assert_eq!(jobs(&s.grant_ready(later)), vec![next]);
+    }
+
+    #[test]
+    fn reservation_succession_preserves_fifo_for_equal_priority() {
+        // #373 minimal trace: paced admission (tick after each
+        // enqueue, as the actor does) of four NORMAL chat-1 jobs on
+        // cap-1 global+chat windows. Job 0 grants, job 1 blocks and
+        // reserves, jobs 2/3 park. FIFO within equal priority must
+        // hold across reservation successions: [0, 1, 2, 3]. Before
+        // the promoted-head re-park fix, the promoted head
+        // was re-parked behind job 3 and grants were [0, 1, 3, 2].
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let mut expected: Vec<Vec<JobId>> = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            let job = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+            ids.push(job);
+            expected.push(jobs(&s.grant_ready(t0)));
+        }
+        assert_eq!(expected, vec![vec![ids[0]], vec![], vec![], vec![]]);
+
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![ids[1]]);
+        let t2 = t1 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t2)), vec![ids[2]]);
+        let t3 = t2 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t3)), vec![ids[3]]);
+    }
+
+    #[test]
+    fn reservation_promoted_head_competes_by_priority_at_expiry() {
+        // Heavy reservation owner keeps the window while full; at
+        // expiry the promoted queue head (CRITICAL) competes by
+        // priority and wins the freed slot, the heavy job grants at
+        // the next expiry. Ownership transfer at promotion must not
+        // change this ordering.
+        let limits = OutboundLimits {
+            global: vec![WindowLimit::new(2, Duration::from_secs(1))],
+            chat: Vec::new(),
+        };
+        let mut s = scheduler(limits, aging());
+        let t0 = base();
+        let weighted =
+            |scope: OutboundScope, priority: OutboundPriority, weight: u32| OutboundMeta {
+                scope,
+                lane: None,
+                class: OutboundClass::new(0),
+                priority,
+                weight: NonZeroU32::new(weight).unwrap(),
+            };
+        let j1 = fifo(
+            &mut s,
+            weighted(OutboundScope::Chat(OutboundChatKey::id(1)), OutboundPriority::NORMAL, 1),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![j1]);
+        let j2 = fifo(
+            &mut s,
+            weighted(OutboundScope::Chat(OutboundChatKey::id(1)), OutboundPriority::NORMAL, 2),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), Vec::<JobId>::new());
+        let j3 = fifo(
+            &mut s,
+            weighted(OutboundScope::Chat(OutboundChatKey::id(2)), OutboundPriority::CRITICAL, 1),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), Vec::<JobId>::new());
+
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![j3]);
+        let t2 = t1 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t2)), vec![j2]);
     }
 }

@@ -110,23 +110,45 @@ enum TerminalFailure {
 
 enum TerminalOutcome<T, E> {
     Success(T),
-    Backend(E),
+    /// Backend failure with its classification carried in the variant
+    /// (#263) — the disposition is constructed at the failure site, so
+    /// correlation with a separately-threaded variable cannot drift.
+    Backend {
+        error: E,
+        disposition: DrafterErrorDisposition,
+    },
     RateLimiter(DrafterAcquireError),
-    Synthetic(TerminalFailure),
+    Synthetic {
+        failure: TerminalFailure,
+        disposition: DrafterErrorDisposition,
+    },
 }
 
-fn terminal_delivery_certainty<T, E>(
-    outcome: &TerminalOutcome<T, E>,
-    disposition: Option<&DrafterErrorDisposition>,
-) -> Option<DeliveryCertainty> {
+impl<T, E> TerminalOutcome<T, E> {
+    /// The final failure disposition carried by this outcome, if any.
+    /// `RateLimiter` outcomes carry none by construction (no backend
+    /// error was classified); retry-history disposition for the final
+    /// error event is tracked separately by the caller.
+    fn disposition(&self) -> Option<DrafterErrorDisposition> {
+        match self {
+            TerminalOutcome::Backend { disposition, .. }
+            | TerminalOutcome::Synthetic { disposition, .. } => Some(*disposition),
+            TerminalOutcome::Success(_) | TerminalOutcome::RateLimiter(_) => None,
+        }
+    }
+}
+
+fn terminal_delivery_certainty<T, E>(outcome: &TerminalOutcome<T, E>) -> Option<DeliveryCertainty> {
     match outcome {
         TerminalOutcome::Success(_) => None,
-        TerminalOutcome::Backend(_) => disposition.map(|value| value.delivery),
+        TerminalOutcome::Backend { disposition, .. } => Some(disposition.delivery),
         TerminalOutcome::RateLimiter(_) => Some(DeliveryCertainty::NotAttempted),
-        TerminalOutcome::Synthetic(TerminalFailure::RequestTimeout) => {
+        TerminalOutcome::Synthetic { failure: TerminalFailure::RequestTimeout, .. } => {
             Some(DeliveryCertainty::Unknown)
         }
-        TerminalOutcome::Synthetic(TerminalFailure::Deadline(delivery)) => Some(*delivery),
+        TerminalOutcome::Synthetic { failure: TerminalFailure::Deadline(delivery), .. } => {
+            Some(*delivery)
+        }
     }
 }
 

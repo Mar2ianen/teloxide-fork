@@ -253,10 +253,13 @@ mod tests {
     }
     /// A dialogue whose `Clone` blocks until released, so tests can
     /// observe whether an unrelated chat id can progress meanwhile.
+    type CloneGate =
+        Arc<(ProbeMutex<Option<std::sync::mpsc::Receiver<()>>>, std::sync::mpsc::Sender<()>)>;
+
     #[derive(Debug)]
     struct BlockingClone {
         value: u8,
-        gate: Arc<(ProbeMutex<Option<std::sync::mpsc::Receiver<()>>>, std::sync::mpsc::Sender<()>)>,
+        gate: CloneGate,
     }
 
     impl Clone for BlockingClone {

@@ -448,6 +448,11 @@ pub enum OutboundCompletion {
 pub struct AgingPolicy {
     /// One full quantum of waiting raises the effective priority by one
     /// level.
+    ///
+    /// Aging arithmetic is checked (`u128` nanoseconds); a promotion
+    /// wake-up whose instant is not representable (centuries-scale
+    /// quanta) is simply not scheduled, instead of wrapping to a
+    /// premature promotion.
     pub quantum: Duration,
     /// Maximum number of levels the effective priority can be raised.
     ///

@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
-
+- Outbound aging now uses one checked u128 policy for effective\n  priority and promotion wake-ups, so centuries-scale quanta are no\n  longer truncated to premature wake-ups (or overflow panics).\n
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies

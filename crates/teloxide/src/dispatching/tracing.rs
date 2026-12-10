@@ -280,4 +280,30 @@ mod tests {
             });
         assert_message_interest_and_dependencies(handler).await;
     }
+    #[tokio::test]
+    async fn wrapper_cancellation_drops_factory_and_handler_futures() {
+        use std::time::Duration;
+
+        // Cancellation while the async span factory is still pending:
+        // dropping the dispatch future drops the factory future cleanly.
+        let handler: UpdateHandler<()> = dptree::endpoint(|_: u32| async { Ok(()) });
+        let handler = handler
+            .instrument_with_async(|_: bool| async move { std::future::pending::<Span>().await });
+        let result =
+            tokio::time::timeout(Duration::from_millis(50), handler.dispatch(deps![true, 9_u32]))
+                .await;
+        assert!(result.is_err(), "factory cancellation must time out, not complete");
+
+        // Cancellation while the wrapped handler itself is pending: the
+        // instrumented handler future drops without panicking or hanging.
+        let handler: UpdateHandler<()> =
+            dptree::endpoint(
+                |_: u32| async move { std::future::pending::<Result<(), ()>>().await },
+            );
+        let handler = handler.instrument_with(|_: bool| Span::none());
+        let result =
+            tokio::time::timeout(Duration::from_millis(50), handler.dispatch(deps![true, 9_u32]))
+                .await;
+        assert!(result.is_err(), "handler cancellation must time out, not complete");
+    }
 }

@@ -152,6 +152,34 @@ async fn erased_requester_forwards_identically() {
 
 #[cfg(feature = "erased")]
 #[tokio::test]
+async fn erased_forward_message_preserves_distinct_chat_ids() {
+    // Mutation-catalog pin (#377, class: wrong field identity in erased
+    // forwarding): destination and source chat ids use the same type,
+    // so swapping them compiles — only the exact wire values catch it.
+    use teloxide_core::{
+        requests::RequesterExt,
+        types::{ChatId, MessageId},
+    };
+
+    let (url, rx, server) = spawn_server(2, false);
+    let bot = bot_at(url);
+    bot.forward_message(ChatId(7), ChatId(9), MessageId(42)).await.unwrap();
+    RequesterExt::erase(bot.clone())
+        .forward_message(ChatId(7), ChatId(9), MessageId(42))
+        .await
+        .unwrap();
+    let direct_raw = recv_request(&rx);
+    let erased_raw = recv_request(&rx);
+    server.join().unwrap();
+
+    let expected = json!({ "chat_id": 7, "from_chat_id": 9, "message_id": 42 });
+    assert_eq!(request_json_body(&direct_raw), expected);
+    assert_eq!(request_json_body(&erased_raw), expected);
+    assert!(request_path(&erased_raw).to_ascii_lowercase().ends_with("/forwardmessage"));
+}
+
+#[cfg(feature = "erased")]
+#[tokio::test]
 async fn erased_requester_forwards_no_param_and_optionals() {
     use teloxide_core::{
         requests::RequesterExt,

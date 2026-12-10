@@ -58,7 +58,9 @@
       "md_links": {}
      },
      "name": "target",
-     "ty": "RawTy(\"TargetMessage\")"
+     "ty": {
+      "RawTy": "TargetMessage"
+     }
     }
    ],
    "drop": [
@@ -104,22 +106,30 @@
  "methods": {
   "addStickerToSet": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#addstickertoset"
   },
   "answerCallbackQuery": {
    "param_ty": {
-    "cache_time": "Option(u32)",
-    "callback_query_id": "RawTy(\"CallbackQueryId\")"
+    "cache_time": {
+     "Option": "u32"
+    },
+    "callback_query_id": {
+     "RawTy": "CallbackQueryId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#answercallbackquery"
   },
   "answerChatJoinRequestQuery": {
    "param_ty": {
-    "result": "RawTy(\"ChatJoinRequestQueryResult\")"
+    "result": {
+     "RawTy": "ChatJoinRequestQueryResult"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#answerchatjoinrequestquery"
@@ -137,8 +147,12 @@
     "results"
    ],
    "param_ty": {
-    "cache_time": "Option(u32)",
-    "inline_query_id": "RawTy(\"InlineQueryId\")"
+    "cache_time": {
+     "Option": "u32"
+    },
+    "inline_query_id": {
+     "RawTy": "InlineQueryId"
+    }
    },
    "tg_category": "Inline Mode",
    "tg_doc": "https://core.telegram.org/bots/api#answerinlinequery",
@@ -146,14 +160,18 @@
   },
   "answerPreCheckoutQuery": {
    "param_ty": {
-    "pre_checkout_query_id": "RawTy(\"PreCheckoutQueryId\")"
+    "pre_checkout_query_id": {
+     "RawTy": "PreCheckoutQueryId"
+    }
    },
    "tg_category": "Payments",
    "tg_doc": "https://core.telegram.org/bots/api#answerprecheckoutquery"
   },
   "answerShippingQuery": {
    "param_ty": {
-    "shipping_query_id": "RawTy(\"ShippingQueryId\")"
+    "shipping_query_id": {
+     "RawTy": "ShippingQueryId"
+    }
    },
    "tg_category": "Payments",
    "tg_doc": "https://core.telegram.org/bots/api#answershippingquery"
@@ -172,34 +190,54 @@
   },
   "approveChatJoinRequest": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#approvechatjoinrequest"
   },
   "approveSuggestedPost": {
    "param_ty": {
-    "chat_id": "RawTy(\"ChatId\")",
-    "message_id": "RawTy(\"MessageId\")",
-    "send_date": "Option(u64)"
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "send_date": {
+     "Option": "u64"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#approvesuggestedpost"
   },
   "banChatMember": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "until_date": "Option(u64)",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "until_date": {
+     "Option": "u64"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#banchatmember"
   },
   "banChatSenderChat": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "sender_chat_id": "RawTy(\"ChatId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "sender_chat_id": {
+     "RawTy": "ChatId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#banchatsenderchat"
@@ -210,65 +248,129 @@
   },
   "closeForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_thread_id": "RawTy(\"ThreadId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#closeforumtopic"
   },
   "closeGeneralForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#closegeneralforumtopic"
   },
   "convertGiftToStars": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "owned_gift_id": "RawTy(\"OwnedGiftId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#convertgifttostars"
   },
   "copyMessage": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "from_chat_id": "RawTy(\"Recipient\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_id": "RawTy(\"MessageId\")",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "video_start_timestamp": "Option(RawTy(\"Seconds\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "video_start_timestamp": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#copymessage"
   },
   "copyMessages": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "from_chat_id": "RawTy(\"Recipient\")",
-    "message_ids": "ArrayOf(RawTy(\"MessageId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#copymessages"
   },
   "createChatInviteLink": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "member_limit": "Option(u32)"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "member_limit": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#createchatinvitelink"
   },
   "createChatSubscriptionInviteLink": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "subscription_period": "RawTy(\"Seconds\")",
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "subscription_period": {
+     "RawTy": "Seconds"
+    },
     "subscription_price": "u32"
    },
    "tg_category": "Available methods",
@@ -276,128 +378,226 @@
   },
   "createForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "icon_color": "Option(RawTy(\"Rgb\"))",
-    "icon_custom_emoji_id": "Option(RawTy(\"CustomEmojiId\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "icon_color": {
+     "Option": {
+      "RawTy": "Rgb"
+     }
+    },
+    "icon_custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#createforumtopic"
   },
   "createInvoiceLink": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "max_tip_amount": "Option(u32)",
-    "photo_height": "Option(u32)",
-    "photo_size": "Option(u32)",
-    "photo_width": "Option(u32)",
-    "subscription_period": "Option(RawTy(\"Seconds\"))",
-    "suggested_tip_amounts": "Option(ArrayOf(u32))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "max_tip_amount": {
+     "Option": "u32"
+    },
+    "photo_height": {
+     "Option": "u32"
+    },
+    "photo_size": {
+     "Option": "u32"
+    },
+    "photo_width": {
+     "Option": "u32"
+    },
+    "subscription_period": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    },
+    "suggested_tip_amounts": {
+     "Option": {
+      "ArrayOf": "u32"
+     }
+    }
    },
    "tg_category": "Payments",
    "tg_doc": "https://core.telegram.org/bots/api#createinvoicelink"
   },
   "createNewStickerSet": {
    "param_ty": {
-    "sticker_type": "Option(RawTy(\"StickerType\"))",
-    "user_id": "RawTy(\"UserId\")"
+    "sticker_type": {
+     "Option": {
+      "RawTy": "StickerType"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#createnewstickerset"
   },
   "declineChatJoinRequest": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#declinechatjoinrequest"
   },
   "declineSuggestedPost": {
    "param_ty": {
-    "chat_id": "RawTy(\"ChatId\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#declinesuggestedpost"
   },
   "deleteAllMessageReactions": {
    "param_ty": {
-    "actor_chat_id": "Option(RawTy(\"ChatId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "Option(RawTy(\"UserId\"))"
+    "actor_chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "Option": {
+      "RawTy": "UserId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#deleteallmessagereactions"
   },
   "deleteBusinessAccountGift": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "owned_gift_id": "RawTy(\"OwnedGiftId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#deletebusinessaccountgift"
   },
   "deleteBusinessMessages": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "message_ids": "ArrayOf(RawTy(\"MessageId\"))"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#deletebusinessmessages"
   },
   "deleteChatPhoto": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#deletechatphoto"
   },
   "deleteChatStickerSet": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#deletechatstickerset"
   },
   "deleteEphemeralMessage": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "ephemeral_message_id": "i32",
-    "receiver_user_id": "RawTy(\"UserId\")"
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#deleteephemeralmessage"
   },
   "deleteForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_thread_id": "RawTy(\"ThreadId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#deleteforumtopic"
   },
   "deleteMessage": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#deletemessage"
   },
   "deleteMessageReaction": {
    "param_ty": {
-    "actor_chat_id": "Option(RawTy(\"ChatId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")",
-    "user_id": "Option(RawTy(\"UserId\"))"
+    "actor_chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "user_id": {
+     "Option": {
+      "RawTy": "UserId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#deletemessagereaction"
   },
   "deleteMessages": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_ids": "ArrayOf(RawTy(\"MessageId\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#deletemessages"
@@ -416,8 +616,12 @@
   },
   "deleteStory": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "story_id": "RawTy(\"StoryId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "story_id": {
+     "RawTy": "StoryId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#deletestory"
@@ -428,25 +632,39 @@
   },
   "editChatInviteLink": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "member_limit": "Option(u32)"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "member_limit": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#editchatinvitelink"
   },
   "editChatSubscriptionInviteLink": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#editchatsubscriptioninvitelink"
   },
   "editEphemeralMessageCaption": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "ephemeral_message_id": "i32",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "receiver_user_id": "RawTy(\"UserId\")"
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagecaption"
@@ -456,28 +674,44 @@
     "media"
    ],
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "ephemeral_message_id": "i32",
-    "receiver_user_id": "RawTy(\"UserId\")"
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagemedia"
   },
   "editEphemeralMessageReplyMarkup": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "ephemeral_message_id": "i32",
-    "receiver_user_id": "RawTy(\"UserId\")"
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagereplymarkup"
   },
   "editEphemeralMessageText": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "ephemeral_message_id": "i32",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "receiver_user_id": "RawTy(\"UserId\")"
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagetext",
@@ -485,75 +719,151 @@
   },
   "editForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "icon_custom_emoji_id": "Option(RawTy(\"CustomEmojiId\"))",
-    "message_thread_id": "RawTy(\"ThreadId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "icon_custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#editforumtopic"
   },
   "editGeneralForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#editgeneralforumtopic"
   },
   "editMessageCaption": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
    },
-   "return_ty": "RawTy(\"Message\")",
+   "return_ty": {
+    "RawTy": "Message"
+   },
    "sibling": "editMessageCaptionInline",
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editmessagecaption"
   },
   "editMessageChecklist": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "chat_id": "RawTy(\"ChatId\")",
-    "message_id": "RawTy(\"MessageId\")",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editmessagechecklist"
   },
   "editMessageLiveLocation": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "heading": "Option(u16)",
-    "live_period": "Option(RawTy(\"LivePeriod\"))",
-    "message_id": "RawTy(\"MessageId\")",
-    "proximity_alert_radius": "Option(u32)",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "heading": {
+     "Option": "u16"
+    },
+    "live_period": {
+     "Option": {
+      "RawTy": "LivePeriod"
+     }
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "proximity_alert_radius": {
+     "Option": "u32"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
-   "return_ty": "RawTy(\"Message\")",
+   "return_ty": {
+    "RawTy": "Message"
+   },
    "sibling": "editMessageLiveLocationInline",
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#editmessagelivelocation"
   },
   "editMessageMedia": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
-   "return_ty": "RawTy(\"Message\")",
+   "return_ty": {
+    "RawTy": "Message"
+   },
    "sibling": "editMessageMediaInline",
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editmessagemedia"
   },
   "editMessageReplyMarkup": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
-   "return_ty": "RawTy(\"Message\")",
+   "return_ty": {
+    "RawTy": "Message"
+   },
    "sibling": "editMessageReplyMarkupInline",
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editmessagereplymarkup"
@@ -563,13 +873,27 @@
     "rich_message"
    ],
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
     "text": "String"
    },
-   "return_ty": "RawTy(\"Message\")",
+   "return_ty": {
+    "RawTy": "Message"
+   },
    "sibling": "editMessageTextInline",
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editmessagetext",
@@ -577,8 +901,12 @@
   },
   "editMessageWidgetData": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
    "sibling": "editMessageWidgetDataInline",
    "tg_category": "Available methods",
@@ -590,48 +918,100 @@
   },
   "editStory": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "story_id": "RawTy(\"StoryId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "story_id": {
+     "RawTy": "StoryId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#editstory"
   },
   "editUserStarSubscription": {
    "param_ty": {
-    "telegram_payment_charge_id": "RawTy(\"TelegramTransactionId\")",
-    "user_id": "RawTy(\"UserId\")"
+    "telegram_payment_charge_id": {
+     "RawTy": "TelegramTransactionId"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Payments",
    "tg_doc": "https://core.telegram.org/bots/api#edituserstarsubscription"
   },
   "exportChatInviteLink": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#exportchatinvitelink"
   },
   "forwardMessage": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "from_chat_id": "RawTy(\"Recipient\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_id": "RawTy(\"MessageId\")",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "video_start_timestamp": "Option(RawTy(\"Seconds\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "video_start_timestamp": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#forwardmessage"
   },
   "forwardMessages": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "from_chat_id": "RawTy(\"Recipient\")",
-    "message_ids": "ArrayOf(RawTy(\"MessageId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#forwardmessages"
@@ -642,59 +1022,81 @@
   },
   "getBusinessAccountGifts": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "limit": "Option(u8)"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "limit": {
+     "Option": "u8"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#getbusinessaccountgifts"
   },
   "getBusinessAccountStarBalance": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#getbusinessaccountstarbalance"
   },
   "getBusinessConnection": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getbusinessconnection"
   },
   "getChat": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getchat"
   },
   "getChatAdministrators": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getchatadministrators"
   },
   "getChatGifts": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "limit": "Option(u8)"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "limit": {
+     "Option": "u8"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getchatgifts"
   },
   "getChatMember": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getchatmember"
   },
   "getChatMemberCount": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "return_ty": "u32",
    "tg_category": "Available methods",
@@ -702,7 +1104,11 @@
   },
   "getChatMenuButton": {
    "param_ty": {
-    "chat_id": "Option(RawTy(\"ChatId\"))"
+    "chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getchatmenubutton"
@@ -713,14 +1119,20 @@
   },
   "getCustomEmojiStickers": {
    "param_ty": {
-    "custom_emoji_ids": "ArrayOf(RawTy(\"CustomEmojiId\"))"
+    "custom_emoji_ids": {
+     "ArrayOf": {
+      "RawTy": "CustomEmojiId"
+     }
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#getcustomemojistickers"
   },
   "getFile": {
    "param_ty": {
-    "file_id": "RawTy(\"FileId\")"
+    "file_id": {
+     "RawTy": "FileId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getfile"
@@ -731,21 +1143,27 @@
   },
   "getGameHighScores": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Games",
    "tg_doc": "https://core.telegram.org/bots/api#getgamehighscores"
   },
   "getManagedBotAccessSettings": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getmanagedbotaccesssettings"
   },
   "getManagedBotToken": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getmanagedbottoken"
@@ -780,8 +1198,12 @@
   },
   "getStarTransactions": {
    "param_ty": {
-    "limit": "Option(u8)",
-    "offset": "Option(u32)"
+    "limit": {
+     "Option": "u8"
+    },
+    "offset": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Payments",
    "tg_doc": "https://core.telegram.org/bots/api#getstartransactions"
@@ -796,25 +1218,43 @@
   },
   "getUpdates": {
    "param_ty": {
-    "allowed_updates": "Option(ArrayOf(RawTy(\"AllowedUpdate\")))",
-    "limit": "Option(u8)",
-    "timeout": "Option(u32)"
+    "allowed_updates": {
+     "Option": {
+      "ArrayOf": {
+       "RawTy": "AllowedUpdate"
+      }
+     }
+    },
+    "limit": {
+     "Option": "u8"
+    },
+    "timeout": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Getting updates",
    "tg_doc": "https://core.telegram.org/bots/api#getupdates"
   },
   "getUserChatBoosts": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getuserchatboosts"
   },
   "getUserGifts": {
    "param_ty": {
-    "limit": "Option(u8)",
-    "user_id": "RawTy(\"UserId\")"
+    "limit": {
+     "Option": "u8"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getusergifts"
@@ -822,25 +1262,39 @@
   "getUserPersonalChatMessages": {
    "param_ty": {
     "limit": "u8",
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getuserpersonalchatmessages"
   },
   "getUserProfileAudios": {
    "param_ty": {
-    "limit": "Option(u8)",
-    "offset": "Option(u32)",
-    "user_id": "RawTy(\"UserId\")"
+    "limit": {
+     "Option": "u8"
+    },
+    "offset": {
+     "Option": "u32"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getuserprofileaudios"
   },
   "getUserProfilePhotos": {
    "param_ty": {
-    "limit": "Option(u8)",
-    "offset": "Option(u32)",
-    "user_id": "RawTy(\"UserId\")"
+    "limit": {
+     "Option": "u8"
+    },
+    "offset": {
+     "Option": "u32"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#getuserprofilephotos"
@@ -853,22 +1307,32 @@
    "param_ty": {
     "month_count": "u8",
     "star_count": "u32",
-    "text_parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "user_id": "RawTy(\"UserId\")"
+    "text_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#giftpremiumsubscription"
   },
   "hideGeneralForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#hidegeneralforumtopic"
   },
   "leaveChat": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#leavechat"
@@ -879,57 +1343,91 @@
   },
   "pinChatMessage": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#pinchatmessage"
   },
   "postStory": {
    "param_ty": {
-    "active_period": "RawTy(\"Seconds\")",
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))"
+    "active_period": {
+     "RawTy": "Seconds"
+    },
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#poststory"
   },
   "promoteChatMember": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#promotechatmember"
   },
   "readBusinessMessage": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "chat_id": "RawTy(\"ChatId\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#readbusinessmessage"
   },
   "refundStarPayment": {
    "param_ty": {
-    "telegram_payment_charge_id": "RawTy(\"TelegramTransactionId\")",
-    "user_id": "RawTy(\"UserId\")"
+    "telegram_payment_charge_id": {
+     "RawTy": "TelegramTransactionId"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Payments",
    "tg_doc": "https://core.telegram.org/bots/api#refundstarpayment"
   },
   "removeBusinessAccountProfilePhoto": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#removebusinessaccountprofilephoto"
   },
   "removeChatVerification": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#removechatverification"
@@ -940,62 +1438,90 @@
   },
   "removeUserVerification": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#removeuserverification"
   },
   "reopenForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_thread_id": "RawTy(\"ThreadId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#reopenforumtopic"
   },
   "reopenGeneralForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#reopengeneralforumtopic"
   },
   "replaceManagedBotToken": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#replacemanagedbottoken"
   },
   "replaceStickerInSet": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#replacestickerinset"
   },
   "repostStory": {
    "param_ty": {
-    "active_period": "RawTy(\"Seconds\")",
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "from_chat_id": "RawTy(\"ChatId\")",
-    "from_story_id": "RawTy(\"StoryId\")"
+    "active_period": {
+     "RawTy": "Seconds"
+    },
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "from_chat_id": {
+     "RawTy": "ChatId"
+    },
+    "from_story_id": {
+     "RawTy": "StoryId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#repoststory"
   },
   "restrictChatMember": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "until_date": "Option(u64)",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "until_date": {
+     "Option": "u64"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#restrictchatmember"
   },
   "revokeChatInviteLink": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#revokechatinvitelink"
@@ -1005,7 +1531,9 @@
     "result"
    ],
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Inline Mode",
    "tg_doc": "https://core.telegram.org/bots/api#savepreparedinlinemessage",
@@ -1013,25 +1541,67 @@
   },
   "savePreparedKeyboardButton": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#savepreparedkeyboardbutton"
   },
   "sendAnimation": {
    "param_ty": {
-    "animation": "RawTy(\"InputFile\")",
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "duration": "Option(u32)",
-    "height": "Option(u32)",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "thumbnail": "Option(RawTy(\"InputFile\"))",
-    "width": "Option(u32)"
+    "animation": {
+     "RawTy": "InputFile"
+    },
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "height": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "width": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendanimation",
@@ -1039,16 +1609,52 @@
   },
   "sendAudio": {
    "param_ty": {
-    "audio": "RawTy(\"InputFile\")",
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "duration": "Option(u32)",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "thumbnail": "Option(RawTy(\"InputFile\"))"
+    "audio": {
+     "RawTy": "InputFile"
+    },
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendaudio",
@@ -1056,10 +1662,22 @@
   },
   "sendChatAction": {
    "param_ty": {
-    "action": "RawTy(\"ChatAction\")",
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))"
+    "action": {
+     "RawTy": "ChatAction"
+    },
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendchataction"
@@ -1073,22 +1691,58 @@
   },
   "sendChecklist": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "chat_id": "RawTy(\"ChatId\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendchecklist"
   },
   "sendContact": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendcontact",
@@ -1096,28 +1750,88 @@
   },
   "sendDice": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "emoji": "Option(RawTy(\"DiceEmoji\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "emoji": {
+     "Option": {
+      "RawTy": "DiceEmoji"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#senddice"
   },
   "sendDocument": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "document": "RawTy(\"InputFile\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "thumbnail": "Option(RawTy(\"InputFile\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "document": {
+     "RawTy": "InputFile"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#senddocument",
@@ -1125,20 +1839,46 @@
   },
   "sendGame": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"ChatId\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Games",
    "tg_doc": "https://core.telegram.org/bots/api#sendgame"
   },
   "sendGift": {
    "param_ty": {
-    "gift_id": "RawTy(\"GiftId\")",
-    "text_parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "user_id": "RawTy(\"UserId\")"
+    "gift_id": {
+     "RawTy": "GiftId"
+    },
+    "text_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "sibling": "sendGiftChat",
    "tg_category": "Stickers",
@@ -1146,30 +1886,88 @@
   },
   "sendInvoice": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "max_tip_amount": "Option(u32)",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "photo_height": "Option(u32)",
-    "photo_size": "Option(u32)",
-    "photo_width": "Option(u32)",
-    "suggested_tip_amounts": "Option(ArrayOf(u32))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "max_tip_amount": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "photo_height": {
+     "Option": "u32"
+    },
+    "photo_size": {
+     "Option": "u32"
+    },
+    "photo_width": {
+     "Option": "u32"
+    },
+    "suggested_tip_amounts": {
+     "Option": {
+      "ArrayOf": "u32"
+     }
+    }
    },
    "tg_category": "Payments",
    "tg_doc": "https://core.telegram.org/bots/api#sendinvoice"
   },
   "sendLivePhoto": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "live_photo": "RawTy(\"InputFile\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "photo": "RawTy(\"InputFile\")",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "live_photo": {
+     "RawTy": "InputFile"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "photo": {
+     "RawTy": "InputFile"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendlivephoto",
@@ -1177,15 +1975,47 @@
   },
   "sendLocation": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "heading": "Option(u16)",
-    "live_period": "Option(RawTy(\"LivePeriod\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "proximity_alert_radius": "Option(u32)",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "heading": {
+     "Option": "u16"
+    },
+    "live_period": {
+     "Option": {
+      "RawTy": "LivePeriod"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "proximity_alert_radius": {
+     "Option": "u32"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendlocation",
@@ -1193,25 +2023,75 @@
   },
   "sendMediaGroup": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "media": "ArrayOf(RawTy(\"InputMedia\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "media": {
+     "ArrayOf": {
+      "RawTy": "InputMedia"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendmediagroup"
   },
   "sendMessage": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendmessage",
@@ -1219,10 +2099,20 @@
   },
   "sendMessageDraft": {
    "param_ty": {
-    "chat_id": "RawTy(\"UserId\")",
+    "chat_id": {
+     "RawTy": "UserId"
+    },
     "draft_id": "i32",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))"
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendmessagedraft",
@@ -1230,12 +2120,34 @@
   },
   "sendPaidMedia": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
     "star_count": "u32"
    },
    "tg_category": "Available methods",
@@ -1243,14 +2155,44 @@
   },
   "sendPhoto": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "photo": "RawTy(\"InputFile\")",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "photo": {
+     "RawTy": "InputFile"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendphoto",
@@ -1258,18 +2200,60 @@
   },
   "sendPoll": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "close_date": "Option(u64)",
-    "correct_option_ids": "Option(ArrayOf(u8))",
-    "description_parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "explanation_parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "open_period": "Option(u32)",
-    "question_parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "type": "Option(RawTy(\"PollType\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "close_date": {
+     "Option": "u64"
+    },
+    "correct_option_ids": {
+     "Option": {
+      "ArrayOf": "u8"
+     }
+    },
+    "description_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "explanation_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "open_period": {
+     "Option": "u32"
+    },
+    "question_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "type": {
+     "Option": {
+      "RawTy": "PollType"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendpoll"
@@ -1279,12 +2263,36 @@
     "rich_message"
    ],
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendrichmessage",
@@ -1292,9 +2300,15 @@
   },
   "sendRichMessageDraft": {
    "param_ty": {
-    "chat_id": "RawTy(\"UserId\")",
+    "chat_id": {
+     "RawTy": "UserId"
+    },
     "draft_id": "i32",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))"
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendrichmessagedraft",
@@ -1302,24 +2316,68 @@
   },
   "sendSharedWidget": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendsharedwidget"
   },
   "sendSticker": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "sticker": "RawTy(\"InputFile\")"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "sticker": {
+     "RawTy": "InputFile"
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#sendsticker",
@@ -1327,12 +2385,36 @@
   },
   "sendVenue": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendvenue",
@@ -1340,20 +2422,68 @@
   },
   "sendVideo": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "cover": "Option(RawTy(\"InputFile\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "duration": "Option(u32)",
-    "height": "Option(u32)",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "start_timestamp": "Option(RawTy(\"Seconds\"))",
-    "thumbnail": "Option(RawTy(\"InputFile\"))",
-    "video": "RawTy(\"InputFile\")",
-    "width": "Option(u32)"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "cover": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "height": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "start_timestamp": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "video": {
+     "RawTy": "InputFile"
+    },
+    "width": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendvideo",
@@ -1361,16 +2491,50 @@
   },
   "sendVideoNote": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "duration": "Option(u32)",
-    "length": "Option(u32)",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "thumbnail": "Option(RawTy(\"InputFile\"))",
-    "video_note": "RawTy(\"InputFile\")"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "length": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "video_note": {
+     "RawTy": "InputFile"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendvideonote",
@@ -1378,15 +2542,47 @@
   },
   "sendVoice": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "Option(RawTy(\"Recipient\"))",
-    "direct_messages_topic_id": "Option(RawTy(\"TopicId\"))",
-    "duration": "Option(u32)",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))",
-    "voice": "RawTy(\"InputFile\")"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "voice": {
+     "RawTy": "InputFile"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendvoice",
@@ -1394,111 +2590,165 @@
   },
   "sendWidget": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_effect_id": "Option(RawTy(\"EffectId\"))",
-    "message_thread_id": "Option(RawTy(\"ThreadId\"))",
-    "parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#sendwidget"
   },
   "setBusinessAccountBio": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountbio"
   },
   "setBusinessAccountGiftSettings": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountgiftsettings"
   },
   "setBusinessAccountName": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountname"
   },
   "setBusinessAccountProfilePhoto": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountprofilephoto"
   },
   "setBusinessAccountUsername": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountusername"
   },
   "setChatAdministratorCustomTitle": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchatadministratorcustomtitle"
   },
   "setChatDescription": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchatdescription"
   },
   "setChatMemberTag": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchatmembertag"
   },
   "setChatMenuButton": {
    "param_ty": {
-    "chat_id": "Option(RawTy(\"ChatId\"))"
+    "chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchatmenubutton"
   },
   "setChatPermissions": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchatpermissions"
   },
   "setChatPhoto": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchatphoto"
   },
   "setChatStickerSet": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchatstickerset"
   },
   "setChatTitle": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setchattitle"
   },
   "setCustomEmojiStickerSetThumbnail": {
    "param_ty": {
-    "custom_emoji_id": "Option(RawTy(\"CustomEmojiId\"))"
+    "custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#setcustomemojistickersetthumbnail"
@@ -1506,27 +2756,45 @@
   "setGameScore": {
    "param_ty": {
     "chat_id": "u32",
-    "message_id": "RawTy(\"MessageId\")",
+    "message_id": {
+     "RawTy": "MessageId"
+    },
     "score": "u64",
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
-   "return_ty": "RawTy(\"Message\")",
+   "return_ty": {
+    "RawTy": "Message"
+   },
    "sibling": "setGameScoreInline",
    "tg_category": "Games",
    "tg_doc": "https://core.telegram.org/bots/api#setgamescore"
   },
   "setManagedBotAccessSettings": {
    "param_ty": {
-    "added_user_ids": "Option(ArrayOf(RawTy(\"UserId\")))",
-    "user_id": "RawTy(\"UserId\")"
+    "added_user_ids": {
+     "Option": {
+      "ArrayOf": {
+       "RawTy": "UserId"
+      }
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setmanagedbotaccesssettings"
   },
   "setMessageReaction": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setmessagereaction"
@@ -1553,8 +2821,14 @@
   },
   "setMySettings": {
    "param_ty": {
-    "callback_query_mode": "Option(RawTy(\"CallbackQueryMode\"))",
-    "inline_feedback_share_denominator": "Option(u16)"
+    "callback_query_mode": {
+     "Option": {
+      "RawTy": "CallbackQueryMode"
+     }
+    },
+    "inline_feedback_share_denominator": {
+     "Option": "u16"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setmysettings",
@@ -1566,7 +2840,9 @@
   },
   "setPassportDataErrors": {
    "param_ty": {
-    "user_id": "RawTy(\"UserId\")"
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Telegram Passport",
    "tg_doc": "https://core.telegram.org/bots/api#setpassportdataerrors"
@@ -1592,9 +2868,17 @@
   },
   "setStickerSetThumbnail": {
    "param_ty": {
-    "format": "RawTy(\"StickerFormat\")",
-    "thumbnail": "Option(RawTy(\"InputFile\"))",
-    "user_id": "RawTy(\"UserId\")"
+    "format": {
+     "RawTy": "StickerFormat"
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#setstickersetthumbnail"
@@ -1605,44 +2889,82 @@
   },
   "setUserEmojiStatus": {
    "param_ty": {
-    "emoji_status_custom_emoji_id": "Option(RawTy(\"CustomEmojiId\"))",
-    "user_id": "RawTy(\"UserId\")"
+    "emoji_status_custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#setuseremojistatus"
   },
   "setWebhook": {
    "param_ty": {
-    "allowed_updates": "Option(ArrayOf(RawTy(\"AllowedUpdate\")))",
-    "max_connections": "Option(u8)"
+    "allowed_updates": {
+     "Option": {
+      "ArrayOf": {
+       "RawTy": "AllowedUpdate"
+      }
+     }
+    },
+    "max_connections": {
+     "Option": "u8"
+    }
    },
    "tg_category": "Getting updates",
    "tg_doc": "https://core.telegram.org/bots/api#setwebhook"
   },
   "stopMessageLiveLocation": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")",
-    "reply_markup": "Option(RawTy(\"ReplyMarkup\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
    },
-   "return_ty": "RawTy(\"Message\")",
+   "return_ty": {
+    "RawTy": "Message"
+   },
    "sibling": "stopMessageLiveLocationInline",
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#stopmessagelivelocation"
   },
   "stopPoll": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "RawTy(\"MessageId\")"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#stoppoll"
   },
   "transferBusinessAccountStars": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
     "star_count": "u32"
    },
    "tg_category": "Updating messages",
@@ -1650,97 +2972,155 @@
   },
   "transferGift": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "new_owner_chat_id": "RawTy(\"ChatId\")",
-    "owned_gift_id": "RawTy(\"OwnedGiftId\")",
-    "star_count": "Option(u32)"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "new_owner_chat_id": {
+     "RawTy": "ChatId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    },
+    "star_count": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#transfergift"
   },
   "unbanChatMember": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "user_id": "RawTy(\"UserId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#unbanchatmember"
   },
   "unbanChatSenderChat": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "sender_chat_id": "RawTy(\"ChatId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "sender_chat_id": {
+     "RawTy": "ChatId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#unbanchatsenderchat"
   },
   "unhideGeneralForumTopic": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#unhidegeneralforumtopic"
   },
   "unpinAllChatMessages": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#unpinallchatmessages"
   },
   "unpinAllForumTopicMessages": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_thread_id": "RawTy(\"ThreadId\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#unpinallforumtopicmessages"
   },
   "unpinAllGeneralForumTopicMessages": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")"
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#unpinallgeneralforumtopicmessages"
   },
   "unpinChatMessage": {
    "param_ty": {
-    "business_connection_id": "Option(RawTy(\"BusinessConnectionId\"))",
-    "chat_id": "RawTy(\"Recipient\")",
-    "message_id": "Option(RawTy(\"MessageId\"))"
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "Option": {
+      "RawTy": "MessageId"
+     }
+    }
    },
    "tg_category": "Available methods",
    "tg_doc": "https://core.telegram.org/bots/api#unpinchatmessage"
   },
   "upgradeGift": {
    "param_ty": {
-    "business_connection_id": "RawTy(\"BusinessConnectionId\")",
-    "owned_gift_id": "RawTy(\"OwnedGiftId\")",
-    "star_count": "Option(u32)"
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    },
+    "star_count": {
+     "Option": "u32"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#upgradegift"
   },
   "uploadStickerFile": {
    "param_ty": {
-    "sticker_format": "RawTy(\"StickerFormat\")",
-    "user_id": "RawTy(\"UserId\")"
+    "sticker_format": {
+     "RawTy": "StickerFormat"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Stickers",
    "tg_doc": "https://core.telegram.org/bots/api#uploadstickerfile"
   },
   "verifyChat": {
    "param_ty": {
-    "chat_id": "RawTy(\"Recipient\")",
-    "custom_description_parse_mode": "Option(RawTy(\"ParseMode\"))"
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "custom_description_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#verifychat"
   },
   "verifyUser": {
    "param_ty": {
-    "custom_description_parse_mode": "Option(RawTy(\"ParseMode\"))",
-    "user_id": "RawTy(\"UserId\")"
+    "custom_description_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
    },
    "tg_category": "Updating messages",
    "tg_doc": "https://core.telegram.org/bots/api#verifyuser"
@@ -1754,64 +3134,104 @@
    "to": "Url"
   },
   {
-   "from": "Option(String)",
+   "from": {
+    "Option": "String"
+   },
    "method": "answerCallbackQuery",
    "param": "url",
-   "to": "Option(Url)"
+   "to": {
+    "Option": "Url"
+   }
   },
   {
-   "from": "Option(String)",
+   "from": {
+    "Option": "String"
+   },
    "method": "sendInvoice",
    "param": "photo_url",
-   "to": "Option(Url)"
+   "to": {
+    "Option": "Url"
+   }
   },
   {
-   "from": "Option(u64)",
+   "from": {
+    "Option": "u64"
+   },
    "method": "sendPoll",
    "param": "close_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   },
   {
-   "from": "Option(u64)",
+   "from": {
+    "Option": "u64"
+   },
    "method": "banChatMember",
    "param": "until_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   },
   {
-   "from": "Option(u64)",
+   "from": {
+    "Option": "u64"
+   },
    "method": "kickChatMember",
    "param": "until_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   },
   {
-   "from": "Option(u64)",
+   "from": {
+    "Option": "u64"
+   },
    "method": "restrictChatMember",
    "param": "until_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   },
   {
-   "from": "Option(u64)",
+   "from": {
+    "Option": "u64"
+   },
    "method": "approveSuggestedPost",
    "param": "send_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   },
   {
-   "from": "Option(i64)",
+   "from": {
+    "Option": "i64"
+   },
    "method": "createChatInviteLink",
    "param": "expire_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   },
   {
-   "from": "Option(i64)",
+   "from": {
+    "Option": "i64"
+   },
    "method": "editChatInviteLink",
    "param": "expire_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   },
   {
-   "from": "Option(i64)",
+   "from": {
+    "Option": "i64"
+   },
    "method": "setUserEmojiStatus",
    "param": "emoji_status_expiration_date",
-   "to": "Option(DateTime)"
+   "to": {
+    "Option": "DateTime"
+   }
   }
  ],
  "synthetic_methods": {
@@ -1841,7 +3261,11 @@
       "md_links": {}
      },
      "name": "business_connection_id",
-     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
     },
     {
      "descr": {
@@ -1849,7 +3273,9 @@
       "md_links": {}
      },
      "name": "caption",
-     "ty": "Option(String)"
+     "ty": {
+      "Option": "String"
+     }
     },
     {
      "descr": {
@@ -1859,7 +3285,11 @@
       }
      },
      "name": "parse_mode",
-     "ty": "Option(RawTy(\"ParseMode\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "ParseMode"
+      }
+     }
     },
     {
      "descr": {
@@ -1867,7 +3297,13 @@
       "md_links": {}
      },
      "name": "caption_entities",
-     "ty": "Option(ArrayOf(RawTy(\"MessageEntity\")))"
+     "ty": {
+      "Option": {
+       "ArrayOf": {
+        "RawTy": "MessageEntity"
+       }
+      }
+     }
     },
     {
      "descr": {
@@ -1875,7 +3311,9 @@
       "md_links": {}
      },
      "name": "show_caption_above_media",
-     "ty": "Option(bool)"
+     "ty": {
+      "Option": "bool"
+     }
     },
     {
      "descr": {
@@ -1885,7 +3323,11 @@
       }
      },
      "name": "reply_markup",
-     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
     }
    ],
    "return_ty": "True",
@@ -1938,7 +3380,11 @@
       "md_links": {}
      },
      "name": "business_connection_id",
-     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
     },
     {
      "descr": {
@@ -1946,7 +3392,11 @@
       "md_links": {}
      },
      "name": "live_period",
-     "ty": "Option(RawTy(\"LivePeriod\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "LivePeriod"
+      }
+     }
     },
     {
      "descr": {
@@ -1954,7 +3404,9 @@
       "md_links": {}
      },
      "name": "horizontal_accuracy",
-     "ty": "Option(f64)"
+     "ty": {
+      "Option": "f64"
+     }
     },
     {
      "descr": {
@@ -1962,7 +3414,9 @@
       "md_links": {}
      },
      "name": "heading",
-     "ty": "Option(u16)"
+     "ty": {
+      "Option": "u16"
+     }
     },
     {
      "descr": {
@@ -1970,7 +3424,9 @@
       "md_links": {}
      },
      "name": "proximity_alert_radius",
-     "ty": "Option(u32)"
+     "ty": {
+      "Option": "u32"
+     }
     },
     {
      "descr": {
@@ -1981,7 +3437,11 @@
       }
      },
      "name": "reply_markup",
-     "ty": "Option(RawTy(\"ReplyMarkup\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "ReplyMarkup"
+      }
+     }
     }
    ],
    "return_ty": "True",
@@ -2016,7 +3476,9 @@
       "md_links": {}
      },
      "name": "media",
-     "ty": "RawTy(\"InputMedia\")"
+     "ty": {
+      "RawTy": "InputMedia"
+     }
     },
     {
      "descr": {
@@ -2024,7 +3486,11 @@
       "md_links": {}
      },
      "name": "business_connection_id",
-     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
     },
     {
      "descr": {
@@ -2034,7 +3500,11 @@
       }
      },
      "name": "reply_markup",
-     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
     }
    ],
    "return_ty": "True",
@@ -2069,7 +3539,11 @@
       "md_links": {}
      },
      "name": "business_connection_id",
-     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
     },
     {
      "descr": {
@@ -2079,7 +3553,11 @@
       }
      },
      "name": "reply_markup",
-     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
     }
    ],
    "return_ty": "True",
@@ -2124,7 +3602,11 @@
       "md_links": {}
      },
      "name": "rich_message",
-     "ty": "Option(RawTy(\"InputRichMessage\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "InputRichMessage"
+      }
+     }
     },
     {
      "descr": {
@@ -2132,7 +3614,11 @@
       "md_links": {}
      },
      "name": "business_connection_id",
-     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
     },
     {
      "descr": {
@@ -2142,7 +3628,11 @@
       }
      },
      "name": "parse_mode",
-     "ty": "Option(RawTy(\"ParseMode\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "ParseMode"
+      }
+     }
     },
     {
      "descr": {
@@ -2150,7 +3640,13 @@
       "md_links": {}
      },
      "name": "entities",
-     "ty": "Option(ArrayOf(RawTy(\"MessageEntity\")))"
+     "ty": {
+      "Option": {
+       "ArrayOf": {
+        "RawTy": "MessageEntity"
+       }
+      }
+     }
     },
     {
      "descr": {
@@ -2158,7 +3654,11 @@
       "md_links": {}
      },
      "name": "link_preview_options",
-     "ty": "Option(RawTy(\"LinkPreviewOptions\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "LinkPreviewOptions"
+      }
+     }
     },
     {
      "descr": {
@@ -2168,7 +3668,11 @@
       }
      },
      "name": "reply_markup",
-     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
     }
    ],
    "return_ty": "True",
@@ -2203,7 +3707,9 @@
       "md_links": {}
      },
      "name": "public_data",
-     "ty": "Option(String)"
+     "ty": {
+      "Option": "String"
+     }
     },
     {
      "descr": {
@@ -2211,7 +3717,9 @@
       "md_links": {}
      },
      "name": "chat_data",
-     "ty": "Option(String)"
+     "ty": {
+      "Option": "String"
+     }
     }
    ],
    "return_ty": "True",
@@ -2238,7 +3746,9 @@
       "md_links": {}
      },
      "name": "chat_id",
-     "ty": "RawTy(\"Recipient\")"
+     "ty": {
+      "RawTy": "Recipient"
+     }
     }
    ],
    "return_ty": "u32",
@@ -2267,7 +3777,9 @@
       "md_links": {}
      },
      "name": "chat_id",
-     "ty": "RawTy(\"Recipient\")"
+     "ty": {
+      "RawTy": "Recipient"
+     }
     },
     {
      "descr": {
@@ -2275,7 +3787,9 @@
       "md_links": {}
      },
      "name": "user_id",
-     "ty": "RawTy(\"UserId\")"
+     "ty": {
+      "RawTy": "UserId"
+     }
     },
     {
      "descr": {
@@ -2283,7 +3797,9 @@
       "md_links": {}
      },
      "name": "until_date",
-     "ty": "Option(u64)"
+     "ty": {
+      "Option": "u64"
+     }
     },
     {
      "descr": {
@@ -2291,7 +3807,9 @@
       "md_links": {}
      },
      "name": "revoke_messages",
-     "ty": "Option(bool)"
+     "ty": {
+      "Option": "bool"
+     }
     }
    ],
    "return_ty": "True",
@@ -2318,7 +3836,9 @@
       "md_links": {}
      },
      "name": "chat_id",
-     "ty": "RawTy(\"Recipient\")"
+     "ty": {
+      "RawTy": "Recipient"
+     }
     },
     {
      "descr": {
@@ -2326,7 +3846,9 @@
       "md_links": {}
      },
      "name": "gift_id",
-     "ty": "RawTy(\"GiftId\")"
+     "ty": {
+      "RawTy": "GiftId"
+     }
     },
     {
      "descr": {
@@ -2334,7 +3856,9 @@
       "md_links": {}
      },
      "name": "pay_for_upgrade",
-     "ty": "Option(bool)"
+     "ty": {
+      "Option": "bool"
+     }
     },
     {
      "descr": {
@@ -2342,7 +3866,9 @@
       "md_links": {}
      },
      "name": "text",
-     "ty": "Option(String)"
+     "ty": {
+      "Option": "String"
+     }
     },
     {
      "descr": {
@@ -2352,7 +3878,11 @@
       }
      },
      "name": "text_parse_mode",
-     "ty": "Option(RawTy(\"ParseMode\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "ParseMode"
+      }
+     }
     },
     {
      "descr": {
@@ -2360,7 +3890,13 @@
       "md_links": {}
      },
      "name": "text_entities",
-     "ty": "Option(ArrayOf(RawTy(\"MessageEntity\")))"
+     "ty": {
+      "Option": {
+       "ArrayOf": {
+        "RawTy": "MessageEntity"
+       }
+      }
+     }
     }
    ],
    "return_ty": "True",
@@ -2387,7 +3923,9 @@
       "md_links": {}
      },
      "name": "user_id",
-     "ty": "RawTy(\"UserId\")"
+     "ty": {
+      "RawTy": "UserId"
+     }
     },
     {
      "descr": {
@@ -2403,7 +3941,9 @@
       "md_links": {}
      },
      "name": "force",
-     "ty": "Option(bool)"
+     "ty": {
+      "Option": "bool"
+     }
     },
     {
      "descr": {
@@ -2411,7 +3951,9 @@
       "md_links": {}
      },
      "name": "disable_edit_message",
-     "ty": "Option(bool)"
+     "ty": {
+      "Option": "bool"
+     }
     },
     {
      "descr": {
@@ -2456,7 +3998,11 @@
       "md_links": {}
      },
      "name": "business_connection_id",
-     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
     },
     {
      "descr": {
@@ -2467,7 +4013,11 @@
       }
      },
      "name": "reply_markup",
-     "ty": "Option(RawTy(\"ReplyMarkup\"))"
+     "ty": {
+      "Option": {
+       "RawTy": "ReplyMarkup"
+      }
+     }
     }
    ],
    "return_ty": "True",

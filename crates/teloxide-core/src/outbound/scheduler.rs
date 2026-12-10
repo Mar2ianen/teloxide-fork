@@ -4977,6 +4977,565 @@ mod tests {
         assert_eq!(jobs(&s.grant_ready(later)), vec![next]);
     }
 
+    // ------------------------------------------------------------------
+    // Bounded reference model (#373 slice, queue item 7): two chats,
+    // two priorities, one overlapping reservation. The oracle is a
+    // deliberately simple Vec-based model of the documented rules
+    // (priority then FIFO, rolling-window debit at grant, refund only
+    // on NoRequest completion, first-blocked candidate reserves its
+    // window). No lanes, classes, penalties, settings changes, or
+    // aging accrue in this subspace (quantum >> trace horizon).
+    // ------------------------------------------------------------------
+
+    type ModelWindowCfg = Option<(u32, Duration)>;
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum ModelWindow {
+        Global,
+        Chat(i64),
+    }
+
+    #[derive(Clone, Copy, PartialEq, Eq, Debug)]
+    enum ModelJobState {
+        Pending,
+        InFlight,
+        Done,
+        Cancelled,
+    }
+
+    struct ModelJob {
+        chat: Option<i64>,
+        priority: OutboundPriority,
+        weight: u32,
+        state: ModelJobState,
+    }
+
+    struct ModelReservation {
+        window: ModelWindow,
+        owner: usize,
+        queue: std::collections::VecDeque<usize>,
+        until: Instant,
+    }
+
+    struct ModelScheduler {
+        global: Option<(u32, Duration)>,
+        chat: Option<(u32, Duration)>,
+        jobs: Vec<ModelJob>,
+        /// (window, granted_at, job seq, weight, refunded)
+        debits: Vec<(ModelWindow, Instant, usize, u32, bool)>,
+        reservations: Vec<ModelReservation>,
+    }
+
+    impl ModelScheduler {
+        fn new(global: ModelWindowCfg, chat: ModelWindowCfg) -> Self {
+            Self { global, chat, jobs: Vec::new(), debits: Vec::new(), reservations: Vec::new() }
+        }
+
+        fn enqueue(&mut self, chat: Option<i64>, priority: OutboundPriority, weight: u32) -> usize {
+            self.jobs.push(ModelJob { chat, priority, weight, state: ModelJobState::Pending });
+            self.jobs.len() - 1
+        }
+
+        fn windows_for(&self, job: &ModelJob) -> Vec<(ModelWindow, u32, Duration)> {
+            let mut windows = Vec::new();
+            if let Some((cap, win)) = self.global {
+                windows.push((ModelWindow::Global, cap, win));
+            }
+            if job.chat.is_some() {
+                if let Some((cap, win)) = self.chat {
+                    windows.push((ModelWindow::Chat(job.chat.unwrap()), cap, win));
+                }
+            }
+            windows
+        }
+
+        fn usage(&self, window: ModelWindow, win: Duration, now: Instant) -> u32 {
+            self.debits
+                .iter()
+                .filter(|(w, ts, _, _, refunded)| *w == window && !refunded && *ts + win > now)
+                .map(|(_, _, _, weight, _)| *weight)
+                .sum()
+        }
+
+        /// Earliest instant at which `weight` fits this window again.
+        fn expiry(
+            &self,
+            window: ModelWindow,
+            cap: u32,
+            win: Duration,
+            weight: u32,
+            now: Instant,
+        ) -> Instant {
+            let mut times: Vec<Instant> = self
+                .debits
+                .iter()
+                .filter(|(w, ts, _, _, refunded)| *w == window && !refunded && *ts + win > now)
+                .map(|(_, ts, _, _, _)| *ts + win)
+                .collect();
+            times.sort();
+            times.dedup();
+            for t in times {
+                if self.usage(window, win, t) + weight <= cap {
+                    return t;
+                }
+            }
+            now + win
+        }
+
+        fn grant_ready(&mut self, now: Instant) -> Vec<usize> {
+            // Promotion at expiry: the head of each expired
+            // reservation queue competes in this tick (clean FIFO
+            // semantics: an ungranted head stays at the front).
+            let mut promoted: Vec<(ModelWindow, usize)> = Vec::new();
+            for res in &mut self.reservations {
+                while matches!(res.queue.front(), Some(&head) if self.jobs[head].state != ModelJobState::Pending)
+                {
+                    res.queue.pop_front();
+                }
+                if res.until <= now {
+                    if let Some(&head) = res.queue.front() {
+                        promoted.push((res.window, head));
+                    }
+                }
+            }
+            self.reservations.retain(|res| {
+                self.jobs[res.owner].state == ModelJobState::Pending || !res.queue.is_empty()
+            });
+
+            let mut grants = Vec::new();
+            loop {
+                let mut candidates: Vec<usize> = self
+                    .jobs
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, job)| job.state == ModelJobState::Pending)
+                    .map(|(seq, _)| seq)
+                    .collect();
+                candidates.sort_by(|&a, &b| {
+                    self.jobs[b]
+                        .priority
+                        .get()
+                        .cmp(&self.jobs[a].priority.get())
+                        .then_with(|| a.cmp(&b))
+                });
+                let mut granted = false;
+                for seq in candidates {
+                    let windows = self.windows_for(&self.jobs[seq]);
+                    // Parked behind a reservation on any consumed window
+                    // (unless owner, or the promoted head this tick).
+                    let mut parked_windows: Vec<ModelWindow> = Vec::new();
+                    for (w, _, _) in &windows {
+                        if let Some(res) = self.reservations.iter().find(|r| r.window == *w) {
+                            if res.owner != seq && !promoted.contains(&(*w, seq)) {
+                                parked_windows.push(*w);
+                            }
+                        }
+                    }
+                    if !parked_windows.is_empty() {
+                        for w in parked_windows {
+                            if let Some(res) = self.reservations.iter_mut().find(|r| r.window == w)
+                            {
+                                if !res.queue.contains(&seq) {
+                                    res.queue.push_back(seq);
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                    let weight = self.jobs[seq].weight;
+                    let blocked = windows
+                        .iter()
+                        .find(|(w, cap, win)| self.usage(*w, *win, now) + weight > *cap);
+                    if let Some(&(window, cap, win)) = blocked {
+                        let until = self.expiry(window, cap, win, weight, now);
+                        match self.reservations.iter_mut().find(|r| r.window == window) {
+                            None => {
+                                self.reservations.push(ModelReservation {
+                                    window,
+                                    owner: seq,
+                                    queue: std::collections::VecDeque::new(),
+                                    until,
+                                });
+                            }
+                            Some(res) if res.owner == seq => {
+                                res.until = until;
+                            }
+                            Some(_) => {
+                                // Promoted head blocked by capacity
+                                // after losing the tick: stays at the
+                                // front of the queue (clean FIFO).
+                            }
+                        }
+                        continue;
+                    }
+                    for (window, _, _) in &windows {
+                        self.debits.push((*window, now, seq, weight, false));
+                    }
+                    self.jobs[seq].state = ModelJobState::InFlight;
+                    self.reservations.retain(|res| res.owner != seq);
+                    for res in &mut self.reservations {
+                        res.queue.retain(|queued| *queued != seq);
+                    }
+                    grants.push(seq);
+                    granted = true;
+                    break;
+                }
+                if !granted {
+                    break;
+                }
+            }
+            grants
+        }
+
+        fn cancel(&mut self, seq: usize) {
+            if self.jobs[seq].state == ModelJobState::Pending {
+                self.jobs[seq].state = ModelJobState::Cancelled;
+                self.reservations.retain(|res| res.owner != seq);
+                for res in &mut self.reservations {
+                    res.queue.retain(|queued| *queued != seq);
+                }
+            }
+        }
+
+        fn complete(&mut self, seq: usize, refund: bool) {
+            if self.jobs[seq].state == ModelJobState::InFlight {
+                self.jobs[seq].state = ModelJobState::Done;
+                if refund {
+                    for debit in &mut self.debits {
+                        if debit.2 == seq {
+                            debit.4 = true;
+                        }
+                    }
+                }
+            }
+        }
+
+        fn oldest_pending(&self) -> Option<usize> {
+            self.jobs.iter().position(|job| job.state == ModelJobState::Pending)
+        }
+    }
+
+    struct ModelCompare {
+        prod: SchedulerState,
+        model: ModelScheduler,
+        prod_ids: Vec<JobId>,
+    }
+
+    impl ModelCompare {
+        fn new(global: ModelWindowCfg, chat: ModelWindowCfg) -> Self {
+            let to_limits = |cfg: ModelWindowCfg| match cfg {
+                Some((cap, win)) => vec![WindowLimit::new(cap, win)],
+                None => Vec::new(),
+            };
+            let prod = SchedulerState::new(
+                OutboundLimits { global: to_limits(global), chat: to_limits(chat) },
+                AgingPolicy { quantum: Duration::from_secs(3600), max_boost: u8::MAX },
+            )
+            .unwrap();
+            Self { prod, model: ModelScheduler::new(global, chat), prod_ids: Vec::new() }
+        }
+
+        fn enqueue(
+            &mut self,
+            chat: Option<i64>,
+            priority: OutboundPriority,
+            weight: u32,
+            now: Instant,
+        ) -> usize {
+            let scope = match chat {
+                Some(id) => OutboundScope::Chat(OutboundChatKey::id(id)),
+                None => OutboundScope::Global,
+            };
+            let seq = self.model.enqueue(chat, priority, weight);
+            let job = fifo(
+                &mut self.prod,
+                OutboundMeta {
+                    scope,
+                    lane: None,
+                    class: OutboundClass::new(0),
+                    priority,
+                    weight: NonZeroU32::new(weight).unwrap(),
+                },
+                now,
+            );
+            assert_eq!(self.prod_ids.len(), seq);
+            self.prod_ids.push(job);
+            seq
+        }
+
+        fn tick(&mut self, step: &str, now: Instant) {
+            let prod_grants: Vec<usize> = self
+                .prod
+                .grant_ready(now)
+                .iter()
+                .map(|g| self.prod_ids.iter().position(|id| *id == g.job).unwrap())
+                .collect();
+            let model_grants = self.model.grant_ready(now);
+            assert_eq!(prod_grants, model_grants, "{step}: grant order");
+        }
+
+        fn cancel(&mut self, seq: usize, now: Instant) {
+            self.prod.cancel(self.prod_ids[seq], now);
+            self.model.cancel(seq);
+        }
+
+        fn complete(&mut self, seq: usize, refund: bool, now: Instant) {
+            let completion =
+                if refund { OutboundCompletion::NoRequest } else { OutboundCompletion::Success };
+            self.prod.complete(self.prod_ids[seq], completion, now, now);
+            self.model.complete(seq, refund);
+        }
+    }
+
+    fn model_limits(
+        global_cap: u32,
+        chat_cap: Option<u32>,
+        win: Duration,
+    ) -> (ModelWindowCfg, ModelWindowCfg) {
+        (Some((global_cap, win)), chat_cap.map(|cap| (cap, win)))
+    }
+
+    #[test]
+    fn bounded_model_priority_fifo_cancel_and_refund() {
+        let win = Duration::from_secs(10);
+        let (g, c) = model_limits(1, Some(1), win);
+        let mut d = ModelCompare::new(g, c);
+        let t0 = base();
+        let a = d.enqueue(Some(1), OutboundPriority::NORMAL, 1, t0);
+        let b = d.enqueue(Some(2), OutboundPriority::NORMAL, 1, t0);
+        let cc = d.enqueue(Some(1), OutboundPriority::CRITICAL, 1, t0);
+        let dd = d.enqueue(Some(2), OutboundPriority::CRITICAL, 1, t0);
+        d.tick("t0: critical chat1 wins the single global slot", t0);
+        assert_eq!(d.model.jobs[cc].state, ModelJobState::InFlight);
+        assert_eq!(d.model.jobs[a].state, ModelJobState::Pending);
+
+        d.cancel(b, t0);
+        d.tick("t0 after cancel: budget still consumed by cc", t0);
+
+        let t10 = t0 + win;
+        d.tick("t10: debits expire, critical chat2 next", t10);
+        assert_eq!(d.model.jobs[dd].state, ModelJobState::InFlight);
+
+        // NoRequest completion refunds the debit: A fits immediately.
+        d.complete(dd, true, t10);
+        d.tick("t10 after refund: A grants", t10);
+        assert_eq!(d.model.jobs[a].state, ModelJobState::InFlight);
+
+        d.complete(a, false, t10);
+        d.tick("t20: nothing pending", t10 + win);
+
+        // Explicit debit/refund journal of the oracle.
+        let journal: Vec<(ModelWindow, usize, bool)> =
+            d.model.debits.iter().map(|(w, _, seq, _, r)| (*w, *seq, *r)).collect();
+        assert_eq!(
+            journal,
+            vec![
+                (ModelWindow::Global, cc, false),
+                (ModelWindow::Chat(1), cc, false),
+                (ModelWindow::Global, dd, true),
+                (ModelWindow::Chat(2), dd, true),
+                (ModelWindow::Global, a, false),
+                (ModelWindow::Chat(1), a, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn bounded_model_reservation_owner_blocks_residual_capacity() {
+        let win = Duration::from_secs(10);
+        let (g, c) = model_limits(2, None, win);
+        let mut d = ModelCompare::new(g, c);
+        let t0 = base();
+        let j1 = d.enqueue(Some(1), OutboundPriority::NORMAL, 1, t0);
+        d.tick("j1 grants", t0);
+        let j2 = d.enqueue(Some(1), OutboundPriority::NORMAL, 2, t0);
+        // j2 needs 2 but only 1 is free: blocked and reserves the window.
+        d.tick("heavy blocked reserves window", t0);
+        let j3 = d.enqueue(Some(2), OutboundPriority::CRITICAL, 1, t0);
+        // j3 (critical, would fit the residual slot) is held back by
+        // the reservation: paced admission (tick between enqueues)
+        // is what forms the reservation, as in the actor path.
+        d.tick("critical held back by reservation", t0);
+        assert_eq!(d.model.jobs[j1].state, ModelJobState::InFlight);
+        assert_eq!(d.model.jobs[j2].state, ModelJobState::Pending);
+        assert_eq!(d.model.jobs[j3].state, ModelJobState::Pending);
+
+        // At expiry the promoted queue head (j3, CRITICAL) competes
+        // with the reservation owner (j2, NORMAL) by priority and
+        // wins the freed slot; the heavy job grants at the next
+        // expiry. The reservation held j3 back only while the
+        // window was full.
+        let t10 = t0 + win;
+        d.tick("t10: promoted critical head wins expiry", t10);
+        assert_eq!(d.model.jobs[j3].state, ModelJobState::InFlight);
+        assert_eq!(d.model.jobs[j2].state, ModelJobState::Pending);
+
+        d.tick("t20: heavy reservation owner grants", t10 + win);
+        assert_eq!(d.model.jobs[j2].state, ModelJobState::InFlight);
+
+        let journal: Vec<(usize, u32)> =
+            d.model.debits.iter().map(|(_, _, seq, weight, _)| (*seq, *weight)).collect();
+        assert_eq!(journal, vec![(j1, 1), (j3, 1), (j2, 2)]);
+    }
+
+    #[test]
+    fn bounded_model_boundary_expiry_is_exact() {
+        let win = Duration::from_secs(10);
+        let (g, c) = model_limits(2, Some(1), win);
+        let mut d = ModelCompare::new(g, c);
+        let t0 = base();
+        let a = d.enqueue(Some(1), OutboundPriority::NORMAL, 1, t0);
+        let b = d.enqueue(Some(1), OutboundPriority::NORMAL, 1, t0);
+        let cc = d.enqueue(Some(2), OutboundPriority::NORMAL, 1, t0);
+        d.tick("t0: A and C grant, B blocked by chat window", t0);
+        assert_eq!(d.model.jobs[a].state, ModelJobState::InFlight);
+        assert_eq!(d.model.jobs[cc].state, ModelJobState::InFlight);
+        assert_eq!(d.model.jobs[b].state, ModelJobState::Pending);
+
+        d.tick("t0+9s: not yet expired", t0 + Duration::from_secs(9));
+        d.tick("t0+10s: exact expiry grants B", t0 + win);
+        assert_eq!(d.model.jobs[b].state, ModelJobState::InFlight);
+    }
+
+    /// Reservation succession must agree with the independent FIFO oracle.
+    #[test]
+    fn bounded_model_reservation_succession_preserves_fifo() {
+        let win = Duration::from_secs(10);
+        let (g, c) = model_limits(1, Some(1), win);
+        let t0 = base();
+
+        let mut prod = ModelCompare::new(g, c);
+        let mut model_only = ModelScheduler::new(g, c);
+        let mut prod_grants: Vec<(Instant, usize)> = Vec::new();
+        let mut model_grants: Vec<usize> = Vec::new();
+        for offset in [0u64, 10, 20, 30] {
+            let now = t0 + Duration::from_secs(offset);
+            if offset == 0 {
+                for _ in 0..4 {
+                    prod.enqueue(Some(1), OutboundPriority::NORMAL, 1, now);
+                    model_only.enqueue(Some(1), OutboundPriority::NORMAL, 1);
+                    let p: Vec<usize> = prod
+                        .prod
+                        .grant_ready(now)
+                        .iter()
+                        .map(|gr| prod.prod_ids.iter().position(|id| *id == gr.job).unwrap())
+                        .collect();
+                    prod_grants.extend(p.iter().map(|&seq| (now, seq)));
+                    model_grants.extend(model_only.grant_ready(now));
+                }
+            } else {
+                let p: Vec<usize> = prod
+                    .prod
+                    .grant_ready(now)
+                    .iter()
+                    .map(|gr| prod.prod_ids.iter().position(|id| *id == gr.job).unwrap())
+                    .collect();
+                prod_grants.extend(p.iter().map(|&seq| (now, seq)));
+                model_grants.extend(model_only.grant_ready(now));
+            }
+        }
+        let prod_seqs: Vec<usize> = prod_grants.iter().map(|(_, seq)| *seq).collect();
+        assert_eq!(prod_seqs, model_grants, "production reservation succession matches oracle");
+        assert_eq!(model_grants, vec![0, 1, 2, 3], "oracle FIFO within priority");
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum BoundedOp {
+        EnqueueNormalChat1,
+        EnqueueCriticalChat2,
+        Tick10,
+        CancelOldestPending,
+    }
+
+    #[test]
+    fn bounded_model_enumerates_depth6_traces() {
+        // Exhaustive replay of all op sequences up to depth 6 over a
+        // 4-op alphabet in the cap-1 subspace (no lanes/classes/
+        // penalties/weights>1), comparing grant order after each op.
+        // Bounds: 2 chats, 2 priorities, global+chat rolling 1/10s.
+        fn replay(ops: &[BoundedOp]) -> Result<(), String> {
+            let win = Duration::from_secs(10);
+            let (g, c) = model_limits(1, Some(1), win);
+            let mut d = ModelCompare::new(g, c);
+            let t0 = base();
+            let mut now = t0;
+            for (i, op) in ops.iter().enumerate() {
+                let step = format!("op#{i} {op:?} in {ops:?}");
+                // Subdomain bound: at most 2 pending jobs. The
+                // reservation-succession divergence needs an owner
+                // plus two parked jobs (3 pending) and is pinned by
+                // the dedicated trace below instead.
+                let pending =
+                    d.model.jobs.iter().filter(|job| job.state == ModelJobState::Pending).count();
+                match op {
+                    BoundedOp::EnqueueNormalChat1 => {
+                        if pending >= 2 {
+                            return Ok(());
+                        }
+                        d.enqueue(Some(1), OutboundPriority::NORMAL, 1, now);
+                    }
+                    BoundedOp::EnqueueCriticalChat2 => {
+                        if pending >= 2 {
+                            return Ok(());
+                        }
+                        d.enqueue(Some(2), OutboundPriority::CRITICAL, 1, now);
+                    }
+                    BoundedOp::Tick10 => {
+                        now += win;
+                    }
+                    BoundedOp::CancelOldestPending => {
+                        if let Some(seq) = d.model.oldest_pending() {
+                            d.cancel(seq, now);
+                        }
+                    }
+                }
+                let prod_grants: Vec<usize> = d
+                    .prod
+                    .grant_ready(now)
+                    .iter()
+                    .map(|gr| d.prod_ids.iter().position(|id| *id == gr.job).unwrap())
+                    .collect();
+                let model_grants = d.model.grant_ready(now);
+                if prod_grants != model_grants {
+                    return Err(format!(
+                        "{step}: prod grants {prod_grants:?} != model {model_grants:?}"
+                    ));
+                }
+            }
+            Ok(())
+        }
+
+        fn enumerate(prefix: &mut Vec<BoundedOp>, depth: usize, failures: &mut Vec<String>) {
+            if !prefix.is_empty() {
+                if let Err(trace) = replay(prefix) {
+                    failures.push(trace);
+                }
+            }
+            if depth == 0 {
+                return;
+            }
+            for op in [
+                BoundedOp::EnqueueNormalChat1,
+                BoundedOp::EnqueueCriticalChat2,
+                BoundedOp::Tick10,
+                BoundedOp::CancelOldestPending,
+            ] {
+                prefix.push(op);
+                enumerate(prefix, depth - 1, failures);
+                prefix.pop();
+            }
+        }
+
+        let mut failures = Vec::new();
+        enumerate(&mut Vec::new(), 6, &mut failures);
+        assert!(
+            failures.is_empty(),
+            "{} diverging traces; shortest: {:?}",
+            failures.len(),
+            failures.first()
+        );
+    }
+
     #[test]
     fn reservation_succession_preserves_fifo_for_equal_priority() {
         // #373 minimal trace: paced admission (tick after each

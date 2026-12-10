@@ -9,10 +9,10 @@ use serde_json::{value::RawValue, Value};
 use super::update_policy::{self, StoredUpdateAction, StoredUpdateWireKind, UpdateIdState};
 use crate::types::{
     BotSubscriptionUpdated, BusinessConnection, BusinessMessagesDeleted, CallbackQuery, Chat,
-    ChatBoostRemoved, ChatBoostUpdated, ChatJoinRequest, ChatMemberUpdated, ChosenInlineResult,
-    InlineQuery, ManagedBotUpdated, Message, MessageGenerationStopped, MessageReactionCountUpdated,
-    MessageReactionUpdated, PaidMediaPurchased, Poll, PollAnswer, PreCheckoutQuery,
-    SharedWidgetQuery, ShippingQuery, UniqueJsonValue, User, WidgetQuery,
+    ChatBoostRemoved, ChatBoostUpdated, ChatId, ChatJoinRequest, ChatMemberUpdated,
+    ChosenInlineResult, InlineQuery, ManagedBotUpdated, Message, MessageGenerationStopped,
+    MessageReactionCountUpdated, MessageReactionUpdated, PaidMediaPurchased, Poll, PollAnswer,
+    PreCheckoutQuery, SharedWidgetQuery, ShippingQuery, UniqueJsonValue, User, WidgetQuery,
 };
 
 /// This [object] represents an incoming update.
@@ -688,6 +688,33 @@ impl Update {
         };
 
         Some(chat)
+    }
+
+    /// Returns the id of the chat in which the update has happened, if any.
+    ///
+    /// Unlike [`Update::chat`], this is an id-only accessor: it never
+    /// fabricates a [`Chat`]. For `BusinessConnection` updates (which
+    /// have no chat object) it returns the connection's `user_chat_id`
+    /// converted to a [`ChatId`] — the id of the private chat with the
+    /// user who created the connection (`None` in the practically
+    /// unreachable case that the id does not fit an `i64`).
+    ///
+    /// Business-context note: the returned id identifies the user↔bot
+    /// private chat only. The same numeric id across different business
+    /// connections denotes that same private chat; deployments that
+    /// need per-connection isolation must key custom distribution and
+    /// dialogue storage on the business connection id separately.
+    #[must_use]
+    pub fn chat_id(&self) -> Option<ChatId> {
+        if let Some(chat) = self.chat() {
+            return Some(chat.id);
+        }
+        match &self.kind {
+            UpdateKind::BusinessConnection(connection) => {
+                i64::try_from(connection.user_chat_id.0).ok().map(ChatId)
+            }
+            _ => None,
+        }
     }
 }
 
@@ -2014,5 +2041,58 @@ mod test {
 
         let join_self_link = join_with_link.replace("\"id\": 31", "\"id\": 30");
         assert_eq!(ids(&join_self_link), [UserId(30), UserId(30)]);
+    }
+    #[test]
+    fn chat_id_accessor_covers_business_connection_without_fabricating_chat() {
+        // BusinessConnection has no Chat object; the id-only accessor
+        // exposes its explicit user_chat_id as the private chat id (#255).
+        let business: Update = serde_json::from_str(
+            r#"{
+                "update_id": 1,
+                "business_connection": {
+                    "id": "business",
+                    "user": {"id": 10, "is_bot": false, "first_name": "owner"},
+                    "user_chat_id": 10,
+                    "date": 1,
+                    "is_enabled": true
+                }
+            }"#,
+        )
+        .unwrap();
+        assert!(business.chat().is_none());
+        assert_eq!(business.chat_id(), Some(ChatId(10)));
+
+        // Ordinary message update: accessor agrees with chat().
+        let message: Update = serde_json::from_str(
+            r#"{
+                "update_id": 2,
+                "message": {
+                    "message_id": 5,
+                    "date": 1569518829,
+                    "chat": {"id": 10, "type": "private", "first_name": "owner"},
+                    "text": "hi"
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(message.chat_id(), message.chat().map(|chat| chat.id));
+        assert_eq!(message.chat_id(), business.chat_id(), "same private chat, same key");
+
+        // No-chat variants stay None.
+        let inline: Update = serde_json::from_str(
+            r#"{
+                "update_id": 3,
+                "inline_query": {
+                    "id": "q",
+                    "from": {"id": 10, "is_bot": false, "first_name": "owner"},
+                    "query": "",
+                    "offset": "",
+                    "chat_type": "sender"
+                }
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(inline.chat(), None);
+        assert_eq!(inline.chat_id(), None);
     }
 }

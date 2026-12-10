@@ -13,16 +13,18 @@ impl_payload! {
         required {
             /// Unique identifier of the business connection on behalf of which the message will be sent
             pub business_connection_id: BusinessConnectionId,
-            /// Unique identifier for the target chat
+            /// Unique identifier for the target chat or username of the target bot in the format @username
             pub chat_id: ChatId [into],
             /// Unique identifier for the target message
             #[serde(flatten)]
             pub message_id: MessageId,
-            /// The new checklist
+            /// A JSON-serialized object for the new checklist
             pub checklist: InputChecklist,
         }
         optional {
-            /// The new inline keyboard for the message
+            /// A JSON-serialized object for the new [inline keyboard] for the message
+            ///
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: ReplyMarkup [into],
         }
     }

@@ -6,7 +6,7 @@ use crate::types::{InputProfilePhoto, True};
 
 impl_payload! {
     @[multipart = photo]
-    /// Changes the profile photo of the bot. Returns _True_ on success.
+    /// Changes the profile photo of the bot. Returns True on success.
     #[derive(Debug, Clone, Serialize)]
     pub SetMyProfilePhoto (SetMyProfilePhotoSetters) => True {
         required {

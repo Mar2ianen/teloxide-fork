@@ -5,11 +5,13 @@ use serde::Serialize;
 use crate::types::{Recipient, True};
 
 impl_payload! {
-    /// Use this method to set a new group sticker set for a supergroup. The bot must be an administrator in the chat for this to work and must have the appropriate admin rights. Use the field _can\_set\_sticker\_set_ optionally returned in getChat requests to check if the bot can use this method. Returns _True_ on success.
+    /// Use this method to set a new group sticker set for a supergroup. The bot must be an administrator in the chat for this to work and must have the appropriate administrator rights. Use the field can_set_sticker_set optionally returned in [`GetChat`] requests to check if the bot can use this method. Returns True on success.
+    ///
+    /// [`GetChat`]: crate::payloads::GetChat
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SetChatStickerSet (SetChatStickerSetSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Name of the sticker set to be set as the group sticker set
             pub sticker_set_name: String [into],

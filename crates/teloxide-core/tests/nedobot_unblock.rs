@@ -824,16 +824,18 @@ fn nb04_unknown_common_fields_are_preserved_with_known_text() {
 
 #[test]
 fn nb04_extension_owner_rejects_every_message_schema_field() {
+    // Documented Message fields now come from the DOM IR golden
+    // (tools/bot-api-dom/expected-ir.json), not the legacy mirror.
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../custom_v2.json")).unwrap();
+        serde_json::from_str(include_str!("../../../tools/bot-api-dom/expected-ir.json")).unwrap();
     let message = schema["objects"]
         .as_array()
         .unwrap()
         .iter()
         .find(|object| object["name"] == "Message")
-        .expect("custom schema must include the Message object");
+        .expect("DOM IR must include the Message object");
 
-    for property in message["properties"].as_array().unwrap() {
+    for property in message["fields"].as_array().unwrap() {
         let field = property["name"].as_str().unwrap();
         assert!(
             MessageApiKwargs::default().try_insert(field, serde_json::Value::Null).is_err(),

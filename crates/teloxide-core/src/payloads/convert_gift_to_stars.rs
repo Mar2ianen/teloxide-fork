@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, OwnedGiftId, True};
 
 impl_payload! {
-    /// Converts a given regular gift to Telegram Stars. Requires the _can_convert_gifts_to_stars_ business bot right. Returns _true_ on success.
+    /// Converts a given regular gift to Telegram Stars. Requires the can_convert_gifts_to_stars business bot right. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub ConvertGiftToStars (ConvertGiftToStarsSetters) => True {
         required {

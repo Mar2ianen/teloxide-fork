@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::UserId;
 
 impl_payload! {
-    /// Use this method to get the token of a managed bot. Returns the token as _String_ on success.
+    /// Use this method to get the token of a managed bot. Returns the token as String on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetManagedBotToken (GetManagedBotTokenSetters) => String {
         required {

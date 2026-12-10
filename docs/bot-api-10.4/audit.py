@@ -70,7 +70,7 @@ def main():
     assert source["version"] == "10.4"
     parser = Tables()
     parser.feed(raw.decode())
-    schema = json.loads((ROOT / "crates/teloxide-core/custom_v2.json").read_text())
+    schema = json.loads((ROOT / "tools/bot-api-dom/legacy/custom_v2.json").read_text())
     methods = {m["name"]: m for m in schema["methods"]}
     objects = {o["name"]: o for o in schema["objects"]}
     checks = 0

@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{BotCommandScope, True};
 
 impl_payload! {
-    /// Use this method to delete the list of the bot's commands for the given scope and user language. After deletion, [higher level commands] will be shown to affected users. Returns _True_ on success.
+    /// Use this method to delete the list of the bot's commands for the given scope and user language. After deletion, [higher level commands] will be shown to affected users. Returns True on success.
     ///
     /// [higher level commands]: https://core.telegram.org/bots/api#determining-list-of-commands
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]
@@ -13,7 +13,7 @@ impl_payload! {
         optional {
             /// A JSON-serialized object, describing scope of users for which the commands are relevant. Defaults to BotCommandScopeDefault.
             pub scope: BotCommandScope,
-            /// A two-letter ISO 639-1 language code. If empty, commands will be applied to all users from the given scope, for whose language there are no dedicated commands
+            /// A two-letter ISO 639-1 language code. If empty, commands will be applied to all users from the given scope, for whose language there are no dedicated commands.
             pub language_code: String [into],
         }
     }

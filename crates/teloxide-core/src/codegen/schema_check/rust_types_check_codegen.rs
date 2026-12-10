@@ -238,7 +238,8 @@ fn get_type(prop: &Value, initial_object_name: String) -> (bool, Kind) {
     } else if let Some(one_of) = prop.get("oneOf") {
         // If its oneOf, its probably an enum, probably of String
         if let Some(array) = one_of.as_array() {
-            // Just extract the type while checking, if all elements are of the same type
+            // Just extract the type while checking, if all elements are of the
+            // same type
             let mut all_variant_type = None;
             for variant in array {
                 let variant_type = get_type(variant, initial_object_name.clone()).1;
@@ -346,7 +347,8 @@ fn extract_fields_from_references_array(
     initial_object_name: String,
     most_fields_are_optional: bool,
     all_fields_are_optional: bool, // The difference between them is that if code detects that some
-    // field exists in all references, all_fields_are_optional will still make them optional
+    // field exists in all references, all_fields_are_optional will still make
+    // them optional
     exceptions: &Exceptions,
 ) -> Vec<Property> {
     let mut fields = vec![];
@@ -388,13 +390,14 @@ fn extract_fields_from_references_array(
 
     let fields_clone = fields.clone();
 
-    // If some field appears as much times are there are references, its in every
-    // single reference, and is required. Otherwise - make it optional.
+    // If some field appears as much times are there are references, its in
+    // every single reference, and is required. Otherwise - make it optional.
     for field in fields.iter_mut() {
         let fields_count = fields_clone
             .iter()
             .filter(|x| {
-                // The fields have to be required in the first place to retain it
+                // The fields have to be required in the first place to retain
+                // it
                 x.name == field.name && x.kind == field.kind && field.required && x.required
             })
             .count();
@@ -464,7 +467,8 @@ fn extract_fields_from_properties_object(
 
     for (name, prop) in rust_object {
         // Some custom-serde union fields have no faithful schemars shape. Skip
-        // these before walking their schema, which may contain unsupported JSON values.
+        // these before walking their schema, which may contain unsupported JSON
+        // values.
         if exceptions.is_field_ignored(name.clone())
             || exceptions.is_object_field_ignored(initial_object_name.clone(), name.clone())
         {
@@ -475,8 +479,8 @@ fn extract_fields_from_properties_object(
 
         // Here we flatten the types like ChatId and others
         if let Kind::Reference { ref reference } = kind {
-            // If its a reference that isnt in official types, its probably a wrapper for a
-            // type
+            // If its a reference that isnt in official types, its probably a
+            // wrapper for a type
             if !official_types.contains(reference)
                 // Some official types are still in need of being expanded, like InputFile
                 || exceptions.is_expand_reference(reference.to_owned())
@@ -616,8 +620,8 @@ fn check_struct_kind(
     object_name: String,
     errors: &mut Vec<ApiCheckError>,
 ) {
-    // Basic check so that if one field is Bool, but is supposed to be an Integer it
-    // is caught
+    // Basic check so that if one field is Bool, but is supposed to be an
+    // Integer it is caught
     if std::mem::discriminant(rust_kind) != std::mem::discriminant(api_kind) {
         errors.push(ApiCheckError::FieldTyDoesNotMatch {
             object: object_name,
@@ -647,8 +651,8 @@ fn check_struct_kind(
         Kind::String { default: _, min_len: _, max_len: _, enumeration: mut api_enum },
     ) = (rust_kind.clone(), api_kind.clone())
     {
-        // We check only if the existing enums are all good, if any one of these is
-        // empty then there's nothing to check
+        // We check only if the existing enums are all good, if any one of these
+        // is empty then there's nothing to check
         if !api_enum.is_empty() && !rust_enum.is_empty() {
             rust_enum.sort();
             api_enum.sort();
@@ -710,7 +714,8 @@ fn get_fields_of_api_object(api_schema: ApiSchema, api_object: Object) -> Vec<Pr
         ObjectData::AnyOf { any_of } => {
             let mut reference_fields_arrays = vec![];
 
-            // First, we convert an array of references into an array of their fields
+            // First, we convert an array of references into an array of their
+            // fields
             for value in any_of {
                 if let Kind::Reference { reference } = value.0 {
                     let reference_object =
@@ -729,8 +734,9 @@ fn get_fields_of_api_object(api_schema: ApiSchema, api_object: Object) -> Vec<Pr
             // Second, we check them and add them to `fields`
             for reference_fields_array in reference_fields_arrays.iter_mut() {
                 for reference_field in reference_fields_array.iter_mut() {
-                    // This basically checks if all references have the same field. If yes, it is
-                    // required. If not - set the required to false
+                    // This basically checks if all references have the same
+                    // field. If yes, it is required. If not - set the required
+                    // to false
                     if !(reference_fields_arrays_clone.iter().all(|x| {
                         x.iter().any(|y| {
                             y.name == reference_field.name
@@ -918,7 +924,7 @@ mod tests {
                 errors_string = format!("{errors_string}\n\n{}. {error}", i + 1);
             }
             panic!(
-                "custom_v2.json does not match the rust types. The errors are:\n\n{errors_string}",
+                "check schema does not match the rust types. The errors are:\n\n{errors_string}",
             );
         }
     }
@@ -932,6 +938,265 @@ mod tests {
 
         assert_eq!(get_type(&schema, "Message".to_owned()), (true, Kind::Object));
     }
+
+    // Appended verbatim to the generated test_rust_objects file: the
+    // parallel DOM-IR subset check (tools/bot-api-dom). Kept as a raw
+    // literal so the format! template above needs no brace escaping.
+    const DOM_IR_SUBSET_HELPERS: &str = r#"
+
+// ---- Parallel DOM-IR subset check (Bot API 10.5 DOM lane) ----
+//
+// Runs inside test_rust_objects alongside the legacy custom_v2.json
+// check; neither replaces the other yet. The subset is chosen where
+// the two pictures are known to diverge on the frozen 10.5 snapshot:
+//   * Video.qualities, ReplyParameters.poll_option_id,
+//     BotCommand.is_ephemeral, ChatJoinRequest.query_id are documented
+//     in the HTML and present in the DOM IR, but absent from the legacy
+//     mirror, so the old check cannot see them at all.
+//   * BotFullInfo.is_bot is a `True` type cell in HTML: DOM IR carries
+//     const:true + required. Rust exposes a plain bool (known #250
+//     gap, pinned in tools/bot-api-dom); this check asserts the IR
+//     side only and does not re-litigate the Rust shape here.
+//   * User.is_bot is a plain Boolean (contrast with the row above) and
+//     ChecklistTask.completed_by_chat is present in all three sources.
+
+fn dom_ir_subset_wire(ty: &serde_json::Value) -> String {
+    match ty.get("kind").and_then(serde_json::Value::as_str) {
+        Some("bool") => {
+            if ty.get("const") == Some(&serde_json::Value::Bool(true)) {
+                "True".to_owned()
+            } else {
+                "Boolean".to_owned()
+            }
+        }
+        Some("string") => "String".to_owned(),
+        Some("integer") => "Integer".to_owned(),
+        Some("float") => "Float".to_owned(),
+        Some("reference") => ty["name"].as_str().unwrap_or("?").to_owned(),
+        Some("array") => format!("Array of {}", dom_ir_subset_wire(&ty["items"])),
+        Some("or") => ty["items"]
+            .as_array()
+            .map(|items| {
+                items.iter().map(dom_ir_subset_wire).collect::<Vec<_>>().join(" or ")
+            })
+            .unwrap_or_default(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn check_dom_ir_subset_on(ir: &serde_json::Value) -> Result<(), String> {
+    // (object, field, required, wire type in the frozen HTML table)
+    const EXPECTED: &[(&str, &str, bool, &str)] = &[
+        ("BotFullInfo", "is_bot", true, "True"),
+        ("User", "is_bot", true, "Boolean"),
+        ("User", "is_premium", false, "True"),
+        ("Video", "qualities", false, "Array of VideoQuality"),
+        ("ReplyParameters", "poll_option_id", false, "String"),
+        ("BotCommand", "is_ephemeral", false, "Boolean"),
+        ("ChatJoinRequest", "query_id", false, "String"),
+        ("ChecklistTask", "completed_by_chat", false, "Chat"),
+    ];
+    let objects = ir["objects"].as_array().ok_or("DOM IR: objects array missing")?;
+    for &(object, field, required, wire) in EXPECTED {
+        let obj = objects
+            .iter()
+            .find(|o| o["name"] == object)
+            .ok_or_else(|| format!("DOM IR missing object {object}"))?;
+        let found = obj["fields"]
+            .as_array()
+            .and_then(|fields| fields.iter().find(|f| f["name"] == field))
+            .ok_or_else(|| format!("DOM IR missing documented field {object}.{field}"))?;
+        if found["required"] != required {
+            return Err(format!(
+                "DOM IR {object}.{field}: required={} != documented {required}",
+                found["required"]
+            ));
+        }
+        let actual = dom_ir_subset_wire(&found["type"]);
+        if actual != wire {
+            return Err(format!(
+                "DOM IR {object}.{field}: type {actual} != documented {wire}"
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn dom_ir() -> serde_json::Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/bot-api-dom/expected-ir.json");
+    let text = std::fs::read_to_string(&path)
+        .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    serde_json::from_str(&text).expect("DOM IR golden parses")
+}
+
+fn dom_mirror_wire(info: &serde_json::Value) -> String {
+    match info.get("type").and_then(serde_json::Value::as_str) {
+        Some("reference") => {
+            let name = info["reference"].as_str().unwrap_or("?");
+            if name == "Recipient" {
+                "Integer or String".to_owned()
+            } else {
+                name.to_owned()
+            }
+        }
+        Some("array") => format!("Array of {}", dom_mirror_wire(&info["array"])),
+        Some("any_of") => info["any_of"]
+            .as_array()
+            .map(|items| {
+                items.iter().map(dom_mirror_wire).collect::<Vec<_>>().join(" or ")
+            })
+            .unwrap_or_default(),
+        Some("bool") => {
+            if info.get("default") == Some(&serde_json::Value::Bool(true)) {
+                "True".to_owned()
+            } else {
+                "Boolean".to_owned()
+            }
+        }
+        Some("integer") => "Integer".to_owned(),
+        Some("float") => "Float".to_owned(),
+        Some("string") => "String".to_owned(),
+        Some("object") => "Object".to_owned(),
+        Some("null") => "Null".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn dom_wire_set(wire: &str) -> Vec<String> {
+    let normalized = wire.replace(", ", " or ").replace(" and ", " or ");
+    let mut parts: Vec<String> = normalized
+        .split(" or ")
+        .map(|p| p.trim().to_owned())
+        .filter(|p| !p.is_empty())
+        .collect();
+    parts.sort();
+    parts
+}
+
+/// Full object coverage: DOM IR vs the legacy mirror, pinned to the
+/// same 196-entry debt list the Python audit uses
+/// (docs/bot-api-10.5/legacy-object-field-debt.json). Any new or
+/// resolved divergence fails until the pin is updated deliberately.
+fn check_dom_ir_full_objects_on(
+    ir: &serde_json::Value,
+    mirror: &serde_json::Value,
+    pinned: &std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    let mut drift = std::collections::BTreeSet::new();
+    let mirror_objects = mirror["objects"].as_array().ok_or("mirror objects missing")?;
+    for object in ir["objects"].as_array().ok_or("DOM IR objects missing")? {
+        if object["kind"] != "fields" {
+            continue;
+        }
+        let name = object["name"].as_str().unwrap_or("?");
+        let mobj = mirror_objects
+            .iter()
+            .find(|o| o["name"] == name);
+        let shape = mobj.and_then(|o| o["type"].as_str()).unwrap_or("absent");
+        if shape != "properties" {
+            drift.insert(format!("{name}: object field table represented as {shape}"));
+            continue;
+        }
+        let props = mobj.unwrap()["properties"].as_array().cloned().unwrap_or_default();
+        for field in object["fields"].as_array().cloned().unwrap_or_default() {
+            let fname = field["name"].as_str().unwrap_or("?");
+            let key = format!("{name}.{fname}");
+            let expected = dom_ir_subset_wire(&field["type"]);
+            match props.iter().find(|p| p["name"] == fname) {
+                None => {
+                    let req = if field["required"] == serde_json::Value::Bool(true) {
+                        "required"
+                    } else {
+                        "optional"
+                    };
+                    drift.insert(format!("{key}: missing {req} {expected} field"));
+                }
+                Some(prop) => {
+                    if prop["required"] != field["required"] {
+                        drift.insert(format!(
+                            "{key}: requiredness differs from official HTML"
+                        ));
+                    }
+                    let actual = dom_mirror_wire(&prop["type_info"]);
+                    if dom_wire_set(&actual) != dom_wire_set(&expected) {
+                        drift.insert(format!(
+                            "{key}: type is {actual}, official HTML says {expected}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if drift == *pinned {
+        return Ok(());
+    }
+    let mut msg = String::from("DOM IR object drift pin changed:");
+    for d in drift.difference(pinned).take(5) {
+        msg.push_str(&format!("\n  new drift: {d}"));
+    }
+    for d in pinned.difference(&drift).take(5) {
+        msg.push_str(&format!("\n  resolved drift (update pin): {d}"));
+    }
+    Err(msg)
+}
+
+fn check_dom_ir_subset() {
+    let ir = dom_ir();
+    if let Err(error) = check_dom_ir_subset_on(&ir) {
+        panic!("DOM IR subset check failed: {error}");
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mirror: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("../../tools/bot-api-dom/legacy/custom_v2.json"))
+            .expect("read legacy custom_v2.json snapshot"),
+    )
+    .expect("legacy custom_v2.json snapshot parses");
+    let debt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("../../docs/bot-api-10.5/legacy-object-field-debt.json"),
+        )
+        .expect("read legacy-object-field-debt.json"),
+    )
+    .expect("legacy debt pin parses");
+    let pinned: std::collections::BTreeSet<String> = debt["drift"]
+        .as_array()
+        .map(|arr| {
+            arr.iter()
+                .filter_map(serde_json::Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
+    if let Err(error) = check_dom_ir_full_objects_on(&ir, &mirror, &pinned) {
+        panic!("{error}");
+    }
+}
+
+#[test]
+fn dom_subset_rejects_deleted_required_field() {
+    // Deleting a documented required field must fail the NEW check
+    // specifically, on the IR it actually reads.
+    let mut ir = dom_ir();
+    for object in ir["objects"].as_array_mut().unwrap() {
+        if object["name"] == "BotFullInfo" {
+            object["fields"].as_array_mut().unwrap().retain(|f| f["name"] != "is_bot");
+        }
+    }
+    assert!(check_dom_ir_subset_on(&ir).is_err());
+}
+
+#[test]
+fn dom_subset_rejects_deleted_optional_field() {
+    let mut ir = dom_ir();
+    for object in ir["objects"].as_array_mut().unwrap() {
+        if object["name"] == "Video" {
+            object["fields"].as_array_mut().unwrap().retain(|f| f["name"] != "qualities");
+        }
+    }
+    assert!(check_dom_ir_subset_on(&ir).is_err());
+}
+"#;
 
     #[test]
     fn codegen_types_checking() {
@@ -953,7 +1218,8 @@ mod tests {
         exceptions.extend(vec![
             // file_size has a fallback
             Exception::IgnoreFieldRequiredName { field_name: "file_size".to_owned() },
-            // It is not a struct field: the wire value is the constant 0 discriminator
+            // It is not a struct field: the wire value is the constant 0
+            // discriminator
             Exception::IgnoreFieldRequiredObjectName {
                 object: "MaybeInaccessibleMessage".to_owned(),
                 field_name: "date".to_owned(),
@@ -1017,6 +1283,12 @@ mod tests {
                 object: "InaccessibleMessage".to_owned(),
                 field_name: "date".to_owned(),
             },
+            // Modelled as the InputRichMessageMediaContent enum; the
+            // legacy checker cannot compare untagged content enums.
+            Exception::IgnoreObjectField {
+                object: "InputRichMessageMedia".to_owned(),
+                field_name: "media".to_owned(),
+            },
             // It has custom deser
             Exception::IgnoreObjectField {
                 object: "PollAnswer".to_owned(),
@@ -1041,7 +1313,8 @@ mod tests {
                 field_name: "status".to_owned(),
             },
             // Schemars cannot express these custom-serde tagged block unions as
-            // the named RichBlock/InputRichBlock references in Telegram's schema.
+            // the named RichBlock/InputRichBlock references in Telegram's
+            // schema.
             Exception::IgnoreObjectField {
                 object: "RichBlockExpandableBlockQuotation".to_owned(),
                 field_name: "blocks".to_owned(),
@@ -1058,7 +1331,24 @@ mod tests {
 
         // These are exceptions that apply to codegen
         let mut objects_exceptions = Exceptions::new(vec![
-            // Update has custom serialization, and it probably won't be wrong any time soon
+            // Modelling-only objects with no standalone Rust struct:
+            // Link is a StoryAreaType/RichText variant, InputMediaLink
+            // an InputMedia variant. Absent from the legacy mirror, so
+            // they surface only with the DOM IR source.
+            Exception::RemoveObjectFromChecking { object: "Link".to_owned() },
+            Exception::RemoveObjectFromChecking { object: "InputMediaLink".to_owned() },
+            // State is a string enum with an Unknown(String) fallback;
+            // the legacy oneOf checker panics on the mixed schemars
+            // variants. Absent from the legacy mirror until the DOM swap.
+            Exception::RemoveObjectFromChecking { object: "BotSubscriptionUpdated".to_owned() },
+            // Untagged enum whose variants carry const bool fields; the
+            // legacy oneOf handling panics on them. Its RichText* element
+            // objects are checked individually. Absent from the mirror.
+            Exception::RemoveObjectFromChecking { object: "RichText".to_owned() },
+            Exception::RemoveObjectFromChecking { object: "RichBlock".to_owned() },
+            Exception::RemoveObjectFromChecking { object: "InputRichBlock".to_owned() },
+            // Update has custom serialization, and it probably won't be wrong
+            // any time soon
             Exception::RemoveObjectFromChecking { object: "Update".to_owned() },
             // They are in a single struct
             Exception::RemoveObjectFromChecking { object: "MessageOriginUser".to_owned() },
@@ -1108,8 +1398,8 @@ mod tests {
                 object: "TransactionPartnerTelegramAds".to_owned(),
             },
             Exception::RemoveObjectFromChecking { object: "TransactionPartnerOther".to_owned() },
-            // They are checked with PassportElementError, and they don't have a `message` field,
-            // which PassportElementError has
+            // They are checked with PassportElementError, and they don't have a
+            // `message` field, which PassportElementError has
             Exception::RemoveObjectFromChecking {
                 object: "PassportElementErrorDataField".to_owned(),
             },
@@ -1214,13 +1504,16 @@ fn test_rust_objects() {{
         for (i, error) in errors.iter().enumerate() {{
             errors_string = format!(\"{{errors_string}}\\n\\n{{}}. {{error}}\", i + 1);
         }}
-        panic!(\"custom_v2.json does not match the rust types. The errors \
+        panic!(\"check schema does not match the rust types. The errors \
              are:\\n\\n{{errors_string}}\",);
     }}
+
+    check_dom_ir_subset();
 }}
 "
         );
 
+        contents.push_str(DOM_IR_SUBSET_HELPERS);
         contents = reformat(contents);
         ensure_file_contents(&codegen_path, &contents);
     }
@@ -1294,7 +1587,8 @@ fn test_rust_objects() {{
         };
         let api_kind =
             Kind::Integer { default: None, min: Some(0), max: Some(300), enumeration: vec![] };
-        // 300 is a concrete witness in the API range but outside the Rust domain.
+        // 300 is a concrete witness in the API range but outside the Rust
+        // domain.
         assert_eq!(serde_json::from_str::<i64>("300").unwrap(), 300);
         assert!(serde_json::from_str::<u8>("300").is_err());
         let mut errors = vec![];

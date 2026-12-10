@@ -122,9 +122,9 @@ fn all_blocks() -> Vec<InputRichBlock> {
                 heading: None,
                 proximity_alert_radius: None,
             },
-            zoom: 10,
-            width: 200,
-            height: 120,
+            zoom: Some(10),
+            width: Some(200),
+            height: Some(120),
             caption: Some(caption()),
         }),
         InputRichBlock::Animation(InputRichBlockAnimation {

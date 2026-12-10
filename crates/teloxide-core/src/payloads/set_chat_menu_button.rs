@@ -5,13 +5,13 @@ use serde::Serialize;
 use crate::types::{ChatId, MenuButton, True};
 
 impl_payload! {
-    /// Use this method to change the bot's menu button in a private chat, or the default menu button.
+    /// Use this method to change the bot's menu button in a private chat, or the default menu button. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]
     pub SetChatMenuButton (SetChatMenuButtonSetters) => True {
         optional {
-            /// Unique identifier for the target private chat. If not specified, default bot's menu button will be changed.
+            /// Unique identifier for the target private chat. If not specified, the bot's default menu button will be changed.
             pub chat_id: ChatId [into],
-            /// An object for the new bot's menu button. Defaults to MenuButtonDefault
+            /// A JSON-serialized object for the bot's new menu button. Defaults to MenuButtonDefault.
             pub menu_button: MenuButton,
         }
     }

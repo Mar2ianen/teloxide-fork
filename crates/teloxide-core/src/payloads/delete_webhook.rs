@@ -5,13 +5,13 @@ use serde::Serialize;
 use crate::types::True;
 
 impl_payload! {
-    /// Use this method to remove webhook integration if you decide to switch back to [`GetUpdates`]. Returns True on success. Requires no parameters.
+    /// Use this method to remove webhook integration if you decide to switch back to [`GetUpdates`]. Returns True on success.
     ///
     /// [`GetUpdates`]: crate::payloads::GetUpdates
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]
     pub DeleteWebhook (DeleteWebhookSetters) => True {
         optional {
-            /// Pass _True_ to drop all pending updates
+            /// Pass True to drop all pending updates
             pub drop_pending_updates: bool,
         }
     }

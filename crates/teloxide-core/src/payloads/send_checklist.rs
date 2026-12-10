@@ -15,21 +15,23 @@ impl_payload! {
         required {
             /// Unique identifier of the business connection on behalf of which the message will be sent
             pub business_connection_id: BusinessConnectionId,
-            /// Unique identifier for the target chat
+            /// Unique identifier for the target chat or username of the target bot in the format @username
             pub chat_id: ChatId [into],
-            /// Checklist to send
+            /// A JSON-serialized object for the checklist to send
             pub checklist: InputChecklist,
         }
         optional {
-            /// Sends the message silently. Users will receive a notification with no sound
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
-            /// Protects the contents of sent messages from forwarding and saving
+            /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,
             /// Unique identifier of the message effect to be added to the message
             pub message_effect_id: EffectId,
-            /// Description of the message to reply to
+            /// A JSON-serialized object for description of the message to reply to
             pub reply_parameters: ReplyParameters,
-            /// An inline keyboard
+            /// A JSON-serialized object for an [inline keyboard]
+            ///
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: ReplyMarkup [into],
         }
     }

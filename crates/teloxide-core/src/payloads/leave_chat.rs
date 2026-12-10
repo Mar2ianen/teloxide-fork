@@ -5,11 +5,11 @@ use serde::Serialize;
 use crate::types::{Recipient, True};
 
 impl_payload! {
-    /// Use this method for your bot to leave a group, supergroup or channel. Returns _True_ on success.
+    /// Use this method for your bot to leave a group, supergroup or channel. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub LeaveChat (LeaveChatSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup or channel in the format @username. Channel direct messages chats aren't supported; leave the corresponding channel instead.
             pub chat_id: Recipient [into],
         }
     }

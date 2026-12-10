@@ -6,11 +6,11 @@ use crate::types::{InputSticker, True, UserId};
 
 impl_payload! {
     @[multipart = sticker]
-    /// Use this method to replace an existing sticker in a sticker set with a new one. The method is equivalent to calling [DeleteStickerFromSet], then [AddStickerToSet], then [SetStickerPositionInSet]. Returns _True_ on success.
+    /// Use this method to replace an existing sticker in a sticker set with a new one. The method is equivalent to calling [`DeleteStickerFromSet`], then [`AddStickerToSet`], then [`SetStickerPositionInSet`]. Returns True on success.
     ///
-    /// [DeleteStickerFromSet]: https://docs.rs/teloxide/latest/teloxide/payloads/struct.DeleteStickerFromSet.html
-    /// [AddStickerToSet]: https://docs.rs/teloxide/latest/teloxide/payloads/struct.AddStickerToSet.html
-    /// [SetStickerPositionInSet]: https://docs.rs/teloxide/latest/teloxide/payloads/struct.SetStickerPositionInSet.html
+    /// [`DeleteStickerFromSet`]: crate::payloads::DeleteStickerFromSet
+    /// [`AddStickerToSet`]: crate::payloads::AddStickerToSet
+    /// [`SetStickerPositionInSet`]: crate::payloads::SetStickerPositionInSet
     #[derive(Debug, Clone, Serialize)]
     pub ReplaceStickerInSet (ReplaceStickerInSetSetters) => True {
         required {

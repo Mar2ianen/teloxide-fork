@@ -88,18 +88,25 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
     type Preview = P;
 
     fn apply(&self, update: Self::Update) -> Result<DraftRevision, DraftPushError> {
-        let mut state = self.state.lock().expect("drafter source mutex poisoned");
-        match state.gate {
-            SourceGate::Running => {}
-            SourceGate::Transition => return Err(DraftPushError::ClosedForTransition),
-            SourceGate::Closed => return Err(DraftPushError::Closed),
-        }
-        state.revision.0 = state.revision.0.saturating_add(1);
-        if state.dirty_since.is_none() {
-            state.dirty_since = Some(Instant::now());
-        }
-        state.preview = Some(update);
-        Ok(state.revision)
+        // Take the replaced preview out under the lock, but drop it after
+        // releasing the lock: user-defined `Drop` for a generic preview
+        // is not part of the revision/dirty-state transition (#351).
+        let (revision, replaced) = {
+            let mut state = self.state.lock().expect("drafter source mutex poisoned");
+            match state.gate {
+                SourceGate::Running => {}
+                SourceGate::Transition => return Err(DraftPushError::ClosedForTransition),
+                SourceGate::Closed => return Err(DraftPushError::Closed),
+            }
+            state.revision.0 = state.revision.0.saturating_add(1);
+            if state.dirty_since.is_none() {
+                state.dirty_since = Some(Instant::now());
+            }
+            let replaced = state.preview.replace(update);
+            (state.revision, replaced)
+        };
+        drop(replaced);
+        Ok(revision)
     }
 
     fn snapshot(&self) -> Option<PreviewSnapshot<Self::Preview>> {
@@ -130,11 +137,17 @@ impl<P: Clone + Send + 'static> PreviewSource for ReplacePreview<P> {
     }
 
     fn reopen_segment(&self) {
-        let mut state = self.state.lock().expect("drafter source mutex poisoned");
-        state.gate = SourceGate::Running;
-        state.revision = DraftRevision::default();
-        state.preview = None;
-        state.dirty_since = None;
+        // As in `apply`, the cleared preview drops after the lock is
+        // released; all segment fields are already reset by then.
+        let replaced = {
+            let mut state = self.state.lock().expect("drafter source mutex poisoned");
+            state.gate = SourceGate::Running;
+            state.revision = DraftRevision::default();
+            let replaced = state.preview.take();
+            state.dirty_since = None;
+            replaced
+        };
+        drop(replaced);
     }
 
     fn close(&self) {
@@ -232,5 +245,250 @@ impl<A: DraftAccumulator> PreviewSource for AccumulatorSource<A> {
 
     fn is_running(&self) -> bool {
         self.state.lock().expect("drafter accumulator mutex poisoned").gate == SourceGate::Running
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            mpsc, Arc, Mutex,
+        },
+        time::Duration,
+    };
+
+    use super::*;
+
+    /// Preview whose `Drop` counts invocations (benign probe).
+    #[derive(Debug)]
+    struct CountDrop {
+        id: u8,
+        drops: Arc<AtomicUsize>,
+    }
+
+    impl Clone for CountDrop {
+        fn clone(&self) -> Self {
+            Self { id: self.id, drops: Arc::clone(&self.drops) }
+        }
+    }
+
+    impl Drop for CountDrop {
+        fn drop(&mut self) {
+            self.drops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    fn count_probe(id: u8) -> (CountDrop, Arc<AtomicUsize>) {
+        let drops = Arc::new(AtomicUsize::new(0));
+        (CountDrop { id, drops: Arc::clone(&drops) }, drops)
+    }
+
+    /// Preview whose first `Drop` signals entry and then blocks until
+    /// released, so tests can observe whether the source lock is held
+    /// while user destruction runs.
+    type DropGate = Arc<(Mutex<Option<mpsc::Receiver<()>>>, mpsc::Sender<()>)>;
+
+    #[derive(Debug)]
+    struct BlockingDrop {
+        id: u8,
+        gate: DropGate,
+    }
+
+    impl Clone for BlockingDrop {
+        fn clone(&self) -> Self {
+            Self { id: self.id, gate: Arc::clone(&self.gate) }
+        }
+    }
+
+    impl Drop for BlockingDrop {
+        fn drop(&mut self) {
+            if let Some(rx) = self.gate.0.lock().unwrap().take() {
+                let _ = self.gate.1.send(());
+                let _ = rx.recv_timeout(Duration::from_secs(10));
+            }
+        }
+    }
+
+    fn blocking_probe(id: u8) -> (BlockingDrop, mpsc::Sender<()>, mpsc::Receiver<()>) {
+        let (entered_tx, entered_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let probe = BlockingDrop { id, gate: Arc::new((Mutex::new(Some(release_rx)), entered_tx)) };
+        (probe, release_tx, entered_rx)
+    }
+
+    fn inert_probe(id: u8) -> BlockingDrop {
+        let (entered_tx, _entered_rx) = mpsc::channel();
+        BlockingDrop { id, gate: Arc::new((Mutex::new(None), entered_tx)) }
+    }
+
+    #[test]
+    fn replace_preview_revision_and_dirty_lifecycle() {
+        let source: ReplacePreview<CountDrop> = ReplacePreview::new();
+        assert_eq!(source.current_revision(), DraftRevision::default());
+        assert!(source.dirty_since().is_none());
+        assert!(source.snapshot().is_none());
+        assert!(source.is_running());
+
+        let (first, first_drops) = count_probe(1);
+        assert_eq!(source.apply(first).unwrap(), DraftRevision(1));
+        assert!(source.dirty_since().is_some());
+        let snapshot = source.snapshot().unwrap();
+        assert_eq!(snapshot.revision, DraftRevision(1));
+        assert_eq!(snapshot.preview.id, 1);
+        // Cloning via snapshot does not drop the stored preview.
+        assert_eq!(first_drops.load(Ordering::SeqCst), 0);
+        drop(snapshot);
+
+        let (second, second_drops) = count_probe(2);
+        assert_eq!(source.apply(second).unwrap(), DraftRevision(2));
+        // Two drops share the counter: the snapshot clone above and the
+        // replaced stored preview.
+        assert_eq!(first_drops.load(Ordering::SeqCst), 2, "replaced preview dropped once");
+        assert_eq!(second_drops.load(Ordering::SeqCst), 0);
+        assert_eq!(source.snapshot().unwrap().preview.id, 2);
+
+        // Rejected updates leave revision/dirty/preview untouched and
+        // drop the candidate exactly once.
+        source.begin_transition();
+        let (rejected, rejected_drops) = count_probe(3);
+        assert_eq!(source.apply(rejected), Err(DraftPushError::ClosedForTransition));
+        assert_eq!(rejected_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(source.current_revision(), DraftRevision(2));
+        assert_eq!(source.snapshot().unwrap().preview.id, 2);
+
+        source.reopen_segment();
+        // Two snapshot clones + stored preview dropped by the reset.
+        assert_eq!(second_drops.load(Ordering::SeqCst), 3, "segment reset dropped preview");
+        assert_eq!(source.current_revision(), DraftRevision::default());
+        assert!(source.dirty_since().is_none());
+        assert!(source.snapshot().is_none());
+        assert!(source.is_running());
+
+        assert_eq!(source.apply(inert_count(4)).unwrap(), DraftRevision(1));
+        source.close();
+        assert!(!source.is_running());
+        let (rejected, rejected_drops) = count_probe(5);
+        assert_eq!(source.apply(rejected), Err(DraftPushError::Closed));
+        assert_eq!(rejected_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(source.current_revision(), DraftRevision(1));
+    }
+
+    fn inert_count(id: u8) -> CountDrop {
+        count_probe(id).0
+    }
+
+    #[test]
+    fn replaced_preview_drops_outside_source_lock() {
+        let source = Arc::new(ReplacePreview::<BlockingDrop>::new());
+        let (first, release_tx, entered_rx) = blocking_probe(1);
+        source.apply(first).unwrap();
+
+        let replacer = {
+            let source = Arc::clone(&source);
+            std::thread::spawn(move || source.apply(inert_probe(2)).expect("replacement applies"))
+        };
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("replaced preview drop entered");
+
+        // The old preview is blocked mid-Drop; the source lock must
+        // already be free and the new state fully visible.
+        let (done_tx, done_rx) = mpsc::channel();
+        {
+            let source = Arc::clone(&source);
+            std::thread::spawn(move || {
+                let revision = source.current_revision();
+                let dirty = source.dirty_since();
+                let _ = done_tx.send((revision, dirty.is_some()));
+            });
+        }
+        let (revision, dirty) = done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("source lock was held during replaced preview Drop");
+        assert_eq!(revision, DraftRevision(2));
+        assert!(dirty);
+
+        release_tx.send(()).unwrap();
+        assert_eq!(replacer.join().unwrap(), DraftRevision(2));
+        assert_eq!(source.snapshot().unwrap().preview.id, 2);
+    }
+
+    #[test]
+    fn reopen_drops_preview_outside_source_lock() {
+        let source = Arc::new(ReplacePreview::<BlockingDrop>::new());
+        let (first, release_tx, entered_rx) = blocking_probe(1);
+        source.apply(first).unwrap();
+        source.begin_transition();
+
+        let reopener = {
+            let source = Arc::clone(&source);
+            std::thread::spawn(move || source.reopen_segment())
+        };
+        entered_rx.recv_timeout(Duration::from_secs(5)).expect("cleared preview drop entered");
+
+        let (done_tx, done_rx) = mpsc::channel();
+        {
+            let source = Arc::clone(&source);
+            std::thread::spawn(move || {
+                let revision = source.current_revision();
+                let dirty = source.dirty_since();
+                let running = source.is_running();
+                let _ = done_tx.send((revision, dirty.is_none(), running));
+            });
+        }
+        let (revision, not_dirty, running) = done_rx
+            .recv_timeout(Duration::from_secs(2))
+            .expect("source lock was held during cleared preview Drop");
+        assert_eq!(revision, DraftRevision::default());
+        assert!(not_dirty && running);
+
+        release_tx.send(()).unwrap();
+        reopener.join().unwrap();
+        assert!(source.snapshot().is_none());
+    }
+
+    struct CountingAccumulator {
+        stored: Option<CountDrop>,
+        resets: Arc<AtomicUsize>,
+    }
+
+    impl DraftAccumulator for CountingAccumulator {
+        type Update = CountDrop;
+        type Preview = u8;
+
+        fn apply(&mut self, update: CountDrop) {
+            self.stored = Some(update);
+        }
+
+        fn snapshot(&self) -> Option<u8> {
+            self.stored.as_ref().map(|probe| probe.id)
+        }
+
+        fn reset_segment(&mut self) {
+            self.resets.fetch_add(1, Ordering::SeqCst);
+            self.stored = None;
+        }
+    }
+
+    #[test]
+    fn accumulator_reopen_resets_segment_state() {
+        let resets = Arc::new(AtomicUsize::new(0));
+        let source = AccumulatorSource::new(CountingAccumulator {
+            stored: None,
+            resets: Arc::clone(&resets),
+        });
+        let (first, first_drops) = count_probe(7);
+        assert_eq!(source.apply(first).unwrap(), DraftRevision(1));
+        assert_eq!(source.snapshot().unwrap().preview, 7);
+
+        source.reopen_segment();
+        assert_eq!(resets.load(Ordering::SeqCst), 1);
+        // The accumulator's own reset dropped the stored value inside
+        // its `reset_segment` contract (unavoidable: it needs `&mut`
+        // access to the accumulator behind the mutex).
+        assert_eq!(first_drops.load(Ordering::SeqCst), 1);
+        assert_eq!(source.current_revision(), DraftRevision::default());
+        assert!(source.dirty_since().is_none());
+        assert!(source.snapshot().is_none());
+        assert!(source.is_running());
     }
 }

@@ -1,5 +1,7 @@
 //! Telegram API types.
 
+mod wire_decode;
+
 pub use paid_messages_waived::*;
 mod paid_messages_waived;
 

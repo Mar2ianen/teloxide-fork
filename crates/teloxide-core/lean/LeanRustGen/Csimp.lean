@@ -55,6 +55,18 @@ def teloxide_utf16_verification.model_message_field_is_owned.impl : type_of% @me
 
 @[csimp] theorem teloxide_utf16_verification.model_message_field_is_owned.csimp : @message_policy_spec.field_is_owned = @teloxide_utf16_verification.model_message_field_is_owned.impl := rfl
 
+/-- `message_policy_spec.input_content_shape` runs the Rust function `crate::model_select_input_content_shape`: `teloxide_utf16_verification.model_select_input_content_shape.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_select_input_content_shape(&)"]
+def teloxide_utf16_verification.model_select_input_content_shape.impl : type_of% @message_policy_spec.input_content_shape := @message_policy_spec.input_content_shape
+
+@[csimp] theorem teloxide_utf16_verification.model_select_input_content_shape.csimp : @message_policy_spec.input_content_shape = @teloxide_utf16_verification.model_select_input_content_shape.impl := rfl
+
+/-- `message_policy_spec.json_number_reconstruction` runs the Rust function `crate::model_json_number_reconstruction`: `teloxide_utf16_verification.model_json_number_reconstruction.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_json_number_reconstruction(_,_)"]
+def teloxide_utf16_verification.model_json_number_reconstruction.impl : type_of% @message_policy_spec.json_number_reconstruction := @message_policy_spec.json_number_reconstruction
+
+@[csimp] theorem teloxide_utf16_verification.model_json_number_reconstruction.csimp : @message_policy_spec.json_number_reconstruction = @teloxide_utf16_verification.model_json_number_reconstruction.impl := rfl
+
 /-- `message_policy_spec.discriminator_slot` runs the Rust function `crate::model_discriminator_slot`: `teloxide_utf16_verification.model_discriminator_slot.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_discriminator_slot(_,_)"]
 def teloxide_utf16_verification.model_discriminator_slot.impl : type_of% @message_policy_spec.discriminator_slot := @message_policy_spec.discriminator_slot

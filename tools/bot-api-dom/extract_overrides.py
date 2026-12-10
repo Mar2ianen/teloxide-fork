@@ -4,11 +4,14 @@
 Output: tools/bot-api-dom/ron-overrides.json — data the DOM candidate
 generator cannot derive from the frozen HTML. Provenance per section.
 """
-import json, re, sys
+import json, os, re, sys
 from pathlib import Path
 
-ROOT = Path("/home/chechulin/Projects/_active-worktrees/tba-dom-510")
-RON = (ROOT / "crates/teloxide-core/schema.ron").read_text()
+ROOT = Path(__file__).resolve().parents[2]
+# schema.ron was deleted by the JSON-IR flip; extract from git history:
+#   git show e713df42153c86f7177ed1a6e4678d30f923607e:crates/teloxide-core/schema.ron > /tmp/schema.ron
+RON_PATH = Path(os.environ.get("SCHEMA_RON", ROOT / "crates/teloxide-core/schema.ron"))
+RON = RON_PATH.read_text()
 IR = json.loads((ROOT / "tools/bot-api-dom/expected-ir.json").read_text())
 
 def balanced(text, start):
@@ -308,6 +311,6 @@ overrides["destination_overrides"] = dest_overrides
 overrides["_provenance"]["destination_overrides"] = "RON-only destination params (e.g. synthetic TargetMessage) replacing documented chat_id/message_id/inline_message_id; derived as set difference RON vs IR"
 print("destination overrides:", {k: (v["drop"], [a["name"] for a in v["add"]]) for k, v in dest_overrides.items()})
 
-out = ROOT / "tools/bot-api-dom/ron-overrides.json"
+out = ROOT / "crates/teloxide-core/src/codegen/schema_overrides.json"
 out.write_text(json.dumps(overrides, indent=1, sort_keys=True) + "\n")
 print("wrote", out)

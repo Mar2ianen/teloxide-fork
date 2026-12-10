@@ -1,14 +1,12 @@
-use std::fs;
-
 use indexmap::IndexMap as HashMap;
 use serde::{Deserialize, Serialize};
 
-use crate::codegen::project_root;
-
+/// Builds the `Schema` from the canonical JSON IR
+/// (`src/codegen/bot_api_ir.json`, generated from the frozen Bot API
+/// 10.5 HTML by the pinned DOM provider; see `tools/bot-api-dom/`).
+/// Patches apply exactly once here, as they did on the RON input.
 pub fn get() -> Schema {
-    let path = project_root().join("schema.ron");
-    let text = fs::read_to_string(path).unwrap();
-    let schema = ron::from_str::<Schema>(&text).unwrap();
+    let schema = super::schema_from_ir::build();
 
     let schema = super::patch::patch_schema(schema);
     let schema = super::patch::patch_ty(schema);

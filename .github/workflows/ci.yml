@@ -88,10 +88,7 @@ jobs:
               --test full_document_heading -- --ignored
           cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
             check "$RUNNER_TEMP/api-10.5.html" tools/bot-api-dom/expected-ir.json .
-          cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
-            emit-ron "$RUNNER_TEMP/api-10.5.html" tools/bot-api-dom "$RUNNER_TEMP/candidate.ron"
-          cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
-            ron-diff "$RUNNER_TEMP/candidate.ron" . tools/bot-api-dom
+          cmp tools/bot-api-dom/expected-ir.json crates/teloxide-core/src/codegen/bot_api_ir.json
 
       - name: Check formatting
         run: |

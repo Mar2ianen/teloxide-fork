@@ -2641,9 +2641,15 @@ mod tests {
                 let name: String = scheme
                     .chars()
                     .enumerate()
-                    .map(|(index, ch)| {
-                        if mask & (1 << index) == 0 { ch } else { ch.to_ascii_uppercase() }
-                    })
+                    .map(
+                        |(index, ch)| {
+                            if mask & (1 << index) == 0 {
+                                ch
+                            } else {
+                                ch.to_ascii_uppercase()
+                            }
+                        },
+                    )
                     .collect();
                 for tail in [":", "://example.com", ":hello", "x:hello", "", "é:hello", " :"] {
                     let value = format!("{name}{tail}");

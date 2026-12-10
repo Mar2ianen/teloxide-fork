@@ -103,6 +103,41 @@ fn main() {
                 warnings.len()
             );
         }
+        Some("emit-ron") if args.len() == 4 => {
+            let html = read_html(&PathBuf::from(&args[1]));
+            let ir = build_ir(&parse_html(&html), &sha256_hex(html.as_bytes()))
+                .unwrap_or_else(|d| fail(std::slice::from_ref(&d)));
+            let tool_dir = Path::new(&args[2]);
+            let overrides = tba_dom_ir::candidate::overrides_from(tool_dir)
+                .unwrap_or_else(|d| fail(std::slice::from_ref(&d)));
+            let candidate = tba_dom_ir::candidate::generate(&ir, &overrides)
+                .unwrap_or_else(|d| fail(std::slice::from_ref(&d)));
+            let config = ron::ser::PrettyConfig::new()
+                .extensions(ron::extensions::Extensions::IMPLICIT_SOME);
+            let text = ron::ser::to_string_pretty(&candidate, config).expect("serialize candidate");
+            std::fs::write(&args[3], text).expect("write candidate RON");
+            println!("wrote candidate {}", args[3]);
+        }
+        Some("ron-diff") if args.len() == 4 => {
+            let errors = tba_dom_ir::candidate::check_candidate_diff(
+                Path::new(&args[1]),
+                Path::new(&args[2]),
+                Path::new(&args[3]),
+            );
+            if !errors.is_empty() {
+                fail(&errors);
+            }
+            println!("candidate RON diff matches pinned residual categories");
+        }
+        Some("ron-pin") if args.len() == 4 => {
+            tba_dom_ir::candidate::emit_candidate_drift_pin(
+                Path::new(&args[1]),
+                Path::new(&args[2]),
+                Path::new(&args[3]),
+            )
+            .unwrap_or_else(|d| fail(std::slice::from_ref(&d)));
+            println!("candidate drift pin written to {}", args[3]);
+        }
         Some("drift") if args.len() == 4 => {
             // Regenerate pinned drift files (review the diff deliberately).
             let html_path = PathBuf::from(&args[1]);
@@ -117,7 +152,10 @@ fn main() {
             eprintln!(
                 "usage:\n  tba-dom-ir emit <pinned.html> <out.json>\n  \
                  tba-dom-ir check <pinned.html> <expected-ir.json> [teloxide-root]\n  \
-                 tba-dom-ir drift <pinned.html> <teloxide-root> <tool-dir>"
+                 tba-dom-ir drift <pinned.html> <teloxide-root> <tool-dir>\n  \
+                 tba-dom-ir emit-ron <pinned.html> <tool-dir> <out.ron>\n  \
+                 tba-dom-ir ron-diff <candidate.ron> <teloxide-root> <tool-dir>\n  \
+                 tba-dom-ir ron-pin <candidate.ron> <teloxide-root> <tool-dir>"
             );
             std::process::exit(2);
         }

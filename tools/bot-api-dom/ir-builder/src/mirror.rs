@@ -34,13 +34,7 @@ pub fn dom_wire(ty: &Value) -> String {
         Some("array") => format!("Array of {}", dom_wire(&ty["items"])),
         Some("or") => ty["items"]
             .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .map(dom_wire)
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-            })
+            .map(|items| items.iter().map(dom_wire).collect::<Vec<_>>().join(" or "))
             .unwrap_or_default(),
         other => format!("{other:?}"),
     }
@@ -49,11 +43,8 @@ pub fn dom_wire(ty: &Value) -> String {
 fn wire_set(wire: &str) -> Vec<String> {
     // Split on " or " / ", " / " and " like the Python audit does.
     let normalized = wire.replace(", ", " or ").replace(" and ", " or ");
-    let mut parts: Vec<String> = normalized
-        .split(" or ")
-        .map(|p| p.trim().to_string())
-        .filter(|p| !p.is_empty())
-        .collect();
+    let mut parts: Vec<String> =
+        normalized.split(" or ").map(|p| p.trim().to_string()).filter(|p| !p.is_empty()).collect();
     parts.sort();
     parts
 }
@@ -71,13 +62,7 @@ fn mirror_wire(info: &Value) -> String {
         Some("array") => format!("Array of {}", mirror_wire(&info["array"])),
         Some("any_of") => info["any_of"]
             .as_array()
-            .map(|items| {
-                items
-                    .iter()
-                    .map(mirror_wire)
-                    .collect::<Vec<_>>()
-                    .join(" or ")
-            })
+            .map(|items| items.iter().map(mirror_wire).collect::<Vec<_>>().join(" or "))
             .unwrap_or_default(),
         Some("bool") => {
             if info.get("default") == Some(&Value::Bool(true)) {
@@ -96,8 +81,7 @@ fn mirror_wire(info: &Value) -> String {
 }
 
 fn named<'a>(list: &'a [Value], name: &str) -> Option<&'a Value> {
-    list.iter()
-        .find(|v| v.get("name").and_then(Value::as_str) == Some(name))
+    list.iter().find(|v| v.get("name").and_then(Value::as_str) == Some(name))
 }
 
 fn sorted_drfit(set: &BTreeSet<String>) -> Vec<String> {
@@ -116,19 +100,12 @@ pub fn object_mirror_drift(ir: &Value, mirror: &Value) -> BTreeSet<String> {
         }
         let name = object["name"].as_str().unwrap_or("?");
         let mirror_obj = named(&mirror_objects, name);
-        let shape = mirror_obj
-            .and_then(|o| o["type"].as_str())
-            .unwrap_or("absent");
+        let shape = mirror_obj.and_then(|o| o["type"].as_str()).unwrap_or("absent");
         if shape != "properties" {
-            drift.insert(format!(
-                "{name}: object field table represented as {shape}"
-            ));
+            drift.insert(format!("{name}: object field table represented as {shape}"));
             continue;
         }
-        let props = mirror_obj.unwrap()["properties"]
-            .as_array()
-            .cloned()
-            .unwrap_or_default();
+        let props = mirror_obj.unwrap()["properties"].as_array().cloned().unwrap_or_default();
         for field in object["fields"].as_array().cloned().unwrap_or_default() {
             let fname = field["name"].as_str().unwrap_or("?");
             let key = format!("{name}.{fname}");
@@ -193,9 +170,8 @@ pub fn method_mirror_drift(ir: &Value, mirror: &Value) -> BTreeSet<String> {
         if let Some(margs) = m["arguments"].as_array() {
             for a in margs {
                 let aname = a["name"].as_str().unwrap_or("?");
-                let in_ir = method["args"]
-                    .as_array()
-                    .is_some_and(|arr| named(arr, aname).is_some());
+                let in_ir =
+                    method["args"].as_array().is_some_and(|arr| named(arr, aname).is_some());
                 if !in_ir {
                     drift.insert(format!("{name}.{aname}: arg in mirror but not in DOM IR"));
                 }
@@ -204,16 +180,12 @@ pub fn method_mirror_drift(ir: &Value, mirror: &Value) -> BTreeSet<String> {
         let actual = mirror_wire(&m["return_type"]);
         let expected = dom_wire(&method["return_type"]);
         if wire_set(&actual) != wire_set(&expected) {
-            drift.insert(format!(
-                "{name}<return>: type is {actual}, IR says {expected}"
-            ));
+            drift.insert(format!("{name}<return>: type is {actual}, IR says {expected}"));
         }
         let dom_mp = method["multipart"] == Value::Bool(true);
         let mirror_mp = m.get("maybe_multipart") == Some(&Value::Bool(true));
         if dom_mp != mirror_mp {
-            drift.insert(format!(
-                "{name}: multipart IR={dom_mp} mirror={mirror_mp}"
-            ));
+            drift.insert(format!("{name}: multipart IR={dom_mp} mirror={mirror_mp}"));
         }
     }
     for m in &mirror_methods {
@@ -276,13 +248,9 @@ enum Type {
 fn ron_wire(ty: &Type) -> (String, bool) {
     match ty {
         Type::True => ("True".into(), false),
-        Type::u8
-        | Type::u16
-        | Type::u32
-        | Type::i32
-        | Type::u64
-        | Type::i64
-        | Type::DateTime => ("Integer".into(), false),
+        Type::u8 | Type::u16 | Type::u32 | Type::i32 | Type::u64 | Type::i64 | Type::DateTime => {
+            ("Integer".into(), false)
+        }
         Type::f64 => ("Float".into(), false),
         Type::bool => ("Boolean".into(), false),
         Type::String | Type::Url => ("String".into(), false),
@@ -343,9 +311,8 @@ pub fn ron_drift(ir: &Value, root: &Path) -> Result<BTreeSet<String>, Diagnostic
             }
         }
         for param in &ron.params {
-            let in_ir = method["args"]
-                .as_array()
-                .is_some_and(|arr| named(arr, &param.name).is_some());
+            let in_ir =
+                method["args"].as_array().is_some_and(|arr| named(arr, &param.name).is_some());
             if !in_ir {
                 drift.insert(format!(
                     "{name}.{}: param in schema.ron but not in DOM IR",
@@ -360,21 +327,12 @@ pub fn ron_drift(ir: &Value, root: &Path) -> Result<BTreeSet<String>, Diagnostic
         }
         let dom_mp = method["multipart"] == Value::Bool(true);
         if dom_mp != !ron.multipart.is_empty() {
-            drift.insert(format!(
-                "{name}: multipart DOM={dom_mp} ron={:?}",
-                ron.multipart
-            ));
+            drift.insert(format!("{name}: multipart DOM={dom_mp} ron={:?}", ron.multipart));
         }
     }
     for ron in &schema.methods {
-        if !ir_methods
-            .iter()
-            .any(|m| m["name"].as_str() == Some(ron.names.0.as_str()))
-        {
-            drift.insert(format!(
-                "{}: method in schema.ron but not in DOM IR",
-                ron.names.0
-            ));
+        if !ir_methods.iter().any(|m| m["name"].as_str() == Some(ron.names.0.as_str())) {
+            drift.insert(format!("{}: method in schema.ron but not in DOM IR", ron.names.0));
         }
     }
     Ok(drift)
@@ -393,7 +351,11 @@ fn load_json(path: &Path) -> Result<Value, Diagnostic> {
     })
 }
 
-fn pin_compare(label: &str, actual: &BTreeSet<String>, pinned: &BTreeSet<String>) -> Vec<Diagnostic> {
+fn pin_compare(
+    label: &str,
+    actual: &BTreeSet<String>,
+    pinned: &BTreeSet<String>,
+) -> Vec<Diagnostic> {
     if actual == pinned {
         return vec![];
     }
@@ -429,12 +391,7 @@ pub fn mirror_checks(ir: &Value, root: &Path, tool_dir: &Path) -> Vec<Diagnostic
         Ok(debt) => {
             let pinned: BTreeSet<String> = debt["drift"]
                 .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
             let actual = object_mirror_drift(ir, &mirror);
             errors.extend(pin_compare("object-mirror", &actual, &pinned));
@@ -447,12 +404,7 @@ pub fn mirror_checks(ir: &Value, root: &Path, tool_dir: &Path) -> Vec<Diagnostic
         Ok(pinned_json) => {
             let pinned: BTreeSet<String> = pinned_json
                 .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
             let actual = method_mirror_drift(ir, &mirror);
             errors.extend(pin_compare("method-mirror", &actual, &pinned));
@@ -465,12 +417,7 @@ pub fn mirror_checks(ir: &Value, root: &Path, tool_dir: &Path) -> Vec<Diagnostic
         Ok(pinned_json) => {
             let pinned: BTreeSet<String> = pinned_json
                 .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(Value::as_str)
-                        .map(str::to_string)
-                        .collect()
-                })
+                .map(|arr| arr.iter().filter_map(Value::as_str).map(str::to_string).collect())
                 .unwrap_or_default();
             match ron_drift(ir, root) {
                 Ok(actual) => errors.extend(pin_compare("schema-ron", &actual, &pinned)),
@@ -496,10 +443,7 @@ pub fn emit_drift_pins(ir: &Value, root: &Path, tool_dir: &Path) -> Result<(), D
             message: e.to_string(),
         })
     };
-    write(
-        "method-mirror-drift.json",
-        &method_mirror_drift(ir, &mirror),
-    )?;
+    write("method-mirror-drift.json", &method_mirror_drift(ir, &mirror))?;
     write("ron-drift.json", &ron_drift(ir, root)?)?;
     Ok(())
 }

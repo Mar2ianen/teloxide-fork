@@ -72,6 +72,32 @@ is updated deliberately. Regenerate pins only via
 `tba-dom-ir drift <pinned.html> <teloxide-root> <tool-dir>` and review
 the diff as a contract change.
 
+## Candidate generation (implemented, not yet wired in)
+
+`tba-dom-ir emit-ron` generates a candidate `schema.ron` from the DOM
+IR plus `ron-overrides.json` (extracted from the current RON and
+`patch.rs` by `extract_overrides.py`: 494 param/return type overrides
+covering newtypes and scalar widths, the 11 `patch_ty` entries,
+validation hooks, sibling markers, explicit multipart lists, and
+`tg_category`/`tg_doc`/`tg_categories`/`api_version`). The structural
+diff against the current file is pinned in `ron-candidate-drift.json`
+(989 entries) and enforced in CI by `tba-dom-ir ron-diff`. Residual
+categories, all expected:
+
+- doc rendering: 746 `doc-md` + 183 `doc-links` — candidate docs are
+  provider plain text with empty `md_links`; RON docs carry bracket
+  link markup and hand edits. Closing this needs link targets in the
+  IR (provider sentence parts carry them today only as text).
+- `patch_ty` applied by the candidate (6 param types differ from the
+  pre-patch file exactly as `patch.rs` prescribes).
+- sibling encoding (11 methods only in current RON: 8 `*Inline`
+  variants plus `getChatMembersCount`, `kickChatMember`,
+  `sendGiftChat`; 12 destination params only in candidate, incl.
+  `getGameHighScores` trio vs RON's synthetic `TargetMessage`).
+- multipart derivation (28): candidate lists derived file params
+  explicitly; RON leaves `[]` to downstream derivation.
+- notes (2 methods).
+
 ## Ordered cutover (each step reversible, legacy readers removed last)
 
 1. **Objects check source swap** — `test_rust_objects` reads DOM IR
@@ -80,11 +106,12 @@ the diff as a contract change.
    drift pin becomes the IR↔HTML golden (already enforced by the lane).
 2. **ron_check source swap** — compare `schema.ron` against DOM IR
    methods (the `ron-drift.json` pin becomes the expected set).
-3. **schema.ron generation** — emit candidate RON from DOM IR +
-   override tables above (newtypes, `patch_ty`, siblings, multipart
-   lists, doc patches); diff against current `schema.ron` in CI until
-   byte-clean modulo pinned categories; then flip
-   `codegen::schema::get` source behind the same diff gate.
+3. **schema.ron generation** — candidate generator implemented (see
+   above); diff against current `schema.ron` in CI is pinned to the
+   residual categories. Remaining to flip the source: doc link
+   targets in the IR (kills 929 of 989 residual entries) and an
+   explicit decision on sibling/`TargetMessage` destination encoding;
+   then flip `codegen::schema::get` source behind the same diff gate.
 4. **Mirror deletion** — remove `custom_v2.json`/`schema.ron` only
    after steps 1–3 run in CI on `next` and a full regeneration +
    workspace test pass shows no generated-code churn beyond the

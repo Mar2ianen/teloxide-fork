@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `teloxide-core` `SuggestedPostPaid::amount` is now `Option<i64>`
+  instead of `Option<u32>` so nanotoncoin payments above `u32::MAX` decode;
+  adjust struct literals and `u32` consumers.
+
 - `BotCommands` macro expansion resolves the `teloxide` runtime crate at
   expansion time (via `proc-macro-crate`), so the derive works under a
   Cargo-renamed dependency and cannot be shadowed by a caller-local

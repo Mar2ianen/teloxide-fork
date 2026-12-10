@@ -199,3 +199,14 @@ fn rich_input_message_content_keeps_cbor_deserialization() {
     };
     assert!(content.rich_message.blocks_ref().is_some());
 }
+
+#[test]
+fn checklist_task_completed_by_chat_survives_cbor_round_trip() {
+    let wire = r#"{"id":1,"text":"t","completed_by_chat":{"id":-100123,"title":"chan","type":"channel"},"completion_date":1700000000}"#;
+    let task: teloxide::types::ChecklistTask = serde_json::from_str(wire).expect("JSON task");
+    let cbor = serde_cbor::to_vec(&task).expect("encode CBOR task");
+    let decoded: teloxide::types::ChecklistTask = serde_cbor::from_slice(&cbor).expect("CBOR task");
+    assert_eq!(decoded, task);
+    assert!(decoded.completed_by_chat.is_some());
+    assert!(decoded.is_completed());
+}

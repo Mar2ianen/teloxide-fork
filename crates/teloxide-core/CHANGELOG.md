@@ -38,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `SuggestedPostPaid::amount` is now `Option<i64>` instead of
+  `Option<u32>`, matching the documented nanotoncoin range up to 10^13. Valid
+  payments above `u32::MAX` no longer fail to decode; struct literals and code
+  that expects `u32` must be updated.
+
+- [**BC**] Add `completed_by_chat` to `ChecklistTask`; direct struct literals
+  must initialize the new field (use `None` when the task was not completed
+  by a chat).
+
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
 - [**BC**] Add `caption`, `caption_entities`, and

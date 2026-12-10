@@ -421,16 +421,29 @@ impl<B> ThrottleCompat<B> {
 /// the backlog bound as the pending count (the previous worker contract fires
 /// when `queue.len() == capacity` and passes the length).
 fn notify_queue_full(state: &Arc<CompatState>) {
-    let mut last = state.last_queue_full.lock().unwrap();
-    // The previous worker contract fires when `elapsed() > QUEUE_FULL_DELAY`; the
-    // boundary is kept identical.
-    if last.elapsed() <= QUEUE_FULL_DELAY {
-        return;
+    // Claim the rate-limit slot atomically, then release the timestamp
+    // lock before invoking the user callback factory: the factory (and
+    // the spawn) must never run while the timestamp mutex is held, so a
+    // slow or reentrant factory cannot block other queue-full checks.
+    // The separate callback mutex still serializes `FnMut` invocation,
+    // and the at-most-once interval is preserved because the claim is
+    // committed under the timestamp lock before the callback runs.
+    let claimed = {
+        let mut last = state.last_queue_full.lock().unwrap();
+        // The previous worker contract fires when `elapsed() > QUEUE_FULL_DELAY`; the
+        // boundary is kept identical.
+        if last.elapsed() <= QUEUE_FULL_DELAY {
+            false
+        } else {
+            *last = Instant::now();
+            true
+        }
+    };
+    if claimed {
+        let pending = state.queue_capacity;
+        let future = (state.on_queue_full.lock().unwrap())(pending);
+        tokio::spawn(future);
     }
-    *last = Instant::now();
-    let pending = state.queue_capacity;
-    let future = (state.on_queue_full.lock().unwrap())(pending);
-    tokio::spawn(future);
 }
 
 /// Whether a GLOBAL freeze is active right now (the previous worker contract

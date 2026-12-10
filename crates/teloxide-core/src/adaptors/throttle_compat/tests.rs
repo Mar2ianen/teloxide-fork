@@ -2751,3 +2751,62 @@ async fn compat_full_backlog_cancelled_during_freeze_still_reports_after_thaw() 
     assert_eq!(fires[0].1, 2, "pending = capacity: {fires:?}");
     assert!(fires[0].0 >= freeze, "callback только после thaw: {fires:?}");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn queue_full_factory_runs_without_holding_timestamp_lock() {
+    use std::sync::mpsc;
+
+    let (entered_tx, entered_rx) = mpsc::channel::<()>();
+    let (release_tx, release_rx) = mpsc::channel::<()>();
+    let release_rx = Arc::new(Mutex::new(Some(release_rx)));
+    let calls = Arc::new(AtomicUsize::new(0));
+    let settings = Settings {
+        limits: default_limits(),
+        on_queue_full: {
+            let calls = Arc::clone(&calls);
+            Box::new(move |_pending| {
+                calls.fetch_add(1, Ordering::SeqCst);
+                let entered_tx = entered_tx.clone();
+                let release_rx = Arc::clone(&release_rx);
+                Box::pin(async move {
+                    let _ = entered_tx.send(());
+                    let guard = release_rx.lock().unwrap();
+                    let _ = guard.as_ref().unwrap().recv_timeout(Duration::from_secs(5));
+                })
+            })
+        },
+        retry: true,
+        check_slow_mode: false,
+    };
+    let compat = ThrottleCompat::spawn_with_settings(FakeBot::ok(), settings);
+    let handle = tokio::runtime::Handle::current();
+
+    // First notification: the factory blocks until released. Pre-fix it
+    // ran under the timestamp lock; post-fix the lock is already dropped.
+    let state = Arc::clone(&compat.state);
+    let first_handle = handle.clone();
+    let first = std::thread::spawn(move || {
+        let _entered = first_handle.enter();
+        super::notify_queue_full(&state);
+    });
+    entered_rx.recv_timeout(Duration::from_secs(5)).expect("factory entered");
+
+    // A second notification check while the factory is still blocked
+    // must return promptly (suppressed by the just-claimed timestamp)
+    // instead of blocking on the timestamp mutex.
+    let (done_tx, done_rx) = mpsc::channel();
+    let state2 = Arc::clone(&compat.state);
+    let second_handle = handle.clone();
+    std::thread::spawn(move || {
+        let _entered = second_handle.enter();
+        super::notify_queue_full(&state2);
+        let _ = done_tx.send(());
+    });
+    done_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("second notify returned promptly without the timestamp lock");
+
+    release_tx.send(()).unwrap();
+    first.join().unwrap();
+    assert_eq!(calls.load(Ordering::SeqCst), 1, "at-most-once interval preserved");
+}

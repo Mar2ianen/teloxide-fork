@@ -4,11 +4,14 @@
 Output: tools/bot-api-dom/ron-overrides.json — data the DOM candidate
 generator cannot derive from the frozen HTML. Provenance per section.
 """
-import json, re, sys
+import json, os, re, sys
 from pathlib import Path
 
-ROOT = Path("/home/chechulin/Projects/_active-worktrees/tba-dom-510")
-RON = (ROOT / "crates/teloxide-core/schema.ron").read_text()
+ROOT = Path(__file__).resolve().parents[2]
+# schema.ron was deleted by the JSON-IR flip; extract from git history:
+#   git show e713df42153c86f7177ed1a6e4678d30f923607e:crates/teloxide-core/schema.ron > /tmp/schema.ron
+RON_PATH = Path(os.environ.get("SCHEMA_RON", ROOT / "crates/teloxide-core/schema.ron"))
+RON = RON_PATH.read_text()
 IR = json.loads((ROOT / "tools/bot-api-dom/expected-ir.json").read_text())
 
 def balanced(text, start):
@@ -308,6 +311,37 @@ overrides["destination_overrides"] = dest_overrides
 overrides["_provenance"]["destination_overrides"] = "RON-only destination params (e.g. synthetic TargetMessage) replacing documented chat_id/message_id/inline_message_id; derived as set difference RON vs IR"
 print("destination overrides:", {k: (v["drop"], [a["name"] for a in v["add"]]) for k, v in dest_overrides.items()})
 
-out = ROOT / "tools/bot-api-dom/ron-overrides.json"
+# Historical input uses RON spellings; emitted type overrides use
+# externally tagged JSON for the Rust Type enum, not expression strings.
+def structured_type(expr):
+    if expr in {"True", "u8", "u16", "u32", "i32", "u64", "i64", "f64",
+                "bool", "String", "Url", "DateTime"}:
+        return expr
+    match = re.fullmatch(r"(Option|ArrayOf|RawTy)\((.*)\)", expr)
+    if not match:
+        raise ValueError(f"unknown historical type expression: {expr!r}")
+    key, inner = match.groups()
+    return {key: json.loads(inner) if key == "RawTy" else structured_type(inner)}
+
+
+for rule in overrides["methods"].values():
+    if "return_ty" in rule:
+        rule["return_ty"] = structured_type(rule["return_ty"])
+    if "param_ty" in rule:
+        rule["param_ty"] = {name: structured_type(ty) for name, ty in rule["param_ty"].items()}
+for rule in overrides["destination_overrides"].values():
+    for param in rule["add"]:
+        param["ty"] = structured_type(param["ty"])
+for method in overrides["synthetic_methods"].values():
+    if "return_ty" in method:
+        method["return_ty"] = structured_type(method["return_ty"])
+    for param in method["params"]:
+        param["ty"] = structured_type(param["ty"])
+for rule in overrides["patch_ty"]:
+    for key in ("from", "to"):
+        rule[key] = structured_type(rule[key])
+
+
+out = ROOT / "crates/teloxide-core/src/codegen/schema_overrides.json"
 out.write_text(json.dumps(overrides, indent=1, sort_keys=True) + "\n")
 print("wrote", out)

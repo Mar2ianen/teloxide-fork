@@ -13,7 +13,6 @@
 //! Provider-derived prose heuristics (`field_rules`) are carried as named
 //! rules with their provenance, not silently promoted to requirements.
 
-pub mod candidate;
 pub mod mirror;
 
 use serde_json::{json, Map, Value};

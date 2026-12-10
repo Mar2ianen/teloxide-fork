@@ -7,7 +7,9 @@ use derive_more::derive::Display;
 enum ApiCheckError {
     #[display("Method `{method}` does not exist in schema.ron")]
     MethodDoesNotExist { method: String },
-    #[display("Method `{method}` exists in schema.ron but is absent from the check schema")]
+    #[display(
+        "Method `{method}` exists in the generated schema but is absent from the check schema"
+    )]
     MethodIsNotChecked { method: String },
     #[display("Method `{method}` does not have `{param}` parameter")]
     ParamDoesNotExist { method: String, param: String },
@@ -532,7 +534,7 @@ mod tests {
         let ron_version = ron_schema.api_version.ver.clone();
         if api_version != ron_version {
             panic!(
-                "schema.ron is of api version {ron_version}, while the checking schema is \
+                "generated schema is of api version {ron_version}, while the checking schema is \
                  {api_version}. Please update the checking schema."
             );
         }
@@ -594,7 +596,8 @@ mod tests {
                 errors_string = format!("{errors_string}\n\n{}. {error}", i + 1);
             }
             panic!(
-                "schema.ron does not match the check schema. The errors are:\n\n{errors_string}",
+                "generated schema does not match the check schema. The errors \
+                 are:\n\n{errors_string}",
             );
         }
     }

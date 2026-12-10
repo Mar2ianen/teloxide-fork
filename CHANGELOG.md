@@ -29,6 +29,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- `DefaultParseMode` now visits each `InputChecklist` task's parse mode
+  independently, gated on that task's own entities (explicit mode wins;
+  explicit entities, including empty lists, suppress the default),
+  mirroring per-item media-group captions. Poll question/description
+  and guest-query results are unchanged in this slice (#390).
 
 - Clarified Bot API 10.5 callback modes and added fixtures for callback
   field presence and documented Dice/BackgroundFill constraints.

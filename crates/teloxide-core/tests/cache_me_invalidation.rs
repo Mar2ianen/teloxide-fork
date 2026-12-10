@@ -63,45 +63,62 @@ fn self_info(first_name: &str) -> serde_json::Value {
     })
 }
 
-/// Reads one HTTP request, tolerating peers that vanish without sending one.
-///
-/// Returns the lowercased request line and headers, or `None` on EOF, reset
-/// or read timeout. Used instead of `support::read_http_request` because
-/// dropped in-flight requests may close a connection before any bytes arrive.
+/// Reads a complete request from the test client, or skips an abandoned
+/// connection. This fixture uses Content-Length framing, not chunked bodies.
 fn read_request_tolerant(stream: &mut TcpStream) -> Option<String> {
-    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
+    stream.set_read_timeout(Some(Duration::from_secs(3))).expect("set mock read timeout");
+    read_fixed_request(stream)
+}
+
+fn read_fixed_request(mut reader: impl Read) -> Option<String> {
     let mut buf = Vec::new();
     let mut chunk = [0_u8; 4096];
     let header_end = loop {
         if let Some(pos) = buf.windows(4).position(|window| window == b"\r\n\r\n") {
             break pos + 4;
         }
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => return None,
-            Ok(size) => buf.extend_from_slice(&chunk[..size]),
+        let size = reader.read(&mut chunk).ok()?;
+        if size == 0 {
+            return None;
         }
+        buf.extend_from_slice(&chunk[..size]);
         if buf.len() > 64 * 1024 {
             return None;
         }
     };
     let headers = std::str::from_utf8(&buf[..header_end]).ok()?;
-    let content_length = headers
-        .lines()
-        .skip(1)
-        .find_map(|line| {
-            let (name, value) = line.split_once(':')?;
-            name.eq_ignore_ascii_case("content-length")
-                .then_some(value.trim().parse::<usize>().ok()?)
-        })
-        .unwrap_or(0);
-    let mut body = buf[header_end..].to_vec();
-    while body.len() < content_length {
-        match stream.read(&mut chunk) {
-            Ok(0) | Err(_) => break,
-            Ok(size) => body.extend_from_slice(&chunk[..size]),
+    let mut content_length = None;
+    for line in headers.lines().skip(1).filter(|line| !line.is_empty()) {
+        let (name, value) = line.split_once(':')?;
+        if name.eq_ignore_ascii_case("transfer-encoding") {
+            return None;
+        }
+        if name.eq_ignore_ascii_case("content-length")
+            && content_length.replace(value.trim().parse::<usize>().ok()?).is_some()
+        {
+            return None;
         }
     }
+    let mut remaining = content_length.unwrap_or(0).saturating_sub(buf.len() - header_end);
+    while remaining > 0 {
+        let at_most = remaining.min(chunk.len());
+        let size = reader.read(&mut chunk[..at_most]).ok()?;
+        if size == 0 {
+            return None;
+        }
+        remaining -= size;
+    }
     Some(headers.to_ascii_lowercase())
+}
+
+#[test]
+fn mock_reader_requires_the_entire_request() {
+    let complete = b"POST /setMyName HTTP/1.1\r\nContent-Length: 4\r\n\r\nbody";
+    assert!(read_fixed_request(complete.as_slice()).is_some());
+
+    for cutoff in 0..complete.len() {
+        assert!(read_fixed_request(&complete[..cutoff]).is_none(), "cutoff: {cutoff}");
+    }
 }
 
 fn request_path(request: &str) -> Option<&str> {
@@ -156,7 +173,9 @@ impl ServerHandle {
     fn stop(self) {
         let _ = self.stop.send(());
         let _ = TcpStream::connect(self.addr);
-        let _ = self.join.join();
+        if let Err(panic) = self.join.join() {
+            std::panic::resume_unwind(panic);
+        }
     }
 }
 
@@ -194,6 +213,20 @@ fn spawn_server(
         }
     });
     (url, ServerHandle { stop: stop_tx, addr, join })
+}
+
+#[test]
+#[should_panic(expected = "mock handler panic")]
+fn mock_stop_propagates_handler_panics() {
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (url, server) = spawn_server(move |_, _| {
+        entered_tx.send(()).unwrap();
+        panic!("mock handler panic");
+    });
+    let mut conn = TcpStream::connect(("127.0.0.1", url.port().unwrap())).unwrap();
+    conn.write_all(b"POST /setMyName HTTP/1.1\r\nContent-Length: 0\r\n\r\n").unwrap();
+    entered_rx.recv_timeout(WAIT).unwrap();
+    server.stop();
 }
 
 /// A `getMe` responder that names the first response `CACHED_NAME` and every

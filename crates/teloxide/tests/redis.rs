@@ -101,3 +101,142 @@ where
         RedisStorageError::DialogueNotFound
     ));
 }
+
+#[tokio::test]
+async fn redis_remove_uses_single_del_command() {
+    use std::{
+        collections::HashMap,
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc, Mutex,
+        },
+    };
+
+    use teloxide::dispatching::dialogue::serializer::Json;
+
+    // Minimal RESP fake: records every command name and answers
+    // SET/GET/DEL/PING from an in-memory map, so the exact wire shape of
+    // remove_dialogue is observable without a real server.
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let commands: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    let server = {
+        let stop = Arc::clone(&stop);
+        let commands = Arc::clone(&commands);
+        std::thread::spawn(move || {
+            let mut store: HashMap<String, Vec<u8>> = HashMap::new();
+            while !stop.load(Ordering::SeqCst) {
+                let mut stream = match listener.accept() {
+                    Ok((stream, _)) => stream,
+                    Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        std::thread::sleep(std::time::Duration::from_millis(10));
+                        continue;
+                    }
+                    Err(_) => break,
+                };
+                stream.set_read_timeout(Some(std::time::Duration::from_millis(100))).unwrap();
+                let mut reader = BufReader::new(stream.try_clone().unwrap());
+                loop {
+                    // Read one RESP array command (or time out trying).
+                    let mut line = String::new();
+                    match reader.read_line(&mut line) {
+                        Ok(0) => break,
+                        Ok(_) => {}
+                        Err(_) if stop.load(Ordering::SeqCst) => break,
+                        Err(e)
+                            if matches!(
+                                e.kind(),
+                                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                            ) =>
+                        {
+                            continue;
+                        }
+                        Err(_) => break,
+                    }
+                    if !line.starts_with('*') {
+                        continue;
+                    }
+                    let argc: usize = line[1..].trim().parse().unwrap_or(0);
+                    let mut args: Vec<Vec<u8>> = Vec::new();
+                    for _ in 0..argc {
+                        let mut len_line = String::new();
+                        if reader.read_line(&mut len_line).unwrap_or(0) == 0 {
+                            break;
+                        }
+                        let len: usize = len_line[1..].trim().parse().unwrap_or(0);
+                        let mut buf = vec![0_u8; len + 2];
+                        use std::io::Read as _;
+                        if reader.read_exact(&mut buf).is_err() {
+                            break;
+                        }
+                        args.push(buf[..len].to_vec());
+                    }
+                    if args.is_empty() {
+                        continue;
+                    }
+                    let cmd = String::from_utf8_lossy(&args[0]).to_ascii_uppercase();
+                    commands.lock().unwrap().push(cmd.clone());
+                    let key = args
+                        .get(1)
+                        .map(|a| String::from_utf8_lossy(a).into_owned())
+                        .unwrap_or_default();
+                    let response: Vec<u8> = match cmd.as_str() {
+                        "SET" => {
+                            store.insert(key, args.get(2).cloned().unwrap_or_default());
+                            b"+OK\r\n".to_vec()
+                        }
+                        "GET" => match store.get(&key) {
+                            Some(value) => {
+                                let mut r = format!("${}\r\n", value.len()).into_bytes();
+                                r.extend_from_slice(value);
+                                r.extend_from_slice(b"\r\n");
+                                r
+                            }
+                            None => b"$-1\r\n".to_vec(),
+                        },
+                        "DEL" => {
+                            let removed = if store.remove(&key).is_some() { 1 } else { 0 };
+                            format!(":{removed}\r\n").into_bytes()
+                        }
+                        "PING" => b"+PONG\r\n".to_vec(),
+                        _ => b"+OK\r\n".to_vec(),
+                    };
+                    if stream.write_all(&response).is_err() {
+                        break;
+                    }
+                    let _ = stream.flush();
+                }
+            }
+        })
+    };
+
+    let storage = RedisStorage::open(&format!("redis://127.0.0.1:{port}"), Json).await.unwrap();
+    storage.clone().update_dialogue(ChatId(42), "state".to_owned()).await.unwrap();
+    commands.lock().unwrap().clear();
+
+    <RedisStorage<Json> as Storage<String>>::remove_dialogue(storage.clone(), ChatId(42))
+        .await
+        .unwrap();
+    assert!(matches!(
+        <RedisStorage<Json> as Storage<String>>::remove_dialogue(storage.clone(), ChatId(42))
+            .await
+            .unwrap_err(),
+        RedisStorageError::DialogueNotFound
+    ));
+
+    stop.store(true, Ordering::SeqCst);
+    server.join().unwrap();
+    let recorded = commands.lock().unwrap().clone();
+    assert!(
+        !recorded.iter().any(|cmd| cmd == "MULTI" || cmd == "EXEC"),
+        "remove must not use a MULTI/EXEC pipeline: {recorded:?}"
+    );
+    // Pool checkout handshake noise (PING/CLIENT/UNWATCH) aside, each
+    // remove is exactly one DEL.
+    let dels: Vec<&String> = recorded.iter().filter(|cmd| cmd.as_str() == "DEL").collect();
+    assert_eq!(dels, ["DEL", "DEL"], "one DEL per remove: {recorded:?}");
+}

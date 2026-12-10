@@ -195,8 +195,7 @@ pub enum ObservedDialogue<D> {
 /// Opaque backend-defined version token carried by
 /// [`ObservedDialogue::Absent`] / [`ObservedDialogue::Undecodable`].
 ///
-/// Constructed only by storage implementations (via
-/// [`ObservedVersion::new`]) and passed back to
+/// Constructed only by supported storage implementations and passed back to
 /// [`Storage::recover_dialogue`] unchanged. The token must distinguish
 /// delete→recreate of the same key even when the stored bytes are
 /// identical, or the backend must not claim conditional recovery.

@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Examples `chat_member_updates` and `middlewares_fallible` now declare the
+  `ctrlc_handler` feature they use, so minimal (`--no-default-features`)
+  workspace builds compile.
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

@@ -6,14 +6,14 @@ use super::parse_mode_policy::should_apply_default;
 
 use crate::{
     payloads::{
-        AnswerInlineQuery, AnswerWebAppQuery, CopyMessage, EditEphemeralMessageCaption,
-        EditEphemeralMessageMedia, EditEphemeralMessageText, EditMessageCaption,
-        EditMessageCaptionInline, EditMessageChecklist, EditMessageMedia, EditMessageMediaInline,
-        EditMessageText, EditMessageTextInline, EditStory, GiftPremiumSubscription, PostStory,
-        SavePreparedInlineMessage, SendAnimation, SendAudio, SendChecklist, SendDocument, SendGift,
-        SendGiftChat, SendLivePhoto, SendMediaGroup, SendMessage, SendMessageDraft, SendPaidMedia,
-        SendPhoto, SendPoll, SendSharedWidget, SendVideo, SendVoice, SendWidget, VerifyChat,
-        VerifyUser,
+        AnswerGuestQuery, AnswerInlineQuery, AnswerWebAppQuery, CopyMessage,
+        EditEphemeralMessageCaption, EditEphemeralMessageMedia, EditEphemeralMessageText,
+        EditMessageCaption, EditMessageCaptionInline, EditMessageChecklist, EditMessageMedia,
+        EditMessageMediaInline, EditMessageText, EditMessageTextInline, EditStory,
+        GiftPremiumSubscription, PostStory, SavePreparedInlineMessage, SendAnimation, SendAudio,
+        SendChecklist, SendDocument, SendGift, SendGiftChat, SendLivePhoto, SendMediaGroup,
+        SendMessage, SendMessageDraft, SendPaidMedia, SendPhoto, SendPoll, SendSharedWidget,
+        SendVideo, SendVoice, SendWidget, VerifyChat, VerifyUser,
     },
     prelude::Requester,
     requests::{HasPayload, Output, Request},
@@ -166,6 +166,7 @@ where
     B::EditStory: Clone,
     B::AnswerInlineQuery: Clone,
     B::AnswerWebAppQuery: Clone,
+    B::AnswerGuestQuery: Clone,
     B::SavePreparedInlineMessage: Clone,
     B::EditMessageMedia: Clone,
     B::EditMessageMediaInline: Clone,
@@ -206,6 +207,7 @@ where
         edit_story,
         answer_inline_query,
         answer_web_app_query,
+        answer_guest_query,
         save_prepared_inline_message,
         send_paid_media,
         send_media_group,
@@ -346,7 +348,6 @@ where
         get_user_profile_audios,
         set_chat_member_tag,
         get_user_personal_chat_messages,
-        answer_guest_query,
         get_managed_bot_token,
         replace_managed_bot_token,
         get_managed_bot_access_settings,
@@ -466,6 +467,12 @@ impl VisitParseModes for AnswerInlineQuery {
     }
 }
 
+impl VisitParseModes for AnswerGuestQuery {
+    fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
+        visit_parse_modes_in_inline_query_result(&mut self.result, &mut visitor);
+    }
+}
+
 impl VisitParseModes for AnswerWebAppQuery {
     fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
         visit_parse_modes_in_inline_query_result(&mut self.result, &mut visitor);
@@ -519,6 +526,15 @@ impl VisitParseModes for SendChecklist {
 impl VisitParseModes for InputChecklist {
     fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
         visit_if_default_needed(&mut self.parse_mode, self.title_entities.is_some(), &mut visitor);
+        // Each task has its own parse mode/entities pair, visited
+        // independently of the title (and of each other).
+        for task in &mut self.tasks {
+            visit_if_default_needed(
+                &mut task.parse_mode,
+                task.text_entities.is_some(),
+                &mut visitor,
+            );
+        }
     }
 }
 

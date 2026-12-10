@@ -618,7 +618,7 @@ async fn default_parse_mode_visits_inline_captions_and_override_content_independ
 }
 
 #[tokio::test]
-async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields() {
+async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_question() {
     let checklist = |title_entities| InputChecklist {
         title: "title".into(),
         title_entities,
@@ -644,7 +644,9 @@ async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields()
         let payload = json_request(&request, "sendChecklist");
         let checklist = &payload["checklist"];
         assert_eq!(checklist.get("parse_mode").and_then(Value::as_str), expected_mode);
-        assert!(checklist["tasks"][0].get("parse_mode").is_none());
+        // Tasks are visited independently of the title: the fixture task
+        // has no explicit entities, so it always receives the default.
+        assert_eq!(checklist["tasks"][0].get("parse_mode").and_then(Value::as_str), Some("HTML"));
     }
     for (explanation_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
         let request = capture(|bot| {
@@ -670,4 +672,19 @@ async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields()
             assert_eq!(multipart_field(&request, "explanation_entities"), Some("[]"));
         }
     }
+}
+
+#[tokio::test]
+async fn default_parse_mode_visits_answer_guest_query_result() {
+    let result: InlineQueryResult = serde_json::from_value(json!({
+        "type": "article",
+        "id": "guest",
+        "title": "title",
+        "input_message_content": {"message_text": "text"}
+    }))
+    .unwrap();
+    let request =
+        capture(|bot| bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", result)).await;
+    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+    assert_eq!(result["input_message_content"]["parse_mode"], "HTML");
 }

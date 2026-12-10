@@ -106,7 +106,6 @@ impl EventKind for Kind {
 mod tests {
     #[cfg(feature = "macros")]
     use crate::{
-        self as teloxide, // fixup for the `BotCommands` macro
         dispatching::{handler_description::Kind, HandlerExt, UpdateFilterExt},
         types::{AllowedUpdate::*, Update},
         utils::command::BotCommands,

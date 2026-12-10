@@ -9,6 +9,14 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "cache_policy.rs": (
+        "../../../crates/teloxide-core/src/adaptors/cache_me/policy.rs",
+        "crates/teloxide-core/src/adaptors/cache_me/policy.rs",
+    ),
+    "inaccessible_message_policy.rs": (
+        "../../../crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+        "crates/teloxide-core/src/types/inaccessible_message_policy.rs",
+    ),
     "polling_subscription.rs": (
         "../../../crates/teloxide/src/update_listeners/polling/subscription.rs",
         "crates/teloxide/src/update_listeners/polling/subscription.rs",

@@ -18328,6 +18328,15 @@
           }
         },
         {
+          "name": "completed_by_chat",
+          "description": "*Optional*. Chat that completed the task; omitted if the task wasn't completed by a chat",
+          "required": false,
+          "type_info": {
+            "type": "reference",
+            "reference": "Chat"
+          }
+        },
+        {
           "name": "completion_date",
           "description": "*Optional*. Point in time (Unix timestamp) when the task was completed; 0 if the task wasn't completed",
           "required": false,

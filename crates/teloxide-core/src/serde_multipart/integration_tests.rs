@@ -355,3 +355,273 @@ async fn multipart_preserves_empty_json_objects() {
         }
     }
 }
+
+#[test]
+fn unsupported_custom_payload_shapes_return_typed_errors() {
+    use std::collections::BTreeMap;
+
+    use serde::Serialize;
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    macro_rules! payload {
+        ($name:ident, $body:tt) => {
+            #[derive(Serialize)]
+            struct $name $body
+
+            impl Payload for $name {
+                const NAME: &'static str = "test";
+                type Output = bool;
+            }
+
+            impl MultipartPayload for $name {
+                fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+                fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+            }
+        };
+    }
+
+    payload!(TuplePayload, { value: (u32, u32) });
+    payload!(UnitPayload, { value: () });
+    payload!(NonePayload, { value: Option<u32> });
+    payload!(MapPayload, { value: BTreeMap<String, u32> });
+    payload!(BadKeyPayload, {
+        #[serde(flatten)]
+        extra: BTreeMap<u32, String>,
+    });
+
+    fn unsupported<T>(result: Result<T, super::error::Error>) {
+        assert!(matches!(result, Err(super::error::Error::UnsupportedShape(_))));
+    }
+
+    unsupported(to_form_ref(&TuplePayload { value: (1, 2) }));
+    unsupported(to_form_ref(&UnitPayload { value: () }));
+    unsupported(to_form_ref(&NonePayload { value: None }));
+    unsupported(to_form_ref(&MapPayload { value: BTreeMap::from([("k".to_owned(), 1)]) }));
+    unsupported(to_form_ref(&BadKeyPayload { extra: BTreeMap::from([(1, "x".to_owned())]) }));
+}
+
+#[tokio::test]
+async fn failing_custom_key_returns_public_multipart_error() {
+    use serde::{
+        ser::{Error as _, SerializeMap as _},
+        Serialize, Serializer,
+    };
+
+    use crate::{
+        requests::{MultipartPayload, MultipartRequest, Payload, Request},
+        Bot,
+    };
+
+    struct FailingKey;
+
+    impl Serialize for FailingKey {
+        fn serialize<S: Serializer>(&self, _: S) -> Result<S::Ok, S::Error> {
+            Err(S::Error::custom("fixture key error"))
+        }
+    }
+
+    struct CustomPayload;
+
+    impl Serialize for CustomPayload {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_entry(&FailingKey, &"value")?;
+            map.end()
+        }
+    }
+
+    impl Payload for CustomPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for CustomPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    // A non-HTTP endpoint prevents any accidental network call.
+    let url = reqwest::Url::parse("ftp://127.0.0.1:0").unwrap();
+    let request = MultipartRequest::new(Bot::new("test-token").set_api_url(url), CustomPayload);
+
+    for error in [request.send_ref().await.unwrap_err(), request.send().await.unwrap_err()] {
+        assert!(error.is_multipart_serialization_error());
+        assert!(error.to_string().contains("fixture key error"));
+    }
+}
+
+#[tokio::test]
+async fn string_key_flatten_map_still_serializes() {
+    use std::collections::BTreeMap;
+
+    use serde::Serialize;
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    #[derive(Serialize)]
+    struct FlattenPayload {
+        name: String,
+        #[serde(flatten)]
+        extra: BTreeMap<String, String>,
+    }
+
+    impl Payload for FlattenPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for FlattenPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let payload = FlattenPayload {
+        name: "n".to_owned(),
+        extra: BTreeMap::from([("k1".to_owned(), "v1".to_owned())]),
+    };
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+    assert_eq!(parts["name"], b"n");
+    assert_eq!(parts["k1"], b"v1");
+}
+
+#[tokio::test]
+async fn json_parts_escape_keys_and_preserve_nested_values() {
+    use serde::{ser::SerializeStruct, Serialize, Serializer};
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    struct Nested;
+
+    impl Serialize for Nested {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut state = serializer.serialize_struct("Nested", 2)?;
+            state.serialize_field("we\"ird\\key", "héllo\n")?;
+            state.serialize_field("count", &2u32)?;
+            state.end()
+        }
+    }
+
+    #[derive(Serialize)]
+    struct TestPayload {
+        nested: Nested,
+        sequence: Vec<Nested>,
+    }
+
+    impl Payload for TestPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for TestPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let payload = TestPayload { nested: Nested, sequence: vec![Nested, Nested] };
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+
+    let object = r#"{"we\"ird\\key":"héllo\n","count":2}"#;
+    assert_eq!(parts["nested"], object.as_bytes());
+    assert_eq!(parts["sequence"], format!("[{object},{object}]").as_bytes());
+    // The escaped form parses back to the original key and values.
+    let parsed: Value = serde_json::from_slice(&parts["nested"]).unwrap();
+    assert_eq!(parsed["we\"ird\\key"], "héllo\n");
+}
+
+#[tokio::test]
+async fn json_parts_discard_failed_values_before_continuing() {
+    use serde::{
+        ser::{SerializeSeq, SerializeStruct},
+        Serialize, Serializer,
+    };
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    struct FailsAfterWriting;
+
+    impl Serialize for FailsAfterWriting {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut state = serializer.serialize_seq(Some(2))?;
+            state.serialize_element(&"partial")?;
+            Err(serde::ser::Error::custom("fixture serialization error"))
+        }
+    }
+
+    struct RecoverObject(bool);
+
+    impl Serialize for RecoverObject {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut state = serializer.serialize_struct("RecoverObject", 2)?;
+            if self.0 {
+                state.serialize_field("before", &1)?;
+            }
+            assert!(state.serialize_field("failed", &FailsAfterWriting).is_err());
+            state.serialize_field("after", &2)?;
+            state.end()
+        }
+    }
+
+    struct RecoverArray(bool);
+
+    impl Serialize for RecoverArray {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut state = serializer.serialize_seq(None)?;
+            if self.0 {
+                state.serialize_element(&1)?;
+            }
+            assert!(state.serialize_element(&FailsAfterWriting).is_err());
+            state.serialize_element(&2)?;
+            state.end()
+        }
+    }
+
+    #[derive(Serialize)]
+    struct TestPayload {
+        first_object: RecoverObject,
+        later_object: RecoverObject,
+        first_array: RecoverArray,
+        later_array: RecoverArray,
+    }
+
+    impl Payload for TestPayload {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for TestPayload {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let payload = TestPayload {
+        first_object: RecoverObject(false),
+        later_object: RecoverObject(true),
+        first_array: RecoverArray(false),
+        later_array: RecoverArray(true),
+    };
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+    for (field, expected) in [
+        ("first_object", r#"{"after":2}"#),
+        ("later_object", r#"{"before":1,"after":2}"#),
+        ("first_array", "[2]"),
+        ("later_array", "[1,2]"),
+    ] {
+        assert_eq!(String::from_utf8_lossy(&parts[field]), expected, "{field}");
+    }
+}

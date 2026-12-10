@@ -23,6 +23,12 @@ def teloxide_utf16_verification.model_classify_message_discriminators.rs : type_
 @[extern "rs:crate::model_message_field_is_owned(_,_)"]
 def teloxide_utf16_verification.model_message_field_is_owned.rs : type_of% @teloxide_utf16_verification.model_message_field_is_owned := @teloxide_utf16_verification.model_message_field_is_owned
 
+@[extern "rs:crate::model_select_input_content_shape(&)"]
+def teloxide_utf16_verification.model_select_input_content_shape.rs : type_of% @teloxide_utf16_verification.model_select_input_content_shape := @teloxide_utf16_verification.model_select_input_content_shape
+
+@[extern "rs:crate::model_json_number_reconstruction(_,_)"]
+def teloxide_utf16_verification.model_json_number_reconstruction.rs : type_of% @teloxide_utf16_verification.model_json_number_reconstruction := @teloxide_utf16_verification.model_json_number_reconstruction
+
 @[extern "rs:crate::model_discriminator_slot(_,_)"]
 def teloxide_utf16_verification.model_discriminator_slot.rs : type_of% @teloxide_utf16_verification.model_discriminator_slot := @teloxide_utf16_verification.model_discriminator_slot
 
@@ -97,3 +103,12 @@ def teloxide_utf16_verification.model_renderer_html_escape_kind.rs : type_of% @t
 
 @[extern "rs:crate::model_percentage_checked_value(_)"]
 def teloxide_utf16_verification.model_percentage_checked_value.rs : type_of% @teloxide_utf16_verification.model_percentage_checked_value := @teloxide_utf16_verification.model_percentage_checked_value
+
+@[extern "rs:crate::model_inaccessible_message(_)"]
+def teloxide_utf16_verification.model_inaccessible_message.rs : type_of% @teloxide_utf16_verification.model_inaccessible_message := @teloxide_utf16_verification.model_inaccessible_message
+
+@[extern "rs:crate::model_invalidates_cache(_)"]
+def teloxide_utf16_verification.model_invalidates_cache.rs : type_of% @teloxide_utf16_verification.model_invalidates_cache := @teloxide_utf16_verification.model_invalidates_cache
+
+@[extern "rs:crate::model_drop_disposition(_,_)"]
+def teloxide_utf16_verification.model_drop_disposition.rs : type_of% @teloxide_utf16_verification.model_drop_disposition := @teloxide_utf16_verification.model_drop_disposition

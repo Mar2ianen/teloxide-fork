@@ -53,13 +53,27 @@ enum CommandAttrKind {
     HideAliases,
 }
 
+fn is_literal_doc_comment(attr: &Attribute) -> bool {
+    is_doc_comment(attr)
+        && matches!(
+            attr.meta.require_name_value().map(|attribute| &attribute.value),
+            Ok(syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(_), .. }))
+        )
+}
+
 impl CommandAttrs {
     pub fn from_attributes(attributes: &[Attribute]) -> Result<Self> {
         use CommandAttrKind::*;
 
+        // `#[doc = ...]` values other than string literals (for example
+        // `include_str!` or `concat!` expressions) cannot be read as
+        // descriptions without evaluating them in the proc macro, so they
+        // are deliberately ignored here; an explicit
+        // `#[command(description = "...")]` still applies. Other doc forms
+        // (`#[doc(hidden)]`) are left for rustc.
         fold_attrs(
             attributes,
-            |attr| is_command_attribute(attr) || is_doc_comment(attr),
+            |attr| is_command_attribute(attr) || is_literal_doc_comment(attr),
             CommandAttr::parse,
             Self {
                 prefix: None,

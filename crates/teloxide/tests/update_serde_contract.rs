@@ -177,3 +177,36 @@ fn cbor_unknown_content_rejects_recursively_duplicated_keys() {
 
     assert!(serde_cbor::from_slice::<Update>(&wire).is_err());
 }
+
+#[test]
+fn rich_input_message_content_keeps_cbor_deserialization() {
+    let fixture = serde_json::json!({
+        "rich_message": {
+            "blocks": [
+                {
+                    "type": "photo",
+                    "photo": { "media": "existing-file-id" }
+                }
+            ]
+        }
+    });
+    let cbor = serde_cbor::to_vec(&fixture).expect("encode rich content");
+    let content = serde_cbor::from_slice::<teloxide::types::InputMessageContent>(&cbor)
+        .expect("CBOR rich input content");
+
+    let teloxide::types::InputMessageContent::Rich(content) = content else {
+        panic!("expected Rich content");
+    };
+    assert!(content.rich_message.blocks_ref().is_some());
+}
+
+#[test]
+fn checklist_task_completed_by_chat_survives_cbor_round_trip() {
+    let wire = r#"{"id":1,"text":"t","completed_by_chat":{"id":-100123,"title":"chan","type":"channel"},"completion_date":1700000000}"#;
+    let task: teloxide::types::ChecklistTask = serde_json::from_str(wire).expect("JSON task");
+    let cbor = serde_cbor::to_vec(&task).expect("encode CBOR task");
+    let decoded: teloxide::types::ChecklistTask = serde_cbor::from_slice(&cbor).expect("CBOR task");
+    assert_eq!(decoded, task);
+    assert!(decoded.completed_by_chat.is_some());
+    assert!(decoded.is_completed());
+}

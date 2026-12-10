@@ -184,6 +184,77 @@ async fn multipart_preserves_all_input_file_sources() {
     }
 }
 
+// Exhaust the ordered product of all five InputFile sources at four media
+// positions, through both ownership paths. ASCII upload fixtures are used
+// here because multipart_parts explicitly decodes its test body as UTF-8.
+#[tokio::test]
+async fn multipart_source_product_preserves_the_wire_mapping() {
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaPhoto},
+    };
+
+    let url = "https://example.com/image?query=%2B".parse::<url::Url>().unwrap();
+    let client = Client::new();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    let path_bytes = std::fs::read(path).unwrap();
+    let make = |kind, index| match kind {
+        0 => InputFile::url(url.clone()),
+        1 => InputFile::file_id(format!("remote-{index}").into()),
+        2 => InputFile::memory(format!("memory-{index}").into_bytes()),
+        3 => InputFile::file(path),
+        4 => InputFile::read(&b"reader fixture"[..]),
+        _ => unreachable!(),
+    };
+
+    for case in 0..5_usize.pow(4) {
+        let kinds = [case % 5, case / 5 % 5, case / 25 % 5, case / 125 % 5];
+        let payload = || {
+            SendMediaGroup::new(
+                ChatId(1),
+                kinds.into_iter().enumerate().map(|(index, kind)| {
+                    InputMedia::Photo(InputMediaPhoto::new(make(kind, index)))
+                }),
+            )
+        };
+        let mut owned = payload();
+        let borrowed = payload();
+        for form in [to_form_ref(&borrowed).unwrap().await, super::to_form(&mut owned).unwrap().await]
+        {
+            let boundary = form.boundary().to_owned();
+            let mut request =
+                client.post("http://localhost.invalid").multipart(form).build().unwrap();
+            let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+            let parts = multipart_parts(&body, &boundary);
+            let media: Value = serde_json::from_slice(&parts["media"]).unwrap();
+            let media = media.as_array().unwrap();
+            assert_eq!(media.len(), kinds.len(), "case {case}");
+            let mut ids = BTreeSet::new();
+            for (index, (entry, kind)) in media.iter().zip(kinds).enumerate() {
+                let wire = entry["media"].as_str().unwrap();
+                let expected = match kind {
+                    0 => {
+                        assert_eq!(wire, url.as_str(), "case {case}, slot {index}");
+                        continue;
+                    }
+                    1 => {
+                        assert_eq!(wire, format!("remote-{index}"), "case {case}, slot {index}");
+                        continue;
+                    }
+                    2 => format!("memory-{index}").into_bytes(),
+                    3 => path_bytes.clone(),
+                    4 => b"reader fixture".to_vec(),
+                    _ => unreachable!(),
+                };
+                let id = wire.strip_prefix("attach://").unwrap();
+                assert!(ids.insert(id), "case {case}, duplicated attachment ID");
+                assert_eq!(parts[id], expected, "case {case}, slot {index}");
+            }
+            assert_eq!(parts.len(), 2 + ids.len(), "case {case}, unexpected parts");
+        }
+    }
+}
+
 // This protects the complete paid-video path: nested InputFile values, JSON
 // attach references, and the corresponding multipart file parts.
 #[tokio::test]

@@ -120,6 +120,36 @@ mod tests {
         assert!(files.iter().map(InputFile::id).eq(ids));
     }
 
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config {
+            cases: 4096,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x450),
+            ..proptest::test_runner::Config::default()
+        })]
+
+        #[test]
+        fn attachment_collection_is_a_stable_filter(sequence in
+            proptest::collection::vec(0_u8..8, 0..128)
+        ) {
+            let uploads: [_; 6] = std::array::from_fn(|_| InputFile::memory(&b"body"[..]));
+            let reference: Vec<_> = sequence
+                .iter()
+                .filter_map(|&kind| uploads.get(usize::from(kind)).map(InputFile::id))
+                .collect();
+            let files = collect_attachments(|visit| {
+                for &kind in &sequence {
+                    match uploads.get(usize::from(kind)) {
+                        Some(file) => visit(file.clone()),
+                        None if kind == 6 => visit(InputFile::file_id("remote".into())),
+                        None => visit(InputFile::url("https://example.com/remote".parse().unwrap())),
+                    }
+                }
+            });
+            proptest::prop_assert!(files.iter().map(InputFile::id).eq(reference.iter().copied()));
+            proptest::prop_assert_eq!(files.capacity() == 0, reference.is_empty());
+        }
+    }
+
     // https://github.com/teloxide/teloxide/issues/473
     #[tokio::test]
     async fn issue_473() {

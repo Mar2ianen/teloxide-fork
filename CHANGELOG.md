@@ -70,6 +70,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Rich-text frontend lexing uses bounded prefix checks for automatic URI
   detection and HTML extensions, without changing explicit link destinations.
 
+- Renderer indexes blockquote newline offsets once, stopping at the last
+  nonempty quote boundary instead of rescanning text for each quote.
+
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.
 

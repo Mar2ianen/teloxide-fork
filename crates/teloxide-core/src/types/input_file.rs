@@ -190,6 +190,15 @@ impl InputFile {
     /// Returns id of this file.
     ///
     /// This is used to coordinate with `attach://`.
+    ///
+    /// Identity lifecycle: the id is initialized lazily on first use
+    /// (during serialization) and is per-`InputFile`-value, not per-form
+    /// and not per-content. Clones made *after* initialization share the
+    /// id — and always share the same inner source, so a shared id
+    /// denotes identical content (an explicit `file_name` override on a
+    /// clone does not change identity). Clones made *before*
+    /// initialization get independent ids, as do distinct instances with
+    /// identical bytes or file name.
     pub(crate) fn id(&self) -> &str {
         let random = || Arc::from(&*uuid::Uuid::new_v4().as_simple().encode_lower(&mut [0; 32]));
         self.id.get_or_init(random)

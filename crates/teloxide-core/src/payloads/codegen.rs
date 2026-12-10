@@ -73,12 +73,27 @@ fn codegen_payloads() {
             _ => "",
         };
 
+        // Inline variants share the wire method of their non-inline
+        // sibling (#355): emit the canonical wire identity explicitly
+        // instead of deriving it from the type name at transport time.
+        let wire_name = match method.names.1.strip_suffix("Inline") {
+            Some(wire) => {
+                assert!(
+                    method.sibling.is_some(),
+                    "method {} ends in Inline but declares no sibling",
+                    method.names.1
+                );
+                format!("    @[wire_name = \"{wire}\"]\n")
+            }
+            None => String::new(),
+        };
+
         let contents = format!(
             "\
 {uses}
 
 impl_payload! {{
-{multipart}{validation}{timeout_secs}{method_doc}
+{multipart}{validation}{timeout_secs}{wire_name}{method_doc}
     {derive}
     pub {Method} ({Method}Setters) => {return_ty} {{
 {required}{optional}

@@ -276,7 +276,7 @@ impl Bot {
                 &client,
                 token.as_ref(),
                 reqwest::Url::clone(&*api_url),
-                P::NAME,
+                P::WIRE_NAME,
                 params,
                 timeout_hint,
             )
@@ -309,7 +309,7 @@ impl Bot {
                 &client,
                 token.as_ref(),
                 reqwest::Url::clone(&*api_url),
-                P::NAME,
+                P::WIRE_NAME,
                 params,
                 timeout_hint,
             )
@@ -342,7 +342,7 @@ impl Bot {
                 &client,
                 token.as_ref(),
                 reqwest::Url::clone(&*api_url),
-                P::NAME,
+                P::WIRE_NAME,
                 params,
                 timeout_hint,
             )

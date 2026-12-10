@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, InlineKeyboardMarkup, MessageEntity, ParseMode, True};
 
 impl_payload! {
+    @[wire_name = "EditMessageCaption"]
     /// Use this method to edit captions of messages. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.
     ///
     /// See also: [`EditMessageCaption`](crate::payloads::EditMessageCaption)

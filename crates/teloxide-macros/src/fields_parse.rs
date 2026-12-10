@@ -1,3 +1,4 @@
+use proc_macro2::Ident;
 use quote::quote;
 use syn::{Fields, FieldsNamed, FieldsUnnamed, Type};
 
@@ -24,32 +25,60 @@ impl ParserType {
     }
 }
 
+pub(crate) struct ParserBindings {
+    args: Ident,
+    arguments: Ident,
+    input: Ident,
+    split: Ident,
+    value: Ident,
+    result: Ident,
+}
+
+impl ParserBindings {
+    pub(crate) fn new(args: Ident, local: &mut impl FnMut(&str) -> Ident) -> Self {
+        Self {
+            args,
+            arguments: local("arguments"),
+            input: local("input"),
+            split: local("split"),
+            value: local("value"),
+            result: local("result"),
+        }
+    }
+}
+
 pub(crate) fn impl_parse_args(
     fields: &Fields,
     self_variant: proc_macro2::TokenStream,
     parser: &ParserType,
     crate_path: &proc_macro2::TokenStream,
+    bindings: &ParserBindings,
 ) -> proc_macro2::TokenStream {
     match fields {
         Fields::Unit => self_variant,
         Fields::Unnamed(fields) => {
-            impl_parse_args_unnamed(fields, self_variant, parser, crate_path)
+            impl_parse_args_unnamed(fields, self_variant, parser, crate_path, bindings)
         }
-        Fields::Named(named) => impl_parse_args_named(named, self_variant, parser, crate_path),
+        Fields::Named(named) => {
+            impl_parse_args_named(named, self_variant, parser, crate_path, bindings)
+        }
     }
 }
 
-pub(crate) fn impl_parse_args_unnamed(
+fn impl_parse_args_unnamed(
     data: &FieldsUnnamed,
     variant: proc_macro2::TokenStream,
     parser_type: &ParserType,
     crate_path: &proc_macro2::TokenStream,
+    bindings: &ParserBindings,
 ) -> proc_macro2::TokenStream {
-    let get_arguments = create_parser(parser_type, data.unnamed.iter().map(|f| &f.ty), crate_path);
+    let get_arguments =
+        create_parser(parser_type, data.unnamed.iter().map(|f| &f.ty), crate_path, bindings);
+    let arguments = &bindings.arguments;
     let iter = (0..data.unnamed.len()).map(syn::Index::from);
     let mut initialization = quote! {};
     for i in iter {
-        initialization.extend(quote! { arguments.#i, })
+        initialization.extend(quote! { #arguments.#i, })
     }
     let res = quote! {
         {
@@ -60,19 +89,22 @@ pub(crate) fn impl_parse_args_unnamed(
     res
 }
 
-pub(crate) fn impl_parse_args_named(
+fn impl_parse_args_named(
     data: &FieldsNamed,
     variant: proc_macro2::TokenStream,
     parser_type: &ParserType,
     crate_path: &proc_macro2::TokenStream,
+    bindings: &ParserBindings,
 ) -> proc_macro2::TokenStream {
-    let get_arguments = create_parser(parser_type, data.named.iter().map(|f| &f.ty), crate_path);
+    let get_arguments =
+        create_parser(parser_type, data.named.iter().map(|f| &f.ty), crate_path, bindings);
+    let arguments = &bindings.arguments;
     let i = (0..).map(syn::Index::from);
     let name = data.named.iter().map(|f| f.ident.as_ref().unwrap());
     let res = quote! {
         {
             #get_arguments
-            #variant { #(#name: arguments.#i),* }
+            #variant { #(#name: #arguments.#i),* }
         }
     };
     res
@@ -82,19 +114,21 @@ fn create_parser<'a>(
     parser_type: &ParserType,
     mut types: impl ExactSizeIterator<Item = &'a Type>,
     crate_path: &proc_macro2::TokenStream,
+    bindings: &ParserBindings,
 ) -> proc_macro2::TokenStream {
+    let ParserBindings { args, arguments, input, result, .. } = bindings;
     let function_to_parse = match parser_type {
         ParserType::Default => match types.len() {
             1 => {
                 let ty = types.next().unwrap();
                 quote! {
                     (
-                        |s: ::std::string::String| {
-                            let res = <#ty>::from_str(&s)
+                        |#input: ::std::string::String| {
+                            let #result = <#ty>::from_str(&#input)
                                 .map_err(::std::convert::Into::into)
                                 .map_err(#crate_path::utils::command::ParseError::IncorrectFormat)?;
 
-                            ::std::result::Result::Ok((res,))
+                            ::std::result::Result::Ok((#result,))
                         }
                     )
                 }
@@ -107,12 +141,13 @@ fn create_parser<'a>(
             &separator.clone().unwrap_or_else(|| " ".to_owned()),
             types,
             crate_path,
+            bindings,
         ),
         ParserType::Custom(path) => quote! { #path },
     };
 
     quote! {
-        let arguments = #function_to_parse(args)?;
+        let #arguments = #function_to_parse(#args)?;
     }
 }
 
@@ -120,7 +155,9 @@ fn parser_with_separator<'a>(
     separator: &str,
     types: impl ExactSizeIterator<Item = &'a Type>,
     crate_path: &proc_macro2::TokenStream,
+    bindings: &ParserBindings,
 ) -> proc_macro2::TokenStream {
+    let ParserBindings { input, split, value, result, .. } = bindings;
     let expected = types.len();
     let res = {
         let found = 0usize..;
@@ -128,13 +165,15 @@ fn parser_with_separator<'a>(
             (
                 #(
                     {
-                        let s = splitted.next().ok_or_else(|| #crate_path::utils::command::ParseError::TooFewArguments {
+                        let #value = #split.next().ok_or_else(|| #crate_path::utils::command::ParseError::TooFewArguments {
                             expected: #expected,
                             found: #found,
-                            message: format!("Expected but not found arg number {}", #found + 1),
+                            message: ::std::fmt::format(::std::format_args!(
+                                "Expected but not found arg number {}", #found + 1,
+                            )),
                         })?;
 
-                        <#types>::from_str(s)
+                        <#types>::from_str(#value)
                             .map_err(::std::convert::Into::into)
                             .map_err(#crate_path::utils::command::ParseError::IncorrectFormat)?
                     },
@@ -145,18 +184,18 @@ fn parser_with_separator<'a>(
 
     let res = quote! {
         (
-            |s: ::std::string::String| {
-                let mut splitted = s.split(#separator);
+            |#input: ::std::string::String| {
+                let mut #split = #input.split(#separator);
 
-                let res = #res;
+                let #result = #res;
 
-                match splitted.next() {
-                    Some(d) if !s.is_empty() => ::std::result::Result::Err(#crate_path::utils::command::ParseError::TooManyArguments {
+                match #split.next() {
+                    ::std::option::Option::Some(#value) if !#input.is_empty() => ::std::result::Result::Err(#crate_path::utils::command::ParseError::TooManyArguments {
                         expected: #expected,
-                        found: #expected + 1 + splitted.count(),
-                        message: format!("Excess argument: {}", d),
+                        found: #expected + 1 + #split.count(),
+                        message: ::std::fmt::format(::std::format_args!("Excess argument: {}", #value)),
                     }),
-                    _ => ::std::result::Result::Ok(res)
+                    _ => ::std::result::Result::Ok(#result)
                 }
             }
         )

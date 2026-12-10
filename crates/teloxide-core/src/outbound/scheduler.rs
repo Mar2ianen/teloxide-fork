@@ -1137,14 +1137,22 @@ impl SchedulerState {
             }
         };
         let Some(job_id) = head_id else {
-            self.lanes.remove(&lane);
+            // No live pending head: remove the lane only when genuinely
+            // idle. A bounded lane may still hold active permits whose
+            // count must survive until their completions arrive (#346);
+            // removing it would forget the bound and reset FIFO order.
+            if self.lanes.get(&lane).is_some_and(LaneState::is_idle) {
+                self.lanes.remove(&lane);
+            }
             return;
         };
         if delayed || already_queued {
             return; // delayed head (promotion will push) or already queued
         }
         let Some(job) = self.jobs.get(&job_id) else {
-            self.lanes.remove(&lane);
+            if self.lanes.get(&lane).is_some_and(LaneState::is_idle) {
+                self.lanes.remove(&lane);
+            }
             return;
         };
         let effective = effective_priority(job, &self.aging, now);
@@ -4958,5 +4966,66 @@ mod tests {
         let next =
             fifo(&mut s, meta(OutboundScope::Chat(chat), None, OutboundPriority::NORMAL), later);
         assert_eq!(jobs(&s.grant_ready(later)), vec![next]);
+    }
+    #[test]
+    fn bounded_lane_state_survives_cancelling_last_pending_while_permits_active() {
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let lane = Some(lane_key);
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let mode = OutboundLaneMode::BoundedOrderedStart(std::num::NonZeroUsize::new(2).unwrap());
+        let enqueue = |s: &mut SchedulerState| {
+            s.enqueue_with_lane_mode(
+                meta(chat.clone(), lane, OutboundPriority::NORMAL),
+                mode,
+                OutboundEnqueueMode::Fifo,
+                usize::MAX,
+                None,
+                t0,
+            )
+            .unwrap()
+            .job
+        };
+        let a = enqueue(&mut s);
+        let b = enqueue(&mut s);
+        let c = enqueue(&mut s);
+        let d = enqueue(&mut s);
+        // Two bounded permits granted; C and D remain pending.
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a, b]);
+        assert_eq!(s.lanes[&lane_key].in_flight_count, 2);
+
+        // Cancel the last pending entries while both permits are active.
+        // Their stale pending entries are drained lazily by the next
+        // lane-head push.
+        s.cancel(c, t0);
+        s.cancel(d, t0);
+
+        // Completing A triggers the drain: pending becomes empty, but B
+        // is still in flight, so the lane state (and its active count)
+        // must be retained.
+        s.complete(a, OutboundCompletion::Success, t0, t0);
+        let state = s.lanes.get(&lane_key).expect("bounded lane retained while a permit is active");
+        assert_eq!(state.in_flight_count, 1);
+        assert!(state.pending.is_empty());
+
+        // The bound is still enforced against the forgotten-permit bug:
+        // only one of E/F may be granted while B occupies a permit.
+        let e = enqueue(&mut s);
+        let f = enqueue(&mut s);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![e]);
+        assert_eq!(s.lanes[&lane_key].in_flight_count, 2);
+
+        // Out-of-order completions: E first, then the long-lived B. Each
+        // completion frees exactly one slot, in FIFO order.
+        s.complete(e, OutboundCompletion::Success, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![f]);
+        s.complete(b, OutboundCompletion::Success, t0, t0);
+        s.complete(f, OutboundCompletion::Success, t0, t0);
+        assert!(!s.lanes.contains_key(&lane_key), "idle lane reclaimed after last permit");
+
+        // Lane reuse after full drain starts cleanly.
+        let g = enqueue(&mut s);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![g]);
     }
 }

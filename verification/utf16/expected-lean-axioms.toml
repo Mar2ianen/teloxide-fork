@@ -463,6 +463,26 @@ name = "teloxide_utf16_verification.model_polling_subscription.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.PollingSubscription.drop_dispatch_consumes"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.drop_no_rejection_cannot_rearm"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.drop_rejection_rearms"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.PollingSubscription.ordinary_request_preserves_drop_permission"
+axioms = []
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_polling_drop_attempt.proof.refines"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines"
 axioms = ["propext", "Classical.choice", "Quot.sound"]
 

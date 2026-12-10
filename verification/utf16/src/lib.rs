@@ -1,13 +1,13 @@
-#[path = "utf16_offset.rs"]
-mod utf16_offset;
-#[path = "wire_policy.rs"]
-mod wire_policy;
+#[path = "get_or_default.rs"]
+mod get_or_default;
 #[path = "message_policy.rs"]
 mod message_policy;
 #[path = "update_policy.rs"]
 mod update_policy;
-#[path = "get_or_default.rs"]
-mod get_or_default;
+#[path = "utf16_offset.rs"]
+mod utf16_offset;
+#[path = "wire_policy.rs"]
+mod wire_policy;
 
 lean_rust::lean! {
     #[lean(imports = ["Spec.AeneasLookup"])]
@@ -97,10 +97,7 @@ lean_rust::lean! {
     requires = "Teloxide.Utf16.strictlyIncreasing",
     check = false
 )]
-pub fn model_byte_offset_in(
-    boundaries: &[(usize, usize)],
-    utf16: usize,
-) -> Option<usize> {
+pub fn model_byte_offset_in(boundaries: &[(usize, usize)], utf16: usize) -> Option<usize> {
     utf16_offset::byte_offset_in(boundaries, utf16)
 }
 
@@ -150,10 +147,7 @@ pub fn model_fresh_policy_u64(default: u64) -> (u64, u64) {
 #[lean_rust::model(
     refines = nedobot_spec::actor_shape
 )]
-pub fn model_select_actor_shape(
-    user_present: bool,
-    chat_present: bool,
-) -> u8 {
+pub fn model_select_actor_shape(user_present: bool, chat_present: bool) -> u8 {
     match wire_policy::select_actor_shape(user_present, chat_present) {
         wire_policy::ActorShape::Missing => 0,
         wire_policy::ActorShape::User => 1,
@@ -164,10 +158,7 @@ pub fn model_select_actor_shape(
 #[lean_rust::model(
     refines = nedobot_spec::actor_wire_key
 )]
-pub fn model_actor_wire_key(
-    is_poll: bool,
-    is_chat: bool,
-) -> u8 {
+pub fn model_actor_wire_key(is_poll: bool, is_chat: bool) -> u8 {
     let context = if is_poll {
         wire_policy::ActorContext::Poll
     } else {
@@ -348,7 +339,11 @@ pub fn model_renderer_shared_edge_precedes(
 ) -> bool {
     matches!(
         renderer_tag_order::shared_edge_order(
-            left_extent, right_extent, left_index, right_index, closing,
+            left_extent,
+            right_extent,
+            left_index,
+            right_index,
+            closing,
         ),
         std::cmp::Ordering::Less
     )
@@ -635,6 +630,9 @@ lean_rust::lean! {
 
     def after_response (pending : Option U64) (succeeded stopping : Bool) : Option U64 :=
       Teloxide.PollingSubscription.afterResponse pending succeeded stopping
+
+    def after_drop_attempt (consumed initial_drop explicitly_rejected : Bool) : Bool :=
+      Teloxide.PollingSubscription.afterDropAttempt consumed initial_drop explicitly_rejected
     "#
 }
 
@@ -645,6 +643,15 @@ pub fn model_polling_subscription(
     stopping: bool,
 ) -> Option<u64> {
     polling_subscription::after_response(pending, succeeded, stopping)
+}
+
+#[lean_rust::model(refines = polling_subscription_spec::after_drop_attempt)]
+pub fn model_polling_drop_attempt(
+    consumed: bool,
+    initial_drop: bool,
+    explicitly_rejected: bool,
+) -> bool {
+    polling_subscription::after_drop_attempt(consumed, initial_drop, explicitly_rejected)
 }
 
 mod renderer_literal_policy;

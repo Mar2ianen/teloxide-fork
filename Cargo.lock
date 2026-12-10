@@ -2873,6 +2873,7 @@ dependencies = [
  "ron",
  "schemars 1.0.4",
  "serde",
+ "serde_cbor",
  "serde_json",
  "serde_with",
  "stacker",

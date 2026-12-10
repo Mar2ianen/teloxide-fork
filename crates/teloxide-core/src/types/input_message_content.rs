@@ -924,6 +924,63 @@ mod tests {
         };
         assert_eq!((venue.latitude, venue.longitude), (1.25, 2.5));
         assert_eq!(venue.address, "address");
+
+        // Complete structural round-trips on the standalone content path:
+        // a Venue with every Foursquare/Google field populated must decode
+        // back as exactly that Venue (not be consumed by the legacy
+        // Location arm, which shares the coordinates), and the
+        // absent-options Venue must round-trip too.
+        let full_venue = InputMessageContent::Venue(InputMessageContentVenue {
+            latitude: 1.25,
+            longitude: 2.5,
+            title: "Venue".to_owned(),
+            address: "address".to_owned(),
+            foursquare_id: Some("fs-id".to_owned()),
+            foursquare_type: Some("food/icecream".to_owned()),
+            google_place_id: Some("g-id".to_owned()),
+            google_place_type: Some("cafe".to_owned()),
+        });
+        let encoded = serde_json::to_string(&full_venue).unwrap();
+        assert_eq!(serde_json::from_str::<InputMessageContent>(&encoded).unwrap(), full_venue);
+
+        let full_wire = r#"{"latitude":1.25,"longitude":2.5,"title":"Venue","address":"address","foursquare_id":"fs-id","foursquare_type":"food/icecream","google_place_id":"g-id","google_place_type":"cafe"}"#;
+        assert_eq!(serde_json::from_str::<InputMessageContent>(full_wire).unwrap(), full_venue);
+
+        let bare_venue = InputMessageContent::Venue(InputMessageContentVenue {
+            latitude: 1.25,
+            longitude: 2.5,
+            title: "Venue".to_owned(),
+            address: "address".to_owned(),
+            foursquare_id: None,
+            foursquare_type: None,
+            google_place_id: None,
+            google_place_type: None,
+        });
+        let encoded = serde_json::to_string(&bare_venue).unwrap();
+        assert_eq!(serde_json::from_str::<InputMessageContent>(&encoded).unwrap(), bare_venue);
+
+        // Plain Location counterexample: full Location fields round-trip as
+        // Location, and coordinates without title/address stay Location
+        // even on the raw wire form.
+        let location = InputMessageContent::Location(InputMessageContentLocation {
+            latitude: 1.25,
+            longitude: 2.5,
+            horizontal_accuracy: Some(3.75),
+            live_period: Some(900.into()),
+            heading: Some(90),
+            proximity_alert_radius: Some(1000),
+        });
+        let encoded = serde_json::to_string(&location).unwrap();
+        assert_eq!(serde_json::from_str::<InputMessageContent>(&encoded).unwrap(), location);
+        let location_wire = r#"{"latitude":1.25,"longitude":2.5,"horizontal_accuracy":3.75,"live_period":900,"heading":90,"proximity_alert_radius":1000}"#;
+        assert_eq!(serde_json::from_str::<InputMessageContent>(location_wire).unwrap(), location);
+
+        // The same structural equality through native CBOR (the decoder is
+        // format-generic via `deserialize_any`).
+        for expected in [full_venue.clone(), bare_venue.clone(), location.clone()] {
+            let bytes = serde_cbor::to_vec(&expected).unwrap();
+            assert_eq!(serde_cbor::from_slice::<InputMessageContent>(&bytes).unwrap(), expected);
+        }
     }
 
     #[test]

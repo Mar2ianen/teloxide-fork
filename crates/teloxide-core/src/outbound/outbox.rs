@@ -12,7 +12,7 @@
 //! remote operation idempotent where the target API supports it.
 
 use std::{
-    collections::HashMap,
+    collections::{BTreeSet, HashMap},
     error::Error,
     fmt,
     future::Future,
@@ -688,9 +688,39 @@ struct InMemoryState {
     next_lease_token: u64,
     records: HashMap<OutboxId, InMemoryRecord>,
     by_key: HashMap<String, OutboxId>,
+    /// Ordered index of exactly the `Pending` records, keyed by
+    /// `(available_at, id)` — the claim order. Keeps claim from
+    /// scanning/sorting retained terminal history (#394).
+    ready: BTreeSet<(SystemTime, OutboxId)>,
+    /// Ordered index of exactly the `Claimed` records, keyed by
+    /// `(lease.until, id)` for the expiry sweep in `claim_due`.
+    expiring: BTreeSet<(SystemTime, OutboxId)>,
     fail_next_complete: bool,
     #[cfg(test)]
     delay_next_complete: Option<Duration>,
+}
+
+impl InMemoryState {
+    /// Test-only invariant check: both indexes must mirror the record
+    /// statuses exactly. Every status transition maintains them.
+    #[cfg(test)]
+    fn assert_index_consistent(&self) {
+        let mut ready = BTreeSet::new();
+        let mut expiring = BTreeSet::new();
+        for (&id, record) in &self.records {
+            match &record.status {
+                InMemoryStatus::Pending => {
+                    ready.insert((record.request.available_at, id));
+                }
+                InMemoryStatus::Claimed(lease) => {
+                    expiring.insert((lease.until, id));
+                }
+                InMemoryStatus::Completed | InMemoryStatus::Failed(_) => {}
+            }
+        }
+        assert_eq!(ready, self.ready, "ready index diverged from record statuses");
+        assert_eq!(expiring, self.expiring, "expiring index diverged from record statuses");
+    }
 }
 
 struct InMemoryRecord {
@@ -842,6 +872,7 @@ impl OutboxStore for InMemoryOutboxStore {
             let id = OutboxId(state.next_id);
             state.next_id += 1;
             state.by_key.insert(request.idempotency_key.clone(), id);
+            let available_at = request.available_at;
             state.records.insert(
                 id,
                 InMemoryRecord {
@@ -852,6 +883,7 @@ impl OutboxStore for InMemoryOutboxStore {
                     last_failure: None,
                 },
             );
+            state.ready.insert((available_at, id));
             Ok(OutboxEnqueueResult::Inserted(id))
         })
     }
@@ -865,45 +897,44 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<Vec<ClaimedOutboxRequest>, Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
-            for record in state.records.values_mut() {
+            // Expire leases via the ordered expiry index instead of
+            // scanning every retained record.
+            loop {
+                let Some(&(until, id)) = state.expiring.first() else { break };
+                if until > now {
+                    break;
+                }
+                state.expiring.remove(&(until, id));
+                let Some(record) = state.records.get_mut(&id) else { continue };
                 if matches!(&record.status, InMemoryStatus::Claimed(lease) if lease.until <= now) {
                     record.status = InMemoryStatus::Pending;
+                    let available_at = record.request.available_at;
+                    state.ready.insert((available_at, id));
                 }
             }
-            let mut ids: Vec<_> = state
-                .records
-                .iter()
-                .filter_map(|(&id, record)| {
-                    (matches!(&record.status, InMemoryStatus::Pending)
-                        && record.request.available_at <= now)
-                        .then_some(id)
-                })
-                .collect();
-            ids.sort_by_key(|id| {
-                let record = state.records.get(id).expect("record id exists");
-                (record.request.available_at, *id)
-            });
 
+            let lease_until = now.checked_add(lease_for).unwrap_or(now);
             let mut claimed = Vec::new();
-            for id in ids {
+            loop {
                 if claimed.len() == limit.get() {
                     break;
                 }
+                let Some(&(available_at, id)) = state.ready.first() else { break };
+                if available_at > now {
+                    break;
+                }
+                state.ready.remove(&(available_at, id));
                 state.next_lease_token += 1;
                 let lease_token = state.next_lease_token;
-                let record = state.records.get_mut(&id).expect("record id exists");
+                let record = state.records.get_mut(&id).expect("ready index id exists");
                 if record.attempt >= record.request.max_attempts.get() {
                     record.status = InMemoryStatus::Failed(OutboxFailureKind::Exhausted);
                     continue;
                 }
                 record.claim_count += 1;
-                let lease = OutboxLease {
-                    worker,
-                    token: lease_token,
-                    until: now.checked_add(lease_for).unwrap_or(now),
-                };
+                let lease = OutboxLease { worker, token: lease_token, until: lease_until };
                 record.status = InMemoryStatus::Claimed(lease);
-                claimed.push(ClaimedOutboxRequest {
+                let request = ClaimedOutboxRequest {
                     id,
                     idempotency_key: record.request.idempotency_key.clone(),
                     payload: record.request.payload.clone(),
@@ -914,7 +945,9 @@ impl OutboxStore for InMemoryOutboxStore {
                     claim_count: record.claim_count,
                     max_attempts: record.request.max_attempts,
                     lease,
-                });
+                };
+                state.expiring.insert((lease_until, id));
+                claimed.push(request);
             }
             Ok(claimed)
         })
@@ -928,12 +961,21 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<OutboxLease, Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
-            let record = state.records.get_mut(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-            if !lease_is_current(&record.status, lease) {
-                return Err(InMemoryOutboxError::LeaseMismatch { id });
-            }
+            let old_until = {
+                let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
+                if !lease_is_current(&record.status, lease) {
+                    return Err(InMemoryOutboxError::LeaseMismatch { id });
+                }
+                match &record.status {
+                    InMemoryStatus::Claimed(current) => current.until,
+                    _ => unreachable!("current lease exists"),
+                }
+            };
             let renewed = OutboxLease { until, ..lease };
-            record.status = InMemoryStatus::Claimed(renewed);
+            state.records.get_mut(&id).expect("record exists").status =
+                InMemoryStatus::Claimed(renewed);
+            state.expiring.remove(&(old_until, id));
+            state.expiring.insert((until, id));
             Ok(renewed)
         })
     }
@@ -974,11 +1016,18 @@ impl OutboxStore for InMemoryOutboxStore {
                 state.fail_next_complete = false;
                 return Err(InMemoryOutboxError::InjectedFailure);
             }
-            let record = state.records.get_mut(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-            if !lease_is_current(&record.status, lease) {
-                return Err(InMemoryOutboxError::LeaseMismatch { id });
-            }
-            record.status = InMemoryStatus::Completed;
+            let old_until = {
+                let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
+                if !lease_is_current(&record.status, lease) {
+                    return Err(InMemoryOutboxError::LeaseMismatch { id });
+                }
+                match &record.status {
+                    InMemoryStatus::Claimed(current) => current.until,
+                    _ => unreachable!("current lease exists"),
+                }
+            };
+            state.records.get_mut(&id).expect("record exists").status = InMemoryStatus::Completed;
+            state.expiring.remove(&(old_until, id));
             Ok(())
         })
     }
@@ -991,13 +1040,24 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<(), Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
-            let record = state.records.get_mut(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-            if !lease_is_current(&record.status, lease) {
-                return Err(InMemoryOutboxError::LeaseMismatch { id });
+            let old_until = {
+                let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
+                if !lease_is_current(&record.status, lease) {
+                    return Err(InMemoryOutboxError::LeaseMismatch { id });
+                }
+                match &record.status {
+                    InMemoryStatus::Claimed(current) => current.until,
+                    _ => unreachable!("current lease exists"),
+                }
+            };
+            {
+                let record = state.records.get_mut(&id).expect("record exists");
+                record.request.available_at = retry.available_at;
+                record.last_failure = Some(retry.failure.kind);
+                record.status = InMemoryStatus::Pending;
             }
-            record.request.available_at = retry.available_at;
-            record.last_failure = Some(retry.failure.kind);
-            record.status = InMemoryStatus::Pending;
+            state.expiring.remove(&(old_until, id));
+            state.ready.insert((retry.available_at, id));
             Ok(())
         })
     }
@@ -1010,12 +1070,22 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<(), Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
-            let record = state.records.get_mut(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
-            if !lease_is_current(&record.status, lease) {
-                return Err(InMemoryOutboxError::LeaseMismatch { id });
+            let old_until = {
+                let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
+                if !lease_is_current(&record.status, lease) {
+                    return Err(InMemoryOutboxError::LeaseMismatch { id });
+                }
+                match &record.status {
+                    InMemoryStatus::Claimed(current) => current.until,
+                    _ => unreachable!("current lease exists"),
+                }
+            };
+            {
+                let record = state.records.get_mut(&id).expect("record exists");
+                record.last_failure = Some(failure.kind);
+                record.status = InMemoryStatus::Failed(failure.kind);
             }
-            record.last_failure = Some(failure.kind);
-            record.status = InMemoryStatus::Failed(failure.kind);
+            state.expiring.remove(&(old_until, id));
             Ok(())
         })
     }
@@ -1623,5 +1693,201 @@ mod tests {
         let worker = OutboundOutbox::new(store, executor, queue(), settings);
         assert_eq!(worker.run_once().await.unwrap(), 2);
         assert!(peak.load(Ordering::SeqCst) <= 2);
+    }
+
+    fn assert_indexes(store: &InMemoryOutboxStore) {
+        store.inner.lock().unwrap().assert_index_consistent();
+    }
+
+    #[tokio::test]
+    async fn ready_and_expiry_indexes_track_every_transition() {
+        let store = InMemoryOutboxStore::new();
+        let worker = OutboxWorkerId::new(1);
+        let now = SystemTime::now();
+        let mut ids = Vec::new();
+        for key in ["a", "b", "c"] {
+            match store.enqueue(request(key)).await.unwrap() {
+                OutboxEnqueueResult::Inserted(id) => ids.push(id),
+                OutboxEnqueueResult::Existing(_) => unreachable!(),
+            }
+        }
+        assert_indexes(&store);
+
+        let claimed = store
+            .claim_due(worker, now, Duration::from_secs(30), NonZeroUsize::new(2).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(claimed.len(), 2);
+        assert_indexes(&store);
+
+        // Renew re-keys the expiry index.
+        let renewed = store
+            .renew_lease(claimed[0].id, claimed[0].lease, now + Duration::from_secs(90))
+            .await
+            .unwrap();
+        assert_eq!(renewed.until, now + Duration::from_secs(90));
+        assert_indexes(&store);
+
+        // Reschedule moves the record back to the ready index.
+        store
+            .reschedule(
+                claimed[1].id,
+                claimed[1].lease,
+                OutboxRetry {
+                    available_at: SystemTime::UNIX_EPOCH,
+                    failure: OutboxFailure::new(OutboxFailureKind::Transient),
+                },
+            )
+            .await
+            .unwrap();
+        assert_indexes(&store);
+
+        // Re-claim the rescheduled record, begin, and fail it terminally.
+        let reclaimed = store
+            .claim_due(worker, now, Duration::from_secs(30), NonZeroUsize::new(1).unwrap())
+            .await
+            .unwrap();
+        let target = reclaimed
+            .iter()
+            .find(|c| c.id == claimed[1].id)
+            .expect("rescheduled record is reclaimable")
+            .clone();
+        store.begin_attempt(target.id, target.lease).await.unwrap();
+        store
+            .fail(target.id, target.lease, OutboxFailure::new(OutboxFailureKind::Permanent))
+            .await
+            .unwrap();
+        assert_indexes(&store);
+
+        // Complete the renewed record.
+        store.complete(claimed[0].id, renewed, now).await.unwrap();
+        assert_indexes(&store);
+
+        // Expire the third record's lease by time travel: claim with a
+        // short lease, then claim again past its expiry.
+        let third = store
+            .claim_due(worker, now, Duration::from_secs(5), NonZeroUsize::new(1).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(third[0].id, ids[2]);
+        assert_indexes(&store);
+        let after_expiry = third[0].lease.until + Duration::from_secs(1);
+        let reclaimed_third = store
+            .claim_due(worker, after_expiry, Duration::from_secs(30), NonZeroUsize::new(1).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(reclaimed_third.len(), 1);
+        assert_eq!(reclaimed_third[0].id, ids[2]);
+        assert!(reclaimed_third[0].lease.token > third[0].lease.token);
+        assert_indexes(&store);
+    }
+
+    #[tokio::test]
+    async fn claim_order_and_limit_follow_ready_index_not_insertion_order() {
+        let store = InMemoryOutboxStore::new();
+        let worker = OutboxWorkerId::new(1);
+        let epoch = SystemTime::UNIX_EPOCH;
+        // Insert out of available-time order; one record is not yet due.
+        let future = match store
+            .enqueue(request("future").with_available_at(epoch + Duration::from_secs(10_000)))
+            .await
+            .unwrap()
+        {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let mut ids = vec![future];
+        for (key, secs) in [("late", 30_u64), ("early", 10), ("mid", 20)] {
+            match store
+                .enqueue(request(key).with_available_at(epoch + Duration::from_secs(secs)))
+                .await
+                .unwrap()
+            {
+                OutboxEnqueueResult::Inserted(id) => ids.push(id),
+                OutboxEnqueueResult::Existing(_) => unreachable!(),
+            }
+        }
+        let now = epoch + Duration::from_secs(100);
+        let claimed = store
+            .claim_due(worker, now, Duration::from_secs(30), NonZeroUsize::new(2).unwrap())
+            .await
+            .unwrap();
+        // (available_at, id) order, limited to 2; ids[2]=early, ids[1]=late
+        // was inserted second but sorts last among due records.
+        assert_eq!(claimed.iter().map(|c| c.id).collect::<Vec<_>>(), vec![ids[2], ids[3]]);
+        assert_indexes(&store);
+
+        // With a larger limit the rest follows, and the future record is
+        // only claimed once due.
+        let rest = store
+            .claim_due(worker, now, Duration::from_secs(30), NonZeroUsize::new(8).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(rest.iter().map(|c| c.id).collect::<Vec<_>>(), vec![ids[1]]);
+        let future_claimed = store
+            .claim_due(
+                worker,
+                epoch + Duration::from_secs(20_000),
+                Duration::from_secs(30),
+                NonZeroUsize::new(8).unwrap(),
+            )
+            .await
+            .unwrap();
+        // The earlier leases (until epoch+130s) have expired by then, so
+        // the sweep makes them reclaimable again ahead of the future
+        // record, in the same (available_at, id) order.
+        assert_eq!(
+            future_claimed.iter().map(|c| c.id).collect::<Vec<_>>(),
+            vec![ids[2], ids[3], ids[1], future]
+        );
+        assert_indexes(&store);
+    }
+
+    #[tokio::test]
+    async fn exhausted_ready_record_is_failed_by_claim_without_blocking_others() {
+        let store = InMemoryOutboxStore::new();
+        let worker = OutboxWorkerId::new(1);
+        let now = SystemTime::now();
+        let exhausted = match store
+            .enqueue(request("once").with_max_attempts(NonZeroU32::new(1).unwrap()))
+            .await
+            .unwrap()
+        {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let other = match store.enqueue(request("other")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let first = store
+            .claim_due(worker, now, Duration::from_secs(30), NonZeroUsize::new(1).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(first[0].id, exhausted);
+        store.begin_attempt(first[0].id, first[0].lease).await.unwrap();
+        store
+            .reschedule(
+                first[0].id,
+                first[0].lease,
+                OutboxRetry {
+                    available_at: SystemTime::UNIX_EPOCH,
+                    failure: OutboxFailure::new(OutboxFailureKind::Transient),
+                },
+            )
+            .await
+            .unwrap();
+        // Next claim marks the exhausted record Failed and proceeds to
+        // the other due record within the same call.
+        let second = store
+            .claim_due(worker, now, Duration::from_secs(30), NonZeroUsize::new(1).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(second.iter().map(|c| c.id).collect::<Vec<_>>(), vec![other]);
+        assert_eq!(
+            store.get(exhausted).unwrap().unwrap().status,
+            OutboxStatus::Failed(OutboxFailureKind::Exhausted)
+        );
+        assert_indexes(&store);
     }
 }

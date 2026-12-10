@@ -1,0 +1,309 @@
+//! Regression tests for #214: polling generations.
+//!
+//! The offset watermark (`last issued update id + 1`) and the one-time
+//! initial-drop state live in the parent `Polling`, not in a stream
+//! generation. A stream recreation must therefore resume at the last
+//! *issued* update + 1 — never at `0`, never at the last *buffered*
+//! (but unissued) update + 1 — and a stop token from an earlier
+//! generation must not stop a later stream.
+
+mod support;
+
+use std::{io::Write, time::Duration};
+
+use futures::StreamExt;
+use serde_json::{json, Value};
+use support::read_http_request;
+use teloxide::{
+    prelude::*,
+    update_listeners::{AsUpdateStream, Polling, UpdateListener},
+};
+use tokio::net::TcpListener;
+
+enum Action {
+    /// Respond `200 OK` with these update ids as `result`.
+    Updates(Vec<u32>),
+    /// Respond with an explicit Telegram API error (400).
+    ApiError,
+    /// Close the connection without any response (ambiguous transport
+    /// outcome: the request may or may not have been applied).
+    DropConnection,
+}
+
+struct Exchange {
+    offset: i64,
+    graceful: bool,
+    action: Action,
+}
+
+impl Exchange {
+    fn new(offset: i64, ids: &[u32]) -> Self {
+        Self { offset, graceful: false, action: Action::Updates(ids.to_vec()) }
+    }
+
+    fn graceful(offset: i64, ids: &[u32]) -> Self {
+        Self { offset, graceful: true, action: Action::Updates(ids.to_vec()) }
+    }
+
+    fn api_error(offset: i64) -> Self {
+        Self { offset, graceful: false, action: Action::ApiError }
+    }
+
+    fn drop_connection(offset: i64) -> Self {
+        Self { offset, graceful: false, action: Action::DropConnection }
+    }
+}
+
+async fn serve(listener: TcpListener, exchanges: Vec<Exchange>) {
+    for (index, exchange) in exchanges.into_iter().enumerate() {
+        let (socket, _) = listener.accept().await.unwrap();
+        let mut socket = socket.into_std().unwrap();
+        socket.set_nonblocking(false).unwrap();
+        tokio::task::spawn_blocking(move || {
+            socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+            let raw = read_http_request(&mut socket);
+            let (head, body) = std::str::from_utf8(&raw).unwrap().split_once("\r\n\r\n").unwrap();
+            assert!(head.starts_with("POST /bot123:offline/GetUpdates "), "{head}");
+            let body: Value = serde_json::from_str(body).unwrap();
+            assert_eq!(body["offset"], json!(exchange.offset), "request {}", index + 1);
+            if exchange.graceful {
+                assert_eq!(body.get("limit"), Some(&json!(1)), "request {}", index + 1);
+                assert_eq!(body.get("timeout"), Some(&json!(0)), "request {}", index + 1);
+            }
+            match exchange.action {
+                Action::Updates(ids) => {
+                    let updates: Vec<Value> =
+                        ids.iter().map(|id| json!({"update_id": id, "future_update": {}})).collect();
+                    let response = json!({"ok": true, "result": updates}).to_string();
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    )
+                    .unwrap();
+                }
+                Action::ApiError => {
+                    let response = json!({"ok": false, "error_code": 400, "description": "Bad Request: offline fixture"}).to_string();
+                    write!(
+                        socket,
+                        "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    )
+                    .unwrap();
+                }
+                // Ambiguous outcome: consume the request, then close
+                // without responding.
+                Action::DropConnection => {}
+            }
+        })
+        .await
+        .unwrap();
+    }
+}
+
+fn build_polling(addr: String, drop_pending: bool) -> Polling<Bot> {
+    let url = format!("http://{addr}").parse().unwrap();
+    let mut builder = Polling::builder(Bot::new("123:offline").set_api_url(url))
+        .backoff_strategy(|_| Duration::ZERO);
+    if drop_pending {
+        builder = builder.drop_pending_updates();
+    }
+    builder.build()
+}
+
+#[tokio::test]
+async fn watermark_resumes_at_last_issued_plus_one_across_generations() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, false);
+
+    let exchanges = vec![
+        Exchange::new(0, &[10, 11, 12]),
+        // After issuing only 10 and dropping the stream, the next
+        // generation must request offset 11 — not 0 (fresh stream),
+        // not 13 (last buffered update of the dropped generation).
+        Exchange::new(11, &[11, 12]),
+        Exchange::graceful(13, &[]),
+    ];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token1 = polling.stop_token();
+            let mut stream1 = Box::pin(polling.as_stream());
+            assert_eq!(stream1.next().await.unwrap().unwrap().id.0, 10);
+            drop(stream1);
+            drop(token1);
+
+            let token2 = polling.stop_token();
+            let mut stream2 = Box::pin(polling.as_stream());
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 11);
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 12);
+            token2.stop();
+            assert!(stream2.next().await.is_none(), "graceful stop ends the stream");
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn old_generation_token_does_not_stop_new_stream() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, false);
+
+    let exchanges = vec![Exchange::new(0, &[20]), Exchange::graceful(21, &[])];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let old_token = polling.stop_token();
+            let stream1 = Box::pin(polling.as_stream());
+            drop(stream1);
+
+            // Firing the previous generation's token must not affect
+            // the next generation (and recreating the stream after
+            // `stop_token` must not panic).
+            old_token.stop();
+
+            let token2 = polling.stop_token();
+            let mut stream2 = Box::pin(polling.as_stream());
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 20);
+            token2.stop();
+            assert!(stream2.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn stop_before_first_poll_does_not_acknowledge_unobserved_updates() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, false);
+
+    let exchanges = vec![
+        // Graceful shutdown request; whatever it returns is discarded.
+        Exchange::graceful(0, &[10, 11, 12]),
+        // Nothing was issued, so the next generation still starts at 0.
+        Exchange::new(0, &[10, 11]),
+        Exchange::graceful(12, &[]),
+    ];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token1 = polling.stop_token();
+            let mut stream1 = Box::pin(polling.as_stream());
+            token1.stop();
+            assert!(stream1.next().await.is_none());
+            drop(stream1);
+
+            let token2 = polling.stop_token();
+            let mut stream2 = Box::pin(polling.as_stream());
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 10);
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 11);
+            token2.stop();
+            assert!(stream2.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn successful_initial_drop_is_not_repeated_across_generations() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, true);
+
+    let exchanges = vec![
+        Exchange::new(-1, &[41]),
+        Exchange::new(42, &[42, 43]),
+        // Second generation: ordinary request at the watermark
+        // (42 was issued, so 43; 43 is still unissued), no repeated
+        // destructive drop.
+        Exchange::new(43, &[43]),
+        Exchange::graceful(44, &[]),
+    ];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token1 = polling.stop_token();
+            let mut stream1 = Box::pin(polling.as_stream());
+            assert_eq!(stream1.next().await.unwrap().unwrap().id.0, 42);
+            drop(stream1);
+            drop(token1);
+
+            let token2 = polling.stop_token();
+            let mut stream2 = Box::pin(polling.as_stream());
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 43);
+            token2.stop();
+            assert!(stream2.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn api_error_initial_drop_is_retried() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, true);
+
+    let exchanges = vec![
+        Exchange::api_error(-1),
+        // An explicit API rejection proves the drop was not applied,
+        // so retrying the destructive request once is safe.
+        Exchange::new(-1, &[41]),
+        Exchange::new(42, &[42]),
+        Exchange::graceful(43, &[]),
+    ];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token = polling.stop_token();
+            let mut stream = Box::pin(polling.as_stream());
+            assert!(stream.next().await.unwrap().is_err(), "the drop request is rejected");
+            assert_eq!(stream.next().await.unwrap().unwrap().id.0, 42);
+            token.stop();
+            assert!(stream.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn ambiguous_initial_drop_response_loss_is_not_replayed() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, true);
+
+    let exchanges = vec![
+        // The response to the destructive drop is lost: it may or may
+        // not have been applied server-side.
+        Exchange::drop_connection(-1),
+        // Documented #214 policy: never silently replay. Polling
+        // continues with ordinary requests at the unchanged watermark.
+        Exchange::new(0, &[30, 31]),
+        Exchange::graceful(32, &[]),
+    ];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token = polling.stop_token();
+            let mut stream = Box::pin(polling.as_stream());
+            assert!(
+                stream.next().await.unwrap().is_err(),
+                "the lost drop response surfaces as an error"
+            );
+            assert_eq!(stream.next().await.unwrap().unwrap().id.0, 30);
+            assert_eq!(stream.next().await.unwrap().unwrap().id.0, 31);
+            token.stop();
+            assert!(stream.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}

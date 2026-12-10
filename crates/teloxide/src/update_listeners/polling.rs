@@ -1,6 +1,5 @@
 use std::{
     future::Future,
-    mem,
     pin::Pin,
     task::{
         self,
@@ -90,6 +89,14 @@ where
     }
 
     /// Drops pending updates.
+    ///
+    /// The initial destructive `get_updates(offset = -1)` call is made
+    /// at most once across stream recreations: a successful (or
+    /// explicitly API-rejected then successful) drop is never repeated.
+    /// If the response to that call is lost (transport error), the drop
+    /// is **not** silently replayed — the attempt is consumed and
+    /// polling proceeds with ordinary requests, so pending updates may
+    /// be delivered instead of dropped (#214 documented policy).
     pub fn drop_pending_updates(self) -> Self {
         Self { drop_pending_updates: true, ..self }
     }
@@ -128,7 +135,9 @@ where
             drop_pending_updates,
             flag: Some(flag),
             token,
-            stop_token_cloned: false,
+            last_issued_offset: 0,
+            initial_drop_done: false,
+            stream_live: false,
             backoff_strategy,
         };
 
@@ -194,6 +203,18 @@ where
 /// `timeout = 0, limit = 1` and appropriate `offset`, so future bot
 /// restarts won't see updates that were already seen.
 ///
+/// The update stream may be dropped and recreated from the same
+/// [`Polling`] value: polling then resumes at `last issued update id + 1`
+/// (updates still buffered in a dropped stream were never acknowledged
+/// and will be delivered again), and the one-time initial
+/// [`drop_pending_updates`] drop is not repeated. Obtain a fresh stop
+/// token via [`UpdateListener::stop_token`] for each stream generation —
+/// a token from an earlier generation does not stop a later stream
+/// (#214).
+///
+/// [`drop_pending_updates`]: PollingBuilder::drop_pending_updates
+/// [`UpdateListener::stop_token`]: UpdateListener::stop_token
+///
 /// Consumers of a [`Polling`] update listener then need to repeatedly call
 /// [`futures::StreamExt::next`] to get the updates.
 ///
@@ -254,7 +275,19 @@ pub struct Polling<B: Requester> {
     drop_pending_updates: bool,
     flag: Option<StopFlag>,
     token: StopToken,
-    stop_token_cloned: bool,
+    /// Watermark: `last issued update id + 1` across stream generations.
+    /// Advanced only when an update is actually yielded to the consumer
+    /// (or discarded by a successful initial drop), never on receipt
+    /// into the buffer — unissued buffered updates are not acknowledged.
+    last_issued_offset: i64,
+    /// Whether the initial destructive drop was already consumed
+    /// (succeeded, explicitly API-rejected-then-succeeded, or lost
+    /// ambiguously). Never repeated across recreations.
+    initial_drop_done: bool,
+    /// Whether a `PollingStream` currently owns the prepared pair's flag.
+    /// While live, `stop_token` must return that pair's token instead of
+    /// preparing a new generation (#214).
+    stream_live: bool,
     backoff_strategy: BackoffStrategy,
 }
 
@@ -278,34 +311,40 @@ where
         }
     }
 
-    /// Returns true if re-initialization happened *and*
-    /// the previous token was cloned.
-    fn reinit_stop_flag_if_needed(&mut self) -> bool {
-        if self.flag.is_some() {
-            return false;
+    /// Prepares the stop token/flag pair for the next stream generation
+    /// if none is currently prepared (#214).
+    ///
+    /// `as_stream` *consumes* the prepared pair; `stop_token` after a
+    /// stream was dropped (or before the first stream) prepares the
+    /// next pair. Tokens from earlier generations hold that generation's
+    /// flag and therefore cannot stop a later stream — generation
+    /// isolation by construction, with no panic path.
+    fn reinit_stop_flag_if_needed(&mut self) {
+        if self.flag.is_some() || self.stream_live {
+            return;
         }
-
         let (token, flag) = mk_stop_token();
         self.token = token;
         self.flag = Some(flag);
-        mem::replace(&mut self.stop_token_cloned, false)
     }
 }
 
-#[pin_project::pin_project]
+#[pin_project::pin_project(PinnedDrop)]
 pub struct PollingStream<'a, B: Requester> {
     /// Parent structure
     polling: &'a mut Polling<B>,
 
-    /// Whatever to drop pending updates or not.
-    drop_pending_updates: bool,
+    /// Whether this stream still owes the one-time initial destructive
+    /// drop (`offset = -1`) request. Consumed on success, on explicit
+    /// API rejection followed by success, or ambiguously on transport
+    /// loss (never silently replayed) — see
+    /// `PollingBuilder::drop_pending_updates`.
+    initial_drop_pending: bool,
 
     /// Timeout parameter for normal `get_updates()` calls.
     timeout: Option<u32>,
     /// Configured allowed updates, retained until a successful response.
     allowed_updates: Option<Vec<AllowedUpdate>>,
-    /// Offset parameter  for normal `get_updates()` calls.
-    offset: i64,
 
     /// If this is set, return `None` from `poll_next` immediately.
     force_stop: bool,
@@ -337,7 +376,6 @@ impl<B: Requester + Send + 'static> UpdateListener for Polling<B> {
 
     fn stop_token(&mut self) -> StopToken {
         self.reinit_stop_flag_if_needed();
-        self.stop_token_cloned = true;
         self.token.clone()
     }
 
@@ -357,26 +395,21 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
         let allowed_updates = self.allowed_updates.clone();
         let drop_pending_updates = self.drop_pending_updates;
 
-        let token_used_and_updated = self.reinit_stop_flag_if_needed();
+        self.reinit_stop_flag_if_needed();
 
-        // FIXME: document that `as_stream` is a destructive operation, actually,
-        //        and you need to call `stop_token` *again* after it
-        if token_used_and_updated {
-            panic!(
-                "detected calling `as_stream` a second time after calling `stop_token`. \
-                 `as_stream` updates the stop token, thus you need to call it again after calling \
-                 `as_stream`"
-            )
-        }
-
-        // Unwrap: just called reinit
+        // Consume the prepared pair for this generation. A token obtained
+        // earlier for this same pair remains valid for this stream; tokens
+        // from previous generations hold their own flags and cannot stop
+        // this stream. Callers who want to stop the new generation must
+        // obtain its token via `stop_token` again (#214).
         let flag = self.flag.take().unwrap();
+        self.stream_live = true;
+        let initial_drop_pending = drop_pending_updates && !self.initial_drop_done;
         PollingStream {
             polling: self,
-            drop_pending_updates,
+            initial_drop_pending,
             timeout,
             allowed_updates,
-            offset: 0,
             force_stop: false,
             stopping: false,
             buffer: Vec::new().into_iter(),
@@ -385,6 +418,16 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
             eepy: None,
             error_count: 0,
         }
+    }
+}
+
+#[pin_project::pinned_drop]
+impl<B: Requester> PinnedDrop for PollingStream<'_, B> {
+    fn drop(self: Pin<&mut Self>) {
+        // Release generation ownership: the next `stop_token` /
+        // `as_stream` call prepares a fresh pair (#214).
+        let this = self.project();
+        this.polling.stream_live = false;
     }
 }
 
@@ -399,8 +442,11 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             return Ready(None);
         }
 
-        // If there are any buffered updates, return one
+        // If there are any buffered updates, return one. Issuing an
+        // update advances the parent watermark (last issued id + 1);
+        // buffered-but-unissued updates are never acknowledged (#214).
         if let Some(upd) = this.buffer.next() {
+            this.polling.last_issued_offset = upd.id.as_offset();
             return Ready(Some(Ok(upd)));
         }
 
@@ -438,16 +484,32 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                     // Once we got the update the backoff reconnection strategy worked
                     *this.error_count = 0;
 
-                    if let Some(upd) = updates.last() {
-                        *this.offset = upd.id.as_offset();
-                    }
-
-                    match *this.drop_pending_updates {
-                        false => *this.buffer = updates.into_iter(),
-                        true => *this.drop_pending_updates = false,
+                    if *this.initial_drop_pending {
+                        // Successful destructive drop: discard the batch
+                        // and acknowledge through its last update only
+                        // (the drop's purpose), never re-derive the
+                        // watermark from ordinary buffered receipts.
+                        *this.initial_drop_pending = false;
+                        this.polling.initial_drop_done = true;
+                        if let Some(upd) = updates.last() {
+                            this.polling.last_issued_offset = upd.id.as_offset();
+                        }
+                    } else {
+                        // Buffer only; watermark advances on yield above.
+                        *this.buffer = updates.into_iter();
                     }
                 }
                 Err(err) => {
+                    if *this.initial_drop_pending && !err.is_api_error() {
+                        // Ambiguous initial drop: the response was lost,
+                        // so the destructive request may or may not have
+                        // been applied server-side. Never silently replay
+                        // it (#214 policy): consume the attempt in the
+                        // parent (no repetition after recreation either)
+                        // and continue with ordinary requests.
+                        *this.initial_drop_pending = false;
+                        this.polling.initial_drop_done = true;
+                    }
                     /*
                        In case of RetryAfter(..) error we pause the polling for the specified amount
                        of seconds.
@@ -481,9 +543,10 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             this.eepy.as_mut().set(None);
         }
 
-        let (offset, limit, timeout) = match (this.stopping, this.drop_pending_updates) {
-            // Normal `get_updates()` call
-            (false, false) => (*this.offset, this.polling.limit, *this.timeout),
+        let (offset, limit, timeout) = match (this.stopping, this.initial_drop_pending) {
+            // Normal `get_updates()` call: offset is the parent watermark
+            // (last issued update + 1), shared across generations.
+            (false, false) => (this.polling.last_issued_offset, this.polling.limit, *this.timeout),
             // Graceful shutdown `get_updates()` call (shutdown takes priority over dropping pending
             // updates)
             //
@@ -491,7 +554,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             // set last seen update (offset) and return immediately
             (true, _) => {
                 log::trace!("graceful shutdown `get_updates` call");
-                (*this.offset, Some(1), Some(0))
+                (this.polling.last_issued_offset, Some(1), Some(0))
             }
             // Drop pending updates
             (_, true) => (-1, Some(1), Some(0)),

@@ -7,7 +7,8 @@
 //! their CI gates), so a divergence in any backend fails identically.
 //! Bounds: 4 keys, 5 values (including the empty string, whose
 //! `Some("")` vs `None` distinction matters), ~300 operations per run.
-//! This is exhaustive only inside that stated finite domain.
+//! These are sampled histories, not exhaustive enumeration, even in this
+//! domain.
 
 #![allow(dead_code)]
 

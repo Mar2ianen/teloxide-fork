@@ -218,7 +218,7 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p teloxide \
             --features "full atomic-dialogue-storage" --lib --test dialogue_atomic \
-            --test sqlite --test postgres --test redis
+            --test dialogue_contract_model --test sqlite --test postgres --test redis
 
       - name: Test opt-in dispatcher queue accounting
         if: ${{ matrix.rust == 'stable' }}

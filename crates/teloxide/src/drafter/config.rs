@@ -2,6 +2,16 @@ use std::time::Duration;
 
 use super::{DraftConfigError, DrafterCapabilities};
 
+/// Maximum supported value for any `DraftConfig` timing duration.
+///
+/// Machine deadlines are computed as `Instant + duration`; bounding every
+/// configured duration keeps all of them representable (and the retry
+/// doubling saturating) for any start instant. No legitimate draft
+/// timing approaches a day. Runtime arithmetic additionally saturates
+/// (see `machine::instant_after`) for durations that do not come from
+/// the config, such as server `RetryAfter` delays.
+pub(crate) const MAX_MACHINE_DURATION: Duration = Duration::from_secs(60 * 60 * 24);
+
 /// Timing and retry settings for a [`Drafter`](super::Drafter) lifecycle.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DraftConfig {
@@ -65,6 +75,19 @@ impl DraftConfig {
         if self.retry_initial > self.retry_max {
             return Err(DraftConfigError::RetryRange);
         }
+        for (name, duration) in [
+            ("coalesce_window", self.coalesce_window),
+            ("min_update_interval", self.min_update_interval),
+            ("refresh_interval", self.refresh_interval),
+            ("request_timeout", self.request_timeout),
+            ("retry_initial", self.retry_initial),
+            ("retry_max", self.retry_max),
+            ("terminal_timeout", self.terminal_timeout),
+        ] {
+            if duration > MAX_MACHINE_DURATION {
+                return Err(DraftConfigError::DurationTooLong(name));
+            }
+        }
         if capabilities.expires_without_refresh && self.request_timeout >= self.refresh_interval {
             return Err(DraftConfigError::RequestTimeoutNotBelowRefresh);
         }
@@ -92,5 +115,98 @@ impl From<&DraftConfig> for DraftSchedule {
             min_update_interval: config.min_update_interval,
             refresh_interval: config.refresh_interval,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn capabilities() -> DrafterCapabilities {
+        DrafterCapabilities {
+            mode: super::super::DrafterMode::NativeDraft,
+            expires_without_refresh: false,
+            supports_draft_thinking: false,
+            supports_rich_preview: false,
+        }
+    }
+
+    #[test]
+    fn durations_above_maximum_are_rejected_by_name() {
+        let too_long = MAX_MACHINE_DURATION + Duration::from_secs(1);
+        for (name, mutate) in [
+            (
+                "coalesce_window",
+                &mut (|c: &mut DraftConfig| c.coalesce_window = too_long)
+                    as &mut dyn FnMut(&mut DraftConfig),
+            ),
+            (
+                "min_update_interval",
+                &mut (|c: &mut DraftConfig| c.min_update_interval = too_long)
+                    as &mut dyn FnMut(&mut DraftConfig),
+            ),
+            (
+                "refresh_interval",
+                &mut (|c: &mut DraftConfig| c.refresh_interval = too_long)
+                    as &mut dyn FnMut(&mut DraftConfig),
+            ),
+            (
+                "request_timeout",
+                &mut (|c: &mut DraftConfig| c.request_timeout = too_long)
+                    as &mut dyn FnMut(&mut DraftConfig),
+            ),
+            (
+                "retry_initial",
+                &mut (|c: &mut DraftConfig| {
+                    c.retry_initial = too_long;
+                    c.retry_max = too_long;
+                }) as &mut dyn FnMut(&mut DraftConfig),
+            ),
+            (
+                "terminal_timeout",
+                &mut (|c: &mut DraftConfig| c.terminal_timeout = too_long)
+                    as &mut dyn FnMut(&mut DraftConfig),
+            ),
+        ] {
+            let mut config = DraftConfig::default();
+            mutate(&mut config);
+            assert_eq!(
+                config.validate(capabilities()),
+                Err(DraftConfigError::DurationTooLong(name)),
+                "{name}"
+            );
+        }
+
+        // retry_max alone too long (with retry_initial below it, so the
+        // range check passes first).
+        let config = DraftConfig { retry_max: too_long, ..DraftConfig::default() };
+        assert_eq!(
+            config.validate(capabilities()),
+            Err(DraftConfigError::DurationTooLong("retry_max"))
+        );
+    }
+
+    #[test]
+    fn durations_at_maximum_are_accepted() {
+        let config = DraftConfig {
+            coalesce_window: MAX_MACHINE_DURATION,
+            min_update_interval: MAX_MACHINE_DURATION,
+            refresh_interval: MAX_MACHINE_DURATION,
+            request_timeout: MAX_MACHINE_DURATION,
+            retry_initial: MAX_MACHINE_DURATION,
+            retry_max: MAX_MACHINE_DURATION,
+            terminal_timeout: MAX_MACHINE_DURATION,
+            ..DraftConfig::default()
+        };
+        assert_eq!(config.validate(capabilities()), Ok(()));
+    }
+
+    #[test]
+    fn absurd_durations_are_rejected_not_wrapped() {
+        let config = DraftConfig { request_timeout: Duration::MAX, ..DraftConfig::default() };
+        assert_eq!(
+            config.validate(capabilities()),
+            Err(DraftConfigError::DurationTooLong("request_timeout"))
+        );
     }
 }

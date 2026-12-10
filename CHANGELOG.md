@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Drafter timing configuration now rejects durations above 24 hours at
+  validation, and machine/terminal deadline arithmetic saturates instead
+  of panicking on absurd durations (including server `RetryAfter`).
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

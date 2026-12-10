@@ -30,6 +30,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Added bounded dialogue-storage contract tests for InMem, SQLite, PostgreSQL and Redis (#378).
+
 - Added requester and adaptor wire contract tests for JSON and multipart (#381).
 
 - Added schema-gate fixtures for legacy false negatives to guide the replacement checker (#250).

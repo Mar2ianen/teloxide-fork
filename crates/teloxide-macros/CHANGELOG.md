@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BotCommands` generated locals no longer collide with caller const
+  generic parameters named e.g. `s`, `args` or `splitted`: generated
+  bindings carry an expansion-unique hygiene suffix derived from the
+  derive input's span position.
+
+
 - Non-literal `#[doc = ...]` expressions (`include_str!`, `concat!`, …) on
   `BotCommands` enums/variants are now ignored instead of failing the
   derive; literal doc comments and explicit `#[command(description = ...)]`

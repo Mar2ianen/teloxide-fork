@@ -24,6 +24,7 @@ fn teloxide_crate_path() -> TokenStream {
 
 pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
     let crate_path = teloxide_crate_path();
+    let hygiene_suffix = crate::hygiene_suffix(input.ident.span());
     let data_enum = get_enum_data(&input)?;
     let command_enum = CommandEnum::from_attributes(&input.attrs)?;
 
@@ -37,8 +38,13 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
             let variant_name = &variant.ident;
             let self_variant = quote! { Self::#variant_name };
 
-            let parse =
-                impl_parse_args(&variant.fields, self_variant, &command.parser, &crate_path);
+            let parse = impl_parse_args(
+                &variant.fields,
+                self_variant,
+                &command.parser,
+                &crate_path,
+                &hygiene_suffix,
+            );
 
             Ok((parse, command))
         })
@@ -47,7 +53,13 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
     let type_name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let fn_descriptions = impl_descriptions(&var_info, &command_enum, &crate_path);
-    let fn_parse = impl_parse(&var_info, &var_init, &command_enum.command_separator, &crate_path);
+    let fn_parse = impl_parse(
+        &var_info,
+        &var_init,
+        &command_enum.command_separator,
+        &crate_path,
+        &hygiene_suffix,
+    );
     let fn_commands = impl_commands(&var_info, &crate_path);
 
     let trait_impl = quote! {
@@ -127,40 +139,53 @@ fn impl_parse(
     variants_initialization: &[TokenStream],
     command_separator: &str,
     crate_path: &TokenStream,
-) -> proc_macro2::TokenStream {
+    hygiene_suffix: &str,
+) -> TokenStream {
     let matching_values = infos.iter().map(|c| c.get_prefixed_command());
     let aliases = infos.iter().map(|c| c.get_prefixed_aliases().unwrap_or_default());
 
+    // Generated locals carry the expansion-unique hygiene suffix so they
+    // cannot collide with caller const generic parameters (see
+    // `local_ident`).
+    let s = crate::local_ident("s", hygiene_suffix);
+    let bot_name = crate::local_ident("bot_name", hygiene_suffix);
+    let words = crate::local_ident("words", hygiene_suffix);
+    let header = crate::local_ident("header", hygiene_suffix);
+    let command = crate::local_ident("command", hygiene_suffix);
+    let username = crate::local_ident("username", hygiene_suffix);
+    let args = crate::local_ident("args", hygiene_suffix);
+    let alias = crate::local_ident("c", hygiene_suffix);
+
     quote! {
-         fn parse(s: &str, bot_name: &str) -> ::std::result::Result<Self, #crate_path::utils::command::ParseError> {
+         fn parse(#s: &str, #bot_name: &str) -> ::std::result::Result<Self, #crate_path::utils::command::ParseError> {
               // FIXME: we should probably just call a helper function from `teloxide`, instead of parsing command syntax ourselves
               use std::str::FromStr;
               use #crate_path::utils::command::ParseError;
 
               // 2 is used to only split once (=> in two parts),
               // we only need to split the command and the rest of arguments.
-              let mut words = s.splitn(2, #command_separator);
+              let mut #words = #s.splitn(2, #command_separator);
 
               // Unwrap: split iterators always have at least one item
-              let header = words.next().unwrap();
-              let command = match header.split_once('@') {
-                  ::std::option::Option::None => header,
-                  ::std::option::Option::Some((command, username))
-                      if !username.is_empty() && !username.contains('@')
-                          && username.eq_ignore_ascii_case(bot_name) => command,
-                  ::std::option::Option::Some((_, username)) =>
-                      return ::std::result::Result::Err(ParseError::WrongBotName(username.to_owned())),
+              let #header = #words.next().unwrap();
+              let #command = match #header.split_once('@') {
+                  ::std::option::Option::None => #header,
+                  ::std::option::Option::Some((#command, #username))
+                      if !#username.is_empty() && !#username.contains('@')
+                          && #username.eq_ignore_ascii_case(#bot_name) => #command,
+                  ::std::option::Option::Some((_, #username)) =>
+                      return ::std::result::Result::Err(ParseError::WrongBotName(#username.to_owned())),
               };
 
-              let args = words.next().unwrap_or("").to_owned();
-              match command {
+              let #args = #words.next().unwrap_or("").to_owned();
+              match #command {
                    #(
                         #matching_values => Ok(#variants_initialization),
                    )*
                    #(
-                        c if [#(#aliases),*].contains(&c) => Ok(#variants_initialization),
+                        #alias if [#(#aliases),*].contains(&#alias) => Ok(#variants_initialization),
                    )*
-                   _ => ::std::result::Result::Err(ParseError::UnknownCommand(command.to_owned())),
+                   _ => ::std::result::Result::Err(ParseError::UnknownCommand(#command.to_owned())),
               }
          }
     }

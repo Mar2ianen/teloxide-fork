@@ -97,3 +97,155 @@ fn generic_enum_preserves_lifetime() {
     );
     assert_eq!(Commands::parse("/help", "").unwrap(), Commands::Help);
 }
+
+#[cfg(feature = "macros")]
+#[allow(non_upper_case_globals, reason = "const parameter name is the collision case under test")]
+fn custom_marked_parse<const s: usize>(
+    input: String,
+) -> Result<(ConstMarked<s>,), teloxide::utils::command::ParseError> {
+    use teloxide::utils::command::ParseError;
+    let _value: u8 = input.parse::<u8>().map_err(|e| ParseError::IncorrectFormat(Box::new(e)))?;
+    Ok((ConstMarked(input, PhantomData),))
+}
+
+#[test]
+#[cfg(feature = "macros")]
+#[allow(non_upper_case_globals, reason = "const parameter names are the collision case under test")]
+fn const_params_named_like_generated_locals_do_not_collide() {
+    // Each const parameter name below matches a local binding the macro
+    // expansion generates (`s`/`bot_name` are parse() parameters, `args`,
+    // `arguments`, `splitted`, `res`, `command`, `header`, `words` are
+    // generated locals). Hygiene must keep them distinct.
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedS<const s: usize> {
+        Fixed(ConstMarked<s>),
+        Help,
+    }
+    assert_eq!(
+        NamedS::<2>::parse("/fixed 42", "").unwrap(),
+        NamedS::Fixed(ConstMarked("42".to_owned(), PhantomData))
+    );
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedArgs<const args: usize> {
+        Fixed(ConstMarked<args>),
+        Help,
+    }
+    assert_eq!(
+        NamedArgs::<2>::parse("/fixed 42", "").unwrap(),
+        NamedArgs::Fixed(ConstMarked("42".to_owned(), PhantomData))
+    );
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedBotName<const bot_name: usize> {
+        Fixed(ConstMarked<bot_name>),
+        Help,
+    }
+    assert_eq!(
+        NamedBotName::<2>::parse("/fixed 7", "").unwrap(),
+        NamedBotName::Fixed(ConstMarked("7".to_owned(), PhantomData))
+    );
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedCommand<const command: usize> {
+        Fixed(ConstMarked<command>),
+        Help,
+    }
+    assert_eq!(
+        NamedCommand::<2>::parse("/fixed 7", "").unwrap(),
+        NamedCommand::Fixed(ConstMarked("7".to_owned(), PhantomData))
+    );
+}
+
+#[test]
+#[cfg(feature = "macros")]
+#[allow(non_upper_case_globals, reason = "const parameter names are the collision case under test")]
+fn const_params_named_like_parser_locals_do_not_collide() {
+    // `arguments` / `res` are locals in the generated argument parsers;
+    // `splitted` is the split-parser iterator local.
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedArguments<const arguments: usize> {
+        Fixed(ConstMarked<arguments>),
+        Help,
+    }
+    assert_eq!(
+        NamedArguments::<2>::parse("/fixed 42", "").unwrap(),
+        NamedArguments::Fixed(ConstMarked("42".to_owned(), PhantomData))
+    );
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedRes {
+        #[command(parse_with = "split")]
+        Pair(ConstMarked<2>, u32),
+        Help,
+    }
+    assert_eq!(
+        NamedRes::parse("/pair 42 7", "").unwrap(),
+        NamedRes::Pair(ConstMarked("42".to_owned(), PhantomData), 7)
+    );
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedSplitted<const splitted: usize> {
+        #[command(parse_with = "split")]
+        Pair(ConstMarked<splitted>, u32),
+        Help,
+    }
+    assert_eq!(
+        NamedSplitted::<2>::parse("/pair 42 7", "").unwrap(),
+        NamedSplitted::Pair(ConstMarked("42".to_owned(), PhantomData), 7)
+    );
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedWords<const words: usize> {
+        Fixed { value: ConstMarked<words> },
+        Help,
+    }
+    assert_eq!(
+        NamedWords::<2>::parse("/fixed 42", "").unwrap(),
+        NamedWords::Fixed { value: ConstMarked("42".to_owned(), PhantomData) }
+    );
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedHeader<const header: usize> {
+        #[command(parse_with = custom_marked_parse)]
+        Fixed(ConstMarked<header>),
+        Help,
+    }
+    assert_eq!(
+        NamedHeader::<2>::parse("/fixed 42", "").unwrap(),
+        NamedHeader::Fixed(ConstMarked("42".to_owned(), PhantomData))
+    );
+}
+
+#[test]
+#[cfg(feature = "macros")]
+fn type_param_named_string_does_not_capture_generated_code() {
+    // A caller type parameter named like a prelude type must not capture
+    // the generated code's qualified `::std::string::String` references
+    // or break its own field parsing.
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase")]
+    enum NamedString<String>
+    where
+        String: FromStr,
+        <String as FromStr>::Err: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        Echo(String),
+        Help,
+    }
+
+    assert_eq!(NamedString::<i32>::parse("/echo -50", "").unwrap(), NamedString::Echo(-50));
+    assert_eq!(
+        NamedString::<std::string::String>::parse("/echo hello", "").unwrap(),
+        NamedString::Echo("hello".to_owned())
+    );
+}

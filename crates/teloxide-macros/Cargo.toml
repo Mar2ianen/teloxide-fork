@@ -18,7 +18,7 @@ proc-macro = true
 
 [dependencies]
 quote = "1.0.7"
-proc-macro2 = "1.0.67"
+proc-macro2 = { version = "1.0.67", features = ["span-locations"] }
 syn = { version = "2.0.96", features = ["full", "extra-traits"] }
 proc-macro-crate = "3"
 heck = "0.5.0"

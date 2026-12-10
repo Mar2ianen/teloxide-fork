@@ -191,25 +191,35 @@ mod tests {
     fn test_disable_link_preview_adaptors() {
         use teloxide_core::{adaptors::trace::Settings, requests::HasPayload};
 
-        let link_preview_options = LinkPreviewOptions {
-            is_disabled: true,
-            url: None,
-            prefer_small_media: false,
-            prefer_large_media: false,
-            show_above_text: false,
-        };
         let bot = Bot::new("TOKEN").trace(Settings::empty()).parse_mode(ParseMode::Html);
 
-        let real_link_req = bot
-            .send_message("test")
-            .chat_id(ChatId(1234))
-            .link_preview_options(link_preview_options);
-        let sugar_link_req =
-            bot.send_message("test").chat_id(ChatId(1234)).disable_link_preview(true);
+        for is_disabled in [true, false] {
+            let expected = LinkPreviewOptions {
+                is_disabled,
+                url: None,
+                prefer_small_media: false,
+                prefer_large_media: false,
+                show_above_text: false,
+            };
 
-        assert_eq!(
-            real_link_req.payload_ref().payload_ref().reply_parameters,
-            sugar_link_req.payload_ref().payload_ref().reply_parameters
-        )
+            let real_link_req =
+                bot.send_message("test").chat_id(ChatId(1234)).link_preview_options(expected);
+            let sugar_link_req =
+                bot.send_message("test").chat_id(ChatId(1234)).disable_link_preview(is_disabled);
+
+            assert_eq!(
+                real_link_req.payload_ref().payload_ref().link_preview_options,
+                sugar_link_req.payload_ref().payload_ref().link_preview_options,
+                "is_disabled={is_disabled}"
+            );
+            // The forwarded value is also the wire value (`false` is the
+            // zero value and is omitted on the wire).
+            let wire = serde_json::to_value(sugar_link_req.payload_ref().payload_ref()).unwrap();
+            let wire_disabled = wire["link_preview_options"]
+                .get("is_disabled")
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false);
+            assert_eq!(wire_disabled, is_disabled, "{wire}");
+        }
     }
 }

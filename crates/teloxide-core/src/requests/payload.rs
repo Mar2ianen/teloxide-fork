@@ -26,8 +26,18 @@ pub trait Payload {
     /// `GetMe`, `GETME`, `getme`, `getMe` are ok, but `get_me` is not ok).
     const NAME: &'static str;
 
-    /// If this payload may take long time to execute (e.g. [`GetUpdates`] with
-    /// big `timeout`), the **minimum** timeout that should be used.
+    /// Advisory hint for payloads that may take a long time to execute
+    /// (e.g. [`GetUpdates`] with big `timeout`): the minimum timeout the
+    /// payload would prefer its transport to respect.
+    ///
+    /// Precedence: the HTTP client's configured timeout is authoritative
+    /// for the bundled reqwest transports, which currently do not act on
+    /// this hint (a client's timeout cannot be read back to compute a
+    /// per-request maximum, and silently overriding a caller-configured
+    /// client timeout would be a worse contract). Callers using long
+    /// polling must size their client timeout above the poll timeout —
+    /// see [`crate::net::default_reqwest_settings`]. Custom transports
+    /// that support per-request deadlines may honor the hint as a floor.
     ///
     /// [`GetUpdates`]: crate::payloads::GetUpdates
     fn timeout_hint(&self) -> Option<Duration> {

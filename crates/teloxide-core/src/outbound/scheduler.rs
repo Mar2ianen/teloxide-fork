@@ -339,12 +339,9 @@ struct Reservation {
     until: Instant,
     queue: VecDeque<CandidateRef>,
     stale: usize,
-    /// Head popped from `queue` by the latest expiry promotion. If
-    /// that candidate is re-parked by a Reserved verdict in the same
-    /// pass (the re-armed reservation still names the departed
-    /// owner), it must return to the front of the queue, not rotate
-    /// behind the remaining parked candidates (#373 succession).
-    promoted: Option<CandidateRef>,
+    /// The exact job woken from this queue in the current grant pass.
+    /// A lane reference alone could also match a different head.
+    promoted: Option<JobId>,
 }
 
 /// The verdict of the admission check for one candidate.
@@ -1369,17 +1366,17 @@ impl SchedulerState {
     /// parked queue is re-inserted per tick (the hold is re-armed when it
     /// is granted or blocked again), so a rate-limited drain stays linear
     /// instead of re-pushing the whole queue on every tick.
-    fn promote_reservations(&mut self, now: Instant) {
+    fn promote_reservations(&mut self, now: Instant) -> Vec<WindowRef> {
         let expired: Vec<WindowRef> = self
             .reservations
             .iter()
             .filter(|(_, reservation)| reservation.until <= now)
             .map(|(window, _)| window.clone())
             .collect();
-        for window in expired {
+        for window in &expired {
             let mut remove = false;
             let head = {
-                let Some(reservation) = self.reservations.get_mut(&window) else { continue };
+                let Some(reservation) = self.reservations.get_mut(window) else { continue };
                 // drop parked references that no longer point at a live
                 // job; a lane reference stays valid as long as the lane
                 // has a live head (the wake-up below uses the current one)
@@ -1397,7 +1394,8 @@ impl SchedulerState {
                                 job.parked_in = None;
                             }
                         }
-                        reservation.promoted = Some(reference);
+                        reservation.promoted =
+                            live_reference_job_id(reference, &self.jobs, &self.lanes);
                         Some(reference)
                     }
                     None => {
@@ -1407,11 +1405,12 @@ impl SchedulerState {
                 }
             };
             if remove {
-                self.reservations.remove(&window);
+                self.reservations.remove(window);
             } else if let Some(reference) = head {
                 self.push_reference(reference, now);
             }
         }
+        expired
     }
 
     /// Re-inserts a reference into the candidate heap: a lane reference
@@ -1581,7 +1580,7 @@ impl SchedulerState {
         self.promote_aging(now);
         self.promote_delayed(now);
         self.promote_blocked(now);
-        self.promote_reservations(now);
+        let promoted_windows = self.promote_reservations(now);
         self.compact_lanes_if_needed();
 
         let mut grants = Vec::new();
@@ -1632,7 +1631,30 @@ impl SchedulerState {
                     let window = self.reservation_window(&candidate, now);
                     let reference = self.reference_of(&candidate);
                     if let Some(reservation) = self.reservations.get_mut(&window) {
-                        if reservation.promoted == Some(reference) {
+                        let was_promoted = reservation.promoted == Some(candidate.job);
+                        let mut first_waiter = None;
+                        if was_promoted {
+                            reservation.promoted = None;
+                            while let Some(&next) = reservation.queue.front() {
+                                if let Some(job) =
+                                    live_reference_job_id(next, &self.jobs, &self.lanes)
+                                {
+                                    first_waiter = self.jobs.get(&job);
+                                    break;
+                                }
+                                reservation.queue.pop_front();
+                                reservation.stale = reservation.stale.saturating_sub(1);
+                            }
+                        }
+                        // Restore FIFO only across a waiter of the same
+                        // effective priority. A blanket push_front makes a
+                        // lower-priority job jump a higher-priority head.
+                        let restore_fifo = first_waiter.is_some_and(|next| {
+                            let current = &self.jobs[&candidate.job];
+                            effective_priority(current, &self.aging, now)
+                                == effective_priority(next, &self.aging, now)
+                        });
+                        if restore_fifo {
                             reservation.queue.push_front(reference);
                         } else {
                             reservation.queue.push_back(reference);
@@ -1648,6 +1670,11 @@ impl SchedulerState {
                         self.push_candidate(candidate, now);
                     }
                 }
+            }
+        }
+        for window in promoted_windows {
+            if let Some(reservation) = self.reservations.get_mut(&window) {
+                reservation.promoted = None;
             }
         }
         self.prune_expired_penalties(now);
@@ -2394,17 +2421,27 @@ fn blocked_node_alive(
     }
 }
 
+fn live_reference_job_id(
+    reference: CandidateRef,
+    jobs: &HashMap<JobId, Job>,
+    lanes: &HashMap<OutboundLaneKey, LaneState>,
+) -> Option<JobId> {
+    match reference {
+        CandidateRef::Job(job_id) => jobs.contains_key(&job_id).then_some(job_id),
+        CandidateRef::Lane(lane) => lanes
+            .get(&lane)?
+            .pending
+            .iter()
+            .find_map(|&(_, id)| jobs.contains_key(&id).then_some(id)),
+    }
+}
+
 fn reference_alive(
     reference: CandidateRef,
     jobs: &HashMap<JobId, Job>,
     lanes: &HashMap<OutboundLaneKey, LaneState>,
 ) -> bool {
-    match reference {
-        CandidateRef::Job(job_id) => jobs.contains_key(&job_id),
-        CandidateRef::Lane(lane) => lanes
-            .get(&lane)
-            .is_some_and(|state| state.pending.iter().any(|&(_, id)| jobs.contains_key(&id))),
-    }
+    live_reference_job_id(reference, jobs, lanes).is_some()
 }
 
 /// The accounting weight of the job a reference points at: for a lane, the

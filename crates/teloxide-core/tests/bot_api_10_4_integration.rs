@@ -618,17 +618,27 @@ async fn default_parse_mode_visits_inline_captions_and_override_content_independ
 }
 
 #[tokio::test]
-async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields() {
+async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_question() {
+    let task = |id, parse_mode, text_entities| InputChecklistTask {
+        id: ChecklistTaskId(id),
+        text: "task".into(),
+        parse_mode,
+        text_entities,
+    };
     let checklist = |title_entities| InputChecklist {
         title: "title".into(),
         title_entities,
         parse_mode: None,
-        tasks: vec![InputChecklistTask {
-            id: ChecklistTaskId(1),
-            text: "task".into(),
-            parse_mode: None,
-            text_entities: None,
-        }],
+        tasks: vec![
+            // No explicit entities/mode: receives the default.
+            task(1, None, None),
+            // Explicit empty entities: no default.
+            task(2, None, Some(vec![])),
+            // Explicit nonempty entities: no default.
+            task(3, None, Some(vec![MessageEntity::bold(0, 4)])),
+            // Explicit mode: preserved.
+            task(4, Some(ParseMode::MarkdownV2), None),
+        ],
         others_can_add_tasks: false,
         others_can_mark_tasks_as_done: false,
     };
@@ -644,7 +654,15 @@ async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields()
         let payload = json_request(&request, "sendChecklist");
         let checklist = &payload["checklist"];
         assert_eq!(checklist.get("parse_mode").and_then(Value::as_str), expected_mode);
-        assert!(checklist["tasks"][0].get("parse_mode").is_none());
+        // Tasks are visited independently of the title and each other,
+        // with the same precedence rule per task.
+        let modes: Vec<Option<&str>> = checklist["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task.get("parse_mode").and_then(Value::as_str))
+            .collect();
+        assert_eq!(modes, [Some("HTML"), None, None, Some("MarkdownV2")]);
     }
     for (explanation_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
         let request = capture(|bot| {
@@ -670,4 +688,148 @@ async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields()
             assert_eq!(multipart_field(&request, "explanation_entities"), Some("[]"));
         }
     }
+}
+
+#[tokio::test]
+async fn default_parse_mode_visits_answer_guest_query_result() {
+    // Parity with the inline/web-app/prepared traversal: the same four
+    // result shapes as
+    // `default_parse_mode_visits_inline_captions_and_override_content_independently`
+    // asserted through the guest-query path, one result per request.
+    let cases = [
+        (
+            json!({"type":"photo","id":"photo","photo_file_id":"file","caption":"caption","caption_entities":[],
+                "input_message_content":{"message_text":"text"}}),
+            Some("HTML"),
+        ),
+        (
+            json!({"type":"article","id":"text","title":"title",
+                "input_message_content":{"message_text":"text","entities":[]}}),
+            None,
+        ),
+        (
+            json!({"type":"article","id":"widget","title":"title",
+                "input_message_content":{"html":"<p>widget</p>","caption":"caption","caption_entities":[]}}),
+            None,
+        ),
+        (
+            json!({"type":"article","id":"shared","title":"title",
+                "input_message_content":{"widget_id":"widget","caption":"caption","parse_mode":"MarkdownV2","caption_entities":[]}}),
+            Some("MarkdownV2"),
+        ),
+    ];
+    for (fixture, expected_mode) in cases {
+        let result: InlineQueryResult = serde_json::from_value(fixture).unwrap();
+        let request =
+            capture(|bot| bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", result))
+                .await;
+        let result: Value =
+            serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+        assert_eq!(
+            result["input_message_content"].get("parse_mode").and_then(Value::as_str),
+            expected_mode,
+            "{result}"
+        );
+    }
+}
+
+async fn capture_send_ref<R: Request<Err = RequestError>>(build: impl FnOnce(Bot) -> R) -> Vec<u8> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 8192];
+        loop {
+            let size = stream.read(&mut buffer).unwrap();
+            assert!(size > 0);
+            request.extend_from_slice(&buffer[..size]);
+            if let Some(end) = request.windows(4).position(|x| x == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                if let Some(length) = headers.lines().find_map(|line| {
+                    line.strip_prefix("content-length:")
+                        .and_then(|s| s.trim().parse::<usize>().ok())
+                }) {
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                } else if request.ends_with(b"0\r\n\r\n") {
+                    break;
+                }
+            }
+        }
+        let body = r#"{"ok":false,"error_code":400,"description":"Bad Request: test fixture"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+             {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+        request
+    });
+    let request = build(Bot::new("123:test").set_api_url(url.parse().unwrap()));
+    assert!(matches!(request.send_ref().await, Err(RequestError::Api(_))));
+    server.join().unwrap()
+}
+
+#[tokio::test]
+async fn guest_default_applies_at_send_time_after_result_replacement() {
+    use teloxide_core::requests::HasPayload as _;
+
+    let original: InlineQueryResult = serde_json::from_value(json!({
+        "type": "article", "id": "orig", "title": "t",
+        "input_message_content": {"message_text": "orig", "entities": []}
+    }))
+    .unwrap();
+    let replacement: InlineQueryResult = serde_json::from_value(json!({
+        "type": "article", "id": "repl", "title": "t",
+        "input_message_content": {"message_text": "repl"}
+    }))
+    .unwrap();
+
+    // Owned send path: replacing the result after construction still
+    // gets the send-time default.
+    let request = capture(|bot| {
+        let mut request =
+            bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", original.clone());
+        request.payload_mut().result = replacement.clone();
+        request
+    })
+    .await;
+    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+    assert_eq!(result["id"], "repl");
+    assert_eq!(result["input_message_content"]["parse_mode"], "HTML");
+
+    // send_ref path: same send-time behavior on the cloned wrapper.
+    let request = capture_send_ref(|bot| {
+        let mut request =
+            bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", original.clone());
+        request.payload_mut().result = replacement.clone();
+        request
+    })
+    .await;
+    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+    assert_eq!(result["id"], "repl");
+    assert_eq!(result["input_message_content"]["parse_mode"], "HTML");
+
+    // Entity mutation after construction suppresses the default at send
+    // time (no mode+entities wire combination).
+    let with_entities: InlineQueryResult = serde_json::from_value(json!({
+        "type": "article", "id": "ent", "title": "t",
+        "input_message_content": {"message_text": "x", "entities": []}
+    }))
+    .unwrap();
+    let request = capture(|bot| {
+        let mut request =
+            bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", original.clone());
+        request.payload_mut().result = with_entities;
+        request
+    })
+    .await;
+    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+    assert!(result["input_message_content"].get("parse_mode").is_none(), "{result}");
+    assert_eq!(result["input_message_content"]["entities"], json!([]));
 }

@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- [**BC**] `DefaultParseMode` now requires `B::AnswerGuestQuery: Clone`
+  (source-compatibility narrowing for custom `Requester`s, needed for
+  send-time defaulting of guest-query results; see #390/#453).
 
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered

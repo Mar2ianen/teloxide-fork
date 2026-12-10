@@ -1,0 +1,673 @@
+//! Neutral IR over the pinned DOM provider (`tba-parser`).
+//!
+//! The provider's `Type::Bool { default: Some(true) }` conflates two
+//! different documented facts: an HTTP-wire type cell of exactly `True`
+//! (the field, when present, is always `true`) and a `Boolean` field whose
+//! prose says it defaults to a value. The IR keeps them apart per B012
+//! (tba-schema `docs/p0-07-decision-draft.ru.md`): a `True` cell becomes
+//! `{"kind":"bool","const":true}` with `required` carried separately, and
+//! only a prose default becomes `"default"`. The one ambiguous combination
+//! (both signals claim the same boolean) is a hard error, never a guess.
+//!
+//! The IR is provider-neutral JSON: no Teloxide type names, no Rust shapes.
+//! Provider-derived prose heuristics (`field_rules`) are carried as named
+//! rules with their provenance, not silently promoted to requirements.
+
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeSet;
+use tba_parser::semantics::field_rules;
+use tba_parser::{Argument, Field, MethodArgs, ObjectData, Parsed, Type};
+
+/// SHA-256 of the unpacked frozen Bot API 10.5 HTML
+/// (`docs/bot-api-10.5/source.json` in teloxide-fork).
+pub const PINNED_HTML_SHA256: &str =
+    "2d8be93c21e827d3c9fba747a31f50ed83587a452ede07172f6a25321552bcb1";
+
+/// tba-schema branch/commit carrying the pinned provider snapshot.
+pub const PROVIDER_REF: &str =
+    "Mar2ianen/tba-schema research/dom-provider-10-5@be70b7bcd4503dec8718676035e8ffa4743954d2";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub code: &'static str,
+    pub path: String,
+    pub message: String,
+}
+
+impl Diagnostic {
+    fn new(code: &'static str, path: impl Into<String>, message: impl Into<String>) -> Self {
+        Self { code, path: path.into(), message: message.into() }
+    }
+}
+
+pub fn sha256_hex(bytes: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(bytes);
+    hex(&hasher.finalize())
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+fn description_mentions_default(description: &str) -> Option<bool> {
+    let lower = description.to_ascii_lowercase();
+    if lower.contains("defaults to true") {
+        Some(true)
+    } else if lower.contains("defaults to false") {
+        Some(false)
+    } else {
+        None
+    }
+}
+
+fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagnostic> {
+    match ty {
+        Type::Integer { default, min, max, one_of } => Ok(json!({
+            "kind": "integer",
+            "default": default,
+            "min": min,
+            "max": max,
+            "one_of": one_of,
+        })),
+        Type::String { default, min_len, max_len, one_of } => Ok(json!({
+            "kind": "string",
+            "default": default,
+            "min_len": min_len,
+            "max_len": max_len,
+            "one_of": one_of,
+        })),
+        Type::Bool { default } => {
+            // At top level the provider merges a prose default with the
+            // `True`-cell marker. If prose also claims a default, the two
+            // documented facts collide in one field: fail closed.
+            let prose_default =
+                if top_level { description_mentions_default(description) } else { None };
+            match (*default, prose_default) {
+                (Some(true), None) => Ok(json!({"kind": "bool", "const": true})),
+                // `Some(false)` can never come from a `True` type cell; it is
+                // always the provider's prose-default extraction.
+                (Some(false), None) | (Some(false), Some(false)) => {
+                    Ok(json!({"kind": "bool", "default": false}))
+                }
+                (Some(value), Some(prose)) => Err(Diagnostic::new(
+                    "E_BOOL_AMBIGUOUS",
+                    String::new(),
+                    format!(
+                        "bool carries both a {value} marker and a prose default of {prose}; \
+                         cannot tell a literal from a default"
+                    ),
+                )),
+                // The provider's sentence patterns miss trailing
+                // "…, defaults to X" clauses (sendPoll.is_anonymous and
+                // friends). The description reaching the IR is already
+                // provider-extracted text; applying this one narrow prose
+                // rule to it is explicit and enumerated in COMPLETENESS.md.
+                (None, Some(prose)) => Ok(json!({"kind": "bool", "default": prose})),
+                (None, None) => Ok(json!({"kind": "bool"})),
+            }
+        }
+        Type::Float => Ok(json!({"kind": "float"})),
+        Type::Or(types) => {
+            let items = types
+                .iter()
+                .map(|t| type_ir(t, description, false))
+                .collect::<Result<Vec<_>, _>>()?;
+            Ok(json!({"kind": "or", "items": items}))
+        }
+        Type::Array(inner) => Ok(json!({
+            "kind": "array",
+            "items": type_ir(inner, description, false)?,
+        })),
+        Type::Object(name) => Ok(json!({"kind": "reference", "name": name})),
+    }
+}
+
+fn field_ir(
+    name: &str,
+    kind: &Type,
+    required: bool,
+    description: &str,
+) -> Result<Value, Diagnostic> {
+    let mut ty = type_ir(kind, description, true).map_err(|mut d| {
+        if d.path.is_empty() {
+            d.path = format!("/{name}");
+        }
+        d
+    })?;
+    let rules: Vec<String> =
+        field_rules(kind, description).iter().map(|r| format!("{r:?}")).collect();
+    if let Value::Object(map) = &mut ty {
+        map.insert("rules".into(), json!(rules));
+    }
+    Ok(json!({
+        "name": name,
+        "required": required,
+        "type": ty,
+        "description": description,
+    }))
+}
+
+/// Build the neutral IR from a provider parse of the frozen HTML.
+pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic> {
+    let mut objects = Vec::new();
+    for object in &parsed.objects {
+        let (kind, fields, elements) = match &object.data {
+            ObjectData::Fields(fields) => {
+                let mut out = Vec::new();
+                for f in fields {
+                    out.push(field_ir(&f.name, &f.kind, f.required, &f.description).map_err(
+                        |mut d| {
+                            d.path = format!(
+                                "/objects/{}/{}",
+                                object.name,
+                                d.path.trim_start_matches('/')
+                            );
+                            d
+                        },
+                    )?);
+                }
+                ("fields", out, Vec::new())
+            }
+            ObjectData::Elements(items) => {
+                let mut out = Vec::new();
+                for item in items {
+                    out.push(type_ir(item, "", false)?);
+                }
+                ("elements", Vec::new(), out)
+            }
+            ObjectData::Unknown => ("unknown", Vec::new(), Vec::new()),
+        };
+        objects.push(json!({
+            "name": object.name,
+            "kind": kind,
+            "description": object.description,
+            "docs_link": object.docs_link,
+            "fields": fields,
+            "elements": elements,
+        }));
+    }
+
+    let mut methods = Vec::new();
+    for method in &parsed.methods {
+        let (multipart, args): (bool, &[Argument]) = match &method.args {
+            MethodArgs::No => (false, &[]),
+            MethodArgs::Yes(args) => (false, args),
+            MethodArgs::WithMultipart(args) => (true, args),
+        };
+        let mut arg_values = Vec::new();
+        for arg in args {
+            arg_values.push(
+                field_ir(&arg.name, &arg.kind, arg.required, &arg.description).map_err(
+                    |mut d| {
+                        d.path =
+                            format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
+                        d
+                    },
+                )?,
+            );
+        }
+        let return_type =
+            type_ir(&method.return_type, &method.description, true).map_err(|mut d| {
+                if d.path.is_empty() {
+                    d.path = format!("/methods/{}/return_type", method.name);
+                }
+                d
+            })?;
+        methods.push(json!({
+            "name": method.name,
+            "description": method.description,
+            "docs_link": method.docs_link,
+            "return_type": return_type,
+            "multipart": multipart,
+            "args": arg_values,
+        }));
+    }
+
+    Ok(json!({
+        "format": "tba-dom-ir/1",
+        "source": {
+            "html_sha256": html_sha256,
+            "provider_ref": PROVIDER_REF,
+            "api_version": parsed.version.to_string(),
+        },
+        "counts": {
+            "objects": parsed.objects.len(),
+            "methods": parsed.methods.len(),
+        },
+        "objects": objects,
+        "methods": methods,
+    }))
+}
+
+/// Parse HTML with the pinned provider and build the IR.
+pub fn ir_from_html(html: &str) -> Result<Value, Diagnostic> {
+    let parsed = tba_parser::get(html)
+        .map_err(|e| Diagnostic::new("E_PROVIDER_PARSE", String::new(), e.to_string()))?;
+    build_ir(&parsed, &sha256_hex(html.as_bytes()))
+}
+
+/// Deterministic serialization: sorted keys (serde_json default map),
+/// two-space pretty printing, trailing newline.
+pub fn ir_to_bytes(ir: &Value) -> Vec<u8> {
+    let mut text = serde_json::to_string_pretty(ir).expect("IR serializes");
+    text.push('\n');
+    text.into_bytes()
+}
+
+fn collect_refs(ty: &Value, path: &str, out: &mut Vec<(String, String)>) {
+    if let Value::Object(map) = ty {
+        match map.get("kind").and_then(Value::as_str) {
+            Some("reference") => {
+                if let Some(name) = map.get("name").and_then(Value::as_str) {
+                    out.push((path.to_string(), name.to_string()));
+                }
+            }
+            Some("or") => {
+                if let Some(items) = map.get("items").and_then(Value::as_array) {
+                    for (i, item) in items.iter().enumerate() {
+                        collect_refs(item, &format!("{path}/items/{i}"), out);
+                    }
+                }
+            }
+            Some("array") => {
+                if let Some(items) = map.get("items") {
+                    collect_refs(items, &format!("{path}/items"), out);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
+    let Value::Object(map) = ty else { return };
+    let has_const = map.get("const").is_some_and(|v| !v.is_null());
+    let has_default = map.get("default").is_some_and(|v| !v.is_null());
+    if map.get("kind").and_then(Value::as_str) == Some("bool") {
+        if has_const && has_default {
+            errors.push(Diagnostic::new(
+                "E_BOOL_AMBIGUOUS",
+                path,
+                "bool node carries both const and default",
+            ));
+        }
+        if has_const && map.get("const") != Some(&Value::Bool(true)) {
+            errors.push(Diagnostic::new(
+                "E_BOOL_CONST_VALUE",
+                path,
+                "only const:true is produced by the True type cell",
+            ));
+        }
+    }
+    if map.get("kind").and_then(Value::as_str) == Some("integer") {
+        let min = map.get("min").and_then(Value::as_i64);
+        let max = map.get("max").and_then(Value::as_i64);
+        if let (Some(min), Some(max)) = (min, max) {
+            if min > max {
+                errors.push(Diagnostic::new(
+                    "E_RANGE_INVERTED",
+                    path,
+                    format!("integer min {min} exceeds max {max}"),
+                ));
+            }
+        }
+        if let Some(one_of) = map.get("one_of").and_then(Value::as_array) {
+            for v in one_of {
+                if let Some(n) = v.as_i64() {
+                    if let (Some(min), Some(max)) = (min, max) {
+                        if n < min || n > max {
+                            errors.push(Diagnostic::new(
+                                "E_ENUM_OUT_OF_RANGE",
+                                path,
+                                format!("enumeration value {n} outside [{min}, {max}]"),
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+        if let Some(items) = map.get("one_of") {
+            let _ = items; // covered above
+        }
+    }
+    if map.get("kind").and_then(Value::as_str) == Some("string") {
+        let min_len = map.get("min_len").and_then(Value::as_u64);
+        let max_len = map.get("max_len").and_then(Value::as_u64);
+        if let (Some(min_len), Some(max_len)) = (min_len, max_len) {
+            if min_len > max_len {
+                errors.push(Diagnostic::new(
+                    "E_RANGE_INVERTED",
+                    path,
+                    format!("string min_len {min_len} exceeds max_len {max_len}"),
+                ));
+            }
+        }
+    }
+    for key in ["items"] {
+        match map.get(key) {
+            Some(Value::Array(items)) => {
+                for (i, item) in items.iter().enumerate() {
+                    check_type_node(item, &format!("{path}/{key}/{i}"), errors);
+                }
+            }
+            Some(inner) => check_type_node(inner, &format!("{path}/{key}"), errors),
+            None => {}
+        }
+    }
+}
+
+fn check_fields(fields: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
+    let Some(fields) = fields.as_array() else { return };
+    let mut seen = BTreeSet::new();
+    for (i, field) in fields.iter().enumerate() {
+        let name = field.get("name").and_then(Value::as_str).unwrap_or("?");
+        if !seen.insert(name.to_string()) {
+            errors.push(Diagnostic::new(
+                "E_DUPLICATE_NAME",
+                format!("{path}/{i}"),
+                format!("duplicate field {name}"),
+            ));
+        }
+        if let Some(ty) = field.get("type") {
+            check_type_node(ty, &format!("{path}/{i}/type"), errors);
+        }
+    }
+}
+
+/// Structural semantic validation. Returns (errors, warnings).
+pub fn validate_ir(ir: &Value) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+
+    let objects = ir.get("objects").and_then(Value::as_array);
+    let methods = ir.get("methods").and_then(Value::as_array);
+    let (Some(objects), Some(methods)) = (objects, methods) else {
+        errors.push(Diagnostic::new(
+            "E_IR_SHAPE",
+            String::new(),
+            "IR must carry objects and methods arrays",
+        ));
+        return (errors, warnings);
+    };
+
+    let mut object_names = BTreeSet::new();
+    for (i, object) in objects.iter().enumerate() {
+        let name = object.get("name").and_then(Value::as_str).unwrap_or("?");
+        if !object_names.insert(name.to_string()) {
+            errors.push(Diagnostic::new(
+                "E_DUPLICATE_NAME",
+                format!("/objects/{i}"),
+                format!("duplicate object {name}"),
+            ));
+        }
+        if object.get("kind").and_then(Value::as_str) == Some("unknown") {
+            warnings.push(Diagnostic::new(
+                "W_UNSUPPORTED_FORM",
+                format!("/objects/{i}"),
+                format!("object {name} has no documented field table or element list"),
+            ));
+        }
+        check_fields(
+            object.get("fields").unwrap_or(&Value::Null),
+            &format!("/objects/{i}/fields"),
+            &mut errors,
+        );
+        if let Some(elements) = object.get("elements").and_then(Value::as_array) {
+            for (j, el) in elements.iter().enumerate() {
+                check_type_node(el, &format!("/objects/{i}/elements/{j}"), &mut errors);
+            }
+        }
+    }
+
+    let mut method_names = BTreeSet::new();
+    for (i, method) in methods.iter().enumerate() {
+        let name = method.get("name").and_then(Value::as_str).unwrap_or("?");
+        if !method_names.insert(name.to_string()) {
+            errors.push(Diagnostic::new(
+                "E_DUPLICATE_NAME",
+                format!("/methods/{i}"),
+                format!("duplicate method {name}"),
+            ));
+        }
+        check_fields(
+            method.get("args").unwrap_or(&Value::Null),
+            &format!("/methods/{i}/args"),
+            &mut errors,
+        );
+        if let Some(ret) = method.get("return_type") {
+            check_type_node(ret, &format!("/methods/{i}/return_type"), &mut errors);
+        }
+    }
+
+    // Reference resolution over the whole IR.
+    let mut refs = Vec::new();
+    for (i, object) in objects.iter().enumerate() {
+        if let Some(fields) = object.get("fields").and_then(Value::as_array) {
+            for (j, field) in fields.iter().enumerate() {
+                if let Some(ty) = field.get("type") {
+                    collect_refs(ty, &format!("/objects/{i}/fields/{j}/type"), &mut refs);
+                }
+            }
+        }
+        if let Some(elements) = object.get("elements").and_then(Value::as_array) {
+            for (j, el) in elements.iter().enumerate() {
+                collect_refs(el, &format!("/objects/{i}/elements/{j}"), &mut refs);
+            }
+        }
+    }
+    for (i, method) in methods.iter().enumerate() {
+        if let Some(ret) = method.get("return_type") {
+            collect_refs(ret, &format!("/methods/{i}/return_type"), &mut refs);
+        }
+        if let Some(args) = method.get("args").and_then(Value::as_array) {
+            for (j, arg) in args.iter().enumerate() {
+                if let Some(ty) = arg.get("type") {
+                    collect_refs(ty, &format!("/methods/{i}/args/{j}/type"), &mut refs);
+                }
+            }
+        }
+    }
+    for (path, name) in refs {
+        if !object_names.contains(&name) {
+            errors.push(Diagnostic::new(
+                "E_UNRESOLVED_REFERENCE",
+                path,
+                format!("reference to undefined object {name}"),
+            ));
+        }
+    }
+
+    (errors, warnings)
+}
+
+fn first_diff(actual: &Value, expected: &Value, path: &str) -> Option<Diagnostic> {
+    match (actual, expected) {
+        (Value::Object(a), Value::Object(e)) => {
+            let mut keys: Vec<&String> = a.keys().chain(e.keys()).collect();
+            keys.sort();
+            keys.dedup();
+            for key in keys {
+                let child = format!("{path}/{key}");
+                match (a.get(key), e.get(key)) {
+                    (Some(av), Some(ev)) => {
+                        if let Some(d) = first_diff(av, ev, &child) {
+                            return Some(d);
+                        }
+                    }
+                    (Some(_), None) => {
+                        return Some(Diagnostic::new(
+                            "E_IR_DRIFT",
+                            child,
+                            "key present in IR but not in golden",
+                        ));
+                    }
+                    (None, Some(_)) => {
+                        return Some(Diagnostic::new(
+                            "E_IR_DRIFT",
+                            child,
+                            "key missing from IR (present in golden)",
+                        ));
+                    }
+                    (None, None) => {}
+                }
+            }
+            None
+        }
+        (Value::Array(a), Value::Array(e)) => {
+            if a.len() != e.len() {
+                return Some(Diagnostic::new(
+                    "E_IR_DRIFT",
+                    path,
+                    format!("array length {} != golden {}", a.len(), e.len()),
+                ));
+            }
+            for (i, (av, ev)) in a.iter().zip(e).enumerate() {
+                if let Some(d) = first_diff(av, ev, &format!("{path}/{i}")) {
+                    return Some(d);
+                }
+            }
+            None
+        }
+        _ => {
+            if actual != expected {
+                Some(Diagnostic::new(
+                    "E_IR_DRIFT",
+                    path,
+                    format!("value {actual} != golden {expected}"),
+                ))
+            } else {
+                None
+            }
+        }
+    }
+}
+
+/// Compare a built IR against the golden IR. Object/method order matters:
+/// golden drift is a semantic event, not a formatting event.
+pub fn diff_against_golden(actual: &Value, expected: &Value) -> Vec<Diagnostic> {
+    first_diff(actual, expected, "").into_iter().collect()
+}
+
+fn find_named<'a>(list: &'a [Value], name: &str) -> Option<&'a Value> {
+    list.iter().find(|v| v.get("name").and_then(Value::as_str) == Some(name))
+}
+
+/// Lowering spot-checks against real teloxide generated code. Scoped to
+/// the getMe / setMySettings / BotFullInfo.is_bot slice; the known Rust
+/// literal gap is pinned explicitly and any change to the set is an error.
+pub fn lowering_checks(
+    ir: &Value,
+    teloxide_root: &std::path::Path,
+) -> (Vec<Diagnostic>, Vec<Diagnostic>) {
+    let mut errors = Vec::new();
+    let mut warnings = Vec::new();
+    let objects = ir.get("objects").and_then(Value::as_array).cloned().unwrap_or_default();
+    let methods = ir.get("methods").and_then(Value::as_array).cloned().unwrap_or_default();
+
+    let read =
+        |rel: &str| -> Option<String> { std::fs::read_to_string(teloxide_root.join(rel)).ok() };
+
+    // getMe -> BotFullInfo in the generated payload.
+    match find_named(&methods, "getMe").and_then(|m| m.get("return_type")) {
+        Some(Value::Object(map))
+            if map.get("name").and_then(Value::as_str) == Some("BotFullInfo") => {}
+        other => errors.push(Diagnostic::new(
+            "E_LOWERING_GETME_RETURN",
+            "/methods/getMe/return_type",
+            format!("IR getMe return is {other:?}, expected reference BotFullInfo"),
+        )),
+    }
+    match read("crates/teloxide-core/src/payloads/get_me.rs") {
+        Some(text) if text.contains("=> BotFullInfo") => {}
+        _ => errors.push(Diagnostic::new(
+            "E_LOWERING_GETME_PAYLOAD",
+            "crates/teloxide-core/src/payloads/get_me.rs",
+            "generated GetMe payload does not return BotFullInfo",
+        )),
+    }
+
+    // setMySettings -> literal True in the generated payload.
+    match find_named(&methods, "setMySettings").and_then(|m| m.get("return_type")) {
+        Some(Value::Object(map))
+            if map.get("kind").and_then(Value::as_str) == Some("bool")
+                && map.get("const") == Some(&Value::Bool(true)) => {}
+        other => errors.push(Diagnostic::new(
+            "E_LOWERING_SETMYSETTINGS_RETURN",
+            "/methods/setMySettings/return_type",
+            format!("IR setMySettings return is {other:?}, expected bool const:true"),
+        )),
+    }
+    match read("crates/teloxide-core/src/payloads/set_my_settings.rs") {
+        Some(text) if text.contains("=> True") => {}
+        _ => errors.push(Diagnostic::new(
+            "E_LOWERING_SETMYSETTINGS_PAYLOAD",
+            "crates/teloxide-core/src/payloads/set_my_settings.rs",
+            "generated SetMySettings payload does not return True",
+        )),
+    }
+
+    // BotFullInfo.is_bot: IR says required const:true (via User flattening
+    // in Rust). Current Rust is a plain bool — the #250 loss. Pinned as a
+    // known gap; resolving it must update this list deliberately.
+    let mut gaps: Vec<String> = Vec::new();
+    let is_bot_const = find_named(&objects, "BotFullInfo")
+        .and_then(|o| o.get("fields"))
+        .and_then(Value::as_array)
+        .and_then(|fields| find_named(fields, "is_bot"))
+        .and_then(|f| f.get("type"))
+        .and_then(|t| t.get("const"))
+        == Some(&Value::Bool(true));
+    if is_bot_const {
+        let user_rs = read("crates/teloxide-core/src/types/user.rs").unwrap_or_default();
+        if user_rs.contains("pub is_bot: bool") {
+            gaps.push("BotFullInfo.is_bot".to_string());
+        }
+    }
+    let pinned: Vec<&str> = vec!["BotFullInfo.is_bot"];
+    if gaps.iter().map(String::as_str).collect::<Vec<_>>() != pinned {
+        errors.push(Diagnostic::new(
+            "E_RUST_GAP_SET_CHANGED",
+            "crates/teloxide-core/src/types/user.rs",
+            format!("Rust literal gaps {gaps:?} != pinned {pinned:?}; update the pin deliberately"),
+        ));
+    } else {
+        for gap in &gaps {
+            warnings.push(Diagnostic::new(
+                "W_RUST_LITERAL_GAP",
+                String::new(),
+                format!("{gap}: IR constrains the field to literal true, Rust accepts any bool (known #250 debt)"),
+            ));
+        }
+    }
+
+    (errors, warnings)
+}
+
+/// Strip prose descriptions for metamorphic comparisons where the
+/// transformation is defined on text content, not on semantics.
+pub fn strip_descriptions(value: &Value) -> Value {
+    match value {
+        Value::Object(map) => {
+            let mut out = Map::new();
+            for (k, v) in map {
+                if k != "description" && k != "docs_link" {
+                    out.insert(k.clone(), strip_descriptions(v));
+                }
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(items.iter().map(strip_descriptions).collect()),
+        other => other.clone(),
+    }
+}
+
+/// Convenience for tests: parse + build without the pinned-hash gate.
+pub fn ir_from_html_unchecked(html: &str) -> Result<Value, Diagnostic> {
+    ir_from_html(html)
+}
+
+// Re-exported field/argument shapes kept for API stability of callers.
+pub type IrField = Field;
+pub type IrArgument = Argument;

@@ -1,0 +1,155 @@
+# DOM lane completeness report — Bot API 10.5
+
+Date: 2026-12-10. Lane code: `tools/bot-api-dom/` on top of teloxide-fork
+`next@c738e3c8`. This report measures the frozen snapshot only; it proves
+nothing about live Telegram behavior.
+
+## Inputs (kept distinct)
+
+| Snapshot | Unpacked HTML SHA-256 | Used by |
+| --- | --- | --- |
+| teloxide-fork `docs/bot-api-10.5/api.html.gz` | `2d8be93c…bcb1` | this lane, legacy audit |
+| Wayback 2026-11-23 capture (tba-schema PR #2 pilot) | `f3539380…48b9` | pilot lanes |
+
+The DOM provider's summary output over both inputs is byte-identical
+(`cee05859…`), as is Butcher's raw JSON (`9a908c…`). The HTML bytes
+differ; the projections coincide on this version. Both hashes are
+recorded wherever the result is cited.
+
+## DOM lane coverage (teloxide snapshot)
+
+Independent counter: `docs/bot-api-10.5/audit.py` HTML tables
+(Python `html.parser`, separate lineage from the Rust DOM extractor).
+
+- Objects: 426 = 387 field tables + 29 element/union listings +
+  10 `unknown`. All 387 documented field tables are present.
+- Methods: 194 = 185 with argument tables (997 arguments) + 9 without
+  (`getMe`, `logOut`, `close`, `getWebhookInfo`, `getMyStarBalance`,
+  `getAvailableGifts`, `getChatShareThemeBackdrops`,
+  `getForumTopicIconStickers`, `removeMyProfilePhoto`).
+- Object field tables vs independent counter: **0 drift**
+  (presence, requiredness, wire type for every field).
+- Method arguments vs independent counter: **0 drift**.
+- References: 0 unresolved.
+- Type cells: `True` ×95 object fields (+ method returns),
+  `Boolean` ×181. All 95 `True` cells are `const:true` in the IR;
+  none became a default. Prose bool defaults: provider-extracted ×4
+  (`ReplyKeyboardMarkup.is_persistent/resize_keyboard/one_time_keyboard`,
+  `answerCallbackQuery.show_alert`, all `false`) + IR-rule ×4
+  (`sendPoll.is_anonymous=true`, `sendPoll.allows_multiple_answers=false`,
+  `sendPoll.allows_revoting=false`,
+  `promoteChatMember.can_restrict_members=true`).
+- Prose conditional rules (`field_rules`): 106 rule instances over
+  2,989 fields+arguments, carried as named rules, not promoted to
+  unconditional requiredness (B013: prose conditions stay conditional).
+- Explicitly unsupported (`W_UNSUPPORTED_FORM`, 10): `CallbackGame`,
+  `CommunityChatRemoved`, `DisabledButton`, `ForumTopicClosed`,
+  `ForumTopicReopened`, `GeneralForumTopicHidden`,
+  `GeneralForumTopicUnhidden`, `InputFile`, `PaidMessagesWaived`,
+  `VideoChatStarted`. These have no field table or element list in the
+  document; they are reported, never emitted as empty field maps.
+
+## Multi-parser comparison (same teloxide snapshot)
+
+Lanes: DOM (this PR), old `teloxide/tba-parser@b28b23b9` +
+projection patch (tba-base), same + literal-True patch (tba-literal),
+aiogram Butcher HTML adapter `aiogram@e41c321c` `crates/butcher`
+(aiogram v4 line; pilot pin from tba-schema PR #2, lock `f1202677…`).
+All four: 194 methods / 426 types. Agreement is not correctness: the
+Python table counter above is the independent check; the C++ Bot API
+implementation was not queried for contested spots in this lane, and no
+SDK agreement (Butcher included) is treated as proof.
+
+| Lane | Object drift vs counter | Method drift | Unknown objects | Prose ranges/enums/defaults |
+| --- | --- | --- | --- | --- |
+| DOM (this lane) | 0 | 0 | 10 explicit | carried (sentence-derived) |
+| tba-base (Markdown-era) | **95** (every `True` cell → `Boolean`+default) | 0 | 10 explicit | carried |
+| tba-literal (True patch) | 0 | 0 | 10 explicit | carried |
+| Butcher HTML (aiogram) | 0 (wire types) | 0 | 10 as **empty field maps** | not emitted by the HTML adapter |
+
+Pairwise field-fact diffs (projected types/requiredness):
+
+- DOM ≡ tba-literal: 0.
+- DOM vs tba-base: 95 (the `True` cells; this is the #250 loss).
+- DOM vs Butcher (direction keys normalized): 286 field + 85 method
+  diffs, almost all absent prose constraints in Butcher's HTML adapter
+  (string lengths, integer ranges, enums, defaults) and discriminator
+  representation (`constant` at occurrence level vs DOM `default` in the
+  type). Butcher also discards the unknown/empty distinction above.
+- Spot facts: `BotFullInfo.is_bot` and `setMySettings` return are
+  literal-true in DOM, tba-literal, and Butcher; `Boolean`+default in
+  tba-base. `sendPoll.is_anonymous` default `true` is present only in
+  the DOM IR (explicit IR rule; all other lanes lose it).
+- Legacy mirror debt fields (`Video.qualities`,
+  `ReplyParameters.poll_option_id`, `BotCommand.is_ephemeral`,
+  `ChatJoinRequest.query_id`) are present in **all four lanes** — the
+  loss is in teloxide's `custom_v2.json` mirror (196 discrepancies per
+  `docs/bot-api-10.5/audit.py`), not in any parser.
+  `ChecklistTask.completed_by_chat` is present in all lanes and in the
+  current mirror.
+
+## Negative controls (new checker, `ir-builder/tests/mutations.rs`)
+
+Each mutation of the golden IR fails the semantic checker with the
+shown code (never compilation/formatting):
+
+| Mutation | Diagnostic |
+| --- | --- |
+| delete required field (`BotFullInfo.is_bot`) | `E_IR_DRIFT` |
+| delete optional field (`User.is_premium`) | `E_IR_DRIFT` |
+| narrow range (`getUpdates.limit` max 100→99) | `E_IR_DRIFT` |
+| flip requiredness (`User.first_name`) | `E_IR_DRIFT` |
+| literal `True` → plain `Boolean` (`BotFullInfo.is_bot`) | `E_IR_DRIFT` |
+| delete enum branch (`setMySettings` denominator) | `E_IR_DRIFT` |
+| break reference (`getMe` → `BotFullInfoMissing`) | `E_UNRESOLVED_REFERENCE` (+ drift) |
+| `const`+`default` together on one bool | `E_BOOL_AMBIGUOUS` |
+| duplicate field | `E_DUPLICATE_NAME` |
+
+These are the #250/#503 counterexamples (numeric narrowing, Bool
+requiredness/default, literal `True`, enum/union loss) re-run on the new
+path. #250 stays open until these run in CI on `next` (they do, via the
+new CI step) and the Rust-side gaps close.
+
+## Metamorphic fixtures (`ir-builder/tests/metamorphic.rs`)
+
+Synthetic mini-documents, classes separated:
+
+- Guaranteed-equivalent (same semantic IR): inter-block whitespace,
+  HTML entity encoding (`&#39;`), attribute order, inline element
+  wrapping, NBSP in prose (semantic projection).
+- Order-only: union member reorder — set-equal, byte-drift by design.
+- Explicit refusal: missing version paragraph; trailing whitespace
+  inside the version paragraph.
+- Known limitation (characterization test, pilot class "silent
+  corruption" on this synthetic transform): leading whitespace inside
+  `<h4>` makes the extractor drop section names without an error. The
+  frozen snapshot does not trigger it; fixing the provider must flip
+  this test.
+
+Not replayed here: the pilot #2 full-document variant corpus (14 inputs)
+through the DOM lane. That remains pilot-branch work; this lane was
+re-run on the pilot snapshot bytes (identical projection, above).
+
+## Lowering spot-check (real generated code)
+
+`check` with the teloxide root verifies, against current generated Rust:
+`GetMe => BotFullInfo`, `SetMySettings => True` — pass. And pins one
+known gap with `W_RUST_LITERAL_GAP`: IR constrains `BotFullInfo.is_bot`
+to literal `true`; `User.is_bot` is a plain `bool` in Rust. If either
+side changes, the checker errors (`E_RUST_GAP_SET_CHANGED`) instead of
+drifting silently. Full lowering parity across the 426 types is **not**
+checked; that is the follow-up slice, gated on replacing the
+`custom_v2.json` reader (`crates/teloxide-core/src/codegen/schema_check/`),
+whose other reader (`schema.ron`) is inventoried in
+`crates/teloxide-core/src/codegen/AGENTS.md`.
+
+## Boundary / not verified
+
+- Live Telegram behavior; C++ server semantics for contested facts.
+- The 196 legacy mirror discrepancies as Rust impact (per-field Rust
+  lowering audit is follow-up work).
+- Provider crate MSRV: built with rustc 1.100.1 and 1.102.0-nightly;
+  no pin shipped. CI here uses the workspace nightly.
+- P0-07 (tba-schema) remains open: this lane uses a research snapshot
+  under its draft boundaries; starting integration is not approval of
+  the whole contract. No upstream (aiogram) publication was made.

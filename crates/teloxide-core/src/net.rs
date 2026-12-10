@@ -102,7 +102,15 @@ fn file_url(base: reqwest::Url, token: &str, file_path: &str) -> reqwest::Url {
         let mut segments = url.path_segments_mut().expect("API URL must be a base URL");
         segments.push("file");
         segments.push(&format!("bot{token}"));
-        segments.push(file_path);
+        // `file_path` is a slash-separated relative path (e.g.
+        // `documents/file_1.pdf`): push each segment separately so the
+        // separators stay path separators instead of being percent-encoded
+        // into a single segment. The path is server-provided (trusted
+        // local Bot API output), matching the documented download URL
+        // shape ending in the verbatim `file_path`.
+        for segment in file_path.split('/') {
+            segments.push(segment);
+        }
     }
     url
 }
@@ -165,5 +173,32 @@ mod tests {
 	    url.as_str(),
 	    "https://example.com/telegram/file/bot535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao/AgADAgADyqoxG2g8aEsu_KjjVsGF4-zetw8ABAEAAwIAA20AA_8QAwABFgQ"
 	);
+    }
+    #[test]
+    fn file_url_preserves_nested_path_segments() {
+        // Ordinary nested file paths keep their separators (previously the
+        // whole path was one segment and `/` encoded to `%2F`).
+        let url = file_url(
+            reqwest::Url::parse(TELEGRAM_API_URL).unwrap(),
+            "TOKEN",
+            "documents/file_1.pdf",
+        );
+        assert_eq!(url.as_str(), "https://api.telegram.org/file/botTOKEN/documents/file_1.pdf");
+
+        // Custom base path prefix + per-segment escaping of ordinary
+        // characters (space) in nested segments.
+        let url = file_url(
+            reqwest::Url::parse("https://example.com/telegram").unwrap(),
+            "TOKEN",
+            "photos/my photo.jpg",
+        );
+        assert_eq!(
+            url.as_str(),
+            "https://example.com/telegram/file/botTOKEN/photos/my%20photo.jpg"
+        );
+
+        // Deeper nesting.
+        let url = file_url(reqwest::Url::parse(TELEGRAM_API_URL).unwrap(), "TOKEN", "a/b/c/d.bin");
+        assert_eq!(url.path(), "/file/botTOKEN/a/b/c/d.bin");
     }
 }

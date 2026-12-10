@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- File download URLs now preserve nested `file_path` segments
+  (`documents/file_1.pdf` stays slashed instead of becoming one
+  `%2F`-encoded segment), matching the documented download URL shape.
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

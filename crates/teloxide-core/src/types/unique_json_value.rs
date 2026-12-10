@@ -200,9 +200,9 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) =
-            sequence.next_element_seed(UniqueValueSeed { human_readable: self.human_readable })?
-        {
+        while let Some(value) = stacker::maybe_grow(1024 * 1024, 4 * 1024 * 1024, || {
+            sequence.next_element_seed(UniqueValueSeed { human_readable: self.human_readable })
+        })? {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -217,8 +217,12 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
             if values.contains_key(&key) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }
-            let value =
-                object.next_value_seed(UniqueValueSeed { human_readable: self.human_readable })?;
+            // Buffering recurses per nesting level; grow the stack at
+            // each descent so deeply nested (but finite) inputs decode
+            // on ordinary thread stacks (see #326 measurements).
+            let value = stacker::maybe_grow(1024 * 1024, 4 * 1024 * 1024, || {
+                object.next_value_seed(UniqueValueSeed { human_readable: self.human_readable })
+            })?;
             values.insert(key, value);
         }
 

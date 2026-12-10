@@ -358,14 +358,39 @@ enum Admission {
     Reserved,
 }
 
+/// The aging quantum in nanoseconds, in `u128` so quanta above
+/// `u64::MAX` nanoseconds (~584 years) are not silently truncated.
+fn quantum_nanos(quantum: Duration) -> u128 {
+    quantum.as_nanos().max(1)
+}
+
+/// Priority levels gained after `waited`, capped at `max_boost`. This is
+/// the single aging policy shared by [`effective_priority`] and the
+/// wake-up scheduling in `schedule_aging`, so the two can never disagree
+/// by narrowing the quantum (#324).
+fn boost_levels(waited: Duration, quantum: Duration, max_boost: u8) -> u64 {
+    (waited.as_nanos() / quantum_nanos(quantum)).min(u128::from(max_boost)) as u64
+}
+
+/// The delay after which `steps` aging quanta have elapsed, computed in
+/// checked `u128` nanosecond arithmetic. Returns `None` when the delay
+/// is not representable as a [`Duration`]; callers treat that (and an
+/// unrepresentable wake-up instant) as "no wake-up scheduled" rather
+/// than silently wrapping to a near-instant promotion.
+fn aging_delay(steps: u64, quantum: Duration) -> Option<Duration> {
+    let nanos = u128::from(steps).checked_mul(quantum_nanos(quantum))?;
+    let secs = u64::try_from(nanos / 1_000_000_000).ok()?;
+    let subsec_nanos = (nanos % 1_000_000_000) as u32;
+    Some(Duration::new(secs, subsec_nanos))
+}
+
 /// Effective priority: base priority raised by aging, capped at the highest
 /// level. Aging is measured from the moment the job became ready.
 fn effective_priority(job: &Job, aging: &AgingPolicy, now: Instant) -> u8 {
     let base = u64::from(job.meta.priority.get());
     let waited = now.saturating_duration_since(job.ready_at);
-    let quantum = aging.quantum.as_nanos().max(1);
-    let boost = (waited.as_nanos() / quantum).min(u64::from(aging.max_boost).into());
-    (base + boost as u64).min(u64::from(OutboundPriority::HIGHEST.get())) as u8
+    let boost = boost_levels(waited, aging.quantum, aging.max_boost);
+    (base + boost).min(u64::from(OutboundPriority::HIGHEST.get())) as u8
 }
 
 /// Deterministic outbound scheduling state machine.
@@ -1024,8 +1049,18 @@ impl SchedulerState {
         if target <= base {
             return; // defensive: effective can never drop below base
         }
-        let quantum = self.aging.quantum.as_nanos().max(1) as u64;
-        let at = ready_at + Duration::from_nanos((target - base) * quantum);
+        // Checked u128 arithmetic shared with `effective_priority`:
+        // a quantum (or step multiple) that is not representable as a
+        // delay, or whose wake-up instant overflows `Instant`, simply
+        // schedules no wake-up instead of wrapping to a premature
+        // promotion. Such quanta are centuries-scale; ordinary policies
+        // are unaffected.
+        let Some(delay) = aging_delay(target - base, self.aging.quantum) else {
+            return;
+        };
+        let Some(at) = ready_at.checked_add(delay) else {
+            return;
+        };
         self.aging_events.push(Reverse(AgingEvent { at, reference }));
     }
 
@@ -3718,6 +3753,53 @@ mod tests {
         ));
         // a spanning policy is accepted
         let _ = SchedulerState::new(limits(100), aging()).unwrap();
+    }
+
+    #[test]
+    fn huge_aging_quantum_is_not_truncated_to_a_premature_wakeup() {
+        // 2^64 + 1s nanoseconds: narrowing to u64 (the previous code)
+        // truncated this to exactly 1 second and scheduled a promotion
+        // wake-up then, while the u128 effective-priority policy saw a
+        // ~584-year quantum and granted no boost.
+        let quantum = Duration::new(18_446_744_074, 709_551_616);
+        assert_eq!(quantum.as_nanos(), (1_u128 << 64) + 1_000_000_000);
+        let mut s = scheduler(limits(100), AgingPolicy { quantum, max_boost: u8::MAX });
+        let t0 = base();
+        let low = fifo(&mut s, global(OutboundPriority::LOWEST), t0);
+        // No wake-up may be scheduled within any realistic horizon.
+        let hundred_years = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+        assert!(
+            s.aging_events.iter().all(|Reverse(event)| event.at > t0 + hundred_years),
+            "aging wake-up was truncated to a premature deadline"
+        );
+        // And effective priority agrees: no boost after a few seconds.
+        let job = &s.jobs[&low];
+        assert_eq!(
+            effective_priority(job, &s.aging, t0 + Duration::from_secs(2)),
+            job.meta.priority.get()
+        );
+        // Ordinary progression through the shared policy still works.
+        assert_eq!(boost_levels(Duration::from_millis(2500), Duration::from_secs(1), 255), 2);
+        assert_eq!(aging_delay(3, Duration::from_secs(1)), Some(Duration::from_secs(3)));
+        assert_eq!(aging_delay(1, quantum), Some(quantum));
+    }
+
+    #[test]
+    fn aging_wakeup_multiplication_overflow_is_checked_not_panicking() {
+        // Half of u64::MAX nanoseconds per step, four steps: the old u64
+        // multiplication overflowed (panic in debug, wrap in release).
+        let quantum = Duration::from_nanos(u64::MAX / 2);
+        let mut s = scheduler(limits(100), AgingPolicy { quantum, max_boost: u8::MAX });
+        let t0 = base();
+        let low = fifo(&mut s, global(OutboundPriority::LOWEST), t0);
+        let base_priority = OutboundPriority::LOWEST.get();
+        // Fabricate the deep-step case schedule_aging may reach after
+        // several promotions: keyed four levels above base.
+        s.schedule_aging(CandidateRef::Job(low), base_priority + 3, base_priority, t0);
+        let hundred_years = Duration::from_secs(100 * 365 * 24 * 60 * 60);
+        assert!(s.aging_events.iter().all(|Reverse(event)| event.at > t0 + hundred_years));
+        // The checked delay for four strides is exactly representable.
+        assert_eq!(aging_delay(4, quantum), Some(Duration::from_nanos(u64::MAX / 2) * 4));
     }
 
     #[test]

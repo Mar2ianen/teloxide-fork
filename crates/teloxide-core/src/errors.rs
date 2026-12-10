@@ -163,6 +163,14 @@ pub enum DownloadError {
 pub trait AsResponseParameters {
     fn response_parameters(&self) -> Option<ResponseParameters>;
 
+    /// Whether this error is a Telegram API error response (the server
+    /// answered), as opposed to a transport/local failure (#214: a
+    /// lost response to a destructive request must not be replayed
+    /// silently, while an explicit API rejection is safe to retry).
+    fn is_api_error(&self) -> bool {
+        false
+    }
+
     fn retry_after(&self) -> Option<Seconds> {
         self.response_parameters().and_then(|rp| match rp {
             ResponseParameters::RetryAfter(n) => Some(n),
@@ -179,6 +187,10 @@ pub trait AsResponseParameters {
 }
 
 impl AsResponseParameters for crate::RequestError {
+    fn is_api_error(&self) -> bool {
+        matches!(self, Self::Api(_) | Self::RetryAfter(_) | Self::MigrateToChatId(_))
+    }
+
     fn response_parameters(&self) -> Option<ResponseParameters> {
         match *self {
             Self::RetryAfter(n) => Some(ResponseParameters::RetryAfter(n)),

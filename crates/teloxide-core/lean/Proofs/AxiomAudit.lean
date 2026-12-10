@@ -190,6 +190,11 @@ run_cmd do
 #print axioms Teloxide.PollingSubscription.acknowledged_clears
 #print axioms Teloxide.PollingSubscription.cleared_stays_clear
 #print axioms teloxide_utf16_verification.model_polling_subscription.proof.refines
+#print axioms Teloxide.PollingSubscription.drop_dispatch_consumes
+#print axioms Teloxide.PollingSubscription.drop_no_rejection_cannot_rearm
+#print axioms Teloxide.PollingSubscription.drop_rejection_rearms
+#print axioms Teloxide.PollingSubscription.ordinary_request_preserves_drop_permission
+#print axioms teloxide_utf16_verification.model_polling_drop_attempt.proof.refines
 
 #print axioms teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines
 #print axioms teloxide_utf16_verification.model_renderer_html_escape_kind.proof.refines

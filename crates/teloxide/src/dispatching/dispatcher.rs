@@ -873,7 +873,7 @@ where
 
     #[inline(never)] // Cold function.
     async fn remove_inactive_workers(&mut self) {
-        let handles = self
+        let handles: FuturesUnordered<_> = self
             .workers
             .iter()
             .filter(|(_, worker)| {
@@ -892,13 +892,19 @@ where
                 drop(tx);
 
                 handle
-            });
+            })
+            .collect();
 
-        for handle in handles {
+        // Await every removed worker (ownership is preserved: nothing is
+        // detached), but concurrently: all channels are already closed,
+        // so the tasks exit in parallel and sequential awaiting only
+        // serialized their completion wake-ups (#398).
+        let mut handles = handles;
+        while let Some(result) = handles.next().await {
             // We must wait for worker to stop anyway, even though it should stop
             // immediately. This helps in case if we've checked that the worker
             // is waiting in between it received the update and set the flag.
-            match worker_termination_from_result(handle.await) {
+            match worker_termination_from_result(result) {
                 WorkerTermination::Finished => {}
                 termination => {
                     // Abnormal terminations are reported through the dispatcher

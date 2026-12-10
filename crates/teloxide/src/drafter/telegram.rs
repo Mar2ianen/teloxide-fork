@@ -978,13 +978,10 @@ where
 pub struct StatusThenRichBackend<R> {
     bot: R,
     chat_id: ChatId,
-    preview_message_id: Option<MessageId>,
     preview_send_options: TelegramSendOptions,
     final_send_options: TelegramSendOptions,
     edit_options: TelegramEditOptions,
-    cleanup: StatusCleanup,
-    cleanup_failure: Option<CleanupFailure<DrafterRequestError>>,
-    pending_cleanup_message_ids: VecDeque<MessageId>,
+    cleanup: StatusPreviewCleanup,
     request_context: Option<DrafterRequestContext>,
 }
 
@@ -995,19 +992,132 @@ pub enum StatusCleanup {
     DeleteAfterFinalSuccess,
 }
 
+/// Shared status-preview cleanup state and lifecycle for the
+/// status-then-final backends (text and rich) (#354).
+///
+/// One implementation of the cleanup policy: eligibility, moving the
+/// preview into the pending queue, best-effort post-delivery cleanup
+/// (failures recorded, loop continues) and abort cleanup (first error
+/// stops and propagates, entry retained). Payload-specific send/edit
+/// logic stays in the individual backends.
+struct StatusPreviewCleanup {
+    preview_message_id: Option<MessageId>,
+    policy: StatusCleanup,
+    failure: Option<CleanupFailure<DrafterRequestError>>,
+    pending_ids: VecDeque<MessageId>,
+}
+
+impl StatusPreviewCleanup {
+    fn new() -> Self {
+        Self {
+            preview_message_id: None,
+            policy: StatusCleanup::DeleteAfterFinalSuccess,
+            failure: None,
+            pending_ids: VecDeque::new(),
+        }
+    }
+
+    fn set_policy(&mut self, policy: StatusCleanup) {
+        self.policy = policy;
+    }
+
+    fn preview_message_id(&self) -> Option<MessageId> {
+        self.preview_message_id
+    }
+
+    /// Whether a cleanup request is currently possible (shared by the
+    /// after-delivery and abort possible-probes).
+    fn cleanup_possible(&self) -> bool {
+        self.policy == StatusCleanup::DeleteAfterFinalSuccess
+            && (self.preview_message_id.is_some() || !self.pending_ids.is_empty())
+    }
+
+    fn queue_preview_for_cleanup(&mut self) {
+        if let Some(message_id) = self.preview_message_id.take() {
+            self.pending_ids.push_back(message_id);
+        }
+    }
+
+    /// Detaches the current preview into the pending queue; returns
+    /// whether any cleanup work is pending.
+    fn prepare_after_delivery(&mut self) -> bool {
+        if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
+            return false;
+        }
+        self.queue_preview_for_cleanup();
+        !self.pending_ids.is_empty()
+    }
+
+    fn take_failure(&mut self) -> Option<CleanupFailure<DrafterRequestError>> {
+        self.failure.take()
+    }
+
+    /// Best-effort cleanup after successful delivery: every pending
+    /// deletion is attempted, failures are recorded (last one wins via
+    /// `take_failure`) and the loop continues.
+    async fn run_after_delivery<R>(
+        &mut self,
+        bot: &R,
+        chat_id: ChatId,
+        context: &mut Option<DrafterRequestContext>,
+    ) -> Result<(), DrafterRequestError>
+    where
+        R: Requester<Err = RequestError>,
+        R::DeleteMessage: Send,
+    {
+        if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
+            cancel_unused_context(context.take()).await;
+            return Ok(());
+        }
+        while let Some(message_id) = self.pending_ids.front().copied() {
+            let result = delete_message(bot, chat_id, message_id, context).await;
+            self.pending_ids.pop_front();
+            if let Err(error) = result {
+                self.failure = Some(CleanupFailure { message_id, error });
+            }
+        }
+        Ok(())
+    }
+
+    /// Abort cleanup: deletions stop at the first error, which
+    /// propagates with its pending entry retained for a retry.
+    async fn run_abort<R>(
+        &mut self,
+        bot: &R,
+        chat_id: ChatId,
+        context: &mut Option<DrafterRequestContext>,
+    ) -> Result<(), DrafterRequestError>
+    where
+        R: Requester<Err = RequestError>,
+        R::DeleteMessage: Send,
+    {
+        if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
+            cancel_unused_context(context.take()).await;
+            return Ok(());
+        }
+        self.queue_preview_for_cleanup();
+        if self.pending_ids.is_empty() {
+            cancel_unused_context(context.take()).await;
+            return Ok(());
+        }
+        while let Some(message_id) = self.pending_ids.front().copied() {
+            delete_message(bot, chat_id, message_id, context).await?;
+            self.pending_ids.pop_front();
+        }
+        Ok(())
+    }
+}
+
 impl<R> StatusThenRichBackend<R> {
     #[must_use]
     pub fn new(bot: R, chat_id: ChatId) -> Self {
         Self {
             bot,
             chat_id,
-            preview_message_id: None,
             preview_send_options: TelegramSendOptions::default(),
             final_send_options: TelegramSendOptions::default(),
             edit_options: TelegramEditOptions::default(),
-            cleanup: StatusCleanup::DeleteAfterFinalSuccess,
-            cleanup_failure: None,
-            pending_cleanup_message_ids: VecDeque::new(),
+            cleanup: StatusPreviewCleanup::new(),
             request_context: None,
         }
     }
@@ -1056,7 +1166,7 @@ impl<R> StatusThenRichBackend<R> {
 
     #[must_use]
     pub fn cleanup(mut self, cleanup: StatusCleanup) -> Self {
-        self.cleanup = cleanup;
+        self.cleanup.set_policy(cleanup);
         self
     }
 }
@@ -1089,7 +1199,7 @@ where
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.preview_message_id
+        self.cleanup.preview_message_id()
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
@@ -1097,7 +1207,7 @@ where
         update_status_preview(
             &self.bot,
             self.chat_id,
-            &mut self.preview_message_id,
+            &mut self.cleanup.preview_message_id,
             preview,
             &self.preview_send_options,
             &self.edit_options,
@@ -1139,58 +1249,24 @@ where
 
     async fn cleanup_after_delivery(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            let result = delete_message(&self.bot, self.chat_id, message_id, &mut context).await;
-            self.pending_cleanup_message_ids.pop_front();
-            if let Err(error) = result {
-                self.cleanup_failure = Some(CleanupFailure { message_id, error });
-            }
-        }
-        Ok(())
+        self.cleanup.run_after_delivery(&self.bot, self.chat_id, &mut context).await
     }
 
     fn cleanup_after_delivery_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn prepare_cleanup_after_delivery(&mut self) -> bool {
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            return false;
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        !self.pending_cleanup_message_ids.is_empty()
+        self.cleanup.prepare_after_delivery()
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        if self.pending_cleanup_message_ids.is_empty() {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            delete_message(&self.bot, self.chat_id, message_id, &mut context).await?;
-            self.pending_cleanup_message_ids.pop_front();
-        }
-        Ok(())
+        self.cleanup.run_abort(&self.bot, self.chat_id, &mut context).await
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -1210,7 +1286,7 @@ where
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation = if self.preview_message_id.is_none()
+        let operation = if self.cleanup.preview_message_id().is_none()
             && matches!(operation, DrafterOperation::Preview)
         {
             DrafterOperation::PreviewFirstSend
@@ -1221,7 +1297,7 @@ where
     }
 
     fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
-        self.cleanup_failure.take()
+        self.cleanup.take_failure()
     }
 }
 
@@ -1229,13 +1305,10 @@ where
 pub struct StatusThenTextBackend<R> {
     bot: R,
     chat_id: ChatId,
-    preview_message_id: Option<MessageId>,
     preview_send_options: TelegramSendOptions,
     final_send_options: TelegramSendOptions,
     edit_options: TelegramEditOptions,
-    cleanup: StatusCleanup,
-    cleanup_failure: Option<CleanupFailure<DrafterRequestError>>,
-    pending_cleanup_message_ids: VecDeque<MessageId>,
+    cleanup: StatusPreviewCleanup,
     request_context: Option<DrafterRequestContext>,
 }
 
@@ -1245,13 +1318,10 @@ impl<R> StatusThenTextBackend<R> {
         Self {
             bot,
             chat_id,
-            preview_message_id: None,
             preview_send_options: TelegramSendOptions::default(),
             final_send_options: TelegramSendOptions::default(),
             edit_options: TelegramEditOptions::default(),
-            cleanup: StatusCleanup::DeleteAfterFinalSuccess,
-            cleanup_failure: None,
-            pending_cleanup_message_ids: VecDeque::new(),
+            cleanup: StatusPreviewCleanup::new(),
             request_context: None,
         }
     }
@@ -1300,7 +1370,7 @@ impl<R> StatusThenTextBackend<R> {
 
     #[must_use]
     pub fn cleanup(mut self, cleanup: StatusCleanup) -> Self {
-        self.cleanup = cleanup;
+        self.cleanup.set_policy(cleanup);
         self
     }
 }
@@ -1332,7 +1402,7 @@ where
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.preview_message_id
+        self.cleanup.preview_message_id()
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
@@ -1340,7 +1410,7 @@ where
         update_status_preview(
             &self.bot,
             self.chat_id,
-            &mut self.preview_message_id,
+            &mut self.cleanup.preview_message_id,
             preview,
             &self.preview_send_options,
             &self.edit_options,
@@ -1379,58 +1449,24 @@ where
 
     async fn cleanup_after_delivery(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            let result = delete_message(&self.bot, self.chat_id, message_id, &mut context).await;
-            self.pending_cleanup_message_ids.pop_front();
-            if let Err(error) = result {
-                self.cleanup_failure = Some(CleanupFailure { message_id, error });
-            }
-        }
-        Ok(())
+        self.cleanup.run_after_delivery(&self.bot, self.chat_id, &mut context).await
     }
 
     fn cleanup_after_delivery_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn prepare_cleanup_after_delivery(&mut self) -> bool {
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            return false;
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        !self.pending_cleanup_message_ids.is_empty()
+        self.cleanup.prepare_after_delivery()
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
         let mut context = self.request_context.take();
-        if self.cleanup != StatusCleanup::DeleteAfterFinalSuccess {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        if let Some(message_id) = self.preview_message_id.take() {
-            self.pending_cleanup_message_ids.push_back(message_id);
-        }
-        if self.pending_cleanup_message_ids.is_empty() {
-            cancel_unused_context(context).await;
-            return Ok(());
-        }
-        while let Some(message_id) = self.pending_cleanup_message_ids.front().copied() {
-            delete_message(&self.bot, self.chat_id, message_id, &mut context).await?;
-            self.pending_cleanup_message_ids.pop_front();
-        }
-        Ok(())
+        self.cleanup.run_abort(&self.bot, self.chat_id, &mut context).await
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.cleanup == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_cleanup_message_ids.is_empty())
+        self.cleanup.cleanup_possible()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -1450,7 +1486,7 @@ where
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation = if self.preview_message_id.is_none()
+        let operation = if self.cleanup.preview_message_id().is_none()
             && matches!(operation, DrafterOperation::Preview)
         {
             DrafterOperation::PreviewFirstSend
@@ -1461,7 +1497,7 @@ where
     }
 
     fn take_cleanup_failure(&mut self) -> Option<CleanupFailure<Self::Error>> {
-        self.cleanup_failure.take()
+        self.cleanup.take_failure()
     }
 }
 
@@ -2456,12 +2492,12 @@ mod tests {
     #[test]
     fn status_cleanup_detaches_preview_before_admission() {
         let mut backend = StatusThenTextBackend::new(Bot::new("token"), ChatId(1));
-        backend.preview_message_id = Some(MessageId(7));
+        backend.cleanup.preview_message_id = Some(MessageId(7));
 
         assert!(backend.cleanup_after_delivery_possible());
         assert!(backend.prepare_cleanup_after_delivery());
-        assert_eq!(backend.preview_message_id, None);
-        assert_eq!(backend.pending_cleanup_message_ids.front(), Some(&MessageId(7)));
+        assert_eq!(backend.cleanup.preview_message_id, None);
+        assert_eq!(backend.cleanup.pending_ids.front(), Some(&MessageId(7)));
     }
 
     #[test]

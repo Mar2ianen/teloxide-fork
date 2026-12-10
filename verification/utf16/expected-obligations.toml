@@ -321,6 +321,14 @@ spec = "polling_subscription_spec.after_response"
 axioms = ["Quot.sound", "propext"]
 
 [[obligation]]
+rust_model = "crate::model_polling_drop_attempt"
+lean_model = "teloxide_utf16_verification.model_polling_drop_attempt"
+items = ["crate::model_polling_drop_attempt", "crate::polling_subscription::after_drop_attempt"]
+label = "refines"
+spec = "polling_subscription_spec.after_drop_attempt"
+axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
 rust_model = "crate::model_renderer_markdown_reserved"
 lean_model = "teloxide_utf16_verification.model_renderer_markdown_reserved"
 items = ["crate::model_renderer_markdown_reserved", "crate::renderer_literal_policy::markdown_reserved"]

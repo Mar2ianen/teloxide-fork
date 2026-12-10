@@ -476,9 +476,12 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                 }
                 Err(err) => {
                     if initial_drop && err.is_api_error() {
-                        // The server explicitly rejected this request;
-                        // unlike an unknown outcome, it can be retried.
-                        this.polling.initial_drop_done = false;
+                        // Only an explicit rejection may permit another drop.
+                        this.polling.initial_drop_done = subscription::after_drop_attempt(
+                            this.polling.initial_drop_done,
+                            true,
+                            true,
+                        );
                     }
                     /*
                        In case of RetryAfter(..) error we pause the polling for the specified amount
@@ -535,9 +538,8 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         // Persist the attempt before calling Request::send, which may
         // dispatch eagerly in an implementation of Requester. Neither
         // dropping the stream nor cancelling its future can re-arm it.
-        if initial_drop {
-            this.polling.initial_drop_done = true;
-        }
+        this.polling.initial_drop_done =
+            subscription::after_drop_attempt(this.polling.initial_drop_done, initial_drop, false);
         *this.in_flight_initial_drop = initial_drop;
 
         let req = this

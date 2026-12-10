@@ -318,4 +318,53 @@ mod tests {
             r#"{"$serde_json::private::Number":"1","\u0024serde_json::private::Number":"2"}"#;
         assert!(serde_json::from_str::<UniqueJsonValue>(wire).is_err());
     }
+
+    #[test]
+    fn deeply_nested_arrays_and_maps_decode_on_small_stack() {
+        // The visitor descents grow the stack (see #326): 40-deep
+        // arrays/maps decode on a 512 KiB thread, and a duplicate key
+        // at depth is a clean error (cleanup on the same thread), not
+        // an overflow abort.
+        fn run(json: String) -> Result<usize, ()> {
+            std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || {
+                    let value: UniqueJsonValue = serde_json::from_str(&json).map_err(|_| ())?;
+                    let mut depth = 0_usize;
+                    let mut current = &value.0;
+                    loop {
+                        match current {
+                            Value::Array(items) => {
+                                depth += 1;
+                                current = &items[0];
+                            }
+                            Value::Object(map) => {
+                                depth += 1;
+                                current = map.get("a").expect("nested key a");
+                            }
+                            _ => break,
+                        }
+                    }
+                    Ok(depth)
+                })
+                .unwrap()
+                .join()
+                .unwrap()
+        }
+
+        let arrays = format!("{}1{}", "[".repeat(40), "]".repeat(40));
+        assert_eq!(run(arrays), Ok(40));
+
+        let mut maps = "1".to_owned();
+        for _ in 0..40 {
+            maps = format!(r#"{{"a":{maps}}}"#);
+        }
+        assert_eq!(run(maps), Ok(40));
+
+        let mut duplicate = r#"{"x":1,"x":2}"#.to_owned();
+        for _ in 0..40 {
+            duplicate = format!(r#"{{"a":{duplicate}}}"#);
+        }
+        assert_eq!(run(duplicate), Err(()));
+    }
 }

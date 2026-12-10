@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
+  IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming
+  downloads are unchanged.
 - `Message::mentioned_users` now includes `sender_business_bot`,
   `receiver_user` and `direct_messages_topic.user`, and
   `ChatFullInfo::mentioned_users` includes `guard_bot`.

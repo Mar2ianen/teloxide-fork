@@ -26,13 +26,7 @@ impl Download for Bot {
         path: &'dst str,
         destination: &'dst mut (dyn AsyncWrite + Unpin + Send),
     ) -> Self::Fut<'dst> {
-        let is_localhost = match &self.api_url.host_str() {
-            Some(host) => ["localhost", "127.0.0.1", "::1"].contains(host),
-            None => false,
-        };
-        // If path is absolute and api_url contains localhost, it is pretty clear there
-        // is a local TBA server with --local option, we can just copy the file
-        if is_localhost && Path::new(&path).is_absolute() {
+        if is_local_download(&self.api_url, Path::new(path)) {
             return copy_file(path, destination).boxed();
         }
 
@@ -62,6 +56,17 @@ impl Download for Bot {
     }
 }
 
+// An absolute path from a loopback Bot API may refer to a local file.
+fn is_local_download(api_url: &reqwest::Url, path: &Path) -> bool {
+    path.is_absolute()
+        && match api_url.host() {
+            Some(url::Host::Domain(host)) => host == "localhost",
+            Some(url::Host::Ipv4(ip)) => ip == std::net::Ipv4Addr::LOCALHOST,
+            Some(url::Host::Ipv6(ip)) => ip == std::net::Ipv6Addr::LOCALHOST,
+            None => false,
+        }
+}
+
 async fn copy_file<'o, D>(path: &'o str, dst: &'o mut D) -> Result<(), DownloadError>
 where
     D: ?Sized + AsyncWrite + Unpin,
@@ -80,4 +85,57 @@ where
 
     dst.flush().await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_absolute_paths_on_exact_loopback_hosts_use_local_files() {
+        let path = std::env::temp_dir().join("teloxide-download-fixture");
+        assert!(path.is_absolute());
+
+        for url in ["http://localhost/", "http://127.0.0.1/", "http://[::1]/"] {
+            let url = url.parse().unwrap();
+            assert!(is_local_download(&url, &path), "{url}");
+            assert!(!is_local_download(&url, Path::new("documents/test.bin")), "{url}");
+        }
+
+        let nonlocal =
+            ["http://127.0.0.2/", "http://[::2]/", "http://example.invalid/", "file:///test"];
+        for url in nonlocal {
+            let url = url.parse().unwrap();
+            assert!(!is_local_download(&url, &path), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn loopback_download_copies_exact_file_bytes() {
+        struct RemoveFile(std::path::PathBuf);
+
+        impl Drop for RemoveFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let path = std::env::temp_dir().join(format!("teloxide-download-{}", uuid::Uuid::new_v4()));
+        let mut file = File::options().write(true).create_new(true).open(&path).await.unwrap();
+        let cleanup = RemoveFile(path);
+        let contents = b"local file\0\xff";
+        file.write_all(contents).await.unwrap();
+        file.flush().await.unwrap();
+        drop(file);
+
+        for url in ["http://localhost:9/", "http://127.0.0.1:9/", "http://[::1]:9/"] {
+            let url = url.parse().unwrap();
+            assert!(is_local_download(&url, &cleanup.0));
+
+            let bot = Bot::new("123:test").set_api_url(url);
+            let mut downloaded = Vec::new();
+            bot.download_file(cleanup.0.to_str().unwrap(), &mut downloaded).await.unwrap();
+            assert_eq!(downloaded, contents);
+        }
+    }
 }

@@ -946,7 +946,6 @@ impl OutboxStore for InMemoryOutboxStore {
                     max_attempts: record.request.max_attempts,
                     lease,
                 };
-                drop(record);
                 state.expiring.insert((lease_until, id));
                 claimed.push(request);
             }

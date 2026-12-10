@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Rich-text frontend lexing no longer rescans the whole suffix per
+  character on colon-free prose (bounded URI-scheme recognition and
+  prefix-only HTML extension checks); rendering is linear in input size.
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

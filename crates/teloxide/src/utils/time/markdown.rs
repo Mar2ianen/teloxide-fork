@@ -1520,8 +1520,11 @@ fn has_html_closing_tag(source: &str, start: usize, name: &str) -> bool {
 }
 
 fn looks_like_html_extension_prefix(source: &str) -> bool {
-    let source = source.to_ascii_lowercase();
-    ["<tg-time", "<tg-emoji", "<a ", "<a>", "<a\n"].iter().any(|prefix| source.starts_with(prefix))
+    // Bounded prefix comparison: lowercasing the whole suffix here made
+    // the tail lexer allocate O(suffix) per '<' candidate.
+    ["<tg-time", "<tg-emoji", "<a ", "<a>", "<a\n"].iter().any(|prefix| {
+        source.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
 }
 
 fn html_tag_name(tag: &str) -> Option<&str> {
@@ -1903,14 +1906,28 @@ fn has_uri_scheme(value: &str) -> bool {
 }
 
 fn uri_scheme(value: &str) -> Option<&str> {
-    let colon = value.bytes().position(|byte| byte == b':')?;
+    // Bounded scan: stop at the first byte that cannot be in a scheme
+    // (the previous implementation searched for ':' across the whole
+    // remaining suffix before validating, which is quadratic over
+    // ordinary prose without colons when called per scan position).
+    // Schemes longer than 64 bytes are not recognized; the schemes
+    // this scanner acts on are at most 5 bytes.
+    const MAX_SCHEME_LEN: usize = 64;
     let bytes = value.as_bytes();
-    (colon > 0
-        && bytes[0].is_ascii_alphabetic()
-        && bytes[1..colon]
-            .iter()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')))
-    .then_some(&value[..colon])
+    if !bytes.first().is_some_and(u8::is_ascii_alphabetic) {
+        return None;
+    }
+    for (index, &byte) in bytes.iter().enumerate().skip(1) {
+        if byte == b':' {
+            return Some(&value[..index]);
+        }
+        if index > MAX_SCHEME_LEN
+            || !(byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-'))
+        {
+            return None;
+        }
+    }
+    None
 }
 
 fn trim_uri_end(source: &str, start: usize, end: usize) -> usize {
@@ -2626,5 +2643,23 @@ mod tests {
         assert_eq!(rendered.fallback_text, "15:::00/ :party: [x](source_1)");
         assert_eq!(rendered.compiled, rendered.fallback_text);
         assert!(rendered.diagnostics.is_empty());
+    }
+    #[test]
+    fn llm_frontend_handles_long_colon_free_prose_without_suffix_rescans() {
+        // Regression for quadratic suffix scanning (uri_scheme searched
+        // for ':' across the whole remaining suffix at every position,
+        // and the HTML-extension tail check lowercased the whole suffix
+        // per '<'): colon-free prose at this size took seconds before
+        // bounded scheme/prefix recognition and renders immediately now.
+        let formatter = LlmMarkdownFormatter::new();
+        for chunk in [
+            "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor \
+             incididunt ut labore et dolore magna aliqua ",
+            "a < b and <b>bold</b> words with < angles and no colons here ",
+        ] {
+            let source = chunk.repeat(400);
+            let rendered = formatter.render_at(&source, &context(), instant()).unwrap();
+            assert_eq!(rendered.fallback_text, source);
+        }
     }
 }

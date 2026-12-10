@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- `InMemStorage` now locks per chat id entry instead of one global map
+  lock, so a slow user `Clone` during `get_dialogue` no longer blocks
+  unrelated chat ids.
 
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered

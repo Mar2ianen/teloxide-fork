@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- LLM rich-text malformed-marker recovery no longer panics when the
+  invalid byte is part of a multi-byte UTF-8 character; recovery ranges
+  snap to char boundaries and always progress.
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

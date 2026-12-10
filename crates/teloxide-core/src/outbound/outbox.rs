@@ -1624,4 +1624,334 @@ mod tests {
         assert_eq!(worker.run_once().await.unwrap(), 2);
         assert!(peak.load(Ordering::SeqCst) <= 2);
     }
+
+    // ------------------------------------------------------------------
+    // Bounded lease model (#374 slice, queue item 6): one job, two
+    // workers, lease expiry + reclaim, stale-token completion, and
+    // exhaustion — compared against an independent oracle after every
+    // step (owner, eligibility, attempt vs claim accounting).
+    //
+    // Clock assumption, pinned deliberately: claim eligibility uses
+    // the `now` supplied to `claim_due`, while fencing validity in
+    // `InMemoryOutboxStore` checks the lease expiry against the wall
+    // clock (`SystemTime::now()`). Production passes
+    // `SystemTime::now()` as the claim `now`, so the two agree; these
+    // traces anchor the logical timeline at the real `now` and keep
+    // every issued lease wall-valid, exercising expiry through
+    // supplied-`now` reclaim (token mismatch then fences the stale
+    // holder). No exactly-once delivery is asserted anywhere: a
+    // started attempt may have produced a remote effect even when the
+    // lease is later lost.
+    // ------------------------------------------------------------------
+
+    #[derive(Clone, Debug, PartialEq)]
+    enum ModelStatus {
+        Pending,
+        Claimed(OutboxLease),
+        Completed,
+        Failed(OutboxFailureKind),
+    }
+
+    struct LeaseModel {
+        status: ModelStatus,
+        attempt: u32,
+        claim_count: u32,
+        max_attempts: u32,
+        available_at: SystemTime,
+        last_failure: Option<OutboxFailureKind>,
+        next_token: u64,
+    }
+
+    impl LeaseModel {
+        fn new(max_attempts: u32, available_at: SystemTime) -> Self {
+            Self {
+                status: ModelStatus::Pending,
+                attempt: 0,
+                claim_count: 0,
+                max_attempts,
+                available_at,
+                last_failure: None,
+                next_token: 0,
+            }
+        }
+
+        fn fenced(&self, lease: OutboxLease) -> bool {
+            matches!(&self.status, ModelStatus::Claimed(cur)
+                if cur.worker == lease.worker && cur.token == lease.token)
+        }
+
+        fn claim(
+            &mut self,
+            worker: OutboxWorkerId,
+            now: SystemTime,
+            lease_for: Duration,
+        ) -> Option<OutboxLease> {
+            if matches!(&self.status, ModelStatus::Claimed(cur) if cur.until <= now) {
+                self.status = ModelStatus::Pending;
+            }
+            if self.status != ModelStatus::Pending || self.available_at > now {
+                return None;
+            }
+            if self.attempt >= self.max_attempts {
+                self.status = ModelStatus::Failed(OutboxFailureKind::Exhausted);
+                return None;
+            }
+            self.claim_count += 1;
+            self.next_token += 1;
+            let lease = OutboxLease {
+                worker,
+                token: self.next_token,
+                until: now.checked_add(lease_for).unwrap_or(now),
+            };
+            self.status = ModelStatus::Claimed(lease);
+            Some(lease)
+        }
+
+        fn begin_attempt(&mut self, lease: OutboxLease) -> Result<OutboxAttemptStart, ()> {
+            if !self.fenced(lease) {
+                return Err(());
+            }
+            if self.attempt >= self.max_attempts {
+                return Ok(OutboxAttemptStart::Exhausted);
+            }
+            self.attempt += 1;
+            Ok(OutboxAttemptStart::Started { attempt: self.attempt })
+        }
+
+        fn renew(&mut self, lease: OutboxLease, until: SystemTime) -> Result<OutboxLease, ()> {
+            if !self.fenced(lease) {
+                return Err(());
+            }
+            let renewed = OutboxLease { until, ..lease };
+            self.status = ModelStatus::Claimed(renewed);
+            Ok(renewed)
+        }
+
+        fn complete(&mut self, lease: OutboxLease) -> Result<(), ()> {
+            if !self.fenced(lease) {
+                return Err(());
+            }
+            self.status = ModelStatus::Completed;
+            Ok(())
+        }
+
+        fn reschedule(
+            &mut self,
+            lease: OutboxLease,
+            available_at: SystemTime,
+            kind: OutboxFailureKind,
+        ) -> Result<(), ()> {
+            if !self.fenced(lease) {
+                return Err(());
+            }
+            self.available_at = available_at;
+            self.last_failure = Some(kind);
+            self.status = ModelStatus::Pending;
+            Ok(())
+        }
+
+        fn snapshot_status(&self) -> (OutboxStatus, Option<OutboxLease>) {
+            match self.status {
+                ModelStatus::Pending => (OutboxStatus::Pending, None),
+                ModelStatus::Claimed(lease) => (OutboxStatus::Claimed, Some(lease)),
+                ModelStatus::Completed => (OutboxStatus::Completed, None),
+                ModelStatus::Failed(kind) => (OutboxStatus::Failed(kind), None),
+            }
+        }
+    }
+
+    struct ModelDriver {
+        store: InMemoryOutboxStore,
+        model: LeaseModel,
+        id: OutboxId,
+        t0: SystemTime,
+    }
+
+    impl ModelDriver {
+        async fn new(key: &str, max_attempts: u32) -> Self {
+            let t0 = SystemTime::now();
+            let store = InMemoryOutboxStore::new();
+            let request = NewOutboxRequest::new(key, vec![1, 2, 3], metadata())
+                .with_available_at(t0)
+                .with_max_attempts(NonZeroU32::new(max_attempts).unwrap());
+            let id = match store.enqueue(request).await.unwrap() {
+                OutboxEnqueueResult::Inserted(id) => id,
+                OutboxEnqueueResult::Existing(_) => unreachable!("fresh store"),
+            };
+            let driver = Self { store, model: LeaseModel::new(max_attempts, t0), id, t0 };
+            driver.assert_matches("enqueue").await;
+            driver
+        }
+
+        fn at(&self, offset_secs: u64) -> SystemTime {
+            self.t0 + Duration::from_secs(offset_secs)
+        }
+
+        async fn assert_matches(&self, step: &str) {
+            let snap = self.store.get(self.id).unwrap().expect("record exists");
+            let (status, lease) = self.model.snapshot_status();
+            assert_eq!(snap.status, status, "{step}: status");
+            assert_eq!(snap.lease, lease, "{step}: lease/owner");
+            assert_eq!(snap.attempt, self.model.attempt, "{step}: attempt");
+            assert_eq!(snap.claim_count, self.model.claim_count, "{step}: claim_count");
+            assert_eq!(snap.available_at, self.model.available_at, "{step}: available_at");
+            assert_eq!(snap.last_failure, self.model.last_failure, "{step}: last_failure");
+        }
+
+        async fn claim(&mut self, step: &str, worker: u64, offset_secs: u64, lease_for: Duration) {
+            let claimed = self
+                .store
+                .claim_due(
+                    OutboxWorkerId::new(worker),
+                    self.at(offset_secs),
+                    lease_for,
+                    NonZeroUsize::new(1).unwrap(),
+                )
+                .await
+                .unwrap();
+            let expected =
+                self.model.claim(OutboxWorkerId::new(worker), self.at(offset_secs), lease_for);
+            match (claimed.into_iter().next(), expected) {
+                (None, None) => {}
+                (Some(got), Some(lease)) => {
+                    assert_eq!(got.lease, lease, "{step}: lease");
+                    assert_eq!(got.attempt, self.model.attempt, "{step}: claimed attempt");
+                    assert_eq!(got.claim_count, self.model.claim_count, "{step}: claimed count");
+                }
+                (got, expected) => {
+                    panic!("{step}: claim mismatch got={got:?} expected_lease={expected:?}")
+                }
+            }
+            self.assert_matches(step).await;
+        }
+
+        fn model_lease(&self) -> OutboxLease {
+            match self.model.status {
+                ModelStatus::Claimed(lease) => lease,
+                _ => panic!("model is not claimed"),
+            }
+        }
+
+        async fn begin(&mut self, step: &str, lease: OutboxLease) {
+            let before = self.store.get(self.id).unwrap();
+            let got = self.store.begin_attempt(self.id, lease).await;
+            let expected = self.model.begin_attempt(lease);
+            match (got, expected) {
+                (Ok(g), Ok(e)) => assert_eq!(g, e, "{step}: begin_attempt"),
+                (Err(InMemoryOutboxError::LeaseMismatch { .. }), Err(())) => {
+                    assert_eq!(self.store.get(self.id).unwrap(), before, "{step}: unchanged");
+                }
+                (got, expected) => panic!("{step}: begin mismatch got={got:?} exp={expected:?}"),
+            }
+            self.assert_matches(step).await;
+        }
+
+        async fn renew(&mut self, step: &str, lease: OutboxLease, until_offset: u64) {
+            let before = self.store.get(self.id).unwrap();
+            let got = self.store.renew_lease(self.id, lease, self.at(until_offset)).await;
+            let expected = self.model.renew(lease, self.at(until_offset));
+            match (got, expected) {
+                (Ok(g), Ok(e)) => assert_eq!(g, e, "{step}: renew"),
+                (Err(InMemoryOutboxError::LeaseMismatch { .. }), Err(())) => {
+                    assert_eq!(self.store.get(self.id).unwrap(), before, "{step}: unchanged");
+                }
+                (got, expected) => panic!("{step}: renew mismatch got={got:?} exp={expected:?}"),
+            }
+            self.assert_matches(step).await;
+        }
+
+        async fn complete(&mut self, step: &str, lease: OutboxLease) {
+            let before = self.store.get(self.id).unwrap();
+            let got = self.store.complete(self.id, lease, self.at(0)).await;
+            let expected = self.model.complete(lease);
+            match (got, expected) {
+                (Ok(()), Ok(())) => {}
+                (Err(InMemoryOutboxError::LeaseMismatch { .. }), Err(())) => {
+                    assert_eq!(self.store.get(self.id).unwrap(), before, "{step}: unchanged");
+                }
+                (got, expected) => panic!("{step}: complete mismatch got={got:?} exp={expected:?}"),
+            }
+            self.assert_matches(step).await;
+        }
+
+        async fn reschedule(&mut self, step: &str, lease: OutboxLease, offset_secs: u64) {
+            let before = self.store.get(self.id).unwrap();
+            let retry = OutboxRetry {
+                available_at: self.at(offset_secs),
+                failure: OutboxFailure::new(OutboxFailureKind::Transient),
+            };
+            let got = self.store.reschedule(self.id, lease, retry).await;
+            let expected =
+                self.model.reschedule(lease, self.at(offset_secs), OutboxFailureKind::Transient);
+            match (got, expected) {
+                (Ok(()), Ok(())) => {}
+                (Err(InMemoryOutboxError::LeaseMismatch { .. }), Err(())) => {
+                    assert_eq!(self.store.get(self.id).unwrap(), before, "{step}: unchanged");
+                }
+                (got, expected) => {
+                    panic!("{step}: reschedule mismatch got={got:?} exp={expected:?}")
+                }
+            }
+            self.assert_matches(step).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn lease_model_reclaim_stale_token_and_exhaustion() {
+        let lease_for = Duration::from_secs(10);
+        let mut d = ModelDriver::new("model-reclaim", 2).await;
+
+        d.claim("w1 claims", 1, 0, lease_for).await;
+        let l1 = d.model_lease();
+        d.claim("w2 blocked while claimed", 2, 0, lease_for).await;
+        d.begin("w1 begins attempt 1", l1).await;
+        d.complete(
+            "complete with wrong token rejected",
+            OutboxLease { token: l1.token + 999, ..l1 },
+        )
+        .await;
+        d.complete(
+            "complete with wrong worker rejected",
+            OutboxLease { worker: OutboxWorkerId::new(2), ..l1 },
+        )
+        .await;
+        d.reschedule("w1 reschedules to +5s", l1, 5).await;
+        d.claim("w2 before available_at", 2, 4, lease_for).await;
+        d.claim("w1 reclaims own rescheduled job", 1, 5, lease_for).await;
+        let l2 = d.model_lease();
+        // Supplied-now eligibility: at +16s the +15s lease is expired
+        // for claiming purposes and w2 reclaims it (its wall-clock
+        // validity is irrelevant once the token changes).
+        d.claim("w2 reclaims expired lease", 2, 16, lease_for).await;
+        let l3 = d.model_lease();
+        d.begin("stale holder begin rejected", l2).await;
+        d.renew("stale holder renew rejected", l2, 30).await;
+        d.complete("stale holder complete rejected", l2).await;
+        d.begin("w2 begins attempt 2", l3).await;
+        d.reschedule("w2 reschedules to +20s", l3, 20).await;
+        // attempt == max_attempts: next claim exhausts terminally and
+        // does not count as a claim.
+        d.claim("claim at exhaustion fails the job", 1, 20, lease_for).await;
+        d.claim("terminal job never claimable again", 2, 30, lease_for).await;
+        d.complete("complete after terminal rejected", l3).await;
+        d.begin("begin after terminal rejected", l3).await;
+    }
+
+    #[tokio::test]
+    async fn lease_model_renewal_delays_reclaim_until_completion() {
+        let lease_for = Duration::from_secs(10);
+        let mut d = ModelDriver::new("model-renew", 3).await;
+
+        d.claim("w1 claims", 1, 0, lease_for).await;
+        let l1 = d.model_lease();
+        d.renew("w1 renews to +20s", l1, 20).await;
+        let renewed = d.model_lease();
+        assert_eq!(renewed.worker, l1.worker);
+        assert_eq!(renewed.token, l1.token, "renewal keeps fencing identity");
+        d.claim("w2 cannot reclaim renewed lease at +15s", 2, 15, lease_for).await;
+        d.begin("w1 begins attempt", renewed).await;
+        d.complete("w1 completes", renewed).await;
+        d.claim("completed job never claimable", 1, 16, lease_for).await;
+        d.reschedule("reschedule after completion rejected", renewed, 20).await;
+    }
 }

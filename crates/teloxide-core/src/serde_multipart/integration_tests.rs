@@ -625,3 +625,72 @@ async fn json_parts_discard_failed_values_before_continuing() {
         assert_eq!(String::from_utf8_lossy(&parts[field]), expected, "{field}");
     }
 }
+
+#[tokio::test]
+async fn multipart_map_rejects_bad_transitions_and_keeps_recovery_defined() {
+    use serde::{ser::SerializeMap, Serializer};
+
+    use super::{error::Error, serializers::MultipartSerializer};
+
+    let new_map = || MultipartSerializer::new().serialize_map(None).unwrap();
+    let mut map = new_map();
+    assert!(matches!(map.serialize_value("no key"), Err(Error::UnsupportedShape(_))));
+    map.serialize_key("keep").unwrap();
+    assert!(matches!(map.serialize_key("overwrite"), Err(Error::UnsupportedShape(_))));
+    map.serialize_value("value").unwrap();
+    let form = map.end().unwrap();
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let bytes = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let expected = BTreeMap::from([("keep".into(), b"value".to_vec())]);
+    assert_eq!(multipart_parts(&bytes, &boundary), expected);
+
+    let mut map = new_map();
+    map.serialize_key("dangling").unwrap();
+    assert!(matches!(map.end(), Err(Error::UnsupportedShape(_))));
+
+    let mut map = new_map();
+    map.serialize_key("bad value").unwrap();
+    assert!(matches!(map.serialize_value(&()), Err(Error::UnsupportedShape(_))));
+    map.serialize_entry("new key", "new value").unwrap();
+    assert!(map.end().is_ok());
+}
+
+#[tokio::test]
+async fn unfinished_map_returns_public_multipart_error() {
+    use serde::{ser::SerializeMap, Serialize, Serializer};
+
+    use crate::{
+        requests::{MultipartPayload, MultipartRequest, Payload, Request},
+        Bot,
+    };
+
+    struct DanglingKey;
+
+    impl Serialize for DanglingKey {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(1))?;
+            map.serialize_key("dangling")?;
+            map.end()
+        }
+    }
+
+    impl Payload for DanglingKey {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for DanglingKey {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    // Reject before transport; this scheme cannot issue an HTTP request.
+    let url = reqwest::Url::parse("ftp://127.0.0.1:0").unwrap();
+    let request = MultipartRequest::new(Bot::new("test-token").set_api_url(url), DanglingKey);
+    for error in [request.send_ref().await.unwrap_err(), request.send().await.unwrap_err()] {
+        assert!(error.is_multipart_serialization_error());
+        assert!(error.to_string().contains("map ended before the pending key's value"));
+    }
+}

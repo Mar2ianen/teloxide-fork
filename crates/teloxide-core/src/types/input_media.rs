@@ -1015,4 +1015,36 @@ mod tests {
         let actual_json = serde_json::to_string(&video).unwrap();
         assert_eq!(expected_json, actual_json);
     }
+
+    #[test]
+    fn files_visit_distinct_files_in_field_order() {
+        fn named(name: &str) -> InputFile {
+            InputFile::memory(vec![1_u8]).file_name(name.to_owned())
+        }
+        let (m, t, c) = (named("m"), named("t"), named("c"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut video = InputMedia::Video(InputMediaVideo::new(m).thumbnail(t).cover(c));
+        let ids =
+            |media: &InputMedia| media.files().map(|file| file.id().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ids(&video), expected);
+        assert_eq!(video.files_mut().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+
+        // Mutable traversal reaches the same slots: replacing the second
+        // file changes only the thumbnail identity.
+        *video.files_mut().nth(1).unwrap() = InputFile::file_id("changed".into());
+        let after = ids(&video);
+        assert_eq!(after[0], expected[0]);
+        assert_ne!(after[1], expected[1]);
+        assert_eq!(after[2], expected[2]);
+
+        let (m, t) = (named("m"), named("t"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned()];
+        let document = InputMedia::Document(InputMediaDocument::new(m).thumbnail(t));
+        assert_eq!(ids(&document), expected);
+
+        let (m, p) = (named("m"), named("p"));
+        let expected = vec![m.id().to_owned(), p.id().to_owned()];
+        let live = InputMedia::LivePhoto(InputMediaLivePhoto::new(m, p));
+        assert_eq!(ids(&live), expected);
+    }
 }

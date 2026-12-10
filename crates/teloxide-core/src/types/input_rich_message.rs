@@ -1011,4 +1011,27 @@ mod tests {
             assert_eq!(value.draft_id, 42);
         }
     }
+
+    #[test]
+    fn rich_media_content_files_visit_distinct_files_in_field_order() {
+        let (m, t, c) = (
+            InputFile::memory(vec![1_u8]).file_name("m"),
+            InputFile::memory(vec![2_u8]).file_name("t"),
+            InputFile::memory(vec![3_u8]).file_name("c"),
+        );
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut content =
+            InputRichMessageMediaContent::Video(InputMediaVideo::new(m).thumbnail(t).cover(c));
+        assert_eq!(content.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+        *content.files_mut().nth(1).unwrap() = InputFile::file_id("changed".into());
+        let after: Vec<_> = content.files().map(|f| f.id().to_owned()).collect();
+        assert_eq!(after[0], expected[0]);
+        assert_ne!(after[1], expected[1]);
+        assert_eq!(after[2], expected[2]);
+
+        let voice_file = InputFile::memory(vec![4_u8]).file_name("v");
+        let expected = vec![voice_file.id().to_owned()];
+        let voice = InputRichMessageMediaContent::VoiceNote(InputMediaVoiceNote::new(voice_file));
+        assert_eq!(voice.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+    }
 }

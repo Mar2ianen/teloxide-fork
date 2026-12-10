@@ -193,4 +193,41 @@ mod tests {
 
         assert_eq!(media.files().count(), 0);
     }
+
+    #[test]
+    fn poll_media_files_visit_distinct_files_in_field_order() {
+        let (m, t, c) = (
+            InputFile::file_id("m".into()),
+            InputFile::file_id("t".into()),
+            InputFile::file_id("c".into()),
+        );
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut video = InputMediaVideo::new(m);
+        video.thumbnail = Some(t);
+        video.cover = Some(c);
+        let mut media = InputPollMedia::Video(video);
+        assert_eq!(media.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+        *media.files_mut().nth(2).unwrap() = InputFile::file_id("changed".into());
+        let after: Vec<_> = media.files().map(|f| f.id().to_owned()).collect();
+        assert_eq!(after[..2], expected[..2]);
+        assert_ne!(after[2], expected[2]);
+    }
+
+    #[test]
+    fn poll_option_media_files_visit_distinct_files_in_field_order() {
+        use crate::types::InputMediaSticker;
+
+        let (m, t) = (InputFile::file_id("m".into()), InputFile::file_id("t".into()));
+        let expected = vec![m.id().to_owned(), t.id().to_owned()];
+        let mut video = InputMediaVideo::new(m);
+        video.thumbnail = Some(t);
+        let media = InputPollOptionMedia::Video(video);
+        assert_eq!(media.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+
+        let sticker_file = InputFile::file_id("s".into());
+        let expected = vec![sticker_file.id().to_owned()];
+        let sticker =
+            InputPollOptionMedia::Sticker(InputMediaSticker { media: sticker_file, emoji: None });
+        assert_eq!(sticker.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+    }
 }

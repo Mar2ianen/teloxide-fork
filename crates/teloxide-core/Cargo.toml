@@ -102,6 +102,8 @@ http-body-util = "0.1"
 
 xshell = "0.2.7"
 ron = "0.8.1"
+# Used only by wire-decoding tests for the native CBOR path.
+serde_cbor = "0.11"
 indexmap = { version = "2.7.1", features = ["serde"] }
 aho-corasick = "1.1.3"
 itertools = "0.14"

@@ -1023,8 +1023,9 @@ fn check_dom_ir_subset_on(ir: &serde_json::Value) -> Result<(), String> {
 }
 
 fn dom_ir() -> serde_json::Value {
+    // Embedded canonical IR: single source with schema::get().
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../tools/bot-api-dom/expected-ir.json");
+        .join("src/codegen/bot_api_ir.json");
     let text = std::fs::read_to_string(&path)
         .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     serde_json::from_str(&text).expect("DOM IR golden parses")

@@ -120,12 +120,15 @@ conflict with manual `MultipartPayload` impls, E0119).
    synthetic teloxide methods (11) pinned via new
    `Exception::SyntheticMethod` entries. `ron_check` passes on the
    generated `schema.ron`.
-3. **schema.ron generation — DONE (flipped)**: candidate emitted into
-   `crates/teloxide-core/schema.ron`; payloads/requester regenerated
-   from it in-tree. Non-doc line multiset of all 182 payload files
-   plus `requester.rs`/`local_macros.rs` is identical to pre-flip
-   output; only doc comments changed (pinned HTML baseline). Scratch
-   proof preceded the flip (682 lib tests pass, facade compiles).
+3. **schema.ron generation — DONE, then RON removed**: candidate was
+   emitted into `crates/teloxide-core/schema.ron` and payloads
+   regenerated; the JSON-IR flip then deleted the RON file and the
+   emit-ron/ron-diff tooling, moving the single lowering
+   implementation into teloxide-core (`schema_from_ir.rs`). Two-
+   worktree regeneration (base `e713df42` vs candidate, pinned
+   nightly-2025-06-12 rustfmt) is byte-identical across all
+   generated files; packaged teloxide-core builds standalone from
+   the embedded IR.
 4. **Mirror deletion — DONE**: `custom_v2.json` deleted from
    `crates/teloxide-core/`; `nedobot_unblock` reads Message fields
    from the DOM IR; snapshot in `tools/bot-api-dom/legacy/` serves

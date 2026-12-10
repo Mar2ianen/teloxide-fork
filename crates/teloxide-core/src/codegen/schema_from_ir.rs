@@ -1,160 +1,50 @@
-//! Candidate `schema.ron` generation from DOM IR + the committed
-//! override table (`ron-overrides.json`, extracted from the current
-//! hand-written RON and `patch.rs`). Everything the HTML cannot
-//! express (teloxide newtypes/widths, patch_ty, siblings, validation
-//! hooks, categories, multipart lists) is data in that file, cited
-//! per section; everything else is derived from the IR.
-//!
-//! The structural diff against the current RON is pinned in
-//! `ron-candidate-drift.json`: only documented residual categories
-//! may remain (docs link rendering, sibling *Inline methods that the
-//! DOM does not declare, multipart derivation details).
+//! DOM IR -> `Schema` lowering: the single implementation that turns
+//! the canonical JSON IR (`bot_api_ir.json`, generated from the frozen
+//! Bot API 10.5 HTML by the pinned DOM provider in
+//! `tools/bot-api-dom/`) plus the teloxide override table
+//! (`schema_overrides.json`, extracted from the former hand-written
+//! schema and `patch.rs`) into the `Schema` the payload/requester
+//! macros consume. Facts come from the IR; teloxide-specific choices
+//! (newtypes, widths, patch_ty provenance, siblings, validation,
+//! categories, multipart lists, synthetic methods) are data in the
+//! overrides file, cited per section there.
 
-use crate::mirror::dom_wire;
-use crate::Diagnostic;
-use serde::{Deserialize, Serialize};
+use super::schema::{ApiVersion, Doc, Method, Param, Schema, Type};
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::collections::BTreeMap;
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[allow(dead_code)]
-pub struct Schema {
-    pub api_version: ApiVersion,
-    pub methods: Vec<Method>,
-    pub tg_categories: BTreeMap<String, String>,
+const BOT_API_IR: &str = include_str!("bot_api_ir.json");
+const SCHEMA_OVERRIDES: &str = include_str!("schema_overrides.json");
+
+/// SHA-256 of the unpacked frozen Bot API 10.5 HTML
+/// (`docs/bot-api-10.5/source.json`); the DOM lane CI verifies the IR
+/// reproduces from exactly this input.
+const PINNED_HTML_SHA256: &str = "2d8be93c21e827d3c9fba747a31f50ed83587a452ede07172f6a25321552bcb1";
+
+fn doc2(md: String, links: BTreeMap<String, String>) -> Doc {
+    Doc { md, md_links: links.into_iter().collect() }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-#[allow(dead_code)]
-pub struct ApiVersion {
-    pub ver: String,
-    pub date: String,
+pub fn build() -> Schema {
+    let ir: Value = serde_json::from_str(BOT_API_IR).expect("embedded bot_api_ir.json parses");
+    assert_eq!(
+        ir.get("format").and_then(Value::as_str),
+        Some("tba-dom-ir/1"),
+        "unsupported BOT API IR format"
+    );
+    assert_eq!(
+        ir["source"]["html_sha256"].as_str(),
+        Some(PINNED_HTML_SHA256),
+        "BOT API IR was not generated from the pinned 10.5 HTML"
+    );
+    let overrides: Value =
+        serde_json::from_str(SCHEMA_OVERRIDES).expect("embedded schema_overrides.json parses");
+    generate(&ir, &overrides).expect("DOM IR lowering to Schema")
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[allow(dead_code)]
-pub struct Method {
-    pub names: (String, String, String),
-    pub return_ty: Type,
-    pub doc: Doc,
-    pub tg_doc: String,
-    pub tg_category: String,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub notes: Vec<Doc>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub multipart: Vec<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub validation: Option<String>,
-    pub params: Vec<Param>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub sibling: Option<String>,
+fn decode_override_type(value: &Value) -> Result<Type, String> {
+    serde_json::from_value(value.clone()).map_err(|error| error.to_string())
 }
-
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-#[allow(dead_code)]
-pub struct Doc {
-    pub md: String,
-    #[serde(default)]
-    pub md_links: BTreeMap<String, String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[allow(dead_code)]
-pub struct Param {
-    pub name: String,
-    pub ty: Type,
-    pub descr: Doc,
-}
-
-#[allow(non_camel_case_types, dead_code)]
-#[derive(Debug, Serialize, Deserialize, Clone, PartialEq)]
-pub enum Type {
-    True,
-    u8,
-    u16,
-    u32,
-    i32,
-    u64,
-    i64,
-    f64,
-    bool,
-    String,
-    Option(Box<Type>),
-    ArrayOf(Box<Type>),
-    RawTy(String),
-    Url,
-    DateTime,
-}
-
-// ---------- RON type expression parser (override table values) ----------
-
-fn parse_type_expr(input: &str) -> Result<Type, String> {
-    let mut chars = input.trim().chars().peekable();
-    let ty = parse_type_inner(&mut chars)?;
-    if chars.any(|c| !c.is_whitespace()) {
-        return Err(format!("trailing characters in type expr {input:?}"));
-    }
-    Ok(ty)
-}
-
-fn parse_type_inner(chars: &mut std::iter::Peekable<std::str::Chars<'_>>) -> Result<Type, String> {
-    let mut name = String::new();
-    while let Some(&c) = chars.peek() {
-        if c.is_alphanumeric() || c == '_' {
-            name.push(chars.next().unwrap());
-        } else {
-            break;
-        }
-    }
-    match name.as_str() {
-        "Option" | "ArrayOf" => {
-            expect(chars, '(')?;
-            let inner = parse_type_inner(chars)?;
-            expect(chars, ')')?;
-            Ok(if name == "Option" {
-                Type::Option(Box::new(inner))
-            } else {
-                Type::ArrayOf(Box::new(inner))
-            })
-        }
-        "RawTy" => {
-            expect(chars, '(')?;
-            expect(chars, '"')?;
-            let mut s = String::new();
-            while let Some(c) = chars.next() {
-                if c == '"' {
-                    break;
-                }
-                s.push(c);
-            }
-            expect(chars, ')')?;
-            Ok(Type::RawTy(s))
-        }
-        "True" => Ok(Type::True),
-        "u8" => Ok(Type::u8),
-        "u16" => Ok(Type::u16),
-        "u32" => Ok(Type::u32),
-        "i32" => Ok(Type::i32),
-        "u64" => Ok(Type::u64),
-        "i64" => Ok(Type::i64),
-        "f64" => Ok(Type::f64),
-        "bool" => Ok(Type::bool),
-        "String" => Ok(Type::String),
-        "Url" => Ok(Type::Url),
-        "DateTime" => Ok(Type::DateTime),
-        other => Err(format!("unknown RON type {other:?}")),
-    }
-}
-
-fn expect(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, want: char) -> Result<(), String> {
-    match chars.next() {
-        Some(c) if c == want => Ok(()),
-        other => Err(format!("expected {want:?}, found {other:?}")),
-    }
-}
-
-// ---------- DOM -> RON base mapping ----------
 
 fn dom_base(ty: &Value) -> Type {
     match ty.get("kind").and_then(Value::as_str) {
@@ -248,7 +138,7 @@ fn doc_from(description: &str, links: &Value, ctx: &DocLinkContext) -> Doc {
     // Literal angle brackets from HTML text (e.g. <token>) must not be
     // parsed as HTML tags by rustdoc.
     let md = md.replace('<', "&lt;");
-    Doc { md, md_links }
+    doc2(md, md_links)
 }
 
 fn to_pascal(camel: &str) -> String {
@@ -301,9 +191,7 @@ fn is_multipart_param(arg: &Value) -> bool {
 }
 
 /// Generate candidate methods from IR + overrides.
-pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
-    let err =
-        |msg: String| Diagnostic { code: "E_CANDIDATE_GEN", path: String::new(), message: msg };
+pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
     let ov_methods = overrides["methods"].as_object().cloned().unwrap_or_default();
 
     // Sibling params must match exactly, docs included (ron_check):
@@ -323,9 +211,9 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                         .map(|p| {
                             (
                                 p["name"].as_str().unwrap_or("?").to_string(),
-                                Doc {
-                                    md: p["descr"]["md"].as_str().unwrap_or("").to_string(),
-                                    md_links: p["descr"]["md_links"]
+                                doc2(
+                                    p["descr"]["md"].as_str().unwrap_or("").to_string(),
+                                    p["descr"]["md_links"]
                                         .as_object()
                                         .map(|m| {
                                             m.iter()
@@ -335,7 +223,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                                                 .collect()
                                         })
                                         .unwrap_or_default(),
-                                },
+                                ),
                             )
                         })
                         .collect();
@@ -393,16 +281,11 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
         let name = method["name"].as_str().unwrap_or("?").to_string();
         let ov = ov_methods.get(&name).cloned().unwrap_or(Value::Null);
 
-        let mut return_ty = ov
+        let return_ty = ov
             .get("return_ty")
-            .and_then(Value::as_str)
-            .map(parse_type_expr)
-            .transpose()
-            .map_err(|e| err(e))?
+            .map(decode_override_type)
+            .transpose()?
             .unwrap_or_else(|| dom_base(&method["return_type"]));
-
-        // patch_ty return-side: none today (params only), kept general.
-        let _ = &mut return_ty;
 
         let dest_ov = overrides["destination_overrides"].get(&name).cloned().unwrap_or(Value::Null);
         let drop_params: std::collections::BTreeSet<String> = dest_ov["drop"]
@@ -419,18 +302,13 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                 continue;
             }
             let required = arg["required"] == Value::Bool(true);
-            let ty = ov["param_ty"]
-                .get(&pname)
-                .and_then(Value::as_str)
-                .map(parse_type_expr)
-                .transpose()
-                .map_err(|e| err(e))?;
+            let ty = ov["param_ty"].get(&pname).map(decode_override_type).transpose()?;
             // NOTE: patch_ty is intentionally NOT applied here. The
-            // candidate file is pre-patch like the current schema.ron;
+            // candidate file is pre-patch like the historical input;
             // codegen::schema::get applies patch_ty (patch.rs) at load
             // time. Applying it here would double-apply (Url/DateTime
             // assertion in patch_types). The patch_ty table stays in
-            // ron-overrides.json as provenance for the 11 entries.
+            // schema_overrides.json as provenance for the 11 entries.
             let ty = ty.unwrap_or_else(|| {
                 let base = dom_base(&arg["type"]);
                 if required {
@@ -455,8 +333,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
             for add in adds {
                 params.push(Param {
                     name: add["name"].as_str().unwrap_or("?").to_string(),
-                    ty: parse_type_expr(add["ty"].as_str().unwrap_or("String"))
-                        .map_err(|e| err(e))?,
+                    ty: decode_override_type(&add["ty"])?,
                     descr: Doc {
                         md: add["descr"]["md"].as_str().unwrap_or("").to_string(),
                         md_links: add["descr"]["md_links"]
@@ -503,7 +380,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
     }
 
     // Synthetic teloxide-only methods (sibling Inline splits, aliases):
-    // verbatim data from ron-overrides.json, no HTML source exists.
+    // verbatim data from schema_overrides.json, no HTML source exists.
     if let Some(synthetic) = overrides["synthetic_methods"].as_object() {
         let mut names: Vec<&String> = synthetic.keys().collect();
         names.sort();
@@ -530,16 +407,14 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                 .map(|p| {
                     Ok(Param {
                         name: p["name"].as_str().unwrap_or("?").to_string(),
-                        ty: parse_type_expr(p["ty"].as_str().unwrap_or("String"))?,
+                        ty: decode_override_type(&p["ty"])?,
                         descr: doc_of(&p["descr"]),
                     })
                 })
-                .collect::<Result<Vec<_>, String>>()
-                .map_err(|e| err(e))?;
+                .collect::<Result<Vec<_>, String>>()?;
             methods.push(Method {
                 names: (str_at(0), str_at(1), str_at(2)),
-                return_ty: parse_type_expr(spec["return_ty"].as_str().unwrap_or("True"))
-                    .map_err(|e| err(e))?,
+                return_ty: decode_override_type(&spec["return_ty"])?,
                 doc: doc_of(&spec["doc"]),
                 tg_doc: spec["tg_doc"].as_str().unwrap_or("").to_string(),
                 tg_category: spec["tg_category"].as_str().unwrap_or("").to_string(),
@@ -555,7 +430,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
         }
     }
 
-    let tg_categories: BTreeMap<String, String> = overrides["tg_categories"]
+    let tg_categories: indexmap::IndexMap<String, String> = overrides["tg_categories"]
         .as_object()
         .map(|m| {
             m.iter().filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string()))).collect()
@@ -569,225 +444,14 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
     Ok(Schema { api_version, methods, tg_categories })
 }
 
-pub fn load_schema_file(path: &Path) -> Result<Schema, Diagnostic> {
-    let text = std::fs::read_to_string(path).map_err(|e| Diagnostic {
-        code: "E_RON_READ",
-        path: path.display().to_string(),
-        message: e.to_string(),
-    })?;
-    ron::from_str(&text).map_err(|e| Diagnostic {
-        code: "E_RON_PARSE",
-        path: path.display().to_string(),
-        message: e.to_string(),
-    })
-}
-
-fn type_label(ty: &Type) -> String {
-    match ty {
-        Type::True => "True".into(),
-        Type::u8 => "u8".into(),
-        Type::u16 => "u16".into(),
-        Type::u32 => "u32".into(),
-        Type::i32 => "i32".into(),
-        Type::u64 => "u64".into(),
-        Type::i64 => "i64".into(),
-        Type::f64 => "f64".into(),
-        Type::bool => "bool".into(),
-        Type::String => "String".into(),
-        Type::Option(i) => format!("Option({})", type_label(i)),
-        Type::ArrayOf(i) => format!("ArrayOf({})", type_label(i)),
-        Type::RawTy(s) => format!("RawTy({s})"),
-        Type::Url => "Url".into(),
-        Type::DateTime => "DateTime".into(),
-    }
-}
-
-/// Structural diff candidate vs current RON, categorized entries.
-pub fn candidate_diff(candidate: &Schema, current: &Schema) -> BTreeSet<String> {
-    let mut drift = BTreeSet::new();
-    if candidate.api_version != current.api_version {
-        drift.insert(format!(
-            "api-version: candidate {:?} != current {:?}",
-            candidate.api_version, current.api_version
-        ));
-    }
-    if candidate.tg_categories != current.tg_categories {
-        drift.insert("tg-categories: mismatch".to_string());
-    }
-    let cur: BTreeMap<&str, &Method> =
-        current.methods.iter().map(|m| (m.names.0.as_str(), m)).collect();
-    let cand: BTreeMap<&str, &Method> =
-        candidate.methods.iter().map(|m| (m.names.0.as_str(), m)).collect();
-    for name in cand.keys() {
-        if !cur.contains_key(name) {
-            drift.insert(format!("method-only-in-candidate: {name}"));
-        }
-    }
-    for name in cur.keys() {
-        if !cand.contains_key(name) {
-            drift.insert(format!("method-only-in-current: {name}"));
-        }
-    }
-    for (name, cm) in &cand {
-        let Some(um) = cur.get(name) else { continue };
-        if cm.names != um.names {
-            drift.insert(format!(
-                "{name}: names candidate {:?} != current {:?}",
-                cm.names, um.names
-            ));
-        }
-        if cm.return_ty != um.return_ty {
-            drift.insert(format!(
-                "{name}<return>: candidate {} != current {}",
-                type_label(&cm.return_ty),
-                type_label(&um.return_ty)
-            ));
-        }
-        if cm.tg_doc != um.tg_doc {
-            drift.insert(format!("{name}: tg_doc mismatch"));
-        }
-        if cm.tg_category != um.tg_category {
-            drift.insert(format!("{name}: tg_category mismatch"));
-        }
-        if cm.validation != um.validation {
-            drift.insert(format!("{name}: validation mismatch"));
-        }
-        if cm.sibling != um.sibling {
-            drift.insert(format!("{name}: sibling mismatch"));
-        }
-        let mut cmp = cm.multipart.clone();
-        cmp.sort();
-        let mut ump = um.multipart.clone();
-        ump.sort();
-        if cmp != ump {
-            drift.insert(format!("{name}: multipart candidate {cmp:?} != current {ump:?}"));
-        }
-        if cm.doc.md != um.doc.md {
-            drift.insert(format!("{name}: doc-md mismatch"));
-        }
-        if cm.doc.md_links != um.doc.md_links {
-            drift.insert(format!("{name}: doc-links mismatch"));
-        }
-        if cm.notes.len() != um.notes.len() {
-            drift.insert(format!(
-                "{name}: notes candidate {} != current {}",
-                cm.notes.len(),
-                um.notes.len()
-            ));
-        }
-        let uparams: BTreeMap<&str, &Param> =
-            um.params.iter().map(|p| (p.name.as_str(), p)).collect();
-        for cp in &cm.params {
-            match uparams.get(cp.name.as_str()) {
-                None => {
-                    drift.insert(format!("{} {}: param only in candidate", name, cp.name));
-                }
-                Some(up) => {
-                    if cp.ty != up.ty {
-                        drift.insert(format!(
-                            "{}.{}: ty candidate {} != current {}",
-                            name,
-                            cp.name,
-                            type_label(&cp.ty),
-                            type_label(&up.ty)
-                        ));
-                    }
-                    if cp.descr.md != up.descr.md {
-                        drift.insert(format!("{}.{}: doc-md mismatch", name, cp.name));
-                    }
-                    if cp.descr.md_links != up.descr.md_links {
-                        drift.insert(format!("{}.{}: doc-links mismatch", name, cp.name));
-                    }
-                }
-            }
-        }
-        for up in &um.params {
-            if !cm.params.iter().any(|p| p.name == up.name) {
-                drift.insert(format!("{}.{}: param only in current", name, up.name));
-            }
-        }
-    }
-    drift
-}
-
-/// Compare a candidate diff against the pinned residual set.
-pub fn check_candidate_diff(
-    candidate_path: &Path,
-    root: &Path,
-    tool_dir: &Path,
-) -> Vec<Diagnostic> {
-    let candidate = match load_schema_file(candidate_path) {
-        Ok(s) => s,
-        Err(d) => return vec![d],
-    };
-    let current = match load_schema_file(&root.join("crates/teloxide-core/schema.ron")) {
-        Ok(s) => s,
-        Err(d) => return vec![d],
-    };
-    let actual = candidate_diff(&candidate, &current);
-    let pin_path = tool_dir.join("ron-candidate-drift.json");
-    let pin_text = match std::fs::read_to_string(&pin_path) {
-        Ok(t) => t,
-        Err(e) => {
-            return vec![Diagnostic {
-                code: "E_DRIFT_PIN_READ",
-                path: pin_path.display().to_string(),
-                message: e.to_string(),
-            }]
-        }
-    };
-    let pinned: BTreeSet<String> =
-        serde_json::from_str::<Vec<String>>(&pin_text).unwrap_or_default().into_iter().collect();
-    let mut errors = Vec::new();
-    for d in actual.difference(&pinned).take(10) {
-        errors.push(Diagnostic {
-            code: "E_CANDIDATE_DRIFT_NEW",
-            path: "ron-candidate".into(),
-            message: format!("new candidate drift: {d}"),
-        });
-    }
-    for d in pinned.difference(&actual).take(10) {
-        errors.push(Diagnostic {
-            code: "E_CANDIDATE_DRIFT_RESOLVED",
-            path: "ron-candidate".into(),
-            message: format!("resolved candidate drift (update pin): {d}"),
-        });
-    }
-    errors
-}
-
-pub fn emit_candidate_drift_pin(
-    candidate_path: &Path,
-    root: &Path,
-    tool_dir: &Path,
-) -> Result<(), Diagnostic> {
-    let candidate = load_schema_file(candidate_path)?;
-    let current = load_schema_file(&root.join("crates/teloxide-core/schema.ron"))?;
-    let drift = candidate_diff(&candidate, &current);
-    let values: Vec<Value> = drift.iter().map(|s| Value::String(s.clone())).collect();
-    let text = serde_json::to_string_pretty(&Value::Array(values)).unwrap() + "\n";
-    std::fs::write(tool_dir.join("ron-candidate-drift.json"), text).map_err(|e| Diagnostic {
-        code: "E_DRIFT_PIN_WRITE",
-        path: "ron-candidate-drift.json".into(),
-        message: e.to_string(),
-    })
-}
-
-pub fn overrides_from(tool_dir: &Path) -> Result<Value, Diagnostic> {
-    let path = tool_dir.join("ron-overrides.json");
-    let text = std::fs::read_to_string(&path).map_err(|e| Diagnostic {
-        code: "E_OVERRIDES_READ",
-        path: path.display().to_string(),
-        message: e.to_string(),
-    })?;
-    serde_json::from_str(&text).map_err(|e| Diagnostic {
-        code: "E_OVERRIDES_PARSE",
-        path: path.display().to_string(),
-        message: e.to_string(),
-    })
-}
-
-#[allow(dead_code)]
-fn wire_of(ty: &Value) -> String {
-    dom_wire(ty)
+#[test]
+fn type_overrides_require_structured_json_for_non_scalar_types() {
+    let literal = serde_json::json!({"Option": {"RawTy": "TargetMessage"}});
+    assert_eq!(
+        decode_override_type(&literal).unwrap(),
+        Type::Option(Box::new(Type::RawTy("TargetMessage".into())))
+    );
+    let legacy = serde_json::json!(r#"Option(RawTy("TargetMessage"))"#);
+    assert!(decode_override_type(&legacy).is_err());
+    assert!(decode_override_type(&Value::Null).is_err());
 }

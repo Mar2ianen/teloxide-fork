@@ -6,7 +6,7 @@ Inherit the root [AGENTS.md](../../AGENTS.md). This crate owns Telegram Bot API 
 - Own typed Telegram objects, IDs, wire codecs, payload generation, requester interfaces/adaptors, HTTP transport, multipart, errors and outbound scheduling.
 - Keep core usable without `teloxide`, its dispatcher, dialogue storage, application handlers or proc macros. Never introduce a reverse runtime dependency.
 - Shared Bot API semantics belong here; framework helpers consume these primitives rather than duplicate them. Do not move application policy into core merely because it can be generalized.
-- `schema.ron` is generated from the frozen HTML by the DOM lane (`tools/bot-api-dom/`); the legacy `custom_v2.json` mirror survives only as a historical snapshot for pinned drift comparisons. The exact target-version official contract remains authoritative. Regenerate requester/adaptor fan-out from sources.
+- generation input is the canonical JSON IR (`src/codegen/bot_api_ir.json`, reproduced by the DOM lane in `tools/bot-api-dom/`); `schema.ron` no longer exists; the legacy `custom_v2.json` mirror survives only as a historical snapshot for pinned drift comparisons. The exact target-version official contract remains authoritative. Regenerate requester/adaptor fan-out from sources.
 - Preserve low-level access, optional feature behavior, stable/MSRV support, TLS selection and upstream compatibility. Do not make optional framework infrastructure mandatory.
 - Reuse existing Serde, reqwest and Tokio APIs; no general-purpose replacement parser, transport stack, scheduler or dependency changes outside authorized scope.
 

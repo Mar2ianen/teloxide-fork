@@ -115,11 +115,17 @@ enum TerminalOutcome<T, E> {
     Synthetic(TerminalFailure),
 }
 
-/// `now + duration` saturating at the farthest representable instant
-/// near `now`: validated config durations always fit, so saturation only
-/// applies to unvalidated inputs (e.g. server `RetryAfter` delays).
-/// Falling back to `now` alone would make an absurd delay due
-/// immediately, so the cap is one maximum machine duration out.
+/// `now + duration` with a documented conservative cap for
+/// unrepresentable results.
+///
+/// Validated config durations always fit, so saturation only applies
+/// to unvalidated inputs (e.g. server `RetryAfter` delays). Contract
+/// for those: the deadline saturates to `now + MAX_MACHINE_DURATION`
+/// (24 hours) — an absurd server delay may therefore be *shortened* to
+/// the cap rather than honored exactly; this helper does not claim
+/// exact `RetryAfter` semantics for unrepresentable inputs. The final
+/// `now` fallback (already due) is reachable only if even the cap is
+/// unrepresentable. It never panics.
 pub(super) fn instant_after(now: Instant, duration: Duration) -> Instant {
     now.checked_add(duration)
         .or_else(|| now.checked_add(super::config::MAX_MACHINE_DURATION))
@@ -1932,6 +1938,8 @@ mod tests {
         abort_calls: Arc<Mutex<usize>>,
         preview_message_id: Option<teloxide_core::types::MessageId>,
         expires_without_refresh: bool,
+        retry_after_delay: Duration,
+        fail_update_with_retry_after: bool,
     }
 
     impl DrafterBackend for ClassifiedBackend {
@@ -1954,7 +1962,11 @@ mod tests {
             self.update_calls += 1;
             self.previews.lock().unwrap().push(preview);
             if self.fail_update_at == Some(self.update_calls) {
-                Err(TestError::Transient)
+                Err(if self.fail_update_with_retry_after {
+                    TestError::RetryAfter
+                } else {
+                    TestError::Transient
+                })
             } else {
                 Ok(PreviewAck)
             }
@@ -2020,7 +2032,7 @@ mod tests {
             let (class, delivery) = match error {
                 TestError::RetryAfter => (
                     DrafterErrorClass::RetryAfter {
-                        delay: Duration::from_millis(20),
+                        delay: self.retry_after_delay,
                         scope: DrafterRateLimitScope::Global,
                     },
                     DeliveryCertainty::Rejected,
@@ -2509,6 +2521,8 @@ mod tests {
             fail_update_at: Some(2),
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -2566,6 +2580,8 @@ mod tests {
             fail_update_at: Some(1),
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -2617,6 +2633,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::clone(&final_attempts),
             retry_final_once: true,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -2707,6 +2725,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -2771,6 +2791,113 @@ mod tests {
         tokio::time::advance(Duration::from_millis(10)).await;
         let result = finish.await.unwrap();
 
+        assert!(matches!(
+            result,
+            Err(DraftFinishError::DeadlineExceeded { delivery: DeliveryCertainty::Rejected })
+        ));
+        assert_eq!(*abort_calls.lock().unwrap(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn preview_absurd_retry_after_saturates_to_cap_without_panicking() {
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let backend = ClassifiedBackend {
+            previews: Arc::clone(&previews),
+            update_calls: 0,
+            fail_update_at: Some(1),
+            fail_update_with_retry_after: true,
+            retry_after_delay: Duration::MAX,
+            final_attempts: Arc::new(Mutex::new(0)),
+            retry_final_once: false,
+            rejected_final: false,
+            ambiguous_final: false,
+            commit_attempts: Arc::new(Mutex::new(0)),
+            retry_commit_once: false,
+            invalid_commit_once: false,
+            cleanup_retry_once: false,
+            abort_cleanup_retry_once: false,
+            abort_calls: Arc::new(Mutex::new(0)),
+            preview_message_id: None,
+            expires_without_refresh: false,
+        };
+        let (drafter, sink) = Drafter::snapshots(
+            backend,
+            NoopLimiter,
+            DraftConfig {
+                coalesce_window: Duration::from_millis(1),
+                min_update_interval: Duration::from_millis(1),
+                ..DraftConfig::default()
+            },
+        )
+        .unwrap();
+
+        sink.update("state".to_owned()).unwrap();
+        // Let the coalesce window elapse so the worker attempts the
+        // preview (flush would force an immediate second attempt past
+        // the retry gate).
+        tokio::time::advance(Duration::from_millis(2)).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(previews.lock().unwrap().len(), 1, "first attempt ran and failed");
+
+        // The absurd RetryAfter saturates to the 24h cap: no retry just
+        // before the cap, retry once past it — and no panic anywhere.
+        tokio::time::advance(Duration::from_secs(60 * 60 * 23)).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(previews.lock().unwrap().len(), 1);
+        tokio::time::advance(Duration::from_secs(60 * 60 * 2)).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(previews.lock().unwrap().len(), 2, "retry ran after the saturated cap");
+        let _ = drafter.abort().await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn terminal_absurd_retry_after_is_bounded_by_operation_deadline() {
+        let abort_calls = Arc::new(Mutex::new(0));
+        let backend = ClassifiedBackend {
+            previews: Arc::new(Mutex::new(Vec::new())),
+            update_calls: 0,
+            fail_update_at: None,
+            fail_update_with_retry_after: false,
+            retry_after_delay: Duration::MAX,
+            final_attempts: Arc::new(Mutex::new(0)),
+            retry_final_once: true,
+            rejected_final: false,
+            ambiguous_final: false,
+            commit_attempts: Arc::new(Mutex::new(0)),
+            retry_commit_once: false,
+            invalid_commit_once: false,
+            cleanup_retry_once: false,
+            abort_cleanup_retry_once: false,
+            abort_calls: Arc::clone(&abort_calls),
+            preview_message_id: None,
+            expires_without_refresh: false,
+        };
+        let (drafter, _sink) = Drafter::snapshots(
+            backend,
+            NoopLimiter,
+            DraftConfig {
+                request_timeout: Duration::from_secs(1),
+                terminal_timeout: Duration::from_millis(10),
+                ..DraftConfig::default()
+            },
+        )
+        .unwrap();
+
+        let finish = tokio::spawn(async move { drafter.finish("final".to_owned()).await });
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        // The operation deadline (10ms), not the saturated retry cap,
+        // bounds the terminal operation: it finishes promptly with
+        // DeadlineExceeded and still runs cleanup, without panicking.
+        tokio::time::advance(Duration::from_millis(10)).await;
+        let result = finish.await.unwrap();
         assert!(matches!(
             result,
             Err(DraftFinishError::DeadlineExceeded { delivery: DeliveryCertainty::Rejected })
@@ -2976,6 +3103,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -3021,6 +3150,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -3068,6 +3199,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -3101,6 +3234,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::clone(&commit_attempts),
@@ -3136,6 +3271,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: false,
             commit_attempts: Arc::clone(&commit_attempts),
@@ -3178,6 +3315,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: true,
             ambiguous_final: false,
             commit_attempts: Arc::new(Mutex::new(0)),
@@ -3213,6 +3352,8 @@ mod tests {
             fail_update_at: None,
             final_attempts: Arc::clone(&final_attempts),
             retry_final_once: false,
+            retry_after_delay: Duration::from_millis(20),
+            fail_update_with_retry_after: false,
             rejected_final: false,
             ambiguous_final: true,
             commit_attempts: Arc::new(Mutex::new(0)),

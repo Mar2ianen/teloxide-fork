@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Serializing a manually constructed `SuggestedPostPaid` with a negative
+  TON amount now fails with the same error as decoding it, instead of
+  emitting undecodable wire bytes. Valid amounts are unchanged.
 
 - `BotCommands` derives parse generic command enums without colliding with
   caller-selected generic parameter names.

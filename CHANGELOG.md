@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
-
+- Outbound candidate-heap stale accounting is now a documented\n  conservative compaction trigger with exact recounting at rebuild,\n  instead of undefined counter drift.\n
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies

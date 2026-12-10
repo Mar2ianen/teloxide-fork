@@ -766,3 +766,184 @@ async fn unfinished_map_returns_public_multipart_error() {
         assert!(error.to_string().contains("map ended before the pending key's value"));
     }
 }
+
+/// Parts by (name, filename, contents), allowing duplicate names.
+fn raw_parts(body: &[u8], boundary: &str) -> Vec<(String, String, Vec<u8>)> {
+    // Byte-level framing: split on the delimiter bytes, then remove
+    // exactly one framing CRLF after the delimiter and one before the
+    // next delimiter. Part bodies are never decoded as text, so binary
+    // payloads (including contents ending in CRLF or `--`) survive
+    // exactly; only the ASCII header block is interpreted.
+    let delimiter = format!("--{boundary}").into_bytes();
+    let mut segments: Vec<&[u8]> = Vec::new();
+    let mut start = 0;
+    while let Some(pos) =
+        body[start..].windows(delimiter.len()).position(|window| window == delimiter.as_slice())
+    {
+        segments.push(&body[start..start + pos]);
+        start += pos + delimiter.len();
+    }
+    segments.push(&body[start..]);
+
+    let mut parts = Vec::new();
+    for segment in segments.iter().skip(1) {
+        // The closing delimiter is followed by `--`.
+        if segment.starts_with(b"--") {
+            break;
+        }
+        let segment = segment.strip_prefix(b"\r\n").expect("framing CRLF after delimiter");
+        let segment = segment.strip_suffix(b"\r\n").expect("framing CRLF before next delimiter");
+        let header_end =
+            segment.windows(4).position(|window| window == b"\r\n\r\n").expect("multipart headers");
+        let headers = std::str::from_utf8(&segment[..header_end]).expect("ASCII headers");
+        let field = |key: &str| {
+            headers
+                .split("; ")
+                .find_map(|item| {
+                    item.strip_prefix(key).and_then(|v| v.strip_suffix('"')).map(str::to_owned)
+                })
+                .unwrap_or_default()
+        };
+        parts.push((field("name=\""), field("filename=\""), segment[header_end + 4..].to_vec()));
+    }
+    parts
+}
+
+/// Asserts every `attach://` reference in the media JSON resolves to a
+/// file part with the same name (multiset equality), rather than mere
+/// counts matching.
+fn assert_attach_ids_match_parts(ids: &[String], parts: &[(String, String, Vec<u8>)]) {
+    let mut expected: Vec<&str> = ids.iter().map(String::as_str).collect();
+    let mut actual: Vec<&str> = parts
+        .iter()
+        .filter(|(name, _, _)| name != "media" && name != "chat_id")
+        .map(|(name, _, _)| name.as_str())
+        .collect();
+    expected.sort_unstable();
+    actual.sort_unstable();
+    assert_eq!(expected, actual, "attach ids must match part names exactly");
+}
+
+async fn media_group_wire(files: Vec<InputFile>) -> (Vec<String>, Vec<(String, String, Vec<u8>)>) {
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaPhoto},
+    };
+
+    let payload = SendMediaGroup::new(
+        ChatId(1),
+        files.into_iter().map(|file| InputMedia::Photo(InputMediaPhoto::new(file))),
+    );
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = raw_parts(&body, &boundary);
+    let media = parts.iter().find(|(name, _, _)| name == "media").expect("media part");
+    let media_json: Value = serde_json::from_slice(&media.2).unwrap();
+    let mut ids = Vec::new();
+    collect_attach_ids(&media_json, &mut ids);
+    (ids, parts)
+}
+
+fn file_parts(parts: &[(String, String, Vec<u8>)]) -> Vec<&(String, String, Vec<u8>)> {
+    parts.iter().filter(|(name, _, _)| name != "media" && name != "chat_id").collect()
+}
+
+#[tokio::test]
+async fn clone_before_id_initialization_gets_independent_attachment() {
+    let file = InputFile::memory(&b"same-bytes"[..]).file_name("a.bin");
+    let clone = file.clone();
+    let (ids, parts) = media_group_wire(vec![file, clone]).await;
+    assert_attach_ids_match_parts(&ids, &parts);
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1], "pre-init clones are independent attachments");
+    let files = file_parts(&parts);
+    assert_eq!(files.len(), 2);
+    assert_ne!(files[0].0, files[1].0);
+    assert_eq!(files[0].2, b"same-bytes");
+    assert_eq!(files[1].2, b"same-bytes");
+}
+
+#[tokio::test]
+async fn clone_after_id_initialization_shares_attachment_identity() {
+    let file = InputFile::memory(&b"same-bytes"[..]).file_name("a.bin");
+    // First use initializes the lazy attachment id (as a prior
+    // serialization would).
+    let _ = file.id();
+    // An explicit filename override does not change identity.
+    let clone = file.clone().file_name("other.bin");
+    let (ids, parts) = media_group_wire(vec![file, clone]).await;
+    assert_attach_ids_match_parts(&ids, &parts);
+    assert_eq!(ids.len(), 2);
+    assert_eq!(ids[0], ids[1], "post-init clones share the attachment id");
+    let files = file_parts(&parts);
+    assert_eq!(files.len(), 2);
+    // Two parts under the shared name, with identical content (shared
+    // identity can only arise from a shared inner source) but the
+    // respective filename metadata.
+    assert_eq!(files[0].0, files[1].0);
+    assert_eq!(files[0].2, files[1].2);
+    let mut filenames: Vec<&str> = files.iter().map(|part| part.1.as_str()).collect();
+    filenames.sort_unstable();
+    assert_eq!(filenames, ["a.bin", "other.bin"]);
+}
+
+#[tokio::test]
+async fn distinct_instances_never_share_attachment_identity() {
+    // Identical bytes and filename in distinct instances are independent
+    // attachments (no content-based deduplication).
+    let first = InputFile::memory(&b"same-bytes"[..]).file_name("a.bin");
+    let second = InputFile::memory(&b"same-bytes"[..]).file_name("a.bin");
+    let (ids, parts) = media_group_wire(vec![first, second]).await;
+    assert_attach_ids_match_parts(&ids, &parts);
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    assert_eq!(file_parts(&parts).len(), 2);
+}
+
+#[tokio::test]
+async fn owned_path_preserves_clone_before_init_independence() {
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaPhoto},
+    };
+
+    let file = InputFile::memory(&b"owned-bytes"[..]).file_name("owned.bin");
+    let clone = file.clone();
+    let mut payload = SendMediaGroup::new(
+        ChatId(1),
+        [file, clone].into_iter().map(|file| InputMedia::Photo(InputMediaPhoto::new(file))),
+    );
+    let form = super::to_form(&mut payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = raw_parts(&body, &boundary);
+    let media = parts.iter().find(|(name, _, _)| name == "media").expect("media part");
+    let media_json: Value = serde_json::from_slice(&media.2).unwrap();
+    let mut ids = Vec::new();
+    collect_attach_ids(&media_json, &mut ids);
+    assert_eq!(ids.len(), 2);
+    assert_ne!(ids[0], ids[1]);
+    let files = file_parts(&parts);
+    assert_eq!(files.len(), 2);
+    assert!(files.iter().all(|part| part.2 == b"owned-bytes"));
+}
+
+#[tokio::test]
+async fn binary_payloads_ending_in_crlf_or_dashes_survive_byte_framing() {
+    // Byte-level framing must preserve contents that end with framing-
+    // like suffixes (and non-UTF-8 bytes) exactly.
+    let first = InputFile::memory(&b"data\r\n--"[..]).file_name("first.bin");
+    let second = InputFile::memory(&b"data\r\n\xff\xfe"[..]).file_name("second.bin");
+    let (ids, parts) = media_group_wire(vec![first, second]).await;
+    assert_attach_ids_match_parts(&ids, &parts);
+    let files = file_parts(&parts);
+    assert_eq!(files.len(), 2);
+    let mut contents: Vec<&[u8]> = files.iter().map(|part| part.2.as_slice()).collect();
+    contents.sort_unstable();
+    assert_eq!(contents, [&b"data\r\n--"[..], &b"data\r\n\xff\xfe"[..]]);
+}

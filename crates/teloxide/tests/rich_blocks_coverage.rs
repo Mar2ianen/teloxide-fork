@@ -4,7 +4,7 @@
 //! in first/middle/last tag positions, plus HTML/Markdown source arms and
 //! negative discriminator fixtures.
 
-use serde::{Serialize, Serializer, ser::SerializeMap};
+use serde::{ser::SerializeMap, Serialize, Serializer};
 use teloxide::types::{
     InputFile, InputMediaAnimation, InputMediaAudio, InputMediaDocument, InputMediaPhoto,
     InputMediaVideo, InputMediaVoiceNote, InputMessageContent, InputRichBlock,
@@ -346,9 +346,8 @@ fn every_tag_decodes_with_type_key_first_middle_and_last() {
             let mut fields = ordinary.clone();
             fields.insert(pos, tag);
             let wire = serde_json::to_string(&with_ordered_block(&fields)).unwrap();
-            let decoded: InputMessageContent = serde_json::from_str(&wire).unwrap_or_else(|e| {
-                panic!("tag {} pos {pos}: {e}: {wire}", block_tag(&block))
-            });
+            let decoded: InputMessageContent = serde_json::from_str(&wire)
+                .unwrap_or_else(|e| panic!("tag {} pos {pos}: {e}: {wire}", block_tag(&block)));
             assert_eq!(decoded, expected, "tag {} pos {pos}", block_tag(&block));
 
             #[cfg(feature = "cbor-serializer")]

@@ -2022,12 +2022,19 @@ impl SchedulerState {
                 if remove_chat_window {
                     self.chat_window_sets.remove(chat);
                 }
-                if self
+                let remove_class_chat_window = self
                     .class_chat_window_sets
                     .get_mut(&(chat.clone(), in_flight.class))
-                    .is_some_and(|windows| windows.refund(now, job, in_flight.weight))
-                {
-                    refunded_windows.push(WindowRef::ClassChat(chat.clone(), in_flight.class));
+                    .is_some_and(|windows| {
+                        let refunded = windows.refund(now, job, in_flight.weight);
+                        if refunded {
+                            refunded_windows
+                                .push(WindowRef::ClassChat(chat.clone(), in_flight.class));
+                        }
+                        windows.is_idle(now)
+                    });
+                if remove_class_chat_window {
+                    self.class_chat_window_sets.remove(&(chat.clone(), in_flight.class));
                 }
             }
             for window in refunded_windows {
@@ -2293,6 +2300,11 @@ impl SchedulerState {
 
     fn prune_idle_chat_windows(&mut self, now: Instant) {
         self.chat_window_sets.retain(|_, set| !set.is_idle(now));
+        // Class-specific chat windows follow the same lifecycle (#350):
+        // reclaim them once their debit history has expired, instead of
+        // retaining per-(chat, class) state indefinitely. `is_idle`
+        // prunes expired history first, so live budget is preserved.
+        self.class_chat_window_sets.retain(|_, set| !set.is_idle(now));
     }
 
     /// The earliest moment at which something may become grantable: the
@@ -4958,5 +4970,80 @@ mod tests {
         let next =
             fifo(&mut s, meta(OutboundScope::Chat(chat), None, OutboundPriority::NORMAL), later);
         assert_eq!(jobs(&s.grant_ready(later)), vec![next]);
+    }
+    #[test]
+    fn idle_class_chat_windows_are_reclaimed_like_ordinary_ones() {
+        let class = OutboundClass::new(3);
+        let mut s = SchedulerState::new_with_class_limits(
+            limits(100),
+            OutboundClassLimits {
+                global: vec![],
+                chat: vec![OutboundClassWindowLimit::new(class, 1, Duration::from_secs(60))],
+            },
+            aging(),
+        )
+        .unwrap();
+        let t0 = base();
+        let key = (OutboundChatKey::id(1), class);
+        let scoped = |priority| {
+            meta_with_class(OutboundScope::Chat(OutboundChatKey::id(1)), None, priority, 3)
+        };
+        let a = fifo(&mut s, scoped(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        assert!(s.class_chat_window_sets.contains_key(&key));
+
+        // Live debit history is preserved: a second job in the same
+        // chat/class stays blocked for the whole 60s window, across
+        // ordinary polls that prune idle state.
+        let b = fifo(&mut s, scoped(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0 + Duration::from_secs(59)).is_empty());
+        assert!(s.class_chat_window_sets.contains_key(&key));
+
+        // After expiry the set is reclaimed by the same prune path as
+        // ordinary chat windows, and the queued job is admitted.
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(61))), vec![b]);
+        // (B's own grant re-creates the set with fresh history; complete
+        // it as a no-request refund-adjacent success and let the window
+        // expire again.)
+        assert!(s.class_chat_window_sets.contains_key(&key));
+        assert!(s.grant_ready(t0 + Duration::from_secs(122)).is_empty());
+        assert!(
+            !s.class_chat_window_sets.contains_key(&key),
+            "expired class chat window reclaimed"
+        );
+        assert!(!s.chat_window_sets.contains_key(&OutboundChatKey::id(1)));
+    }
+
+    #[test]
+    fn class_chat_window_is_removed_on_idle_refund_completion() {
+        let class = OutboundClass::new(3);
+        let mut s = SchedulerState::new_with_class_limits(
+            limits(100),
+            OutboundClassLimits {
+                global: vec![],
+                chat: vec![OutboundClassWindowLimit::new(class, 1, Duration::from_secs(60))],
+            },
+            aging(),
+        )
+        .unwrap();
+        let t0 = base();
+        let key = (OutboundChatKey::id(1), class);
+        let a = fifo(
+            &mut s,
+            meta_with_class(
+                OutboundScope::Chat(OutboundChatKey::id(1)),
+                None,
+                OutboundPriority::NORMAL,
+                3,
+            ),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        assert!(s.class_chat_window_sets.contains_key(&key));
+        // A NoRequest completion refunds the debit; with no history left
+        // the class set is removed immediately, like the ordinary set.
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+        assert!(!s.class_chat_window_sets.contains_key(&key));
+        assert!(!s.chat_window_sets.contains_key(&OutboundChatKey::id(1)));
     }
 }

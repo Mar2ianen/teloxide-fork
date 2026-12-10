@@ -382,7 +382,7 @@ fn malformed_widget_input_never_falls_back_to_another_message_shape() {
 #[test]
 fn unique_gift_theme_and_external_widget_reply_decode() {
     let sticker = json!({"file_id":"file","file_unique_id":"unique","type":"regular","width":1,"height":1,"is_animated":false,"is_video":false,"file_size":1,"needs_repainting":false,"premium_animation":null});
-    let gift = json!({"base_name":"Gift","name":"Gift-1","number":1,"model":{"name":"Model","sticker":sticker,"rarity_per_mille":1},"symbol":{"name":"Symbol","sticker":sticker,"rarity_per_mille":1},"backdrop":{"name":"Backdrop","rarity_per_mille":1,"colors":{"center_color":1,"edge_color":2,"symbol_color":3,"text_color":4}}});
+    let gift = json!({"base_name":"Gift","gift_id":"gift-1","name":"Gift-1","number":1,"model":{"name":"Model","sticker":sticker,"rarity_per_mille":1},"symbol":{"name":"Symbol","sticker":sticker,"rarity_per_mille":1},"backdrop":{"name":"Backdrop","rarity_per_mille":1,"colors":{"center_color":1,"edge_color":2,"symbol_color":3,"text_color":4}}});
     let theme: ChatShareTheme = round_trip(json!({"type":"unique_gift","gift":gift}));
     assert!(matches!(theme, ChatShareTheme::UniqueGift(_)));
     let reply:ExternalReplyInfo=serde_json::from_value(json!({"origin":{"type":"user","date":0,"sender_user":{"id":7,"is_bot":false,"first_name":"User"}},"widget":{"html":"<p>Widget</p>"}})).unwrap();

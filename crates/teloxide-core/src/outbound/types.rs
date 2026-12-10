@@ -359,6 +359,10 @@ pub enum SchedulerConfigError {
     ZeroWindowCapacity,
     /// A window with zero duration never expires its history.
     ZeroWindowDuration,
+    /// A window duration whose deadline is not representable from the
+    /// current instant (`now + window` overflows `Instant`): admitting
+    /// it would panic or silently reset the budget at the boundary.
+    UnrepresentableWindowDuration,
     /// An aging quantum of zero would divide by zero.
     ZeroAgingQuantum,
     /// `max_boost` cannot lift a [`OutboundPriority::LOWEST`] job to
@@ -387,6 +391,9 @@ impl std::fmt::Display for SchedulerConfigError {
             Self::ZeroWindowDuration => {
                 f.write_str("outbound windows must have a positive duration")
             }
+            Self::UnrepresentableWindowDuration => f.write_str(
+                "outbound window duration is not representable from the current instant",
+            ),
             Self::ZeroAgingQuantum => f.write_str("outbound aging quantum must be positive"),
             Self::AgingCannotReachHighest { max_boost } => {
                 write!(f, "outbound aging max_boost {max_boost} cannot reach the highest priority")

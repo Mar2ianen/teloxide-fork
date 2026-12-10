@@ -43,7 +43,7 @@ jobs:
   # Depends on all action that are required for a "successful" CI run.
   ci-pass:
     name: CI succeeded
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     if: always()
 
     needs:

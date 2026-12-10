@@ -28,6 +28,77 @@ pub struct Renderer<'a> {
     passthrough_entities: Vec<&'a MEK>,
 }
 
+/// Why [`Renderer::try_new`] rejected the entities.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InvalidEntityRange {
+    /// `offset + length` overflowed `usize` for this entity.
+    Overflow {
+        /// Index of the offending entity in the input slice.
+        entity_index: usize,
+    },
+    /// The entity range ends past the text's UTF-16 length.
+    OutOfBounds {
+        /// Index of the offending entity in the input slice.
+        entity_index: usize,
+        /// UTF-16 offset of the entity.
+        offset: usize,
+        /// UTF-16 length of the entity.
+        length: usize,
+        /// UTF-16 length of the text.
+        text_utf16_len: usize,
+    },
+    /// The entity range is empty (`length == 0`): the supported domain
+    /// for checked construction is non-empty semantic intervals only
+    /// (a zero-length range would emit end-before-start markup).
+    ZeroLength {
+        /// Index of the offending entity in the input slice.
+        entity_index: usize,
+    },
+    /// An endpoint (offset or offset+length) splits a surrogate pair:
+    /// it is not a Unicode scalar boundary, so the requested semantic
+    /// interval cannot be represented.
+    SplitScalar {
+        /// Index of the offending entity in the input slice.
+        entity_index: usize,
+        /// The offending UTF-16 endpoint.
+        boundary: usize,
+    },
+    /// A text-mention user id outside the positive Telegram id domain.
+    InvalidTextMentionUser {
+        /// Index of the offending entity in the input slice.
+        entity_index: usize,
+        /// The invalid user id (zero).
+        user_id: u64,
+    },
+}
+
+impl std::fmt::Display for InvalidEntityRange {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Overflow { entity_index } => {
+                write!(f, "entity {entity_index} range overflows usize")
+            }
+            Self::OutOfBounds { entity_index, offset, length, text_utf16_len } => write!(
+                f,
+                "entity {entity_index} range {offset}..{} is outside text of UTF-16 length \
+                 {text_utf16_len}",
+                offset.saturating_add(*length),
+            ),
+            Self::ZeroLength { entity_index } => {
+                write!(f, "entity {entity_index} has zero length")
+            }
+            Self::SplitScalar { entity_index, boundary } => {
+                write!(f, "entity {entity_index} endpoint {boundary} splits a surrogate pair")
+            }
+            Self::InvalidTextMentionUser { entity_index, user_id } => {
+                write!(f, "entity {entity_index} has non-positive text-mention user id {user_id}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for InvalidEntityRange {}
+
 impl<'a> Renderer<'a> {
     /// Creates a new [`Renderer`] instance with given text and message
     /// entities.
@@ -37,6 +108,13 @@ impl<'a> Renderer<'a> {
     /// - `text`: The input text to be parsed.
     /// - `entities`: The message entities (formatting, links, etc.) to be
     ///   applied to the text.
+    ///
+    /// Entities are assumed to be in range for `text` (as they are when
+    /// they come from Telegram): offsets/lengths are UTF-16 positions and
+    /// text-mention user ids are positive. Out-of-range values do not
+    /// panic (arithmetic saturates and late tags flush at the end), but
+    /// they can produce incorrect markup; use [`Renderer::try_new`] when
+    /// entities may be invalid.
     #[must_use]
     pub fn new(text: &'a str, entities: &'a [MessageEntity]) -> Self {
         // get the needed size for the new tags that we want to parse from entities
@@ -107,12 +185,67 @@ impl<'a> Renderer<'a> {
                 }
             }
 
-            tags.push(Tag::end(kind, entity.offset + entity.length, index));
+            tags.push(Tag::end(kind, entity.offset.saturating_add(entity.length), index));
         }
 
         tags.sort_unstable_by(|left, right| left.cmp_position(right, entities));
 
         Self { text, tags, passthrough_entities }
+    }
+
+    /// Creates a new [`Renderer`] instance after validating entity
+    /// ranges and text-mention user ids.
+    ///
+    /// Validation domain: every entity is a non-empty interval whose
+    /// `offset + length` (checked, no overflow) lies within the UTF-16
+    /// length of `text`, whose endpoints are Unicode scalar boundaries
+    /// (never inside a surrogate pair), and every `TextMention` user id
+    /// is nonzero. Valid inputs behave exactly as [`Renderer::new`].
+    pub fn try_new(
+        text: &'a str,
+        entities: &'a [MessageEntity],
+    ) -> Result<Self, InvalidEntityRange> {
+        let units: Vec<u16> = text.encode_utf16().collect();
+        let text_utf16_len = units.len();
+        // A UTF-16 index is a scalar boundary unless it falls between a
+        // high surrogate and its following low surrogate.
+        let is_scalar_boundary = |index: usize| {
+            index == 0
+                || index == text_utf16_len
+                || !(matches!(units[index - 1], 0xD800..=0xDBFF)
+                    && matches!(units[index], 0xDC00..=0xDFFF))
+        };
+        for (entity_index, entity) in entities.iter().enumerate() {
+            if entity.length == 0 {
+                return Err(InvalidEntityRange::ZeroLength { entity_index });
+            }
+            let end = entity
+                .offset
+                .checked_add(entity.length)
+                .ok_or(InvalidEntityRange::Overflow { entity_index })?;
+            if end > text_utf16_len {
+                return Err(InvalidEntityRange::OutOfBounds {
+                    entity_index,
+                    offset: entity.offset,
+                    length: entity.length,
+                    text_utf16_len,
+                });
+            }
+            for boundary in [entity.offset, end] {
+                if !is_scalar_boundary(boundary) {
+                    return Err(InvalidEntityRange::SplitScalar { entity_index, boundary });
+                }
+            }
+            if let MEK::TextMention { user } = &entity.kind {
+                if user.id.0 == 0 {
+                    return Err(InvalidEntityRange::InvalidTextMentionUser {
+                        entity_index,
+                        user_id: user.id.0,
+                    });
+                }
+            }
+        }
+        Ok(Self::new(text, entities))
     }
 
     /// Returns entities whose semantic kind is preserved only as visible text.
@@ -426,5 +559,108 @@ mod test {
             "[link](https://example.com/a\\)?x=1&y=2) \
              ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
         );
+    }
+    fn user_json(id: u64) -> teloxide_core::types::User {
+        serde_json::from_value(serde_json::json!({
+            "id": id, "is_bot": false, "first_name": "User"
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn try_new_accepts_valid_entities() {
+        let entities = [MessageEntity { kind: MEK::Bold, offset: 0, length: 4 }];
+        let renderer = Renderer::try_new("Bold", &entities).unwrap();
+        assert_eq!(renderer.as_html(), Renderer::new("Bold", &entities).as_html());
+    }
+
+    #[test]
+    fn try_new_rejects_out_of_bounds_and_overflow() {
+        // Offset beyond the text.
+        let entities = [MessageEntity { kind: MEK::Bold, offset: 5, length: 1 }];
+        assert!(matches!(
+            Renderer::try_new("Bold", &entities),
+            Err(InvalidEntityRange::OutOfBounds { entity_index: 0, .. })
+        ));
+        // Length running past the end.
+        let entities = [MessageEntity { kind: MEK::Bold, offset: 2, length: 3 }];
+        assert!(matches!(
+            Renderer::try_new("Bold", &entities),
+            Err(InvalidEntityRange::OutOfBounds { entity_index: 0, .. })
+        ));
+        // offset + length overflow.
+        let entities = [MessageEntity { kind: MEK::Bold, offset: usize::MAX, length: 1 }];
+        assert!(matches!(
+            Renderer::try_new("Bold", &entities),
+            Err(InvalidEntityRange::Overflow { entity_index: 0 })
+        ));
+        // UTF-16 length is the domain: "é" is one UTF-16 unit, "😀" is two.
+        let entities = [MessageEntity { kind: MEK::Bold, offset: 0, length: 2 }];
+        assert!(Renderer::try_new("é", &entities).is_err());
+        assert!(Renderer::try_new("😀", &entities).is_ok());
+    }
+
+    #[test]
+    fn try_new_rejects_zero_text_mention_user() {
+        let entities =
+            [MessageEntity { kind: MEK::TextMention { user: user_json(0) }, offset: 0, length: 4 }];
+        assert!(matches!(
+            Renderer::try_new("Bold", &entities),
+            Err(InvalidEntityRange::InvalidTextMentionUser { entity_index: 0, user_id: 0 })
+        ));
+    }
+
+    #[test]
+    fn new_does_not_panic_on_zero_user_or_overflowing_length() {
+        // Capacity sizing used `ilog10(0)` (panic) and end offsets used
+        // unchecked addition (panic on overflow in debug). Both are now
+        // arithmetic-safe in the infallible constructor.
+        let mention =
+            [MessageEntity { kind: MEK::TextMention { user: user_json(0) }, offset: 0, length: 4 }];
+        let html = Renderer::new("Bold", &mention).as_html();
+        assert!(html.contains("tg://user?id=0"), "{html}");
+
+        let huge = [MessageEntity { kind: MEK::Bold, offset: 0, length: usize::MAX }];
+        let html = Renderer::new("Bold", &huge).as_html();
+        assert!(html.contains("Bold"), "{html}");
+    }
+
+    #[test]
+    fn try_new_enforces_scalar_boundaries_and_nonempty_ranges() {
+        // Every (offset, end) pair over representative texts: acceptance
+        // must be exactly "non-empty interval with both endpoints on
+        // Unicode scalar boundaries". This covers BMP ("é"), astral
+        // ("😀", two UTF-16 units) and mixed content exhaustively.
+        for text in ["a", "é", "😀", "a😀bé", "é😀x"] {
+            let units: Vec<u16> = text.encode_utf16().collect();
+            let boundaries: Vec<usize> = (0..=units.len())
+                .filter(|&index| {
+                    index == 0
+                        || index == units.len()
+                        || !(matches!(units[index - 1], 0xD800..=0xDBFF)
+                            && matches!(units[index], 0xDC00..=0xDFFF))
+                })
+                .collect();
+            for offset in 0..=units.len() {
+                for length in 0..=(units.len() - offset) {
+                    let entities = [MessageEntity { kind: MEK::Bold, offset, length }];
+                    let result = Renderer::try_new(text, &entities);
+                    let expected_ok = length > 0
+                        && boundaries.contains(&offset)
+                        && boundaries.contains(&(offset + length));
+                    assert_eq!(
+                        result.is_ok(),
+                        expected_ok,
+                        "text={text:?} offset={offset} length={length}"
+                    );
+                    if length == 0 && !expected_ok {
+                        assert!(matches!(
+                            result,
+                            Err(InvalidEntityRange::ZeroLength { entity_index: 0 })
+                        ));
+                    }
+                }
+            }
+        }
     }
 }

@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Renderer computes blockquote newline boundaries in one pass instead
+  of rescanning the text prefix per quote (measured ~100x on
+  quote-heavy long texts, identical output).
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

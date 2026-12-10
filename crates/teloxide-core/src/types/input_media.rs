@@ -850,66 +850,30 @@ impl From<InputMedia> for InputFile {
 impl InputMedia {
     /// Returns an iterator of all files in this input media.
     pub(crate) fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Photo(media) => files.push(&media.media),
-            Self::LivePhoto(media) => {
-                files.push(&media.media);
-                files.push(&media.photo);
-            }
-            Self::Document(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Audio(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
-            }
-        }
-
-        files.into_iter()
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&media.media, None, None),
+            Self::LivePhoto(media) => (&media.media, Some(&media.photo), None),
+            Self::Document(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Audio(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Animation(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Video(media) => (&media.media, media.thumbnail.as_ref(), media.cover.as_ref()),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 
     /// Returns an iterator of all mutable files in this input media.
     pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Photo(media) => files.push(&mut media.media),
-            Self::LivePhoto(media) => {
-                files.push(&mut media.media);
-                files.push(&mut media.photo);
-            }
-            Self::Document(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Audio(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&mut media.media, None, None),
+            Self::LivePhoto(media) => (&mut media.media, Some(&mut media.photo), None),
+            Self::Document(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Audio(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Animation(media) => (&mut media.media, media.thumbnail.as_mut(), None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (&mut media.media, media.thumbnail.as_mut(), media.cover.as_mut())
             }
-        }
-
-        files.into_iter()
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 }
 
@@ -929,6 +893,25 @@ mod tests {
 
         assert_eq!(video.files().count(), 3);
         assert_eq!(video.files_mut().count(), 3);
+    }
+
+    #[test]
+    fn files_counts_omit_absent_thumbnail_and_cover() {
+        let mut video = InputMedia::Video(InputMediaVideo::new(local_file()));
+        assert_eq!(video.files().count(), 1);
+        assert_eq!(video.files_mut().count(), 1);
+
+        let mut video = InputMedia::Video(InputMediaVideo::new(local_file()).cover(local_file()));
+        assert_eq!(video.files().count(), 2);
+        assert_eq!(video.files_mut().count(), 2);
+
+        let mut document = InputMedia::Document(InputMediaDocument::new(local_file()));
+        assert_eq!(document.files().count(), 1);
+        assert_eq!(document.files_mut().count(), 1);
+
+        let mut photo = InputMedia::Photo(InputMediaPhoto::new(local_file()));
+        assert_eq!(photo.files().count(), 1);
+        assert_eq!(photo.files_mut().count(), 1);
     }
 
     #[test]
@@ -1031,5 +1014,37 @@ mod tests {
 
         let actual_json = serde_json::to_string(&video).unwrap();
         assert_eq!(expected_json, actual_json);
+    }
+
+    #[test]
+    fn files_visit_distinct_files_in_field_order() {
+        fn named(name: &str) -> InputFile {
+            InputFile::memory(vec![1_u8]).file_name(name.to_owned())
+        }
+        let (m, t, c) = (named("m"), named("t"), named("c"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut video = InputMedia::Video(InputMediaVideo::new(m).thumbnail(t).cover(c));
+        let ids =
+            |media: &InputMedia| media.files().map(|file| file.id().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ids(&video), expected);
+        assert_eq!(video.files_mut().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+
+        // Mutable traversal reaches the same slots: replacing the second
+        // file changes only the thumbnail identity.
+        *video.files_mut().nth(1).unwrap() = InputFile::file_id("changed".into());
+        let after = ids(&video);
+        assert_eq!(after[0], expected[0]);
+        assert_ne!(after[1], expected[1]);
+        assert_eq!(after[2], expected[2]);
+
+        let (m, t) = (named("m"), named("t"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned()];
+        let document = InputMedia::Document(InputMediaDocument::new(m).thumbnail(t));
+        assert_eq!(ids(&document), expected);
+
+        let (m, p) = (named("m"), named("p"));
+        let expected = vec![m.id().to_owned(), p.id().to_owned()];
+        let live = InputMedia::LivePhoto(InputMediaLivePhoto::new(m, p));
+        assert_eq!(ids(&live), expected);
     }
 }

@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Media file traversal (`InputMedia`, poll media, rich media content)
+  no longer allocates a temporary `Vec` per media object; iterators are
+  built from bounded chains like paid media already did.
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

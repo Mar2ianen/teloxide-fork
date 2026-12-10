@@ -312,55 +312,29 @@ rich_tagged_input! {
 
 impl InputRichMessageMediaContent {
     fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-        match self {
-            Self::Photo(media) => files.push(&media.media),
-            Self::Audio(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Document(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
-            }
-            Self::VoiceNote(media) => files.push(&media.media),
-        }
-        files.into_iter()
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&media.media, None, None),
+            Self::Audio(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Document(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Animation(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Video(media) => (&media.media, media.thumbnail.as_ref(), media.cover.as_ref()),
+            Self::VoiceNote(media) => (&media.media, None, None),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 
     fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-        match self {
-            Self::Photo(media) => files.push(&mut media.media),
-            Self::Audio(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Document(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&mut media.media, None, None),
+            Self::Audio(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Document(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Animation(media) => (&mut media.media, media.thumbnail.as_mut(), None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (&mut media.media, media.thumbnail.as_mut(), media.cover.as_mut())
             }
-            Self::VoiceNote(media) => files.push(&mut media.media),
-        }
-        files.into_iter()
+            Self::VoiceNote(media) => (&mut media.media, None, None),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 }
 
@@ -1036,5 +1010,28 @@ mod tests {
             .unwrap();
             assert_eq!(value.draft_id, 42);
         }
+    }
+
+    #[test]
+    fn rich_media_content_files_visit_distinct_files_in_field_order() {
+        let (m, t, c) = (
+            InputFile::memory(vec![1_u8]).file_name("m"),
+            InputFile::memory(vec![2_u8]).file_name("t"),
+            InputFile::memory(vec![3_u8]).file_name("c"),
+        );
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut content =
+            InputRichMessageMediaContent::Video(InputMediaVideo::new(m).thumbnail(t).cover(c));
+        assert_eq!(content.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+        *content.files_mut().nth(1).unwrap() = InputFile::file_id("changed".into());
+        let after: Vec<_> = content.files().map(|f| f.id().to_owned()).collect();
+        assert_eq!(after[0], expected[0]);
+        assert_ne!(after[1], expected[1]);
+        assert_eq!(after[2], expected[2]);
+
+        let voice_file = InputFile::memory(vec![4_u8]).file_name("v");
+        let expected = vec![voice_file.id().to_owned()];
+        let voice = InputRichMessageMediaContent::VoiceNote(InputMediaVoiceNote::new(voice_file));
+        assert_eq!(voice.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
     }
 }

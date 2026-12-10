@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Drafter rate limiter saturates absurd intervals/penalties instead of
+  panicking inside the locked admission transition (no partial commits,
+  no poisoned state).
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

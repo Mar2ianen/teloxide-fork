@@ -234,7 +234,23 @@ pub struct InProcessRateLimiter {
     global_interval: Duration,
 }
 
+/// `now + duration` saturating at the farthest representable instant
+/// near `now` (same policy as the draft machine's `instant_after` in
+/// #337): absurd intervals/penalties saturate one day out instead of
+/// panicking inside a locked state transition and poisoning the mutex.
+fn saturating_deadline(now: Instant, duration: Duration) -> Instant {
+    now.checked_add(duration)
+        .or_else(|| now.checked_add(Duration::from_secs(60 * 60 * 24)))
+        .unwrap_or(now)
+}
+
 impl InProcessRateLimiter {
+    /// Creates a limiter with the given per-chat and global minimum
+    /// intervals between admissions.
+    ///
+    /// Absurdly large intervals are not rejected (the constructor is
+    /// infallible by design); deadlines computed from them saturate
+    /// instead of panicking — see `saturating_deadline`.
     #[must_use]
     pub fn new(per_chat_interval: Duration, global_interval: Duration) -> Self {
         Self {
@@ -297,9 +313,14 @@ impl DrafterRateLimiter for InProcessRateLimiter {
                         && state.availability_deadline(other.key, now) <= now
                 });
                 if !has_priority_waiter && own_deadline <= now {
+                    // Compute both reservation deadlines before any state
+                    // mutation, so a non-representable interval can never
+                    // leave a partially committed admission behind.
+                    let chat_deadline = saturating_deadline(now, self.per_chat_interval);
+                    let global_deadline = saturating_deadline(now, self.global_interval);
                     state.waiters.retain(|waiter| waiter.id != id);
-                    state.chat_next.insert(key.chat_id, now + self.per_chat_interval);
-                    state.global_next = Some(now + self.global_interval);
+                    state.chat_next.insert(key.chat_id, chat_deadline);
+                    state.global_next = Some(global_deadline);
                     waiter.active = false;
                     self.notify.notify_waiters();
                     AcquireWait::Acquired
@@ -326,9 +347,10 @@ impl DrafterRateLimiter for InProcessRateLimiter {
     }
 
     fn penalize(&self, scope: DrafterRateLimitScope, retry_after: Duration) {
-        let deadline = Instant::now() + retry_after;
+        let now = Instant::now();
+        let deadline = saturating_deadline(now, retry_after);
         let mut state = self.state.lock().expect("drafter limiter mutex poisoned");
-        state.record_operation(deadline - retry_after);
+        state.record_operation(now);
         match scope {
             DrafterRateLimitScope::Global => {
                 state.global_penalty_until =
@@ -542,5 +564,40 @@ mod tests {
         assert!(state.chat_next.values().all(|deadline| *deadline > Instant::now()));
         assert!(state.chat_penalty_until.contains_key(&active));
         assert!(state.chat_penalty_until.len() < 10);
+    }
+    #[tokio::test(start_paused = true)]
+    async fn absurd_intervals_and_penalties_saturate_without_panicking() {
+        // Absurd (non-representable) intervals must not panic inside the
+        // locked admission transition or poison the limiter state.
+        let limiter = InProcessRateLimiter::new(Duration::MAX, Duration::ZERO);
+        let key = DrafterRateLimitKey { chat_id: ChatId(1) };
+
+        // First admission succeeds; its reservation deadline saturates.
+        let _ =
+            limiter.acquire(key, DrafterPriority::ChangedPreview, DrafterRequestClass::Send).await;
+
+        // An absurd penalty likewise saturates (and the operation
+        // bookkeeping no longer derives `now` by subtracting the delay
+        // back from the deadline, which could underflow).
+        limiter.penalize(DrafterRateLimitScope::Chat(key.chat_id), Duration::MAX);
+
+        // The limiter is still usable and unpoisoned: a follow-up acquire
+        // waits (paused clock does not move on its own) instead of
+        // panicking, and completes once time advances past the cap.
+        let waiter = {
+            let limiter = limiter.clone();
+            tokio::spawn(async move {
+                limiter
+                    .acquire(key, DrafterPriority::ChangedPreview, DrafterRequestClass::Send)
+                    .await
+            })
+        };
+        tokio::task::yield_now().await;
+        assert!(!waiter.is_finished());
+
+        tokio::time::advance(Duration::from_secs(60 * 60 * 24 + 1)).await;
+        tokio::task::yield_now().await;
+        assert!(waiter.is_finished());
+        waiter.await.unwrap().unwrap();
     }
 }

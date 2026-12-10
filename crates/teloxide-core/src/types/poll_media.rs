@@ -78,67 +78,33 @@ impl InputFileLike for InputPollMedia {
 
 impl InputPollMedia {
     pub(crate) fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Audio(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Document(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::LivePhoto(media) => {
-                files.push(&media.media);
-                files.push(&media.photo);
-            }
-            Self::Photo(media) => files.push(&media.media),
+        let (media, thumbnail, cover) = match self {
+            Self::Animation(media) => (Some(&media.media), media.thumbnail.as_ref(), None),
+            Self::Audio(media) => (Some(&media.media), media.thumbnail.as_ref(), None),
+            Self::Document(media) => (Some(&media.media), media.thumbnail.as_ref(), None),
+            Self::LivePhoto(media) => (Some(&media.media), Some(&media.photo), None),
+            Self::Photo(media) => (Some(&media.media), None, None),
             Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
+                (Some(&media.media), media.thumbnail.as_ref(), media.cover.as_ref())
             }
-            Self::Location(_) | Self::Venue(_) => {}
-        }
-
-        files.into_iter()
+            Self::Location(_) | Self::Venue(_) => (None, None, None),
+        };
+        media.into_iter().chain(thumbnail).chain(cover)
     }
 
     pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Audio(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Document(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::LivePhoto(media) => {
-                files.push(&mut media.media);
-                files.push(&mut media.photo);
-            }
-            Self::Photo(media) => files.push(&mut media.media),
+        let (media, thumbnail, cover) = match self {
+            Self::Animation(media) => (Some(&mut media.media), media.thumbnail.as_mut(), None),
+            Self::Audio(media) => (Some(&mut media.media), media.thumbnail.as_mut(), None),
+            Self::Document(media) => (Some(&mut media.media), media.thumbnail.as_mut(), None),
+            Self::LivePhoto(media) => (Some(&mut media.media), Some(&mut media.photo), None),
+            Self::Photo(media) => (Some(&mut media.media), None, None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (Some(&mut media.media), media.thumbnail.as_mut(), media.cover.as_mut())
             }
-            Self::Location(_) | Self::Venue(_) => {}
-        }
-
-        files.into_iter()
+            Self::Location(_) | Self::Venue(_) => (None, None, None),
+        };
+        media.into_iter().chain(thumbnail).chain(cover)
     }
 }
 
@@ -158,53 +124,31 @@ impl InputFileLike for InputPollOptionMedia {
 
 impl InputPollOptionMedia {
     pub(crate) fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::LivePhoto(media) => {
-                files.push(&media.media);
-                files.push(&media.photo);
-            }
-            Self::Photo(media) => files.push(&media.media),
-            Self::Sticker(media) => files.push(&media.media),
+        let (media, thumbnail, cover) = match self {
+            Self::Animation(media) => (Some(&media.media), media.thumbnail.as_ref(), None),
+            Self::LivePhoto(media) => (Some(&media.media), Some(&media.photo), None),
+            Self::Photo(media) => (Some(&media.media), None, None),
+            Self::Sticker(media) => (Some(&media.media), None, None),
             Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
+                (Some(&media.media), media.thumbnail.as_ref(), media.cover.as_ref())
             }
-            Self::Location(_) | Self::Venue(_) => {}
-        }
-
-        files.into_iter()
+            Self::Location(_) | Self::Venue(_) => (None, None, None),
+        };
+        media.into_iter().chain(thumbnail).chain(cover)
     }
 
     pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::LivePhoto(media) => {
-                files.push(&mut media.media);
-                files.push(&mut media.photo);
-            }
-            Self::Photo(media) => files.push(&mut media.media),
-            Self::Sticker(media) => files.push(&mut media.media),
+        let (media, thumbnail, cover) = match self {
+            Self::Animation(media) => (Some(&mut media.media), media.thumbnail.as_mut(), None),
+            Self::LivePhoto(media) => (Some(&mut media.media), Some(&mut media.photo), None),
+            Self::Photo(media) => (Some(&mut media.media), None, None),
+            Self::Sticker(media) => (Some(&mut media.media), None, None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (Some(&mut media.media), media.thumbnail.as_mut(), media.cover.as_mut())
             }
-            Self::Location(_) | Self::Venue(_) => {}
-        }
-
-        files.into_iter()
+            Self::Location(_) | Self::Venue(_) => (None, None, None),
+        };
+        media.into_iter().chain(thumbnail).chain(cover)
     }
 }
 

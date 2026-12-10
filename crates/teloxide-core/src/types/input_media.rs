@@ -850,66 +850,30 @@ impl From<InputMedia> for InputFile {
 impl InputMedia {
     /// Returns an iterator of all files in this input media.
     pub(crate) fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Photo(media) => files.push(&media.media),
-            Self::LivePhoto(media) => {
-                files.push(&media.media);
-                files.push(&media.photo);
-            }
-            Self::Document(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Audio(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
-            }
-        }
-
-        files.into_iter()
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&media.media, None, None),
+            Self::LivePhoto(media) => (&media.media, Some(&media.photo), None),
+            Self::Document(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Audio(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Animation(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Video(media) => (&media.media, media.thumbnail.as_ref(), media.cover.as_ref()),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 
     /// Returns an iterator of all mutable files in this input media.
     pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Photo(media) => files.push(&mut media.media),
-            Self::LivePhoto(media) => {
-                files.push(&mut media.media);
-                files.push(&mut media.photo);
-            }
-            Self::Document(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Audio(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&mut media.media, None, None),
+            Self::LivePhoto(media) => (&mut media.media, Some(&mut media.photo), None),
+            Self::Document(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Audio(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Animation(media) => (&mut media.media, media.thumbnail.as_mut(), None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (&mut media.media, media.thumbnail.as_mut(), media.cover.as_mut())
             }
-        }
-
-        files.into_iter()
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 }
 
@@ -929,6 +893,25 @@ mod tests {
 
         assert_eq!(video.files().count(), 3);
         assert_eq!(video.files_mut().count(), 3);
+    }
+
+    #[test]
+    fn files_counts_omit_absent_thumbnail_and_cover() {
+        let mut video = InputMedia::Video(InputMediaVideo::new(local_file()));
+        assert_eq!(video.files().count(), 1);
+        assert_eq!(video.files_mut().count(), 1);
+
+        let mut video = InputMedia::Video(InputMediaVideo::new(local_file()).cover(local_file()));
+        assert_eq!(video.files().count(), 2);
+        assert_eq!(video.files_mut().count(), 2);
+
+        let mut document = InputMedia::Document(InputMediaDocument::new(local_file()));
+        assert_eq!(document.files().count(), 1);
+        assert_eq!(document.files_mut().count(), 1);
+
+        let mut photo = InputMedia::Photo(InputMediaPhoto::new(local_file()));
+        assert_eq!(photo.files().count(), 1);
+        assert_eq!(photo.files_mut().count(), 1);
     }
 
     #[test]

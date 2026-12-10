@@ -312,55 +312,29 @@ rich_tagged_input! {
 
 impl InputRichMessageMediaContent {
     fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-        match self {
-            Self::Photo(media) => files.push(&media.media),
-            Self::Audio(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Document(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
-            }
-            Self::VoiceNote(media) => files.push(&media.media),
-        }
-        files.into_iter()
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&media.media, None, None),
+            Self::Audio(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Document(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Animation(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Video(media) => (&media.media, media.thumbnail.as_ref(), media.cover.as_ref()),
+            Self::VoiceNote(media) => (&media.media, None, None),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 
     fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-        match self {
-            Self::Photo(media) => files.push(&mut media.media),
-            Self::Audio(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Document(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&mut media.media, None, None),
+            Self::Audio(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Document(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Animation(media) => (&mut media.media, media.thumbnail.as_mut(), None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (&mut media.media, media.thumbnail.as_mut(), media.cover.as_mut())
             }
-            Self::VoiceNote(media) => files.push(&mut media.media),
-        }
-        files.into_iter()
+            Self::VoiceNote(media) => (&mut media.media, None, None),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 }
 

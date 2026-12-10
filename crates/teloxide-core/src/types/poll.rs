@@ -151,10 +151,22 @@ impl Poll {
     /// This might be useful to track information about users.
     ///
     /// Note that this function can return duplicate users.
+    ///
+    /// Users are yielded in field order: `question_entities`, then for
+    /// each option its `text_entities` followed by `added_by_user`, then
+    /// `explanation_entities`, then `description_entities`. Only users
+    /// carried by text-mention entities or option authors are yielded.
+    /// The `added_by_chat` field identifies a chat, not a user.
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
         use crate::util::{flatten, mentioned_users_from_entities};
 
-        flatten(self.explanation_entities.as_deref().map(mentioned_users_from_entities))
+        flatten(self.question_entities.as_deref().map(mentioned_users_from_entities))
+            .chain(self.options.iter().flat_map(|option| {
+                flatten(option.text_entities.as_deref().map(mentioned_users_from_entities))
+                    .chain(option.added_by_user.as_ref())
+            }))
+            .chain(flatten(self.explanation_entities.as_deref().map(mentioned_users_from_entities)))
+            .chain(flatten(self.description_entities.as_deref().map(mentioned_users_from_entities)))
     }
 }
 
@@ -198,5 +210,108 @@ mod tests {
         }
         "#;
         serde_json::from_str::<Poll>(data).unwrap();
+    }
+    fn poll_json() -> serde_json::Value {
+        let user = |id: i64| serde_json::json!({ "id": id, "is_bot": false, "first_name": "U" });
+        let mention = |id: i64| {
+            serde_json::json!({
+                "type": "text_mention", "offset": 0, "length": 1, "user": user(id)
+            })
+        };
+        serde_json::json!({
+            "id": "42",
+            "question": "q",
+            "question_entities": [mention(11)],
+            "options": [
+                {
+                    "text": "a",
+                    "text_entities": [mention(21)],
+                    "voter_count": 0,
+                    "added_by_user": user(22)
+                },
+                {
+                    "text": "b",
+                    "voter_count": 0,
+                    "added_by_user": user(22)
+                },
+                {
+                    "text": "c",
+                    "text_entities": [
+                        { "type": "custom_emoji", "offset": 0, "length": 1, "custom_emoji_id": "7" }
+                    ],
+                    "voter_count": 0,
+                    "added_by_chat": { "id": -1001234567890_i64, "type": "channel" }
+                }
+            ],
+            "is_closed": false,
+            "total_voter_count": 0,
+            "is_anonymous": false,
+            "type": "regular",
+            "allows_multiple_answers": false,
+            "explanation": "e",
+            "explanation_entities": [mention(31)],
+            "description": "d",
+            "description_entities": [mention(41)]
+        })
+    }
+
+    #[test]
+    fn mentioned_users_includes_option_authors_and_all_entity_paths() {
+        use crate::types::UserId;
+
+        let poll: Poll = serde_json::from_value(poll_json()).unwrap();
+        let ids: Vec<_> = poll.mentioned_users().map(|user| user.id).collect();
+        // Field order: question entities, per-option text entities then
+        // author (duplicate author preserved), explanation, description.
+        // The custom-emoji-only option contributes nothing.
+        assert_eq!(ids, [UserId(11), UserId(21), UserId(22), UserId(22), UserId(31), UserId(41)]);
+    }
+
+    #[test]
+    fn mentioned_users_empty_when_no_authors_or_entities() {
+        let poll: Poll = serde_json::from_value(serde_json::json!({
+            "id": "1",
+            "question": "q",
+            "options": [{ "text": "a", "voter_count": 0 }],
+            "is_closed": false,
+            "total_voter_count": 0,
+            "is_anonymous": true,
+            "type": "regular",
+            "allows_multiple_answers": false
+        }))
+        .unwrap();
+        assert_eq!(poll.mentioned_users().count(), 0);
+    }
+
+    #[test]
+    fn mentioned_users_match_through_message_and_update() {
+        use crate::types::{Update, UserId};
+
+        let expected = [UserId(11), UserId(21), UserId(22), UserId(22), UserId(31), UserId(41)];
+
+        let message_json = serde_json::json!({
+            "message_id": 1,
+            "date": 1700000000,
+            "chat": { "id": 5, "type": "private", "first_name": "Chat" },
+            "poll": poll_json()
+        });
+        let message: crate::types::Message = serde_json::from_value(message_json.clone()).unwrap();
+        let message_ids: Vec<_> = message.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(message_ids, expected);
+
+        let update: Update = serde_json::from_value(serde_json::json!({
+            "update_id": 9,
+            "message": message_json
+        }))
+        .unwrap();
+        let update_ids: Vec<_> = update.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(update_ids, expected);
+        let poll_update: Update = serde_json::from_value(serde_json::json!({
+            "update_id": 10,
+            "poll": poll_json()
+        }))
+        .unwrap();
+        let poll_ids: Vec<_> = poll_update.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(poll_ids, expected);
     }
 }

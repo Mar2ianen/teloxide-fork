@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, LivePeriod, ReplyMarkup, True};
 
 impl_payload! {
+    @[wire_name = "EditMessageLiveLocation"]
     /// Use this method to edit live location messages. A location can be edited until its live_period expires or editing is explicitly disabled by a call to [`StopMessageLiveLocation`]. On success, True is returned.
     ///
     /// See also: [`EditMessageLiveLocation`](crate::payloads::EditMessageLiveLocation)

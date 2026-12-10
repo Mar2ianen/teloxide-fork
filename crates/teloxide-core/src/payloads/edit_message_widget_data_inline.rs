@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::types::True;
 
 impl_payload! {
+    @[wire_name = "EditMessageWidgetData"]
     /// Use this method to edit data of a widget in a message sent by the bot or via the bot (for inline bots). Public data of a shared widget can be changed at most once per second. On success, True is returned.
     ///
     /// See also: [`EditMessageWidgetData`](crate::payloads::EditMessageWidgetData)

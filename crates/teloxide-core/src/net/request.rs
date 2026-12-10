@@ -32,15 +32,14 @@ pub async fn request_multipart<T>(
 where
     T: DeserializeOwned + 'static,
 {
-    // Workaround for [#460]
-    //
-    // Telegram has some methods that return either `Message` or `True` depending on
-    // the used arguments we model this as `...` and `..._inline` pairs of methods.
-    //
-    // Currently inline versions have wrong Payload::NAME (ie with the "Inline"
-    // suffix). This removes the suffix allowing to call the right telegram method.
-    // Note that currently there are no normal telegram methods ending in "Inline",
-    // so this is fine.
+    // Legacy compatibility shim (#355): generated payloads now carry
+    // their canonical wire method in `Payload::WIRE_NAME` (passed in by
+    // the caller), which never ends in "Inline", so the trim below is a
+    // no-op for them. It remains only for downstream custom payloads
+    // that rely on the historical #460 workaround (default
+    // `WIRE_NAME == NAME` ending in "Inline"); such payloads should set
+    // `WIRE_NAME` explicitly. Note there are currently no normal
+    // telegram methods ending in "Inline".
     //
     // [#460]: https://github.com/teloxide/teloxide/issues/460
     let method_name = method_name.trim_end_matches("Inline");
@@ -71,15 +70,14 @@ pub async fn request_json<T>(
 where
     T: DeserializeOwned + 'static,
 {
-    // Workaround for [#460]
-    //
-    // Telegram has some methods that return either `Message` or `True` depending on
-    // the used arguments we model this as `...` and `..._inline` pairs of methods.
-    //
-    // Currently inline versions have wrong Payload::NAME (ie with the "Inline"
-    // suffix). This removes the suffix allowing to call the right telegram method.
-    // Note that currently there are no normal telegram methods ending in "Inline",
-    // so this is fine.
+    // Legacy compatibility shim (#355): generated payloads now carry
+    // their canonical wire method in `Payload::WIRE_NAME` (passed in by
+    // the caller), which never ends in "Inline", so the trim below is a
+    // no-op for them. It remains only for downstream custom payloads
+    // that rely on the historical #460 workaround (default
+    // `WIRE_NAME == NAME` ending in "Inline"); such payloads should set
+    // `WIRE_NAME` explicitly. Note there are currently no normal
+    // telegram methods ending in "Inline".
     //
     // [#460]: https://github.com/teloxide/teloxide/issues/460
     let method_name = method_name.trim_end_matches("Inline");
@@ -625,5 +623,32 @@ mod tests {
         }
 
         json
+    }
+    /// Generated inline variants carry their canonical wire identity
+    /// explicitly; `NAME` keeps the type-derived legacy value (#355).
+    #[test]
+    fn generated_inline_payloads_have_explicit_wire_names() {
+        use crate::{payloads::*, requests::Payload as _};
+
+        macro_rules! check {
+            ($ty:ty, $wire:literal) => {{
+                assert_eq!(<$ty>::NAME, concat!(stringify!($ty)));
+                assert_eq!(<$ty>::WIRE_NAME, $wire);
+                assert_ne!(<$ty>::WIRE_NAME, <$ty>::NAME);
+            }};
+        }
+        check!(EditMessageCaptionInline, "EditMessageCaption");
+        check!(EditMessageLiveLocationInline, "EditMessageLiveLocation");
+        check!(EditMessageMediaInline, "EditMessageMedia");
+        check!(EditMessageReplyMarkupInline, "EditMessageReplyMarkup");
+        check!(EditMessageTextInline, "EditMessageText");
+        check!(EditMessageWidgetDataInline, "EditMessageWidgetData");
+        check!(SetGameScoreInline, "SetGameScore");
+        check!(StopMessageLiveLocationInline, "StopMessageLiveLocation");
+
+        // Non-inline generated payloads default WIRE_NAME to NAME.
+        assert_eq!(<SendMessage>::WIRE_NAME, <SendMessage>::NAME);
+        assert_eq!(<SendMessage>::WIRE_NAME, "SendMessage");
+        assert_eq!(<GetMe>::WIRE_NAME, "GetMe");
     }
 }

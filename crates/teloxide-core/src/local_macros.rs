@@ -100,6 +100,9 @@ macro_rules! impl_payload {
             @[timeout_secs = $timeout_secs:ident]
         )?
         $(
+            @[wire_name = $wire_name:literal]
+        )?
+        $(
             #[ $($method_meta:tt)* ]
         )*
         $vi:vis $Method:ident ($Setters:ident) => $Ret:ty {
@@ -181,6 +184,10 @@ macro_rules! impl_payload {
             type Output = $Ret;
 
             const NAME: &'static str = stringify!($Method);
+
+            $(
+                const WIRE_NAME: &'static str = $wire_name;
+            )?
 
             $(
                 fn timeout_hint(&self) -> Option<std::time::Duration> {

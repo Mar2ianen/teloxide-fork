@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `Update::mentioned_users` for chat join requests now also includes the
+  invite-link creator (`invite_link.creator`) after the requesting user.
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

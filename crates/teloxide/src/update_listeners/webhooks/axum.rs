@@ -205,12 +205,13 @@ where
 ///
 /// ## Delivery acknowledgement
 ///
-/// A successful response means an update was accepted into the in-memory listener queue,
-/// not that it was processed or durably stored. A JSON update that fails typed decoding
-/// but has exactly one valid update identifier enters the queue as
-/// [`UpdateKind::Malformed`]. If it cannot be quarantined, the handler returns `422`;
-/// this is a non-acknowledgement and Telegram may retry it. Axum body extraction errors
-/// (such as invalid UTF-8) are handled before decoding. A closed queue returns `503`.
+/// A successful response means an update was accepted into the in-memory
+/// listener queue, not that it was processed or durably stored. A JSON update
+/// that fails typed decoding but has exactly one valid update identifier enters
+/// the queue as [`UpdateKind::Malformed`]. If it cannot be quarantined, the
+/// handler returns `422`; this is a non-acknowledgement and Telegram may retry
+/// it. Axum body extraction errors (such as invalid UTF-8) are handled before
+/// decoding. A closed queue returns `503`.
 ///
 /// ## Note about the stop-future
 ///

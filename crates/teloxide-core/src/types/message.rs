@@ -286,6 +286,18 @@ where
         .serialize(serializer)
 }
 
+/// Runs a recursive message conversion, growing the stack first when
+/// headroom is low. Measured on the pre-fix code (debug build): a single
+/// ordinary message needs ~0.9 MiB of thread stack and a nested-reply
+/// chain multiplies that per level (~8 MiB default stack overflows at
+/// depth ~10 in debug). `stacker` growth (already used for payload
+/// serialization in `Bot::execute_json`) keeps deep-but-finite Telegram
+/// reply chains decodable on ordinary thread stacks without changing
+/// any wire semantics.
+fn grow_stack_for_message_conversion<R>(convert: impl FnOnce() -> R) -> R {
+    stacker::maybe_grow(1024 * 1024, 4 * 1024 * 1024, convert)
+}
+
 impl<'de> Deserialize<'de> for MessageKind {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -298,9 +310,11 @@ impl<'de> Deserialize<'de> for MessageKind {
         macro_rules! deserialize_variant {
             ($field:literal, $variant:ident, $ty:ty) => {
                 if selected_field == Some($field) {
-                    return serde_json::from_value::<$ty>(value)
-                        .map(Self::$variant)
-                        .map_err(de::Error::custom);
+                    return grow_stack_for_message_conversion(|| {
+                        serde_json::from_value::<$ty>(value)
+                            .map(Self::$variant)
+                            .map_err(de::Error::custom)
+                    });
                 }
             };
         }
@@ -436,9 +450,11 @@ impl<'de> Deserialize<'de> for MessageKind {
         if selected_field.is_some_and(|field| {
             message_discriminator_code(field).is_some_and(message_policy::is_media_discriminator)
         }) {
-            return serde_json::from_value::<MessageCommon>(value)
-                .map(Self::Common)
-                .map_err(de::Error::custom);
+            return grow_stack_for_message_conversion(|| {
+                serde_json::from_value::<MessageCommon>(value)
+                    .map(Self::Common)
+                    .map_err(de::Error::custom)
+            });
         }
 
         match value {
@@ -455,8 +471,10 @@ impl<'de> Deserialize<'de> for MessageKind {
                         metadata_fields.insert((*field).to_owned(), value);
                     }
                 }
-                let metadata = serde_json::from_value(Value::Object(metadata_fields))
-                    .map_err(de::Error::custom)?;
+                let metadata = grow_stack_for_message_conversion(|| {
+                    serde_json::from_value(Value::Object(metadata_fields))
+                        .map_err(de::Error::custom)
+                })?;
 
                 if fields.is_empty() {
                     if had_common_metadata {
@@ -5159,6 +5177,34 @@ mod tests {
         }"#;
         let message: Message = from_str(json).unwrap();
         assert!(message.show_caption_above_media())
+    }
+    #[test]
+    fn message_deserialize_grows_stack_for_deep_reply_chains() {
+        // Regression guard for #326 measurements: pre-fix, an ordinary
+        // message needed ~0.9 MiB of stack in debug builds and nested
+        // reply chains overflowed the default 8 MiB thread stack at
+        // depth ~10 (debug). Conversions now grow the stack via
+        // `stacker`, so both fixtures decode on a 512 KiB thread (pre-fix ordinary
+        // alone needed ~0.9 MiB).
+        fn nested(depth: usize) -> String {
+            let mut inner = r#"{"message_id":1,"date":1700000000,"chat":{"id":1,"type":"private","first_name":"A"},"from":{"id":1,"is_bot":false,"first_name":"A"},"text":"leaf"}"#.to_owned();
+            for _ in 0..depth {
+                inner = format!(
+                    r#"{{"message_id":1,"date":1700000000,"chat":{{"id":1,"type":"private","first_name":"A"}},"from":{{"id":1,"is_bot":false,"first_name":"A"}},"reply_to_message":{inner},"text":"x"}}"#
+                );
+            }
+            inner
+        }
+
+        for (label, json) in [("ordinary", nested(0)), ("reply:30", nested(30))] {
+            let json = json.clone();
+            let handle = std::thread::Builder::new()
+                .stack_size(512 * 1024)
+                .spawn(move || serde_json::from_str::<Message>(&json))
+                .unwrap();
+            let message = handle.join().unwrap().unwrap_or_else(|e| panic!("{label}: {e}"));
+            assert_eq!(message.id, MessageId(1), "{label}");
+        }
     }
 }
 

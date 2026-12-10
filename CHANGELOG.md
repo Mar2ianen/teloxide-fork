@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Message deserialization grows the stack for deeply nested reply
+  chains instead of overflowing ordinary thread stacks (measured:
+  debug ordinary message ~0.9 MiB, depth-30 replies overflowed 8 MiB).
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

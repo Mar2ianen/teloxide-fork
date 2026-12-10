@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `Renderer` no longer panics on a zero text-mention user id or
+  overflowing entity ranges, and `Renderer::try_new` validates entity
+  ranges/user ids with a typed error for untrusted local entities.
 
 - `BotCommands` derives parse generic command enums without colliding with
   caller-selected generic parameter names.

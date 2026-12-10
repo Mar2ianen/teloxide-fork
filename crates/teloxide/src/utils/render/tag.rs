@@ -150,6 +150,17 @@ pub struct TagWriter {
     pub escape_text_fn: fn(&str) -> String,
 }
 
+/// Decimal digit count used only as a capacity hint.
+/// Must not panic for any representable id: `ilog10` is undefined at 0,
+/// which is expressible in a local `UserId` even though Telegram never
+/// assigns it.
+fn decimal_len(id: u64) -> usize {
+    if id == 0 {
+        return 1;
+    }
+    id.ilog10() as usize + 1
+}
+
 impl TagWriter {
     pub fn get_extra_size_for_tags(&self, tags: &[Tag]) -> usize {
         tags.iter()
@@ -184,7 +195,7 @@ impl TagWriter {
                     Place::End => self.text_link.middle.len() + self.text_link.end.len(),
                 },
                 Kind::TextMention(id) => match tag.place {
-                    Place::Start => self.text_mention.start.len() + id.ilog10() as usize + 1,
+                    Place::Start => self.text_mention.start.len() + decimal_len(id),
                     Place::MidNewLine => unreachable!(),
                     Place::End => self.text_mention.middle.len() + self.text_mention.end.len(),
                 },

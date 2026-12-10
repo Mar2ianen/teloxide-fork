@@ -47,12 +47,18 @@ impl Default for State {
 }
 
 #[derive(Debug)]
-struct FakeError;
+enum FakeError {
+    Transport,
+    Decode,
+}
 
 /// A storage whose failures are toggled per test.
 #[derive(Default)]
 struct FakeStorage<D> {
     fail_get: AtomicBool,
+    /// When set, `fail_get` reads report a decode/migration failure
+    /// instead of a transport failure (#188 staged enter recovery).
+    fail_get_decode: AtomicBool,
     fail_update: AtomicBool,
     stored: Mutex<Option<D>>,
 }
@@ -77,17 +83,25 @@ impl<D: Clone + Send + 'static> Storage<D> for FakeStorage<D> {
     ) -> BoxFut<Result<(), Self::Error>> {
         Box::pin(async move {
             if self.fail_update.load(Ordering::Relaxed) {
-                return Err(FakeError);
+                return Err(FakeError::Transport);
             }
             *self.stored.lock().unwrap() = Some(dialogue);
             Ok(())
         })
     }
 
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        matches!(error, FakeError::Decode)
+    }
+
     fn get_dialogue(self: Arc<Self>, _chat_id: ChatId) -> BoxFut<Result<Option<D>, Self::Error>> {
         Box::pin(async move {
             if self.fail_get.load(Ordering::Relaxed) {
-                return Err(FakeError);
+                return Err(if self.fail_get_decode.load(Ordering::Relaxed) {
+                    FakeError::Decode
+                } else {
+                    FakeError::Transport
+                });
             }
             Ok(self.stored())
         })
@@ -204,12 +218,15 @@ async fn child_env_scenario() {
             assert!(result.is_continue(), "the handler must not run");
             assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
         }
-        // `default` with a recoverable read error: a fresh default is stored
-        // and the same value is passed to the handler.
+        // `default` with a recoverable *decode* read error (#188): a
+        // fresh default is stored and the same value is passed to the
+        // handler. (A transport read error in this mode no longer
+        // reaches the fallback write — see `default_unrecoverable`.)
         "default_recoverable" => {
             assert_eq!(std::env::var(ENV).ok().as_deref(), Some("default"));
             let storage = Arc::new(FakeStorage::<State> {
                 fail_get: AtomicBool::new(true),
+                fail_get_decode: AtomicBool::new(true),
                 ..Default::default()
             });
             let seen: Seen<State> = Arc::default();

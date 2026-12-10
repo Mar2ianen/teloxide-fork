@@ -84,6 +84,21 @@ pub trait Storage<D> {
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>>;
 
+    /// Whether `error` represents stored bytes that could not be
+    /// decoded into `D` (corrupt or outdated serialization), as opposed
+    /// to a transport/storage failure (#188).
+    ///
+    /// The default is conservative: `false`. Serializing backends
+    /// override this for their decode-error variants. The `enter`
+    /// handler's explicit `"default"` recovery mode relies on it: only
+    /// decode/migration failures at the read stage may trigger a
+    /// fallback overwrite; unknown errors must never be treated as
+    /// decode failures, because overwriting after a transient read
+    /// error would destroy valid state.
+    fn is_decode_error(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
     /// Erases [`Self::Error`] to [`std::error::Error`].
     #[must_use]
     fn erase(self: Arc<Self>) -> Arc<ErasedStorage<D>>
@@ -177,6 +192,13 @@ where
         Box::pin(
             async move { Arc::clone(&self.0).get_dialogue(chat_id).await.map_err(|e| e.into()) },
         )
+    }
+
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        // The boxed error downcasts to the inner storage's concrete
+        // error type (the erase() bound requires 'static), so the
+        // classification survives erasure (#188).
+        error.downcast_ref::<S::Error>().is_some_and(|inner| self.0.is_decode_error(inner))
     }
 }
 

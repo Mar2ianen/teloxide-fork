@@ -112,6 +112,10 @@ where
                 .transpose()
         })
     }
+
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        matches!(error, RedisStorageError::SerdeError(_))
+    }
 }
 
 #[cfg(feature = "atomic-dialogue-storage")]

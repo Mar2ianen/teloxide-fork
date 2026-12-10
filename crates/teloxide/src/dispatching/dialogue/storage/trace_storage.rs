@@ -68,6 +68,10 @@ where
         log::trace!("Requested a dialogue #{chat_id}");
         <S as Storage<D>>::get_dialogue(self.inner.clone(), chat_id)
     }
+
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        self.inner.is_decode_error(error)
+    }
 }
 
 #[cfg(feature = "atomic-dialogue-storage")]

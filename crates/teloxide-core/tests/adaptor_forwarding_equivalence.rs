@@ -7,6 +7,9 @@
 //! the adaptors to each other alone: bodies are checked against
 //! independent expected JSON/part contents.
 
+#[cfg(feature = "erased")]
+#[path = "support/multipart.rs"]
+mod multipart;
 mod support;
 
 use std::{
@@ -19,11 +22,7 @@ use std::{
 
 use serde_json::{json, Value};
 use support::read_http_request;
-use teloxide_core::{
-    prelude::*,
-    types::{CallbackQueryId, ChatId, InputFile, Message, True},
-    ApiError, Bot, RequestError,
-};
+use teloxide_core::{prelude::*, types::ChatId, ApiError, Bot, RequestError};
 
 fn canned_result(path: &str) -> Value {
     let lower = path.to_ascii_lowercase();
@@ -63,7 +62,7 @@ fn canned_result(path: &str) -> Value {
 fn spawn_server(
     expected: usize,
     error: bool,
-) -> (reqwest::Url, Receiver<String>, thread::JoinHandle<()>) {
+) -> (reqwest::Url, Receiver<Vec<u8>>, thread::JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url: reqwest::Url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
     let (tx, rx) = channel();
@@ -73,8 +72,8 @@ fn spawn_server(
                 Ok(pair) => pair,
                 Err(_) => return,
             };
-            let request = String::from_utf8_lossy(&read_http_request(&mut client)).into_owned();
-            let path = request.split_whitespace().nth(1).unwrap_or("").to_owned();
+            let request = read_http_request(&mut client);
+            let path = request_path(&request).to_owned();
             let _ = tx.send(request);
             let (status, body) = if error {
                 (
@@ -101,17 +100,21 @@ fn spawn_server(
     (url, rx, handle)
 }
 
-fn recv_request(rx: &Receiver<String>) -> String {
+fn recv_request(rx: &Receiver<Vec<u8>>) -> Vec<u8> {
     rx.recv_timeout(Duration::from_secs(10)).expect("mock server must receive the request")
 }
 
-fn request_path(raw: &str) -> &str {
-    raw.split_whitespace().nth(1).expect("request line has a path")
+fn request_head_and_body(raw: &[u8]) -> (&str, &[u8]) {
+    let end = raw.windows(4).position(|bytes| bytes == b"\r\n\r\n").expect("HTTP headers");
+    (std::str::from_utf8(&raw[..end]).expect("ASCII HTTP headers"), &raw[end + 4..])
 }
 
-fn request_json_body(raw: &str) -> Value {
-    let body = raw.split("\r\n\r\n").nth(1).expect("request has a body");
-    serde_json::from_str(body).expect("JSON request body must parse")
+fn request_path(raw: &[u8]) -> &str {
+    request_head_and_body(raw).0.split_whitespace().nth(1).expect("request line has a path")
+}
+
+fn request_json_body(raw: &[u8]) -> Value {
+    serde_json::from_slice(request_head_and_body(raw).1).expect("JSON request body must parse")
 }
 
 fn bot_at(url: reqwest::Url) -> Bot {
@@ -123,7 +126,7 @@ async fn direct_request_wire_shape() {
     let (url, rx, server) = spawn_server(1, false);
     bot_at(url).send_message("hi").chat_id(ChatId(7)).await.unwrap();
     let raw = recv_request(&rx);
-    assert!(request_path(&raw).to_ascii_lowercase().ends_with("/sendmessage"), "{raw}");
+    assert!(request_path(&raw).to_ascii_lowercase().ends_with("/sendmessage"));
     assert_eq!(request_json_body(&raw), json!({ "chat_id": 7, "text": "hi" }));
     server.join().unwrap();
 }
@@ -131,7 +134,7 @@ async fn direct_request_wire_shape() {
 #[cfg(feature = "erased")]
 #[tokio::test]
 async fn erased_requester_forwards_identically() {
-    use teloxide_core::requests::RequesterExt;
+    use teloxide_core::{requests::RequesterExt, types::Message};
 
     let (url, rx, server) = spawn_server(2, false);
     let bot = bot_at(url);
@@ -150,9 +153,12 @@ async fn erased_requester_forwards_identically() {
 #[cfg(feature = "erased")]
 #[tokio::test]
 async fn erased_requester_forwards_no_param_and_optionals() {
-    use teloxide_core::requests::RequesterExt;
+    use teloxide_core::{
+        requests::RequesterExt,
+        types::{CallbackQueryId, True},
+    };
 
-    let (url, rx, server) = spawn_server(4, false);
+    let (url, rx, server) = spawn_server(6, false);
     let bot = bot_at(url);
     let erased = RequesterExt::erase(bot.clone());
 
@@ -162,17 +168,43 @@ async fn erased_requester_forwards_no_param_and_optionals() {
 
     let _: True = bot.answer_callback_query(CallbackQueryId("cbq".to_owned())).await.unwrap();
     let _: True = erased.answer_callback_query(CallbackQueryId("cbq".to_owned())).await.unwrap();
+
+    let _: True = bot
+        .answer_callback_query(CallbackQueryId("cbq".to_owned()))
+        .text("notice")
+        .show_alert(false)
+        .cache_time(0)
+        .send_ref()
+        .await
+        .unwrap();
+    let _: True = erased
+        .answer_callback_query(CallbackQueryId("cbq".to_owned()))
+        .text("notice")
+        .show_alert(false)
+        .cache_time(0)
+        .send_ref()
+        .await
+        .unwrap();
     server.join().unwrap();
 
-    let raws: Vec<String> = (0..4).map(|_| recv_request(&rx)).collect();
-    for pair in [(0, 1), (2, 3)] {
-        assert_eq!(request_path(&raws[pair.0]), request_path(&raws[pair.1]));
-        assert_eq!(request_json_body(&raws[pair.0]), request_json_body(&raws[pair.1]));
+    let raws: Vec<Vec<u8>> = (0..6).map(|_| recv_request(&rx)).collect();
+    for (pair, method, expected) in [
+        (0, "/getme", json!({})),
+        (2, "/answercallbackquery", json!({ "callback_query_id": "cbq" })),
+        (
+            4,
+            "/answercallbackquery",
+            json!({
+                "callback_query_id": "cbq", "text": "notice", "show_alert": false, "cache_time": 0
+            }),
+        ),
+    ] {
+        assert_eq!(request_path(&raws[pair]), request_path(&raws[pair + 1]));
+        for raw in &raws[pair..=pair + 1] {
+            assert!(request_path(raw).to_ascii_lowercase().ends_with(method));
+            assert_eq!(request_json_body(raw), expected);
+        }
     }
-    assert!(request_path(&raws[0]).to_ascii_lowercase().ends_with("/getme"));
-    assert_eq!(request_json_body(&raws[0]).as_object().unwrap().len(), 0, "getMe has no params");
-    assert!(request_path(&raws[2]).to_ascii_lowercase().ends_with("/answercallbackquery"));
-    assert_eq!(request_json_body(&raws[2]), json!({ "callback_query_id": "cbq" }));
 }
 
 #[tokio::test]
@@ -198,28 +230,46 @@ async fn parse_mode_adaptor_only_injects_default_parse_mode() {
 #[cfg(feature = "erased")]
 #[tokio::test]
 async fn erased_multipart_forwarding_preserves_parts() {
-    use teloxide_core::requests::RequesterExt;
+    use teloxide_core::{requests::RequesterExt, types::InputFile};
 
+    const PHOTO: &[u8] = b"fixture\xff\x00\xfe\r\n";
     let (url, rx, server) = spawn_server(2, false);
     let bot = bot_at(url);
-    let photo = || InputFile::memory("fake-jpeg-bytes".as_bytes()).file_name("photo.jpg");
+    let photo = || InputFile::memory(PHOTO).file_name("photo.jpg");
     bot.send_photo(photo()).chat_id(ChatId(7)).await.unwrap();
     RequesterExt::erase(bot.clone()).send_photo(photo()).chat_id(ChatId(7)).await.unwrap();
     let raws = [recv_request(&rx), recv_request(&rx)];
     server.join().unwrap();
 
     for raw in &raws {
-        assert!(request_path(raw).to_ascii_lowercase().ends_with("/sendphoto"), "{raw}");
-        assert!(raw.contains("name=\"chat_id\""), "chat_id part missing: {raw}");
-        assert!(raw.contains("name=\"photo\""), "photo part missing: {raw}");
-        assert!(raw.contains("filename=\"photo.jpg\""), "filename missing: {raw}");
-        assert!(raw.contains("fake-jpeg-bytes"), "file bytes missing: {raw}");
+        assert!(request_path(raw).to_ascii_lowercase().ends_with("/sendphoto"));
+        let (head, body) = request_head_and_body(raw);
+        let content_type: mime::Mime = head
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find_map(|(name, value)| {
+                name.eq_ignore_ascii_case("content-type").then_some(value.trim())
+            })
+            .expect("Content-Type")
+            .parse()
+            .unwrap();
+        assert_eq!(content_type.essence_str(), "multipart/form-data");
+        let boundary = content_type.get_param(mime::BOUNDARY).expect("multipart boundary");
+        let parts = multipart::raw_parts(body, boundary.as_str());
+        assert_eq!(parts.len(), 3, "one scalar, one reference and one file part");
+        let part = |name| parts.iter().find(|p| p.0 == name).expect("expected multipart part");
+        assert_eq!(part("chat_id").2, b"7", "exact destination chat id");
+        let file_ref = std::str::from_utf8(&part("photo").2).unwrap();
+        let file_id = file_ref.strip_prefix("attach://").filter(|id| !id.is_empty()).unwrap();
+        let (_, filename, bytes) = part(file_id);
+        assert_eq!(filename, "photo.jpg");
+        assert_eq!(bytes, PHOTO, "uploaded file must be byte-exact");
     }
 }
 
 #[cfg(feature = "cache_me")]
 #[tokio::test]
-async fn cache_me_get_me_caching_is_the_only_difference() {
+async fn cache_me_elides_second_get_me() {
     use teloxide_core::adaptors::CacheMe;
 
     // Direct: two getMe calls, two wire requests.

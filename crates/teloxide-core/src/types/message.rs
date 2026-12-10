@@ -3559,6 +3559,11 @@ impl Message {
     /// replies, message entities and more. Also note that this
     /// function can return duplicate users.
     ///
+    /// Direct user fields are yielded after `from`/`via_bot` in the order
+    /// `sender_business_bot`, `receiver_user`,
+    /// `direct_messages_topic.user`. Nested service payloads (e.g.
+    /// checklist completion users) are intentionally not traversed.
+    ///
     /// In earlier versions of the `teloixde-core`, this function
     /// returned mentioned users in [`chat`] from which the Message was
     /// forwarded. E.g. from pinned messages in the chat. This functionality
@@ -3582,6 +3587,9 @@ impl Message {
         self.from
             .iter()
             .chain(self.via_bot.as_ref())
+            .chain(self.sender_business_bot.as_ref())
+            .chain(self.receiver_user.as_ref())
+            .chain(self.direct_messages_topic.as_ref().and_then(|topic| topic.user.as_ref()))
             .chain(flatten(sources.reply.map(Self::mentioned_users_rec)))
             .chain(forwarded_user)
             .chain(sources.other_users)
@@ -3808,6 +3816,43 @@ mod tests {
         let ids: Vec<_> = message.mentioned_users().map(|user| user.id).collect();
         assert_eq!(ids, [UserId(1), UserId(2), UserId(3), UserId(1)]);
         assert!(message.mentioned_users().eq(legacy_mentioned_users(&message)));
+    }
+
+    #[test]
+    fn mentioned_users_includes_direct_sender_fields() {
+        let user = |id| serde_json::json!({ "id": id, "is_bot": false, "first_name": "User" });
+        let message_json = serde_json::json!({
+            "message_id": 1,
+            "date": 123,
+            "chat": { "id": 10, "type": "private", "first_name": "User" },
+            "from": user(1),
+            "via_bot": user(2),
+            "sender_business_bot": user(3),
+            "receiver_user": user(4),
+            "direct_messages_topic": { "topic_id": 7, "user": user(5) },
+            "reply_to_message": {
+                "message_id": 2,
+                "date": 122,
+                "chat": { "id": 10, "type": "private", "first_name": "User" },
+                "from": user(3),
+                "sender_business_bot": user(6),
+                "text": "reply"
+            },
+            "forward_origin": { "type": "user", "date": 121, "sender_user": user(7) },
+            "text": "hi"
+        });
+        let expected = [1, 2, 3, 4, 5, 3, 6, 7].map(UserId);
+        let message: Message = serde_json::from_value(message_json.clone()).unwrap();
+        let ids: Vec<_> = message.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(ids, expected);
+
+        let update: crate::types::Update = serde_json::from_value(serde_json::json!({
+            "update_id": 9,
+            "message": message_json
+        }))
+        .unwrap();
+        let ids: Vec<_> = update.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(ids, expected);
     }
 
     #[test]

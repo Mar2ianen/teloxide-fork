@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `Message::mentioned_users` now includes `sender_business_bot`,
+  `receiver_user` and `direct_messages_topic.user`, and
+  `ChatFullInfo::mentioned_users` includes `guard_bot`.
 - `Poll::mentioned_users` now includes poll option authors
   (`added_by_user`) and users from question, option-text and description
   entities, in field order; previously only explanation entities were

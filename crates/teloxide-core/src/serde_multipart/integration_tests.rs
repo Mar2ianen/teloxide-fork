@@ -219,7 +219,8 @@ async fn multipart_source_product_preserves_the_wire_mapping() {
         };
         let mut owned = payload();
         let borrowed = payload();
-        for form in [to_form_ref(&borrowed).unwrap().await, super::to_form(&mut owned).unwrap().await]
+        for form in
+            [to_form_ref(&borrowed).unwrap().await, super::to_form(&mut owned).unwrap().await]
         {
             let boundary = form.boundary().to_owned();
             let mut request =

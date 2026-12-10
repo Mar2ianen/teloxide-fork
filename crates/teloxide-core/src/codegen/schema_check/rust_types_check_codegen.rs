@@ -924,7 +924,7 @@ mod tests {
                 errors_string = format!("{errors_string}\n\n{}. {error}", i + 1);
             }
             panic!(
-                "custom_v2.json does not match the rust types. The errors are:\n\n{errors_string}",
+                "check schema does not match the rust types. The errors are:\n\n{errors_string}",
             );
         }
     }
@@ -1148,9 +1148,10 @@ fn check_dom_ir_subset() {
     }
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let mirror: serde_json::Value = serde_json::from_str(
-        &std::fs::read_to_string(root.join("custom_v2.json")).expect("read custom_v2.json"),
+        &std::fs::read_to_string(root.join("../../tools/bot-api-dom/legacy/custom_v2.json"))
+            .expect("read legacy custom_v2.json snapshot"),
     )
-    .expect("custom_v2.json parses");
+    .expect("legacy custom_v2.json snapshot parses");
     let debt: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(
             root.join("../../docs/bot-api-10.5/legacy-object-field-debt.json"),
@@ -1503,7 +1504,7 @@ fn test_rust_objects() {{
         for (i, error) in errors.iter().enumerate() {{
             errors_string = format!(\"{{errors_string}}\\n\\n{{}}. {{error}}\", i + 1);
         }}
-        panic!(\"custom_v2.json does not match the rust types. The errors \
+        panic!(\"check schema does not match the rust types. The errors \
              are:\\n\\n{{errors_string}}\",);
     }}
 

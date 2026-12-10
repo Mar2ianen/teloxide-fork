@@ -11,8 +11,9 @@ use std::fs;
 /// checker representations (including `True` cells becoming
 /// `Bool { default: Some(true) }`); the DOM subset/full checks in
 /// `test_rust_objects` pin the const-vs-default distinction on the
-/// IR side. `custom_v2.json` remains in-tree only for the pinned
-/// drift comparison in tests and the DOM lane mirrors.
+/// IR side. The legacy mirror survives only as a historical
+/// snapshot under `tools/bot-api-dom/legacy/` for pinned drift
+/// comparisons in tests and the DOM lane mirrors.
 pub fn get_api_schema() -> ApiSchema {
     let path = project_root().join("../../tools/bot-api-dom/expected-ir.json");
     let text = fs::read_to_string(&path).unwrap();

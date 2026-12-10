@@ -126,11 +126,12 @@ conflict with manual `MultipartPayload` impls, E0119).
    plus `requester.rs`/`local_macros.rs` is identical to pre-flip
    output; only doc comments changed (pinned HTML baseline). Scratch
    proof preceded the flip (682 lib tests pass, facade compiles).
-4. **Mirror deletion** — `schema.ron` stays as the generated artifact
-   (CI re-emission gate). `custom_v2.json` deletion is now unblocked
-   except remaining direct readers: the DOM lane mirror pins and
-   `tests/nedobot_unblock.rs` (reads the mirror Message object).
-   Breaking Rust changes from step 1 are registered on #357.
+4. **Mirror deletion — DONE**: `custom_v2.json` deleted from
+   `crates/teloxide-core/`; `nedobot_unblock` reads Message fields
+   from the DOM IR; snapshot in `tools/bot-api-dom/legacy/` serves
+   only pinned drift comparisons. `schema.ron` stays as the generated
+   artifact behind the CI re-emission gate. Breaking Rust changes
+   from step 1 are registered on #357.
 
 ## Remaining blockers / not verified
 

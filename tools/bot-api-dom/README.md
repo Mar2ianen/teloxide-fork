@@ -25,6 +25,7 @@ those are teloxide-mirror debt, listed in
   names), validates it semantically with diagnostic codes, compares it
   byte-for-byte against `expected-ir.json`, and spot-checks one real
   generation slice (`getMe`, `setMySettings`, `BotFullInfo.is_bot`).
+- `legacy/custom_v2.json` — historical mirror snapshot (deleted from teloxide-core; pinned drift comparisons only).
 - `expected-ir.json` — golden IR for the frozen 10.5 HTML
   (SHA-256 `2d8be93c…bcb1`, `docs/bot-api-10.5/source.json`).
 

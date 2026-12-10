@@ -261,7 +261,14 @@ impl PartialEq for QuarantinedUpdate {
 impl Eq for QuarantinedUpdate {}
 
 impl QuarantinedUpdate {
-    pub(crate) fn new(raw: Box<RawValue>) -> serde_json::Result<Self> {
+    /// Creates a quarantined update from its raw JSON payload.
+    ///
+    /// Succeeds only when the payload is a JSON object carrying exactly one
+    /// valid `update_id` (duplicates, a missing or mistyped identifier are
+    /// rejected). This validates only the identifier, not the rest of the
+    /// payload. Constructing this value does not acknowledge or persist a
+    /// delivery.
+    pub fn new(raw: Box<RawValue>) -> serde_json::Result<Self> {
         let id = strict_update_id(&raw)?;
         Ok(Self { id, raw })
     }

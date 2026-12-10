@@ -30,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The axum webhook handler no longer acknowledges updates it cannot decode:
+  a malformed update with exactly one trustworthy `update_id` is delivered
+  as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies
+  without one are answered `422` instead of `200`. Telegram may retry non-2xx
+  responses. Acknowledgement means enqueueing in memory, not durable delivery.
+
 - [**BC**] `teloxide-core` `SuggestedPostPaid::amount` is now `Option<i64>`
   instead of `Option<u32>` so nanotoncoin payments above `u32::MAX` decode;
   adjust struct literals and `u32` consumers.

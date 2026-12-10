@@ -3,6 +3,93 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
+[Release 0.21 migration tracker](https://github.com/Mar2ianen/teloxide-fork/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
+
+### teloxide-core — exhaustive chat actions
+
+`ChatAction::ChooseSticker` represents the Telegram Bot API action
+`choose_sticker`. Add an explicit `ChooseSticker` arm wherever you exhaustively
+match `ChatAction`, with the same handling you use for other action values if
+your application does not distinguish it. Existing variants keep their wire
+names. See [#296](https://github.com/Mar2ianen/teloxide-fork/pull/296).
+
+### teloxide — command headers and renderer equality
+
+- Send a non-empty command and at most one non-empty `@botname` suffix.
+  Both the plain helper and derived `BotCommands` reject empty or repeated
+  suffixes: for example, `/start@my_bot@extra` is no longer treated as
+  `/start@my_bot`. Code that inspects `WrongBotName` should expect the full
+  invalid suffix. Valid bot names remain ASCII-case-insensitive. See
+  [#179](https://github.com/Mar2ianen/teloxide-fork/pull/179).
+- `Renderer` equality is structural. Different link URLs, mention IDs, code
+  languages, custom emoji IDs, and date-time payloads can make two renderers
+  unequal. This does not change rendering. If your application uses equality
+  to decide whether to resend or edit a message, compare the rendered strings
+  in the parse mode you actually send instead. See
+  [#153](https://github.com/Mar2ianen/teloxide-fork/pull/153).
+
+### teloxide — explicit entities and reply keyboard styles
+
+- `DefaultParseMode` no longer adds a default parse mode alongside an
+  explicitly supplied entity list, even if the list is empty. Omit the list
+  to use the adaptor default; set an explicit parse mode if your request
+  needs one. An explicitly set parse mode is unchanged. See
+  [#102](https://github.com/Mar2ianen/teloxide-fork/pull/102).
+- Invalid outgoing styles on ordinary reply keyboards now fail local request
+  validation, with the keyboard row and button in the error. Use a documented
+  Bot API style or omit the style. This does not narrow incoming style
+  deserialization or change Rich buttons. See
+  [#97](https://github.com/Mar2ianen/teloxide-fork/pull/97).
+
+### teloxide-core — persisted numbers and webhook metadata
+
+- `Percentage` accepts only `0..=100` on decode.
+- An unsigned `UntilDate` timestamp above `i64::MAX` is rejected rather than
+  wrapped. Timestamp `0` still means `Forever`; this bound does not imply
+  that every `i64` is a supported date.
+- `Rgb` rejects wire integers above `0xFFFFFF`. The Rust constructor
+  `Rgb::from_u32` still keeps the low 24 bits, and `Argb` still accepts the
+  full 32-bit range.
+
+Existing valid encodings and Rust signatures are unchanged. If old stored
+data contains these invalid numbers, handle the decode error and recover the
+values from a trusted source; do not silently clamp or mask them during
+migration. See [#293](https://github.com/Mar2ianen/teloxide-fork/pull/293) and
+[#307](https://github.com/Mar2ianen/teloxide-fork/pull/307).
+
+`WebhookInfo` serializes no configured webhook as `"url": ""` rather than
+omitting the required field. The Rust field is still optional. If you compare
+stored JSON or snapshots, update the expected wire object rather than
+requiring field absence. See
+[#298](https://github.com/Mar2ianen/teloxide-fork/pull/298).
+
+### teloxide-core — TON payment amounts
+
+`SuggestedPostPaid::amount` is now `Option<i64>` so valid nanotoncoin payments
+larger than `u32::MAX` can be decoded. Convert an existing `Option<u32>` using
+`amount.map(i64::from)`, and keep wider values in downstream storage. Missing
+amounts remain distinct from zero, and negative values still fail decoding.
+See [#419](https://github.com/Mar2ianen/teloxide-fork/pull/419).
+
+### teloxide — webhook acknowledgement
+
+The axum webhook handler returns HTTP 200 only after the in-memory listener
+queue accepts the update. A body with valid JSON and one trustworthy
+`update_id` that fails typed decoding is queued as `UpdateKind::Malformed`;
+a body that cannot be quarantined returns 422. Telegram may retry non-2xx
+responses. Do not treat 200 as proof of processing or persistence. See
+[#335](https://github.com/Mar2ianen/teloxide-fork/pull/335).
+
+### teloxide-core — mentioned users
+
+`mentioned_users()` may yield users it previously skipped, including poll
+option authors, business senders, ephemeral recipients, direct-message topic
+users, and `ChatFullInfo::guard_bot`. If you count unique users, deduplicate by
+`UserId`; the iterator intentionally preserves duplicates. Existing sources
+keep their relative order, and nested service payloads are not newly traversed
+by these changes. See [#421](https://github.com/Mar2ianen/teloxide-fork/pull/421)
+and [#422](https://github.com/Mar2ianen/teloxide-fork/pull/422).
+
 ### teloxide-core (next integration) — checklist task completion
 
 `ChecklistTask` now preserves the optional chat that completed a task.

@@ -1,6 +1,11 @@
 use crate::{
-    command::Command, command_enum::CommandEnum, command_name::registration_name, compile_error,
-    fields_parse::{impl_parse_args, ParserBindings}, unzip::Unzip, Result,
+    command::Command,
+    command_enum::CommandEnum,
+    command_name::registration_name,
+    compile_error,
+    fields_parse::{impl_parse_args, ParserBindings},
+    unzip::Unzip,
+    Result,
 };
 
 use std::collections::BTreeSet;

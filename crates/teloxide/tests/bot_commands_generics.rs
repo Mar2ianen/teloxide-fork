@@ -137,8 +137,23 @@ fn const_parameter_renaming_does_not_change_the_derive() {
     }
 
     rename!(
-        s, args, arguments, bot_name, words, header, command, username, c, res, splitted, d,
-        ParseError, r#args, __teloxide_args, __teloxide_args_, __teloxide_result,
+        s,
+        args,
+        arguments,
+        bot_name,
+        words,
+        header,
+        command,
+        username,
+        c,
+        res,
+        splitted,
+        d,
+        ParseError,
+        r#args,
+        __teloxide_args,
+        __teloxide_args_,
+        __teloxide_result,
     );
 }
 

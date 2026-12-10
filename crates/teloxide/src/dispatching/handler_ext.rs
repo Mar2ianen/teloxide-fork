@@ -26,6 +26,12 @@ pub trait HandlerExt<Output> {
     /// Returns a handler that accepts a parsed command `C` if the command
     /// contains a bot mention, for example `/start@my_bot`.
     ///
+    /// Acceptance requires parsing to succeed with this bot's username
+    /// and fail with an empty bot name. If `Me` carries no username, no
+    /// command is accepted (a mention cannot be established). Custom
+    /// parsers are called once when the first parse fails, twice
+    /// otherwise.
+    ///
     /// ## Dependency requirements
     ///
     ///  - [`crate::types::Message`]
@@ -113,8 +119,11 @@ where
     Output: Send + Sync + 'static,
 {
     dptree::filter_map(move |message: Message, me: Me| {
-        let bot_name = me.user.username.expect("Bots must have a username");
-        message.text().or_else(|| message.caption()).and_then(|text| C::parse(text, &bot_name).ok())
+        // A `Me` without a username (see #95) can still match plain
+        // commands: parsing with an empty bot name accepts unaddressed
+        // commands and rejects addressed ones as wrongly addressed.
+        let bot_name = me.user.username.as_deref().unwrap_or("");
+        message.text().or_else(|| message.caption()).and_then(|text| C::parse(text, bot_name).ok())
     })
 }
 
@@ -137,19 +146,25 @@ where
     Output: Send + Sync + 'static,
 {
     dptree::filter_map(move |message: Message, me: Me| {
-        let bot_name = me.user.username.expect("Bots must have a username");
-
-        let text_or_caption = message.text().or_else(|| message.caption());
-        let command = text_or_caption.and_then(|text| C::parse(text, &bot_name).ok());
-        // If the parsing succeeds with a bot_name,
-        // but fails without - there is a mention
-        let is_username_required =
-            text_or_caption.and_then(|text| C::parse(text, "").ok()).is_none();
-
-        if !is_username_required {
+        // Without a username a mention cannot be established; parsing
+        // with an empty name would make the reparse below identical, so
+        // reject after the first parse succeeds (plain commands parse
+        // fine with an empty name and are not mentions).
+        let bot_name = me.user.username.as_deref().unwrap_or("");
+        let text = message.text().or_else(|| message.caption())?;
+        // Short-circuit: if parsing with the actual bot name fails, the
+        // empty-name reparse cannot change the outcome. Custom parsers
+        // are therefore called once on failure paths (previously twice).
+        let command = C::parse(text, bot_name).ok()?;
+        if bot_name.is_empty() {
             return None;
         }
-        command
+        // If parsing also succeeds without a bot name, the command was
+        // not addressed to this bot.
+        if C::parse(text, "").is_ok() {
+            return None;
+        }
+        Some(command)
     })
 }
 
@@ -312,5 +327,70 @@ mod tests {
         let update = make_update("/test".to_owned());
         let result = h.dispatch(deps![update, me.clone()]).await;
         assert!(result.is_continue());
+    }
+
+    static PARSE_CALLS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+    struct CountingCmd;
+
+    impl crate::utils::command::BotCommands for CountingCmd {
+        fn parse(s: &str, bot_name: &str) -> Result<Self, crate::utils::command::ParseError> {
+            PARSE_CALLS.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Cmd::parse(s, bot_name).map(|_| CountingCmd)
+        }
+
+        fn descriptions() -> crate::utils::command::CommandDescriptions<'static> {
+            Cmd::descriptions()
+        }
+
+        fn bot_commands() -> Vec<teloxide_core::types::BotCommand> {
+            Cmd::bot_commands()
+        }
+    }
+
+    #[tokio::test]
+    async fn filters_handle_me_without_username() {
+        let mut me = make_me();
+        me.user.username = None;
+
+        let h = dptree::entry()
+            .branch(Update::filter_message().filter_command::<Cmd>().endpoint(|| async {}));
+        // Plain commands still match without a username.
+        let result = h.dispatch(deps![make_update("/test".to_owned()), me.clone()]).await;
+        assert!(result.is_break());
+        // Addressed commands cannot be verified and are rejected.
+        let result = h
+            .dispatch(deps![make_update("/test@SomethingSomethingBot".to_owned()), me.clone()])
+            .await;
+        assert!(result.is_continue());
+
+        let h = dptree::entry()
+            .branch(Update::filter_message().filter_mention_command::<Cmd>().endpoint(|| async {}));
+        for text in ["/test", "/test@SomethingSomethingBot"] {
+            let result = h.dispatch(deps![make_update(text.to_owned()), me.clone()]).await;
+            assert!(result.is_continue(), "{text}");
+        }
+    }
+
+    #[tokio::test]
+    async fn mention_filter_short_circuits_failed_first_parse() {
+        use std::sync::atomic::Ordering::SeqCst;
+
+        let me = make_me();
+        let h = dptree::entry().branch(
+            Update::filter_message().filter_mention_command::<CountingCmd>().endpoint(|| async {}),
+        );
+
+        for (text, expect_break, expected_calls) in [
+            ("/test@SomeOtherBot", false, 1_usize),
+            ("/nope", false, 1),
+            ("/test", false, 2),
+            ("/test@SomethingSomethingBot", true, 2),
+        ] {
+            let before = PARSE_CALLS.load(SeqCst);
+            let result = h.dispatch(deps![make_update(text.to_owned()), me.clone()]).await;
+            assert_eq!(result.is_break(), expect_break, "{text}");
+            assert_eq!(PARSE_CALLS.load(SeqCst) - before, expected_calls, "{text}");
+        }
     }
 }

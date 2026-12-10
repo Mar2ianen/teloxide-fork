@@ -41,10 +41,12 @@ impl ShutdownToken {
     /// no additional `Sync` guarantee is promised here.
     ///
     /// Completion is tied to the dispatcher returning from its dispatch
-    /// cycle. If the dispatching task is cancelled before that, the future
-    /// stays pending; the token and its state live as long as any
-    /// [`ShutdownToken`] clone does, so the future itself never observes a
-    /// closed channel.
+    /// cycle. If the dispatching task is cancelled before that, the cycle
+    /// ends ungracefully: the token transitions to its terminal cancelled
+    /// state and admitted waiters are released (the cycle is over; this
+    /// does not claim graceful completion) instead of hanging forever.
+    /// A cancelled dispatcher cannot be restarted — drop it (which aborts
+    /// any remaining workers) and create a new one (#208).
     pub fn shutdown(&self) -> Result<impl Future<Output = ()> + '_, IdleShutdownError> {
         let state: &Arc<DispatcherState> = &self.dispatcher_state;
 
@@ -65,7 +67,9 @@ impl ShutdownToken {
                     // completes with exactly one more completion.
                     lifecycle.completions + 1
                 }
-                Phase::Idle => return Err(IdleShutdownError),
+                // Cancelled is terminal (#208): no new shutdown can be
+                // admitted to a cycle that will never run again.
+                Phase::Idle | Phase::Cancelled => return Err(IdleShutdownError),
             }
         };
         state.bump_version();
@@ -150,6 +154,42 @@ impl ShutdownToken {
         self.dispatcher_state.is_shutting_down()
     }
 
+    /// Ends the current cycle because its future was dropped (task
+    /// cancellation) while running or shutting down (#208).
+    ///
+    /// Transitions to the terminal `Cancelled` phase — distinct from a
+    /// graceful `done` — and, if a shutdown was in flight, records the
+    /// completion so admitted waiters are released instead of hanging
+    /// forever. From `Idle`/`Cancelled` this is a no-op (a normally
+    /// finished cycle already transitioned in `done`).
+    pub(crate) fn cancelled(&self) {
+        let was_shutting_down = {
+            let mut lifecycle =
+                self.dispatcher_state.lifecycle.lock().expect("the lifecycle lock is not poisoned");
+            let was_shutting_down = lifecycle.phase == Phase::ShuttingDown;
+            match lifecycle.phase {
+                Phase::Running | Phase::ShuttingDown => lifecycle.phase = Phase::Cancelled,
+                Phase::Idle | Phase::Cancelled => {}
+            }
+            if was_shutting_down {
+                lifecycle.completions += 1;
+            }
+            was_shutting_down
+        };
+        self.dispatcher_state.bump_version();
+        if was_shutting_down {
+            log::warn!(
+                "Dispatching was cancelled while shutting down; waiters released, dispatcher is \
+                 terminal."
+            );
+        } else {
+            log::warn!(
+                "Dispatching was cancelled; the dispatcher instance is terminal and cannot be \
+                 restarted."
+            );
+        }
+    }
+
     pub(crate) fn done(&self) {
         // The phase transition and the completion record are one atomic
         // transition under the lifecycle lock: a shutdown request can be
@@ -222,6 +262,11 @@ enum Phase {
     Running,
     ShuttingDown,
     Idle,
+    /// Terminal state entered when the dispatch future is dropped
+    /// mid-cycle (#208). No restart from here: the same `Dispatcher`
+    /// instance must be dropped (aborting any remaining workers) and a
+    /// new one created.
+    Cancelled,
 }
 
 /// The canonical lifecycle state: the dispatch phase and the number of
@@ -486,5 +531,58 @@ mod tests {
             "completions must never exceed admissions"
         );
         assert!(!token.is_shutting_down(), "every cycle must have ended in `done`");
+    }
+    /// Cancellation from `Running` is terminal (#208): no restart on the
+    /// same token, and no new shutdown admissions.
+    #[tokio::test]
+    async fn cancelled_from_running_is_terminal() {
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+        token.cancelled();
+        assert!(token.shutdown().is_err(), "cancelled dispatcher admits no new shutdown");
+        // Repeated cancellation stays terminal and records no completion.
+        token.cancelled();
+        assert_eq!(token.dispatcher_state.completions(), 0);
+    }
+
+    #[test]
+    #[should_panic(expected = "Dispatching is already running")]
+    fn restart_after_cancellation_panics() {
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+        token.cancelled();
+        token.start_dispatching();
+    }
+
+    /// A waiter admitted before cancellation is released by it (the cycle
+    /// ended, ungracefully) instead of hanging forever.
+    #[tokio::test]
+    async fn cancellation_releases_admitted_waiter() {
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+        let waiter = token.shutdown().expect("the dispatcher is running");
+        tokio::pin!(waiter);
+        assert!(matches!(futures::poll!(waiter.as_mut()), std::task::Poll::Pending));
+
+        token.cancelled();
+
+        assert!(matches!(futures::poll!(waiter.as_mut()), std::task::Poll::Ready(())));
+        assert_eq!(token.dispatcher_state.completions(), 1);
+        assert!(token.shutdown().is_err());
+    }
+
+    /// Cancelling an idle token is a no-op cycle-wise: it must not poison
+    /// a later legitimate start (the guard also fires after normal done()).
+    #[tokio::test]
+    async fn cancellation_from_idle_is_noop() {
+        let token = ShutdownToken::new();
+        token.cancelled();
+        token.start_dispatching();
+        token.done();
+        token.cancelled();
+        assert_eq!(token.dispatcher_state.completions(), 0);
+        // And a fresh cycle can still run afterwards.
+        token.start_dispatching();
+        token.done();
     }
 }

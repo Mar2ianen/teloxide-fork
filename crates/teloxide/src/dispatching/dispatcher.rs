@@ -574,6 +574,21 @@ where
         UListener::Err: Debug,
     {
         self.state.start_dispatching();
+        // Cancellation guard (#208): if this future is dropped while the
+        // cycle is running (task abort / caller cancellation), the token
+        // transitions to its terminal cancelled state instead of being
+        // left in Running/ShuttingDown forever. On normal completion
+        // `done` below has already transitioned to Idle, making the
+        // guard's drop a no-op.
+        struct CancelGuard {
+            token: crate::dispatching::ShutdownToken,
+        }
+        impl Drop for CancelGuard {
+            fn drop(&mut self) {
+                self.token.cancelled();
+            }
+        }
+        let _cancel_guard = CancelGuard { token: self.state.clone() };
 
         let stream = update_listener.as_stream();
         tokio::pin!(stream);
@@ -2978,6 +2993,52 @@ mod tests {
         );
         assert_eq!(handler_state.running, 0);
 
+        server.stop();
+    }
+    /// Cancellation contract (#208): aborting the dispatch task while a
+    /// shutdown is pending releases the admitted waiter and leaves the
+    /// token terminal — no restart on the same dispatcher, no hung waiter.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn cancelling_dispatch_task_releases_waiter_and_is_terminal() {
+        let state = Arc::new(Mutex::new(MockApiState {
+            first_cycle_batch_size: 1,
+            get_updates_requests: 0,
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        }));
+        let server = spawn_mock_api(Arc::clone(&state));
+        let bot = Bot::new("123:test").set_api_url(server.url.clone());
+
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let dispatcher =
+            Dispatcher::builder(bot.clone(), recording_handler(Arc::clone(&seen_updates))).build();
+        let token = dispatcher.shutdown_token();
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let cycle = {
+            let mut dispatcher = dispatcher;
+            tokio::spawn(async move {
+                dispatcher
+                    .dispatch_with_listener(AlwaysReadyListener::new(), listener_error_handler)
+                    .await;
+            })
+        };
+        wait_until_io(|| !seen_updates.lock().expect("test mutex is not poisoned").is_empty())
+            .await;
+
+        // Admit a shutdown waiter, then cancel the dispatch task itself.
+        let waiter = token.shutdown().expect("the dispatcher is running");
+        cycle.abort();
+        let join = cycle.await;
+        assert!(join.is_err(), "the aborted dispatch task reports cancellation");
+
+        // The admitted waiter resolves instead of hanging forever, and
+        // the token is terminal: no new admissions, no restart.
+        tokio::time::timeout(Duration::from_secs(5), waiter)
+            .await
+            .expect("admitted waiter must be released by cancellation");
+        assert!(token.shutdown().is_err(), "cancelled dispatcher is terminal");
         server.stop();
     }
 }

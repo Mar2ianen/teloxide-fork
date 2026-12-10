@@ -4967,8 +4967,8 @@ mod tests {
 
         // (name, global, class-global, chat, class-chat, scope, class, weight, expected
         // capacity)
-        let cases: Vec<(
-            &str,
+        type FitCase = (
+            &'static str,
             Vec<WindowLimit>,
             Vec<OutboundClassWindowLimit>,
             Vec<WindowLimit>,
@@ -4977,7 +4977,8 @@ mod tests {
             u64,
             u32,
             Option<u32>,
-        )> = vec![
+        );
+        let cases: Vec<FitCase> = vec![
             (
                 "zero capacity is a pause, not a failure",
                 vec![w(0)],
@@ -5196,7 +5197,7 @@ mod tests {
         assert_eq!(jobs(&s.grant_ready(t0)), vec![job]);
 
         // Ordinary update: equality fits; zero capacity pauses (update ok).
-        let (mut s, job) = build(regular.clone(), 0, 2);
+        let (mut s, _job) = build(regular.clone(), 0, 2);
         assert!(s
             .set_limits(
                 OutboundLimits {

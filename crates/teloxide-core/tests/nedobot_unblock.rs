@@ -827,8 +827,7 @@ fn nb04_extension_owner_rejects_every_message_schema_field() {
     // Documented Message fields now come from the DOM IR golden
     // (tools/bot-api-dom/expected-ir.json), not the legacy mirror.
     let schema: serde_json::Value =
-        serde_json::from_str(include_str!("../../../tools/bot-api-dom/expected-ir.json"))
-            .unwrap();
+        serde_json::from_str(include_str!("../../../tools/bot-api-dom/expected-ir.json")).unwrap();
     let message = schema["objects"]
         .as_array()
         .unwrap()

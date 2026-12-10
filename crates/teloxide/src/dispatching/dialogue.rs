@@ -375,9 +375,12 @@ where
         Some(Dialogue::new(storage, chat_id))
     })
     .filter_map_async(|dialogue: Dialogue<D, S>| async move {
-        let behaviour =
-            behaviour_on_error(std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).ok().as_deref());
-        resolve_enter_dialogue(&dialogue, behaviour).await
+        // The env lookup is deferred to the error path (#188 review):
+        // successful dispatches never read the variable.
+        resolve_enter_dialogue(&dialogue, || {
+            behaviour_on_error(std::env::var(TELOXIDE_DIALOGUE_BEHAVIOUR).ok().as_deref())
+        })
+        .await
     })
 }
 
@@ -405,20 +408,19 @@ impl std::fmt::Display for EnterStage {
 ///
 /// Continuation condition is unchanged in every mode: the handler runs
 /// only with a dialogue value that was read back or successfully
-/// stored. No fallback write is attempted on any error in this slice:
-/// after a failed initial insert a second unconditional upsert could
-/// erase a value a competing handler stored in the meantime (the first
-/// write's outcome may even be ambiguous — committed, then reported as
-/// an error), and after a decode failure a blind upsert could erase a
-/// concurrent repair. Safe recovery (conditional insert on miss,
-/// conditional replacement of exactly the read version on decode
-/// errors) is a follow-up needing a conditional-write storage
-/// primitive; until then explicit `"default"` mode logs the stage and
-/// drops the update, exactly like the unset mode. The initial upsert
-/// on a genuinely absent key keeps its legacy non-atomic semantics.
+/// stored. Error paths perform no blind write: in explicit `"default"`
+/// mode a single conditional recovery attempt
+/// (`Storage::recover_dialogue`) is made — backends that support it
+/// insert-if-absent on miss or conditionally replace exactly the
+/// undecodable row version they observed, and report a concurrent
+/// winner/repair instead of overwriting it. Backends without support
+/// report `Unsupported`: on miss the legacy first upsert runs (still
+/// non-atomic, as before); after a read failure nothing is written.
+/// A recovery error (including an ambiguous commit outcome) is never
+/// blindly retried.
 async fn resolve_enter_dialogue<S, D>(
     dialogue: &Dialogue<D, S>,
-    behaviour: BehaviourOnError,
+    behaviour: impl FnOnce() -> BehaviourOnError,
 ) -> Option<D>
 where
     S: Storage<D> + ?Sized,
@@ -429,27 +431,82 @@ where
     let existing = match dialogue.get().await {
         Ok(existing) => existing,
         Err(err) => {
-            return enter_error_path(behaviour, EnterStage::Read, &err);
+            return enter_read_error_path(dialogue, behaviour, err).await;
         }
     };
     if let Some(existing) = existing {
         return Some(existing);
     }
 
-    // Stage 2: initial insert of the fresh default. A failure here is
-    // not retried: the write may have committed despite the error, and
-    // a competing handler may have stored a valid value since — a
-    // second unconditional upsert could erase it (#188 races).
+    // Stage 2: absent — one conditional recovery attempt, falling
+    // back to the legacy single upsert only for `Unsupported`.
     let (to_store, to_return) = fresh_policy(D::default());
-    match dialogue.storage.clone().update_dialogue(dialogue.chat_id, to_store).await {
-        Ok(()) => Some(to_return),
-        Err(err) => enter_error_path(behaviour, EnterStage::InitialInsert, &err),
+    match dialogue.storage.clone().recover_dialogue(dialogue.chat_id, to_store.clone()).await {
+        Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Recovered(_)) => {
+            Some(to_return)
+        }
+        Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Existing(existing)) => {
+            Some(existing)
+        }
+        Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Unsupported) => {
+            match dialogue.storage.clone().update_dialogue(dialogue.chat_id, to_store).await {
+                Ok(()) => Some(to_return),
+                Err(err) => enter_error_path(behaviour(), EnterStage::InitialInsert, &err),
+            }
+        }
+        Err(err) => enter_error_path(behaviour(), EnterStage::InitialInsert, &err),
+    }
+}
+
+/// Read-stage failure handling (#188): in explicit `"default"` mode, one
+/// conditional recovery attempt; every other outcome logs by stage
+/// (without error payloads) and skips the update.
+async fn enter_read_error_path<S, D>(
+    dialogue: &Dialogue<D, S>,
+    behaviour: impl FnOnce() -> BehaviourOnError,
+    err: <S as Storage<D>>::Error,
+) -> Option<D>
+where
+    S: Storage<D> + ?Sized,
+    <S as Storage<D>>::Error: Debug,
+    D: Default + Clone + Send + 'static,
+{
+    match behaviour() {
+        BehaviourOnError::Default => {
+            // Format before the await: holding `err` across it would
+            // require `S::Error: Sync`, which the trait does not promise.
+            let message = enter_failure_message(EnterStage::Read, &err);
+            let (to_store, to_return) = fresh_policy(D::default());
+            match dialogue.storage.clone().recover_dialogue(dialogue.chat_id, to_store).await {
+                Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Recovered(_)) => {
+                    Some(to_return)
+                }
+                Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Existing(existing)) => {
+                    Some(existing)
+                }
+                Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Unsupported) => {
+                    log::error!("{message}");
+                    None
+                }
+                Err(_) => {
+                    log::error!("{message}");
+                    None
+                }
+            }
+        }
+        BehaviourOnError::LogAndSkip => {
+            log::error!("{}", enter_failure_message(EnterStage::Read, &err));
+            None
+        }
+        BehaviourOnError::Panic => {
+            panic!("`TELOXIDE_DIALOGUE_BEHAVIOUR` env variable should be one of: default/panic")
+        }
     }
 }
 
 /// Formats the diagnostic for a staged `enter` failure.
 ///
-/// The storage error is deliberately not interpolated: storage errors
+/// The error itself is deliberately not interpolated: storage errors
 /// can embed stored payloads in their `Debug`/`Display` output, and
 /// diagnostics must never leak dialogue state into logs (#188). Only
 /// the stage is reported; including error details here in the future
@@ -520,7 +577,10 @@ mod enter_stage_tests {
     use super::{
         enter_failure_message, resolve_enter_dialogue, BehaviourOnError, Dialogue, EnterStage,
     };
-    use crate::{dispatching::dialogue::Storage, types::ChatId};
+    use crate::{
+        dispatching::dialogue::{storage::DialogueRecovery, Storage},
+        types::ChatId,
+    };
 
     #[derive(Debug)]
     enum FakeError {
@@ -539,6 +599,12 @@ mod enter_stage_tests {
 
     impl std::error::Error for FakeError {}
 
+    enum RecoverScript<D> {
+        Existing(D),
+        Recovered,
+        Err(FakeError),
+    }
+
     struct ReadGate {
         entered: oneshot::Sender<()>,
         release: oneshot::Receiver<()>,
@@ -553,14 +619,18 @@ mod enter_stage_tests {
     }
 
     /// Scripted storage tracing every stage transition of `enter`
-    /// (#188): queued read/update results, optional barrier gates that
-    /// pause the first gated call so a competing handler can interleave
-    /// deterministically, the currently stored value, and attempt counts.
+    /// (#188): queued read/update/recover results, optional barrier
+    /// gates that pause the first gated call so a competing handler can
+    /// interleave deterministically (no sleeps), the currently stored
+    /// value, and attempt counts. The default recover outcome is
+    /// `Unsupported` (plain `Storage` semantics).
     struct FakeStorage<D> {
         stored: Mutex<Option<D>>,
         read_script: Mutex<VecDeque<Result<Option<D>, FakeError>>>,
         update_script: Mutex<VecDeque<Result<(), FakeError>>>,
+        recover_script: Mutex<VecDeque<RecoverScript<D>>>,
         update_calls: AtomicUsize,
+        recover_calls: AtomicUsize,
         read_gate: Mutex<Option<ReadGate>>,
         update_gate: Mutex<Option<UpdateGate>>,
     }
@@ -571,7 +641,9 @@ mod enter_stage_tests {
                 stored: Mutex::new(stored),
                 read_script: Mutex::new(VecDeque::new()),
                 update_script: Mutex::new(VecDeque::new()),
+                recover_script: Mutex::new(VecDeque::new()),
                 update_calls: AtomicUsize::new(0),
+                recover_calls: AtomicUsize::new(0),
                 read_gate: Mutex::new(None),
                 update_gate: Mutex::new(None),
             })
@@ -583,6 +655,10 @@ mod enter_stage_tests {
 
         fn script_update(&self, result: Result<(), FakeError>) {
             self.update_script.lock().unwrap().push_back(result);
+        }
+
+        fn script_recover(&self, script: RecoverScript<D>) {
+            self.recover_script.lock().unwrap().push_back(script);
         }
 
         fn arm_read_gate(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
@@ -681,6 +757,28 @@ mod enter_stage_tests {
                 }
             })
         }
+
+        fn recover_dialogue(
+            self: Arc<Self>,
+            _chat_id: ChatId,
+            fresh: D,
+        ) -> BoxFuture<'static, Result<DialogueRecovery<D>, Self::Error>>
+        where
+            D: Clone + Send + 'static,
+        {
+            Box::pin(async move {
+                self.recover_calls.fetch_add(1, Ordering::SeqCst);
+                match self.recover_script.lock().unwrap().pop_front() {
+                    Some(RecoverScript::Existing(value)) => Ok(DialogueRecovery::Existing(value)),
+                    Some(RecoverScript::Recovered) => {
+                        *self.stored.lock().unwrap() = Some(fresh.clone());
+                        Ok(DialogueRecovery::Recovered(fresh))
+                    }
+                    Some(RecoverScript::Err(e)) => Err(e),
+                    None => Ok(DialogueRecovery::Unsupported),
+                }
+            })
+        }
     }
 
     fn dialogue<D: Clone + Send + 'static>(
@@ -689,43 +787,77 @@ mod enter_stage_tests {
         Dialogue::new(Arc::clone(storage), ChatId(1))
     }
 
+    fn default_mode() -> impl FnOnce() -> BehaviourOnError {
+        || BehaviourOnError::Default
+    }
+
     #[tokio::test]
     async fn transient_read_error_never_overwrites_valid_state() {
         let storage = FakeStorage::new(Some("valid".to_owned()));
         storage.script_read(Err(FakeError::Transport));
-        let resolved = resolve_enter_dialogue(&dialogue(&storage), BehaviourOnError::Default).await;
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
         assert_eq!(resolved, None, "handler must be skipped");
         assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0, "no fallback write attempted");
         assert_eq!(storage.stored().as_deref(), Some("valid"));
     }
 
     #[tokio::test]
-    async fn decode_read_error_is_not_blindly_reset_in_this_slice() {
-        // Safe conditional replacement of exactly the read version is a
-        // follow-up (#188); this slice must not blind-upsert over a
-        // concurrent repair either. The corrupt value is preserved and
-        // the update dropped (logged by stage).
+    async fn decode_read_error_without_recovery_support_writes_nothing() {
         let storage = FakeStorage::new(Some("corrupt".to_owned()));
         storage.script_read(Err(FakeError::Decode));
-        let resolved = resolve_enter_dialogue(&dialogue(&storage), BehaviourOnError::Default).await;
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
         assert_eq!(resolved, None);
+        assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(storage.stored().as_deref(), Some("corrupt"));
+        assert_eq!(storage.recover_calls.load(Ordering::SeqCst), 1, "one conditional attempt");
+    }
+
+    #[tokio::test]
+    async fn decode_read_error_recovers_via_conditional_replacement() {
+        let storage = FakeStorage::new(Some("corrupt".to_owned()));
+        storage.script_read(Err(FakeError::Decode));
+        storage.script_recover(RecoverScript::Recovered);
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
+        assert_eq!(resolved.as_deref(), Some(""), "handler continues with the fresh default");
+        assert_eq!(storage.stored().as_deref(), Some(""));
+        assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0, "recovery is not an upsert");
+    }
+
+    #[tokio::test]
+    async fn decode_read_error_recovery_existing_returns_current_value() {
+        let storage = FakeStorage::new(Some("repaired".to_owned()));
+        storage.script_read(Err(FakeError::Decode));
+        storage.script_recover(RecoverScript::Existing("repaired".to_owned()));
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
+        assert_eq!(resolved.as_deref(), Some("repaired"));
+        assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn recovery_error_is_never_blindly_retried() {
+        // Ambiguous outcome: recovery reports an error (its write may or
+        // may not have committed). No second write may be attempted.
+        let storage = FakeStorage::new(Some("corrupt".to_owned()));
+        storage.script_read(Err(FakeError::Decode));
+        storage.script_recover(RecoverScript::Err(FakeError::Transport));
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
+        assert_eq!(resolved, None);
+        assert_eq!(storage.recover_calls.load(Ordering::SeqCst), 1);
         assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
         assert_eq!(storage.stored().as_deref(), Some("corrupt"));
     }
 
     /// Race 1 (#188): A observes `None`, its initial write fails, B stores
-    /// a valid value meanwhile — A's resolution must not retry with an
-    /// unconditional upsert over B.
+    /// a valid value meanwhile — A's resolution must not retry over B.
+    /// (Plain-`Storage` path: recover reports `Unsupported`, the legacy
+    /// single upsert is A's gated first write.)
     #[tokio::test]
     async fn failed_initial_insert_is_not_retried_over_competitor() {
         let storage = FakeStorage::new(None::<String>);
-        let (entered, release) = {
-            let (e, r, _c, _rr) = storage.arm_update_gate(false);
-            (e, r)
-        };
+        let (entered, release, _committed, _return) = storage.arm_update_gate(false);
         let a_storage = Arc::clone(&storage);
         let a = tokio::spawn(async move {
-            resolve_enter_dialogue(&dialogue(&a_storage), BehaviourOnError::Default).await
+            resolve_enter_dialogue(&dialogue(&a_storage), default_mode()).await
         });
         entered.await.unwrap();
         storage.clone().update_dialogue(ChatId(1), "competitor".to_owned()).await.unwrap();
@@ -748,7 +880,7 @@ mod enter_stage_tests {
         let (entered, release, committed, return_release) = storage.arm_update_gate(true);
         let a_storage = Arc::clone(&storage);
         let a = tokio::spawn(async move {
-            resolve_enter_dialogue(&dialogue(&a_storage), BehaviourOnError::Default).await
+            resolve_enter_dialogue(&dialogue(&a_storage), default_mode()).await
         });
         entered.await.unwrap();
         release.send(()).unwrap();
@@ -761,20 +893,22 @@ mod enter_stage_tests {
     }
 
     /// Race 2 (#188): A reads a decode error, B repairs the row meanwhile —
-    /// A's resolution must not blind-upsert over the repair.
+    /// A's conditional recovery observes the repair and must not
+    /// overwrite it.
     #[tokio::test]
     async fn decode_error_resolution_does_not_overwrite_concurrent_repair() {
         let storage = FakeStorage::new(Some("corrupt".to_owned()));
         storage.script_read(Err(FakeError::Decode));
+        storage.script_recover(RecoverScript::Existing("repaired".to_owned()));
         let (entered, release) = storage.arm_read_gate();
         let a_storage = Arc::clone(&storage);
         let a = tokio::spawn(async move {
-            resolve_enter_dialogue(&dialogue(&a_storage), BehaviourOnError::Default).await
+            resolve_enter_dialogue(&dialogue(&a_storage), default_mode()).await
         });
         entered.await.unwrap();
         storage.clone().update_dialogue(ChatId(1), "repaired".to_owned()).await.unwrap();
         release.send(()).unwrap();
-        assert_eq!(a.await.unwrap(), None);
+        assert_eq!(a.await.unwrap().as_deref(), Some("repaired"));
         assert_eq!(storage.stored().as_deref(), Some("repaired"));
         assert_eq!(storage.update_calls.load(Ordering::SeqCst), 1, "only B wrote");
     }
@@ -783,7 +917,7 @@ mod enter_stage_tests {
     async fn missing_row_insert_failure_is_not_retried() {
         let storage = FakeStorage::new(None::<String>);
         storage.script_update(Err(FakeError::Transport));
-        let resolved = resolve_enter_dialogue(&dialogue(&storage), BehaviourOnError::Default).await;
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
         assert_eq!(resolved, None);
         assert_eq!(
             storage.update_calls.load(Ordering::SeqCst),
@@ -794,13 +928,49 @@ mod enter_stage_tests {
     }
 
     #[tokio::test]
+    async fn missing_row_recovery_insert_wins_without_upsert() {
+        let storage = FakeStorage::new(None::<String>);
+        storage.script_recover(RecoverScript::Recovered);
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
+        assert_eq!(resolved.as_deref(), Some(""));
+        assert_eq!(storage.stored().as_deref(), Some(""));
+        assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(storage.recover_calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn missing_row_recovery_conflict_returns_winner() {
+        let storage = FakeStorage::new(Some("winner".to_owned()));
+        storage.script_read(Ok(None));
+        storage.script_recover(RecoverScript::Existing("winner".to_owned()));
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
+        assert_eq!(resolved.as_deref(), Some("winner"));
+        assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn missing_row_recovery_error_is_not_blindly_retried() {
+        let storage = FakeStorage::new(None::<String>);
+        storage.script_recover(RecoverScript::Err(FakeError::Transport));
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), default_mode()).await;
+        assert_eq!(resolved, None);
+        assert_eq!(
+            storage.update_calls.load(Ordering::SeqCst),
+            0,
+            "no legacy upsert after ambiguous recovery"
+        );
+        assert_eq!(storage.stored(), None);
+    }
+
+    #[tokio::test]
     async fn transport_read_error_log_and_skip_never_writes() {
         let storage = FakeStorage::new(Some("valid".to_owned()));
         storage.script_read(Err(FakeError::Transport));
         let resolved =
-            resolve_enter_dialogue(&dialogue(&storage), BehaviourOnError::LogAndSkip).await;
+            resolve_enter_dialogue(&dialogue(&storage), || BehaviourOnError::LogAndSkip).await;
         assert_eq!(resolved, None);
         assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(storage.recover_calls.load(Ordering::SeqCst), 0);
     }
 
     static DEFAULT_CALLS: AtomicUsize = AtomicUsize::new(0);
@@ -815,17 +985,29 @@ mod enter_stage_tests {
     }
 
     #[tokio::test]
-    async fn existing_state_neither_constructs_default_nor_writes() {
+    async fn existing_state_neither_constructs_default_nor_reads_behaviour_env() {
         let storage = FakeStorage::new(Some(CountingDefault(99)));
         let before = DEFAULT_CALLS.load(Ordering::SeqCst);
-        let resolved = resolve_enter_dialogue(&dialogue(&storage), BehaviourOnError::Default).await;
+        let behaviour_calls = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&behaviour_calls);
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+            BehaviourOnError::Default
+        })
+        .await;
         assert_eq!(resolved, Some(CountingDefault(99)));
         assert_eq!(
             DEFAULT_CALLS.load(Ordering::SeqCst),
             before,
             "D::default() must not be constructed when state exists"
         );
+        assert_eq!(
+            behaviour_calls.load(Ordering::SeqCst),
+            0,
+            "env behaviour is consulted only on the error path"
+        );
         assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(storage.recover_calls.load(Ordering::SeqCst), 0);
     }
 
     #[derive(Debug)]

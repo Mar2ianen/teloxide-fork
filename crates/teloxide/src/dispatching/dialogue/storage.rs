@@ -84,6 +84,39 @@ pub trait Storage<D> {
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>>;
 
+    /// Attempts safe recovery of the dialogue at `chat_id` as one
+    /// backend action (#188 follow-up to the staged `enter` slice):
+    ///
+    /// - row absent → conditionally insert `fresh`
+    ///   ([`DialogueRecovery::Recovered`]);
+    /// - row present and decodable → [`DialogueRecovery::Existing`] with the
+    ///   current value (a concurrent repair or winner);
+    /// - row present but undecodable → conditionally replace exactly the
+    ///   observed row version with `fresh` ([`DialogueRecovery::Recovered`]),
+    ///   or report the now-current value if it changed underneath
+    ///   ([`DialogueRecovery::Existing`]).
+    ///
+    /// The default implementation returns
+    /// [`DialogueRecovery::Unsupported`]: plain `Storage` has no
+    /// conditional-write primitive, and callers must not fall back to
+    /// a blind upsert on that outcome. Implementations must make the
+    /// absence check / version comparison and the write one indivisible
+    /// operation on the key (including across connections); a
+    /// read-then-write implementation violates this contract. An error
+    /// or cancellation can leave the outcome unknown; callers must not
+    /// blindly retry.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn recover_dialogue(
+        self: Arc<Self>,
+        _chat_id: ChatId,
+        _fresh: D,
+    ) -> BoxFuture<'static, Result<DialogueRecovery<D>, Self::Error>>
+    where
+        D: Clone + Send + 'static,
+    {
+        Box::pin(async move { Ok(DialogueRecovery::Unsupported) })
+    }
+
     /// Erases [`Self::Error`] to [`std::error::Error`].
     #[must_use]
     fn erase(self: Arc<Self>) -> Arc<ErasedStorage<D>>
@@ -93,6 +126,19 @@ pub trait Storage<D> {
     {
         Arc::new(Eraser(self))
     }
+}
+
+/// Outcome of [`Storage::recover_dialogue`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum DialogueRecovery<D> {
+    /// A decodable value is currently stored (a concurrent winner or
+    /// repair); it was not overwritten.
+    Existing(D),
+    /// `fresh` was stored by this call (inserted on miss, or replaced a
+    /// conditionally observed undecodable row).
+    Recovered(D),
+    /// The backend does not support conditional recovery.
+    Unsupported,
 }
 
 /// An optional storage capability for atomic conditional insertion.

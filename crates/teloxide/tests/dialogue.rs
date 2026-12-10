@@ -50,6 +50,8 @@ impl Default for State {
 enum FakeError {
     Transport,
     Decode,
+    #[allow(dead_code)] // Debug representation is the log-leak probe
+    Marked(String),
 }
 
 /// A storage whose failures are toggled per test.
@@ -59,6 +61,9 @@ struct FakeStorage<D> {
     /// When set, `fail_get` reads report a decode/migration failure
     /// instead of a transport failure (#188 staged enter recovery).
     fail_get_decode: AtomicBool,
+    /// When set, `fail_get` reads report a marker-carrying error whose
+    /// Debug/Display embed a payload string that must never reach logs.
+    fail_get_marker: AtomicBool,
     fail_update: AtomicBool,
     stored: Mutex<Option<D>>,
 }
@@ -92,6 +97,9 @@ impl<D: Clone + Send + 'static> Storage<D> for FakeStorage<D> {
 
     fn get_dialogue(self: Arc<Self>, _chat_id: ChatId) -> BoxFut<Result<Option<D>, Self::Error>> {
         Box::pin(async move {
+            if self.fail_get_marker.load(Ordering::Relaxed) {
+                return Err(FakeError::Marked("MARKER-PAYLOAD".to_owned()));
+            }
             if self.fail_get.load(Ordering::Relaxed) {
                 return Err(if self.fail_get_decode.load(Ordering::Relaxed) {
                     FakeError::Decode
@@ -181,6 +189,33 @@ fn run_scenario(scenario: &str, value: Option<&str>) {
 /// by `TELOXIDE_DIALOGUE_TEST_SCENARIO`; the completion sentinel is printed as
 /// the last action, only after every assertion has passed, so the parent can
 /// fail closed on a scenario that did not execute.
+/// Capturing logger installed only inside marker-log child processes
+/// (#188): records rendered log lines so the scenario can assert stage
+/// diagnostics are present and error payloads are absent.
+struct CaptureLogger {
+    lines: std::sync::Mutex<Vec<String>>,
+}
+
+impl log::Log for CaptureLogger {
+    fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
+        metadata.level() <= log::Level::Error
+    }
+
+    fn log(&self, record: &log::Record<'_>) {
+        if self.enabled(record.metadata()) {
+            self.lines.lock().unwrap().push(format!("{}", record.args()));
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+static CAPTURE: CaptureLogger = CaptureLogger { lines: Mutex::new(Vec::new()) };
+
+fn captured_lines() -> Vec<String> {
+    CAPTURE.lines.lock().unwrap().clone()
+}
+
 #[tokio::test]
 async fn child_env_scenario() {
     if !in_child_process() {
@@ -234,8 +269,8 @@ async fn child_env_scenario() {
             assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
             assert_eq!(
                 NEXT_DEFAULT.load(Ordering::Relaxed) - defaults_before,
-                0,
-                "no default may be constructed for a dropped update"
+                1,
+                "exactly one fresh candidate is constructed for the recovery attempt"
             );
             assert_eq!(
                 storage.stored(),
@@ -243,8 +278,8 @@ async fn child_env_scenario() {
                 "decode failure must not overwrite the stored value in this slice"
             );
         }
-        // `default` with an unrecoverable error (both read and write fail):
-        // the failure is swallowed and the update is dropped.
+        // `default` with a transport read error: in this slice no write
+        // is attempted at all, and the update is dropped.
         "default_unrecoverable" => {
             assert_eq!(std::env::var(ENV).ok().as_deref(), Some("default"));
             let storage = Arc::new(FakeStorage::<State> {
@@ -256,6 +291,27 @@ async fn child_env_scenario() {
             let result = dispatch_enter(storage, seen.clone()).await;
             assert!(result.is_continue(), "the handler must not run");
             assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
+        }
+        // Redaction through the real `enter` log path (#188): a marker
+        // error whose Debug embeds a payload string must produce a
+        // stage-labelled diagnostic without the marker reaching logs.
+        "default_marker_log" => {
+            assert_eq!(std::env::var(ENV).ok().as_deref(), Some("default"));
+            log::set_logger(&CAPTURE).expect("marker scenario installs the logger once");
+            log::set_max_level(log::LevelFilter::Error);
+            let storage = Arc::new(FakeStorage::<State> {
+                fail_get: AtomicBool::new(true),
+                fail_get_marker: AtomicBool::new(true),
+                stored: Mutex::new(Some(State(5))),
+                ..Default::default()
+            });
+            let seen: Seen<State> = Arc::default();
+            let result = dispatch_enter(storage.clone(), seen.clone()).await;
+            assert!(result.is_continue(), "the handler must not run");
+            let logs = captured_lines().join("\n");
+            assert!(logs.contains("dialogue read"), "stage diagnostic missing: {logs}");
+            assert!(!logs.contains("MARKER-PAYLOAD"), "error payload leaked into logs: {logs}");
+            assert_eq!(storage.stored(), Some(State(5)));
         }
         // Any other value panics; the panic is caught through a spawned task
         // inside the child.
@@ -293,6 +349,7 @@ fn enter_dialogue_behaviour_on_storage_error() {
     run_scenario("unset", None);
     run_scenario("panic_value", Some("panic"));
     run_scenario("default_decode_no_reset", Some("default"));
+    run_scenario("default_marker_log", Some("default"));
     run_scenario("default_unrecoverable", Some("default"));
     run_scenario("bogus", Some("bogus"));
 }

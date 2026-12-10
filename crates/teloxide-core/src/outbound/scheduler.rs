@@ -5206,7 +5206,7 @@ mod tests {
                 t0,
             )
             .is_ok());
-        let (mut s2, job2) = build(regular.clone(), 0, 2);
+        let (mut s2, _job2) = build(regular.clone(), 0, 2);
         assert!(s2
             .set_limits(
                 OutboundLimits {
@@ -5217,7 +5217,6 @@ mod tests {
             )
             .is_ok());
         assert!(s2.grant_ready(t0).is_empty(), "zero-capacity update pauses like enqueue");
-        let _ = job;
 
         // Class update: class-global too small rejects atomically.
         let (mut s, job) = build(regular.clone(), 7, 2);

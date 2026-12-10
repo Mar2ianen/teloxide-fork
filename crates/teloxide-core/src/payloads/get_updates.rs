@@ -6,9 +6,8 @@ use crate::types::{AllowedUpdate, Update};
 
 impl_payload! {
     @[timeout_secs = timeout]
-    /// Use this method to receive incoming updates using long polling ([wiki]). Returns an Array of [`Update`] objects.
+    /// Use this method to receive incoming updates using long polling (wiki). Returns an Array of [`Update`] objects.
     ///
-    /// [wiki]: https://en.wikipedia.org/wiki/Push_technology#Long_polling
     /// [`Update`]: crate::types::Update
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]
     pub GetUpdates (GetUpdatesSetters) => Vec<Update> {

@@ -10,10 +10,8 @@ use crate::types::{
 impl_payload! {
     @[multipart = sticker]
     @[validate = crate::requests::validation::validate_ephemeral_send_target]
-    /// Use this method to send static .WEBP, [animated] .TGS, or [video] .WEBM stickers. On success, the sent [`Message`] is returned.
+    /// Use this method to send static .WEBP, animated .TGS, or video .WEBM stickers. On success, the sent [`Message`] is returned.
     ///
-    /// [video]: https://telegram.org/blog/video-stickers-better-reactions
-    /// [animated]: https://telegram.org/blog/animated-stickers
     /// [`Message`]: crate::types::Message
     #[derive(Debug, Clone, Serialize)]
     pub SendSticker (SendStickerSetters) => Message {
@@ -36,9 +34,7 @@ impl_payload! {
             pub ephemeral_message_parameters: EphemeralMessageParameters,
             /// Emoji associated with the sticker; only for just uploaded stickers
             pub emoji: String [into],
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

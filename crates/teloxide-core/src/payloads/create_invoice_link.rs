@@ -30,9 +30,8 @@ impl_payload! {
             ///
             /// [Telegram Stars]: https://t.me/BotNews/90
             pub business_connection_id: BusinessConnectionId,
-            /// Payment provider token, obtained via [@BotFather]. Pass an empty string for payments in [Telegram Stars].
+            /// Payment provider token, obtained via @BotFather. Pass an empty string for payments in [Telegram Stars].
             ///
-            /// [@BotFather]: https://t.me/botfather
             /// [Telegram Stars]: https://t.me/BotNews/90
             pub provider_token: String [into],
             /// The number of seconds the subscription will be active for before the next payment. The currency must be set to “XTR” (Telegram Stars) if the parameter is used. Currently, it must always be 2592000 (30 days) if specified. Any number of subscriptions can be active for a given bot at the same time, including multiple concurrent subscriptions from the same user. Subscription price must no exceed 10000 Telegram Stars.

@@ -183,7 +183,41 @@ fn dom_base(ty: &Value) -> Type {
 /// Rebuild RON doc form from provider plain text + link targets:
 /// occurrences of link texts become `[text]`, targets absolutized
 /// against the Bot API docs URL (fragment hrefs), keyed by link text.
-fn doc_from(description: &str, links: &Value) -> Doc {
+struct DocLinkContext {
+    payloads: std::collections::BTreeSet<String>,
+    types: std::collections::BTreeSet<String>,
+    deny_types: std::collections::BTreeSet<String>,
+    keep_keys: std::collections::BTreeSet<String>,
+}
+
+impl DocLinkContext {
+    /// Mirrors patch.rs `intra_links` target resolution: links whose
+    /// rewritten target does not exist are dropped (unwrapped) so
+    /// rustdoc stays clean; external-URL links are kept as-is.
+    fn target_exists(&self, text: &str) -> bool {
+        if self.keep_keys.contains(text) {
+            return true;
+        }
+        if text.contains(&['-', '_', '.', ' '][..]) || text == "games" {
+            return true;
+        }
+        if text == "unbanned" {
+            return self.payloads.contains("UnbanChatMember");
+        }
+        let first_lowercase = text.chars().next().is_some_and(char::is_lowercase);
+        if first_lowercase && text != "update" {
+            let mut pascal = text.to_string();
+            if let Some(f) = pascal.get_mut(0..1) {
+                f.make_ascii_uppercase();
+            }
+            self.payloads.contains(&pascal)
+        } else {
+            self.types.contains(text) && !self.deny_types.contains(text)
+        }
+    }
+}
+
+fn doc_from(description: &str, links: &Value, ctx: &DocLinkContext) -> Doc {
     let mut md_links = BTreeMap::new();
     let mut md = description.to_string();
     let mut cursor = 0usize;
@@ -191,7 +225,7 @@ fn doc_from(description: &str, links: &Value) -> Doc {
         for link in items {
             let text = link["text"].as_str().unwrap_or("");
             let href = link["href"].as_str().unwrap_or("");
-            if text.is_empty() {
+            if text.is_empty() || !ctx.target_exists(text) {
                 continue;
             }
             let absolute = if let Some(fragment) = href.strip_prefix('#') {
@@ -211,6 +245,9 @@ fn doc_from(description: &str, links: &Value) -> Doc {
             }
         }
     }
+    // Literal angle brackets from HTML text (e.g. <token>) must not be
+    // parsed as HTML tags by rustdoc.
+    let md = md.replace('<', "&lt;");
     Doc { md, md_links }
 }
 
@@ -308,6 +345,49 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
         })
         .unwrap_or_default();
 
+    let doc_ctx = {
+        let mut payloads: std::collections::BTreeSet<String> = ir["methods"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| m["name"].as_str())
+                    .map(|n| {
+                        let mut pascal = n.to_string();
+                        if let Some(f) = pascal.get_mut(0..1) {
+                            f.make_ascii_uppercase();
+                        }
+                        pascal
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        if let Some(synthetic) = overrides["synthetic_methods"].as_object() {
+            for spec in synthetic.values() {
+                if let Some(pascal) = spec["names"][1].as_str() {
+                    payloads.insert(pascal.to_string());
+                }
+            }
+        }
+        let types: std::collections::BTreeSet<String> = ir["objects"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter(|o| o["kind"] == "fields")
+                    .filter_map(|o| o["name"].as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        let deny_types: std::collections::BTreeSet<String> = overrides["doc_link_deny_types"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let keep_keys: std::collections::BTreeSet<String> = overrides["doc_patch_link_keys"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        DocLinkContext { payloads, types, deny_types, keep_keys }
+    };
+
     let mut methods = Vec::new();
     for method in ir["methods"].as_array().cloned().unwrap_or_default() {
         let name = method["name"].as_str().unwrap_or("?").to_string();
@@ -365,7 +445,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                 .and_then(|m| m.get(&pname))
                 .cloned()
                 .unwrap_or_else(|| {
-                    doc_from(arg["description"].as_str().unwrap_or(""), &arg["links"])
+                    doc_from(arg["description"].as_str().unwrap_or(""), &arg["links"], &doc_ctx)
                 });
             params.push(Param { name: pname, ty, descr });
         }
@@ -408,7 +488,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
         methods.push(Method {
             names: (name.clone(), to_pascal(&name), to_snake(&name)),
             return_ty,
-            doc: doc_from(method["description"].as_str().unwrap_or(""), &method["links"]),
+            doc: doc_from(method["description"].as_str().unwrap_or(""), &method["links"], &doc_ctx),
             tg_doc: ov["tg_doc"]
                 .as_str()
                 .map(str::to_string)

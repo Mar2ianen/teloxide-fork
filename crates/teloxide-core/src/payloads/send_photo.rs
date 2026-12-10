@@ -44,9 +44,7 @@ impl_payload! {
             pub show_caption_above_media: bool,
             /// Pass True if the photo needs to be covered with a spoiler animation
             pub has_spoiler: bool,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

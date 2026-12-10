@@ -36,13 +36,11 @@ impl_payload! {
             pub duration: u32,
             /// Video width and height, i.e. diameter of the video message
             pub length: u32,
-            /// Thumbnail of the file sent; can be ignored if thumbnail generation for the file is supported server-side. The thumbnail should be in JPEG format and less than 200 kB in size. A thumbnail's width and height should not exceed 320. Ignored if the file is not uploaded using multipart/form-data. Thumbnails can't be reused and can be only uploaded as a new file, so you can pass “attach://<file_attach_name>” if the thumbnail was uploaded using multipart/form-data under <file_attach_name>. [More information on Sending Files »]
+            /// Thumbnail of the file sent; can be ignored if thumbnail generation for the file is supported server-side. The thumbnail should be in JPEG format and less than 200 kB in size. A thumbnail's width and height should not exceed 320. Ignored if the file is not uploaded using multipart/form-data. Thumbnails can't be reused and can be only uploaded as a new file, so you can pass “attach://&lt;file_attach_name>” if the thumbnail was uploaded using multipart/form-data under &lt;file_attach_name>. [More information on Sending Files »]
             ///
             /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
             pub thumbnail: InputFile,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

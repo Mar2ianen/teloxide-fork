@@ -11,9 +11,7 @@ impl_payload! {
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]
     pub GetMyCommands (GetMyCommandsSetters) => Vec<BotCommand> {
         optional {
-            /// A JSON-serialized object, describing scope of users. Defaults to [`BotCommandScopeDefault`].
-            ///
-            /// [`BotCommandScopeDefault`]: crate::types::BotCommandScopeDefault
+            /// A JSON-serialized object, describing scope of users. Defaults to BotCommandScopeDefault.
             pub scope: BotCommandScope,
             /// A two-letter ISO 639-1 language code or an empty string
             pub language_code: String [into],

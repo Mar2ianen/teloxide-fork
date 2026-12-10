@@ -15,9 +15,7 @@ impl_payload! {
         required {
             /// Unique identifier for the target chat or username of the target bot in the format @username. Games can't be sent to channel direct messages chats and channel chats.
             pub chat_id: ChatId [into],
-            /// Short name of the game, serves as the unique identifier for the game. Set up your games via [@BotFather].
-            ///
-            /// [@BotFather]: https://t.me/botfather
+            /// Short name of the game, serves as the unique identifier for the game. Set up your games via @BotFather.
             pub game_short_name: String [into],
         }
         optional {
@@ -25,9 +23,7 @@ impl_payload! {
             pub business_connection_id: BusinessConnectionId,
             /// Unique identifier for the target message thread (topic) of a forum; for forum supergroups and private chats of bots with forum topic mode enabled only
             pub message_thread_id: ThreadId,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

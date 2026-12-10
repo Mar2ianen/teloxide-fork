@@ -5,9 +5,7 @@ use serde::Serialize;
 use crate::types::{ChatMember, Recipient};
 
 impl_payload! {
-    /// Use this method to get a list of administrators in a chat. Returns an Array of [`ChatMember`] objects.
-    ///
-    /// [`ChatMember`]: crate::types::ChatMember
+    /// Use this method to get a list of administrators in a chat. Returns an Array of ChatMember objects.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetChatAdministrators (GetChatAdministratorsSetters) => Vec<ChatMember> {
         required {

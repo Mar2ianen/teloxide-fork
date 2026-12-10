@@ -30,9 +30,7 @@ impl_payload! {
             pub direct_messages_topic_id: TopicId,
             /// A JSON-serialized object containing the parameters of the ephemeral message to send
             pub ephemeral_message_parameters: EphemeralMessageParameters,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

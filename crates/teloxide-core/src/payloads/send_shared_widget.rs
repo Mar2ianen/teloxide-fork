@@ -33,9 +33,7 @@ impl_payload! {
             pub caption_entities: Vec<MessageEntity> [collect],
             /// Pass True if the caption must be shown above the widget
             pub show_caption_above_media: bool,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

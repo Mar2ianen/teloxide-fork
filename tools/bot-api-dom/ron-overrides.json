@@ -1,6 +1,8 @@
 {
  "_provenance": {
   "destination_overrides": "RON-only destination params (e.g. synthetic TargetMessage) replacing documented chat_id/message_id/inline_message_id; derived as set difference RON vs IR",
+  "doc_link_deny_types": "IR elements objects modelled as enum variants in Rust (no standalone type); their links fail rustdoc after intra_links rewriting (patch.rs). From CI rustdoc errors on the flipped candidate.",
+  "doc_patch_link_keys": "ReplaceLink names from patch.rs DOC_PATCHES; candidate must retain these md_links because patch_schema rewrites them at load and panics if absent",
   "param_ty/return_ty": "present only where the RON type differs from the DOM-derived base mapping; teloxide newtypes/widths/unions",
   "patch_ty": "patch.rs patch_ty list (11 entries), teloxide type choices not present in HTML",
   "sibling/validation/multipart/tg_*": "verbatim teloxide generation metadata with no HTML source",
@@ -84,6 +86,21 @@
    ]
   }
  },
+ "doc_link_deny_types": [
+  "BotCommandScopeDefault",
+  "MenuButtonDefault"
+ ],
+ "doc_patch_link_keys": [
+  "More info on Sending Files \u00bb",
+  "text messages",
+  "photos",
+  "videos",
+  "voice notes",
+  "general files",
+  "location data",
+  "video notes",
+  "stickers"
+ ],
  "methods": {
   "addStickerToSet": {
    "param_ty": {

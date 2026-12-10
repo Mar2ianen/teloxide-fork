@@ -40,11 +40,11 @@ impl_payload! {
             pub width: u32,
             /// Video height
             pub height: u32,
-            /// Thumbnail of the file sent; can be ignored if thumbnail generation for the file is supported server-side. The thumbnail should be in JPEG format and less than 200 kB in size. A thumbnail's width and height should not exceed 320. Ignored if the file is not uploaded using multipart/form-data. Thumbnails can't be reused and can be only uploaded as a new file, so you can pass “attach://<file_attach_name>” if the thumbnail was uploaded using multipart/form-data under <file_attach_name>. [More information on Sending Files »]
+            /// Thumbnail of the file sent; can be ignored if thumbnail generation for the file is supported server-side. The thumbnail should be in JPEG format and less than 200 kB in size. A thumbnail's width and height should not exceed 320. Ignored if the file is not uploaded using multipart/form-data. Thumbnails can't be reused and can be only uploaded as a new file, so you can pass “attach://&lt;file_attach_name>” if the thumbnail was uploaded using multipart/form-data under &lt;file_attach_name>. [More information on Sending Files »]
             ///
             /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
             pub thumbnail: InputFile,
-            /// Cover for the video in the message. Pass a file_id to send a file that exists on the Telegram servers (recommended), pass an HTTP URL for Telegram to get a file from the Internet, or pass “attach://<file_attach_name>” to upload a new one using multipart/form-data under <file_attach_name> name. [More information on Sending Files »]
+            /// Cover for the video in the message. Pass a file_id to send a file that exists on the Telegram servers (recommended), pass an HTTP URL for Telegram to get a file from the Internet, or pass “attach://&lt;file_attach_name>” to upload a new one using multipart/form-data under &lt;file_attach_name> name. [More information on Sending Files »]
             ///
             /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
             pub cover: InputFile,
@@ -64,9 +64,7 @@ impl_payload! {
             pub has_spoiler: bool,
             /// Pass True if the uploaded video is suitable for streaming
             pub supports_streaming: bool,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

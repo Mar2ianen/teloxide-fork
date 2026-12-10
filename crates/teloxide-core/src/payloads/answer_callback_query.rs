@@ -7,9 +7,8 @@ use crate::types::{CallbackQueryId, True};
 
 impl_payload! {
     /// Use this method to send answers to callback queries sent from [inline keyboards] or [rich messages]. The answer will be displayed to the user as a notification at the top of the chat screen or as an alert. On success, True is returned.
-    /// Alternatively, the user can be redirected to the specified Game URL. For this option to work, you must first create a game for your bot via [@BotFather] and accept the terms. Otherwise, you may use links like t.me/your_bot?start=XXXX that open your bot with a parameter.
+    /// Alternatively, the user can be redirected to the specified Game URL. For this option to work, you must first create a game for your bot via @BotFather and accept the terms. Otherwise, you may use links like t.me/your_bot?start=XXXX that open your bot with a parameter.
     ///
-    /// [@BotFather]: https://t.me/botfather
     /// [inline keyboards]: /bots/features#inline-keyboards
     /// [rich messages]: https://core.telegram.org/bots/api#richmessage
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
@@ -23,11 +22,10 @@ impl_payload! {
             pub text: String [into],
             /// If True, an alert will be shown by the client instead of a notification at the top of the chat screen. Defaults to False.
             pub show_alert: bool,
-            /// URL that will be opened by the user's client. If you have created a [`Game`] and accepted the conditions via [@BotFather], specify the URL that opens your game - note that this will only work if the query comes from a [callback_game] button.
+            /// URL that will be opened by the user's client. If you have created a [`Game`] and accepted the conditions via @BotFather, specify the URL that opens your game - note that this will only work if the query comes from a [callback_game] button.
             ///
             /// Otherwise, you may use links like t.me/your_bot?start=XXXX that open your bot with a parameter.
             ///
-            /// [@BotFather]: https://t.me/botfather
             /// [callback_game]: https://core.telegram.org/bots/api#inlinekeyboardbutton
             /// [`Game`]: crate::types::Game
             pub url: Url,

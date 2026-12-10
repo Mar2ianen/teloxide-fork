@@ -10,12 +10,11 @@ use crate::types::{
 impl_payload! {
     @[multipart = rich_message]
     @[validate = crate::requests::validation::validate_edit_message_text]
-    /// Use this method to edit text, rich and [`Game`] messages. On success, if the edited message is not an inline message, the edited [`Message`] is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
+    /// Use this method to edit text, rich and game messages. On success, if the edited message is not an inline message, the edited [`Message`] is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
     ///
     /// See also: [`EditMessageTextInline`](crate::payloads::EditMessageTextInline)
     ///
     /// [`Message`]: crate::types::Message
-    /// [`Game`]: crate::payloads::Game
     #[derive(Debug, Clone, Serialize)]
     pub EditMessageText (EditMessageTextSetters) => Message {
         required {

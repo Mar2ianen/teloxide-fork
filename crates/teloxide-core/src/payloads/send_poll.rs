@@ -83,9 +83,7 @@ impl_payload! {
             pub description_entities: Vec<MessageEntity> [collect],
             /// Media added to the poll description
             pub media: InputPollMedia,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

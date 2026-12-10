@@ -24,9 +24,7 @@ impl_payload! {
             pub message_thread_id: ThreadId,
             /// Identifier of the direct messages topic to which the messages will be forwarded; required if the messages are forwarded to a direct messages chat
             pub direct_messages_topic_id: TopicId,
-            /// Sends the messages [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the messages silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the forwarded messages from forwarding and saving
             pub protect_content: bool,

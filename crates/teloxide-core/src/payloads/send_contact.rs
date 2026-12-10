@@ -33,13 +33,9 @@ impl_payload! {
             pub ephemeral_message_parameters: EphemeralMessageParameters,
             /// Contact's last name
             pub last_name: String [into],
-            /// Additional data about the contact in the form of a [vCard], 0-2048 bytes
-            ///
-            /// [vCard]: https://en.wikipedia.org/wiki/VCard
+            /// Additional data about the contact in the form of a vCard, 0-2048 bytes
             pub vcard: String [into],
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

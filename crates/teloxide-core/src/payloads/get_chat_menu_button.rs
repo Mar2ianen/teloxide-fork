@@ -5,9 +5,7 @@ use serde::Serialize;
 use crate::types::{ChatId, MenuButton};
 
 impl_payload! {
-    /// Use this method to get the current value of the bot's menu button in a private chat, or the default menu button. Returns [`MenuButton`] on success.
-    ///
-    /// [`MenuButton`]: crate::types::MenuButton
+    /// Use this method to get the current value of the bot's menu button in a private chat, or the default menu button. Returns MenuButton on success.
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]
     pub GetChatMenuButton (GetChatMenuButtonSetters) => MenuButton {
         optional {

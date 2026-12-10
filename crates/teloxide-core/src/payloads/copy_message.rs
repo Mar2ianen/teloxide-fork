@@ -8,11 +8,10 @@ use crate::types::{
 };
 
 impl_payload! {
-    /// Use this method to copy messages of any kind. Service messages, paid media messages, giveaway messages, giveaway winners messages, invoice messages, and widget messages can't be copied. A quiz [`Poll`] can be copied only if the value of the field correct_option_ids is known to the bot. The method is analogous to the method [`ForwardMessage`], but the copied message doesn't have a link to the original message. Returns the [`MessageId`] of the sent message on success.
+    /// Use this method to copy messages of any kind. Service messages, paid media messages, giveaway messages, giveaway winners messages, invoice messages, and widget messages can't be copied. A quiz poll can be copied only if the value of the field correct_option_ids is known to the bot. The method is analogous to the method [`ForwardMessage`], but the copied message doesn't have a link to the original message. Returns the [`MessageId`] of the sent message on success.
     ///
-    /// [`ForwardMessage`]: crate::payloads::ForwardMessage
     /// [`MessageId`]: crate::types::MessageId
-    /// [`Poll`]: crate::payloads::Poll
+    /// [`ForwardMessage`]: crate::payloads::ForwardMessage
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub CopyMessage (CopyMessageSetters) => MessageId {
         required {
@@ -41,9 +40,7 @@ impl_payload! {
             pub caption_entities: Vec<MessageEntity> [collect],
             /// Pass True if the caption must be shown above the message media. Ignored if a new caption isn't specified.
             pub show_caption_above_media: bool,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,

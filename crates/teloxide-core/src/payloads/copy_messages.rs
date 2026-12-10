@@ -5,11 +5,10 @@ use serde::Serialize;
 use crate::types::{MessageId, Recipient, ThreadId, TopicId};
 
 impl_payload! {
-    /// Use this method to copy messages of any kind. If some of the specified messages can't be found or copied, they are skipped. Service messages, paid media messages, giveaway messages, giveaway winners messages, invoice messages, and widget messages can't be copied. A quiz [`Poll`] can be copied only if the value of the field correct_option_ids is known to the bot. The method is analogous to the method [`ForwardMessages`], but the copied messages don't have a link to the original message. Album grouping is kept for copied messages. On success, an Array of [`MessageId`] of the sent messages is returned.
+    /// Use this method to copy messages of any kind. If some of the specified messages can't be found or copied, they are skipped. Service messages, paid media messages, giveaway messages, giveaway winners messages, invoice messages, and widget messages can't be copied. A quiz poll can be copied only if the value of the field correct_option_ids is known to the bot. The method is analogous to the method [`ForwardMessages`], but the copied messages don't have a link to the original message. Album grouping is kept for copied messages. On success, an Array of [`MessageId`] of the sent messages is returned.
     ///
-    /// [`ForwardMessages`]: crate::payloads::ForwardMessages
     /// [`MessageId`]: crate::types::MessageId
-    /// [`Poll`]: crate::payloads::Poll
+    /// [`ForwardMessages`]: crate::payloads::ForwardMessages
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub CopyMessages (CopyMessagesSetters) => Vec<MessageId> {
         required {
@@ -26,9 +25,7 @@ impl_payload! {
             pub message_thread_id: ThreadId,
             /// Identifier of the direct messages topic to which the messages will be sent; required if the messages are sent to a direct messages chat
             pub direct_messages_topic_id: TopicId,
-            /// Sends the messages [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the messages silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the sent messages from forwarding and saving
             pub protect_content: bool,

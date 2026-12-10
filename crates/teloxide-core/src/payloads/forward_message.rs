@@ -28,9 +28,7 @@ impl_payload! {
             pub direct_messages_topic_id: TopicId,
             /// New start timestamp for the forwarded video in the message
             pub video_start_timestamp: Seconds,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
             /// Protects the contents of the forwarded message from forwarding and saving
             pub protect_content: bool,

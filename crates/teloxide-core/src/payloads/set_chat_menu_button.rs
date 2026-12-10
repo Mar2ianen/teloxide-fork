@@ -11,9 +11,7 @@ impl_payload! {
         optional {
             /// Unique identifier for the target private chat. If not specified, the bot's default menu button will be changed.
             pub chat_id: ChatId [into],
-            /// A JSON-serialized object for the bot's new menu button. Defaults to [`MenuButtonDefault`].
-            ///
-            /// [`MenuButtonDefault`]: crate::types::MenuButtonDefault
+            /// A JSON-serialized object for the bot's new menu button. Defaults to MenuButtonDefault.
             pub menu_button: MenuButton,
         }
     }

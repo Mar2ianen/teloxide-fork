@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- File download URLs now preserve nested `file_path` segments
+  (`documents/file_1.pdf` stays slashed instead of becoming one
+  `%2F`-encoded segment), matching the documented download URL shape.
 
 - `BotCommands` derives parse generic command enums without colliding with
   caller-selected generic parameter names.

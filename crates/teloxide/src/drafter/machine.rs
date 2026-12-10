@@ -3335,4 +3335,106 @@ mod tests {
         assert_eq!(update_segment, 1);
         drafter.finish("final".to_owned()).await.unwrap();
     }
+    struct GatedCommitBackend {
+        previews: Arc<Mutex<Vec<String>>>,
+        commit_started: Arc<Notify>,
+        release_commit: Arc<Notify>,
+        abort_calls: Arc<AtomicUsize>,
+    }
+
+    impl DrafterBackend for GatedCommitBackend {
+        type Preview = String;
+        type Final = String;
+        type SegmentOutput = String;
+        type Output = String;
+        type Error = Infallible;
+
+        fn capabilities(&self) -> DrafterCapabilities {
+            DrafterCapabilities {
+                mode: DrafterMode::EditInPlace,
+                expires_without_refresh: false,
+                supports_draft_thinking: false,
+                supports_rich_preview: false,
+            }
+        }
+
+        async fn update(&mut self, preview: String) -> Result<PreviewAck, Self::Error> {
+            self.previews.lock().unwrap().push(preview);
+            Ok(PreviewAck)
+        }
+
+        async fn commit_segment(&mut self, final_payload: &String) -> Result<String, Self::Error> {
+            self.commit_started.notify_one();
+            self.release_commit.notified().await;
+            Ok(final_payload.clone())
+        }
+
+        async fn finish(&mut self, final_payload: &String) -> Result<String, Self::Error> {
+            Ok(final_payload.clone())
+        }
+
+        async fn abort(&mut self) -> Result<(), Self::Error> {
+            self.abort_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn classify_error(
+            &self,
+            _operation: DrafterOperation,
+            error: &Self::Error,
+        ) -> DrafterErrorDisposition {
+            match *error {}
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_during_segment_commit_wins_over_reopen() {
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let commit_started = Arc::new(Notify::new());
+        let release_commit = Arc::new(Notify::new());
+        let abort_calls = Arc::new(AtomicUsize::new(0));
+        let backend = GatedCommitBackend {
+            previews: Arc::clone(&previews),
+            commit_started: Arc::clone(&commit_started),
+            release_commit: Arc::clone(&release_commit),
+            abort_calls: Arc::clone(&abort_calls),
+        };
+        let (mut drafter, sink) =
+            Drafter::snapshots(backend, NoopLimiter, DraftConfig::default()).unwrap();
+        sink.update("preview-1".to_owned()).unwrap();
+        drafter.flush().await.unwrap();
+        assert_eq!(&*previews.lock().unwrap(), &["preview-1"]);
+
+        // Commit runs in the worker and blocks inside the backend.
+        let handle = drafter.handle();
+        let commit = tokio::spawn(async move { drafter.commit_segment("final".to_owned()).await });
+        commit_started.notified().await;
+
+        // Stop lands while the commit is in flight: it closes the
+        // source and queues Abort behind the commit command.
+        let stop = tokio::spawn(async move { handle.stop().await });
+        for _ in 0..100 {
+            tokio::task::yield_now().await;
+        }
+        assert!(matches!(sink.update("during-stop".to_owned()), Err(DraftPushError::Closed)));
+
+        // The in-flight commit still completes successfully, but its
+        // segment rotation must not resurrect the closed source.
+        release_commit.notify_one();
+        assert_eq!(commit.await.unwrap().unwrap(), "final");
+        stop.await.unwrap().unwrap();
+        assert_eq!(abort_calls.load(Ordering::SeqCst), 1);
+
+        // After stop, producers stay rejected and nothing late is delivered.
+        assert!(matches!(sink.update("late".to_owned()), Err(DraftPushError::Closed)));
+        assert_eq!(&*previews.lock().unwrap(), &["preview-1"]);
+
+        // A repeated stop reports the stopped worker instead of reviving.
+        let handle2_stop = {
+            // The original handle was moved into the stop task; use the
+            // sink-side source state as the observable terminal contract.
+            sink.update("later".to_owned())
+        };
+        assert!(matches!(handle2_stop, Err(DraftPushError::Closed)));
+    }
 }

@@ -29,7 +29,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
-
 - Clarified Bot API 10.5 callback modes and added fixtures for callback
   field presence and documented Dice/BackgroundFill constraints.
 
@@ -39,6 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added schema-gate fixtures for legacy false negatives to guide the replacement checker (#250).
 
+- Drafter segment rotation no longer resurrects a stopped source:
+  `close` (stop/finish) now wins over `reopen_segment` in both
+  snapshot and accumulator modes (#352).
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies

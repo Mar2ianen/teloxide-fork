@@ -732,3 +732,104 @@ async fn default_parse_mode_visits_answer_guest_query_result() {
         );
     }
 }
+
+async fn capture_send_ref<R: Request<Err = RequestError>>(build: impl FnOnce(Bot) -> R) -> Vec<u8> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 8192];
+        loop {
+            let size = stream.read(&mut buffer).unwrap();
+            assert!(size > 0);
+            request.extend_from_slice(&buffer[..size]);
+            if let Some(end) = request.windows(4).position(|x| x == b"\r\n\r\n") {
+                let headers = String::from_utf8_lossy(&request[..end]).to_ascii_lowercase();
+                if let Some(length) = headers.lines().find_map(|line| {
+                    line.strip_prefix("content-length:")
+                        .and_then(|s| s.trim().parse::<usize>().ok())
+                }) {
+                    if request.len() >= end + 4 + length {
+                        break;
+                    }
+                } else if request.ends_with(b"0\r\n\r\n") {
+                    break;
+                }
+            }
+        }
+        let body = r#"{"ok":false,"error_code":400,"description":"Bad Request: test fixture"}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+             {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        )
+        .unwrap();
+        request
+    });
+    let request = build(Bot::new("123:test").set_api_url(url.parse().unwrap()));
+    assert!(matches!(request.send_ref().await, Err(RequestError::Api(_))));
+    server.join().unwrap()
+}
+
+#[tokio::test]
+async fn guest_default_applies_at_send_time_after_result_replacement() {
+    use teloxide_core::requests::HasPayload as _;
+
+    let original: InlineQueryResult = serde_json::from_value(json!({
+        "type": "article", "id": "orig", "title": "t",
+        "input_message_content": {"message_text": "orig", "entities": []}
+    }))
+    .unwrap();
+    let replacement: InlineQueryResult = serde_json::from_value(json!({
+        "type": "article", "id": "repl", "title": "t",
+        "input_message_content": {"message_text": "repl"}
+    }))
+    .unwrap();
+
+    // Owned send path: replacing the result after construction still
+    // gets the send-time default.
+    let request = capture(|bot| {
+        let mut request =
+            bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", original.clone());
+        request.payload_mut().result = replacement.clone();
+        request
+    })
+    .await;
+    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+    assert_eq!(result["id"], "repl");
+    assert_eq!(result["input_message_content"]["parse_mode"], "HTML");
+
+    // send_ref path: same send-time behavior on the cloned wrapper.
+    let request = capture_send_ref(|bot| {
+        let mut request =
+            bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", original.clone());
+        request.payload_mut().result = replacement.clone();
+        request
+    })
+    .await;
+    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+    assert_eq!(result["id"], "repl");
+    assert_eq!(result["input_message_content"]["parse_mode"], "HTML");
+
+    // Entity mutation after construction suppresses the default at send
+    // time (no mode+entities wire combination).
+    let with_entities: InlineQueryResult = serde_json::from_value(json!({
+        "type": "article", "id": "ent", "title": "t",
+        "input_message_content": {"message_text": "x", "entities": []}
+    }))
+    .unwrap();
+    let request = capture(|bot| {
+        let mut request =
+            bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", original.clone());
+        request.payload_mut().result = with_entities;
+        request
+    })
+    .await;
+    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+    assert!(result["input_message_content"].get("parse_mode").is_none(), "{result}");
+    assert_eq!(result["input_message_content"]["entities"], json!([]));
+}

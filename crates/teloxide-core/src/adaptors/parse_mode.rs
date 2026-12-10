@@ -6,14 +6,14 @@ use super::parse_mode_policy::should_apply_default;
 
 use crate::{
     payloads::{
-        AnswerInlineQuery, AnswerWebAppQuery, CopyMessage, EditEphemeralMessageCaption,
-        EditEphemeralMessageMedia, EditEphemeralMessageText, EditMessageCaption,
-        EditMessageCaptionInline, EditMessageChecklist, EditMessageMedia, EditMessageMediaInline,
-        EditMessageText, EditMessageTextInline, EditStory, GiftPremiumSubscription, PostStory,
-        SavePreparedInlineMessage, SendAnimation, SendAudio, SendChecklist, SendDocument, SendGift,
-        SendGiftChat, SendLivePhoto, SendMediaGroup, SendMessage, SendMessageDraft, SendPaidMedia,
-        SendPhoto, SendPoll, SendSharedWidget, SendVideo, SendVoice, SendWidget, VerifyChat,
-        VerifyUser,
+        AnswerGuestQuery, AnswerInlineQuery, AnswerWebAppQuery, CopyMessage,
+        EditEphemeralMessageCaption, EditEphemeralMessageMedia, EditEphemeralMessageText,
+        EditMessageCaption, EditMessageCaptionInline, EditMessageChecklist, EditMessageMedia,
+        EditMessageMediaInline, EditMessageText, EditMessageTextInline, EditStory,
+        GiftPremiumSubscription, PostStory, SavePreparedInlineMessage, SendAnimation, SendAudio,
+        SendChecklist, SendDocument, SendGift, SendGiftChat, SendLivePhoto, SendMediaGroup,
+        SendMessage, SendMessageDraft, SendPaidMedia, SendPhoto, SendPoll, SendSharedWidget,
+        SendVideo, SendVoice, SendWidget, VerifyChat, VerifyUser,
     },
     prelude::Requester,
     requests::{HasPayload, Output, Request},
@@ -166,6 +166,7 @@ where
     B::EditStory: Clone,
     B::AnswerInlineQuery: Clone,
     B::AnswerWebAppQuery: Clone,
+    B::AnswerGuestQuery: Clone,
     B::SavePreparedInlineMessage: Clone,
     B::EditMessageMedia: Clone,
     B::EditMessageMediaInline: Clone,
@@ -206,6 +207,7 @@ where
         edit_story,
         answer_inline_query,
         answer_web_app_query,
+        answer_guest_query,
         save_prepared_inline_message,
         send_paid_media,
         send_media_group,
@@ -216,35 +218,6 @@ where
         send_gift,
         send_gift_chat,
         => f, fty
-    }
-
-    type AnswerGuestQuery = B::AnswerGuestQuery;
-
-    // Implemented manually (not via the visited-method macro lists) so
-    // that supporting this method does not add a `Clone` bound on
-    // `B::AnswerGuestQuery` to the whole `Requester` impl: the visited
-    // wrapper needs `Clone` for `send_ref`, which would narrow the
-    // existing generic contract for custom `Requester`s that never use
-    // guest queries. The default is therefore applied to the payload at
-    // construction time instead of at send time; the result is fully
-    // constructed by the caller at this point, so the gated fields are
-    // the same ones a send-time visit would see. (Mutating the returned
-    // request afterwards to add explicit entities would not retroactively
-    // suppress the applied default — unlike the send-time wrapper.)
-    fn answer_guest_query<G>(
-        &self,
-        guest_query_id: G,
-        result: InlineQueryResult,
-    ) -> Self::AnswerGuestQuery
-    where
-        G: Into<String>,
-    {
-        let mode = self.mode;
-        let mut req = self.inner().answer_guest_query(guest_query_id, result);
-        visit_parse_modes_in_inline_query_result(&mut req.payload_mut().result, &mut |slot| {
-            *slot = Some(mode)
-        });
-        req
     }
 
     requester_forward! {
@@ -491,6 +464,12 @@ impl VisitParseModes for AnswerInlineQuery {
         self.results
             .iter_mut()
             .for_each(|result| visit_parse_modes_in_inline_query_result(result, &mut visitor))
+    }
+}
+
+impl VisitParseModes for AnswerGuestQuery {
+    fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
+        visit_parse_modes_in_inline_query_result(&mut self.result, &mut visitor);
     }
 }
 

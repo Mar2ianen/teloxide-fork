@@ -63,6 +63,40 @@ stored JSON or snapshots, update the expected wire object rather than
 requiring field absence. See
 [#298](https://github.com/Mar2ianen/teloxide-fork/pull/298).
 
+### teloxide-core — TON payment amounts
+
+`SuggestedPostPaid::amount` is now `Option<i64>` so valid nanotoncoin payments
+larger than `u32::MAX` can be decoded. Convert an existing `Option<u32>` using
+`amount.map(i64::from)`, and keep wider values in downstream storage. Missing
+amounts remain distinct from zero, and negative values still fail decoding.
+See [#419](https://github.com/Mar2ianen/teloxide-fork/pull/419).
+
+### teloxide — webhook acknowledgement
+
+The axum webhook handler returns HTTP 200 only after the in-memory listener
+queue accepts the update. A body with valid JSON and one trustworthy
+`update_id` that fails typed decoding is queued as `UpdateKind::Malformed`;
+a body that cannot be quarantined returns 422. Telegram may retry non-2xx
+responses. Do not treat 200 as proof of processing or persistence. See
+[#335](https://github.com/Mar2ianen/teloxide-fork/pull/335).
+
+### teloxide-core — mentioned users
+
+`mentioned_users()` may yield users it previously skipped, including poll
+option authors, business senders, ephemeral recipients, direct-message topic
+users, and `ChatFullInfo::guard_bot`. If you count unique users, deduplicate by
+`UserId`; the iterator intentionally preserves duplicates. Existing sources
+keep their relative order, and nested service payloads are not newly traversed
+by these changes. See [#421](https://github.com/Mar2ianen/teloxide-fork/pull/421)
+and [#422](https://github.com/Mar2ianen/teloxide-fork/pull/422).
+
+### teloxide-core (next integration) — checklist task completion
+
+`ChecklistTask` now preserves the optional chat that completed a task.
+Add `completed_by_chat: None` to existing struct literals if there is no chat
+to record. Existing JSON without that field remains valid. The completion
+date still determines `is_completed()`.
+
 ### teloxide-core (next integration) — persisted chat permissions
 
 In Telegram objects, omitted `can_manage_topics` and `can_edit_tag` now inherit

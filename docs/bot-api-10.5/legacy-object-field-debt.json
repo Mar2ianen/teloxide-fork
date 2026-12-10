@@ -24,7 +24,6 @@
     "ChatOwnerLeft: object field table represented as absent",
     "ChatPermissions.can_edit_tag: missing optional Boolean field",
     "ChatPermissions.can_react_to_messages: missing optional Boolean field",
-    "ChecklistTask.completed_by_chat: missing optional Chat field",
     "Community: object field table represented as absent",
     "CommunityChatAdded: object field table represented as absent",
     "CommunityChatJoined: object field table represented as absent",

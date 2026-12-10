@@ -25,7 +25,10 @@ struct PartSerializer;
 
 /// Struct or Seq -> Json -> Part serializer
 struct JsonPartSerializer {
-    buf: String,
+    // Values are appended directly into this buffer with
+    // `serde_json::to_writer`, avoiding a per-field intermediate `String`
+    // that is then copied into the growing output.
+    buf: Vec<u8>,
     state: PartSerializerStructState,
 }
 
@@ -252,8 +255,12 @@ impl SerializeMap for MultipartMapSerializer {
     where
         T: Serialize,
     {
-        if let Ok(serde_json::Value::String(s)) = serde_json::to_value(key) {
-            self.key = Some(s);
+        // Propagate serialization failures and reject non-string keys
+        // instead of silently discarding them (which previously surfaced
+        // later as a panic in `serialize_value`).
+        match serde_json::to_value(key)? {
+            serde_json::Value::String(s) => self.key = Some(s),
+            _ => return Err(Error::UnsupportedShape("non-string map key")),
         }
 
         Ok(())
@@ -263,7 +270,10 @@ impl SerializeMap for MultipartMapSerializer {
     where
         T: Serialize,
     {
-        let key = self.key.take().expect("Value serialized before key or key is not string");
+        let key = self
+            .key
+            .take()
+            .ok_or(Error::UnsupportedShape("map value serialized before its key"))?;
 
         let part = value.serialize(PartSerializer {})?;
 
@@ -367,11 +377,11 @@ impl Serializer for PartSerializer {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        Ok(JsonPartSerializer { buf: String::new(), state: PartSerializerStructState::Empty })
+        Ok(JsonPartSerializer { buf: Vec::new(), state: PartSerializerStructState::Empty })
     }
 
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        Ok(JsonPartSerializer { buf: String::new(), state: PartSerializerStructState::Empty })
+        Ok(JsonPartSerializer { buf: Vec::new(), state: PartSerializerStructState::Empty })
     }
 
     fn serialize_newtype_struct<T: ?Sized>(
@@ -388,18 +398,18 @@ impl Serializer for PartSerializer {
     // Unimplemented
 
     fn serialize_none(self) -> Result<Self::Ok, Self::Error> {
-        unimplemented!(
-            "We use `#[serde_with::skip_serializing_none]` everywhere so `None`s are not \
-             serialized"
-        )
+        // Generated payloads use `#[serde_with::skip_serializing_none]`, so
+        // `None` never reaches a part. A custom payload that serializes
+        // `None` as a field value gets a typed error instead of a panic.
+        Err(Error::UnsupportedShape("`None` field value (skip serializing `None`s)"))
     }
 
     fn serialize_unit(self) -> Result<Self::Ok, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("unit field value"))
     }
 
     fn serialize_unit_struct(self, _: &'static str) -> Result<Self::Ok, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("unit struct field value"))
     }
 
     fn serialize_newtype_variant<T: ?Sized>(
@@ -412,11 +422,11 @@ impl Serializer for PartSerializer {
     where
         T: Serialize,
     {
-        unimplemented!()
+        Err(Error::UnsupportedShape("newtype variant field value"))
     }
 
     fn serialize_tuple(self, _: usize) -> Result<Self::SerializeTuple, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("tuple field value"))
     }
 
     fn serialize_tuple_struct(
@@ -424,7 +434,7 @@ impl Serializer for PartSerializer {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleStruct, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("tuple struct field value"))
     }
 
     fn serialize_tuple_variant(
@@ -434,11 +444,11 @@ impl Serializer for PartSerializer {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeTupleVariant, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("tuple variant field value"))
     }
 
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("map field value"))
     }
 
     fn serialize_struct_variant(
@@ -448,7 +458,31 @@ impl Serializer for PartSerializer {
         _variant: &'static str,
         _len: usize,
     ) -> Result<Self::SerializeStructVariant, Self::Error> {
-        unimplemented!()
+        Err(Error::UnsupportedShape("struct variant field value"))
+    }
+}
+
+impl JsonPartSerializer {
+    fn append(
+        &mut self,
+        opening: u8,
+        write_value: impl FnOnce(&mut Vec<u8>) -> serde_json::Result<()>,
+    ) -> Result<(), Error> {
+        let start = self.buf.len();
+        self.buf.push(match self.state {
+            PartSerializerStructState::Empty => opening,
+            PartSerializerStructState::Rest => b',',
+        });
+
+        if let Err(error) = write_value(&mut self.buf) {
+            // Preserve the previous state if the caller handles the error and
+            // continues serializing another field or array element.
+            self.buf.truncate(start);
+            return Err(error.into());
+        }
+
+        self.state = PartSerializerStructState::Rest;
+        Ok(())
     }
 }
 
@@ -464,20 +498,11 @@ impl SerializeStruct for JsonPartSerializer {
     where
         T: Serialize,
     {
-        use std::fmt::Write;
-        use PartSerializerStructState::*;
-
-        let value = serde_json::to_string(value)?;
-        match self.state {
-            Empty => {
-                self.state = Rest;
-
-                write!(&mut self.buf, "{{\"{key}\":{value}")?
-            }
-            Rest => write!(&mut self.buf, ",\"{key}\":{value}")?,
-        }
-
-        Ok(())
+        self.append(b'{', |buf| {
+            serde_json::to_writer(&mut *buf, &key)?;
+            buf.push(b':');
+            serde_json::to_writer(buf, value)
+        })
     }
 
     fn end(mut self) -> Result<Self::Ok, Self::Error> {
@@ -486,9 +511,11 @@ impl SerializeStruct for JsonPartSerializer {
         match self.state {
             Empty => Ok(Part::text(empty_json_object())),
             Rest => {
-                self.buf += "}";
+                self.buf.push(b'}');
 
-                Ok(Part::text(self.buf))
+                Ok(Part::text(String::from_utf8(self.buf).map_err(|error| {
+                    Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+                })?))
             }
         }
     }
@@ -503,20 +530,7 @@ impl SerializeSeq for JsonPartSerializer {
     where
         T: Serialize,
     {
-        use std::fmt::Write;
-        use PartSerializerStructState::*;
-
-        let value = serde_json::to_string(value)?;
-        match self.state {
-            Empty => {
-                self.state = Rest;
-
-                write!(&mut self.buf, "[{value}")?
-            }
-            Rest => write!(&mut self.buf, ",{value}")?,
-        }
-
-        Ok(())
+        self.append(b'[', |buf| serde_json::to_writer(buf, value))
     }
 
     fn end(mut self) -> Result<Self::Ok, Self::Error> {
@@ -525,9 +539,11 @@ impl SerializeSeq for JsonPartSerializer {
         match self.state {
             Empty => Ok(Part::text("[]")),
             Rest => {
-                self.buf += "]";
+                self.buf.push(b']');
 
-                Ok(Part::text(self.buf))
+                Ok(Part::text(String::from_utf8(self.buf).map_err(|error| {
+                    Error::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error))
+                })?))
             }
         }
     }

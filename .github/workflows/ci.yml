@@ -43,7 +43,7 @@ jobs:
   # Depends on all action that are required for a "successful" CI run.
   ci-pass:
     name: CI succeeded
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     if: always()
 
     needs:
@@ -272,6 +272,19 @@ jobs:
       - name: Compile and run the downstream fixture
         run: cargo +stable run --locked
         working-directory: tests/downstream/get-or-default
+
+      - name: Cache renamed-dependency fixture dependencies
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: tests/downstream/botcommands-renamed
+          key: downstream-fixture-renamed
+
+      # The fixture consumes `teloxide` under a Cargo-renamed dependency with
+      # a caller-local `teloxide` module shadowing the crate name, pinning
+      # `BotCommands` expansion to resolve the runtime crate at expansion time.
+      - name: Compile and run the renamed-dependency fixture
+        run: cargo +stable run --locked
+        working-directory: tests/downstream/botcommands-renamed
 
       - name: Run legacy reply filter regression
         env:

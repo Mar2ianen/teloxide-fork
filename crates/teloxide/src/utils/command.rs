@@ -180,6 +180,34 @@ use help_username::replace_help_username;
 /// # }
 /// ```
 ///
+/// # Generics
+/// The derive preserves the enum's type parameters, lifetime and const
+/// generic parameters, and its `where` clause on the generated
+/// `BotCommands` impl. It adds no bounds of its own, so the caller is
+/// responsible for bounds the parsers need — for example `FromStr` for
+/// field types parsed with the default or `"split"` parsers.
+///
+/// ```
+/// # #[cfg(feature = "macros")] {
+/// # use std::num::ParseIntError;
+/// use teloxide::utils::command::BotCommands;
+///
+/// #[derive(BotCommands, PartialEq, Debug)]
+/// #[command(rename_rule = "lowercase")]
+/// enum Command<T>
+/// where
+///     T: std::str::FromStr,
+///     <T as std::str::FromStr>::Err: Into<Box<dyn std::error::Error + Send + Sync>>,
+/// {
+///     Echo(T),
+///     Help,
+/// }
+///
+/// let command = Command::<i32>::parse("/echo -50", "").unwrap();
+/// assert_eq!(command, Command::Echo(-50));
+/// # }
+/// ```
+///
 /// # Variant attributes
 /// All variant attributes override the corresponding `enum` attributes.
 ///

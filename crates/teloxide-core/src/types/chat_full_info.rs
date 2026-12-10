@@ -656,8 +656,12 @@ impl ChatFullInfo {
     /// This might be useful to track information about users.
     ///
     /// Note that this function can return duplicate users.
+    ///
+    /// Yields the pinned message's users first, then `guard_bot` (the
+    /// only other direct `User` field).
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
         crate::util::flatten(self.pinned_message.as_ref().map(|m| m.mentioned_users()))
+            .chain(self.guard_bot.as_ref())
     }
 }
 
@@ -985,5 +989,32 @@ mod tests {
     #[test]
     fn private_chat_de_wrong_type_field() {
         assert!(from_str::<ChatFullInfo>(r#"{"id":0,"type":"WRONG"}"#).is_err());
+    }
+    #[test]
+    fn mentioned_users_includes_guard_bot_after_pinned_message() {
+        let chat: ChatFullInfo = from_str(
+            r#"{
+                "id": 0,
+                "type": "private",
+                "first_name": "Anon",
+                "max_reaction_count": 0,
+                "accepted_gift_types": {
+                    "unlimited_gifts": true, "limited_gifts": true,
+                    "unique_gifts": true, "premium_subscription": true
+                },
+                "guard_bot": { "id": 9, "is_bot": true, "first_name": "Guard" },
+                "pinned_message": {
+                    "message_id": 1,
+                    "date": 123,
+                    "chat": { "id": 0, "type": "private", "first_name": "Anon" },
+                    "from": { "id": 8, "is_bot": false, "first_name": "Pinned" },
+                    "text": "hi"
+                }
+            }"#,
+        )
+        .unwrap();
+
+        let ids: Vec<_> = chat.mentioned_users().map(|user| user.id).collect();
+        assert_eq!(ids, [crate::types::UserId(8), crate::types::UserId(9)]);
     }
 }

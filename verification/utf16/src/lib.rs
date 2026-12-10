@@ -53,6 +53,14 @@ lean_rust::lean! {
     def field_is_owned (selected field : Std.U8) : Bool :=
       Teloxide.MessagePolicy.fieldIsOwned selected field
 
+    def input_content_shape (shapes : Slice Bool) : Std.U8 :=
+      Teloxide.MessagePolicy.selectInputContentShape shapes.val
+
+    def json_number_reconstruction
+        (human_readable : Bool) (member_count : Std.Usize) : Bool :=
+      Teloxide.MessagePolicy.shouldAttemptJsonNumberReconstruction
+        human_readable member_count
+
     def discriminator_slot (buffer_len count : Std.Usize) : Option Std.Usize :=
       Teloxide.MessagePolicy.discriminatorSlot buffer_len count
     "#
@@ -184,6 +192,20 @@ pub fn model_classify_message_discriminators(discriminators: &[u8]) -> u8 {
 )]
 pub fn model_message_field_is_owned(selected: u8, field: u8) -> bool {
     message_policy::field_is_owned(selected, field)
+}
+
+#[lean_rust::model(
+    refines = message_policy_spec::input_content_shape
+)]
+pub fn model_select_input_content_shape(shapes: &[bool]) -> u8 {
+    message_policy::select_input_content_shape(shapes)
+}
+
+#[lean_rust::model(
+    refines = message_policy_spec::json_number_reconstruction
+)]
+pub fn model_json_number_reconstruction(human_readable: bool, member_count: usize) -> bool {
+    message_policy::should_attempt_json_number_reconstruction(human_readable, member_count)
 }
 
 #[lean_rust::model(
@@ -674,4 +696,69 @@ lean_rust::lean! {
 #[lean_rust::model(refines = percentage_spec::checked_value)]
 pub fn model_percentage_checked_value(value: u8) -> Option<u8> {
     percentage_policy::checked_value(value)
+}
+
+#[path = "inaccessible_message_policy.rs"]
+mod inaccessible_message_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod inaccessible_message_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- Telegram marks a deleted or otherwise inaccessible message with date 0.
+    def is_inaccessible (timestamp : I64) : Bool := timestamp = 0#i64
+    "#
+}
+
+#[lean_rust::model(refines = inaccessible_message_spec::is_inaccessible)]
+pub fn model_inaccessible_message(timestamp: i64) -> bool {
+    inaccessible_message_policy::is_inaccessible(timestamp)
+}
+
+#[path = "cache_policy.rs"]
+mod cache_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.CacheInvalidation"])]
+    pub mod cache_invalidation_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def valid_disposition (disposition : Std.U8) : Prop :=
+      Teloxide.CacheInvalidation.validDisposition disposition
+
+    def invalidates (disposition : Std.U8) : Bool :=
+      Teloxide.CacheInvalidation.invalidates disposition
+
+    def drop_disposition (started resolved : Bool) : Std.U8 :=
+      Teloxide.CacheInvalidation.dropDisposition started resolved
+    "#
+}
+
+#[lean_rust::model(
+    refines = cache_invalidation_spec::invalidates,
+    requires = "Teloxide.CacheInvalidation.validDisposition"
+)]
+pub fn model_invalidates_cache(disposition: u8) -> bool {
+    let md = if disposition == 0 {
+        cache_policy::MutationDisposition::Applied
+    } else if disposition == 1 {
+        cache_policy::MutationDisposition::NotApplied
+    } else {
+        cache_policy::MutationDisposition::Indeterminate
+    };
+    cache_policy::invalidates_cache(md)
+}
+
+#[lean_rust::model(
+    refines = cache_invalidation_spec::drop_disposition
+)]
+pub fn model_drop_disposition(started: bool, resolved: bool) -> u8 {
+    match cache_policy::drop_disposition(started, resolved) {
+        cache_policy::MutationDisposition::Applied => 0,
+        cache_policy::MutationDisposition::NotApplied => 1,
+        cache_policy::MutationDisposition::Indeterminate => 2,
+    }
 }

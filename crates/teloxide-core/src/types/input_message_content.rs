@@ -1,9 +1,10 @@
 use reqwest::Url;
-use serde::{Deserialize, Serialize};
+use serde::{de, Deserialize, Deserializer, Serialize};
+use serde_json::{value::RawValue, Value};
 
 use crate::types::{
-    InputFile, InputFileLike, InputRichMessageContent, LabeledPrice, LinkPreviewOptions,
-    LivePeriod, MessageEntity, ParseMode,
+    InputFile, InputFileLike, InputRichMessage, InputRichMessageContent, LabeledPrice,
+    LinkPreviewOptions, LivePeriod, MessageEntity, ParseMode,
 };
 
 /// This object represents the content of a message to be sent as a result of an
@@ -49,10 +50,88 @@ impl From<LegacyInputMessageContent> for InputMessageContent {
 impl<'de> Deserialize<'de> for InputMessageContent {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
-        D: serde::Deserializer<'de>,
+        D: Deserializer<'de>,
     {
-        use serde::de::Error;
-        let value = serde_json::Value::deserialize(deserializer)?;
+        struct ContentVisitor {
+            human_readable: bool,
+        }
+
+        enum RichInput {
+            Raw(Box<RawValue>),
+            Binary(Value),
+        }
+
+        impl<'de> de::Visitor<'de> for ContentVisitor {
+            type Value = InputMessageContent;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an input message content object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                use super::{unique_json_value::UniqueBinaryJsonValue, wire_decode::Key};
+
+                let mut fields = serde_json::Map::new();
+                let mut rich = None;
+                while let Some(key) = map.next_key::<Key<'de>>()? {
+                    if key.as_str() != "rich_message" {
+                        // The existing seven forms still use the same Value
+                        // and legacy decoder; only Rich requires raw capture.
+                        fields.insert(key.into_owned(), map.next_value()?);
+                        continue;
+                    }
+                    if rich.is_some() {
+                        return Err(de::Error::duplicate_field("rich_message"));
+                    }
+                    rich = Some(if self.human_readable {
+                        RichInput::Raw(map.next_value()?)
+                    } else {
+                        let UniqueBinaryJsonValue(value) = map.next_value()?;
+                        RichInput::Binary(value)
+                    });
+                }
+
+                let Some(rich) = rich else {
+                    return InputMessageContent::decode_existing(Value::Object(fields));
+                };
+
+                let has = |key| fields.contains_key(key);
+                let shapes = [
+                    has("message_text"),
+                    has("latitude") || has("longitude"),
+                    has("address"),
+                    has("phone_number") || has("first_name"),
+                    ["prices", "payload", "currency", "provider_token"].into_iter().any(has),
+                    has("html"),
+                    has("widget_id"),
+                    true,
+                ];
+                if super::message_policy::select_input_content_shape(&shapes) != 8 {
+                    return Err(de::Error::custom("input message content has conflicting shapes"));
+                }
+                match rich {
+                    RichInput::Raw(raw) => InputRichMessage::from_wire(raw.get()),
+                    RichInput::Binary(value) => InputRichMessage::from_buffered_value(value),
+                }
+                .map(InputRichMessageContent::new)
+                .map(InputMessageContent::Rich)
+                .map_err(de::Error::custom)
+            }
+        }
+
+        let human_readable = deserializer.is_human_readable();
+        deserializer.deserialize_any(ContentVisitor { human_readable })
+    }
+}
+
+impl InputMessageContent {
+    fn decode_existing<E>(value: Value) -> Result<Self, E>
+    where
+        E: de::Error,
+    {
         let html = value.get("html").is_some();
         let shared = value.get("widget_id").is_some();
         let legacy =
@@ -60,17 +139,17 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                 .iter()
                 .any(|key| value.get(key).is_some());
         if (html && shared) || ((html || shared) && legacy) {
-            return Err(D::Error::custom("widget content must select exactly one message shape"));
+            return Err(E::custom("widget content must select exactly one message shape"));
         }
         if html {
-            return serde_json::from_value(value).map(Self::Widget).map_err(D::Error::custom);
+            return serde_json::from_value(value).map(Self::Widget).map_err(E::custom);
         }
         if shared {
-            return serde_json::from_value(value).map(Self::SharedWidget).map_err(D::Error::custom);
+            return serde_json::from_value(value).map(Self::SharedWidget).map_err(E::custom);
         }
         serde_json::from_value::<LegacyInputMessageContent>(value)
             .map(Into::into)
-            .map_err(D::Error::custom)
+            .map_err(E::custom)
     }
 }
 

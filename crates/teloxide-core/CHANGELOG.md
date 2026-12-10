@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Expose `VideoChatEnded::duration`, returning the video chat duration as
   `Seconds`; the field itself stays private.
+- `AffiliateInfo` fields are public, so downstream crates can inspect the
+  affiliate user/chat, commission, and signed `amount`/`nanostar_amount`
+  refunds without reserializing the object. The wire format is unchanged.
+- Decode the existing `InputMessageContent::Rich` variant without changing
+  the decoding of the other content forms or adding public nested deserializers.
+
 - Add `ChatAction::ChooseSticker`, completing the eleven actions documented for
   `sendChatAction`. Adding an enum variant is a breaking change for downstream
   exhaustive matches.
@@ -32,6 +38,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `SuggestedPostPaid::amount` is now `Option<i64>` instead of
+  `Option<u32>`, matching the documented nanotoncoin range up to 10^13. Valid
+  payments above `u32::MAX` no longer fail to decode; struct literals and code
+  that expects `u32` must be updated.
+
+- [**BC**] Add `completed_by_chat` to `ChecklistTask`; direct struct literals
+  must initialize the new field (use `None` when the task was not completed
+  by a chat).
+
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
 - [**BC**] Add `caption`, `caption_entities`, and
@@ -48,6 +63,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `KeyboardButtonPollType` now decodes the documented omitted `type`
+  discriminator and unrecognized type strings as `Any`, matching the pinned
+  Bot API 10.5 server. `Quiz`/`Regular` decoding and the existing wire encoding,
+  including the empty string for `Any`, are unchanged.
+- Serialize the required `date: 0` discriminator for `InaccessibleMessage`, so
+  `MaybeInaccessibleMessage` and the messages containing it round-trip.
 - `UntilDate` rejects unsigned timestamps above `i64::MAX` instead of wrapping
   them into a negative date; `0`/`Forever` and valid timestamps are unchanged.
 - `Rgb` rejects wire values above `0xFFFFFF` instead of silently discarding the
@@ -59,6 +80,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the mutable profile fields differ from the historical values.
 - `WebhookInfo` now always serializes its required `url` field, using the
   documented empty string when no webhook is configured.
+- `ChatMemberUpdated::mentioned_users` now yields the invite-link creator when
+  the update carries an invite link, in addition to the performer and the new
+  chat member. `Update::mentioned_users` inherits the fix for both
+  `chat_member` and `my_chat_member` updates. The old chat member is still
+  skipped and duplicate users remain possible.
 
 - `Percentage` deserialization now rejects values outside the documented
   `0..=100` range instead of bypassing the invariant enforced by `from_u8`

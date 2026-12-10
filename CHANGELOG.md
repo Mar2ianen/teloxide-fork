@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `AffiliateInfo` fields are public, so affiliate commissions and signed
+  refund amounts are readable without reserializing the object.
+- Decode the existing `InputMessageContent::Rich` variant without changing
+  the decoding of the other content forms or adding public nested deserializers.
+
 - `ChatAction::ChooseSticker` (teloxide-core) completes the documented
   `sendChatAction` action set.
 
@@ -24,6 +29,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+
+- The axum webhook handler no longer acknowledges updates it cannot decode:
+  a malformed update with exactly one trustworthy `update_id` is delivered
+  as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies
+  without one are answered `422` instead of `200`. Telegram may retry non-2xx
+  responses. Acknowledgement means enqueueing in memory, not durable delivery.
+
+- [**BC**] `teloxide-core` `SuggestedPostPaid::amount` is now `Option<i64>`
+  instead of `Option<u32>` so nanotoncoin payments above `u32::MAX` decode;
+  adjust struct literals and `u32` consumers.
+
+- `BotCommands` macro expansion resolves the `teloxide` runtime crate at
+  expansion time (via `proc-macro-crate`), so the derive works under a
+  Cargo-renamed dependency and cannot be shadowed by a caller-local
+  `teloxide` module.
 
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
@@ -47,6 +67,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `Message::mentioned_users` now includes `sender_business_bot`,
+  `receiver_user` and `direct_messages_topic.user`, and
+  `ChatFullInfo::mentioned_users` includes `guard_bot`.
+- `Poll::mentioned_users` now includes poll option authors
+  (`added_by_user`) and users from question, option-text and description
+  entities, in field order; previously only explanation entities were
+  traversed.
+- Multipart serialization of unsupported custom payload shapes (tuple/map/unit
+  field values, `None` values, non-string flattened map keys) now returns a
+  typed serialization error instead of panicking.
+- Multipart JSON parts now append each field/element directly into the
+  single output buffer (no per-field intermediate JSON string) and JSON
+  escape field keys instead of interpolating them raw.
+- `teloxide-core` `KeyboardButtonPollType` now decodes an omitted `type`
+  discriminator and unrecognized type strings as `Any`, matching the Bot API
+  server; existing variants and wire output are unchanged.
+- `teloxide-core` now serializes the required `date: 0` discriminator for
+  inaccessible messages, so `MaybeInaccessibleMessage` round-trips.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of
@@ -57,6 +95,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the account profile differs from the historical values.
 - `teloxide-core` `WebhookInfo` now keeps the required `url` field when
   serializing a bot without a webhook, emitting the documented empty string.
+- `ChatMemberUpdated::mentioned_users` (and `Update::mentioned_users` for
+  both member-update variants) now includes the invite-link creator.
 - `teloxide-core` `Percentage` deserialization now rejects values outside the
   documented `0..=100` range.
 - Escape literal text in HTML and MarkdownV2 even when `Renderer` has no

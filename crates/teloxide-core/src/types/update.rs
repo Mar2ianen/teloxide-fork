@@ -261,7 +261,14 @@ impl PartialEq for QuarantinedUpdate {
 impl Eq for QuarantinedUpdate {}
 
 impl QuarantinedUpdate {
-    pub(crate) fn new(raw: Box<RawValue>) -> serde_json::Result<Self> {
+    /// Creates a quarantined update from its raw JSON payload.
+    ///
+    /// Succeeds only when the payload is a JSON object carrying exactly one
+    /// valid `update_id` (duplicates, a missing or mistyped identifier are
+    /// rejected). This validates only the identifier, not the rest of the
+    /// payload. Constructing this value does not acknowledge or persist a
+    /// delivery.
+    pub fn new(raw: Box<RawValue>) -> serde_json::Result<Self> {
         let id = strict_update_id(&raw)?;
         Ok(Self { id, raw })
     }
@@ -1180,6 +1187,43 @@ mod test {
     }
 
     #[test]
+    fn suggested_post_paid_amount_above_u32_max_round_trips() {
+        let json = r#"{
+            "update_id": 42,
+            "message": {
+                "message_id": 27,
+                "date": 1721162577,
+                "chat": {
+                    "id": -1002236736395,
+                    "title": "Test",
+                    "type": "channel"
+                },
+                "suggested_post_paid": {
+                    "currency": "TON",
+                    "amount": 4294967296
+                }
+            }
+        }"#;
+
+        let update: Update = serde_json::from_str(json).unwrap();
+        let UpdateKind::Message(message) = &update.kind else {
+            panic!("expected a message update");
+        };
+        let paid = message.suggested_post_paid().unwrap();
+        assert_eq!(paid.currency, "TON");
+        assert_eq!(paid.amount, Some(4_294_967_296));
+
+        let encoded = serde_json::to_value(&update).unwrap();
+        assert_eq!(encoded["message"]["suggested_post_paid"]["amount"], 4_294_967_296_i64);
+
+        let decoded: Update = serde_json::from_value(encoded).unwrap();
+        let UpdateKind::Message(message) = decoded.kind else {
+            panic!("expected a message update");
+        };
+        assert_eq!(message.suggested_post_paid().unwrap().amount, Some(4_294_967_296));
+    }
+
+    #[test]
     fn de_private_chat_text_message() {
         let text = r#"
   {
@@ -1861,6 +1905,44 @@ mod test {
             update.kind,
             UpdateKind::Error(serde_json::json!({"future_update": {"answer": 42}}))
         );
+    }
+
+    #[test]
+    fn mentioned_users_includes_invite_link_creator_in_member_updates() {
+        let update = |field: &str, creator: u64| {
+            format!(
+                r#"{{
+                    "update_id": 1,
+                    "{field}": {{
+                        "chat": {{"id": -100, "title": "group", "type": "supergroup"}},
+                        "from": {{"id": 1, "is_bot": false, "first_name": "performer"}},
+                        "date": 1,
+                        "old_chat_member": {{
+                            "user": {{"id": 2, "is_bot": false, "first_name": "old"}},
+                            "status": "member"
+                        }},
+                        "new_chat_member": {{
+                            "user": {{"id": 3, "is_bot": false, "first_name": "new"}},
+                            "status": "member"
+                        }},
+                        "invite_link": {{
+                            "invite_link": "https://t.me/+invite",
+                            "creator": {{"id": {creator}, "is_bot": false, "first_name": "creator"}},
+                            "creates_join_request": false,
+                            "is_primary": false,
+                            "is_revoked": false
+                        }}
+                    }}
+                }}"#
+            )
+        };
+
+        for (field, creator) in [("my_chat_member", 4), ("chat_member", 5)] {
+            let update: Update = serde_json::from_str(&update(field, creator)).unwrap();
+            let ids: Vec<_> = update.mentioned_users().map(|user| user.id).collect();
+
+            assert_eq!(ids, [UserId(1), UserId(3), UserId(creator)], "{field}");
+        }
     }
 
     #[test]

@@ -1520,8 +1520,11 @@ fn has_html_closing_tag(source: &str, start: usize, name: &str) -> bool {
 }
 
 fn looks_like_html_extension_prefix(source: &str) -> bool {
-    let source = source.to_ascii_lowercase();
-    ["<tg-time", "<tg-emoji", "<a ", "<a>", "<a\n"].iter().any(|prefix| source.starts_with(prefix))
+    // Bounded prefix comparison: lowercasing the whole suffix here made
+    // the tail lexer allocate O(suffix) per '<' candidate.
+    ["<tg-time", "<tg-emoji", "<a ", "<a>", "<a\n"].iter().any(|prefix| {
+        source.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
 }
 
 fn html_tag_name(tag: &str) -> Option<&str> {
@@ -1840,12 +1843,7 @@ fn scan_uri(source: &str, index: usize) -> Option<(usize, Option<String>)> {
         (index + 1, true)
     } else {
         let rest = source.get(index..)?;
-        let scheme = uri_scheme(rest)?;
-        if !matches!(
-            scheme.to_ascii_lowercase().as_str(),
-            "http" | "https" | "tg" | "mailto" | "ftp"
-        ) || !is_boundary_before(source, index)
-        {
+        if !has_scanned_uri_scheme(rest) || !is_boundary_before(source, index) {
             return None;
         }
         (index, false)
@@ -1911,6 +1909,15 @@ fn uri_scheme(value: &str) -> Option<&str> {
             .iter()
             .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-')))
     .then_some(&value[..colon])
+}
+
+fn has_scanned_uri_scheme(value: &str) -> bool {
+    // Limit automatic detection to its existing allowlist, without
+    // imposing any length limit on explicitly supplied destinations.
+    let bytes = value.as_bytes();
+    [b"http:".as_slice(), b"https:", b"tg:", b"mailto:", b"ftp:"].iter().any(|prefix| {
+        bytes.get(..prefix.len()).is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    })
 }
 
 fn trim_uri_end(source: &str, start: usize, end: usize) -> usize {
@@ -2626,5 +2633,61 @@ mod tests {
         assert_eq!(rendered.fallback_text, "15:::00/ :party: [x](source_1)");
         assert_eq!(rendered.compiled, rendered.fallback_text);
         assert!(rendered.diagnostics.is_empty());
+    }
+    #[test]
+    fn auto_uri_prefix_matches_the_existing_allowlist_for_all_ascii_casings() {
+        for scheme in ["http", "https", "tg", "mailto", "ftp", "other"] {
+            for mask in 0..(1 << scheme.len()) {
+                let name: String = scheme
+                    .chars()
+                    .enumerate()
+                    .map(|(index, ch)| {
+                        if mask & (1 << index) == 0 { ch } else { ch.to_ascii_uppercase() }
+                    })
+                    .collect();
+                for tail in [":", "://example.com", ":hello", "x:hello", "", "é:hello", " :"] {
+                    let value = format!("{name}{tail}");
+                    let expected = uri_scheme(&value).is_some_and(|detected| {
+                        ["http", "https", "tg", "mailto", "ftp"]
+                            .iter()
+                            .any(|candidate| detected.eq_ignore_ascii_case(candidate))
+                    });
+                    assert_eq!(has_scanned_uri_scheme(&value), expected, "{value:?}");
+                }
+            }
+        }
+        for value in ["éhttps://example.com", "httéps:foo", "ahttp:foo"] {
+            assert!(!has_scanned_uri_scheme(value), "{value:?}");
+        }
+    }
+
+    #[test]
+    fn explicit_uri_syntax_has_no_automatic_scanner_length_limit() {
+        for length in [1, 63, 64, 65, 256] {
+            let scheme = "a".repeat(length);
+            let value = format!("{scheme}:value");
+            assert!(has_uri_scheme(&value));
+            assert_eq!(uri_scheme(&value), Some(scheme.as_str()));
+            assert!(scan_uri(&value, 0).is_none());
+        }
+    }
+
+    #[test]
+    fn llm_frontend_handles_long_colon_free_prose_without_suffix_rescans() {
+        // Regression for quadratic suffix scanning (uri_scheme searched
+        // for ':' across the whole remaining suffix at every position,
+        // and the HTML-extension tail check lowercased the whole suffix
+        // per '<'): colon-free prose at this size took seconds before
+        // bounded scheme/prefix recognition and renders immediately now.
+        let formatter = LlmMarkdownFormatter::new();
+        for chunk in [
+            "lorem ipsum dolor sit amet consectetur adipiscing elit sed do eiusmod tempor \
+             incididunt ut labore et dolore magna aliqua ",
+            "a < b and <b>bold</b> words with < angles and no colons here ",
+        ] {
+            let source = chunk.repeat(400);
+            let rendered = formatter.render_at(&source, &context(), instant()).unwrap();
+            assert_eq!(rendered.fallback_text, source);
+        }
     }
 }

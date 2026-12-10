@@ -15,41 +15,44 @@ impl_payload! {
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SendInvoice (SendInvoiceSetters) => Message {
         required {
-            /// Unique identifier for the target private chat
+            /// Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username
             pub chat_id: Recipient [into],
             /// Product name, 1-32 characters
             pub title: String [into],
             /// Product description, 1-255 characters
             pub description: String [into],
-            /// Bot-defined invoice payload, 1-128 bytes. This will not be displayed to the user, use for your internal processes.
+            /// Bot-defined invoice payload, 1-128 bytes. This will not be displayed to the user, use it for your internal processes.
             pub payload: String [into],
-            /// Three-letter ISO 4217 currency code, see [more on currencies]. Pass `XTR` for payments in [Telegram Stars].
+            /// Three-letter ISO 4217 currency code, see [more on currencies]. Pass “XTR” for payments in [Telegram Stars].
             ///
-            /// [more on currencies]: https://core.telegram.org/bots/payments#supported-currencies
             /// [Telegram Stars]: https://t.me/BotNews/90
+            /// [more on currencies]: /bots/payments#supported-currencies
             pub currency: String [into],
-            /// Price breakdown, a JSON-serialized list of components (e.g. product price, tax, discount, delivery cost, delivery tax, bonus, etc.)
+            /// Price breakdown, a JSON-serialized list of components (e.g. product price, tax, discount, delivery cost, delivery tax, bonus, etc.). Must contain exactly one item for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub prices: Vec<LabeledPrice> [collect],
         }
         optional {
-            /// Unique identifier for the target message thread (topic) of the forum; for forum supergroups only
+            /// Unique identifier for the target message thread (topic) of a forum; for forum supergroups and private chats of bots with forum topic mode enabled only
             pub message_thread_id: ThreadId,
             /// Identifier of the direct messages topic to which the message will be sent; required if the message is sent to a direct messages chat
             pub direct_messages_topic_id: TopicId,
-            /// Payments provider token, obtained via [Botfather]. Pass `None` for payments in [Telegram Stars].
+            /// Payment provider token, obtained via [@BotFather]. Pass an empty string for payments in [Telegram Stars].
             ///
-            /// [Botfather]: https://t.me/botfather
+            /// [@BotFather]: https://t.me/botfather
             /// [Telegram Stars]: https://t.me/BotNews/90
             pub provider_token: String [into],
-            /// The maximum accepted amount for tips in the smallest units of the currency (integer, **not** float/double). For example, for a maximum tip of `US$ 1.45` pass `max_tip_amount = 145`. See the exp parameter in [`currencies.json`], it shows the number of digits past the decimal point for each currency (2 for the majority of currencies). Defaults to 0
+            /// The maximum accepted amount for tips in the smallest units of the currency (integer, not float/double). For example, for a maximum tip of US$ 1.45 pass max_tip_amount = 145. See the exp parameter in [currencies.json], it shows the number of digits past the decimal point for each currency (2 for the majority of currencies). Defaults to 0. Not supported for payments in [Telegram Stars].
             ///
-            /// [`currencies.json`]: https://core.telegram.org/bots/payments/currencies.json
+            /// [Telegram Stars]: https://t.me/BotNews/90
+            /// [currencies.json]: /bots/payments/currencies.json
             pub max_tip_amount: u32,
-            /// A JSON-serialized array of suggested amounts of tips in the smallest units of the currency (integer, **not** float/double). At most 4 suggested tip amounts can be specified. The suggested tip amounts must be positive, passed in a strictly increased order and must not exceed _max_tip_amount_.
+            /// A JSON-serialized Array of suggested amounts of tips in the smallest units of the currency (integer, not float/double). At most 4 suggested tip amounts can be specified. The suggested tip amounts must be positive, passed in a strictly increased order and must not exceed max_tip_amount.
             pub suggested_tip_amounts: Vec<u32> [collect],
-            /// Unique deep-linking parameter. If left empty, **forwarded copies** of the sent message will have a Pay button, allowing multiple users to pay directly from the forwarded message, using the same invoice. If non-empty, forwarded copies of the sent message will have a URL button with a deep link to the bot (instead of a Pay button), with the value used as the start parameter
+            /// Unique deep-linking parameter. If left empty, forwarded copies of the sent message will have a Pay button, allowing multiple users to pay directly from the forwarded message, using the same invoice. If non-empty, forwarded copies of the sent message will have a URL button with a deep link to the bot (instead of a Pay button), with the value used as the start parameter.
             pub start_parameter: String [into],
-            /// A JSON-serialized data about the invoice, which will be shared with the payment provider. A detailed description of required fields should be provided by the payment provider.
+            /// JSON-serialized data about the invoice, which will be shared with the payment provider. A detailed description of required fields should be provided by the payment provider.
             pub provider_data: String [into],
             /// URL of the product photo for the invoice. Can be a photo of the goods or a marketing image for a service. People like it better when they see what they are paying for.
             pub photo_url: Url,
@@ -59,37 +62,53 @@ impl_payload! {
             pub photo_width: u32,
             /// Photo height
             pub photo_height: u32,
-            /// Pass _True_, if you require the user's full name to complete the order
+            /// Pass True if you require the user's full name to complete the order. Ignored for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub need_name: bool,
-            /// Pass _True_, if you require the user's phone number to complete the order
+            /// Pass True if you require the user's phone number to complete the order. Ignored for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub need_phone_number: bool,
-            /// Pass _True_, if you require the user's email address to complete the order
+            /// Pass True if you require the user's email address to complete the order. Ignored for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub need_email: bool,
-            /// Pass _True_, if you require the user's shipping address to complete the order
+            /// Pass True if you require the user's shipping address to complete the order. Ignored for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub need_shipping_address: bool,
-            /// Pass _True_, if user's phone number should be sent to provider
+            /// Pass True if the user's phone number should be sent to the provider. Ignored for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub send_phone_number_to_provider: bool,
-            /// Pass _True_, if user's email address should be sent to provider
+            /// Pass True if the user's email address should be sent to the provider. Ignored for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub send_email_to_provider: bool,
-            /// Pass _True_, if the final price depends on the shipping method
+            /// Pass True if the final price depends on the shipping method. Ignored for payments in [Telegram Stars].
+            ///
+            /// [Telegram Stars]: https://t.me/BotNews/90
             pub is_flexible: bool,
             /// Sends the message [silently]. Users will receive a notification with no sound.
             ///
             /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
             pub disable_notification: bool,
-            /// Protects the contents of sent messages from forwarding and saving
+            /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,
-            /// Pass `true` to allow up to 1000 messages per second, ignoring broadcasting limits for a fee of 0.1 Telegram Stars per message. The relevant Stars will be withdrawn from the bot's balance
+            /// Pass True to allow up to 1000 messages per second, ignoring [broadcasting limits] for a fee of 0.1 Telegram Stars per message. The relevant Stars will be withdrawn from the bot's balance.
+            ///
+            /// [broadcasting limits]: https://core.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once
             pub allow_paid_broadcast: bool,
             /// Unique identifier of the message effect to be added to the message; for private chats only
             pub message_effect_id: EffectId,
-            /// An object containing the parameters of the suggested post to send; for direct messages chats only. If the message is sent as a reply to another suggested post, then that suggested post is automatically declined.
+            /// A JSON-serialized object containing the parameters of the suggested post to send; for direct messages chats only. If the message is sent as a reply to another suggested post, then that suggested post is automatically declined.
             pub suggested_post_parameters: SuggestedPostParameters,
             /// Description of the message to reply to
             pub reply_parameters: ReplyParameters,
-            /// A JSON-serialized object for an [inline keyboard]. If empty, one 'Pay `total price`' button will be shown. If not empty, the first button must be a Pay button.
+            /// A JSON-serialized object for an [inline keyboard]. If empty, one 'Pay total price' button will be shown. If not empty, the first button must be a Pay button.
             ///
-            /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: InlineKeyboardMarkup,
         }
     }

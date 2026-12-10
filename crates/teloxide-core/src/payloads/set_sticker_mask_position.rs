@@ -5,7 +5,9 @@ use serde::Serialize;
 use crate::types::{MaskPosition, True};
 
 impl_payload! {
-    /// Use this method to change the mask position of a mask sticker. The sticker must belong to a sticker set that was created by the bot. Returns True on success.
+    /// Use this method to change the [mask position] of a mask sticker. The sticker must belong to a sticker set that was created by the bot. Returns True on success.
+    ///
+    /// [mask position]: https://core.telegram.org/bots/api#maskposition
     #[derive(Debug, PartialEq, Clone, Serialize)]
     pub SetStickerMaskPosition (SetStickerMaskPositionSetters) => True {
         required {

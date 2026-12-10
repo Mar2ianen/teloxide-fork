@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::StarTransactions;
 
 impl_payload! {
-    /// Returns the bot's Telegram Star transactions in chronological order. On success, returns a [`StarTransactions`] object..
+    /// Returns the bot's Telegram Star transactions in chronological order. On success, returns a [`StarTransactions`] object.
     ///
     /// [`StarTransactions`]: crate::types::StarTransactions
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]

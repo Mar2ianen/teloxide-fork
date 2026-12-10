@@ -11,7 +11,7 @@ impl_payload! {
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub EditMessageWidgetData (EditMessageWidgetDataSetters) => True {
         required {
-            /// Required if inline_message_id is not specified. Unique identifier for the target chat or username of the target supergroup in the format @username .
+            /// Required if inline_message_id is not specified. Unique identifier for the target chat or username of the target supergroup in the format @username.
             pub chat_id: Recipient [into],
             /// Required if inline_message_id is not specified. Identifier of the message with the widget.
             #[serde(flatten)]

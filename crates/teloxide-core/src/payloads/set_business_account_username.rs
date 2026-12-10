@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, True};
 
 impl_payload! {
-    /// Changes the username of a managed business account. Requires the _can_change_username_ business bot right. Returns _true_ on success.
+    /// Changes the username of a managed business account. Requires the can_change_username business bot right. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SetBusinessAccountUsername (SetBusinessAccountUsernameSetters) => True {
         required {

@@ -15,7 +15,7 @@ impl_payload! {
     #[derive(Debug, Clone, Serialize)]
     pub SendPoll (SendPollSetters) => Message {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username. Polls can't be sent to channel direct messages chats.
             pub chat_id: Recipient [into],
             /// Poll question, 1-300 characters
             pub question: String [into],
@@ -25,13 +25,13 @@ impl_payload! {
         optional {
             /// Unique identifier of the business connection on behalf of which the message will be sent
             pub business_connection_id: BusinessConnectionId,
-            /// Unique identifier for the target message thread (topic) of the forum; for forum supergroups only
+            /// Unique identifier for the target message thread (topic) of a forum; for forum supergroups and private chats of bots with forum topic mode enabled only
             pub message_thread_id: ThreadId,
-            /// Mode for parsing entities in the question. See [formatting options] for more details. Currently, only custom emoji entities are allowed
+            /// Mode for parsing entities in the question. See [formatting options] for more details. Currently, only custom emoji entities are allowed.
             ///
             /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub question_parse_mode: ParseMode,
-            /// A JSON-serialized list of special entities that appear in the poll question. It can be specified instead of _question\_parse\_mode_
+            /// A JSON-serialized list of special entities that appear in the poll question. It can be specified instead of question_parse_mode.
             pub question_entities: Vec<MessageEntity> [collect],
             /// True, if the poll needs to be anonymous, defaults to True
             pub is_anonymous: bool,
@@ -40,42 +40,46 @@ impl_payload! {
             pub type_: PollType,
             /// Pass True if the poll allows multiple answers, defaults to False
             pub allows_multiple_answers: bool,
-            /// Pass True if the poll allows changing chosen answer options; defaults to False for quizzes and True for regular polls
+            /// Pass True if the poll allows to change chosen answer options, defaults to False for quizzes and to True for regular polls
             pub allows_revoting: bool,
             /// Pass True if the poll options must be shown in random order
             pub shuffle_options: bool,
-            /// Pass True if answer options can be added after creation; not supported for anonymous polls and quizzes
+            /// Pass True if answer options can be added to the poll after creation; not supported for anonymous polls and quizzes
             pub allow_adding_options: bool,
             /// Pass True if poll results must be shown only after the poll closes
             pub hide_results_until_closes: bool,
-            /// Pass True if voting is limited to users who have been members of the target chat for more than 24 hours; for channel chats only
+            /// Pass True if voting is limited to users who have been members of the chat where the poll is being sent for more than 24 hours; for channel chats only
             pub members_only: bool,
-            /// A JSON-serialized list of 0-12 two-letter ISO 3166-1 alpha-2 country codes allowed to vote; use FT for anonymous numbers
+            /// A JSON-serialized list of 0-12 two-letter [ISO 3166-1 alpha-2] country codes indicating the countries from which users can vote in the poll; for channel chats only. Use “FT” as a country code to allow users with anonymous numbers to vote. If omitted or empty, then users from any country can participate in the poll.
+            ///
+            /// [ISO 3166-1 alpha-2]: https://en.wikipedia.org/wiki/ISO_3166-1_alpha-2
             pub country_codes: Vec<String> [collect],
-            /// A JSON-serialized list of monotonically increasing 0-based identifiers of correct answers, required for quiz polls
+            /// A JSON-serialized list of monotonically increasing 0-based identifiers of the correct answer options, required for polls in quiz mode
             pub correct_option_ids: Vec<u8> [collect],
             /// Text that is shown when a user chooses an incorrect answer or taps on the lamp icon in a quiz-style poll, 0-200 characters with at most 2 line feeds after entities parsing
             pub explanation: String [into],
-            /// Mode for parsing entities in the message text. See [formatting options] for more details.
+            /// Mode for parsing entities in the explanation. See [formatting options] for more details.
             ///
             /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub explanation_parse_mode: ParseMode,
-            /// List of special entities that appear in the poll explanation, which can be specified instead of _parse\_mode_
+            /// A JSON-serialized list of special entities that appear in the poll explanation. It can be specified instead of explanation_parse_mode.
             pub explanation_entities: Vec<MessageEntity> [collect],
             /// Media added to the quiz explanation
             pub explanation_media: InputPollMedia,
             /// Amount of time in seconds the poll will be active after creation, 5-2628000. Can't be used together with close_date.
             pub open_period: u32,
-            /// Point in time when the poll will automatically close. Must be at least 5 and no more than 2628000 seconds in the future. Can't be used together with open_period.
+            /// Point in time (Unix timestamp) when the poll will be automatically closed. Must be at least 5 and no more than 2628000 seconds in the future. Can't be used together with open_period.
             #[serde(with = "crate::types::serde_opt_date_from_unix_timestamp")]
             pub close_date: DateTime<Utc> [into],
-            /// Pass True, if the poll needs to be immediately closed. This can be useful for poll preview.
+            /// Pass True if the poll needs to be immediately closed. This can be useful for poll preview.
             pub is_closed: bool,
             /// Description of the poll to be sent, 0-1024 characters after entities parsing
             pub description: String [into],
-            /// Mode for parsing entities in the poll description
+            /// Mode for parsing entities in the poll description. See [formatting options] for more details.
+            ///
+            /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub description_parse_mode: ParseMode,
-            /// A JSON-serialized list of special entities in the poll description, specified instead of description_parse_mode
+            /// A JSON-serialized list of special entities that appear in the poll description, which can be specified instead of description_parse_mode
             pub description_entities: Vec<MessageEntity> [collect],
             /// Media added to the poll description
             pub media: InputPollMedia,
@@ -83,18 +87,20 @@ impl_payload! {
             ///
             /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
             pub disable_notification: bool,
-            /// Protects the contents of sent messages from forwarding and saving
+            /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,
-            /// Pass `true` to allow up to 1000 messages per second, ignoring broadcasting limits for a fee of 0.1 Telegram Stars per message. The relevant Stars will be withdrawn from the bot's balance
+            /// Pass True to allow up to 1000 messages per second, ignoring [broadcasting limits] for a fee of 0.1 Telegram Stars per message. The relevant Stars will be withdrawn from the bot's balance.
+            ///
+            /// [broadcasting limits]: https://core.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once
             pub allow_paid_broadcast: bool,
             /// Unique identifier of the message effect to be added to the message; for private chats only
             pub message_effect_id: EffectId,
             /// Description of the message to reply to
             pub reply_parameters: ReplyParameters,
-            /// Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.
+            /// Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user.
             ///
-            /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
-            /// [custom reply keyboard]: https://core.telegram.org/bots#keyboards
+            /// [custom reply keyboard]: /bots/features#keyboards
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: ReplyMarkup [into],
         }
     }

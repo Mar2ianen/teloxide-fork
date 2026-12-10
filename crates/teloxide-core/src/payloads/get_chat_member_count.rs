@@ -5,11 +5,11 @@ use serde::Serialize;
 use crate::types::Recipient;
 
 impl_payload! {
-    /// Use this method to get the number of members in a chat. Returns _Int_ on success.
+    /// Use this method to get the number of members in a chat. Returns Integer on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetChatMemberCount (GetChatMemberCountSetters) => u32 {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup or channel in the format @username
             pub chat_id: Recipient [into],
         }
     }

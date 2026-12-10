@@ -11,38 +11,38 @@ use crate::types::{
 impl_payload! {
     @[multipart = video, thumbnail, cover]
     @[validate = crate::requests::validation::validate_ephemeral_send_target]
-    /// Use this method to send video files, Telegram clients support mp4 videos (other formats may be sent as [`Document`]). On success, the sent [`Message`] is returned. Bots can currently send video files of up to 50 MB in size, this limit may be changed in the future.
+    /// Use this method to send video files, Telegram clients support MPEG4 videos (other formats may be sent as [`Document`]). On success, the sent [`Message`] is returned. Bots can currently send video files of up to 50 MB in size, this limit may be changed in the future.
     ///
     /// [`Document`]: crate::types::Document
     /// [`Message`]: crate::types::Message
     #[derive(Debug, Clone, Serialize)]
     pub SendVideo (SendVideoSetters) => Message {
         required {
-            /// Video to send. Pass a file_id as FileId to send a video that exists on the Telegram servers (recommended), pass an HTTP URL as a String for Telegram to get a video from the Internet, or upload a new video using multipart/form-data. [More info on Sending Files »]
+            /// Video to send. Pass a file_id as String to send a video that exists on the Telegram servers (recommended), pass an HTTP URL as a String for Telegram to get a video from the Internet, or upload a new video using multipart/form-data. [More information on Sending Files »]
             ///
-            /// [More info on Sending Files »]: crate::types::InputFile
+            /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
             pub video: InputFile,
         }
         optional {
             /// Unique identifier of the business connection on behalf of which the message will be sent
             pub business_connection_id: BusinessConnectionId,
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`). Required unless sending a callback-only ephemeral reply; ignored when ephemeral_message_parameters.receiver_user_id is omitted.
+            /// Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username; required unless the message is sent as an ephemeral reply to a callback query
             pub chat_id: Recipient [into],
-            /// Unique identifier for the target message thread (topic) of the forum; for forum supergroups only
+            /// Unique identifier for the target message thread (topic) of a forum; for forum supergroups and private chats of bots with forum topic mode enabled only
             pub message_thread_id: ThreadId,
             /// Identifier of the direct messages topic to which the message will be sent; required if the message is sent to a direct messages chat
             pub direct_messages_topic_id: TopicId,
             /// A JSON-serialized object containing the parameters of the ephemeral message to send
             pub ephemeral_message_parameters: EphemeralMessageParameters,
-            /// Duration of the video in seconds
+            /// Duration of sent video in seconds
             pub duration: u32,
             /// Video width
             pub width: u32,
             /// Video height
             pub height: u32,
-            /// Thumbnail of the file sent; can be ignored if thumbnail generation for the file is supported server-side. The thumbnail should be in JPEG format and less than 200 kB in size. A thumbnail's width and height should not exceed 320. Ignored if the file is not uploaded using multipart/form-data. Thumbnails can't be reused and can be only uploaded as a new file, so you can pass “attach://<file_attach_name>” if the thumbnail was uploaded using multipart/form-data under <file_attach_name>. [More info on Sending Files »]
+            /// Thumbnail of the file sent; can be ignored if thumbnail generation for the file is supported server-side. The thumbnail should be in JPEG format and less than 200 kB in size. A thumbnail's width and height should not exceed 320. Ignored if the file is not uploaded using multipart/form-data. Thumbnails can't be reused and can be only uploaded as a new file, so you can pass “attach://<file_attach_name>” if the thumbnail was uploaded using multipart/form-data under <file_attach_name>. [More information on Sending Files »]
             ///
-            /// [More info on Sending Files »]: crate::types::InputFile
+            /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
             pub thumbnail: InputFile,
             /// Cover for the video in the message. Pass a file_id to send a file that exists on the Telegram servers (recommended), pass an HTTP URL for Telegram to get a file from the Internet, or pass “attach://<file_attach_name>” to upload a new one using multipart/form-data under <file_attach_name> name. [More information on Sending Files »]
             ///
@@ -50,38 +50,40 @@ impl_payload! {
             pub cover: InputFile,
             /// Start timestamp for the video in the message
             pub start_timestamp: Seconds,
-            /// Video caption (may also be used when resending videos by _file\_id_), 0-1024 characters after entities parsing
+            /// Video caption (may also be used when resending videos by file_id), 0-1024 characters after entities parsing
             pub caption: String [into],
             /// Mode for parsing entities in the video caption. See [formatting options] for more details.
             ///
             /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub parse_mode: ParseMode,
-            /// List of special entities that appear in the caption, which can be specified instead of _parse\_mode_
+            /// A JSON-serialized list of special entities that appear in the caption, which can be specified instead of parse_mode
             pub caption_entities: Vec<MessageEntity> [collect],
-            /// Pass True, if the caption must be shown above the message media
+            /// Pass True if the caption must be shown above the message media
             pub show_caption_above_media: bool,
             /// Pass True if the video needs to be covered with a spoiler animation
             pub has_spoiler: bool,
-            /// Pass _True_, if the uploaded video is suitable for streaming
+            /// Pass True if the uploaded video is suitable for streaming
             pub supports_streaming: bool,
             /// Sends the message [silently]. Users will receive a notification with no sound.
             ///
             /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
             pub disable_notification: bool,
-            /// Protects the contents of sent messages from forwarding and saving
+            /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,
-            /// Pass `true` to allow up to 1000 messages per second, ignoring broadcasting limits for a fee of 0.1 Telegram Stars per message. The relevant Stars will be withdrawn from the bot's balance
+            /// Pass True to allow up to 1000 messages per second, ignoring [broadcasting limits] for a fee of 0.1 Telegram Stars per message. The relevant Stars will be withdrawn from the bot's balance.
+            ///
+            /// [broadcasting limits]: https://core.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once
             pub allow_paid_broadcast: bool,
             /// Unique identifier of the message effect to be added to the message; for private chats only
             pub message_effect_id: EffectId,
-            /// An object containing the parameters of the suggested post to send; for direct messages chats only. If the message is sent as a reply to another suggested post, then that suggested post is automatically declined.
+            /// A JSON-serialized object containing the parameters of the suggested post to send; for direct messages chats only. If the message is sent as a reply to another suggested post, then that suggested post is automatically declined.
             pub suggested_post_parameters: SuggestedPostParameters,
             /// Description of the message to reply to
             pub reply_parameters: ReplyParameters,
-            /// Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.
+            /// Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user.
             ///
-            /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
-            /// [custom reply keyboard]: https://core.telegram.org/bots#keyboards
+            /// [custom reply keyboard]: /bots/features#keyboards
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: ReplyMarkup [into],
         }
     }

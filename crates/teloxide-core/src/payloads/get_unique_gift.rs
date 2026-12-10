@@ -5,7 +5,9 @@ use serde::Serialize;
 use crate::types::UniqueGift;
 
 impl_payload! {
-    /// Use this method to get information about a unique gift by its name. Returns a UniqueGift object on success.
+    /// Use this method to get information about a unique gift by its name. Returns a [`UniqueGift`] object on success.
+    ///
+    /// [`UniqueGift`]: crate::types::UniqueGift
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetUniqueGift (GetUniqueGiftSetters) => UniqueGift {
         required {

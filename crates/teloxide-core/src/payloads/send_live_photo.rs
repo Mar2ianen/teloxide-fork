@@ -16,45 +16,58 @@ impl_payload! {
     #[derive(Debug, Clone, Serialize)]
     pub SendLivePhoto (SendLivePhotoSetters) => Message {
         required {
-            /// Live photo video to send
+            /// Live photo video to send. The video must be no longer than 10 seconds and must not exceed 10 MB in size. Pass a file_id as String to send a video that exists on the Telegram servers (recommended) or upload a new video using multipart/form-data. [More information on Sending Files »]. Sending live photos by a URL is currently unsupported.
+            ///
+            /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
             pub live_photo: InputFile,
-            /// The static photo to send
+            /// The static photo to send. Pass a file_id as String to send a photo that exists on the Telegram servers (recommended) or upload a new video using multipart/form-data. [More information on Sending Files »]. Sending live photos by a URL is currently unsupported.
+            ///
+            /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
             pub photo: InputFile,
         }
         optional {
             /// Unique identifier of the business connection on behalf of which the message will be sent
             pub business_connection_id: BusinessConnectionId,
-            /// Unique identifier for the target chat or username of the target channel. Required unless sending a callback-only ephemeral reply; ignored when ephemeral_message_parameters.receiver_user_id is omitted.
+            /// Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username; required unless the message is sent as an ephemeral reply to a callback query
             pub chat_id: Recipient [into],
-            /// Unique identifier for the target message thread
+            /// Unique identifier for the target message thread (topic) of a forum; for forum supergroups and private chats of bots with forum topic mode enabled only
             pub message_thread_id: ThreadId,
-            /// Identifier of the direct messages topic to which the message will be sent
+            /// Identifier of the direct messages topic to which the message will be sent; required if the message is sent to a direct messages chat
             pub direct_messages_topic_id: TopicId,
             /// A JSON-serialized object containing the parameters of the ephemeral message to send
             pub ephemeral_message_parameters: EphemeralMessageParameters,
-            /// Live photo caption
+            /// Video caption (may also be used when resending videos by file_id), 0-1024 characters after entities parsing
             pub caption: String [into],
-            /// Mode for parsing entities in the caption
+            /// Mode for parsing entities in the video caption. See [formatting options] for more details.
+            ///
+            /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub parse_mode: ParseMode,
-            /// List of special entities that appear in the caption
+            /// A JSON-serialized list of special entities that appear in the caption, which can be specified instead of parse_mode
             pub caption_entities: Vec<MessageEntity> [collect],
-            /// Pass True, if the caption must be shown above the message media
+            /// Pass True if the caption must be shown above the message media
             pub show_caption_above_media: bool,
-            /// Pass True if the live photo needs to be covered with a spoiler animation
+            /// Pass True if the video needs to be covered with a spoiler animation
             pub has_spoiler: bool,
-            /// Sends the message silently
+            /// Sends the message [silently]. Users will receive a notification with no sound.
+            ///
+            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
             pub disable_notification: bool,
             /// Protects the contents of the sent message from forwarding and saving
             pub protect_content: bool,
-            /// Pass True to allow up to 1000 messages per second
+            /// Pass True to allow up to 1000 messages per second, ignoring [broadcasting limits] for a fee of 0.1 Telegram Stars per message. The relevant Stars will be withdrawn from the bot's balance.
+            ///
+            /// [broadcasting limits]: https://core.telegram.org/bots/faq#how-can-i-message-all-of-my-bot-39s-subscribers-at-once
             pub allow_paid_broadcast: bool,
-            /// Unique identifier of the message effect to be added to the message
+            /// Unique identifier of the message effect to be added to the message; for private chats only
             pub message_effect_id: EffectId,
-            /// Parameters of the suggested post to send
+            /// A JSON-serialized object containing the parameters of the suggested post to send; for direct messages chats only. If the message is sent as a reply to another suggested post, then that suggested post is automatically declined.
             pub suggested_post_parameters: SuggestedPostParameters,
             /// Description of the message to reply to
             pub reply_parameters: ReplyParameters,
-            /// Additional interface options
+            /// Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user.
+            ///
+            /// [custom reply keyboard]: /bots/features#keyboards
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: ReplyMarkup [into],
         }
     }

@@ -7,9 +7,10 @@ use crate::types::{InlineQueryResult, SentWebAppMessage};
 impl_payload! {
     @[multipart = result]
     @[validate = crate::requests::validation::validate_answer_web_app_query]
-    /// Use this method to set the result of an interaction with a [Web App] and send a corresponding message on behalf of the user to the chat from which the query originated.
+    /// Use this method to set the result of an interaction with a [Web App] and send a corresponding message on behalf of the user to the chat from which the query originated. On success, a [`SentWebAppMessage`] object is returned.
     ///
-    /// [Web App]: https://core.telegram.org/bots/webapps
+    /// [Web App]: /bots/webapps
+    /// [`SentWebAppMessage`]: crate::types::SentWebAppMessage
     #[derive(Debug, Clone, Serialize)]
     pub AnswerWebAppQuery (AnswerWebAppQuerySetters) => SentWebAppMessage {
         required {

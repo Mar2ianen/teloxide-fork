@@ -218,20 +218,20 @@ also recomputes the full 196-object pin in-process. Any change fails
 with `E_DRIFT_PIN_CHANGED`. Reader inventory, override tables and the
 ordered cutover sequence: `REPLACEMENT-READINESS.md`.
 
-## Scratch build against candidate schema.ron (2026-12-10)
+## Flipped: schema.ron is generated in-tree (2026-12-10)
 
-In a scratch copy of this branch with `schema.ron` replaced by the
-candidate: `patch_ty` initially double-applied (candidate is
-pre-patch, like the file) and sibling/`TargetMessage`/multipart
-encodings surfaced as compile errors; each became a generator rule
-driven by override data. Final state: codegen regeneration from the
-candidate succeeds (25/25 codegen tests incl. `ron_check`),
-`cargo test -p teloxide-core --lib` passes (682 tests), the `teloxide`
-facade compiles, and the regenerated payload/requester surface is
-identical to current output modulo doc comments (non-doc line
-multiset equal across all 182 payload files, `requester.rs`, and
-`local_macros.rs`). Candidate RON structural drift is now only doc
-rendering (843) + notes (2) = 845 pinned entries.
+Proven first in a scratch copy, then flipped in-tree:
+`crates/teloxide-core/schema.ron` is now the `emit-ron` candidate
+(byte-identical re-emission enforced by CI `ron-diff`;
+`ron-candidate-drift.json` empty). Payloads/requester regenerated
+from it: 25/25 codegen tests pass (incl. `ron_check`),
+`cargo test -p teloxide-core --lib` passes (682 tests), facade
+compiles, and the regenerated non-doc surface is identical to the
+pre-flip output (non-doc line multiset equal across all 182 payload
+files, `requester.rs`, `local_macros.rs`) — only doc comments changed
+to the HTML-derived baseline. Initial scratch failures (`patch_ty`
+double-apply, sibling/`TargetMessage` destination encoding, multipart
+E0119 conflicts) became generator rules driven by override data.
 
 ## Boundary / not verified
 

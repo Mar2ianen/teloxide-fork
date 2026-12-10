@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::True;
 
 impl_payload! {
-    /// Use this method to move a sticker in a set created by the bot to a specific position. Returns _True_ on success.
+    /// Use this method to move a sticker in a set created by the bot to a specific position. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SetStickerPositionInSet (SetStickerPositionInSetSetters) => True {
         required {

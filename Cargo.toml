@@ -5,7 +5,9 @@ resolver = "2"
 # The settings below will be applied to all crates in the workspace
 [workspace.package]
 # MSRV (minimal supported Rust version).
-rust-version = "1.85"
+# Raised from 1.85: fresh downstream resolution on 1.85 selects
+# transitive releases requiring newer compilers (see #120 audit).
+rust-version = "1.88"
 edition = "2021"
 
 license = "MIT"

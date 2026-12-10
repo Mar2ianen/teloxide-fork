@@ -7,7 +7,7 @@
 //!```toml
 //! teloxide-core = "0.17.0-rc.3"
 //! ```
-//! _Compiler support: requires rustc 1.85+_.
+//! _Compiler support: requires rustc 1.88+_.
 //!
 //! ```
 //! # async {

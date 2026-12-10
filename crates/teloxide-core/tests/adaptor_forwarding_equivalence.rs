@@ -22,7 +22,7 @@ use std::{
 
 use serde_json::{json, Value};
 use support::read_http_request;
-use teloxide_core::{prelude::*, types::ChatId, ApiError, Bot, RequestError};
+use teloxide_core::{prelude::*, types::ChatId, Bot};
 
 fn canned_result(path: &str) -> Value {
     let lower = path.to_ascii_lowercase();
@@ -298,7 +298,7 @@ async fn cache_me_elides_second_get_me() {
 #[cfg(feature = "erased")]
 #[tokio::test]
 async fn adaptor_error_propagation_matches_direct() {
-    use teloxide_core::requests::RequesterExt;
+    use teloxide_core::{requests::RequesterExt, ApiError, RequestError};
 
     let (url, _rx, server) = spawn_server(2, true);
     let bot = bot_at(url);

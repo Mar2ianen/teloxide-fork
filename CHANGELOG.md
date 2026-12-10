@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `BotCommands` macro expansion resolves the `teloxide` runtime crate at
+  expansion time (via `proc-macro-crate`), so the derive works under a
+  Cargo-renamed dependency and cannot be shadowed by a caller-local
+  `teloxide` module.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

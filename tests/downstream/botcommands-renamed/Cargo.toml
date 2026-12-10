@@ -1,0 +1,15 @@
+[package]
+name = "downstream-botcommands-renamed"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+publish = false
+
+# Standalone downstream consumer: intentionally outside the workspace, so the
+# public API is compiled exactly the way an external application sees it.
+[workspace]
+
+[dependencies]
+# The dependency is renamed on purpose: expansion of `BotCommands` must
+# resolve the runtime crate under this name, not the literal `teloxide`.
+tl = { package = "teloxide", path = "../../../crates/teloxide", default-features = false, features = ["macros"] }

@@ -133,6 +133,10 @@
 // https://github.com/rust-lang/rust-clippy/issues/7422
 #![allow(clippy::nonstandard_macro_braces)]
 
+// Proc-macro expansions use the same path in this library and in its examples.
+#[cfg(feature = "macros")]
+extern crate self as teloxide;
+
 #[cfg(feature = "ctrlc_handler")]
 pub use repls::{repl, repl_with_listener};
 

@@ -156,7 +156,7 @@ where
 #[cfg(test)]
 #[cfg(feature = "macros")]
 mod tests {
-    use crate::{self as teloxide, dispatching::UpdateFilterExt, utils::command::BotCommands};
+    use crate::{dispatching::UpdateFilterExt, utils::command::BotCommands};
     use chrono::DateTime;
     use dptree::deps;
     use teloxide_core::types::{

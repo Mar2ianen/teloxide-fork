@@ -141,7 +141,7 @@ mod tests {
     fn representable_values_round_trip_exactly() {
         for value in [
             UntilDate::Forever,
-            UntilDate::Date(Utc.timestamp_opt(-6_216_721_9200, 0).unwrap()),
+            UntilDate::Date(Utc.timestamp_opt(-62_167_219_200, 0).unwrap()),
             UntilDate::Date(Utc.timestamp_opt(-1, 0).unwrap()),
             UntilDate::Date(Utc.timestamp_opt(1, 0).unwrap()),
             UntilDate::Date(Utc.timestamp_opt(253_402_300_799, 0).unwrap()),

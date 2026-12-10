@@ -280,4 +280,71 @@ mod tests {
             });
         assert_message_interest_and_dependencies(handler).await;
     }
+    #[tokio::test]
+    async fn wrapper_cancellation_drops_factory_and_handler_futures() {
+        #[derive(Default)]
+        struct FutureProbe {
+            entries: AtomicUsize,
+            drops: AtomicUsize,
+        }
+
+        impl FutureProbe {
+            fn enter(self: Arc<Self>) -> DropProbe {
+                self.entries.fetch_add(1, Ordering::SeqCst);
+                DropProbe(self)
+            }
+
+            fn counts(&self) -> (usize, usize) {
+                (self.entries.load(Ordering::SeqCst), self.drops.load(Ordering::SeqCst))
+            }
+        }
+
+        struct DropProbe(Arc<FutureProbe>);
+
+        impl Drop for DropProbe {
+            fn drop(&mut self) {
+                self.0.drops.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        for factory_pending in [true, false] {
+            let handler_probe = Arc::new(FutureProbe::default());
+            let handler_calls = Arc::clone(&handler_probe);
+            let handler: UpdateHandler<()> = dptree::endpoint(move |_: u32| {
+                let calls = Arc::clone(&handler_calls);
+                async move {
+                    let _entered = calls.enter();
+                    std::future::pending::<Result<(), ()>>().await
+                }
+            });
+            let factory_probe = Arc::new(FutureProbe::default());
+            let factory_calls = Arc::clone(&factory_probe);
+            let handler = if factory_pending {
+                handler.instrument_with_async(move |_: bool| {
+                    let calls = Arc::clone(&factory_calls);
+                    async move {
+                        let _entered = calls.enter();
+                        std::future::pending::<Span>().await
+                    }
+                })
+            } else {
+                handler.instrument_with(move |_: bool| {
+                    let _entered = Arc::clone(&factory_calls).enter();
+                    Span::none()
+                })
+            };
+
+            let mut dispatch = Box::pin(handler.dispatch(deps![true, 9_u32]));
+            assert!(futures::poll!(&mut dispatch).is_pending());
+            let handler_started = usize::from(!factory_pending);
+            assert_eq!(factory_probe.counts(), (1, handler_started));
+            assert_eq!(handler_probe.counts(), (handler_started, 0));
+
+            // Keep the handler alive: probes belong to this dispatch,
+            // not the dependency-injection closures stored in the handler.
+            drop(dispatch);
+            assert_eq!(factory_probe.counts(), (1, 1));
+            assert_eq!(handler_probe.counts(), (handler_started, handler_started));
+        }
+    }
 }

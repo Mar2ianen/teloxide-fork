@@ -19,7 +19,7 @@ use std::future::Future;
 use reqwest::multipart::Form;
 use serde::Serialize;
 
-use crate::requests::MultipartPayload;
+use crate::{requests::MultipartPayload, types::InputFile};
 use error::Error;
 use serializers::MultipartSerializer;
 
@@ -30,55 +30,48 @@ pub(crate) fn to_form<T>(val: &mut T) -> Result<impl Future<Output = Form>, Erro
 where
     T: Serialize + MultipartPayload,
 {
-    let mut form = val.serialize(MultipartSerializer::new())?;
-
-    let mut vec = Vec::with_capacity(1);
-    val.move_files(&mut |f| vec.push(f));
-    let iter = vec.into_iter();
-
-    let fut = async move {
-        for file in iter {
-            if file.needs_attach() {
-                let id = file.id().to_owned();
-                if let Some(part) = file.into_part() {
-                    form = form.part(id, part.await);
-                }
-            }
-        }
-
-        form
-    };
-
-    Ok(fut)
+    let form = val.serialize(MultipartSerializer::new())?;
+    let attachments = collect_attachments(|visit| val.move_files(visit));
+    Ok(append_attachments(form, attachments))
 }
 
 /// Serializes given value into [`Form`].
 ///
-/// [`Form`]:  reqwest::multipart::Form
+/// [`Form`]: reqwest::multipart::Form
 pub(crate) fn to_form_ref<T: ?Sized>(val: &T) -> Result<impl Future<Output = Form>, Error>
 where
     T: Serialize + MultipartPayload,
 {
-    let mut form = val.serialize(MultipartSerializer::new())?;
-    let mut vec = Vec::with_capacity(1);
-    val.copy_files(&mut |f| vec.push(f));
+    let form = val.serialize(MultipartSerializer::new())?;
+    let attachments = collect_attachments(|visit| val.copy_files(visit));
+    Ok(append_attachments(form, attachments))
+}
 
-    let iter = vec.into_iter();
-
-    let fut = async move {
-        for file in iter {
-            if file.needs_attach() {
-                let id = file.id().to_owned();
-                if let Some(part) = file.into_part() {
-                    form = form.part(id, part.await);
-                }
+fn collect_attachments<F>(traverse: F) -> Vec<InputFile>
+where
+    F: FnOnce(&mut dyn FnMut(InputFile)),
+{
+    let mut attachments = Vec::new();
+    traverse(&mut |file| {
+        if file.needs_attach() {
+            if attachments.is_empty() {
+                // Keep the original one-file reservation, but only when needed.
+                attachments.reserve_exact(1);
             }
+            attachments.push(file);
         }
+    });
+    attachments
+}
 
-        form
-    };
-
-    Ok(fut)
+async fn append_attachments(mut form: Form, attachments: Vec<InputFile>) -> Form {
+    for file in attachments {
+        let id = file.id().to_owned();
+        if let Some(part) = file.into_part() {
+            form = form.part(id, part.await);
+        }
+    }
+    form
 }
 
 #[cfg(test)]
@@ -88,7 +81,7 @@ mod integration_tests;
 mod tests {
     use tokio::fs::File;
 
-    use super::to_form_ref;
+    use super::{collect_attachments, to_form_ref};
     use crate::{
         payloads::{self, setters::*},
         types::{
@@ -97,6 +90,65 @@ mod tests {
             MessageEntityKind, ParseMode, StickerFormat, UserId,
         },
     };
+
+    #[test]
+    fn attachment_collection_reserves_only_for_uploads() {
+        let remote_only = collect_attachments(|visit| {
+            visit(InputFile::file_id("remote".into()));
+            visit(InputFile::url("https://example.com/image.png".parse().unwrap()));
+        });
+        assert!(remote_only.is_empty());
+        assert_eq!(remote_only.capacity(), 0);
+
+        let one = collect_attachments(|visit| {
+            visit(InputFile::file_id("remote".into()));
+            visit(InputFile::memory(&b"first"[..]));
+        });
+        assert_eq!(one.capacity(), 1);
+        assert!(!one[0].attachment_id_initialized());
+
+        let first = InputFile::memory(&b"first"[..]);
+        let second = InputFile::memory(&b"second"[..]);
+        let ids = [first.id(), second.id(), first.id()];
+        let files = collect_attachments(|visit| {
+            visit(first.clone());
+            visit(InputFile::file_id("remote".into()));
+            visit(second.clone());
+            visit(first.clone());
+        });
+        assert!(files.iter().all(InputFile::attachment_id_initialized));
+        assert!(files.iter().map(InputFile::id).eq(ids));
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::test_runner::Config {
+            cases: 4096,
+            rng_seed: proptest::test_runner::RngSeed::Fixed(0x450),
+            ..proptest::test_runner::Config::default()
+        })]
+
+        #[test]
+        fn attachment_collection_is_a_stable_filter(sequence in
+            proptest::collection::vec(0_u8..8, 0..128)
+        ) {
+            let uploads: [_; 6] = std::array::from_fn(|_| InputFile::memory(&b"body"[..]));
+            let reference: Vec<_> = sequence
+                .iter()
+                .filter_map(|&kind| uploads.get(usize::from(kind)).map(InputFile::id))
+                .collect();
+            let files = collect_attachments(|visit| {
+                for &kind in &sequence {
+                    match uploads.get(usize::from(kind)) {
+                        Some(file) => visit(file.clone()),
+                        None if kind == 6 => visit(InputFile::file_id("remote".into())),
+                        None => visit(InputFile::url("https://example.com/remote".parse().unwrap())),
+                    }
+                }
+            });
+            proptest::prop_assert!(files.iter().map(InputFile::id).eq(reference.iter().copied()));
+            proptest::prop_assert_eq!(files.capacity() == 0, reference.is_empty());
+        }
+    }
 
     // https://github.com/teloxide/teloxide/issues/473
     #[tokio::test]

@@ -67,6 +67,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Rich-text frontend lexing uses bounded prefix checks for automatic URI
+  detection and HTML extensions, without changing explicit link destinations.
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

@@ -2089,9 +2089,131 @@ fn dom_ir() -> serde_json::Value {
     serde_json::from_str(&text).expect("DOM IR golden parses")
 }
 
+fn dom_mirror_wire(info: &serde_json::Value) -> String {
+    match info.get("type").and_then(serde_json::Value::as_str) {
+        Some("reference") => {
+            let name = info["reference"].as_str().unwrap_or("?");
+            if name == "Recipient" {
+                "Integer or String".to_owned()
+            } else {
+                name.to_owned()
+            }
+        }
+        Some("array") => format!("Array of {}", dom_mirror_wire(&info["array"])),
+        Some("any_of") => info["any_of"]
+            .as_array()
+            .map(|items| items.iter().map(dom_mirror_wire).collect::<Vec<_>>().join(" or "))
+            .unwrap_or_default(),
+        Some("bool") => {
+            if info.get("default") == Some(&serde_json::Value::Bool(true)) {
+                "True".to_owned()
+            } else {
+                "Boolean".to_owned()
+            }
+        }
+        Some("integer") => "Integer".to_owned(),
+        Some("float") => "Float".to_owned(),
+        Some("string") => "String".to_owned(),
+        Some("object") => "Object".to_owned(),
+        Some("null") => "Null".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn dom_wire_set(wire: &str) -> Vec<String> {
+    let normalized = wire.replace(", ", " or ").replace(" and ", " or ");
+    let mut parts: Vec<String> =
+        normalized.split(" or ").map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+    parts.sort();
+    parts
+}
+
+/// Full object coverage: DOM IR vs the legacy mirror, pinned to the
+/// same 196-entry debt list the Python audit uses
+/// (docs/bot-api-10.5/legacy-object-field-debt.json). Any new or
+/// resolved divergence fails until the pin is updated deliberately.
+fn check_dom_ir_full_objects_on(
+    ir: &serde_json::Value,
+    mirror: &serde_json::Value,
+    pinned: &std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    let mut drift = std::collections::BTreeSet::new();
+    let mirror_objects = mirror["objects"].as_array().ok_or("mirror objects missing")?;
+    for object in ir["objects"].as_array().ok_or("DOM IR objects missing")? {
+        if object["kind"] != "fields" {
+            continue;
+        }
+        let name = object["name"].as_str().unwrap_or("?");
+        let mobj = mirror_objects.iter().find(|o| o["name"] == name);
+        let shape = mobj.and_then(|o| o["type"].as_str()).unwrap_or("absent");
+        if shape != "properties" {
+            drift.insert(format!("{name}: object field table represented as {shape}"));
+            continue;
+        }
+        let props = mobj.unwrap()["properties"].as_array().cloned().unwrap_or_default();
+        for field in object["fields"].as_array().cloned().unwrap_or_default() {
+            let fname = field["name"].as_str().unwrap_or("?");
+            let key = format!("{name}.{fname}");
+            let expected = dom_ir_subset_wire(&field["type"]);
+            match props.iter().find(|p| p["name"] == fname) {
+                None => {
+                    let req = if field["required"] == serde_json::Value::Bool(true) {
+                        "required"
+                    } else {
+                        "optional"
+                    };
+                    drift.insert(format!("{key}: missing {req} {expected} field"));
+                }
+                Some(prop) => {
+                    if prop["required"] != field["required"] {
+                        drift.insert(format!("{key}: requiredness differs from official HTML"));
+                    }
+                    let actual = dom_mirror_wire(&prop["type_info"]);
+                    if dom_wire_set(&actual) != dom_wire_set(&expected) {
+                        drift.insert(format!(
+                            "{key}: type is {actual}, official HTML says {expected}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if drift == *pinned {
+        return Ok(());
+    }
+    let mut msg = String::from("DOM IR object drift pin changed:");
+    for d in drift.difference(pinned).take(5) {
+        msg.push_str(&format!("\n  new drift: {d}"));
+    }
+    for d in pinned.difference(&drift).take(5) {
+        msg.push_str(&format!("\n  resolved drift (update pin): {d}"));
+    }
+    Err(msg)
+}
+
 fn check_dom_ir_subset() {
-    if let Err(error) = check_dom_ir_subset_on(&dom_ir()) {
+    let ir = dom_ir();
+    if let Err(error) = check_dom_ir_subset_on(&ir) {
         panic!("DOM IR subset check failed: {error}");
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mirror: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("custom_v2.json")).expect("read custom_v2.json"),
+    )
+    .expect("custom_v2.json parses");
+    let debt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("../../docs/bot-api-10.5/legacy-object-field-debt.json"),
+        )
+        .expect("read legacy-object-field-debt.json"),
+    )
+    .expect("legacy debt pin parses");
+    let pinned: std::collections::BTreeSet<String> = debt["drift"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    if let Err(error) = check_dom_ir_full_objects_on(&ir, &mirror, &pinned) {
+        panic!("{error}");
     }
 }
 

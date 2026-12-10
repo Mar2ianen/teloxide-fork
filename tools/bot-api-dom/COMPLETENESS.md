@@ -204,10 +204,25 @@ checked; that is the follow-up slice, gated on replacing the
 whose other reader (`schema.ron`) is inventoried in
 `crates/teloxide-core/src/codegen/AGENTS.md`.
 
+## Full-coverage mirror pins (replacement readiness)
+
+Beyond the subset inside `test_rust_objects`, the ir-builder `check`
+(with teloxide root) now recomputes three full drift sets and compares
+them to pins: objects DOM↔`custom_v2.json` == the 196-entry audit debt
+file (exact string set); methods DOM↔mirror == `method-mirror-drift.json`
+(69 entries: newtypes, 11 mirror-only synthetic methods, 2 real mirror
+losses, 8 multipart); methods DOM↔`schema.ron` == `ron-drift.json`
+(405 entries: teloxide newtypes, sibling destination splits, multipart
+derivation, scalar widths, `patch_ty` overrides). `test_rust_objects`
+also recomputes the full 196-object pin in-process. Any change fails
+with `E_DRIFT_PIN_CHANGED`. Reader inventory, override tables and the
+ordered cutover sequence: `REPLACEMENT-READINESS.md`.
+
 ## Boundary / not verified
 
-- `test_rust_objects` DOM check covers only the 8-field subset above;
-  replacing the mirror reader for all 426 objects remains follow-up.
+- `test_rust_objects` DOM check covers the 8-field subset against
+  documented expectations plus the full 196-pin object drift;
+  IR↔Rust-type lowering beyond the existing slice is follow-up.
 - Live Telegram behavior; C++ server semantics for contested facts.
 - The 196 legacy mirror discrepancies as Rust impact (per-field Rust
   lowering audit is follow-up work).

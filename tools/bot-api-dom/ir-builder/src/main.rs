@@ -81,6 +81,13 @@ fn main() {
                 fail(&drift);
             }
             if let Some(root) = args.get(3) {
+                let tool_dir = Path::new(&args[2]).parent().unwrap_or(Path::new("."));
+                let mirror_errors =
+                    tba_dom_ir::mirror::mirror_checks(&ir1, Path::new(root), tool_dir);
+                if !mirror_errors.is_empty() {
+                    // Print pinned counts for context, then fail with diagnostics.
+                    fail(&mirror_errors);
+                }
                 let (errors, warnings) = lowering_checks(&ir1, Path::new(root));
                 for w in &warnings {
                     eprintln!("{} {}: {}", w.code, w.path, w.message);
@@ -96,10 +103,21 @@ fn main() {
                 warnings.len()
             );
         }
+        Some("drift") if args.len() == 4 => {
+            // Regenerate pinned drift files (review the diff deliberately).
+            let html_path = PathBuf::from(&args[1]);
+            let html = read_html(&html_path);
+            let ir = build_ir(&parse_html(&html), &sha256_hex(html.as_bytes()))
+                .unwrap_or_else(|d| fail(std::slice::from_ref(&d)));
+            tba_dom_ir::mirror::emit_drift_pins(&ir, Path::new(&args[2]), Path::new(&args[3]))
+                .unwrap_or_else(|d| fail(std::slice::from_ref(&d)));
+            println!("drift pins written to {}", args[3]);
+        }
         _ => {
             eprintln!(
                 "usage:\n  tba-dom-ir emit <pinned.html> <out.json>\n  \
-                 tba-dom-ir check <pinned.html> <expected-ir.json> [teloxide-root]"
+                 tba-dom-ir check <pinned.html> <expected-ir.json> [teloxide-root]\n  \
+                 tba-dom-ir drift <pinned.html> <teloxide-root> <tool-dir>"
             );
             std::process::exit(2);
         }

@@ -66,6 +66,13 @@ the provider's sentence patterns miss (`sendPoll.is_anonymous`,
 rule in the IR builder over provider-extracted descriptions; they are
 enumerated in `COMPLETENESS.md`.
 
+`REPLACEMENT-READINESS.md` records the full-coverage equivalence
+evidence (DOM vs `custom_v2.json`: 196 pinned object entries and 69
+pinned method entries; DOM vs `schema.ron`: 405 pinned entries), the
+override tables a replacement generator still needs, and the ordered
+cutover steps. `COMPLETENESS.md` is the measurement report for the lane
+itself.
+
 ## Not in scope here
 
 - Replacing `test_rust_objects` (`custom_v2.json`) or the `schema.ron`

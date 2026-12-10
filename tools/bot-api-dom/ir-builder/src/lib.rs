@@ -13,6 +13,8 @@
 //! Provider-derived prose heuristics (`field_rules`) are carried as named
 //! rules with their provenance, not silently promoted to requirements.
 
+pub mod mirror;
+
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;

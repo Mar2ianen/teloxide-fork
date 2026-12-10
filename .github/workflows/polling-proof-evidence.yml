@@ -1,0 +1,49 @@
+name: Generate polling proof evidence
+on:
+  push:
+    branches: [verify/polling-drop-proof]
+permissions:
+  contents: read
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - name: Pinned extraction and Lean check
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            emit_generated() {
+              cd "$GITHUB_WORKSPACE"
+              python3 scripts/normalize_utf16_lean_generated.py
+              git add -N -- verification/utf16/lean-rust.lock crates/teloxide-core/lean/LeanRustGen
+              printf "%s\n" P518_GENERATED_BEGIN
+              git diff --binary -- verification/utf16/lean-rust.lock crates/teloxide-core/lean/LeanRustGen | gzip -n -c | base64 -w 76
+              printf "%s\n" P518_GENERATED_END
+            }
+            trap emit_generated EXIT
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            cargo lean-rust check
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+            cd "$GITHUB_WORKSPACE/crates/teloxide-core/lean"
+            lake env lean Proofs/AxiomAudit.lean > /tmp/p518-kernel.txt
+            grep -E "drop_dispatch|drop_no_rejection|drop_rejection|ordinary_request_preserves|model_polling_drop_attempt" /tmp/p518-kernel.txt
+            cd "$GITHUB_WORKSPACE"
+            python3 scripts/check_utf16_source_link.py "$GITHUB_WORKSPACE"
+            python3 scripts/check_utf16_obligations.py verification/utf16/lean-rust.lock
+            python3 scripts/check_utf16_lean_axioms.py
+          '

@@ -194,9 +194,15 @@ impl InputFile {
     /// Identity lifecycle: the id is initialized lazily on first use
     /// (during serialization) and is per-`InputFile`-value, not per-form
     /// and not per-content. Clones made *after* initialization share the
-    /// id — and always share the same inner source, so a shared id
-    /// denotes identical content (an explicit `file_name` override on a
-    /// clone does not change identity). Clones made *before*
+    /// id and the same inner source *handle* — for in-memory/reader
+    /// sources that means the same bytes, but for path sources it is
+    /// whatever the file contains when each part is produced, so a
+    /// shared id is not a guarantee of identical content over time (an
+    /// explicit `file_name` override on a clone does not change
+    /// identity). When two same-id files are used in one form, both are
+    /// emitted as parts under the shared name; how a server resolves
+    /// duplicate part names is not asserted here — the multipart tests
+    /// pin the locally observed wire shape only. Clones made *before*
     /// initialization get independent ids, as do distinct instances with
     /// identical bytes or file name.
     pub(crate) fn id(&self) -> &str {

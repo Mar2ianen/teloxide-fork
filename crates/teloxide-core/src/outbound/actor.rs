@@ -999,13 +999,28 @@ impl OutboundActor {
     }
 
     fn to_tokio(&self, at: Instant) -> tokio::time::Instant {
-        self.started_at + (at - self.base)
+        // Saturating (#325): scheduler deadlines near the representable
+        // horizon (e.g. saturated penalties) must not overflow the
+        // Tokio timeline mapping.
+        let mut duration = at.saturating_duration_since(self.base);
+        loop {
+            if let Some(v) = self.started_at.checked_add(duration) {
+                return v;
+            }
+            if duration.is_zero() {
+                return self.started_at;
+            }
+            duration /= 2;
+        }
     }
 
     /// Converts a caller-observed Tokio timestamp into the scheduler's
     /// `std` timeline (the inverse of [`Self::to_tokio`]).
     fn to_std(&self, at: tokio::time::Instant) -> Instant {
-        self.base + (at - self.started_at)
+        super::scheduler::saturating_add_instant(
+            self.base,
+            at.saturating_duration_since(self.started_at),
+        )
     }
 
     /// Drops the client-token mapping of a job that no longer exists

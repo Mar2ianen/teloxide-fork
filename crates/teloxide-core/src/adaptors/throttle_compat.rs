@@ -439,6 +439,20 @@ fn freeze_active(state: &CompatState) -> bool {
     state.freeze_until.lock().unwrap().is_some_and(|until| tokio::time::Instant::now() < until)
 }
 
+/// Adds `duration` to a Tokio instant, saturating toward the farthest
+/// representable instant by repeated halving on overflow (#325).
+fn saturating_tokio_add(at: tokio::time::Instant, mut duration: Duration) -> tokio::time::Instant {
+    loop {
+        if let Some(v) = at.checked_add(duration) {
+            return v;
+        }
+        if duration.is_zero() {
+            return at;
+        }
+        duration /= 2;
+    }
+}
+
 /// Records a GLOBAL freeze deadline, extending an existing one only when
 /// the new deadline is later (max semantics, like the scheduler's
 /// penalties). Called on every `RetryAfter` outcome — even when the
@@ -450,7 +464,9 @@ fn freeze_active(state: &CompatState) -> bool {
 /// produce a window in which the monitor thinks the freeze is over while
 /// the scheduler still holds the global penalty.
 fn record_freeze_at(state: &CompatState, observed_at: tokio::time::Instant, duration: Duration) {
-    let until = observed_at + duration;
+    // Saturating deadline (#325): an absurd RetryAfter duration must
+    // freeze until the farthest representable instant, not panic.
+    let until = saturating_tokio_add(observed_at, duration);
     let mut freeze = state.freeze_until.lock().unwrap();
     if freeze.is_none_or(|old| until > old) {
         *freeze = Some(until);
@@ -482,7 +498,9 @@ async fn saturation_monitor(state: Arc<CompatState>) {
         let now = tokio::time::Instant::now();
         let freeze_until = *state.freeze_until.lock().unwrap();
         let wake = match freeze_until {
-            Some(until) if until > now => until + Duration::from_millis(1),
+            Some(until) if until > now => {
+                until.checked_add(Duration::from_millis(1)).unwrap_or(until)
+            }
             _ => now + SATURATION_CHECK_PERIOD,
         };
         tokio::time::sleep_until(wake).await;

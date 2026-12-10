@@ -157,4 +157,43 @@ mod tests {
         let decoded: crate::types::CallbackQuery = serde_json::from_value(encoded).unwrap();
         assert_eq!(decoded, query);
     }
+    #[test]
+    fn wrapper_discrimination_unchanged_by_direct_contract() {
+        let base = |date_field: &str| {
+            format!(
+                r#"{{"chat":{{"id":42,"type":"private","first_name":"A"}},"message_id":4{date_field}}}"#
+            )
+        };
+        // Zero date discriminates to Inaccessible; nonzero stays Regular.
+        assert!(matches!(
+            serde_json::from_str::<MaybeInaccessibleMessage>(&base(",\"date\":0")).unwrap(),
+            MaybeInaccessibleMessage::Inaccessible(_)
+        ));
+        assert!(matches!(
+            serde_json::from_str::<MaybeInaccessibleMessage>(&base(",\"date\":999")).unwrap(),
+            MaybeInaccessibleMessage::Regular(_)
+        ));
+        // The wrapper path decodes a full Message, so a missing date is an
+        // error there (unlike the lenient direct decode).
+        assert!(serde_json::from_str::<MaybeInaccessibleMessage>(&base("")).is_err());
+        assert!(serde_json::from_str::<MaybeInaccessibleMessage>(&base(",\"date\":\"0\"")).is_err());
+    }
+
+    #[test]
+    fn wrapper_discrimination_cbor_matches_json() {
+        for (date, inaccessible) in [(0_i64, true), (999, false)] {
+            let value = serde_json::json!({
+                "chat": {"id": 42, "type": "private", "first_name": "A"},
+                "message_id": 4,
+                "date": date
+            });
+            let bytes = serde_cbor::to_vec(&value).unwrap();
+            let decoded = serde_cbor::from_slice::<MaybeInaccessibleMessage>(&bytes).unwrap();
+            assert_eq!(
+                matches!(decoded, MaybeInaccessibleMessage::Inaccessible(_)),
+                inaccessible,
+                "{value}"
+            );
+        }
+    }
 }

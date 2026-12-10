@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Direct `InaccessibleMessage` decoding now enforces the zero-date
+  contract: a present `date` must be exactly `0` (missing stays accepted
+  for compatibility; nonzero/wrong-type/duplicate/null are rejected).
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

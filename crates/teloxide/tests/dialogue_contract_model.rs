@@ -6,7 +6,7 @@ mod dialogue_contract;
 
 use teloxide::dispatching::dialogue::InMemStorage;
 #[cfg(feature = "atomic-dialogue-storage")]
-use teloxide::{dispatching::dialogue::AtomicStorage as _, types::ChatId};
+use teloxide::types::ChatId;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn inmem_reference_model() {

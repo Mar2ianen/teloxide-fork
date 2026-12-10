@@ -629,7 +629,10 @@ impl Update {
                 i5(direct_users([None, None]))
             }
 
-            UpdateKind::ChatJoinRequest(request) => i1(once(&request.from)),
+            UpdateKind::ChatJoinRequest(request) => i5(direct_users([
+                Some(&request.from),
+                request.invite_link.as_ref().map(|link| &link.creator),
+            ])),
             UpdateKind::BusinessConnection(connection) => i1(once(&connection.user)),
             UpdateKind::ManagedBot(update) => {
                 i5(direct_users([Some(&update.user), Some(&update.bot)]))
@@ -1985,5 +1988,31 @@ mod test {
         assert_eq!(ids(business), [UserId(10)]);
         assert_eq!(ids(managed), [UserId(20), UserId(21)]);
         assert_eq!(ids(join), [UserId(30)]);
+
+        // ChatJoinRequest also contains the invite-link creator, who can
+        // differ from the requesting user; duplicates are preserved when
+        // both are the same user. `Update::from()` stays the requestor.
+        let join_with_link = r#"{
+            "update_id": 4,
+            "chat_join_request": {
+                "chat": {"id": -100, "title": "group", "type": "supergroup"},
+                "from": {"id": 30, "is_bot": false, "first_name": "joiner"},
+                "user_chat_id": 30,
+                "date": 1,
+                "invite_link": {
+                    "invite_link": "https://t.me/+abc",
+                    "creator": {"id": 31, "is_bot": false, "first_name": "admin"},
+                    "creates_join_request": true,
+                    "is_primary": true,
+                    "is_revoked": false
+                }
+            }
+        }"#;
+        assert_eq!(ids(join_with_link), [UserId(30), UserId(31)]);
+        let update: Update = serde_json::from_str(join_with_link).unwrap();
+        assert_eq!(update.from().unwrap().id, UserId(30));
+
+        let join_self_link = join_with_link.replace("\"id\": 31", "\"id\": 30");
+        assert_eq!(ids(&join_self_link), [UserId(30), UserId(30)]);
     }
 }

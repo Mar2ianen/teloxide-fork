@@ -68,6 +68,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `Update::mentioned_users` for chat join requests now also includes the
+  invite-link creator after the requesting user.
+
 - `BotCommands` derives parse generic command enums without colliding with
   caller-selected generic parameter names.
 

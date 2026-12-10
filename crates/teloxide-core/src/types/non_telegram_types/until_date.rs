@@ -5,13 +5,31 @@ use crate::types::serde_timestamp;
 
 /// A range of time, before some date (for example a time before a restrictions
 /// will be lifted from a member of a chat).
+///
+/// The wire representation is whole Unix seconds with `0` as the
+/// [`Forever`](UntilDate::Forever) sentinel. Representable domain and
+/// normalization, separately for public construction and wire decoding:
+///
+/// - `Forever` <-> `0` round-trips exactly; the established wire representation
+///   of the sentinel is not changed by this contract.
+/// - `Date(dt)` with `dt` at a whole second whose timestamp is nonzero (and
+///   inside Chrono's representable `DateTime` range) round-trips exactly.
+/// - `Date` at the Unix epoch serializes to `0` and therefore decodes back as
+///   `Forever`: epoch is *canonicalized*, not round-tripped. Public
+///   construction of `Date(epoch)` is possible but does not survive a wire
+///   round trip as `Date`.
+/// - Subsecond parts are truncated to whole seconds (`DateTime::timestamp`,
+///   i.e. floored) on serialization, on both sides of the epoch.
+/// - Decoding rejects timestamps outside the representable `DateTime` range
+///   (including `i64` extremes) and unsigned values above `i64::MAX`.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[cfg_attr(test, schemars(with = "i64"))]
 pub enum UntilDate {
-    /// The range is bound by a given date and time.
+    /// The range is bound by a given date and time. See the enum-level
+    /// contract for epoch/subsecond normalization on the wire.
     Date(DateTime<Utc>),
-    /// There is no end date, the range is unbounded.
+    /// There is no end date, the range is unbounded. Wire value `0`.
     Forever,
 }
 
@@ -118,5 +136,69 @@ mod tests {
                 .unwrap(),
             "1620000000"
         );
+    }
+    #[test]
+    fn representable_values_round_trip_exactly() {
+        for value in [
+            UntilDate::Forever,
+            UntilDate::Date(Utc.timestamp_opt(-6_216_721_9200, 0).unwrap()),
+            UntilDate::Date(Utc.timestamp_opt(-1, 0).unwrap()),
+            UntilDate::Date(Utc.timestamp_opt(1, 0).unwrap()),
+            UntilDate::Date(Utc.timestamp_opt(253_402_300_799, 0).unwrap()),
+        ] {
+            let encoded = serde_json::to_string(&value).unwrap();
+            assert_eq!(serde_json::from_str::<UntilDate>(&encoded).unwrap(), value, "{encoded}");
+            let bytes = serde_cbor::to_vec(&value).unwrap();
+            assert_eq!(serde_cbor::from_slice::<UntilDate>(&bytes).unwrap(), value, "{encoded}");
+        }
+    }
+
+    #[test]
+    fn epoch_date_canonicalizes_to_forever_on_the_wire() {
+        // Negative control for the sentinel policy: `Date(epoch)` cannot
+        // be distinguished from `Forever` on the wire, so it canonicalizes
+        // to `Forever` — documented normalization, not exact round-trip.
+        let epoch = UntilDate::Date(Utc.timestamp_opt(0, 0).unwrap());
+        assert_eq!(serde_json::to_string(&epoch).unwrap(), "0");
+        assert_eq!(serde_json::from_str::<UntilDate>("0").unwrap(), UntilDate::Forever);
+
+        let bytes = serde_cbor::to_vec(&epoch).unwrap();
+        assert_eq!(serde_cbor::from_slice::<UntilDate>(&bytes).unwrap(), UntilDate::Forever);
+        assert_eq!(
+            serde_cbor::from_slice::<UntilDate>(&serde_cbor::to_vec(&0_i64).unwrap()).unwrap(),
+            UntilDate::Forever
+        );
+    }
+
+    #[test]
+    fn subsecond_parts_truncate_to_whole_seconds_on_both_sides_of_zero() {
+        // Positive: +1.5s encodes as 1.
+        let after = UntilDate::Date(Utc.timestamp_opt(1, 500_000_000).unwrap());
+        assert_eq!(serde_json::to_string(&after).unwrap(), "1");
+        assert_eq!(
+            serde_json::from_str::<UntilDate>("1").unwrap(),
+            UntilDate::Date(Utc.timestamp_opt(1, 0).unwrap())
+        );
+
+        // Negative: -0.5s (1969-12-31T23:59:59.5Z) floors to -1.
+        let before = UntilDate::Date(Utc.timestamp_opt(-1, 500_000_000).unwrap());
+        assert_eq!(serde_json::to_string(&before).unwrap(), "-1");
+        assert_eq!(
+            serde_json::from_str::<UntilDate>("-1").unwrap(),
+            UntilDate::Date(Utc.timestamp_opt(-1, 0).unwrap())
+        );
+
+        let bytes = serde_cbor::to_vec(&before).unwrap();
+        assert_eq!(
+            serde_cbor::from_slice::<UntilDate>(&bytes).unwrap(),
+            UntilDate::Date(Utc.timestamp_opt(-1, 0).unwrap())
+        );
+    }
+
+    #[test]
+    fn out_of_chrono_range_timestamps_are_rejected() {
+        for wire in ["9223372036854775807", "-9223372036854775808"] {
+            assert!(serde_json::from_str::<UntilDate>(wire).is_err(), "{wire}");
+        }
     }
 }

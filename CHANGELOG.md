@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `UntilDate` wire contract is now documented and pinned by tests:
+  epoch `Date` canonicalizes to `Forever`, subsecond parts truncate to
+  whole seconds, and out-of-Chrono-range timestamps are rejected.
+  No wire representation change.
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

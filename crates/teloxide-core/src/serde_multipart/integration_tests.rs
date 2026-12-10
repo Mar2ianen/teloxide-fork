@@ -451,6 +451,96 @@ async fn failing_custom_key_returns_public_multipart_error() {
     }
 }
 
+#[test]
+fn unfinished_top_level_map_entries_return_typed_errors() {
+    use serde::{ser::SerializeMap as _, Serialize, Serializer};
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    struct ManualMap(&'static str);
+
+    impl Serialize for ManualMap {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(2))?;
+            match self.0 {
+                "pending" => {
+                    map.serialize_key(&"k")?;
+                    map.end()
+                }
+                "second-key" => {
+                    map.serialize_key(&"k1")?;
+                    map.serialize_key(&"k2")?;
+                    map.serialize_value(&"v")?;
+                    map.end()
+                }
+                "value-first" => {
+                    map.serialize_value(&"v")?;
+                    map.end()
+                }
+                _ => {
+                    map.serialize_entry(&"k1", &"v1")?;
+                    map.serialize_entry(&"k2", &"v2")?;
+                    map.end()
+                }
+            }
+        }
+    }
+
+    impl Payload for ManualMap {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for ManualMap {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    for mode in ["pending", "second-key", "value-first"] {
+        assert!(
+            matches!(to_form_ref(&ManualMap(mode)), Err(super::error::Error::UnsupportedShape(_))),
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn manual_map_payload_serializes_ordered_entries() {
+    use serde::{ser::SerializeMap as _, Serialize, Serializer};
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    struct ManualMap;
+
+    impl Serialize for ManualMap {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry(&"k1", &"v1")?;
+            map.serialize_entry(&"k2", &"v2")?;
+            map.end()
+        }
+    }
+
+    impl Payload for ManualMap {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for ManualMap {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let form = to_form_ref(&ManualMap).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+    assert_eq!(parts["k1"], b"v1");
+    assert_eq!(parts["k2"], b"v2");
+}
+
 #[tokio::test]
 async fn string_key_flatten_map_still_serializes() {
     use std::collections::BTreeMap;

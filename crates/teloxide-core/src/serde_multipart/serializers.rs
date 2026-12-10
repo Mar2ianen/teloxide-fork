@@ -255,6 +255,13 @@ impl SerializeMap for MultipartMapSerializer {
     where
         T: Serialize,
     {
+        // Key/value state machine: at most one key may be pending. A
+        // second key before its value is rejected and the pending key is
+        // retained (not overwritten), so a caller that recovers from the
+        // error can still serialize the retained key's value.
+        if self.key.is_some() {
+            return Err(Error::UnsupportedShape("map key serialized before previous value"));
+        }
         // Propagate serialization failures and reject non-string keys
         // instead of silently discarding them (which previously surfaced
         // later as a panic in `serialize_value`).
@@ -270,6 +277,9 @@ impl SerializeMap for MultipartMapSerializer {
     where
         T: Serialize,
     {
+        // The pending key is consumed by the attempt: if serializing the
+        // value fails, no key remains pending and previously completed
+        // parts are unchanged.
         let key = self
             .key
             .take()
@@ -282,6 +292,11 @@ impl SerializeMap for MultipartMapSerializer {
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
+        // A pending key at end of map means an entry was lost; reject
+        // instead of silently dropping it.
+        if self.key.is_some() {
+            return Err(Error::UnsupportedShape("map ended with a pending key"));
+        }
         Ok(self.form)
     }
 }
@@ -546,5 +561,90 @@ impl SerializeSeq for JsonPartSerializer {
                 })?))
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use http_body_util::BodyExt as _;
+    use reqwest::Client;
+    use serde::ser::SerializeMap as _;
+
+    use super::*;
+
+    fn map() -> MultipartMapSerializer {
+        MultipartMapSerializer { form: Form::new(), key: None }
+    }
+
+    fn unsupported<T>(result: Result<T, Error>) {
+        assert!(matches!(result, Err(Error::UnsupportedShape(_))));
+    }
+
+    async fn body(form: Form) -> String {
+        let mut request =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let bytes = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        String::from_utf8_lossy(&bytes).into_owned()
+    }
+
+    #[tokio::test]
+    async fn second_key_is_rejected_and_pending_key_retained() {
+        let mut state = map();
+        state.serialize_key(&"k1").unwrap();
+        // A second key while k1 awaits its value is rejected and does not
+        // overwrite the retained pending key.
+        unsupported(state.serialize_key(&"k2"));
+        state.serialize_value(&"v1").unwrap();
+        let body = body(state.end().unwrap()).await;
+        assert!(body.contains("v1"), "{body}");
+        assert!(body.contains("k1"), "{body}");
+        assert!(!body.contains("k2"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn pending_key_at_end_is_rejected() {
+        let mut state = map();
+        state.serialize_key(&"k1").unwrap();
+        unsupported(state.end());
+    }
+
+    #[tokio::test]
+    async fn value_without_key_is_rejected_and_state_recovers() {
+        let mut state = map();
+        unsupported(state.serialize_value(&"v"));
+        state.serialize_key(&"k1").unwrap();
+        state.serialize_value(&"v1").unwrap();
+        let body = body(state.end().unwrap()).await;
+        assert!(body.contains("v1"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn failed_value_consumes_its_key_and_preserves_completed_parts() {
+        let mut state = map();
+        state.serialize_key(&"k1").unwrap();
+        state.serialize_value(&"v1").unwrap();
+        state.serialize_key(&"k2").unwrap();
+        // Tuple values are unsupported by PartSerializer: the attempt
+        // fails, k2 is consumed, and k1's part is unchanged.
+        unsupported(state.serialize_value(&(1_u32, 2_u32)));
+        state.serialize_key(&"k3").unwrap();
+        state.serialize_value(&"v3").unwrap();
+        let body = body(state.end().unwrap()).await;
+        assert!(body.contains("v1"), "{body}");
+        assert!(body.contains("v3"), "{body}");
+        assert!(!body.contains("k2"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn ordered_entries_serialize_unchanged() {
+        let mut state = map();
+        state.serialize_key(&"a").unwrap();
+        state.serialize_value(&"first-val").unwrap();
+        state.serialize_key(&"b").unwrap();
+        state.serialize_value(&"second-val").unwrap();
+        let body = body(state.end().unwrap()).await;
+        let a = body.find("first-val").expect("first value");
+        let b = body.find("second-val").expect("second value");
+        assert!(a < b, "{body}");
     }
 }

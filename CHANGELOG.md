@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Multipart top-level maps now reject unfinished entries (second key
+  before a value, or a pending key at end) with a typed serialization
+  error instead of silently losing custom-payload fields.
 
 - Local Bot API file downloads recognize IPv6 loopback (`[::1]`) as well as
   IPv4 loopback and `localhost`. Relative paths still use HTTP; streaming

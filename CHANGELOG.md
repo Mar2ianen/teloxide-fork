@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- `PostgresStorage` dialogue lookup now borrows the pool instead of
+  cloning its `Arc` per read (internal only, no behavior change).
 
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered

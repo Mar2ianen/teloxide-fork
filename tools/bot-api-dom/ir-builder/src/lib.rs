@@ -259,6 +259,13 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             "html_sha256": html_sha256,
             "provider_ref": PROVIDER_REF,
             "api_version": parsed.version.to_string(),
+            "recent_changes": {
+                // NaiveDate Display is ISO YYYY-MM-DD; Datelike is not
+                // re-exported by the provider, so parse the string.
+                "year": parsed.recent_changes.to_string()[0..4].parse::<i64>().unwrap_or(0),
+                "month": parsed.recent_changes.to_string()[5..7].parse::<i64>().unwrap_or(0),
+                "day": parsed.recent_changes.to_string()[8..10].parse::<i64>().unwrap_or(0),
+            },
         },
         "counts": {
             "objects": parsed.objects.len(),

@@ -101,12 +101,25 @@ conflict with manual `MultipartPayload` impls, E0119).
 
 ## Ordered cutover (each step reversible, legacy readers removed last)
 
-1. **Objects check source swap** — `test_rust_objects` reads DOM IR
-   instead of `custom_v2.json` as the schema side; Rust-side checking
-   (exceptions, renames, flattening) stays. Gate: same exceptions list,
-   drift pin becomes the IR↔HTML golden (already enforced by the lane).
-2. **ron_check source swap** — compare `schema.ron` against DOM IR
-   methods (the `ron-drift.json` pin becomes the expected set).
+1. **Objects check source swap — DONE**: `get_api_schema()` now reads
+   the DOM IR (`expected-ir.json`) and converts to the legacy checker
+   structs; `test_rust_objects` Rust-side exceptions unchanged in
+   structure. Surfacing fixes (documented facts the mirror hid):
+   `Message.gift_upgrade_sent` modelled as a new MessageKind,
+   `PollOption.persistent_id` and `UniqueGift.gift_id` made required
+   per HTML, `UniqueGiftOrigin` gained `GiftedUpgrade`/`Offer`,
+   `Link`/`InputMediaLink` types added (+`PollMedia.link`,
+   `InputPollOptionMedia::Link`), `InputRichBlockMap` zoom/width/height
+   optional. Pinned checker exceptions remain for legacy-checker
+   limits: `Link`/`InputMediaLink`/`BotSubscriptionUpdated`/`RichText`/
+   `RichBlock`/`InputRichBlock` removed from checking (enum-variant
+   models / untagged const-bool / Unknown-fallback enums the legacy
+   oneOf handling panics on) and `InputRichMessageMedia.media`
+   ignored (untagged content enum).
+2. **ron_check source swap — DONE**: same DOM-derived schema side;
+   synthetic teloxide methods (11) pinned via new
+   `Exception::SyntheticMethod` entries. `ron_check` passes on the
+   generated `schema.ron`.
 3. **schema.ron generation — DONE (flipped)**: candidate emitted into
    `crates/teloxide-core/schema.ron`; payloads/requester regenerated
    from it in-tree. Non-doc line multiset of all 182 payload files
@@ -114,15 +127,17 @@ conflict with manual `MultipartPayload` impls, E0119).
    output; only doc comments changed (pinned HTML baseline). Scratch
    proof preceded the flip (682 lib tests pass, facade compiles).
 4. **Mirror deletion** — `schema.ron` stays as the generated artifact
-   (CI re-emission gate). Remove `custom_v2.json` only after steps
-   1–2 run in CI on `next`; breaking contract changes (e.g. the
-   `is_bot` literal, items in the 196-pin) need their own entries.
+   (CI re-emission gate). `custom_v2.json` deletion is now unblocked
+   except remaining direct readers: the DOM lane mirror pins and
+   `tests/nedobot_unblock.rs` (reads the mirror Message object).
+   Breaking Rust changes from step 1 are registered on #357.
 
 ## Remaining blockers / not verified
 
 - Rust-type lowering exceptions (renames, ignored fields, discriminator
-  handling) are teloxide policy with no HTML source; the DOM check
-  pins IR↔mirror, not IR↔Rust, beyond the existing lowering slice.
+  handling) are teloxide policy with no HTML source; they now run
+  against the DOM IR source with the additional pinned exceptions
+  listed in step 1 (enum-variant/untagged-enum checker limits).
 - Enum lowering: HTML `one_of` values are hand-modelled Rust enums in
   `types/`; DOM IR carries the values, generation of those enums is
   out of scope for the payloads replacement.

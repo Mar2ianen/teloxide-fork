@@ -233,6 +233,24 @@ to the HTML-derived baseline. Initial scratch failures (`patch_ty`
 double-apply, sibling/`TargetMessage` destination encoding, multipart
 E0119 conflicts) became generator rules driven by override data.
 
+## Schema-side swap to DOM IR (test_rust_objects + ron_check)
+
+`get_api_schema()` now converts the DOM IR golden to the legacy
+checker structs (`True` cells become `Bool{default:Some(true)}` for
+checker parity; the const distinction stays pinned by the DOM
+subset/full-object checks). Surfacing documented facts the mirror
+hid, now fixed in Rust types: `Message.gift_upgrade_sent` (new
+MessageKind), required `PollOption.persistent_id`/`UniqueGift.gift_id`,
+`UniqueGiftOrigin::{GiftedUpgrade,Offer}`, `Link`+`PollMedia.link`,
+`InputMediaLink`+`InputPollOptionMedia::Link`, optional
+`InputRichBlockMap` zoom/width/height. Pinned checker exceptions for
+legacy oneOf-handling limits: `Link`, `InputMediaLink`,
+`BotSubscriptionUpdated`, `RichText`, `RichBlock`, `InputRichBlock`
+removed from checking; `InputRichMessageMedia.media` ignored;
+11 synthetic methods excepted in `ron_check`. Verification:
+schema_check tests pass, teloxide-core lib 682 pass, workspace lib
+tests pass, DOM lane check pass.
+
 ## Boundary / not verified
 
 - `test_rust_objects` DOM check covers the 8-field subset against

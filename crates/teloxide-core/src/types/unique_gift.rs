@@ -13,7 +13,7 @@ pub struct UniqueGift {
     pub base_name: String,
 
     /// Identifier of the regular gift from which the gift was upgraded.
-    pub gift_id: Option<GiftId>,
+    pub gift_id: GiftId,
 
     /// Unique name of the gift. This name can be used in `https://t.me/nft/...` links and story areas
     pub name: String,
@@ -153,7 +153,7 @@ mod tests {
 
         let unique_gift = UniqueGift {
             base_name: "name".to_owned(),
-            gift_id: None,
+            gift_id: GiftId("gift_id".to_owned()),
             name: "name".to_owned(),
             number: 123,
             model: UniqueGiftModel {
@@ -186,6 +186,7 @@ mod tests {
 
         let unique_gift_json = r#"{
             "base_name": "name",
+            "gift_id": "gift_id",
             "name": "name",
             "number": 123,
             "model": {

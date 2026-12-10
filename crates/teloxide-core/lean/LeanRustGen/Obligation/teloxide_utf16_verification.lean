@@ -152,6 +152,10 @@ def teloxide_utf16_verification.model_replace_help_username.obligation.refines :
 def teloxide_utf16_verification.model_polling_subscription.obligation.refines : Prop :=
   ∀ pending succeeded stopping, teloxide_utf16_verification.model_polling_subscription pending succeeded stopping = ok (_root_.polling_subscription_spec.after_response pending succeeded stopping)
 
+/-- `refines` of `crate::model_polling_drop_attempt`. -/
+def teloxide_utf16_verification.model_polling_drop_attempt.obligation.refines : Prop :=
+  ∀ consumed initial_drop explicitly_rejected, teloxide_utf16_verification.model_polling_drop_attempt consumed initial_drop explicitly_rejected = ok (_root_.polling_subscription_spec.after_drop_attempt consumed initial_drop explicitly_rejected)
+
 /-- `refines` of `crate::model_renderer_markdown_reserved`. -/
 def teloxide_utf16_verification.model_renderer_markdown_reserved.obligation.refines : Prop :=
   ∀ scalar, teloxide_utf16_verification.model_renderer_markdown_reserved scalar = ok (_root_.renderer_literal_policy_spec.markdown_reserved scalar)

@@ -1,9 +1,9 @@
-use super::{Storage, serializer::Serializer};
+use super::{serializer::Serializer, Storage};
 use futures::future::BoxFuture;
-use serde::{Serialize, de::DeserializeOwned};
+use serde::{de::DeserializeOwned, Serialize};
 use sqlx::{
-    Executor,
     sqlite::{SqliteConnectOptions, SqlitePool},
+    Executor,
 };
 use std::{
     convert::Infallible,
@@ -17,7 +17,7 @@ use thiserror::Error;
 
 #[path = "sqlite_path_policy.rs"]
 mod sqlite_path_policy;
-use sqlite_path_policy::{SqlitePathKind, classify_sqlite_path};
+use sqlite_path_policy::{classify_sqlite_path, SqlitePathKind};
 
 /// A persistent dialogue storage based on [SQLite](https://www.sqlite.org/).
 pub struct SqliteStorage<S> {

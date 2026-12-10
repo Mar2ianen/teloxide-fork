@@ -1247,11 +1247,35 @@ fn malformed_llm(
     dialect: &'static str,
     message: &str,
 ) -> MarkerScan {
-    let end = end.min(source.len());
-    MarkerScan::MalformedIntent {
-        error: RenderError::invalid(dialect, source, index, &source[index..end], message),
-        range: index..end,
+    // Callers derive `end` from byte-oriented scanning, so it can land
+    // inside a multi-byte character (e.g. one past the first byte of an
+    // invalid unit). Snap the range to char boundaries and guarantee
+    // progress past `index` so the scan loop always advances.
+    let start = floor_char_boundary(source, index);
+    let mut end = floor_char_boundary(source, end);
+    if end <= start {
+        end = ceil_char_boundary(source, start.saturating_add(1));
     }
+    MarkerScan::MalformedIntent {
+        error: RenderError::invalid(dialect, source, start, &source[start..end], message),
+        range: start..end,
+    }
+}
+
+fn floor_char_boundary(source: &str, mut index: usize) -> usize {
+    index = index.min(source.len());
+    while index > 0 && !source.is_char_boundary(index) {
+        index -= 1;
+    }
+    index
+}
+
+fn ceil_char_boundary(source: &str, mut index: usize) -> usize {
+    index = index.min(source.len());
+    while index < source.len() && !source.is_char_boundary(index) {
+        index += 1;
+    }
+    index
 }
 
 fn scan_html(source: &str) -> Result<ScanResult, RenderError> {
@@ -2114,6 +2138,34 @@ mod tests {
                 ..RichTextPolicies::llm()
             });
         assert!(formatter.render_with_context_at("24:::00/", &strict, instant()).is_err());
+    }
+
+    #[test]
+    fn llm_malformed_marker_recovery_preserves_utf8_boundaries() {
+        // The invalid unit/byte after a marker prefix can be the first
+        // byte of a multi-byte character; recovery ranges must snap to
+        // char boundaries (and still progress), not slice inside it.
+        let formatter = LlmMarkdownFormatter::new();
+        for source in ["now+1é/", "12:::34é"] {
+            let rendered = formatter.render_at(source, &context(), instant()).unwrap();
+            assert_eq!(rendered.fallback_text, source, "{source}");
+            assert_eq!(rendered.diagnostics.len(), 1, "{source}");
+        }
+
+        // Directly: every byte-derived end used by the numeric/relative
+        // recovery paths snaps down to a char boundary and progresses.
+        for (source, end) in [("now+1é/", 6_usize), ("12:::34é", 8), ("2026-01-01T12:34éx/", 19)]
+        {
+            let MarkerScan::MalformedIntent { range, .. } =
+                malformed_llm(source, 0, end, "llm", "malformed")
+            else {
+                panic!("expected malformed intent for {source}");
+            };
+            assert!(range.start < range.end, "{source}: {range:?}");
+            assert!(source.is_char_boundary(range.start), "{source}: {range:?}");
+            assert!(source.is_char_boundary(range.end), "{source}: {range:?}");
+            assert_eq!(&source[range.clone()], &source[..range.end], "{source}");
+        }
     }
 
     #[test]

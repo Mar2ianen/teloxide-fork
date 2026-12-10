@@ -84,32 +84,80 @@ pub trait Storage<D> {
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>>;
 
-    /// Attempts safe recovery of the dialogue at `chat_id` as one
-    /// backend action (#188 follow-up to the staged `enter` slice):
+    /// Whether `error` represents stored bytes that could not be decoded
+    /// into `D` (corrupt or outdated serialization), as opposed to a
+    /// transport/storage failure.
     ///
-    /// - row absent → conditionally insert `fresh`
-    ///   ([`DialogueRecovery::Recovered`]);
-    /// - row present and decodable → [`DialogueRecovery::Existing`] with the
-    ///   current value (a concurrent repair or winner);
-    /// - row present but undecodable → conditionally replace exactly the
+    /// The default is conservative: `false`. Serializing backends
+    /// override this for their decode-error variants. Used by the
+    /// default [`Storage::observe_dialogue`] to separate decode
+    /// failures from transport/unknown errors (#188): only decode
+    /// failures may reach conditional recovery; transport errors must
+    /// never be treated as decode failures.
+    fn is_decode_error(&self, _error: &Self::Error) -> bool {
+        false
+    }
+
+    /// Observes the dialogue at `chat_id` together with a backend
+    /// version token for the observed row (#188).
+    ///
+    /// `Err` is reserved for transport/unknown failures. A decode
+    /// failure is reported as [`ObservedDialogue::Undecodable`] carrying
+    /// the version token of the row that was read, so a later
+    /// [`Storage::recover_dialogue`] can bind its conditional replace
+    /// to exactly that version. The default implementation wraps
+    /// [`Storage::get_dialogue`] with a unit token and the
+    /// [`Storage::is_decode_error`] classification.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn observe_dialogue(
+        self: Arc<Self>,
+        chat_id: ChatId,
+    ) -> BoxFuture<'static, Result<ObservedDialogue<D>, Self::Error>>
+    where
+        Self: Send + Sync + 'static,
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            match self.clone().get_dialogue(chat_id).await {
+                Ok(Some(value)) => Ok(ObservedDialogue::Present(value)),
+                Ok(None) => Ok(ObservedDialogue::Absent(ObservedVersion::unit())),
+                Err(e) if self.is_decode_error(&e) => {
+                    Ok(ObservedDialogue::Undecodable(ObservedVersion::unit()))
+                }
+                Err(e) => Err(e),
+            }
+        })
+    }
+
+    /// Attempts safe recovery of the dialogue at `chat_id` for the
+    /// previously observed state `observed` (#188):
+    ///
+    /// - [`ObservedDialogue::Absent`] → conditionally insert `fresh`
+    ///   ([`DialogueRecovery::Recovered`]); on conflict, report the winner via
+    ///   [`DialogueRecovery::Existing`];
+    /// - [`ObservedDialogue::Undecodable`] → conditionally replace exactly the
     ///   observed row version with `fresh` ([`DialogueRecovery::Recovered`]),
     ///   or report the now-current value if it changed underneath
-    ///   ([`DialogueRecovery::Existing`]).
+    ///   ([`DialogueRecovery::Existing`]);
+    /// - [`ObservedDialogue::Present`] is not a recovery input.
     ///
     /// The default implementation returns
     /// [`DialogueRecovery::Unsupported`]: plain `Storage` has no
     /// conditional-write primitive, and callers must not fall back to
     /// a blind upsert on that outcome. Implementations must make the
-    /// absence check / version comparison and the write one indivisible
-    /// operation on the key (including across connections); a
-    /// read-then-write implementation violates this contract. An error
-    /// or cancellation can leave the outcome unknown; callers must not
+    /// version comparison and the write one indivisible operation on
+    /// the key (including across connections); a read-then-write
+    /// implementation violates this contract. The version token must
+    /// distinguish delete→recreate even when the stored bytes are
+    /// identical, or the backend must not claim support. An error or
+    /// cancellation can leave the outcome unknown; callers must not
     /// blindly retry.
     #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn recover_dialogue(
         self: Arc<Self>,
         _chat_id: ChatId,
         _fresh: D,
+        _observed: ObservedDialogue<D>,
     ) -> BoxFuture<'static, Result<DialogueRecovery<D>, Self::Error>>
     where
         D: Clone + Send + 'static,
@@ -125,6 +173,64 @@ pub trait Storage<D> {
         Self::Error: std::error::Error + Send + Sync + 'static,
     {
         Arc::new(Eraser(self))
+    }
+}
+
+/// The result of [`Storage::observe_dialogue`]: the dialogue state as
+/// observed at one backend read, with a version token for the absent /
+/// undecodable cases that conditional recovery binds to.
+#[derive(Clone, Debug)]
+pub enum ObservedDialogue<D> {
+    /// A decodable value is stored.
+    Present(D),
+    /// No dialogue is stored; the token captures the observed absence
+    /// version (backends that version deletions may distinguish a later
+    /// delete→recreate, but insertion stays conditional regardless).
+    Absent(ObservedVersion),
+    /// A row is stored but could not be decoded into `D`; the token
+    /// identifies exactly the row version that was read.
+    Undecodable(ObservedVersion),
+}
+
+/// Opaque backend-defined version token carried by
+/// [`ObservedDialogue::Absent`] / [`ObservedDialogue::Undecodable`].
+///
+/// Constructed only by storage implementations (via
+/// [`ObservedVersion::new`]) and passed back to
+/// [`Storage::recover_dialogue`] unchanged. The token must distinguish
+/// delete→recreate of the same key even when the stored bytes are
+/// identical, or the backend must not claim conditional recovery.
+pub struct ObservedVersion(std::sync::Arc<dyn std::any::Any + Send + Sync>);
+
+impl Clone for ObservedVersion {
+    fn clone(&self) -> Self {
+        Self(std::sync::Arc::clone(&self.0))
+    }
+}
+
+impl std::fmt::Debug for ObservedVersion {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ObservedVersion(..)")
+    }
+}
+
+impl ObservedVersion {
+    pub(crate) fn new<T: Send + Sync + 'static>(version: T) -> Self {
+        Self(std::sync::Arc::new(version))
+    }
+
+    fn unit() -> Self {
+        Self::new(())
+    }
+
+    pub(crate) fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+        (*self.0).downcast_ref::<T>()
+    }
+
+    /// Shares this token's payload under a fresh wrapper (used by
+    /// erasure wrappers to forward tokens opaquely).
+    pub(crate) fn clone_token(&self) -> Self {
+        Self(std::sync::Arc::clone(&self.0))
     }
 }
 
@@ -223,6 +329,66 @@ where
         Box::pin(
             async move { Arc::clone(&self.0).get_dialogue(chat_id).await.map_err(|e| e.into()) },
         )
+    }
+
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        // The boxed error downcasts to the inner storage's concrete
+        // error type (the erase() bound requires 'static), so the
+        // classification survives erasure (#188).
+        error.downcast_ref::<S::Error>().is_some_and(|inner| self.0.is_decode_error(inner))
+    }
+
+    fn observe_dialogue(
+        self: Arc<Self>,
+        chat_id: ChatId,
+    ) -> BoxFuture<'static, Result<ObservedDialogue<D>, Self::Error>>
+    where
+        D: Send + 'static,
+    {
+        Box::pin(async move {
+            let inner = Arc::clone(&self.0);
+            match inner.observe_dialogue(chat_id).await {
+                Ok(ObservedDialogue::Present(value)) => Ok(ObservedDialogue::Present(value)),
+                Ok(ObservedDialogue::Absent(token)) => {
+                    Ok(ObservedDialogue::Absent(ObservedVersion::new(token)))
+                }
+                Ok(ObservedDialogue::Undecodable(token)) => {
+                    Ok(ObservedDialogue::Undecodable(ObservedVersion::new(token)))
+                }
+                Err(e) => Err(e.into()),
+            }
+        })
+    }
+
+    fn recover_dialogue(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        fresh: D,
+        observed: ObservedDialogue<D>,
+    ) -> BoxFuture<'static, Result<DialogueRecovery<D>, Self::Error>>
+    where
+        D: Clone + Send + 'static,
+    {
+        // Rebuild the inner observation with the inner token type.
+        let inner_observed = match observed {
+            ObservedDialogue::Present(value) => ObservedDialogue::Present(value.clone()),
+            ObservedDialogue::Absent(token) => match token.downcast_ref::<ObservedVersion>() {
+                Some(inner) => ObservedDialogue::Absent(ObservedVersion::new(inner.clone_token())),
+                None => ObservedDialogue::Absent(ObservedVersion::unit()),
+            },
+            ObservedDialogue::Undecodable(token) => match token.downcast_ref::<ObservedVersion>() {
+                Some(inner) => {
+                    ObservedDialogue::Undecodable(ObservedVersion::new(inner.clone_token()))
+                }
+                None => ObservedDialogue::Undecodable(ObservedVersion::unit()),
+            },
+        };
+        Box::pin(async move {
+            Arc::clone(&self.0)
+                .recover_dialogue(chat_id, fresh, inner_observed)
+                .await
+                .map_err(|e| e.into())
+        })
     }
 }
 

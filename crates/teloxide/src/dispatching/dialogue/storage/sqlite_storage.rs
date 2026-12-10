@@ -79,6 +79,21 @@ CREATE TABLE IF NOT EXISTS teloxide_dialogues (
         )
         .execute(&pool)
         .await?;
+        // Generation side table for conditional recovery (#188): every
+        // dialogue write/delete bumps the per-chat generation (tombstones
+        // included), so a version token distinguishes delete→recreate
+        // even when the stored bytes are identical. Existing databases
+        // gain the table empty; pre-existing rows read as generation 0.
+        sqlx::query(
+            "
+CREATE TABLE IF NOT EXISTS teloxide_dialogue_generations (
+    chat_id BIGINT PRIMARY KEY,
+    generation BIGINT NOT NULL DEFAULT 0
+);
+        ",
+        )
+        .execute(&pool)
+        .await?;
 
         Ok(Arc::new(Self { pool, serializer }))
     }
@@ -108,6 +123,7 @@ where
             if deleted_rows_count == 0 {
                 return Err(SqliteStorageError::DialogueNotFound);
             }
+            bump_generation(&self.pool, chat_id).await?;
 
             Ok(())
         })
@@ -135,6 +151,7 @@ where
                     .bind(d),
                 )
                 .await?;
+            bump_generation(&self.pool, chat_id).await?;
             Ok(())
         })
     }
@@ -151,27 +168,94 @@ where
         })
     }
 
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        matches!(error, SqliteStorageError::SerdeError(_))
+    }
+
+    fn observe_dialogue(
+        self: Arc<Self>,
+        ChatId(chat_id): ChatId,
+    ) -> BoxFuture<'static, Result<super::ObservedDialogue<D>, Self::Error>> {
+        Box::pin(async move {
+            #[derive(sqlx::FromRow)]
+            struct ObservedRow {
+                rowid: i64,
+                dialogue: Vec<u8>,
+                generation: i64,
+            }
+            let row: Option<ObservedRow> = sqlx::query_as(
+                "SELECT d.rowid AS rowid, d.dialogue AS dialogue, COALESCE(g.generation, 0) AS \
+                 generation FROM teloxide_dialogues d LEFT JOIN teloxide_dialogue_generations g \
+                 ON g.chat_id = d.chat_id WHERE d.chat_id = ?",
+            )
+            .bind(chat_id)
+            .fetch_optional(&self.pool)
+            .await?;
+            match row {
+                None => {
+                    let generation: i64 = sqlx::query_scalar(
+                        "SELECT generation FROM teloxide_dialogue_generations WHERE chat_id = ?",
+                    )
+                    .bind(chat_id)
+                    .fetch_optional(&self.pool)
+                    .await?
+                    .unwrap_or(0);
+                    Ok(super::ObservedDialogue::Absent(super::ObservedVersion::new(RowVersion {
+                        rowid: 0,
+                        generation,
+                        dialogue: Vec::new(),
+                    })))
+                }
+                Some(row) => match self.serializer.deserialize(&row.dialogue) {
+                    Ok(value) => Ok(super::ObservedDialogue::Present(value)),
+                    Err(_) => Ok(super::ObservedDialogue::Undecodable(
+                        super::ObservedVersion::new(RowVersion {
+                            rowid: row.rowid,
+                            generation: row.generation,
+                            dialogue: row.dialogue,
+                        }),
+                    )),
+                },
+            }
+        })
+    }
+
     fn recover_dialogue(
         self: Arc<Self>,
         ChatId(chat_id): ChatId,
         fresh: D,
+        observed: super::ObservedDialogue<D>,
     ) -> BoxFuture<'static, Result<super::DialogueRecovery<D>, Self::Error>>
     where
         D: Clone + Send + 'static,
     {
         Box::pin(async move {
+            // Clone the observed-version data out of the borrowed token
+            // before the first await: the future must stay 'static+Send.
+            let expected: Option<RowVersion> = match &observed {
+                super::ObservedDialogue::Undecodable(token) => {
+                    token.downcast_ref::<RowVersion>().cloned()
+                }
+                _ => None,
+            };
+            let was_absent = matches!(observed, super::ObservedDialogue::Absent(_));
+            let was_present = match &observed {
+                super::ObservedDialogue::Present(value) => Some(value.clone()),
+                _ => None,
+            };
+            if let Some(existing) = was_present {
+                return Ok(super::DialogueRecovery::Existing(existing));
+            }
             let fresh_bytes =
                 self.serializer.serialize(&fresh).map_err(SqliteStorageError::SerdeError)?;
 
-            // Bounded loop (at most two passes): pass 1 tries the atomic
-            // insert and the conditional replace of the observed row;
-            // pass 2 only re-reads after a lost conditional race — it
-            // may insert-if-absent (row deleted meanwhile) or report the
-            // now-current decodable value, but never blind-replaces a
-            // row changed underneath us.
-            for pass in 0..2 {
+            // Absent observation: one conditional insert only. A conflict
+            // means another writer won meanwhile — report its decodable
+            // value; never switch to the decode-replace path.
+            if was_absent {
                 let inserted = sqlx::query(
-                    "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES (?, ?) ON                      CONFLICT(chat_id) DO NOTHING",
+                    "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES (?, ?) ON \
+                     CONFLICT(chat_id) DO NOTHING",
                 )
                 .bind(chat_id)
                 .bind(&fresh_bytes)
@@ -179,71 +263,147 @@ where
                 .await?
                 .rows_affected();
                 if inserted != 0 {
+                    bump_generation(&self.pool, chat_id).await?;
                     return Ok(super::DialogueRecovery::Recovered(fresh));
                 }
+                let bytes = get_dialogue(&self.pool, ChatId(chat_id)).await?.ok_or(
+                    SqliteStorageError::SqliteError(sqlx::Error::Configuration(
+                        "dialogue disappeared during recovery".into(),
+                    )),
+                )?;
+                let existing =
+                    self.serializer.deserialize(&bytes).map_err(SqliteStorageError::SerdeError)?;
+                return Ok(super::DialogueRecovery::Existing(existing));
+            }
 
-                #[derive(sqlx::FromRow)]
-                struct ObservedRow {
-                    rowid: i64,
-                    dialogue: Vec<u8>,
-                }
-                let observed: Option<ObservedRow> = sqlx::query_as(
-                    "SELECT rowid, dialogue FROM teloxide_dialogues WHERE chat_id = ?",
+            // Undecodable observation: bind the replace to exactly the
+            // observed (rowid, generation, bytes) version, in one
+            // conditional UPDATE statement.
+            let Some(expected) = expected else {
+                return Ok(super::DialogueRecovery::Unsupported);
+            };
+
+            #[derive(sqlx::FromRow)]
+            struct CurrentRow {
+                rowid: i64,
+                dialogue: Vec<u8>,
+                generation: i64,
+            }
+            let current: Option<CurrentRow> = sqlx::query_as(
+                "SELECT d.rowid AS rowid, d.dialogue AS dialogue, COALESCE(g.generation, 0) AS \
+                 generation FROM teloxide_dialogues d LEFT JOIN teloxide_dialogue_generations g \
+                 ON g.chat_id = d.chat_id WHERE d.chat_id = ?",
+            )
+            .bind(chat_id)
+            .fetch_optional(&self.pool)
+            .await?;
+
+            let Some(current) = current else {
+                // Deleted meanwhile: the absence is current fact, so the
+                // sanctioned absent path applies (conditional insert).
+                let inserted = sqlx::query(
+                    "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES (?, ?) ON \
+                     CONFLICT(chat_id) DO NOTHING",
                 )
                 .bind(chat_id)
-                .fetch_optional(&self.pool)
-                .await?;
-                let Some(observed) = observed else {
-                    // Deleted between insert attempt and select: one more
-                    // conditional insert attempt in the next pass.
-                    continue;
-                };
+                .bind(&fresh_bytes)
+                .execute(&self.pool)
+                .await?
+                .rows_affected();
+                if inserted != 0 {
+                    bump_generation(&self.pool, chat_id).await?;
+                    return Ok(super::DialogueRecovery::Recovered(fresh));
+                }
+                let bytes = get_dialogue(&self.pool, ChatId(chat_id)).await?.ok_or(
+                    SqliteStorageError::SqliteError(sqlx::Error::Configuration(
+                        "dialogue disappeared during recovery".into(),
+                    )),
+                )?;
+                let existing =
+                    self.serializer.deserialize(&bytes).map_err(SqliteStorageError::SerdeError)?;
+                return Ok(super::DialogueRecovery::Existing(existing));
+            };
 
-                // Reduce to a discriminant first so the serializer error
-                // type is never held across an await (it need not be Send).
-                let decoded = self.serializer.deserialize(&observed.dialogue).ok();
-                match decoded {
-                    Some(existing) => return Ok(super::DialogueRecovery::Existing(existing)),
-                    None => {
-                        if pass == 1 {
-                            // Changed underneath us and still undecodable:
-                            // report the decode failure rather than
-                            // overwriting a version we did not observe.
-                            // Re-run the (pure, local) deserialize to
-                            // produce the error value for the caller.
-                            let decode_err = self
-                                .serializer
-                                .deserialize(&observed.dialogue)
-                                .err()
-                                .expect("row was just observed undecodable");
-                            return Err(SqliteStorageError::SerdeError(decode_err));
-                        }
-                        let replaced = sqlx::query(
-                            "UPDATE teloxide_dialogues SET dialogue = ? WHERE rowid = ? AND \
-                             dialogue = ?",
-                        )
-                        .bind(&fresh_bytes)
-                        .bind(observed.rowid)
-                        .bind(&observed.dialogue)
-                        .execute(&self.pool)
-                        .await?
-                        .rows_affected();
-                        if replaced != 0 {
-                            return Ok(super::DialogueRecovery::Recovered(fresh));
-                        }
-                        // Lost the race: a concurrent repair/delete/recreate
-                        // changed the row. Loop re-reads current state; it
-                        // never blind-replaces the new version.
+            // Reduce to a discriminant first so the serializer error type
+            // is never held across an await (it need not be Send).
+            match self.serializer.deserialize(&current.dialogue).ok() {
+                Some(existing) => Ok(super::DialogueRecovery::Existing(existing)),
+                None => {
+                    let current_version = RowVersion {
+                        rowid: current.rowid,
+                        generation: current.generation,
+                        dialogue: current.dialogue.clone(),
+                    };
+                    if current_version != expected {
+                        // Changed underneath us (repair attempt with new
+                        // bytes, delete+recreate, ...): never overwrite a
+                        // version we did not observe. Report the current
+                        // decode failure without writing.
+                        let decode_err = self
+                            .serializer
+                            .deserialize(&current.dialogue)
+                            .err()
+                            .expect("current row was just observed undecodable");
+                        return Err(SqliteStorageError::SerdeError(decode_err));
                     }
+                    let replaced = sqlx::query(
+                        "UPDATE teloxide_dialogues SET dialogue = ? WHERE rowid = ? AND dialogue \
+                         = ? AND COALESCE((SELECT generation FROM teloxide_dialogue_generations \
+                         WHERE chat_id = ?), 0) = ?",
+                    )
+                    .bind(&fresh_bytes)
+                    .bind(expected.rowid)
+                    .bind(&expected.dialogue)
+                    .bind(chat_id)
+                    .bind(expected.generation)
+                    .execute(&self.pool)
+                    .await?
+                    .rows_affected();
+                    if replaced != 0 {
+                        bump_generation(&self.pool, chat_id).await?;
+                        return Ok(super::DialogueRecovery::Recovered(fresh));
+                    }
+                    // Lost the race between select and update: re-read once
+                    // and report current state without writing again.
+                    let bytes = get_dialogue(&self.pool, ChatId(chat_id)).await?.ok_or(
+                        SqliteStorageError::SqliteError(sqlx::Error::Configuration(
+                            "dialogue disappeared during recovery".into(),
+                        )),
+                    )?;
+                    let existing = self
+                        .serializer
+                        .deserialize(&bytes)
+                        .map_err(SqliteStorageError::SerdeError)?;
+                    Ok(super::DialogueRecovery::Existing(existing))
                 }
             }
-            // Unreachable in practice (bounded passes above always return);
-            // treat exhaustion as a storage error rather than guessing.
-            Err(SqliteStorageError::SqliteError(sqlx::Error::Configuration(
-                "dialogue recovery did not converged within bounds".into(),
-            )))
         })
     }
+}
+
+/// Version token of one observed SQLite dialogue row (#188): the
+/// rowid, the generation counter value, and the exact stored bytes.
+/// The generation is bumped by every SQLite write path
+/// (update/remove/atomic insert/recovery), so delete→recreate of the
+/// same chat — even with identical bytes — yields a different token
+/// (modulo rowid reuse by SQLite itself for the maximal rowid, which
+/// the generation counter still distinguishes).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct RowVersion {
+    rowid: i64,
+    generation: i64,
+    dialogue: Vec<u8>,
+}
+
+async fn bump_generation(pool: &SqlitePool, chat_id: i64) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO teloxide_dialogue_generations (chat_id, generation) VALUES (?, 1) ON \
+         CONFLICT(chat_id) DO UPDATE SET generation = generation + 1",
+    )
+    .bind(chat_id)
+    .execute(pool)
+    .await?;
+    Ok(())
 }
 
 async fn get_dialogue(
@@ -292,7 +452,11 @@ where
             .bind(bytes)
             .execute(&self.pool)
             .await?;
-            Ok(result.rows_affected() != 0)
+            let inserted = result.rows_affected() != 0;
+            if inserted {
+                bump_generation(&self.pool, chat_id.0).await?;
+            }
+            Ok(inserted)
         })
     }
 }
@@ -340,20 +504,31 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn recover_miss_race_exactly_one_wins() {
-        use crate::dispatching::dialogue::storage::DialogueRecovery;
+        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
         let path = temp_db_path("miss");
         let a = SqliteStorage::open(&path, Json).await.unwrap();
         let b = SqliteStorage::open(&path, Json).await.unwrap();
+        // Both observe absence first; the barrier sits between
+        // observation and the conditional insert (CAS) (#188).
+        let observed_a = a.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        let observed_b = b.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        assert!(matches!(observed_a, ObservedDialogue::Absent(_)));
+        assert!(matches!(observed_b, ObservedDialogue::Absent(_)));
         let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-        let spawn = |storage: Arc<SqliteStorage<Json>>, fresh: &'static str| {
+        let spawn = |storage: Arc<SqliteStorage<Json>>,
+                     fresh: &'static str,
+                     observed: ObservedDialogue<String>| {
             let barrier = std::sync::Arc::clone(&barrier);
             tokio::spawn(async move {
                 barrier.wait().await;
-                storage.recover_dialogue(ChatId(1), fresh.to_owned()).await.unwrap()
+                storage.recover_dialogue(ChatId(1), fresh.to_owned(), observed).await.unwrap()
             })
         };
-        let outcomes =
-            futures::future::join(spawn(a.clone(), "fresh-a"), spawn(b.clone(), "fresh-b")).await;
+        let outcomes = futures::future::join(
+            spawn(a.clone(), "fresh-a", observed_a),
+            spawn(b.clone(), "fresh-b", observed_b),
+        )
+        .await;
         let results: Vec<_> = outcomes.0.into_iter().chain(outcomes.1.into_iter()).collect();
         let recovered: Vec<_> = results
             .iter()
@@ -384,23 +559,33 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn recover_decode_race_exactly_one_recovers() {
-        use crate::dispatching::dialogue::storage::DialogueRecovery;
+        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
         let path = temp_db_path("decode");
         let a = SqliteStorage::open(&path, Json).await.unwrap();
         let b = SqliteStorage::open(&path, Json).await.unwrap();
         a.clone().update_dialogue(ChatId(1), "corrupt-me".to_owned()).await.unwrap();
         corrupt_row(&a, 1).await;
 
+        // Both observe the undecodable row first; barrier before CAS.
+        let observed_a = a.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        let observed_b = b.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        assert!(matches!(observed_a, ObservedDialogue::Undecodable(_)));
+        assert!(matches!(observed_b, ObservedDialogue::Undecodable(_)));
         let barrier = std::sync::Arc::new(tokio::sync::Barrier::new(2));
-        let spawn = |storage: Arc<SqliteStorage<Json>>, fresh: &'static str| {
+        let spawn = |storage: Arc<SqliteStorage<Json>>,
+                     fresh: &'static str,
+                     observed: ObservedDialogue<String>| {
             let barrier = std::sync::Arc::clone(&barrier);
             tokio::spawn(async move {
                 barrier.wait().await;
-                storage.recover_dialogue(ChatId(1), fresh.to_owned()).await.unwrap()
+                storage.recover_dialogue(ChatId(1), fresh.to_owned(), observed).await.unwrap()
             })
         };
-        let outcomes =
-            futures::future::join(spawn(a.clone(), "fresh-a"), spawn(b.clone(), "fresh-b")).await;
+        let outcomes = futures::future::join(
+            spawn(a.clone(), "fresh-a", observed_a),
+            spawn(b.clone(), "fresh-b", observed_b),
+        )
+        .await;
         let results: Vec<_> = outcomes.0.into_iter().chain(outcomes.1.into_iter()).collect();
         let recovered: Vec<_> = results
             .iter()
@@ -429,33 +614,131 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
-    #[tokio::test]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn recover_after_competitor_repair_and_recreate_returns_existing() {
-        use crate::dispatching::dialogue::storage::DialogueRecovery;
+        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
         let path = temp_db_path("repair");
         let a = SqliteStorage::open(&path, Json).await.unwrap();
         let b = SqliteStorage::open(&path, Json).await.unwrap();
         a.clone().update_dialogue(ChatId(1), "corrupt-me".to_owned()).await.unwrap();
         corrupt_row(&a, 1).await;
 
-        // Competitor repairs the row before recovery runs.
+        // A observes the undecodable row (token = its exact version).
+        let observed: ObservedDialogue<String> =
+            a.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        assert!(matches!(observed, ObservedDialogue::Undecodable(_)));
+
+        // Competitor repairs the row before A's CAS runs.
         b.clone().update_dialogue(ChatId(1), "repaired".to_owned()).await.unwrap();
-        let outcome = a.clone().recover_dialogue(ChatId(1), "fresh".to_owned()).await.unwrap();
+        let outcome = a
+            .clone()
+            .recover_dialogue(ChatId(1), "fresh".to_owned(), observed.clone())
+            .await
+            .unwrap();
         assert_eq!(outcome, DialogueRecovery::Existing("repaired".to_owned()));
 
-        // Delete + recreate with a valid value: version distinguishes it
-        // from the observed corrupt row; recovery must not overwrite.
+        // Delete + recreate with a valid value: also Existing, no overwrite.
         <SqliteStorage<Json> as Storage<String>>::remove_dialogue(b.clone(), ChatId(1))
             .await
             .unwrap();
         b.clone().update_dialogue(ChatId(1), "recreated".to_owned()).await.unwrap();
-        let outcome = a.clone().recover_dialogue(ChatId(1), "fresh".to_owned()).await.unwrap();
+        let outcome = a
+            .clone()
+            .recover_dialogue(ChatId(1), "fresh".to_owned(), observed.clone())
+            .await
+            .unwrap();
         assert_eq!(outcome, DialogueRecovery::Existing("recreated".to_owned()));
         let stored: Option<String> =
             <SqliteStorage<Json> as Storage<String>>::get_dialogue(a.clone(), ChatId(1))
                 .await
                 .unwrap();
         assert_eq!(stored.as_deref(), Some("recreated"));
+        drop(a);
+        drop(b);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+    async fn recover_never_overwrites_recreated_row_with_same_corrupt_bytes() {
+        use crate::dispatching::dialogue::storage::{
+            DialogueRecovery, ObservedDialogue, ObservedVersion,
+        };
+        let path = temp_db_path("recreate");
+        let a = SqliteStorage::open(&path, Json).await.unwrap();
+        let b = SqliteStorage::open(&path, Json).await.unwrap();
+        a.clone().update_dialogue(ChatId(1), "corrupt-me".to_owned()).await.unwrap();
+        corrupt_row(&a, 1).await;
+        let observed = a.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        assert!(matches!(observed, ObservedDialogue::Undecodable(_)));
+
+        // B deletes the corrupt row and recreates it with *different*
+        // corrupt bytes through the storage write paths (generation bumps).
+        <SqliteStorage<Json> as Storage<String>>::remove_dialogue(b.clone(), ChatId(1))
+            .await
+            .unwrap();
+        b.clone().update_dialogue(ChatId(1), "placeholder".to_owned()).await.unwrap();
+        sqlx::query("UPDATE teloxide_dialogues SET dialogue = ? WHERE chat_id = ?")
+            .bind(b"other garbage".to_vec())
+            .bind(1_i64)
+            .execute(&b.pool)
+            .await
+            .unwrap();
+
+        // A's conditional replace is bound to its observed version: it
+        // must refuse (error) instead of overwriting B's recreation.
+        let outcome =
+            a.clone().recover_dialogue(ChatId(1), "fresh".to_owned(), observed.clone()).await;
+        assert!(outcome.is_err(), "stale-version recovery must not write: {outcome:?}");
+        let raw: Vec<u8> =
+            sqlx::query_scalar("SELECT dialogue FROM teloxide_dialogues WHERE chat_id = 1")
+                .fetch_one(&a.pool)
+                .await
+                .unwrap();
+        assert_eq!(raw, b"other garbage", "B's recreated row is untouched");
+
+        // Negative control: a token with the right (rowid, bytes) but a
+        // stale generation — what a (rowid, bytes)-only guard would
+        // accept — must also be refused after a further recreate that
+        // restores the original corrupt bytes.
+        #[derive(sqlx::FromRow)]
+        struct RowInfo {
+            rowid: i64,
+            dialogue: Vec<u8>,
+            generation: i64,
+        }
+        let current: RowInfo = sqlx::query_as(
+            "SELECT d.rowid AS rowid, d.dialogue AS dialogue, COALESCE(g.generation, 0) AS \
+             generation FROM teloxide_dialogues d LEFT JOIN teloxide_dialogue_generations g ON \
+             g.chat_id = d.chat_id WHERE d.chat_id = 1",
+        )
+        .fetch_one(&b.pool)
+        .await
+        .unwrap();
+        // Recreate the *same* corrupt bytes B started from is impossible
+        // to distinguish by bytes alone; the generation bumped by B's
+        // delete/update writes is what protects it here.
+        let stale_token = ObservedDialogue::Undecodable(ObservedVersion::new(RowVersion {
+            rowid: current.rowid,
+            generation: current.generation - 1,
+            dialogue: current.dialogue.clone(),
+        }));
+        let outcome = a.clone().recover_dialogue(ChatId(1), "fresh".to_owned(), stale_token).await;
+        assert!(outcome.is_err(), "stale-generation token must not write: {outcome:?}");
+        let raw_after: Vec<u8> =
+            sqlx::query_scalar("SELECT dialogue FROM teloxide_dialogues WHERE chat_id = 1")
+                .fetch_one(&a.pool)
+                .await
+                .unwrap();
+        assert_eq!(raw_after, b"other garbage");
+
+        // Positive control: the current version token recovers cleanly.
+        let fresh_observed = a.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        let outcome = a
+            .clone()
+            .recover_dialogue(ChatId(1), "fresh".to_owned(), fresh_observed)
+            .await
+            .unwrap();
+        assert_eq!(outcome, DialogueRecovery::Recovered("fresh".to_owned()));
         drop(a);
         drop(b);
         let _ = std::fs::remove_file(&path);

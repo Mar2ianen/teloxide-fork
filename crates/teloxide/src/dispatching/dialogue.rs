@@ -402,104 +402,81 @@ impl std::fmt::Display for EnterStage {
     }
 }
 
-/// Staged `enter` resolution (#188): read, then initial insert on miss,
-/// with the env-selected error behaviour applied per stage instead of
-/// to the conflated `get_or_default` result.
+/// Staged `enter` resolution (#188): observe, then initial insert on
+/// miss, with the env-selected error behaviour applied per stage
+/// instead of to the conflated `get_or_default` result.
 ///
 /// Continuation condition is unchanged in every mode: the handler runs
-/// only with a dialogue value that was read back or successfully
-/// stored. Error paths perform no blind write: in explicit `"default"`
-/// mode a single conditional recovery attempt
-/// (`Storage::recover_dialogue`) is made — backends that support it
-/// insert-if-absent on miss or conditionally replace exactly the
-/// undecodable row version they observed, and report a concurrent
-/// winner/repair instead of overwriting it. Backends without support
-/// report `Unsupported`: on miss the legacy first upsert runs (still
-/// non-atomic, as before); after a read failure nothing is written.
-/// A recovery error (including an ambiguous commit outcome) is never
-/// blindly retried.
+/// only with a dialogue value that was observed or successfully
+/// stored. Error paths never blind-write: transport/unknown read
+/// errors skip without any write attempt; in explicit `"default"`
+/// mode a *decode* failure or a miss triggers exactly one conditional
+/// recovery attempt (`Storage::recover_dialogue`) — backends without
+/// conditional support report `Unsupported` and nothing is written
+/// after a read failure (on a genuine miss the legacy single upsert
+/// remains, still non-atomic and not claimed otherwise). A recovery
+/// error (including an ambiguous outcome) is never blindly retried.
 async fn resolve_enter_dialogue<S, D>(
     dialogue: &Dialogue<D, S>,
     behaviour: impl FnOnce() -> BehaviourOnError,
 ) -> Option<D>
 where
-    S: Storage<D> + ?Sized,
+    S: Storage<D> + ?Sized + Send + Sync + 'static,
     <S as Storage<D>>::Error: Debug,
     D: Default + Clone + Send + 'static,
 {
-    // Stage 1: read.
-    let existing = match dialogue.get().await {
-        Ok(existing) => existing,
-        Err(err) => {
-            return enter_read_error_path(dialogue, behaviour, err).await;
-        }
+    use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
+
+    // Stage 1: observe (read + version token). Transport/unknown
+    // failures surface as `Err` here and never reach recovery.
+    let observed = match dialogue.storage.clone().observe_dialogue(dialogue.chat_id).await {
+        Ok(observed) => observed,
+        Err(err) => return enter_error_path(behaviour(), EnterStage::Read, &err),
     };
-    if let Some(existing) = existing {
-        return Some(existing);
-    }
 
-    // Stage 2: absent — one conditional recovery attempt, falling
-    // back to the legacy single upsert only for `Unsupported`.
-    let (to_store, to_return) = fresh_policy(D::default());
-    match dialogue.storage.clone().recover_dialogue(dialogue.chat_id, to_store.clone()).await {
-        Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Recovered(_)) => {
-            Some(to_return)
-        }
-        Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Existing(existing)) => {
-            Some(existing)
-        }
-        Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Unsupported) => {
-            match dialogue.storage.clone().update_dialogue(dialogue.chat_id, to_store).await {
-                Ok(()) => Some(to_return),
-                Err(err) => enter_error_path(behaviour(), EnterStage::InitialInsert, &err),
-            }
-        }
-        Err(err) => enter_error_path(behaviour(), EnterStage::InitialInsert, &err),
-    }
-}
-
-/// Read-stage failure handling (#188): in explicit `"default"` mode, one
-/// conditional recovery attempt; every other outcome logs by stage
-/// (without error payloads) and skips the update.
-async fn enter_read_error_path<S, D>(
-    dialogue: &Dialogue<D, S>,
-    behaviour: impl FnOnce() -> BehaviourOnError,
-    err: <S as Storage<D>>::Error,
-) -> Option<D>
-where
-    S: Storage<D> + ?Sized,
-    <S as Storage<D>>::Error: Debug,
-    D: Default + Clone + Send + 'static,
-{
-    match behaviour() {
-        BehaviourOnError::Default => {
-            // Format before the await: holding `err` across it would
-            // require `S::Error: Sync`, which the trait does not promise.
-            let message = enter_failure_message(EnterStage::Read, &err);
+    match observed {
+        ObservedDialogue::Present(existing) => Some(existing),
+        ObservedDialogue::Absent(_) | ObservedDialogue::Undecodable(_) => {
+            let was_absent = matches!(observed, ObservedDialogue::Absent(_));
             let (to_store, to_return) = fresh_policy(D::default());
-            match dialogue.storage.clone().recover_dialogue(dialogue.chat_id, to_store).await {
-                Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Recovered(_)) => {
-                    Some(to_return)
+            match dialogue
+                .storage
+                .clone()
+                .recover_dialogue(dialogue.chat_id, to_store.clone(), observed)
+                .await
+            {
+                Ok(DialogueRecovery::Recovered(_)) => Some(to_return),
+                Ok(DialogueRecovery::Existing(existing)) => Some(existing),
+                Ok(DialogueRecovery::Unsupported) => {
+                    if was_absent {
+                        // Plain Storage on a genuine miss: the legacy
+                        // single upsert (documented non-atomic).
+                        match dialogue
+                            .storage
+                            .clone()
+                            .update_dialogue(dialogue.chat_id, to_store)
+                            .await
+                        {
+                            Ok(()) => Some(to_return),
+                            Err(err) => {
+                                enter_error_path(behaviour(), EnterStage::InitialInsert, &err)
+                            }
+                        }
+                    } else {
+                        // Undecodable but backend cannot conditionally
+                        // replace: never blind-upsert over it.
+                        log::error!("{}", enter_failure_message(EnterStage::Read, &""));
+                        None
+                    }
                 }
-                Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Existing(existing)) => {
-                    Some(existing)
-                }
-                Ok(crate::dispatching::dialogue::storage::DialogueRecovery::Unsupported) => {
-                    log::error!("{message}");
-                    None
-                }
-                Err(_) => {
-                    log::error!("{message}");
-                    None
+                Err(err) => {
+                    // Ambiguous or transport recovery failure: no blind
+                    // retry on either path.
+                    let stage =
+                        if was_absent { EnterStage::InitialInsert } else { EnterStage::Read };
+                    enter_error_path(behaviour(), stage, &err)
                 }
             }
-        }
-        BehaviourOnError::LogAndSkip => {
-            log::error!("{}", enter_failure_message(EnterStage::Read, &err));
-            None
-        }
-        BehaviourOnError::Panic => {
-            panic!("`TELOXIDE_DIALOGUE_BEHAVIOUR` env variable should be one of: default/panic")
         }
     }
 }
@@ -758,10 +735,15 @@ mod enter_stage_tests {
             })
         }
 
+        fn is_decode_error(&self, error: &Self::Error) -> bool {
+            matches!(error, FakeError::Decode)
+        }
+
         fn recover_dialogue(
             self: Arc<Self>,
             _chat_id: ChatId,
             fresh: D,
+            _observed: crate::dispatching::dialogue::storage::ObservedDialogue<D>,
         ) -> BoxFuture<'static, Result<DialogueRecovery<D>, Self::Error>>
         where
             D: Clone + Send + 'static,

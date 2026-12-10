@@ -68,6 +68,33 @@ where
         log::trace!("Requested a dialogue #{chat_id}");
         <S as Storage<D>>::get_dialogue(self.inner.clone(), chat_id)
     }
+
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        self.inner.is_decode_error(error)
+    }
+
+    fn observe_dialogue(
+        self: Arc<Self>,
+        chat_id: ChatId,
+    ) -> BoxFuture<'static, Result<super::ObservedDialogue<D>, Self::Error>>
+    where
+        Self: Send + Sync + 'static,
+        D: Send + 'static,
+    {
+        <S as Storage<D>>::observe_dialogue(self.inner.clone(), chat_id)
+    }
+
+    fn recover_dialogue(
+        self: Arc<Self>,
+        chat_id: ChatId,
+        fresh: D,
+        observed: super::ObservedDialogue<D>,
+    ) -> BoxFuture<'static, Result<super::DialogueRecovery<D>, Self::Error>>
+    where
+        D: Clone + Send + 'static,
+    {
+        <S as Storage<D>>::recover_dialogue(self.inner.clone(), chat_id, fresh, observed)
+    }
 }
 
 #[cfg(feature = "atomic-dialogue-storage")]

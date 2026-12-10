@@ -95,6 +95,10 @@ impl<D: Clone + Send + 'static> Storage<D> for FakeStorage<D> {
         })
     }
 
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        matches!(error, FakeError::Decode)
+    }
+
     fn get_dialogue(self: Arc<Self>, _chat_id: ChatId) -> BoxFut<Result<Option<D>, Self::Error>> {
         Box::pin(async move {
             if self.fail_get_marker.load(Ordering::Relaxed) {

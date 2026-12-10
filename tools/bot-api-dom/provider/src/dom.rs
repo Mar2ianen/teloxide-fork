@@ -118,7 +118,7 @@ fn append_children(handle: &Handle, dest: &mut NodeMut<'_, Node>) {
 #[derive(Debug, Clone, Copy)]
 pub struct ElementRef<'a>(NodeRef<'a, Node>);
 impl<'a> ElementRef<'a> {
-    fn wrap(node: NodeRef<'a, Node>) -> Option<Self> {
+    pub(crate) fn wrap(node: NodeRef<'a, Node>) -> Option<Self> {
         matches!(node.value(), Node::Element(_)).then_some(Self(node))
     }
     fn element(&self) -> &'a Element {

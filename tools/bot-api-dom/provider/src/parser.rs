@@ -114,6 +114,8 @@ fn parse_object(raw_object: RawObject) -> Result<Object> {
     let docs_link = raw_object.name.a_href().map(make_url_from_fragment)?;
     Ok(Object {
         name,
+        description_md: markdown_of_description(&raw_object.description),
+        description_links: links_of_description(&raw_object.description),
         description,
         data,
         docs_link,
@@ -129,6 +131,8 @@ fn parse_field(raw_field: RawField) -> Result<Field> {
     )?;
 
     Ok(Field {
+        description_md: markdown_of_element(&raw_field.description),
+        links: links_of_element(&raw_field.description),
         name: raw_field.name,
         kind,
         required,
@@ -147,6 +151,8 @@ fn parse_method(raw_method: RawMethod) -> Result<Method> {
         .map(parse_argument)
         .collect::<Result<_>>()?;
     Ok(Method {
+        description_md: markdown_of_description(&raw_method.description),
+        description_links: links_of_description(&raw_method.description),
         name,
         description: raw_method.description.plain_text(),
         args: MethodArgs::new(args),
@@ -162,6 +168,8 @@ fn parse_argument(raw_arg: RawArgument) -> Result<Argument> {
     )?;
     let required = parse_required(raw_arg.required)?;
     Ok(Argument {
+        description_md: markdown_of_element(&raw_arg.description),
+        links: links_of_element(&raw_arg.description),
         name: raw_arg.name,
         kind,
         required,
@@ -461,6 +469,8 @@ impl TypeParsingUnit<'_> {
 pub struct Object {
     pub name: String,
     pub description: String,
+    pub description_md: String,
+    pub description_links: Vec<DocLink>,
     pub data: ObjectData,
     pub docs_link: String,
 }
@@ -480,12 +490,16 @@ pub struct Field {
     pub kind: Type,
     pub required: bool,
     pub description: String,
+    pub description_md: String,
+    pub links: Vec<DocLink>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Method {
     pub name: String,
     pub description: String,
+    pub description_md: String,
+    pub description_links: Vec<DocLink>,
     pub args: MethodArgs,
     pub return_type: Type,
     pub docs_link: String,
@@ -519,6 +533,8 @@ pub struct Argument {
     pub kind: Type,
     pub required: bool,
     pub description: String,
+    pub description_md: String,
+    pub links: Vec<DocLink>,
 }
 
 impl Argument {
@@ -531,6 +547,72 @@ impl Argument {
 fn make_url_from_fragment(fragment: String) -> String {
     assert!(fragment.starts_with('#'));
     format!("{}{}", BOT_API_DOCS_URL, fragment)
+}
+
+/// A hyperlink inside a documented description: (link text, href as
+/// written in the document). Descriptions are otherwise plain text, so
+/// link targets must travel separately or doc generation loses them.
+pub type DocLink = (String, String);
+
+fn links_of_element(elem: &ElementRef) -> Vec<DocLink> {
+    elem.descendants()
+        .filter_map(ElementRef::wrap)
+        .filter_map(|e| {
+            let Node::Element(el) = e.value() else {
+                return None;
+            };
+            if el.name() != "a" {
+                return None;
+            }
+            let href = el.attr("href")?;
+            Some((e.plain_text(), href.to_string()))
+        })
+        .collect()
+}
+
+
+/// Markdown rendering of a description element: inline formatting is
+/// preserved (`<em>` -> `_x_`, `<strong>` -> `**x**`, `<code>` ->
+/// `` `x` ``, `<a>` -> `[x]`), text otherwise verbatim. This is the
+/// form doc generation consumes; `plain_text` remains for semantics.
+fn markdown_of(node: ego_tree::NodeRef<'_, Node>) -> String {
+    match node.value() {
+        Node::Text(text) => text.text.clone(),
+        Node::Element(elem) => {
+            let inner: String = node.children().map(markdown_of).collect();
+            match elem.name() {
+                "a" => format!("[{inner}]"),
+                "em" | "i" => format!("_{inner}_"),
+                "strong" | "b" => format!("**{inner}**"),
+                "code" => format!("`{inner}`"),
+                "br" => "\n".to_string(),
+                "img" => elem.attr("alt").unwrap_or("").to_string(),
+                _ => inner,
+            }
+        }
+        _ => String::new(),
+    }
+}
+
+fn markdown_of_element(elem: &ElementRef) -> String {
+    elem.children().map(markdown_of).collect()
+}
+
+fn markdown_of_description(description: &RawDescription) -> String {
+    description
+        .0
+        .iter()
+        .map(markdown_of_element)
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn links_of_description(description: &RawDescription) -> Vec<DocLink> {
+    description
+        .0
+        .iter()
+        .flat_map(links_of_element)
+        .collect()
 }
 
 trait RawDescriptionExt {

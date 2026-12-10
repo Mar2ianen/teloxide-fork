@@ -180,6 +180,40 @@ fn dom_base(ty: &Value) -> Type {
     }
 }
 
+/// Rebuild RON doc form from provider plain text + link targets:
+/// occurrences of link texts become `[text]`, targets absolutized
+/// against the Bot API docs URL (fragment hrefs), keyed by link text.
+fn doc_from(description: &str, links: &Value) -> Doc {
+    let mut md_links = BTreeMap::new();
+    let mut md = description.to_string();
+    let mut cursor = 0usize;
+    if let Some(items) = links.as_array() {
+        for link in items {
+            let text = link["text"].as_str().unwrap_or("");
+            let href = link["href"].as_str().unwrap_or("");
+            if text.is_empty() {
+                continue;
+            }
+            let absolute = if let Some(fragment) = href.strip_prefix('#') {
+                format!("https://core.telegram.org/bots/api#{fragment}")
+            } else {
+                href.to_string()
+            };
+            md_links.entry(text.to_string()).or_insert(absolute);
+            if md.contains(&format!("[{text}]")) {
+                continue;
+            }
+            if let Some(pos) = md[cursor..].find(text) {
+                let start = cursor + pos;
+                let wrapped = format!("[{text}]");
+                md.replace_range(start..start + text.len(), &wrapped);
+                cursor = start + wrapped.len();
+            }
+        }
+    }
+    Doc { md, md_links }
+}
+
 fn to_pascal(camel: &str) -> String {
     let mut out = String::new();
     for (i, c) in camel.chars().enumerate() {
@@ -287,10 +321,10 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
             params.push(Param {
                 name: pname,
                 ty,
-                descr: Doc {
-                    md: arg["description"].as_str().unwrap_or("").to_string(),
-                    md_links: BTreeMap::new(),
-                },
+                descr: doc_from(
+                    arg["description"].as_str().unwrap_or(""),
+                    &arg["links"],
+                ),
             });
         }
 
@@ -310,10 +344,10 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
         methods.push(Method {
             names: (name.clone(), to_pascal(&name), to_snake(&name)),
             return_ty,
-            doc: Doc {
-                md: method["description"].as_str().unwrap_or("").to_string(),
-                md_links: BTreeMap::new(),
-            },
+            doc: doc_from(
+                method["description"].as_str().unwrap_or(""),
+                &method["links"],
+            ),
             tg_doc: ov["tg_doc"]
                 .as_str()
                 .map(str::to_string)

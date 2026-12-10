@@ -81,13 +81,16 @@ covering newtypes and scalar widths, the 11 `patch_ty` entries,
 validation hooks, sibling markers, explicit multipart lists, and
 `tg_category`/`tg_doc`/`tg_categories`/`api_version`). The structural
 diff against the current file is pinned in `ron-candidate-drift.json`
-(989 entries) and enforced in CI by `tba-dom-ir ron-diff`. Residual
+(933 entries) and enforced in CI by `tba-dom-ir ron-diff`. Residual
 categories, all expected:
 
-- doc rendering: 746 `doc-md` + 183 `doc-links` — candidate docs are
-  provider plain text with empty `md_links`; RON docs carry bracket
-  link markup and hand edits. Closing this needs link targets in the
-  IR (provider sentence parts carry them today only as text).
+- doc rendering: 701 `doc-md` + 172 `doc-links` — IR now carries link
+  targets and a markdown rendering (`description_md`); measured:
+  plain-text+link-wrap (701) beats md-rendering (728) against the
+  hand-written RON docs, whose wording diverges from the current
+  HTML (e.g. `sendMessage.chat_id`). Adopting HTML docs changes
+  generated rustdoc text; that change is pinned here deliberately,
+  not forced to zero by per-doc overrides.
 - `patch_ty` applied by the candidate (6 param types differ from the
   pre-patch file exactly as `patch.rs` prescribes).
 - sibling encoding (11 methods only in current RON: 8 `*Inline`
@@ -109,7 +112,8 @@ categories, all expected:
 3. **schema.ron generation** — candidate generator implemented (see
    above); diff against current `schema.ron` in CI is pinned to the
    residual categories. Remaining to flip the source: doc link
-   targets in the IR (kills 929 of 989 residual entries) and an
+   targets in the IR landed (doc residual measured at 873 entries —
+   hand-edit wording variance, see above) and an
    explicit decision on sibling/`TargetMessage` destination encoding;
    then flip `codegen::schema::get` source behind the same diff gate.
 4. **Mirror deletion** — remove `custom_v2.json`/`schema.ron` only

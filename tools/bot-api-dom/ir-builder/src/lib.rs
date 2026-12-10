@@ -127,11 +127,22 @@ fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagn
     }
 }
 
+fn links_ir(links: &[(String, String)]) -> Value {
+    Value::Array(
+        links
+            .iter()
+            .map(|(text, href)| json!({"text": text, "href": href}))
+            .collect(),
+    )
+}
+
 fn field_ir(
     name: &str,
     kind: &Type,
     required: bool,
     description: &str,
+    description_md: &str,
+    links: &[(String, String)],
 ) -> Result<Value, Diagnostic> {
     let mut ty = type_ir(kind, description, true).map_err(|mut d| {
         if d.path.is_empty() {
@@ -147,6 +158,8 @@ fn field_ir(
     Ok(json!({
         "name": name,
         "required": required,
+        "links": links_ir(links),
+        "description_md": description_md,
         "type": ty,
         "description": description,
     }))
@@ -160,7 +173,7 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             ObjectData::Fields(fields) => {
                 let mut out = Vec::new();
                 for f in fields {
-                    out.push(field_ir(&f.name, &f.kind, f.required, &f.description).map_err(
+                    out.push(field_ir(&f.name, &f.kind, f.required, &f.description, &f.description_md, &f.links).map_err(
                         |mut d| {
                             d.path = format!(
                                 "/objects/{}/{}",
@@ -186,6 +199,8 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             "name": object.name,
             "kind": kind,
             "description": object.description,
+            "description_md": object.description_md,
+            "links": links_ir(&object.description_links),
             "docs_link": object.docs_link,
             "fields": fields,
             "elements": elements,
@@ -202,7 +217,7 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
         let mut arg_values = Vec::new();
         for arg in args {
             arg_values.push(
-                field_ir(&arg.name, &arg.kind, arg.required, &arg.description).map_err(
+                field_ir(&arg.name, &arg.kind, arg.required, &arg.description, &arg.description_md, &arg.links).map_err(
                     |mut d| {
                         d.path =
                             format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
@@ -221,6 +236,8 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
         methods.push(json!({
             "name": method.name,
             "description": method.description,
+            "description_md": method.description_md,
+            "links": links_ir(&method.description_links),
             "docs_link": method.docs_link,
             "return_type": return_type,
             "multipart": multipart,
@@ -655,7 +672,7 @@ pub fn strip_descriptions(value: &Value) -> Value {
         Value::Object(map) => {
             let mut out = Map::new();
             for (k, v) in map {
-                if k != "description" && k != "docs_link" {
+                if k != "description" && k != "description_md" && k != "docs_link" {
                     out.insert(k.clone(), strip_descriptions(v));
                 }
             }

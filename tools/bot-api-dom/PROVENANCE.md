@@ -3,17 +3,18 @@
 `provider/` in this directory is a byte copy of
 `research/dom-provider/provider/` at
 [Mar2ianen/tba-schema](https://github.com/Mar2ianen/tba-schema)
-`fix/dom-heading-whitespace@f31b8eabb9a9567d05602d72538075d79defe79f`.
+`fix/dom-heading-whitespace@09f643c1b655b458aa41efe49843263a2f2e7d22`.
 
 The canonical provenance record is `research/dom-provider/PROVENANCE.md`
 in that commit: upstream base `teloxide/tba-parser@b28b23b9…` (archive
 SHA-256 `e01c49a4…`), patches `tba-parser-projection` (`a8e42e98…`),
 `tba-no-markdown` (`4feeba79…`), `tba-typed-permissive` (`ed4f504e…`),
-heading-whitespace (`a999ed80…`), split-text-nodes (`2c4ca578…`),
+heading-whitespace (`a999ed80…`), split-text-nodes (`2c4ca578…`), doc-links (`f6689272…`),
+description-md (`d5940766…`),
 reconstruction via `scripts/prepare_tba_parser_provider.sh`, final
 `Cargo.lock` SHA-256 `4e4164bc…`. Provider Git tree
-`4ff3c58490e49d8cf7fbf4bdfaab5c8685f6a612` is identical in both repos.
-Predecessors: `312ab8f8` (tree `c00fdc89…`, heading-whitespace only),
+`c5f6fe667b46aa4c1598a609ccbbf1e225d17274` is identical in both repos.
+Predecessors: `f31b8eab` (tree `4ff3c584…`), `312ab8f8` (tree `c00fdc89…`),
 `be70b7b`.
 
 Verified here (2026-12-10) against the teloxide frozen snapshot

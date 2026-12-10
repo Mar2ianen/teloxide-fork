@@ -150,10 +150,6 @@ where
                 .transpose()
         })
     }
-
-    fn is_decode_error(&self, error: &Self::Error) -> bool {
-        matches!(error, SqliteStorageError::SerdeError(_))
-    }
 }
 
 async fn get_dialogue(
@@ -228,41 +224,5 @@ mod tests {
                 .unwrap();
         let dialogue: String = Json.deserialize(&stored).unwrap();
         assert_eq!(dialogue, "shared");
-    }
-
-    /// Decode classification for the `enter` safe-recovery gate (#188):
-    /// a corrupted stored row classifies as a decode error (fallback
-    /// write allowed), transport/not-found errors do not, and the
-    /// classification survives error erasure.
-    #[tokio::test]
-    async fn decode_errors_are_classified_including_through_erasure() {
-        let storage = SqliteStorage::open(":memory:", Json).await.unwrap();
-        storage.clone().update_dialogue(ChatId(1), String::from("ok")).await.unwrap();
-        sqlx::query("UPDATE teloxide_dialogues SET dialogue = ? WHERE chat_id = ?")
-            .bind(b"not json".to_vec())
-            .bind(1_i64)
-            .execute(&storage.pool)
-            .await
-            .unwrap();
-
-        let err: SqliteStorageError<serde_json::Error> =
-            <SqliteStorage<Json> as Storage<String>>::get_dialogue(storage.clone(), ChatId(1))
-                .await
-                .unwrap_err();
-        assert!(
-            <SqliteStorage<Json> as Storage<String>>::is_decode_error(&storage, &err),
-            "corrupt row is a decode error: {err:?}"
-        );
-        assert!(
-            !<SqliteStorage<Json> as Storage<String>>::is_decode_error(
-                &storage,
-                &SqliteStorageError::DialogueNotFound
-            ),
-            "not-found is not a decode error"
-        );
-
-        let erased = <SqliteStorage<Json> as Storage<String>>::erase(storage.clone());
-        let erased_err = erased.clone().get_dialogue(ChatId(1)).await.unwrap_err();
-        assert!(erased.is_decode_error(&erased_err), "classification survives erasure");
     }
 }

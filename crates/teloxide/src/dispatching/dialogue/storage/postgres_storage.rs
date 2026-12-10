@@ -153,10 +153,6 @@ where
                 .transpose()
         })
     }
-
-    fn is_decode_error(&self, error: &Self::Error) -> bool {
-        matches!(error, PostgresStorageError::SerdeError(_))
-    }
 }
 
 #[cfg(feature = "atomic-dialogue-storage")]

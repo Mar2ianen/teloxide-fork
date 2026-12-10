@@ -90,10 +90,6 @@ impl<D: Clone + Send + 'static> Storage<D> for FakeStorage<D> {
         })
     }
 
-    fn is_decode_error(&self, error: &Self::Error) -> bool {
-        matches!(error, FakeError::Decode)
-    }
-
     fn get_dialogue(self: Arc<Self>, _chat_id: ChatId) -> BoxFut<Result<Option<D>, Self::Error>> {
         Box::pin(async move {
             if self.fail_get.load(Ordering::Relaxed) {
@@ -218,28 +214,34 @@ async fn child_env_scenario() {
             assert!(result.is_continue(), "the handler must not run");
             assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
         }
-        // `default` with a recoverable *decode* read error (#188): a
-        // fresh default is stored and the same value is passed to the
-        // handler. (A transport read error in this mode no longer
-        // reaches the fallback write — see `default_unrecoverable`.)
-        "default_recoverable" => {
+        // `default` with a decode read error (#188 revised slice): no
+        // blind reset in this slice — the corrupt stored value is
+        // preserved, the handler does not run, and no default is
+        // constructed or written. Safe conditional recovery is a
+        // follow-up needing a conditional-write storage primitive.
+        "default_decode_no_reset" => {
             assert_eq!(std::env::var(ENV).ok().as_deref(), Some("default"));
             let storage = Arc::new(FakeStorage::<State> {
                 fail_get: AtomicBool::new(true),
                 fail_get_decode: AtomicBool::new(true),
+                stored: Mutex::new(Some(State(123))),
                 ..Default::default()
             });
             let seen: Seen<State> = Arc::default();
             let defaults_before = NEXT_DEFAULT.load(Ordering::Relaxed);
             let result = dispatch_enter(storage.clone(), seen.clone()).await;
-            assert!(result.is_break(), "the handler must run");
+            assert!(result.is_continue(), "the handler must not run");
+            assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
             assert_eq!(
                 NEXT_DEFAULT.load(Ordering::Relaxed) - defaults_before,
-                1,
-                "the recovery must construct exactly one default"
+                0,
+                "no default may be constructed for a dropped update"
             );
-            let passed = seen.lock().unwrap().clone().expect("the handler must see a state");
-            assert_eq!(passed, storage.stored().expect("the default must be stored"));
+            assert_eq!(
+                storage.stored(),
+                Some(State(123)),
+                "decode failure must not overwrite the stored value in this slice"
+            );
         }
         // `default` with an unrecoverable error (both read and write fail):
         // the failure is swallowed and the update is dropped.
@@ -290,7 +292,7 @@ fn in_child_process() -> bool {
 fn enter_dialogue_behaviour_on_storage_error() {
     run_scenario("unset", None);
     run_scenario("panic_value", Some("panic"));
-    run_scenario("default_recoverable", Some("default"));
+    run_scenario("default_decode_no_reset", Some("default"));
     run_scenario("default_unrecoverable", Some("default"));
     run_scenario("bogus", Some("bogus"));
 }

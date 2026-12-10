@@ -5,8 +5,6 @@ use std::{
 };
 
 use futures::{
-    future,
-    future::{ok, Ready},
     task::{Context, Poll},
     Future,
 };
@@ -38,7 +36,54 @@ use policy::{drop_disposition, invalidates_cache, MutationDisposition};
 #[derive(Clone, Debug)]
 pub struct CacheMe<B> {
     bot: B,
-    me: Arc<RwLock<Arc<OnceCell<Me>>>>,
+    me: Arc<RwLock<Arc<Generation>>>,
+}
+
+/// One cache generation: the cached `Me` plus single-flight state for
+/// coalescing concurrent cold misses. A new generation is installed on
+/// every invalidation; in-flight leaders of an old generation can only
+/// publish into their own (now unreferenced) generation.
+#[derive(Debug)]
+struct Generation {
+    me: OnceCell<Me>,
+    flight: std::sync::Mutex<Option<Arc<tokio::sync::Notify>>>,
+}
+
+impl Generation {
+    fn new() -> Self {
+        Self { me: OnceCell::new(), flight: std::sync::Mutex::new(None) }
+    }
+}
+
+/// RAII ownership of the in-flight slot for one generation. Clearing it
+/// (on completion or drop/cancellation) wakes waiters so one of them
+/// becomes the next leader instead of stranding on a dead leader.
+struct LeaderGuard {
+    generation: Arc<Generation>,
+    notify: Arc<tokio::sync::Notify>,
+    active: bool,
+}
+
+impl LeaderGuard {
+    fn finish(&mut self) {
+        if !self.active {
+            return;
+        }
+        self.active = false;
+        let mut flight =
+            self.generation.flight.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if flight.as_ref().is_some_and(|current| Arc::ptr_eq(current, &self.notify)) {
+            *flight = None;
+        }
+        drop(flight);
+        self.notify.notify_waiters();
+    }
+}
+
+impl Drop for LeaderGuard {
+    fn drop(&mut self) {
+        self.finish();
+    }
 }
 
 impl<B> CacheMe<B> {
@@ -48,7 +93,7 @@ impl<B> CacheMe<B> {
     ///
     /// [`RequesterExt::cache_me`]: crate::requests::RequesterExt::cache_me
     pub fn new(bot: B) -> CacheMe<B> {
-        Self { bot, me: Arc::new(RwLock::new(Arc::new(OnceCell::new()))) }
+        Self { bot, me: Arc::new(RwLock::new(Arc::new(Generation::new()))) }
     }
 
     /// Allows to access inner bot
@@ -69,8 +114,8 @@ impl<B> CacheMe<B> {
     /// Returns the previous cached response, if present.
     pub fn clear(&self) -> Option<Me> {
         let mut current = self.me.write().unwrap();
-        let previous = current.get().cloned();
-        *current = Arc::new(OnceCell::new());
+        let previous = current.me.get().cloned();
+        *current = Arc::new(Generation::new());
         previous
     }
 }
@@ -325,7 +370,7 @@ download_forward! {
 }
 
 #[must_use = "Requests are lazy and do nothing unless sent"]
-pub struct CachedMeRequest<R: Request<Payload = GetMe>>(R, Arc<RwLock<Arc<OnceCell<Me>>>>, GetMe);
+pub struct CachedMeRequest<R: Request<Payload = GetMe>>(R, Arc<RwLock<Arc<Generation>>>, GetMe);
 
 impl<R> Request for CachedMeRequest<R>
 where
@@ -338,21 +383,18 @@ where
     fn send(self) -> Self::Send {
         // Resolve the cache generation at send time, not when constructing
         // the lazy request. This also handles requests made before clear().
-        let cell = self.1.read().unwrap().clone();
-        let fut = match cell.get() {
-            Some(me) => future::Either::Left(ok(me.clone())),
-            None => future::Either::Right(Init(self.0.send(), cell)),
-        };
-        Send(fut)
+        let generation = self.1.read().unwrap().clone();
+        Send(CoalescedFetch { inner: Some(self.0.send()), generation, leader: None, waiter: None })
     }
 
     fn send_ref(&self) -> Self::SendRef {
-        let cell = self.1.read().unwrap().clone();
-        let fut = match cell.get() {
-            Some(me) => future::Either::Left(ok(me.clone())),
-            None => future::Either::Right(Init(self.0.send_ref(), cell)),
-        };
-        SendRef(fut)
+        let generation = self.1.read().unwrap().clone();
+        SendRef(CoalescedFetch {
+            inner: Some(self.0.send_ref()),
+            generation,
+            leader: None,
+            waiter: None,
+        })
     }
 }
 
@@ -396,7 +438,7 @@ impl<R: Request<Payload = GetMe>> IntoFuture for CachedMeRequest<R> {
 /// The adaptor cannot observe such late completions, so freshness after a
 /// cancelled mutation is best-effort, not guaranteed.
 #[must_use = "Requests are lazy and do nothing unless sent"]
-pub struct InvalidateMeRequest<R: Request>(R, Arc<RwLock<Arc<OnceCell<Me>>>>);
+pub struct InvalidateMeRequest<R: Request>(R, Arc<RwLock<Arc<Generation>>>);
 
 impl<R> Request for InvalidateMeRequest<R>
 where
@@ -448,7 +490,7 @@ where
 pub struct InvalidateOnSuccess<F> {
     #[pin]
     inner: F,
-    cache: Arc<RwLock<Arc<OnceCell<Me>>>>,
+    cache: Arc<RwLock<Arc<Generation>>>,
     // Plain bools, not Cell<bool>: Cell is not Sync, which would remove Sync
     // from this publicly named future where the inner future was Sync. The
     // fields are only accessed through the pin projection, which yields
@@ -493,8 +535,8 @@ where
 }
 
 /// Replaces the shared cache generation, dropping all cached responses.
-fn swap_generation(cache: &RwLock<Arc<OnceCell<Me>>>) {
-    *cache.write().unwrap() = Arc::new(OnceCell::new());
+fn swap_generation(cache: &RwLock<Arc<Generation>>) {
+    *cache.write().unwrap() = Arc::new(Generation::new());
 }
 
 #[pin_project::pinned_drop]
@@ -527,49 +569,193 @@ mod tests {
         // `Indeterminate` and invalidates the cache.
         assert!(invalidates_cache(MutationDisposition::Indeterminate));
     }
-}
+    #[tokio::test]
+    async fn coalesced_waiters_resolve_from_leader_result() {
+        use std::task::{Context, Poll};
 
-type ReadyMe<Err> = Ready<Result<Me, Err>>;
-
-#[pin_project::pin_project]
-pub struct Send<R: Request<Payload = GetMe>>(
-    #[pin] future::Either<ReadyMe<R::Err>, Init<R::Send, Me>>,
-);
-
-impl<R: Request<Payload = GetMe>> Future for Send<R> {
-    type Output = Result<Me, R::Err>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = self.project();
-        this.0.poll(cx)
-    }
-}
-
-#[pin_project::pin_project]
-pub struct SendRef<R: Request<Payload = GetMe>>(
-    #[pin] future::Either<ReadyMe<R::Err>, Init<R::SendRef, Me>>,
-);
-
-impl<R: Request<Payload = GetMe>> Future for SendRef<R> {
-    type Output = Result<Me, R::Err>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = self.project();
-        this.0.poll(cx)
-    }
-}
-
-#[pin_project::pin_project]
-struct Init<F, T>(#[pin] F, Arc<OnceCell<T>>);
-
-impl<F: Future<Output = Result<T, E>>, T: Clone, E> Future for Init<F, T> {
-    type Output = Result<T, E>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let this = self.project();
-        match this.0.poll(cx) {
-            Poll::Ready(Ok(ok)) => Poll::Ready(Ok(this.1.get_or_init(|| ok).clone())),
-            poll @ Poll::Ready(_) | poll @ Poll::Pending => poll,
+        fn me() -> Me {
+            serde_json::from_value(serde_json::json!({
+                "id": 42, "is_bot": true, "first_name": "Probe",
+                "can_join_groups": false, "can_read_all_group_messages": false,
+                "supports_inline_queries": false, "needs_inline_query_location": false,
+                "can_connect_to_business": false, "supports_guest_queries": false,
+                "supports_join_request_queries": false, "has_topics_enabled": false,
+                "allows_users_to_create_topics": false, "has_topic_sidebar": false,
+                "can_manage_bots": false, "has_main_web_app": false
+            }))
+            .unwrap()
         }
+
+        async fn leader_fetch(
+            rx: tokio::sync::oneshot::Receiver<Result<Me, String>>,
+        ) -> Result<Me, String> {
+            match rx.await {
+                Ok(result) => result,
+                Err(_) => Err("closed".to_owned()),
+            }
+        }
+
+        let generation = Arc::new(Generation::new());
+        let (tx, rx) = tokio::sync::oneshot::channel::<Result<Me, String>>();
+        let mut leader = Box::pin(CoalescedFetch {
+            inner: Some(leader_fetch(rx)),
+            generation: generation.clone(),
+            leader: None,
+            waiter: None,
+        });
+        let mut waiter = Box::pin(CoalescedFetch {
+            inner: Some(std::future::pending::<Result<Me, String>>()),
+            generation: generation.clone(),
+            leader: None,
+            waiter: None,
+        });
+        let waker = futures::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        assert!(matches!(leader.as_mut().poll(&mut cx), Poll::Pending));
+        assert!(matches!(waiter.as_mut().poll(&mut cx), Poll::Pending));
+        tx.send(Ok(me())).unwrap();
+        match leader.as_mut().poll(&mut cx) {
+            Poll::Ready(Ok(got)) => assert_eq!(got.id, UserId(42)),
+            other => panic!("leader not ready: {}", matches!(other, Poll::Pending)),
+        }
+        match waiter.as_mut().poll(&mut cx) {
+            Poll::Ready(Ok(got)) => assert_eq!(got.id, UserId(42)),
+            other => panic!("waiter not ready: {}", matches!(other, Poll::Pending)),
+        }
+    }
+}
+
+/// Single-flight fetch for one cache generation.
+///
+/// The first caller to find the generation unfilled becomes the leader
+/// and polls its inner request (no lock is held across the await).
+/// Other callers wait on the leader's `Notify` without starting their
+/// own requests. On leader success the value is published into the
+/// generation cell and every waiter resolves from it; on leader failure
+/// or cancellation (drop), the flight slot is released and a waiter
+/// becomes the next leader — errors are never shared (no `Clone` bound
+/// on the error type) and no waiter is stranded by a dead leader.
+/// Waiters that are cancelled simply stop waiting; the leader continues.
+#[pin_project::pin_project]
+struct CoalescedFetch<F> {
+    #[pin]
+    inner: Option<F>,
+    generation: Arc<Generation>,
+    leader: Option<LeaderGuard>,
+    /// Stored across polls while waiting: a `Notified` future created
+    /// locally inside `poll` and dropped at `Pending` would deregister
+    /// the waiter and lose the wakeup. Box-pinned, so the field itself
+    /// needs no pin projection.
+    waiter: Option<Pin<Box<dyn Future<Output = ()> + std::marker::Send>>>,
+}
+
+impl<F, E> Future for CoalescedFetch<F>
+where
+    F: Future<Output = Result<Me, E>>,
+{
+    type Output = Result<Me, E>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let this = self.project();
+        loop {
+            if this.leader.is_some() {
+                let Some(inner) = this.inner.as_pin_mut() else {
+                    // Leader without an inner future cannot happen: the
+                    // future is installed at construction and taken only
+                    // by leadership completion below.
+                    unreachable!("leader without inner fetch")
+                };
+                match inner.poll(cx) {
+                    Poll::Ready(Ok(me)) => {
+                        // Only this leader publishes, and only into its
+                        // own generation (a clear() meanwhile swaps in a
+                        // new generation for future callers).
+                        let _ = this.generation.me.set(me.clone());
+                        this.leader.as_mut().expect("leader").finish();
+                        return Poll::Ready(Ok(me));
+                    }
+                    Poll::Ready(Err(error)) => {
+                        this.leader.as_mut().expect("leader").finish();
+                        return Poll::Ready(Err(error));
+                    }
+                    Poll::Pending => return Poll::Pending,
+                }
+            }
+
+            if let Some(me) = this.generation.me.get() {
+                return Poll::Ready(Ok(me.clone()));
+            }
+
+            // Not the leader yet: claim leadership, or wait for the
+            // current leader without polling our own inner future.
+            let notify = {
+                let mut flight = this.generation.flight.lock().unwrap_or_else(|p| p.into_inner());
+                match &*flight {
+                    None => {
+                        let notify = Arc::new(tokio::sync::Notify::new());
+                        *flight = Some(Arc::clone(&notify));
+                        *this.leader = Some(LeaderGuard {
+                            generation: Arc::clone(this.generation),
+                            notify: Arc::clone(&notify),
+                            active: true,
+                        });
+                        drop(flight);
+                        continue;
+                    }
+                    Some(current) => Arc::clone(current),
+                }
+            };
+
+            // Register for wakeup before re-checking the cell, so a
+            // leader finishing between the check and the poll cannot be
+            // missed. The `Notified` future is stored across polls (see
+            // the `waiter` field).
+            if this.waiter.is_none() {
+                *this.waiter = Some(Box::pin(async move { notify.notified().await }));
+            }
+            match this.waiter.as_mut().expect("waiter just created").as_mut().poll(cx) {
+                Poll::Ready(()) => {
+                    *this.waiter = None;
+                    continue;
+                }
+                Poll::Pending => {
+                    // Completing between registration and this poll is
+                    // caught by the cell re-check; otherwise the stored
+                    // future carries our waker to the leader's notify.
+                    if let Some(me) = this.generation.me.get() {
+                        return Poll::Ready(Ok(me.clone()));
+                    }
+                    return Poll::Pending;
+                }
+            }
+        }
+    }
+}
+
+#[pin_project::pin_project]
+pub struct Send<R: Request<Payload = GetMe>>(#[pin] CoalescedFetch<R::Send>);
+
+impl<R> Future for Send<R>
+where
+    R: Request<Payload = GetMe>,
+{
+    type Output = Result<Me, R::Err>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.project().0.poll(cx)
+    }
+}
+
+#[pin_project::pin_project]
+pub struct SendRef<R: Request<Payload = GetMe>>(#[pin] CoalescedFetch<R::SendRef>);
+
+impl<R> Future for SendRef<R>
+where
+    R: Request<Payload = GetMe>,
+{
+    type Output = Result<Me, R::Err>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.project().0.poll(cx)
     }
 }

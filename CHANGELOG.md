@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- `CacheMe` coalesces concurrent cold `getMe` misses into a single
+  flight per cache generation (leader failure/cancellation hands
+  leadership to a waiter instead of stranding it).
 
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered

@@ -383,7 +383,8 @@ mod test {
             MessageEntity { kind: MEK::Blockquote, offset: 0, length: 4 },
         ];
         let render = Renderer::new(text, &entities);
-        // Overlapping ranges keep the renderer's existing tag-order
+        // Adjacent ranges (the second starts where the first ends in
+        // UTF-16 units) keep the renderer's existing tag-order
         // behavior; the scan change only affects how newline offsets
         // are located, not ordering.
         assert_eq!(render.as_html(), "<blockquote>😀a\n</blockquote><blockquote>b\nc</blockquote>");
@@ -453,5 +454,63 @@ mod test {
             "[link](https://example.com/a\\)?x=1&y=2) \
              ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
         );
+    }
+
+    #[test]
+    fn blockquote_newline_selection_matches_skip_take_oracle() {
+        // Independent oracle: the pre-optimization per-quote selection
+        // (skip/take over UTF-16 units). Every bounded range — including
+        // zero-length, out-of-bounds offsets/lengths, endpoints exactly
+        // on newlines, unsorted and overlapping entity sets, and both
+        // quote kinds — must select identical mid-newline offsets.
+        fn oracle_offsets(text: &str, offset: usize, length: usize) -> Vec<usize> {
+            text.encode_utf16()
+                .enumerate()
+                .skip(offset)
+                .take(length)
+                .filter_map(|(o, unit)| (unit == u16::from(b'\n')).then_some(o + 1))
+                .collect()
+        }
+
+        fn selected(renderer: &Renderer<'_>, index: usize) -> Vec<usize> {
+            renderer
+                .tags
+                .iter()
+                .filter(|tag| tag.place == Place::MidNewLine && tag.index == index)
+                .map(|tag| tag.offset)
+                .collect()
+        }
+
+        for text in ["a\nb\n", "😀a\nb", "\n\n", "no newlines", "é\n😀\nx\n", ""] {
+            let utf16_len = text.encode_utf16().count();
+            for offset in 0..=(utf16_len + 2) {
+                for length in 0..=(utf16_len + 2) {
+                    for kind in [MEK::Blockquote, MEK::ExpandableBlockquote] {
+                        let entities = [MessageEntity { kind: kind.clone(), offset, length }];
+                        let renderer = Renderer::new(text, &entities);
+                        assert_eq!(
+                            selected(&renderer, 0),
+                            oracle_offsets(text, offset, length),
+                            "text={text:?} offset={offset} length={length} kind={kind:?}"
+                        );
+                    }
+                }
+            }
+
+            // Unsorted + overlapping multi-quote sets.
+            let entities = [
+                MessageEntity { kind: MEK::Blockquote, offset: utf16_len, length: 1 },
+                MessageEntity { kind: MEK::ExpandableBlockquote, offset: 0, length: utf16_len },
+                MessageEntity { kind: MEK::Blockquote, offset: 1, length: 1 },
+            ];
+            let renderer = Renderer::new(text, &entities);
+            for (index, entity) in entities.iter().enumerate() {
+                let mut expected = oracle_offsets(text, entity.offset, entity.length);
+                let mut actual = selected(&renderer, index);
+                expected.sort_unstable();
+                actual.sort_unstable();
+                assert_eq!(actual, expected, "text={text:?} entity={index}");
+            }
+        }
     }
 }

@@ -107,6 +107,70 @@ async fn multipart_hint_does_not_override_client_timeout() {
 }
 
 #[tokio::test]
+async fn default_client_not_shortened_by_zero_hint() {
+    let (url, server) = delayed_server("[]");
+    // Default client (17s total timeout): a zero poll hint must not
+    // impose a zero deadline — the response arriving after 2s is
+    // delivered.
+    let bot = Bot::new("123:test").set_api_url(url);
+
+    let start = Instant::now();
+    let result = bot.get_updates().timeout(0).send().await;
+    assert!(result.is_ok(), "default client governs, got {result:?}");
+    assert!(
+        start.elapsed() >= Duration::from_millis(1900),
+        "waited for the delayed response: {:?}",
+        start.elapsed()
+    );
+
+    server.join().unwrap();
+}
+
+#[tokio::test]
+async fn absent_hint_json_uses_client_timeout() {
+    let (url, server) = delayed_server("[]");
+    let bot = bot_with_short_client(url);
+
+    // No `timeout` field configured: the hint is absent (`None`).
+    let start = Instant::now();
+    let result = bot.get_updates().send().await;
+    assert!(result.is_err(), "expected client timeout, got {result:?}");
+    assert!(start.elapsed() < Duration::from_secs(1), "elapsed {:?}", start.elapsed());
+
+    server.join().unwrap();
+}
+
+#[derive(Serialize)]
+struct NoHintMultipart {
+    value: String,
+}
+
+impl Payload for NoHintMultipart {
+    const NAME: &'static str = "noHintMultipart";
+    type Output = True;
+    // No `timeout_hint` override: the hint defaults to `None`.
+}
+
+impl MultipartPayload for NoHintMultipart {
+    fn copy_files(&self, _into: &mut dyn FnMut(teloxide_core::types::InputFile)) {}
+    fn move_files(&mut self, _into: &mut dyn FnMut(teloxide_core::types::InputFile)) {}
+}
+
+#[tokio::test]
+async fn absent_hint_multipart_uses_client_timeout() {
+    let (url, server) = delayed_server("true");
+    let bot = bot_with_short_client(url);
+
+    let request = MultipartRequest::new(bot, NoHintMultipart { value: "x".to_owned() });
+    let start = Instant::now();
+    let result = request.send().await;
+    assert!(result.is_err(), "expected client timeout, got {result:?}");
+    assert!(start.elapsed() < Duration::from_secs(1), "elapsed {:?}", start.elapsed());
+
+    server.join().unwrap();
+}
+
+#[tokio::test]
 async fn in_flight_request_cancels_without_waiting_for_hint() {
     let (url, server) = delayed_server("[]");
     let client = reqwest::Client::builder().timeout(Duration::from_secs(30)).build().unwrap();

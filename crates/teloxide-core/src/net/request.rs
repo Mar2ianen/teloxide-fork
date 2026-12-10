@@ -55,7 +55,6 @@ where
     // for the precedence contract). Kept as a parameter so a future
     // per-request-deadline policy can be implemented without plumbing
     // changes through `Bot::execute_*`.
-    let _ = _timeout_hint;
 
     let response = client.execute(request).await?;
 
@@ -97,7 +96,6 @@ where
     // for the precedence contract). Kept as a parameter so a future
     // per-request-deadline policy can be implemented without plumbing
     // changes through `Bot::execute_*`.
-    let _ = _timeout_hint;
 
     let response = client.execute(request).await?;
 

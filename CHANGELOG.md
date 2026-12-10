@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Render tag capacity estimation and DateTime writers no longer
+  allocate temporary numeric strings (allocation-free decimal length,
+  direct `fmt::Write` into the output buffer).
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

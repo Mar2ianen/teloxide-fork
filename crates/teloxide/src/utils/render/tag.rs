@@ -150,6 +150,16 @@ pub struct TagWriter {
     pub escape_text_fn: fn(&str) -> String,
 }
 
+/// Decimal length (including sign) of an `i64`, allocation-free.
+/// Used only for capacity estimation; `unsigned_abs` keeps `i64::MIN`
+/// on the non-panicking path.
+fn decimal_len_i64(value: i64) -> usize {
+    if value == 0 {
+        return 1;
+    }
+    usize::from(value < 0) + value.unsigned_abs().ilog10() as usize + 1
+}
+
 impl TagWriter {
     pub fn get_extra_size_for_tags(&self, tags: &[Tag]) -> usize {
         tags.iter()
@@ -194,7 +204,7 @@ impl TagWriter {
                     Place::End => self.custom_emoji.middle.len() + self.custom_emoji.end.len(),
                 },
                 Kind::DateTime { unix_time, date_time_format } => {
-                    64 + unix_time.to_string().len() + date_time_format.map_or(0, str::len)
+                    64 + decimal_len_i64(unix_time) + date_time_format.map_or(0, str::len)
                 }
             })
             .sum()

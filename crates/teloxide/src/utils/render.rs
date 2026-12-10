@@ -427,4 +427,30 @@ mod test {
              ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
         );
     }
+
+    #[test]
+    fn datetime_renders_negative_and_extreme_timestamps_exactly() {
+        // Capacity estimation and both writers must handle the full i64
+        // range (including i64::MIN) without temporary strings affecting
+        // the emitted markup.
+        for unix_time in [0_i64, -1, 1_647_531_900, i64::MIN, i64::MAX] {
+            let text = "t";
+            let entities = [MessageEntity {
+                kind: MEK::DateTime { unix_time: Some(unix_time), date_time_format: None },
+                offset: 0,
+                length: 1,
+            }];
+            let renderer = Renderer::new(text, &entities);
+            assert_eq!(
+                renderer.as_html(),
+                format!("<tg-time unix=\"{unix_time}\">t</tg-time>"),
+                "{unix_time}"
+            );
+            assert_eq!(
+                renderer.as_markdown(),
+                format!("![t](tg://time?unix={unix_time})"),
+                "{unix_time}"
+            );
+        }
+    }
 }

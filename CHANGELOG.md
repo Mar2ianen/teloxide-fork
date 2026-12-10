@@ -29,7 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
-
+- `StickerKind::Mask`/`CustomEmoji` variant fields are now `Option`\n  (Bot API 10.5 marks them optional), so stickers omitting them\n  decode instead of failing the whole object (**breaking**).\n
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies

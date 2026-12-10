@@ -218,6 +218,12 @@ jobs:
       - name: Fuzz UTF-16 message entities
         working-directory: fuzz
         run: cargo +nightly fuzz run message_entity_utf16 target/message_entity_utf16-inputs -- -max_total_time=60 -max_len=16384
+      - name: Fuzz Telegram reply and forward semantics
+        working-directory: fuzz
+        run: |
+          mkdir -p target/telegram-context-inputs
+          cp -a seeds/telegram_context/. target/telegram-context-inputs/
+          cargo +nightly fuzz run telegram_context target/telegram-context-inputs -- -max_total_time=40 -max_len=512
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: failure()
         with:

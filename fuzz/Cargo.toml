@@ -33,4 +33,11 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "telegram_context"
+path = "fuzz_targets/telegram_context.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

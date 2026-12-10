@@ -133,6 +133,41 @@ conflict with manual `MultipartPayload` impls, E0119).
    artifact behind the CI re-emission gate. Breaking Rust changes
    from step 1 are registered on #357.
 
+## Accepted checker limits (formal)
+
+The pinned `RemoveObjectFromChecking`/`IgnoreObjectField` exceptions
+for enum-shaped objects are **accepted** as the replacement-era
+baseline, by maintainer direction in this goal. Rationale: the legacy
+checker's oneOf handling panics on untagged enums whose variants
+carry const bool/string discriminators or an `Unknown` fallback;
+fixing that checker is separate work from the source swap, and the
+element objects are still checked individually:
+
+- `Link`, `InputMediaLink`: enum-variant models
+  (`StoryAreaType::Link`, `InputPollOptionMedia::Link`), no standalone
+  struct to check.
+- `BotSubscriptionUpdated`: string enum with `Unknown(String)`
+  fallback; mixed schemars variant types panic the legacy checker.
+- `RichText`, `RichBlock`, `InputRichBlock`: untagged unions with
+  const-bool variant fields; `RichText*`/`RichBlock*` element objects
+  are checked individually.
+- `InputRichMessageMedia.media`: ignored field; modelled as the
+  `InputRichMessageMediaContent` untagged content enum.
+
+These pins are data in the generator template exceptions; removing
+one without its fix re-fails `test_rust_objects` loudly (compile or
+panic), never silently. Revisit only alongside a checker rewrite.
+
+## Toolchain / MSRV declaration
+
+- Provider snapshot (`tba-parser` fork, edition 2018, no
+  `rust-toolchain.toml` by design): builds and tests verified on
+  rustc 1.85.1, 1.88, nightly-2025-06-12 (CI), stable 1.100.1, and
+  nightly 1.102.0. Declared floor: **1.85** (workspace MSRV).
+- `tba-dom-ir` (ir-builder): `rust-version = "1.85"` in its manifest;
+  same verified set. CI runs it on nightly-2025-06-12 (the `fmt` job
+  toolchain) via the DOM lane step.
+
 ## Remaining blockers / not verified
 
 - Rust-type lowering exceptions (renames, ignored fields, discriminator
@@ -144,5 +179,6 @@ conflict with manual `MultipartPayload` impls, E0119).
   out of scope for the payloads replacement.
 - Provider governance: P0-07 (tba-schema) still open; the snapshot is
   research-pinned, not an approved production dependency.
-- MSRV/toolchain: ir-builder builds on the CI nightly; no MSRV claim.
+- MSRV/toolchain: declared above (floor 1.85, verified set listed);
+  not yet exercised by a dedicated MSRV CI job.
 - Live behavior and C++ server semantics were not tested.

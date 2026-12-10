@@ -339,7 +339,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                 continue;
             }
             let required = arg["required"] == Value::Bool(true);
-            let mut ty = ov["param_ty"]
+            let ty = ov["param_ty"]
                 .get(&pname)
                 .and_then(Value::as_str)
                 .map(parse_type_expr)

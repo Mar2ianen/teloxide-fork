@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- Documented timeout precedence: the HTTP client timeout governs the
+  bundled transports; `Payload::timeout_hint` is advisory and currently
+  not acted on (no behavior change) — see #404 inventory.
 
 - Clarified Bot API 10.5 callback modes and added fixtures for callback
   field presence and documented Dice/BackgroundFill constraints.

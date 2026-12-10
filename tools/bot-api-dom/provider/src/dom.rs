@@ -79,19 +79,39 @@ impl Html {
 }
 
 fn append_children(handle: &Handle, dest: &mut NodeMut<'_, Node>) {
+    // Text nodes separated only by non-element nodes (comments, PIs,
+    // doctype) are one logical text run: HTML comments do not change
+    // textContent, so they must not split words for downstream parsers.
+    // Other nodes carry no text and no consumer distinguishes them, so
+    // they are not materialized in this tree at all.
+    let mut last_was_text = false;
     for child in handle.children.borrow().iter() {
-        let node = match &child.data {
-            NodeData::Element { name, attrs, .. } => Node::Element(Element {
-                tag: name.local.to_string(),
-                attrs: attrs.borrow().clone(),
-            }),
-            NodeData::Text { contents } => Node::Text(Text {
-                text: contents.borrow().to_string(),
-            }),
-            _ => Node::Other,
-        };
-        let mut dest_child = dest.append(node);
-        append_children(child, &mut dest_child);
+        match &child.data {
+            NodeData::Element { name, attrs, .. } => {
+                let node = Node::Element(Element {
+                    tag: name.local.to_string(),
+                    attrs: attrs.borrow().clone(),
+                });
+                let mut dest_child = dest.append(node);
+                append_children(child, &mut dest_child);
+                last_was_text = false;
+            }
+            NodeData::Text { contents } => {
+                if last_was_text {
+                    if let Some(mut prev) = dest.last_child() {
+                        if let Node::Text(text) = prev.value() {
+                            text.text.push_str(&contents.borrow());
+                        }
+                    }
+                } else {
+                    dest.append(Node::Text(Text {
+                        text: contents.borrow().to_string(),
+                    }));
+                }
+                last_was_text = true;
+            }
+            _ => {}
+        }
     }
 }
 

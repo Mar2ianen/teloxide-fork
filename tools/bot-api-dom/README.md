@@ -16,7 +16,7 @@ those are teloxide-mirror debt, listed in
   (html5ever DOM adapter + extractor/parser/semantics). Source of truth is
   [Mar2ianen/tba-schema](https://github.com/Mar2ianen/tba-schema) branch
   `fix/dom-heading-whitespace`, commit
-  `312ab8f85fb63c1f086d7b57d018033735b58dec`, directory
+  `f31b8eabb9a9567d05602d72538075d79defe79f`, directory
   `research/dom-provider/provider/`. See `PROVENANCE.md` in this directory
   for reconstruction from `teloxide/tba-parser@b28b23b9` plus the pinned
   first-party patches. This is a research snapshot; P0-07 in tba-schema is

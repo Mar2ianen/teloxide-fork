@@ -2003,4 +2003,118 @@ fn test_rust_objects() {
         }
         panic!("custom_v2.json does not match the rust types. The errors are:\n\n{errors_string}",);
     }
+
+    check_dom_ir_subset();
+}
+
+// ---- Parallel DOM-IR subset check (Bot API 10.5 DOM lane) ----
+//
+// Runs inside test_rust_objects alongside the legacy custom_v2.json
+// check; neither replaces the other yet. The subset is chosen where
+// the two pictures are known to diverge on the frozen 10.5 snapshot:
+//   * Video.qualities, ReplyParameters.poll_option_id, BotCommand.is_ephemeral,
+//     ChatJoinRequest.query_id are documented in the HTML and present in the
+//     DOM IR, but absent from the legacy mirror, so the old check cannot see
+//     them at all.
+//   * BotFullInfo.is_bot is a `True` type cell in HTML: DOM IR carries
+//     const:true + required. Rust exposes a plain bool (known #250 gap, pinned
+//     in tools/bot-api-dom); this check asserts the IR side only and does not
+//     re-litigate the Rust shape here.
+//   * User.is_bot is a plain Boolean (contrast with the row above) and
+//     ChecklistTask.completed_by_chat is present in all three sources.
+
+fn dom_ir_subset_wire(ty: &serde_json::Value) -> String {
+    match ty.get("kind").and_then(serde_json::Value::as_str) {
+        Some("bool") => {
+            if ty.get("const") == Some(&serde_json::Value::Bool(true)) {
+                "True".to_owned()
+            } else {
+                "Boolean".to_owned()
+            }
+        }
+        Some("string") => "String".to_owned(),
+        Some("integer") => "Integer".to_owned(),
+        Some("float") => "Float".to_owned(),
+        Some("reference") => ty["name"].as_str().unwrap_or("?").to_owned(),
+        Some("array") => format!("Array of {}", dom_ir_subset_wire(&ty["items"])),
+        Some("or") => ty["items"]
+            .as_array()
+            .map(|items| items.iter().map(dom_ir_subset_wire).collect::<Vec<_>>().join(" or "))
+            .unwrap_or_default(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn check_dom_ir_subset_on(ir: &serde_json::Value) -> Result<(), String> {
+    // (object, field, required, wire type in the frozen HTML table)
+    const EXPECTED: &[(&str, &str, bool, &str)] = &[
+        ("BotFullInfo", "is_bot", true, "True"),
+        ("User", "is_bot", true, "Boolean"),
+        ("User", "is_premium", false, "True"),
+        ("Video", "qualities", false, "Array of VideoQuality"),
+        ("ReplyParameters", "poll_option_id", false, "String"),
+        ("BotCommand", "is_ephemeral", false, "Boolean"),
+        ("ChatJoinRequest", "query_id", false, "String"),
+        ("ChecklistTask", "completed_by_chat", false, "Chat"),
+    ];
+    let objects = ir["objects"].as_array().ok_or("DOM IR: objects array missing")?;
+    for &(object, field, required, wire) in EXPECTED {
+        let obj = objects
+            .iter()
+            .find(|o| o["name"] == object)
+            .ok_or_else(|| format!("DOM IR missing object {object}"))?;
+        let found = obj["fields"]
+            .as_array()
+            .and_then(|fields| fields.iter().find(|f| f["name"] == field))
+            .ok_or_else(|| format!("DOM IR missing documented field {object}.{field}"))?;
+        if found["required"] != required {
+            return Err(format!(
+                "DOM IR {object}.{field}: required={} != documented {required}",
+                found["required"]
+            ));
+        }
+        let actual = dom_ir_subset_wire(&found["type"]);
+        if actual != wire {
+            return Err(format!("DOM IR {object}.{field}: type {actual} != documented {wire}"));
+        }
+    }
+    Ok(())
+}
+
+fn dom_ir() -> serde_json::Value {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tools/bot-api-dom/expected-ir.json");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    serde_json::from_str(&text).expect("DOM IR golden parses")
+}
+
+fn check_dom_ir_subset() {
+    if let Err(error) = check_dom_ir_subset_on(&dom_ir()) {
+        panic!("DOM IR subset check failed: {error}");
+    }
+}
+
+#[test]
+fn dom_subset_rejects_deleted_required_field() {
+    // Deleting a documented required field must fail the NEW check
+    // specifically, on the IR it actually reads.
+    let mut ir = dom_ir();
+    for object in ir["objects"].as_array_mut().unwrap() {
+        if object["name"] == "BotFullInfo" {
+            object["fields"].as_array_mut().unwrap().retain(|f| f["name"] != "is_bot");
+        }
+    }
+    assert!(check_dom_ir_subset_on(&ir).is_err());
+}
+
+#[test]
+fn dom_subset_rejects_deleted_optional_field() {
+    let mut ir = dom_ir();
+    for object in ir["objects"].as_array_mut().unwrap() {
+        if object["name"] == "Video" {
+            object["fields"].as_array_mut().unwrap().retain(|f| f["name"] != "qualities");
+        }
+    }
+    assert!(check_dom_ir_subset_on(&ir).is_err());
 }

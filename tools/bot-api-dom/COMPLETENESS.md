@@ -126,9 +126,70 @@ Synthetic mini-documents, classes separated:
 
 On the frozen Teloxide snapshot, three full-document mutations each pad
 636 headings with ASCII whitespace, NBSP or an inline wrapper. The IR must
-match exactly after ignoring the input hash. This is separate from the
-pilot #2 corpus (14 full-document inputs), which remains not replayed for
-the DOM lane.
+match exactly after ignoring the input hash.
+
+Pilot #2 corpus replayed on its own pinned snapshot (`f3539380…`, seed
+137, scored with pilot `integrity.normalize/differences` against the
+lane's own baseline; provider at tba-schema PR #4 `f31b8eab`):
+
+| Case | Tier | DOM result |
+| --- | --- | --- |
+| base | baseline | correct |
+| html-entities | equivalent | correct |
+| split-text-nodes | equivalent | correct (was explicit rejection; fixed by text-run merge, regression `provider/tests/split_text_nodes.rs`) |
+| attribute-layout | equivalent | correct |
+| ascii-return-layout | equivalent | correct |
+| nbsp-return-gap | equivalent | correct |
+| unicode-return-gap | equivalent | correct |
+| nested-inline-return | equivalent | correct |
+| unordered-scalar-union | equivalent | correct |
+| lexical-combination | equivalent | correct (same split-text fix) |
+| return-layout-combination | equivalent | correct |
+| return-punctuation | heuristic | correct |
+| return-paraphrase | heuristic | heuristic_difference (7 conditional returns; separate review, not in the equivalent gate) |
+| return-punctuation-and-layout | heuristic | correct |
+
+Equivalent tier: 10/10 correct, zero silent corruption, zero crashes.
+Snapshots `f3539380…` (pilot) and `2d8be93c…` (teloxide golden) were
+never mixed: the pilot replay used only the pilot bytes.
+
+## Parallel DOM-IR subset check inside test_rust_objects
+
+`test_rust_objects` now also runs `check_dom_ir_subset()` (template in
+`rust_types_check_codegen.rs`, regenerated into
+`rust_types_check_tests.rs`) over 8 documented fields in 7 objects:
+`BotFullInfo.is_bot`, `User.is_bot`, `User.is_premium`,
+`Video.qualities`, `ReplyParameters.poll_option_id`,
+`BotCommand.is_ephemeral`, `ChatJoinRequest.query_id`,
+`ChecklistTask.completed_by_chat`. Legacy check runs first and is
+unchanged; the DOM check reads `expected-ir.json` and asserts presence
+of required **and** optional fields, requiredness, and wire type
+(`True` vs `Boolean` included).
+
+Divergences in this subset, each explained:
+
+- `Video.qualities`, `ReplyParameters.poll_option_id`,
+  `BotCommand.is_ephemeral`, `ChatJoinRequest.query_id`: documented and
+  present in DOM IR, absent from the legacy `custom_v2.json` mirror —
+  the old check structurally cannot report them (mirror lag, part of
+  the 196-entry debt list; not a parser finding).
+- `BotFullInfo.is_bot`: HTML `True` cell → DOM `const:true`+required;
+  mirror carries `Boolean+default:true`; Rust `User.is_bot` is plain
+  `bool`. The subset check pins the IR side; the Rust gap stays the
+  known #250 debt (`W_RUST_LITERAL_GAP`), not re-litigated here.
+- `User.is_bot` (`Boolean`, required) is the deliberate contrast case
+  proving `True`≠`Boolean` in the same table.
+- `ChecklistTask.completed_by_chat`: present in HTML, DOM IR, mirror,
+  and Rust — no divergence.
+
+Sensitivity proof: unit tests `dom_subset_rejects_deleted_required_field`
+and `dom_subset_rejects_deleted_optional_field` mutate the loaded IR in
+memory and require the subset checker to fail. End-to-end: deleting
+`BotFullInfo.is_bot` from `expected-ir.json` makes `test_rust_objects`
+fail with `DOM IR subset check failed: DOM IR missing documented field
+BotFullInfo.is_bot`; the golden was restored byte-identical
+(`d834768d…`) and the test passes again. Other readers (`schema.ron`
+method generation) and all pre-existing gates are untouched.
 
 ## Lowering spot-check (real generated code)
 
@@ -145,6 +206,8 @@ whose other reader (`schema.ron`) is inventoried in
 
 ## Boundary / not verified
 
+- `test_rust_objects` DOM check covers only the 8-field subset above;
+  replacing the mirror reader for all 426 objects remains follow-up.
 - Live Telegram behavior; C++ server semantics for contested facts.
 - The 196 legacy mirror discrepancies as Rust impact (per-field Rust
   lowering audit is follow-up work).

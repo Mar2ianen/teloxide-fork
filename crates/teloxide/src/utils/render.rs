@@ -66,6 +66,20 @@ impl<'a> Renderer<'a> {
         let mut tags = Vec::with_capacity(needed_size);
         let mut passthrough_entities = Vec::new();
 
+        // Newline boundaries (UTF-16 offset just past each `\n`) are
+        // computed in one pass, only when a blockquote needs them, and
+        // sliced per quote by binary search — rescanning the text prefix
+        // for every quote is quadratic for quotes near the end (#166).
+        let newline_offsets: Option<Vec<usize>> = entities
+            .iter()
+            .any(|entity| matches!(entity.kind, MEK::Blockquote | MEK::ExpandableBlockquote))
+            .then(|| {
+                text.encode_utf16()
+                    .enumerate()
+                    .filter_map(|(offset, unit)| (unit == u16::from(b'\n')).then_some(offset + 1))
+                    .collect()
+            });
+
         for (index, entity) in entities.iter().enumerate() {
             let kind = match &entity.kind {
                 MEK::Bold => Kind::Bold,
@@ -95,15 +109,12 @@ impl<'a> Renderer<'a> {
             tags.push(Tag::start(kind.clone(), entity.offset, index));
 
             if matches!(kind, Kind::Blockquote | Kind::ExpandableBlockquote) {
-                let new_line_offsets = text
-                    .encode_utf16()
-                    .enumerate()
-                    .skip(entity.offset)
-                    .take(entity.length)
-                    .filter_map(|(offset, unit)| (unit == u16::from(b'\n')).then_some(offset + 1));
-
-                for new_line_offset in new_line_offsets {
-                    tags.push(Tag::mid_new_line(kind.clone(), new_line_offset, index));
+                let newlines = newline_offsets.as_deref().unwrap_or(&[]);
+                let range_end = entity.offset.saturating_add(entity.length);
+                let start = newlines.partition_point(|&off| off <= entity.offset);
+                let end = newlines.partition_point(|&off| off <= range_end);
+                for new_line_offset in &newlines[start..end] {
+                    tags.push(Tag::mid_new_line(kind.clone(), *new_line_offset, index));
                 }
             }
 
@@ -360,6 +371,22 @@ mod test {
 
         assert_eq!(render.as_html(), "<blockquote>😀a\nb</blockquote>");
         assert_eq!(render.as_markdown(), "**>😀a\n>b");
+    }
+
+    #[test]
+    fn blockquote_newlines_found_for_unsorted_and_adjacent_quotes() {
+        // Entities may arrive unsorted; newline boundaries are sliced
+        // per quote range, so order in the slice does not matter.
+        let text = "😀a\nb\nc";
+        let entities = vec![
+            MessageEntity { kind: MEK::Blockquote, offset: 4, length: 3 },
+            MessageEntity { kind: MEK::Blockquote, offset: 0, length: 4 },
+        ];
+        let render = Renderer::new(text, &entities);
+        // Overlapping ranges keep the renderer's existing tag-order
+        // behavior; the scan change only affects how newline offsets
+        // are located, not ordering.
+        assert_eq!(render.as_html(), "<blockquote>😀a\n</blockquote><blockquote>b\nc</blockquote>");
     }
 
     #[test]

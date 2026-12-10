@@ -54,3 +54,90 @@ pub struct BackgroundFillFreeformGradient {
     /// gradient in the RGB24 format
     pub colors: Vec<Rgb>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Dependent-domain fixtures (#259), provenance: frozen Bot API
+    /// 10.5 `docs/bot-api-10.5/api.html.gz`, sections
+    /// "BackgroundFillGradient" (`rotation_angle`: "Clockwise rotation
+    /// angle of the background fill in degrees; 0-359") and
+    /// "BackgroundFillFreeformGradient" (`colors`: "A list of the 3 or
+    /// 4 base colors ... in the RGB24 format").
+    ///
+    /// Runtime boundary: background fills arrive in incoming updates;
+    /// and the ranges are semantic — structural
+    /// decoding tolerates out-of-range values (pinned below) instead
+    /// of rejecting forward-compatible updates. The current codegen
+    /// IR does not represent numeric ranges or collection-length
+    /// constraints, so these fixtures are the manual record for
+    /// future IR/validation tooling.
+    #[test]
+    fn gradient_rotation_angle_boundaries() {
+        for angle in [0_u32, 1, 180, 359] {
+            let json = format!(
+                r#"{{"type":"gradient","top_color":16711680,"bottom_color":255,"rotation_angle":{angle}}}"#
+            );
+            let fill: BackgroundFill = serde_json::from_str(&json).unwrap();
+            match fill {
+                BackgroundFill::Gradient(gradient) => {
+                    assert_eq!(gradient.rotation_angle as u32, angle, "{json}");
+                }
+                other => panic!("expected gradient, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn gradient_out_of_range_rotation_decodes_structurally() {
+        for angle in [360_u32, 65_535] {
+            let json = format!(
+                r#"{{"type":"gradient","top_color":0,"bottom_color":0,"rotation_angle":{angle}}}"#
+            );
+            let fill: BackgroundFill = serde_json::from_str(&json).unwrap();
+            match fill {
+                BackgroundFill::Gradient(gradient) => {
+                    assert_eq!(gradient.rotation_angle as u32, angle, "{json}");
+                }
+                other => panic!("expected gradient, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn freeform_gradient_color_count_boundaries() {
+        for count in [3_usize, 4] {
+            let colors: Vec<u32> = (0..count as u32).map(|i| i * 1000).collect();
+            let json = format!(
+                r#"{{"type":"freeform_gradient","colors":{}}}"#,
+                serde_json::to_string(&colors).unwrap()
+            );
+            let fill: BackgroundFill = serde_json::from_str(&json).unwrap();
+            match fill {
+                BackgroundFill::FreeformGradient(gradient) => {
+                    assert_eq!(gradient.colors.len(), count, "{json}");
+                }
+                other => panic!("expected freeform gradient, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn freeform_gradient_out_of_range_counts_decode_structurally() {
+        for count in [0_usize, 1, 2, 5] {
+            let colors: Vec<u32> = (0..count as u32).map(|i| i * 1000).collect();
+            let json = format!(
+                r#"{{"type":"freeform_gradient","colors":{}}}"#,
+                serde_json::to_string(&colors).unwrap()
+            );
+            let fill: BackgroundFill = serde_json::from_str(&json).unwrap();
+            match fill {
+                BackgroundFill::FreeformGradient(gradient) => {
+                    assert_eq!(gradient.colors.len(), count, "{json}");
+                }
+                other => panic!("expected freeform gradient, got {other:?}"),
+            }
+        }
+    }
+}

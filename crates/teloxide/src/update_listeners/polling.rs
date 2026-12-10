@@ -90,13 +90,11 @@ where
 
     /// Drops pending updates.
     ///
-    /// The initial destructive `get_updates(offset = -1)` call is made
-    /// at most once across stream recreations: a successful (or
-    /// explicitly API-rejected then successful) drop is never repeated.
-    /// If the response to that call is lost (transport error), the drop
-    /// is **not** silently replayed — the attempt is consumed and
-    /// polling proceeds with ordinary requests, so pending updates may
-    /// be delivered instead of dropped (#214 documented policy).
+    /// A successful initial `get_updates(offset = -1)` is not repeated
+    /// across stream recreations. If its result is unknown (transport
+    /// error or cancellation after dispatch), polling resumes with
+    /// ordinary requests, so pending updates may be delivered instead
+    /// of dropped. Only an explicit API rejection allows another attempt.
     pub fn drop_pending_updates(self) -> Self {
         Self { drop_pending_updates: true, ..self }
     }
@@ -137,7 +135,6 @@ where
             token,
             last_issued_offset: 0,
             initial_drop_done: false,
-            stream_live: false,
             backoff_strategy,
         };
 
@@ -280,14 +277,10 @@ pub struct Polling<B: Requester> {
     /// (or discarded by a successful initial drop), never on receipt
     /// into the buffer — unissued buffered updates are not acknowledged.
     last_issued_offset: i64,
-    /// Whether the initial destructive drop was already consumed
-    /// (succeeded, explicitly API-rejected-then-succeeded, or lost
-    /// ambiguously). Never repeated across recreations.
+    /// Consumed before dispatch, so cancellation cannot re-arm a drop
+    /// that might already have run on the server. An explicit rejection
+    /// may re-arm it; success and unknown outcomes never do.
     initial_drop_done: bool,
-    /// Whether a `PollingStream` currently owns the prepared pair's flag.
-    /// While live, `stop_token` must return that pair's token instead of
-    /// preparing a new generation (#214).
-    stream_live: bool,
     backoff_strategy: BackoffStrategy,
 }
 
@@ -320,7 +313,7 @@ where
     /// flag and therefore cannot stop a later stream — generation
     /// isolation by construction, with no panic path.
     fn reinit_stop_flag_if_needed(&mut self) {
-        if self.flag.is_some() || self.stream_live {
+        if self.flag.is_some() {
             return;
         }
         let (token, flag) = mk_stop_token();
@@ -329,17 +322,13 @@ where
     }
 }
 
-#[pin_project::pin_project(PinnedDrop)]
+#[pin_project::pin_project]
 pub struct PollingStream<'a, B: Requester> {
     /// Parent structure
     polling: &'a mut Polling<B>,
 
-    /// Whether this stream still owes the one-time initial destructive
-    /// drop (`offset = -1`) request. Consumed on success, on explicit
-    /// API rejection followed by success, or ambiguously on transport
-    /// loss (never silently replayed) — see
-    /// `PollingBuilder::drop_pending_updates`.
-    initial_drop_pending: bool,
+    /// Whether the in-flight request is an initial destructive drop.
+    in_flight_initial_drop: bool,
 
     /// Timeout parameter for normal `get_updates()` calls.
     timeout: Option<u32>,
@@ -393,7 +382,6 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
     fn as_stream(&'a mut self) -> Self::Stream {
         let timeout = self.timeout.map(|t| t.as_secs().try_into().expect("timeout is too big"));
         let allowed_updates = self.allowed_updates.clone();
-        let drop_pending_updates = self.drop_pending_updates;
 
         self.reinit_stop_flag_if_needed();
 
@@ -403,11 +391,9 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
         // this stream. Callers who want to stop the new generation must
         // obtain its token via `stop_token` again (#214).
         let flag = self.flag.take().unwrap();
-        self.stream_live = true;
-        let initial_drop_pending = drop_pending_updates && !self.initial_drop_done;
         PollingStream {
             polling: self,
-            initial_drop_pending,
+            in_flight_initial_drop: false,
             timeout,
             allowed_updates,
             force_stop: false,
@@ -418,16 +404,6 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
             eepy: None,
             error_count: 0,
         }
-    }
-}
-
-#[pin_project::pinned_drop]
-impl<B: Requester> PinnedDrop for PollingStream<'_, B> {
-    fn drop(self: Pin<&mut Self>) {
-        // Release generation ownership: the next `stop_token` /
-        // `as_stream` call prepares a fresh pair (#214).
-        let this = self.project();
-        this.polling.stream_live = false;
     }
 }
 
@@ -465,6 +441,7 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         else if let Some(in_flight) = this.in_flight.as_mut().as_pin_mut() {
             let res = ready!(in_flight.poll(cx));
             log::trace!("in-flight request completed");
+            let initial_drop = std::mem::take(this.in_flight_initial_drop);
             this.in_flight.set(None);
             *this.allowed_updates = subscription::after_response(
                 this.allowed_updates.take(),
@@ -484,13 +461,11 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                     // Once we got the update the backoff reconnection strategy worked
                     *this.error_count = 0;
 
-                    if *this.initial_drop_pending {
+                    if initial_drop {
                         // Successful destructive drop: discard the batch
                         // and acknowledge through its last update only
                         // (the drop's purpose), never re-derive the
                         // watermark from ordinary buffered receipts.
-                        *this.initial_drop_pending = false;
-                        this.polling.initial_drop_done = true;
                         if let Some(upd) = updates.last() {
                             this.polling.last_issued_offset = upd.id.as_offset();
                         }
@@ -500,15 +475,10 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                     }
                 }
                 Err(err) => {
-                    if *this.initial_drop_pending && !err.is_api_error() {
-                        // Ambiguous initial drop: the response was lost,
-                        // so the destructive request may or may not have
-                        // been applied server-side. Never silently replay
-                        // it (#214 policy): consume the attempt in the
-                        // parent (no repetition after recreation either)
-                        // and continue with ordinary requests.
-                        *this.initial_drop_pending = false;
-                        this.polling.initial_drop_done = true;
+                    if initial_drop && err.is_api_error() {
+                        // The server explicitly rejected this request;
+                        // unlike an unknown outcome, it can be retried.
+                        this.polling.initial_drop_done = false;
                     }
                     /*
                        In case of RetryAfter(..) error we pause the polling for the specified amount
@@ -543,7 +513,9 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             this.eepy.as_mut().set(None);
         }
 
-        let (offset, limit, timeout) = match (this.stopping, this.initial_drop_pending) {
+        let initial_drop =
+            !*this.stopping && this.polling.drop_pending_updates && !this.polling.initial_drop_done;
+        let (offset, limit, timeout) = match (this.stopping, initial_drop) {
             // Normal `get_updates()` call: offset is the parent watermark
             // (last issued update + 1), shared across generations.
             (false, false) => (this.polling.last_issued_offset, this.polling.limit, *this.timeout),
@@ -559,6 +531,14 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             // Drop pending updates
             (_, true) => (-1, Some(1), Some(0)),
         };
+
+        // Persist the attempt before calling Request::send, which may
+        // dispatch eagerly in an implementation of Requester. Neither
+        // dropping the stream nor cancelling its future can re-arm it.
+        if initial_drop {
+            this.polling.initial_drop_done = true;
+        }
+        *this.in_flight_initial_drop = initial_drop;
 
         let req = this
             .polling

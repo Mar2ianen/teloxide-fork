@@ -18,7 +18,7 @@ use teloxide::{
     prelude::*,
     update_listeners::{AsUpdateStream, Polling, UpdateListener},
 };
-use tokio::net::TcpListener;
+use tokio::{net::TcpListener, sync::oneshot};
 
 enum Action {
     /// Respond `200 OK` with these update ids as `result`.
@@ -28,6 +28,8 @@ enum Action {
     /// Close the connection without any response (ambiguous transport
     /// outcome: the request may or may not have been applied).
     DropConnection,
+    /// Acknowledge receipt to the test but keep the HTTP response pending.
+    HoldResponse(oneshot::Sender<()>),
 }
 
 struct Exchange {
@@ -55,11 +57,12 @@ impl Exchange {
 }
 
 async fn serve(listener: TcpListener, exchanges: Vec<Exchange>) {
+    let mut held_connections = Vec::new();
     for (index, exchange) in exchanges.into_iter().enumerate() {
         let (socket, _) = listener.accept().await.unwrap();
         let mut socket = socket.into_std().unwrap();
         socket.set_nonblocking(false).unwrap();
-        tokio::task::spawn_blocking(move || {
+        let held = tokio::task::spawn_blocking(move || {
             socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
             let raw = read_http_request(&mut socket);
             let (head, body) = std::str::from_utf8(&raw).unwrap().split_once("\r\n\r\n").unwrap();
@@ -94,10 +97,16 @@ async fn serve(listener: TcpListener, exchanges: Vec<Exchange>) {
                 // Ambiguous outcome: consume the request, then close
                 // without responding.
                 Action::DropConnection => {}
+                Action::HoldResponse(received) => {
+                    received.send(()).unwrap();
+                    return Some(socket);
+                }
             }
+            None
         })
         .await
         .unwrap();
+        held_connections.extend(held);
     }
 }
 
@@ -302,6 +311,75 @@ async fn ambiguous_initial_drop_response_loss_is_not_replayed() {
             assert_eq!(stream.next().await.unwrap().unwrap().id.0, 31);
             token.stop();
             assert!(stream.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn dropping_a_stream_cannot_replay_an_initial_drop_with_no_response() {
+    cancelled_initial_drop_is_not_replayed(false).await;
+}
+
+#[tokio::test]
+async fn stop_token_cannot_replay_an_initial_drop_with_no_response() {
+    cancelled_initial_drop_is_not_replayed(true).await;
+}
+
+async fn cancelled_initial_drop_is_not_replayed(graceful_stop: bool) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = build_polling(listener.local_addr().unwrap().to_string(), true);
+    let (received, accepted) = oneshot::channel();
+    let mut exchanges =
+        vec![Exchange { offset: -1, graceful: false, action: Action::HoldResponse(received) }];
+    if graceful_stop {
+        exchanges.push(Exchange::graceful(0, &[]));
+    }
+    exchanges.extend([Exchange::new(0, &[51]), Exchange::graceful(52, &[])]);
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token1 = polling.stop_token();
+            let mut stream1 = Box::pin(polling.as_stream());
+            tokio::select! {
+                accepted = accepted => accepted.expect("mock saw the destructive request"),
+                _ = stream1.next() => panic!("destructive request completed without a response"),
+            }
+            if graceful_stop {
+                token1.stop();
+                assert!(stream1.next().await.is_none());
+            }
+            drop(stream1);
+
+            let token2 = polling.stop_token();
+            let mut stream2 = Box::pin(polling.as_stream());
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 51);
+            token2.stop();
+            assert!(stream2.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn forgetting_unpolled_stream_keeps_the_initial_drop_and_allows_recreation() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut polling = build_polling(listener.local_addr().unwrap().to_string(), true);
+    let token1 = polling.stop_token();
+    std::mem::forget(Box::pin(polling.as_stream()));
+    token1.stop();
+
+    let exchanges =
+        vec![Exchange::new(-1, &[61]), Exchange::new(62, &[62]), Exchange::graceful(63, &[])];
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token2 = polling.stop_token();
+            let mut stream2 = Box::pin(polling.as_stream());
+            assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 62);
+            token2.stop();
+            assert!(stream2.next().await.is_none());
         });
     })
     .await

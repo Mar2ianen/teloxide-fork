@@ -67,6 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Command filters no longer panic when `Me` has no username, and the
+  mention filter skips its second parse when the first already failed
+  (custom parsers are called once on failure paths).
 
 - `Update::mentioned_users` for chat join requests now also includes the
   invite-link creator after the requesting user.

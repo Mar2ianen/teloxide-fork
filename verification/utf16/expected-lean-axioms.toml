@@ -468,7 +468,7 @@ axioms = []
 
 [[theorem]]
 name = "Teloxide.PollingSubscription.drop_no_rejection_cannot_rearm"
-axioms = ["propext"]
+axioms = []
 
 [[theorem]]
 name = "Teloxide.PollingSubscription.drop_rejection_rearms"
@@ -476,7 +476,7 @@ axioms = []
 
 [[theorem]]
 name = "Teloxide.PollingSubscription.ordinary_request_preserves_drop_permission"
-axioms = ["propext"]
+axioms = []
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_polling_drop_attempt.proof.refines"

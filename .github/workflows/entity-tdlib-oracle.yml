@@ -48,9 +48,9 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          toolchain: 1.85.1
+          toolchain: 1.88.0
       - name: Test the standalone grammar at MSRV
-        run: cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
+        run: cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
       - name: Install native test tools
         run: |
           sudo apt-get update
@@ -82,12 +82,12 @@ jobs:
             "$RUNNER_TEMP/tdlib-source" "$RUNNER_TEMP/tdlib-oracle"
       - name: Compare Renderer output with the TDLib parser
         run: |
-          cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+          cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
             --features tdlib-oracle -- --nocapture
 
       - name: Run pinned Bot API converter fixtures
         run: |
-          cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+          cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
             --features tba-oracle --test tba_wire -- --nocapture
 
   netsim:
@@ -105,7 +105,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          toolchain: 1.85.1
+          toolchain: 1.88.0
       - name: Build the separate pinned NetSim test executable
         shell: bash
         run: |
@@ -121,5 +121,5 @@ jobs:
           echo "MTPROTO_NETSIM_SIDECAR=$sidecar" >> "$GITHUB_ENV"
       - name: Run the loopback outage and HTTP error controls
         run: |
-          cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+          cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
             --features netsim-oracle --test netsim -- --nocapture

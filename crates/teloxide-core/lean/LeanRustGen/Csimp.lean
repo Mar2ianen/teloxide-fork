@@ -199,6 +199,12 @@ def teloxide_utf16_verification.model_polling_subscription.impl : type_of% @poll
 
 @[csimp] theorem teloxide_utf16_verification.model_polling_subscription.csimp : @polling_subscription_spec.after_response = @teloxide_utf16_verification.model_polling_subscription.impl := rfl
 
+/-- `polling_subscription_spec.after_drop_attempt` runs the Rust function `crate::model_polling_drop_attempt`: `teloxide_utf16_verification.model_polling_drop_attempt.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_polling_drop_attempt(_,_,_)"]
+def teloxide_utf16_verification.model_polling_drop_attempt.impl : type_of% @polling_subscription_spec.after_drop_attempt := @polling_subscription_spec.after_drop_attempt
+
+@[csimp] theorem teloxide_utf16_verification.model_polling_drop_attempt.csimp : @polling_subscription_spec.after_drop_attempt = @teloxide_utf16_verification.model_polling_drop_attempt.impl := rfl
+
 /-- `renderer_literal_policy_spec.markdown_reserved` runs the Rust function `crate::model_renderer_markdown_reserved`: `teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines` proves that it computes the spec. -/
 @[extern "rs:crate::model_renderer_markdown_reserved(_)"]
 def teloxide_utf16_verification.model_renderer_markdown_reserved.impl : type_of% @renderer_literal_policy_spec.markdown_reserved := @renderer_literal_policy_spec.markdown_reserved

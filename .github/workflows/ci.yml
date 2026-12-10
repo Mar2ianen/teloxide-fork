@@ -79,6 +79,20 @@ jobs:
           python3 docs/bot-api-10.5/audit.py
           python3 -B -m unittest discover -s docs/bot-api-10.5 -p 'test_*.py'
 
+      - name: Bot API 10.5 DOM lane (parallel, legacy inputs unchanged)
+        run: |
+          gzip -dc docs/bot-api-10.5/api.html.gz > "$RUNNER_TEMP/api-10.5.html"
+          cargo test --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml
+          TBA_DOM_TEST_HTML="$RUNNER_TEMP/api-10.5.html" \
+            cargo test --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml \
+              --test full_document_heading -- --ignored
+          cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
+            check "$RUNNER_TEMP/api-10.5.html" tools/bot-api-dom/expected-ir.json .
+          cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
+            emit-ron "$RUNNER_TEMP/api-10.5.html" tools/bot-api-dom "$RUNNER_TEMP/candidate.ron"
+          cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
+            ron-diff "$RUNNER_TEMP/candidate.ron" . tools/bot-api-dom
+
       - name: Check formatting
         run: |
           cargo fmt --all -- --check

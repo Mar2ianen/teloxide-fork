@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, StarAmount};
 
 impl_payload! {
-    /// Returns the amount of Telegram Stars owned by a managed business account. Requires the _can_view_gifts_and_stars_ business bot right. Returns [`StarAmount`] on success.
+    /// Returns the amount of Telegram Stars owned by a managed business account. Requires the can_view_gifts_and_stars business bot right. Returns [`StarAmount`] on success.
     ///
     /// [`StarAmount`]: crate::types::StarAmount
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]

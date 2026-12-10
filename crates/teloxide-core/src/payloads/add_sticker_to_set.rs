@@ -10,7 +10,7 @@ impl_payload! {
     #[derive(Debug, Clone, Serialize)]
     pub AddStickerToSet (AddStickerToSetSetters) => True {
         required {
-            /// User identifier of sticker file owner
+            /// User identifier of sticker set owner
             pub user_id: UserId,
             /// Sticker set name
             pub name: String [into],

@@ -7,36 +7,34 @@ use crate::types::{
 };
 
 impl_payload! {
-    /// Use this method to forward messages of any kind. On success, the sent [`Message`] is returned.
+    /// Use this method to forward messages of any kind. Service messages and messages with protected content can't be forwarded. On success, the sent [`Message`] is returned.
     ///
     /// [`Message`]: crate::types::Message
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub ForwardMessage (ForwardMessageSetters) => Message {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username
             pub chat_id: Recipient [into],
-            /// Unique identifier for the chat where the original message was sent (or channel username in the format `@channelusername`)
+            /// Unique identifier for the chat where the original message was sent (or username of the target bot, supergroup, or channel in the format @username)
             pub from_chat_id: Recipient [into],
-            /// Message identifier in the chat specified in _from\_chat\_id_
+            /// Message identifier in the chat specified in from_chat_id
             #[serde(flatten)]
             pub message_id: MessageId,
         }
         optional {
-            /// Unique identifier for the target message thread (topic) of the forum; for forum supergroups only
+            /// Unique identifier for the target message thread (topic) of a forum; for forum supergroups and private chats of bots with forum topic mode enabled only
             pub message_thread_id: ThreadId,
-            /// Identifier of the direct messages topic to which the message will be sent; required if the message is sent to a direct messages chat
+            /// Identifier of the direct messages topic to which the message will be forwarded; required if the message is forwarded to a direct messages chat
             pub direct_messages_topic_id: TopicId,
             /// New start timestamp for the forwarded video in the message
             pub video_start_timestamp: Seconds,
-            /// Sends the message [silently]. Users will receive a notification with no sound.
-            ///
-            /// [silently]: https://telegram.org/blog/channels-2-0#silent-messages
+            /// Sends the message silently. Users will receive a notification with no sound.
             pub disable_notification: bool,
-            /// Protects the contents of sent messages from forwarding and saving
+            /// Protects the contents of the forwarded message from forwarding and saving
             pub protect_content: bool,
-            /// Unique identifier of the message effect to add to the forwarded message; for private chats only
+            /// Unique identifier of the message effect to be added to the message; only available when forwarding to private chats
             pub message_effect_id: EffectId,
-            /// An object containing the parameters of the suggested post to send; for direct messages chats only. If the message is sent as a reply to another suggested post, then that suggested post is automatically declined.
+            /// A JSON-serialized object containing the parameters of the suggested post to send; for direct messages chats only
             pub suggested_post_parameters: SuggestedPostParameters,
         }
     }

@@ -5,7 +5,9 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, OwnedGiftId, True};
 
 impl_payload! {
-    /// Deletes a regular gift owned by a managed business account without receiving Telegram Stars for it. Requires the can_convert_gifts_to_stars business bot right. The gift can be deleted only if it isn't limited (the field total_count of the Gift is omitted) and wasn't refunded. Returns True on success.
+    /// Deletes a regular gift owned by a managed business account without receiving Telegram Stars for it. Requires the can_convert_gifts_to_stars business bot right. The gift can be deleted only if it isn't limited (the field total_count of the [`Gift`] is omitted) and wasn't refunded. Returns True on success.
+    ///
+    /// [`Gift`]: crate::types::Gift
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub DeleteBusinessAccountGift (DeleteBusinessAccountGiftSetters) => True {
         required {

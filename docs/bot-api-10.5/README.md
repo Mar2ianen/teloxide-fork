@@ -15,13 +15,13 @@ coverage.
 - Run `python3 docs/bot-api-10.5/audit.py` from the repository root. The script
   verifies the frozen source hash and compares changed/new object fields,
   requiredness, wire types, `setMySettings` parameters, and `getMe`'s return type
-  with `custom_v2.json`. The Rust schema/codegen checks validate generated
+  with the legacy mirror snapshot (`tools/bot-api-dom/legacy/custom_v2.json`). The Rust schema/codegen checks validate generated
   payload and requester surfaces separately.
 
 ## Object-field drift guard
 
 The required CI audit also compares the 387 official object field tables to
-`custom_v2.json`, before Teloxide's Rust shape adjustments. It checks field
+the legacy mirror snapshot, before Teloxide's Rust shape adjustments. It checks field
 presence, requiredness and documented wire types. It uses the audit's existing
 HTML reader; RON and the Rust generator are unchanged.
 

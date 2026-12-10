@@ -11,7 +11,7 @@ impl_payload! {
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetUserChatBoosts (GetUserChatBoostsSetters) => UserChatBoosts {
         required {
-            /// Unique identifier for the chat or username of the channel (in the format @channelusername)
+            /// Unique identifier for the chat or username of the channel in the format @username
             pub chat_id: Recipient [into],
             /// Unique identifier of the target user
             pub user_id: UserId,

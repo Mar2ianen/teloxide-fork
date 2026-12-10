@@ -6,7 +6,7 @@ use serde::Serialize;
 use crate::types::{ChatId, MessageId, True};
 
 impl_payload! {
-    /// Use this method to approve a suggested post in a direct messages chat. The bot must have the 'can_post_messages' administrator right in the corresponding channel chat. Returns `true` on success.
+    /// Use this method to approve a suggested post in a direct messages chat. The bot must have the 'can_post_messages' administrator right in the corresponding channel chat. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub ApproveSuggestedPost (ApproveSuggestedPostSetters) => True {
         required {
@@ -17,7 +17,7 @@ impl_payload! {
             pub message_id: MessageId,
         }
         optional {
-            /// Point in time (Unix timestamp) when the post is expected to be published; omit if the date has already been specified when the suggested post was created. If specified, then the date must be not more than 2678400 seconds (30 days) in the future
+            /// Point in time (Unix timestamp) when the post is expected to be published; omit if the date has already been specified when the suggested post was created. If specified, then the date must be not more than 2678400 seconds (30 days) in the future.
             #[serde(with = "crate::types::serde_opt_date_from_unix_timestamp")]
             pub send_date: DateTime<Utc> [into],
         }

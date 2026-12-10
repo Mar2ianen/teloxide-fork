@@ -5,13 +5,13 @@ use serde::Serialize;
 use crate::types::{GiftId, MessageEntity, ParseMode, True, UserId};
 
 impl_payload! {
-    /// Sends a gift to the given user. The gift can't be converted to Telegram Stars by the user. Returns True on success.
+    /// Sends a gift to the given user or channel chat. The gift can't be converted to Telegram Stars by the receiver. Returns True on success.
     ///
     /// See also: [`SendGiftChat`](crate::payloads::SendGiftChat)
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SendGift (SendGiftSetters) => True {
         required {
-            /// Unique identifier of the target user that will receive the gift
+            /// Required if chat_id is not specified. Unique identifier of the target user who will receive the gift.
             pub user_id: UserId,
             /// Identifier of the gift
             pub gift_id: GiftId,

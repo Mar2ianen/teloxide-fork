@@ -10,17 +10,17 @@ use crate::types::{
 impl_payload! {
     @[multipart = rich_message]
     @[validate = crate::requests::validation::validate_edit_message_text]
-    /// Use this method to edit text and [games] messages. On success, the edited Message is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.
+    /// Use this method to edit text, rich and game messages. On success, if the edited message is not an inline message, the edited [`Message`] is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
     ///
     /// See also: [`EditMessageTextInline`](crate::payloads::EditMessageTextInline)
     ///
-    /// [games]: https://core.telegram.org/bots/api#games
+    /// [`Message`]: crate::types::Message
     #[derive(Debug, Clone, Serialize)]
     pub EditMessageText (EditMessageTextSetters) => Message {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`).
+            /// Required if inline_message_id is not specified. Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username.
             pub chat_id: Recipient [into],
-            /// Identifier of the message to edit
+            /// Required if inline_message_id is not specified. Identifier of the message to edit.
             #[serde(flatten)]
             pub message_id: MessageId,
             /// New text of the message, 1-4096 characters after entities parsing
@@ -28,8 +28,6 @@ impl_payload! {
             pub text: String [into],
         }
         optional {
-            /// A new rich message to replace the current message content
-            pub rich_message: InputRichMessage,
             /// Unique identifier of the business connection on behalf of which the message to be edited was sent
             pub business_connection_id: BusinessConnectionId,
             /// Mode for parsing entities in the message text. See [formatting options] for more details.
@@ -40,6 +38,8 @@ impl_payload! {
             pub entities: Vec<MessageEntity> [collect],
             /// Link preview generation options for the message
             pub link_preview_options: LinkPreviewOptions,
+            /// A new rich message to replace the current message content
+            pub rich_message: InputRichMessage,
             /// A JSON-serialized object for an [inline keyboard].
             ///
             /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating

@@ -6,7 +6,7 @@ use crate::types::{BusinessConnectionId, InputProfilePhoto, True};
 
 impl_payload! {
     @[multipart = photo]
-    /// Changes the profile photo of a managed business account. Requires the _can_edit_profile_photo_ business bot right. Returns _true_ on success.
+    /// Changes the profile photo of a managed business account. Requires the can_edit_profile_photo business bot right. Returns True on success.
     #[derive(Debug, Clone, Serialize)]
     pub SetBusinessAccountProfilePhoto (SetBusinessAccountProfilePhotoSetters) => True {
         required {
@@ -16,7 +16,7 @@ impl_payload! {
             pub photo: InputProfilePhoto,
         }
         optional {
-            /// Pass _true_ to set the public photo, which will be visible even if the main photo is hidden by the business account's privacy settings. An account can have only one public photo.
+            /// Pass True to set the public photo, which will be visible even if the main photo is hidden by the business account's privacy settings. An account can have only one public photo.
             pub is_public: bool,
         }
     }

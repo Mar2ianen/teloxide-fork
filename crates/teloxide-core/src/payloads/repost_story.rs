@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, ChatId, Seconds, Story, StoryId};
 
 impl_payload! {
-    /// Reposts a story on behalf of a business account from another business account. Returns [`Story`] on success.
+    /// Reposts a story on behalf of a business account from another business account. Both business accounts must be managed by the same bot, and the story on the source account must have been posted (or reposted) by the bot. Requires the can_manage_stories business bot right for both business accounts. Returns [`Story`] on success.
     ///
     /// [`Story`]: crate::types::Story
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
@@ -13,17 +13,17 @@ impl_payload! {
         required {
             /// Unique identifier of the business connection
             pub business_connection_id: BusinessConnectionId,
-            /// Unique identifier of the chat which posted the story
+            /// Unique identifier of the chat which posted the story that should be reposted
             pub from_chat_id: ChatId [into],
             /// Unique identifier of the story that should be reposted
             pub from_story_id: StoryId,
-            /// Period after which the story is moved to the archive
+            /// Period after which the story is moved to the archive, in seconds; must be one of 6 * 3600, 12 * 3600, 86400, or 2 * 86400
             pub active_period: Seconds,
         }
         optional {
             /// Pass True to keep the story accessible after it expires
             pub post_to_chat_page: bool,
-            /// Pass True if the content of the story must be protected
+            /// Pass True if the content of the story must be protected from forwarding and screenshotting
             pub protect_content: bool,
         }
     }

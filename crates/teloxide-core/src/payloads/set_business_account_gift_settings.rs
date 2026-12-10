@@ -5,13 +5,13 @@ use serde::Serialize;
 use crate::types::{AcceptedGiftTypes, BusinessConnectionId, True};
 
 impl_payload! {
-    /// Changes the privacy settings pertaining to incoming gifts in a managed business account. Requires the _can_change_gift_settings_ business bot right. Returns _true_ on success.
+    /// Changes the privacy settings pertaining to incoming gifts in a managed business account. Requires the can_change_gift_settings business bot right. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SetBusinessAccountGiftSettings (SetBusinessAccountGiftSettingsSetters) => True {
         required {
             /// Unique identifier of the business connection
             pub business_connection_id: BusinessConnectionId,
-            /// Pass _true_, if a button for sending a gift to the user or by the business account must always be shown in the input field
+            /// Pass True if a button for sending a gift to the user or by the business account must always be shown in the input field
             pub show_gift_button: bool,
             /// Types of gifts accepted by the business account
             pub accepted_gift_types: AcceptedGiftTypes,

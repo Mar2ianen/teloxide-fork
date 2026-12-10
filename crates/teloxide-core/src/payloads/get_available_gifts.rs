@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::Gifts;
 
 impl_payload! {
-    /// Returns the list of gifts that can be sent by the bot to users. Requires no parameters. Returns a [`Gifts`] object.
+    /// Returns the list of gifts that can be sent by the bot to users and channel chats. Requires no parameters. Returns a [`Gifts`] object.
     ///
     /// [`Gifts`]: crate::types::Gifts
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]

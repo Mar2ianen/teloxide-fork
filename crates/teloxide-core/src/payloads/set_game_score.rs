@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{Message, MessageId, UserId};
 
 impl_payload! {
-    /// Use this method to set the score of the specified user in a game. On success, returns the edited [`Message`]. Returns an error, if the new score is not greater than the user's current score in the chat and force is False.
+    /// Use this method to set the score of the specified user in a game message. On success, if the message is not an inline message, the [`Message`] is returned, otherwise True is returned. Returns an error, if the new score is not greater than the user's current score in the chat and force is False.
     ///
     /// See also: [`SetGameScoreInline`](crate::payloads::SetGameScoreInline)
     ///
@@ -17,9 +17,9 @@ impl_payload! {
             pub user_id: UserId,
             /// New score
             pub score: u64,
-            /// Unique identifier for the target chat
+            /// Required if inline_message_id is not specified. Unique identifier for the target chat.
             pub chat_id: u32,
-            /// Identifier of the message to edit
+            /// Required if inline_message_id is not specified. Identifier of the sent message.
             #[serde(flatten)]
             pub message_id: MessageId,
         }

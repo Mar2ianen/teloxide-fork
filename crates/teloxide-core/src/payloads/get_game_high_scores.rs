@@ -5,15 +5,14 @@ use serde::Serialize;
 use crate::types::{GameHighScore, TargetMessage, UserId};
 
 impl_payload! {
-    /// Use this method to get data for high score tables. Will return the score of the specified user and several of their neighbors in a game. On success, returns an Array of [`GameHighScore`] objects.
-    ///
-    /// > This method will currently return scores for the target user, plus two of their closest neighbors on each side. Will also return the top three users if the user and his neighbors are not among them. Please note that this behavior is subject to change.
+    /// Use this method to get data for high score tables. Will return the score of the specified user and several of their neighbors in a game. Returns an Array of [`GameHighScore`] objects.
+    /// This method will currently return scores for the target user, plus two of their closest neighbors on each side. Will also return the top three users if the user and their neighbors are not among them. Please note that this behavior is subject to change.
     ///
     /// [`GameHighScore`]: crate::types::GameHighScore
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetGameHighScores (GetGameHighScoresSetters) => Vec<GameHighScore> {
         required {
-            /// User identifier
+            /// Target user id
             pub user_id: UserId,
             /// Target message
             #[serde(flatten)]

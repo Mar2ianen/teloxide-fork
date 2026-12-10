@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::True;
 
 impl_payload! {
-    /// Use this method to delete a sticker from a set created by the bot. Returns _True_ on success.
+    /// Use this method to delete a sticker from a set created by the bot. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub DeleteStickerFromSet (DeleteStickerFromSetSetters) => True {
         required {

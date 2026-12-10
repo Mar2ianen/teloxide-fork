@@ -5,22 +5,24 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, InlineKeyboardMarkup, MessageId, Poll, Recipient};
 
 impl_payload! {
-    /// Use this method to stop a poll which was sent by the bot. On success, the stopped Poll with the final results is returned.
+    /// Use this method to stop a poll which was sent by the bot. On success, the stopped [`Poll`] is returned.
+    ///
+    /// [`Poll`]: crate::types::Poll
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub StopPoll (StopPollSetters) => Poll {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`).
+            /// Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username
             pub chat_id: Recipient [into],
-            /// Identifier of the message to edit
+            /// Identifier of the original message with the poll
             #[serde(flatten)]
             pub message_id: MessageId,
         }
         optional {
             /// Unique identifier of the business connection on behalf of which the message to be edited was sent
             pub business_connection_id: BusinessConnectionId,
-            /// A JSON-serialized object for an [inline keyboard].
+            /// A JSON-serialized object for a new message [inline keyboard]
             ///
-            /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: InlineKeyboardMarkup,
         }
     }

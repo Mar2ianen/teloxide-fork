@@ -5,13 +5,13 @@ use serde::Serialize;
 use crate::types::{MessageId, Recipient, True};
 
 impl_payload! {
-    /// Use this method to delete multiple messages simultaneously. If some of the specified messages can't be found, they are skipped. Returns _True_ on success.
+    /// Use this method to delete multiple messages simultaneously. If some of the specified messages can't be found, they are skipped. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub DeleteMessages (DeleteMessagesSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`).
+            /// Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username
             pub chat_id: Recipient [into],
-            /// Identifiers of 1-100 messages to delete. See [`DeleteMessage`] for limitations on which messages can be deleted
+            /// A JSON-serialized list of 1-100 identifiers of messages to delete. See [`DeleteMessage`] for limitations on which messages can be deleted.
             ///
             /// [`DeleteMessage`]: crate::payloads::DeleteMessage
             #[serde(with = "crate::types::vec_msg_id_as_vec_int")]

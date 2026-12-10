@@ -1,13 +1,88 @@
 {
  "_provenance": {
+  "destination_overrides": "RON-only destination params (e.g. synthetic TargetMessage) replacing documented chat_id/message_id/inline_message_id; derived as set difference RON vs IR",
   "param_ty/return_ty": "present only where the RON type differs from the DOM-derived base mapping; teloxide newtypes/widths/unions",
   "patch_ty": "patch.rs patch_ty list (11 entries), teloxide type choices not present in HTML",
   "sibling/validation/multipart/tg_*": "verbatim teloxide generation metadata with no HTML source",
-  "source": "extracted from crates/teloxide-core/schema.ron + src/codegen/patch.rs at teloxide PR510 base 7fd5c910 for the replacement-readiness candidate generator"
+  "source": "extracted from crates/teloxide-core/schema.ron + src/codegen/patch.rs at teloxide PR510 base 7fd5c910 for the replacement-readiness candidate generator",
+  "synthetic_methods": "methods present in schema.ron but absent from the documented API (sibling *Inline splits, aliases); emitted verbatim as teloxide-owned data"
  },
  "api_version": {
   "date": "November 22, 2026",
   "ver": "10.5"
+ },
+ "destination_overrides": {
+  "editMessageCaption": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageLiveLocation": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageMedia": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageReplyMarkup": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageText": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageWidgetData": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "getGameHighScores": {
+   "add": [
+    {
+     "descr": {
+      "md": "Target message",
+      "md_links": {}
+     },
+     "name": "target",
+     "ty": "RawTy(\"TargetMessage\")"
+    }
+   ],
+   "drop": [
+    "chat_id",
+    "inline_message_id",
+    "message_id"
+   ]
+  },
+  "sendGift": {
+   "add": [],
+   "drop": [
+    "chat_id"
+   ]
+  },
+  "setGameScore": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "stopMessageLiveLocation": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  }
  },
  "methods": {
   "addStickerToSet": {
@@ -1722,6 +1797,669 @@
    "to": "Option(DateTime)"
   }
  ],
+ "synthetic_methods": {
+  "editMessageCaptionInline": {
+   "doc": {
+    "md": "Use this method to edit captions of messages. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageCaptionInline",
+    "EditMessageCaptionInline",
+    "edit_message_caption_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+    },
+    {
+     "descr": {
+      "md": "New caption of the message, 0-1024 characters after entities parsing",
+      "md_links": {}
+     },
+     "name": "caption",
+     "ty": "Option(String)"
+    },
+    {
+     "descr": {
+      "md": "Mode for parsing entities in the message text. See [formatting options] for more details.",
+      "md_links": {
+       "formatting options": "https://core.telegram.org/bots/api#formatting-options"
+      }
+     },
+     "name": "parse_mode",
+     "ty": "Option(RawTy(\"ParseMode\"))"
+    },
+    {
+     "descr": {
+      "md": "List of special entities that appear in the caption, which can be specified instead of _parse\\_mode_",
+      "md_links": {}
+     },
+     "name": "caption_entities",
+     "ty": "Option(ArrayOf(RawTy(\"MessageEntity\")))"
+    },
+    {
+     "descr": {
+      "md": "Pass True, if the caption must be shown above the message media. Supported only for animation, photo and video messages",
+      "md_links": {}
+     },
+     "name": "show_caption_above_media",
+     "ty": "Option(bool)"
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageCaption",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagecaption",
+   "validation": null
+  },
+  "editMessageLiveLocationInline": {
+   "doc": {
+    "md": "Use this method to edit live location messages. A location can be edited until its live_period expires or editing is explicitly disabled by a call to [stopMessageLiveLocation]. On success, True is returned.",
+    "md_links": {
+     "stopMessageLiveLocation": "https://core.telegram.org/bots/api#stopmessagelivelocation"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "editMessageLiveLocationInline",
+    "EditMessageLiveLocationInline",
+    "edit_message_live_location_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Latitude of new location",
+      "md_links": {}
+     },
+     "name": "latitude",
+     "ty": "f64"
+    },
+    {
+     "descr": {
+      "md": "Longitude of new location",
+      "md_links": {}
+     },
+     "name": "longitude",
+     "ty": "f64"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+    },
+    {
+     "descr": {
+      "md": "New period in seconds during which the location can be updated, starting from the message send date. If 0x7FFFFFFF is specified, then the location can be updated forever. Otherwise, the new value must not exceed the current live_period by more than a day, and the live location expiration date must remain within the next 90 days. If not specified, then live_period remains unchanged",
+      "md_links": {}
+     },
+     "name": "live_period",
+     "ty": "Option(RawTy(\"LivePeriod\"))"
+    },
+    {
+     "descr": {
+      "md": "The radius of uncertainty for the location, measured in meters; 0-1500",
+      "md_links": {}
+     },
+     "name": "horizontal_accuracy",
+     "ty": "Option(f64)"
+    },
+    {
+     "descr": {
+      "md": "For live locations, a direction in which the user is moving, in degrees. Must be between 1 and 360 if specified.",
+      "md_links": {}
+     },
+     "name": "heading",
+     "ty": "Option(u16)"
+    },
+    {
+     "descr": {
+      "md": "For live locations, a maximum distance for proximity alerts about approaching another chat member, in meters. Must be between 1 and 100000 if specified.",
+      "md_links": {}
+     },
+     "name": "proximity_alert_radius",
+     "ty": "Option(u32)"
+    },
+    {
+     "descr": {
+      "md": "Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.",
+      "md_links": {
+       "custom reply keyboard": "https://core.telegram.org/bots#keyboards",
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": "Option(RawTy(\"ReplyMarkup\"))"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageLiveLocation",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagelivelocation",
+   "validation": null
+  },
+  "editMessageMediaInline": {
+   "doc": {
+    "md": "Use this method to edit animation, audio, document, photo, or video messages, or to add media to text messages. If a message is a part of a message album, then it can be edited only to a photo or a video. Otherwise, message type can be changed arbitrarily. When inline message is edited, new file can't be uploaded. Use previously uploaded file via its file_id or specify a URL. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageMediaInline",
+    "EditMessageMediaInline",
+    "edit_message_media_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for a new media content of the message",
+      "md_links": {}
+     },
+     "name": "media",
+     "ty": "RawTy(\"InputMedia\")"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageMedia",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagemedia",
+   "validation": null
+  },
+  "editMessageReplyMarkupInline": {
+   "doc": {
+    "md": "Use this method to edit only the reply markup of messages. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageReplyMarkupInline",
+    "EditMessageReplyMarkupInline",
+    "edit_message_reply_markup_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageReplyMarkup",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagereplymarkup",
+   "validation": null
+  },
+  "editMessageTextInline": {
+   "doc": {
+    "md": "Use this method to edit text and [games] messages. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {
+     "games": "https://core.telegram.org/bots/api#games"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "editMessageTextInline",
+    "EditMessageTextInline",
+    "edit_message_text_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "New text of the message, 1-4096 characters after entities parsing",
+      "md_links": {}
+     },
+     "name": "text",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "A new rich message to replace the current message content",
+      "md_links": {}
+     },
+     "name": "rich_message",
+     "ty": "Option(RawTy(\"InputRichMessage\"))"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+    },
+    {
+     "descr": {
+      "md": "Mode for parsing entities in the message text. See [formatting options] for more details.",
+      "md_links": {
+       "formatting options": "https://core.telegram.org/bots/api#formatting-options"
+      }
+     },
+     "name": "parse_mode",
+     "ty": "Option(RawTy(\"ParseMode\"))"
+    },
+    {
+     "descr": {
+      "md": "List of special entities that appear in message text, which can be specified instead of _parse\\_mode_",
+      "md_links": {}
+     },
+     "name": "entities",
+     "ty": "Option(ArrayOf(RawTy(\"MessageEntity\")))"
+    },
+    {
+     "descr": {
+      "md": "Link preview generation options for the message",
+      "md_links": {}
+     },
+     "name": "link_preview_options",
+     "ty": "Option(RawTy(\"LinkPreviewOptions\"))"
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": "Option(RawTy(\"InlineKeyboardMarkup\"))"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageText",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagetext",
+   "validation": "crate::requests::validation::validate_edit_message_text_inline"
+  },
+  "editMessageWidgetDataInline": {
+   "doc": {
+    "md": "Use this method to edit data of a widget in a message sent by the bot or via the bot (for inline bots). Public data of a shared widget can be changed at most once per second. On success, True is returned.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageWidgetDataInline",
+    "EditMessageWidgetDataInline",
+    "edit_message_widget_data_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Required if chat_id and message_id are not specified. Identifier of the inline message.",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "New public data of the widget, 0-1024 bytes; pass an empty string to remove the public data. If omitted, then the public data isn't changed.",
+      "md_links": {}
+     },
+     "name": "public_data",
+     "ty": "Option(String)"
+    },
+    {
+     "descr": {
+      "md": "New data of the widget, which is specific to the message, 0-1024 bytes; pass an empty string to remove the data. If omitted, then the data isn't changed.",
+      "md_links": {}
+     },
+     "name": "chat_data",
+     "ty": "Option(String)"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageWidgetData",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagewidgetdata",
+   "validation": null
+  },
+  "getChatMembersCount": {
+   "doc": {
+    "md": "Use this method to get the number of members in a chat. Returns _Int_ on success.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "getChatMembersCount",
+    "GetChatMembersCount",
+    "get_chat_members_count"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)",
+      "md_links": {}
+     },
+     "name": "chat_id",
+     "ty": "RawTy(\"Recipient\")"
+    }
+   ],
+   "return_ty": "u32",
+   "sibling": null,
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatmemberscount",
+   "validation": null
+  },
+  "kickChatMember": {
+   "doc": {
+    "md": "Use this method to kick a user from a group, a supergroup or a channel. In the case of supergroups and channels, the user will not be able to return to the group on their own using invite links, etc., unless [unbanned] first. The bot must be an administrator in the chat for this to work and must have the appropriate admin rights. Returns _True_ on success.",
+    "md_links": {
+     "unbanned": "https://core.telegram.org/bots/api#unbanchatmember"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "kickChatMember",
+    "KickChatMember",
+    "kick_chat_member"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)",
+      "md_links": {}
+     },
+     "name": "chat_id",
+     "ty": "RawTy(\"Recipient\")"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the target user",
+      "md_links": {}
+     },
+     "name": "user_id",
+     "ty": "RawTy(\"UserId\")"
+    },
+    {
+     "descr": {
+      "md": "Date when the user will be unbanned, unix time. If user is banned for more than 366 days or less than 30 seconds from the current time they are considered to be banned forever",
+      "md_links": {}
+     },
+     "name": "until_date",
+     "ty": "Option(u64)"
+    },
+    {
+     "descr": {
+      "md": "Pass True to delete all messages from the chat for the user that is being removed. If False, the user will be able to see messages in the group that were sent before the user was removed. Always True for supergroups and channels.",
+      "md_links": {}
+     },
+     "name": "revoke_messages",
+     "ty": "Option(bool)"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": null,
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#kickchatmember",
+   "validation": null
+  },
+  "sendGiftChat": {
+   "doc": {
+    "md": "Sends a gift to the given channel chat. The gift can't be converted to Telegram Stars by the receiver. Returns True on success.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "sendGiftChat",
+    "SendGiftChat",
+    "send_gift_chat"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Unique identifier for the chat or username of the channel that will receive the gift",
+      "md_links": {}
+     },
+     "name": "chat_id",
+     "ty": "RawTy(\"Recipient\")"
+    },
+    {
+     "descr": {
+      "md": "Identifier of the gift",
+      "md_links": {}
+     },
+     "name": "gift_id",
+     "ty": "RawTy(\"GiftId\")"
+    },
+    {
+     "descr": {
+      "md": "Pass _true_ to pay for the gift upgrade from the bot's balance, thereby making the upgrade free for the receiver",
+      "md_links": {}
+     },
+     "name": "pay_for_upgrade",
+     "ty": "Option(bool)"
+    },
+    {
+     "descr": {
+      "md": "Text that will be shown along with the gift; 0-255 characters",
+      "md_links": {}
+     },
+     "name": "text",
+     "ty": "Option(String)"
+    },
+    {
+     "descr": {
+      "md": "Mode for parsing entities in the text. See [formatting options] for more details. Entities other than \u201cbold\u201d, \u201citalic\u201d, \u201cunderline\u201d, \u201cstrikethrough\u201d, \u201cspoiler\u201d, and \u201ccustom_emoji\u201d are ignored",
+      "md_links": {
+       "formatting options": "https://core.telegram.org/bots/api#formatting-options"
+      }
+     },
+     "name": "text_parse_mode",
+     "ty": "Option(RawTy(\"ParseMode\"))"
+    },
+    {
+     "descr": {
+      "md": "List of special entities that appear in the gift text. It can be specified instead of text_parse_mode. Entities other than \u201cbold\u201d, \u201citalic\u201d, \u201cunderline\u201d, \u201cstrikethrough\u201d, \u201cspoiler\u201d, and \u201ccustom_emoji\u201d are ignored.",
+      "md_links": {}
+     },
+     "name": "text_entities",
+     "ty": "Option(ArrayOf(RawTy(\"MessageEntity\")))"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "sendGift",
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#sendgift",
+   "validation": null
+  },
+  "setGameScoreInline": {
+   "doc": {
+    "md": "Use this method to set the score of the specified user in a game. On success, returns _True_. Returns an error, if the new score is not greater than the user's current score in the chat and force is False.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "setGameScoreInline",
+    "SetGameScoreInline",
+    "set_game_score_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "User identifier",
+      "md_links": {}
+     },
+     "name": "user_id",
+     "ty": "RawTy(\"UserId\")"
+    },
+    {
+     "descr": {
+      "md": "New score",
+      "md_links": {}
+     },
+     "name": "score",
+     "ty": "u64"
+    },
+    {
+     "descr": {
+      "md": "Pass True, if the high score is allowed to decrease. This can be useful when fixing mistakes or banning cheaters",
+      "md_links": {}
+     },
+     "name": "force",
+     "ty": "Option(bool)"
+    },
+    {
+     "descr": {
+      "md": "Pass True, if the game message should not be automatically edited to include the current scoreboard",
+      "md_links": {}
+     },
+     "name": "disable_edit_message",
+     "ty": "Option(bool)"
+    },
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "setGameScore",
+   "tg_category": "Games",
+   "tg_doc": "https://core.telegram.org/bots/api#setgamescore",
+   "validation": null
+  },
+  "stopMessageLiveLocationInline": {
+   "doc": {
+    "md": "Use this method to edit live location messages. A location can be edited until its live_period expires or editing is explicitly disabled by a call to [stopMessageLiveLocation]. On success, True is returned.",
+    "md_links": {
+     "stopMessageLiveLocation": "https://core.telegram.org/bots/api#stopmessagelivelocation"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "stopMessageLiveLocationInline",
+    "StopMessageLiveLocationInline",
+    "stop_message_live_location_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": "Option(RawTy(\"BusinessConnectionId\"))"
+    },
+    {
+     "descr": {
+      "md": "Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.",
+      "md_links": {
+       "custom reply keyboard": "https://core.telegram.org/bots#keyboards",
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": "Option(RawTy(\"ReplyMarkup\"))"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "stopMessageLiveLocation",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#stopmessagelivelocation",
+   "validation": null
+  }
+ },
  "tg_categories": {
   "Available methods": "https://core.telegram.org/bots/api#available-methods",
   "Games": "https://core.telegram.org/bots/api#games",

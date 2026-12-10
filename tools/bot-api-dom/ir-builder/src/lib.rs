@@ -128,12 +128,7 @@ fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagn
 }
 
 fn links_ir(links: &[(String, String)]) -> Value {
-    Value::Array(
-        links
-            .iter()
-            .map(|(text, href)| json!({"text": text, "href": href}))
-            .collect(),
-    )
+    Value::Array(links.iter().map(|(text, href)| json!({"text": text, "href": href})).collect())
 }
 
 fn field_ir(
@@ -173,16 +168,24 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             ObjectData::Fields(fields) => {
                 let mut out = Vec::new();
                 for f in fields {
-                    out.push(field_ir(&f.name, &f.kind, f.required, &f.description, &f.description_md, &f.links).map_err(
-                        |mut d| {
+                    out.push(
+                        field_ir(
+                            &f.name,
+                            &f.kind,
+                            f.required,
+                            &f.description,
+                            &f.description_md,
+                            &f.links,
+                        )
+                        .map_err(|mut d| {
                             d.path = format!(
                                 "/objects/{}/{}",
                                 object.name,
                                 d.path.trim_start_matches('/')
                             );
                             d
-                        },
-                    )?);
+                        })?,
+                    );
                 }
                 ("fields", out, Vec::new())
             }
@@ -217,13 +220,18 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
         let mut arg_values = Vec::new();
         for arg in args {
             arg_values.push(
-                field_ir(&arg.name, &arg.kind, arg.required, &arg.description, &arg.description_md, &arg.links).map_err(
-                    |mut d| {
-                        d.path =
-                            format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
-                        d
-                    },
-                )?,
+                field_ir(
+                    &arg.name,
+                    &arg.kind,
+                    arg.required,
+                    &arg.description,
+                    &arg.description_md,
+                    &arg.links,
+                )
+                .map_err(|mut d| {
+                    d.path = format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
+                    d
+                })?,
             );
         }
         let return_type =

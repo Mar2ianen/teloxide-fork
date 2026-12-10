@@ -268,7 +268,45 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
     let err =
         |msg: String| Diagnostic { code: "E_CANDIDATE_GEN", path: String::new(), message: msg };
     let ov_methods = overrides["methods"].as_object().cloned().unwrap_or_default();
-    let patch_ty = overrides["patch_ty"].as_array().cloned().unwrap_or_default();
+
+    // Sibling params must match exactly, docs included (ron_check):
+    // for params shared with a synthetic sibling, reuse its descr.
+    let sibling_descr: std::collections::BTreeMap<String, BTreeMap<String, Doc>> = overrides
+        ["synthetic_methods"]
+        .as_object()
+        .map(|synthetic| {
+            synthetic
+                .iter()
+                .map(|(mname, spec)| {
+                    let params = spec["params"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                        .iter()
+                        .map(|p| {
+                            (
+                                p["name"].as_str().unwrap_or("?").to_string(),
+                                Doc {
+                                    md: p["descr"]["md"].as_str().unwrap_or("").to_string(),
+                                    md_links: p["descr"]["md_links"]
+                                        .as_object()
+                                        .map(|m| {
+                                            m.iter()
+                                                .filter_map(|(k, v)| {
+                                                    v.as_str().map(|s| (k.clone(), s.to_string()))
+                                                })
+                                                .collect()
+                                        })
+                                        .unwrap_or_default(),
+                                },
+                            )
+                        })
+                        .collect();
+                    (mname.clone(), params)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
 
     let mut methods = Vec::new();
     for method in ir["methods"].as_array().cloned().unwrap_or_default() {
@@ -286,9 +324,20 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
         // patch_ty return-side: none today (params only), kept general.
         let _ = &mut return_ty;
 
+        let dest_ov = overrides["destination_overrides"].get(&name).cloned().unwrap_or(Value::Null);
+        let drop_params: std::collections::BTreeSet<String> = dest_ov["drop"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let has_sibling = ov["sibling"].as_str().is_some();
         let mut params = Vec::new();
         for arg in method["args"].as_array().cloned().unwrap_or_default() {
             let pname = arg["name"].as_str().unwrap_or("?").to_string();
+            // Sibling encoding: base methods carry the chat destination,
+            // the synthetic *Inline sibling carries inline_message_id.
+            if drop_params.contains(&pname) || (has_sibling && pname == "inline_message_id") {
+                continue;
+            }
             let required = arg["required"] == Value::Bool(true);
             let mut ty = ov["param_ty"]
                 .get(&pname)
@@ -296,20 +345,12 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                 .map(parse_type_expr)
                 .transpose()
                 .map_err(|e| err(e))?;
-            if ty.is_none() {
-                // patch_ty applies before explicit overrides in the
-                // legacy pipeline; overrides already reflect it, this
-                // is for params without an override entry.
-                let patched = patch_ty.iter().find(|p| {
-                    p["method"].as_str() == Some(name.as_str())
-                        && p["param"].as_str() == Some(pname.as_str())
-                });
-                ty = patched
-                    .and_then(|p| p["to"].as_str())
-                    .map(parse_type_expr)
-                    .transpose()
-                    .map_err(|e| err(e))?;
-            }
+            // NOTE: patch_ty is intentionally NOT applied here. The
+            // candidate file is pre-patch like the current schema.ron;
+            // codegen::schema::get applies patch_ty (patch.rs) at load
+            // time. Applying it here would double-apply (Url/DateTime
+            // assertion in patch_types). The patch_ty table stays in
+            // ron-overrides.json as provenance for the 11 entries.
             let ty = ty.unwrap_or_else(|| {
                 let base = dom_base(&arg["type"]);
                 if required {
@@ -318,36 +359,56 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
                     Type::Option(Box::new(base))
                 }
             });
-            params.push(Param {
-                name: pname,
-                ty,
-                descr: doc_from(
-                    arg["description"].as_str().unwrap_or(""),
-                    &arg["links"],
-                ),
-            });
+            let descr = ov["sibling"]
+                .as_str()
+                .and_then(|sib| sibling_descr.get(sib))
+                .and_then(|m| m.get(&pname))
+                .cloned()
+                .unwrap_or_else(|| {
+                    doc_from(arg["description"].as_str().unwrap_or(""), &arg["links"])
+                });
+            params.push(Param { name: pname, ty, descr });
         }
 
-        let multipart: Vec<String> = if let Some(list) = ov["multipart"].as_array() {
-            list.iter().filter_map(Value::as_str).map(str::to_string).collect()
-        } else {
-            method["args"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default()
-                .iter()
-                .filter(|a| is_multipart_param(a))
-                .map(|a| a["name"].as_str().unwrap_or("?").to_string())
-                .collect()
-        };
+        // Destination override additions (e.g. synthetic TargetMessage).
+        if let Some(adds) = dest_ov["add"].as_array() {
+            for add in adds {
+                params.push(Param {
+                    name: add["name"].as_str().unwrap_or("?").to_string(),
+                    ty: parse_type_expr(add["ty"].as_str().unwrap_or("String"))
+                        .map_err(|e| err(e))?,
+                    descr: Doc {
+                        md: add["descr"]["md"].as_str().unwrap_or("").to_string(),
+                        md_links: add["descr"]["md_links"]
+                            .as_object()
+                            .map(|m| {
+                                m.iter()
+                                    .filter_map(|(k, v)| {
+                                        v.as_str().map(|s| (k.clone(), s.to_string()))
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default(),
+                    },
+                });
+            }
+        }
+
+        // Multipart lists are explicit override data only: methods with
+        // manual MultipartPayload impls (requests/multipart_payload.rs)
+        // must stay [], or the macro-generated impl conflicts (E0119 in
+        // scratch builds). Derivation from IR rules was measured and
+        // rejected for exactly that reason.
+        let multipart: Vec<String> = ov["multipart"]
+            .as_array()
+            .map(|list| list.iter().filter_map(Value::as_str).map(str::to_string).collect())
+            .unwrap_or_default();
+        let _ = is_multipart_param;
 
         methods.push(Method {
             names: (name.clone(), to_pascal(&name), to_snake(&name)),
             return_ty,
-            doc: doc_from(
-                method["description"].as_str().unwrap_or(""),
-                &method["links"],
-            ),
+            doc: doc_from(method["description"].as_str().unwrap_or(""), &method["links"]),
             tg_doc: ov["tg_doc"]
                 .as_str()
                 .map(str::to_string)
@@ -359,6 +420,59 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, Diagnostic> {
             params,
             sibling: ov["sibling"].as_str().map(str::to_string),
         });
+    }
+
+    // Synthetic teloxide-only methods (sibling Inline splits, aliases):
+    // verbatim data from ron-overrides.json, no HTML source exists.
+    if let Some(synthetic) = overrides["synthetic_methods"].as_object() {
+        let mut names: Vec<&String> = synthetic.keys().collect();
+        names.sort();
+        for name in names {
+            let spec = &synthetic[name];
+            let tup = spec["names"].as_array().cloned().unwrap_or_default();
+            let str_at = |i: usize| tup.get(i).and_then(Value::as_str).unwrap_or("").to_string();
+            let doc_of = |v: &Value| Doc {
+                md: v["md"].as_str().unwrap_or("").to_string(),
+                md_links: v["md_links"]
+                    .as_object()
+                    .map(|m| {
+                        m.iter()
+                            .filter_map(|(k, val)| val.as_str().map(|s| (k.clone(), s.to_string())))
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            };
+            let params = spec["params"]
+                .as_array()
+                .cloned()
+                .unwrap_or_default()
+                .iter()
+                .map(|p| {
+                    Ok(Param {
+                        name: p["name"].as_str().unwrap_or("?").to_string(),
+                        ty: parse_type_expr(p["ty"].as_str().unwrap_or("String"))?,
+                        descr: doc_of(&p["descr"]),
+                    })
+                })
+                .collect::<Result<Vec<_>, String>>()
+                .map_err(|e| err(e))?;
+            methods.push(Method {
+                names: (str_at(0), str_at(1), str_at(2)),
+                return_ty: parse_type_expr(spec["return_ty"].as_str().unwrap_or("True"))
+                    .map_err(|e| err(e))?,
+                doc: doc_of(&spec["doc"]),
+                tg_doc: spec["tg_doc"].as_str().unwrap_or("").to_string(),
+                tg_category: spec["tg_category"].as_str().unwrap_or("").to_string(),
+                notes: Vec::new(),
+                multipart: spec["multipart"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_string).collect())
+                    .unwrap_or_default(),
+                validation: spec["validation"].as_str().map(str::to_string),
+                params,
+                sibling: spec["sibling"].as_str().map(str::to_string),
+            });
+        }
     }
 
     let tg_categories: BTreeMap<String, String> = overrides["tg_categories"]

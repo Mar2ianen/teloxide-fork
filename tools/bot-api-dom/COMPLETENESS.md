@@ -218,6 +218,21 @@ also recomputes the full 196-object pin in-process. Any change fails
 with `E_DRIFT_PIN_CHANGED`. Reader inventory, override tables and the
 ordered cutover sequence: `REPLACEMENT-READINESS.md`.
 
+## Scratch build against candidate schema.ron (2026-12-10)
+
+In a scratch copy of this branch with `schema.ron` replaced by the
+candidate: `patch_ty` initially double-applied (candidate is
+pre-patch, like the file) and sibling/`TargetMessage`/multipart
+encodings surfaced as compile errors; each became a generator rule
+driven by override data. Final state: codegen regeneration from the
+candidate succeeds (25/25 codegen tests incl. `ron_check`),
+`cargo test -p teloxide-core --lib` passes (682 tests), the `teloxide`
+facade compiles, and the regenerated payload/requester surface is
+identical to current output modulo doc comments (non-doc line
+multiset equal across all 182 payload files, `requester.rs`, and
+`local_macros.rs`). Candidate RON structural drift is now only doc
+rendering (843) + notes (2) = 845 pinned entries.
+
 ## Boundary / not verified
 
 - `test_rust_objects` DOM check covers the 8-field subset against

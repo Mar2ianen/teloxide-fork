@@ -194,6 +194,120 @@ for name, m in ir_methods.items():
     if entry: overrides["methods"][name] = entry
 print("type overrides:", n_ov, "methods with any override:", len(overrides["methods"]))
 print("tg_categories:", len(tg_categories), "api_version:", overrides["api_version"])
+
+
+# --- synthetic (RON-only) methods: teloxide inventions with no HTML source ---
+def parse_doc(body):
+    m = re.search(r"Doc\(", body)
+    if not m: return {"md": "", "md_links": {}}
+    inside, _ = balanced(body, m.end()-1)
+    md_f = field(inside, "md")
+    md = unquote(expr_str(md_f).strip()) if md_f else ""
+    links = {}
+    lm = re.search(r"md_links:\s*\{", inside)
+    if lm:
+        # scan to matching close brace, string-aware
+        depth = 0; instr = False; esc = False; ltext = ""
+        for i in range(lm.end()-1, len(inside)):
+            c = inside[i]
+            if instr:
+                if esc: esc = False
+                elif c == "\\": esc = True
+                elif c == '"': instr = False
+            elif c == '"': instr = True
+            elif c == "{": depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    ltext = inside[lm.end():i]; break
+        for km in re.finditer(r'"((?:[^"\\]|\\.)*)":\s*"((?:[^"\\]|\\.)*)"', ltext):
+            links[json.loads('"'+km.group(1)+'"')] = json.loads('"'+km.group(2)+'"')
+    return {"md": md, "md_links": links}
+
+synthetic = {}
+for body in parse_method_blocks(RON):
+    names_raw = expr_str(field(body, "names"))
+    tup = re.findall(r'"([^"]*)"', names_raw)
+    if len(tup) != 3: continue
+    camel = tup[0]
+    if camel in ir_methods: continue
+    params = []
+    plist = field(body, "params")
+    if plist and plist[0] == "list":
+        inner = plist[1]
+        for pm in re.finditer(r"\bParam\(", inner):
+            pinside, _ = balanced(inner, pm.end()-1)
+            pname = unquote(expr_str(field(pinside, "name")).strip())
+            pty = parse_ty(expr_str(field(pinside, "ty")))
+            descr_f = field(pinside, "descr")
+            descr = {"md": "", "md_links": {}}
+            if descr_f and descr_f[0] == "tuple":
+                descr = parse_doc("Doc(" + descr_f[1] + ")")
+            elif descr_f and descr_f[0] == "expr" and descr_f[1].startswith("Doc("):
+                descr = parse_doc(descr_f[1])
+            params.append({"name": pname, "ty": pty, "descr": descr})
+    sibling_f = field(body, "sibling")
+    sibling = None
+    if sibling_f and sibling_f[0] == "expr" and sibling_f[1].startswith("Some"):
+        sibling = unquote(re.search(r'"([^"]*)"', sibling_f[1]).group(1))
+    validation_f = field(body, "validation")
+    validation = None
+    if validation_f and validation_f[0] == "expr" and validation_f[1].startswith("Some"):
+        validation = unquote(re.search(r'"([^"]*)"', validation_f[1]).group(1))
+    mp_f = field(body, "multipart")
+    multipart = re.findall(r'"([^"]*)"', mp_f[1]) if mp_f and mp_f[0] == "list" else []
+    synthetic[camel] = {
+        "names": tup,
+        "return_ty": parse_ty(expr_str(field(body, "return_ty"))),
+        "doc": parse_doc(body),
+        "tg_doc": unquote(expr_str(field(body, "tg_doc")).strip()) if field(body, "tg_doc") else None,
+        "tg_category": unquote(expr_str(field(body, "tg_category")).strip()) if field(body, "tg_category") else None,
+        "validation": validation,
+        "sibling": sibling,
+        "multipart": multipart,
+        "params": params,
+    }
+overrides["synthetic_methods"] = synthetic
+overrides["_provenance"]["synthetic_methods"] = "methods present in schema.ron but absent from the documented API (sibling *Inline splits, aliases); emitted verbatim as teloxide-owned data"
+print("synthetic methods:", sorted(synthetic.keys()))
+
+
+
+# --- destination overrides: RON-only params replace documented destination params ---
+dest_overrides = {}
+for body in parse_method_blocks(RON):
+    names_raw = expr_str(field(body, "names"))
+    tup = re.findall(r'"([^"]*)"', names_raw)
+    if len(tup) != 3: continue
+    camel = tup[0]
+    if camel not in ir_methods: continue
+    ron_params = {}
+    plist = field(body, "params")
+    if plist and plist[0] == "list":
+        inner = plist[1]
+        for pm in re.finditer(r"\bParam\(", inner):
+            pinside, _ = balanced(inner, pm.end()-1)
+            pname = unquote(expr_str(field(pinside, "name")).strip())
+            pty = parse_ty(expr_str(field(pinside, "ty")))
+            descr = {"md": "", "md_links": {}}
+            descr_f = field(pinside, "descr")
+            if descr_f and descr_f[0] == "expr" and descr_f[1].startswith("Doc("):
+                descr = parse_doc(descr_f[1])
+            ron_params[pname] = {"ty": pty, "descr": descr}
+    ir_param_names = {a["name"] for a in ir_methods[camel]["args"]}
+    only_ron = [n for n in ron_params if n not in ir_param_names]
+    only_ir = [n for n in ir_param_names if n not in ron_params]
+    sibling_f2 = field(body, "sibling")
+    has_sibling = bool(sibling_f2 and sibling_f2[0] == "expr" and sibling_f2[1].startswith("Some"))
+    if only_ir and (only_ron or has_sibling):
+        dest_overrides[camel] = {
+            "drop": sorted(only_ir),
+            "add": [{"name": n, "ty": ron_params[n]["ty"], "descr": ron_params[n]["descr"]} for n in only_ron],
+        }
+overrides["destination_overrides"] = dest_overrides
+overrides["_provenance"]["destination_overrides"] = "RON-only destination params (e.g. synthetic TargetMessage) replacing documented chat_id/message_id/inline_message_id; derived as set difference RON vs IR"
+print("destination overrides:", {k: (v["drop"], [a["name"] for a in v["add"]]) for k, v in dest_overrides.items()})
+
 out = ROOT / "tools/bot-api-dom/ron-overrides.json"
 out.write_text(json.dumps(overrides, indent=1, sort_keys=True) + "\n")
 print("wrote", out)

@@ -81,10 +81,10 @@ covering newtypes and scalar widths, the 11 `patch_ty` entries,
 validation hooks, sibling markers, explicit multipart lists, and
 `tg_category`/`tg_doc`/`tg_categories`/`api_version`). The structural
 diff against the current file is pinned in `ron-candidate-drift.json`
-(933 entries) and enforced in CI by `tba-dom-ir ron-diff`. Residual
+(845 entries) and enforced in CI by `tba-dom-ir ron-diff`. Residual
 categories, all expected:
 
-- doc rendering: 701 `doc-md` + 172 `doc-links` — IR now carries link
+- doc rendering: 701 `doc-md` + 142 `doc-links` — IR now carries link
   targets and a markdown rendering (`description_md`); measured:
   plain-text+link-wrap (701) beats md-rendering (728) against the
   hand-written RON docs, whose wording diverges from the current
@@ -93,12 +93,13 @@ categories, all expected:
   not forced to zero by per-doc overrides.
 - `patch_ty` applied by the candidate (6 param types differ from the
   pre-patch file exactly as `patch.rs` prescribes).
-- sibling encoding (11 methods only in current RON: 8 `*Inline`
-  variants plus `getChatMembersCount`, `kickChatMember`,
-  `sendGiftChat`; 12 destination params only in candidate, incl.
-  `getGameHighScores` trio vs RON's synthetic `TargetMessage`).
-- multipart derivation (28): candidate lists derived file params
-  explicitly; RON leaves `[]` to downstream derivation.
+- sibling encoding is now generated: synthetic `*Inline`/alias
+  methods are emitted from override data, destination params follow
+  the sibling/destination override tables (incl. `getGameHighScores`
+  synthetic `TargetMessage`).
+- multipart derivation was measured and rejected: explicit lists
+  conflict with manual `MultipartPayload` impls (E0119); candidate
+  emits explicit lists only from overrides, `[]` otherwise.
 - notes (2 methods).
 
 ## Ordered cutover (each step reversible, legacy readers removed last)
@@ -111,8 +112,14 @@ categories, all expected:
    methods (the `ron-drift.json` pin becomes the expected set).
 3. **schema.ron generation** — candidate generator implemented (see
    above); diff against current `schema.ron` in CI is pinned to the
-   residual categories. Remaining to flip the source: doc link
-   targets in the IR landed (doc residual measured at 873 entries —
+   residual categories. Scratch proof (2026-12-10): teloxide-core
+   built and fully tested against the candidate RON in a scratch copy
+   (682 lib tests pass, teloxide facade compiles); after regenerating
+   payloads/requester from the candidate, the non-doc line multiset of
+   all 182 payload files plus `requester.rs`/`local_macros.rs` is
+   identical to current output — the only generated-output diff is
+   doc comments. Remaining to flip the source: doc link
+   targets in the IR landed (doc residual measured at 843 entries —
    hand-edit wording variance, see above) and an
    explicit decision on sibling/`TargetMessage` destination encoding;
    then flip `codegen::schema::get` source behind the same diff gate.

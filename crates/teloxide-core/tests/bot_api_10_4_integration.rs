@@ -619,16 +619,26 @@ async fn default_parse_mode_visits_inline_captions_and_override_content_independ
 
 #[tokio::test]
 async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_question() {
+    let task = |id, parse_mode, text_entities| InputChecklistTask {
+        id: ChecklistTaskId(id),
+        text: "task".into(),
+        parse_mode,
+        text_entities,
+    };
     let checklist = |title_entities| InputChecklist {
         title: "title".into(),
         title_entities,
         parse_mode: None,
-        tasks: vec![InputChecklistTask {
-            id: ChecklistTaskId(1),
-            text: "task".into(),
-            parse_mode: None,
-            text_entities: None,
-        }],
+        tasks: vec![
+            // No explicit entities/mode: receives the default.
+            task(1, None, None),
+            // Explicit empty entities: no default.
+            task(2, None, Some(vec![])),
+            // Explicit nonempty entities: no default.
+            task(3, None, Some(vec![MessageEntity::bold(0, 4)])),
+            // Explicit mode: preserved.
+            task(4, Some(ParseMode::MarkdownV2), None),
+        ],
         others_can_add_tasks: false,
         others_can_mark_tasks_as_done: false,
     };
@@ -644,9 +654,15 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
         let payload = json_request(&request, "sendChecklist");
         let checklist = &payload["checklist"];
         assert_eq!(checklist.get("parse_mode").and_then(Value::as_str), expected_mode);
-        // Tasks are visited independently of the title: the fixture task
-        // has no explicit entities, so it always receives the default.
-        assert_eq!(checklist["tasks"][0].get("parse_mode").and_then(Value::as_str), Some("HTML"));
+        // Tasks are visited independently of the title and each other,
+        // with the same precedence rule per task.
+        let modes: Vec<Option<&str>> = checklist["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task.get("parse_mode").and_then(Value::as_str))
+            .collect();
+        assert_eq!(modes, [Some("HTML"), None, None, Some("MarkdownV2")]);
     }
     for (explanation_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
         let request = capture(|bot| {
@@ -676,15 +692,43 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
 
 #[tokio::test]
 async fn default_parse_mode_visits_answer_guest_query_result() {
-    let result: InlineQueryResult = serde_json::from_value(json!({
-        "type": "article",
-        "id": "guest",
-        "title": "title",
-        "input_message_content": {"message_text": "text"}
-    }))
-    .unwrap();
-    let request =
-        capture(|bot| bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", result)).await;
-    let result: Value = serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
-    assert_eq!(result["input_message_content"]["parse_mode"], "HTML");
+    // Parity with the inline/web-app/prepared traversal: the same four
+    // result shapes as
+    // `default_parse_mode_visits_inline_captions_and_override_content_independently`
+    // asserted through the guest-query path, one result per request.
+    let cases = [
+        (
+            json!({"type":"photo","id":"photo","photo_file_id":"file","caption":"caption","caption_entities":[],
+                "input_message_content":{"message_text":"text"}}),
+            Some("HTML"),
+        ),
+        (
+            json!({"type":"article","id":"text","title":"title",
+                "input_message_content":{"message_text":"text","entities":[]}}),
+            None,
+        ),
+        (
+            json!({"type":"article","id":"widget","title":"title",
+                "input_message_content":{"html":"<p>widget</p>","caption":"caption","caption_entities":[]}}),
+            None,
+        ),
+        (
+            json!({"type":"article","id":"shared","title":"title",
+                "input_message_content":{"widget_id":"widget","caption":"caption","parse_mode":"MarkdownV2","caption_entities":[]}}),
+            Some("MarkdownV2"),
+        ),
+    ];
+    for (fixture, expected_mode) in cases {
+        let result: InlineQueryResult = serde_json::from_value(fixture).unwrap();
+        let request =
+            capture(|bot| bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", result))
+                .await;
+        let result: Value =
+            serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+        assert_eq!(
+            result["input_message_content"].get("parse_mode").and_then(Value::as_str),
+            expected_mode,
+            "{result}"
+        );
+    }
 }

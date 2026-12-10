@@ -5,21 +5,21 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, MessageId, Recipient, True};
 
 impl_payload! {
-    /// Use this method to pin a message in a group, a supergroup, or a channel. The bot must be an administrator in the chat for this to work and must have the 'can_pin_messages' admin right in the supergroup or 'can_edit_messages' admin right in the channel. Returns _True_ on success.
+    /// Use this method to add a message to the list of pinned messages in a chat. In private chats and channel direct messages chats, all non-service messages can be pinned. Conversely, the bot must be an administrator with the 'can_pin_messages' right or the 'can_edit_messages' right to pin messages in groups and channels respectively. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub PinChatMessage (PinChatMessageSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target channel in the format @username
             pub chat_id: Recipient [into],
             /// Identifier of a message to pin
             #[serde(flatten)]
             pub message_id: MessageId,
         }
         optional {
-            /// Pass True, if it is not necessary to send a notification to all chat members about the new pinned message. Notifications are always disabled in channels.
-            pub disable_notification: bool,
-            /// Unique identifier of the business connection
+            /// Unique identifier of the business connection on behalf of which the message will be pinned
             pub business_connection_id: BusinessConnectionId,
+            /// Pass True if it is not necessary to send a notification to all chat members about the new pinned message. Notifications are always disabled in channels and private chats.
+            pub disable_notification: bool,
         }
     }
 }

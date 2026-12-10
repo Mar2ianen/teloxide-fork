@@ -15,9 +15,9 @@ impl_payload! {
             pub user_id: UserId,
         }
         optional {
-            /// Sequential number of the first audio to be returned
+            /// Sequential number of the first audio to be returned. By default, all audios are returned.
             pub offset: u32,
-            /// Limits the number of audios to be retrieved
+            /// Limits the number of audios to be retrieved. Values between 1-100 are accepted. Defaults to 100.
             pub limit: u8,
         }
     }

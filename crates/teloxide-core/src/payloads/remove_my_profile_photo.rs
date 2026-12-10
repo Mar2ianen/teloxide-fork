@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::True;
 
 impl_payload! {
-    /// Removes the profile photo of the bot. Requires no parameters. Returns _True_ on success.
+    /// Removes the profile photo of the bot. Requires no parameters. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Default, Clone, Serialize)]
     pub RemoveMyProfilePhoto (RemoveMyProfilePhotoSetters) => True {
 

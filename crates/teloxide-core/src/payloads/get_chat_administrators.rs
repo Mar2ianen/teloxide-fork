@@ -5,17 +5,15 @@ use serde::Serialize;
 use crate::types::{ChatMember, Recipient};
 
 impl_payload! {
-    /// Use this method to get a list of administrators in a chat. On success, returns an Array of [`ChatMember`] objects that contains information about all chat administrators except other bots. If the chat is a group or a supergroup and no administrators were appointed, only the creator will be returned.
-    ///
-    /// [`ChatMember`]: crate::types::ChatMember
+    /// Use this method to get a list of administrators in a chat. Returns an Array of ChatMember objects.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetChatAdministrators (GetChatAdministratorsSetters) => Vec<ChatMember> {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup or channel in the format @username
             pub chat_id: Recipient [into],
         }
         optional {
-            /// Pass True to additionally receive all bots that are administrators of the chat; other bots are omitted by default
+            /// Pass True to additionally receive all bots that are administrators of the chat. By default, bots other than the current bot are omitted.
             pub return_bots: bool,
         }
     }

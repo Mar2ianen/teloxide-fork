@@ -2,7 +2,7 @@
 
 Inherit root and core instructions. Follow the [Bot API runbook](../../../../docs/development/bot-api.md).
 
-- Own schema interpretation, validation and deterministic generation. `schema.ron` and `custom_v2.json` must be checked against the exact target-version official API; agreement between local mirrors is not an independent audit.
+- Own schema interpretation, validation and deterministic generation. generation input is the canonical JSON IR (`src/codegen/bot_api_ir.json`, reproduced by the DOM lane in `tools/bot-api-dom/`) and must be checked against the exact target-version official API; agreement between local mirrors is not an independent audit.
 - Change canonical inputs/generator rather than generated payload/requester/adaptor files alone. Preserve generated fan-out, names, required/optional arguments, numeric domains, features, documentation and multipart traversal.
 - Avoid introducing a new IR, generator, parser or schema source without approval. Reuse existing generation tools; keep build-time tooling out of runtime dependencies.
 - Generate deterministically with no network/time-dependent output. Run regeneration and a second clean check, inspect the diff and distinguish generated churn from intentional contract changes.

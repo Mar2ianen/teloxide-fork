@@ -5,11 +5,11 @@ use serde::Serialize;
 use crate::types::{Recipient, True, UserId};
 
 impl_payload! {
-    /// Use this method to delete an ephemeral message. Returns _True_ on success.
+    /// Use this method to delete an ephemeral message. Note that it is not guaranteed that the user will receive the message deletion event, especially if they are offline. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub DeleteEphemeralMessage (DeleteEphemeralMessageSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target supergroup
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Identifier of the user who received the message
             pub receiver_user_id: UserId,

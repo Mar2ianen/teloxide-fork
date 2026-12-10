@@ -5,7 +5,9 @@ use serde::Serialize;
 use crate::types::{BusinessConnection, BusinessConnectionId};
 
 impl_payload! {
-    /// Use this method to get information about the connection of the bot with a business account. Returns a BusinessConnection object on success.
+    /// Use this method to get information about the connection of the bot with a business account. Returns a [`BusinessConnection`] object on success.
+    ///
+    /// [`BusinessConnection`]: crate::types::BusinessConnection
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetBusinessConnection (GetBusinessConnectionSetters) => BusinessConnection {
         required {

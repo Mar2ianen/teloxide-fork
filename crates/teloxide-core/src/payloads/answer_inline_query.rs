@@ -7,19 +7,20 @@ use crate::types::{InlineQueryId, InlineQueryResult, InlineQueryResultsButton, T
 impl_payload! {
     @[multipart = results]
     @[validate = crate::requests::validation::validate_answer_inline_query]
-    /// Use this method to send answers to an inline query. On success, _True_ is returned. No more than **50** results per query are allowed.
+    /// Use this method to send answers to an inline query. On success, True is returned.
+    /// No more than 50 results per query are allowed.
     #[derive(Debug, Clone, Serialize)]
     pub AnswerInlineQuery (AnswerInlineQuerySetters) => True {
         required {
             /// Unique identifier for the answered query
             pub inline_query_id: InlineQueryId,
-            /// A JSON-serialized array of results for the inline query
+            /// A JSON-serialized Array of results for the inline query
             pub results: Vec<InlineQueryResult> [collect],
         }
         optional {
             /// The maximum amount of time in seconds that the result of the inline query may be cached on the server. Defaults to 300.
             pub cache_time: u32,
-            /// Pass _True_, if results may be cached on the server side only for the user that sent the query. By default, results may be returned to any user who sends the same query
+            /// Pass True if results may be cached on the server side only for the user that sent the query. By default, results may be returned to any user who sends the same query.
             pub is_personal: bool,
             /// Pass the offset that a client should send in the next query with the same text to receive more results. Pass an empty string if there are no more results or if you don't support pagination. Offset length can't exceed 64 bytes.
             pub next_offset: String [into],

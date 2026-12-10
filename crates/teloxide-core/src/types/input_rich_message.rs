@@ -725,9 +725,9 @@ rich_wire_struct! {
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     pub struct InputRichBlockMap => WireInputRichBlockMap {
         pub location: Location => Location => rich_identity;
-        pub zoom: u8 => u8 => rich_identity;
-        pub width: u32 => u32 => rich_identity;
-        pub height: u32 => u32 => rich_identity;
+        pub zoom: Option<u8> => Option<u8> => rich_identity;
+        pub width: Option<u32> => Option<u32> => rich_identity;
+        pub height: Option<u32> => Option<u32> => rich_identity;
         pub caption: Option<RichBlockCaption> => Option<RichBlockCaption> => rich_identity;
     }
 }

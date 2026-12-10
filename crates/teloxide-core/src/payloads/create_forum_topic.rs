@@ -5,21 +5,23 @@ use serde::Serialize;
 use crate::types::{CustomEmojiId, ForumTopic, Recipient, Rgb};
 
 impl_payload! {
-    /// Use this method to create a topic in a forum supergroup chat. The bot must be an administrator in the chat for this to work and must have the _can\_manage\_topics_ administrator rights. Returns information about the created topic as a `ForumTopic` object.
+    /// Use this method to create a topic in a forum supergroup chat or a private chat with a user. In the case of a supergroup chat the bot must be an administrator in the chat for this to work and must have the can_manage_topics administrator right. In the case of a private chat, a link to the topic can be created in the format https://t.me/&lt;bot_username>/&lt;message_thread_id>; the link opens the topic only for the user. Returns information about the created topic as a [`ForumTopic`] object.
+    ///
+    /// [`ForumTopic`]: crate::types::ForumTopic
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub CreateForumTopic (CreateForumTopicSetters) => ForumTopic {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Topic name, 1-128 characters
             pub name: String [into],
         }
         optional {
-            /// Color of the topic icon in RGB format. Currently, must be one of 7322096 (`0x6FB9F0`), 16766590 (`0xFFD67E`), 13338331 (`0xCB86DB`), 9367192 (`0x8EEE98`), 16749490 (`0xFF93B2`), or 16478047 (`0xFB6F5F`). To construct color from these values use [`Rgb::from_u32`]
-            ///
-            /// [`Rgb::from_u32`]: crate::types::Rgb::from_u32
+            /// Color of the topic icon in RGB format. Currently, must be one of 7322096 (0x6FB9F0), 16766590 (0xFFD67E), 13338331 (0xCB86DB), 9367192 (0x8EEE98), 16749490 (0xFF93B2), or 16478047 (0xFB6F5F).
             pub icon_color: Rgb,
-            /// Unique identifier of the custom emoji shown as the topic icon. Use `getForumTopicIconStickers` to get all allowed custom emoji identifiers.
+            /// Unique identifier of the custom emoji shown as the topic icon. Use [`GetForumTopicIconStickers`] to get all allowed custom emoji identifiers.
+            ///
+            /// [`GetForumTopicIconStickers`]: crate::payloads::GetForumTopicIconStickers
             pub icon_custom_emoji_id: CustomEmojiId,
         }
     }

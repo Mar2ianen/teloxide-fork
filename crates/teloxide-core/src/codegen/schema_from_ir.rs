@@ -192,7 +192,6 @@ fn is_multipart_param(arg: &Value) -> bool {
 
 /// Generate candidate methods from IR + overrides.
 pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
-    let err = |msg: String| msg;
     let ov_methods = overrides["methods"].as_object().cloned().unwrap_or_default();
 
     // Sibling params must match exactly, docs included (ron_check):
@@ -285,8 +284,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
         let return_ty = ov
             .get("return_ty")
             .map(decode_override_type)
-            .transpose()
-            .map_err(|e| err(e))?
+            .transpose()?
             .unwrap_or_else(|| dom_base(&method["return_type"]));
 
         let dest_ov = overrides["destination_overrides"].get(&name).cloned().unwrap_or(Value::Null);
@@ -304,11 +302,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
                 continue;
             }
             let required = arg["required"] == Value::Bool(true);
-            let ty = ov["param_ty"]
-                .get(&pname)
-                .map(decode_override_type)
-                .transpose()
-                .map_err(|e| err(e))?;
+            let ty = ov["param_ty"].get(&pname).map(decode_override_type).transpose()?;
             // NOTE: patch_ty is intentionally NOT applied here. The
             // candidate file is pre-patch like the historical input;
             // codegen::schema::get applies patch_ty (patch.rs) at load
@@ -339,7 +333,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
             for add in adds {
                 params.push(Param {
                     name: add["name"].as_str().unwrap_or("?").to_string(),
-                    ty: decode_override_type(&add["ty"]).map_err(|e| err(e))?,
+                    ty: decode_override_type(&add["ty"])?,
                     descr: Doc {
                         md: add["descr"]["md"].as_str().unwrap_or("").to_string(),
                         md_links: add["descr"]["md_links"]
@@ -417,11 +411,10 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
                         descr: doc_of(&p["descr"]),
                     })
                 })
-                .collect::<Result<Vec<_>, String>>()
-                .map_err(|e| err(e))?;
+                .collect::<Result<Vec<_>, String>>()?;
             methods.push(Method {
                 names: (str_at(0), str_at(1), str_at(2)),
-                return_ty: decode_override_type(&spec["return_ty"]).map_err(|e| err(e))?,
+                return_ty: decode_override_type(&spec["return_ty"])?,
                 doc: doc_of(&spec["doc"]),
                 tg_doc: spec["tg_doc"].as_str().unwrap_or("").to_string(),
                 tg_category: spec["tg_category"].as_str().unwrap_or("").to_string(),

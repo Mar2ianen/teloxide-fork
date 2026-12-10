@@ -47,6 +47,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Request media dimensions/durations (`InputMediaVideo`,
+  `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo`,
+  `InputMediaVoiceNote`) are now `u32` instead of `u16`, matching the
+  standalone send payloads and returned media types.
 - `teloxide-core` `UntilDate` rejects unsigned timestamps above `i64::MAX`
   instead of wrapping them into a negative date.
 - `teloxide-core` `Rgb` rejects wire values above `0xFFFFFF` instead of

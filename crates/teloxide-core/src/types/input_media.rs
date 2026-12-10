@@ -327,13 +327,13 @@ pub struct InputMediaVideo {
     pub show_caption_above_media: bool,
 
     /// Video width.
-    pub width: Option<u16>,
+    pub width: Option<u32>,
 
     /// Video height.
-    pub height: Option<u16>,
+    pub height: Option<u32>,
 
     /// Video duration.
-    pub duration: Option<u16>,
+    pub duration: Option<u32>,
 
     /// Pass `true`, if the uploaded video is suitable for streaming.
     pub supports_streaming: Option<bool>,
@@ -408,17 +408,17 @@ impl InputMediaVideo {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -475,13 +475,13 @@ pub struct InputMediaAnimation {
     pub show_caption_above_media: bool,
 
     /// Animation width.
-    pub width: Option<u16>,
+    pub width: Option<u32>,
 
     /// Animation height.
-    pub height: Option<u16>,
+    pub height: Option<u32>,
 
     /// Animation duration.
-    pub duration: Option<u16>,
+    pub duration: Option<u32>,
 
     /// Pass `true` if the animation needs to be covered with a spoiler
     /// animation.
@@ -541,17 +541,17 @@ impl InputMediaAnimation {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -598,7 +598,7 @@ pub struct InputMediaAudio {
     pub caption_entities: Option<Vec<MessageEntity>>,
 
     /// Duration of the audio in seconds.
-    pub duration: Option<u16>,
+    pub duration: Option<u32>,
 
     /// Performer of the audio.
     pub performer: Option<String>,
@@ -652,7 +652,7 @@ impl InputMediaAudio {
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }

@@ -226,7 +226,7 @@ pub struct InputMediaVoiceNote {
     pub caption: Option<String>,
     pub parse_mode: Option<ParseMode>,
     pub caption_entities: Option<Vec<MessageEntity>>,
-    pub duration: Option<u16>,
+    pub duration: Option<u32>,
 }
 
 impl InputMediaVoiceNote {
@@ -249,7 +249,7 @@ impl InputMediaVoiceNote {
         self
     }
 
-    pub const fn duration(mut self, duration: u16) -> Self {
+    pub const fn duration(mut self, duration: u32) -> Self {
         self.duration = Some(duration);
         self
     }

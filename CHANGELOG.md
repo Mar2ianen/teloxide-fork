@@ -67,6 +67,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `Poll::mentioned_users` now includes poll option authors
+  (`added_by_user`) and users from question, option-text and description
+  entities, in field order; previously only explanation entities were
+  traversed.
 - Multipart serialization of unsupported custom payload shapes (tuple/map/unit
   field values, `None` values, non-string flattened map keys) now returns a
   typed serialization error instead of panicking.

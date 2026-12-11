@@ -86,8 +86,9 @@ impl From<UserId> for ChatId {
     /// wrapping to negative values (which would reclassify the user
     /// as a group/channel): the saturated value still classifies as
     /// a user, but it no longer round-trips to the original id
-    /// (`as_user` yields `UserId(i64::MAX as u64)`) — Telegram user
-    /// ids above `i64::MAX` are not representable as `ChatId` (#542).
+    /// (`as_user` yields `UserId(i64::MAX as u64)`) and compares equal
+    /// to that legitimate user — Telegram user ids above `i64::MAX`
+    /// are not representable as `ChatId` (#542).
     fn from(UserId(id): UserId) -> Self {
         Self(i64::try_from(id).unwrap_or(i64::MAX))
     }

@@ -35,24 +35,35 @@ enum Action {
 struct Exchange {
     offset: i64,
     graceful: bool,
+    expected_timeout: Option<u32>,
     action: Action,
 }
 
 impl Exchange {
     fn new(offset: i64, ids: &[u32]) -> Self {
-        Self { offset, graceful: false, action: Action::Updates(ids.to_vec()) }
+        Self {
+            offset,
+            graceful: false,
+            expected_timeout: None,
+            action: Action::Updates(ids.to_vec()),
+        }
     }
 
     fn graceful(offset: i64, ids: &[u32]) -> Self {
-        Self { offset, graceful: true, action: Action::Updates(ids.to_vec()) }
+        Self {
+            offset,
+            graceful: true,
+            expected_timeout: Some(0),
+            action: Action::Updates(ids.to_vec()),
+        }
     }
 
     fn api_error(offset: i64) -> Self {
-        Self { offset, graceful: false, action: Action::ApiError }
+        Self { offset, graceful: false, expected_timeout: None, action: Action::ApiError }
     }
 
     fn drop_connection(offset: i64) -> Self {
-        Self { offset, graceful: false, action: Action::DropConnection }
+        Self { offset, graceful: false, expected_timeout: None, action: Action::DropConnection }
     }
 }
 
@@ -71,7 +82,9 @@ async fn serve(listener: TcpListener, exchanges: Vec<Exchange>) {
             assert_eq!(body["offset"], json!(exchange.offset), "request {}", index + 1);
             if exchange.graceful {
                 assert_eq!(body.get("limit"), Some(&json!(1)), "request {}", index + 1);
-                assert_eq!(body.get("timeout"), Some(&json!(0)), "request {}", index + 1);
+            }
+            if let Some(timeout) = exchange.expected_timeout {
+                assert_eq!(body.get("timeout"), Some(&json!(timeout)), "request {}", index + 1);
             }
             match exchange.action {
                 Action::Updates(ids) => {
@@ -331,8 +344,12 @@ async fn cancelled_initial_drop_is_not_replayed(graceful_stop: bool) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let mut polling = build_polling(listener.local_addr().unwrap().to_string(), true);
     let (received, accepted) = oneshot::channel();
-    let mut exchanges =
-        vec![Exchange { offset: -1, graceful: false, action: Action::HoldResponse(received) }];
+    let mut exchanges = vec![Exchange {
+        offset: -1,
+        graceful: false,
+        expected_timeout: None,
+        action: Action::HoldResponse(received),
+    }];
     if graceful_stop {
         exchanges.push(Exchange::graceful(0, &[]));
     }
@@ -380,6 +397,31 @@ async fn forgetting_unpolled_stream_keeps_the_initial_drop_and_allows_recreation
             assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 62);
             token2.stop();
             assert!(stream2.next().await.is_none());
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn max_whole_seconds_is_sent_on_the_wire() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let timeout = Duration::new(u64::from(u32::MAX), 999_999_999);
+    let mut polling = Polling::builder(
+        Bot::new("123:offline").set_api_url(format!("http://{addr}").parse().unwrap()),
+    )
+    .timeout(timeout)
+    .build();
+    let max = Exchange { expected_timeout: Some(u32::MAX), ..Exchange::new(0, &[71]) };
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, vec![max, Exchange::graceful(72, &[])]), async {
+            let stop = polling.stop_token();
+            let mut stream = Box::pin(polling.as_stream());
+            assert_eq!(stream.next().await.unwrap().unwrap().id.0, 71);
+            stop.stop();
+            assert!(stream.next().await.is_none());
         });
     })
     .await

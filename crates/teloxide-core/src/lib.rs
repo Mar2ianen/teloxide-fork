@@ -41,6 +41,8 @@
 //! - `native-tls` = use [`native-tls`] tls implementation (**enabled by
 //!   default**)
 //! - `rustls` — use [`rustls`] tls implementation
+//! - `rustls-native-roots` — alias of `rustls` (reqwest 0.13 `rustls` already
+//!   verifies via the platform verifier, i.e. OS native roots)
 //! - `trace_adaptor` — enables `Trace` bot adaptor
 //! - `erased` — enables `ErasedRequester` bot adaptor
 //! - `throttle` — enables `Throttle` bot adaptor

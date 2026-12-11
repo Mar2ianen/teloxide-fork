@@ -80,14 +80,25 @@ impl ChatId {
 }
 
 impl From<UserId> for ChatId {
+    /// Converts a user id to the corresponding user chat id.
+    ///
+    /// Ids above `i64::MAX` saturate to `ChatId(i64::MAX)` instead of
+    /// wrapping to negative values (which would reclassify the user
+    /// as a group/channel): the saturated value still classifies as
+    /// a user, but it no longer round-trips to the original id
+    /// (`as_user` yields `UserId(i64::MAX as u64)`) — Telegram user
+    /// ids above `i64::MAX` are not representable as `ChatId` (#542).
     fn from(UserId(id): UserId) -> Self {
-        Self(id as _)
+        Self(i64::try_from(id).unwrap_or(i64::MAX))
     }
 }
 
 impl PartialEq<UserId> for ChatId {
     fn eq(&self, other: &UserId) -> bool {
-        self.is_user() && *self == ChatId::from(*other)
+        // Compare through `as_user` rather than the saturating
+        // `From` conversion, so a saturated extreme id never
+        // compares equal to the user it saturated from (#542).
+        self.as_user() == Some(*other)
     }
 }
 
@@ -98,8 +109,11 @@ impl BareChatId {
         use BareChatId::*;
 
         match self {
-            User(UserId(id)) => ChatId(id as _),
-            Group(id) => ChatId(-(id as i64)),
+            // Saturating like `ChatId::from(UserId)` (#542): bare ids
+            // derived from real `ChatId`s are far below these bounds;
+            // saturation only guards hand-constructed extremes.
+            User(UserId(id)) => ChatId(i64::try_from(id).unwrap_or(i64::MAX)),
+            Group(id) => ChatId(-i64::try_from(id).unwrap_or(i64::MAX)),
             Channel(id) => ChatId(MAX_MARKED_CHANNEL_ID - (id as i64)),
         }
     }
@@ -172,6 +186,28 @@ mod tests {
     #[test]
     fn display() {
         assert_eq!(ChatId(1).to_string(), "1");
+    }
+
+    #[test]
+    fn user_id_conversion_at_i64_boundary() {
+        // Representable ids round-trip exactly (#542).
+        for id in [0u64, 7, (super::MAX_USER_ID as u64) + 1, i64::MAX as u64] {
+            let chat = ChatId::from(UserId(id));
+            assert_eq!(chat.as_user(), Some(UserId(id)), "round-trip {id}");
+            assert!(chat.is_user());
+        }
+        // Ids above i64::MAX saturate instead of wrapping negative
+        // (which reclassified the user as Group(1)).
+        for id in [(i64::MAX as u64) + 1, u64::MAX] {
+            let chat = ChatId::from(UserId(id));
+            assert_eq!(chat, ChatId(i64::MAX), "saturates for {id}");
+            assert!(chat.is_user(), "saturated id stays a user for {id}");
+            assert!(!chat.is_group());
+            assert_eq!(chat.as_user(), Some(UserId(i64::MAX as u64)));
+            assert_ne!(chat, UserId(id), "saturated chat must not equal the source user");
+        }
+        assert_ne!(ChatId::from(UserId(u64::MAX)), UserId(u64::MAX));
+        assert_eq!(ChatId::from(UserId(u64::MAX)), ChatId(i64::MAX));
     }
 
     #[test]

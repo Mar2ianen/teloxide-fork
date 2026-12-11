@@ -31,7 +31,16 @@ pub(crate) fn chat_id_scope(chat_id: ChatId) -> OutboundScope {
 /// ...). Users get their own per-id scope, so per-user windows and
 /// penalties apply to exactly one user.
 pub(crate) fn user_id_scope(user_id: UserId) -> OutboundScope {
-    OutboundScope::Chat(OutboundChatKey::id(user_id.0 as i64))
+    // Ids above `i64::MAX` cannot be numeric chat keys without
+    // wrapping onto unrelated (negative) chat scopes; give them a
+    // distinct textual identity instead. Channel usernames contain
+    // only `[a-z0-9_]`, so the `user:` prefix cannot collide with a
+    // channel-username key, and numeric keys can never equal it
+    // (#542).
+    match i64::try_from(user_id.0) {
+        Ok(id) => OutboundScope::Chat(OutboundChatKey::id(id)),
+        Err(_) => OutboundScope::Chat(OutboundChatKey::username(format!("user:{}", user_id.0))),
+    }
 }
 
 /// Scope of the draft-payload `chat_id: UserId` field (`send_message_draft`
@@ -117,6 +126,22 @@ mod tests {
         },
         types::EphemeralMessageParameters,
     };
+
+    #[test]
+    fn user_id_scope_extreme_ids_do_not_collide_with_chat_scopes() {
+        // Representable ids keep the numeric scope shared with ChatId.
+        assert_eq!(user_id_scope(UserId(7)), chat_id_scope(ChatId(7)));
+        assert_eq!(user_id_scope(UserId(i64::MAX as u64)), chat_id_scope(ChatId(i64::MAX)));
+        // Extreme ids must not wrap onto unrelated chat scopes (#542):
+        // previously UserId(u64::MAX) became ChatId(-1), a group scope.
+        let extreme = user_id_scope(UserId(u64::MAX));
+        assert_ne!(extreme, chat_id_scope(ChatId(-1)));
+        assert_ne!(extreme, chat_id_scope(ChatId(7)));
+        assert_ne!(extreme, OutboundScope::Global);
+        // Distinct extreme users keep distinct scopes.
+        assert_ne!(extreme, user_id_scope(UserId((i64::MAX as u64) + 1)));
+        assert_ne!(user_id_scope(UserId((i64::MAX as u64) + 1)), chat_id_scope(ChatId(i64::MIN)));
+    }
 
     #[test]
     fn ephemeral_validation_and_scope_match_previous_rules() {

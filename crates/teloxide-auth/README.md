@@ -21,3 +21,24 @@ Authentication and OAuth primitives for teloxide applications.
 
 The core is transport- and database-independent; optional `axum`/`rmcp`
 adapters are planned follow-ups.
+
+## Consumer security responsibilities
+
+The core enforces protocol invariants (single-use codes, PKCE S256,
+rotation/reuse detection, audience/scope binding, hashed secrets at rest),
+but a deployment must additionally:
+
+- **Rate-limit** the token, revoke, bot-confirm and poll endpoints at the
+  transport layer. The core bounds failed PKCE attempts (3) and failed
+  confirmation codes (5, then lockout), but online guessing budgets are
+  the transport's job.
+- **Verify the confirmer out-of-band**: `confirm_bot_authorization` trusts
+  the `AuthenticatedIdentity` the consumer passes — it must come from a
+  bot-side proof check (e.g. a Telegram message from that user), never
+  from unauthenticated request input.
+- **Call `validate_access` with `Some(resource)`** matching the token's
+  bound audience; `None` accepts only unbound tokens by design.
+- **Prune expired records**: this P0 core never deletes codes, confirm
+  records or tokens; schedule storage-level retention per scope.
+- Treat `Debug` output of request/response DTOs as safe to log: secrets
+  and tokens are redacted by hand-written `Debug` impls.

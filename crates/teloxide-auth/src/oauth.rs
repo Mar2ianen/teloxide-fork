@@ -8,11 +8,23 @@
 //! - authorization codes are single-use (CAS-consumed), short-lived,
 //!   PKCE-S256-bound, client- and redirect-bound;
 //! - all secrets/codes/tokens are stored only as SHA-256 hashes and compared in
-//!   constant time;
-//! - refresh rotation is CAS-atomic with family reuse detection;
-//! - access tokens are resource-bound when issued with a resource and scope
-//!   checks fail closed (empty scope grants nothing);
-//! - registration validates redirect URIs (https, or http loopback only).
+//!   constant time; plaintext authorization codes are never stored (the bot
+//!   flow mints the code at poll time, after the take-once CAS);
+//! - refresh rotation is CAS-atomic with family reuse detection, an absolute
+//!   family lifetime cap, and a short grace window so a benign concurrent retry
+//!   is not mistaken for theft;
+//! - access tokens are resource-bound at issuance (`resource` parameter) and
+//!   [`OAuthServer::validate_access`] cannot silently skip the audience check:
+//!   `None` only accepts tokens issued without a resource;
+//! - scope checks fail closed (empty scope grants nothing), and grants are
+//!   re-validated against the current client record at exchange and refresh;
+//! - registration validates redirect URIs (https, or http loopback only);
+//! - a missing/corrupt token-family record fails closed everywhere.
+//!
+//! The transport layer MUST rate-limit the token, revoke, confirm and poll
+//! endpoints: this core bounds code-exchange and confirmation attempts
+//! (lockout), but online guessing against a public endpoint is the
+//! transport's responsibility.
 
 use std::sync::Arc;
 
@@ -40,10 +52,39 @@ pub struct OAuthConfig {
     pub refresh_ttl_seconds: i64,
     /// Confirmation-code lifetime for bot-mediated authorization.
     pub confirmation_ttl_seconds: i64,
+    /// Absolute token-family lifetime from first mint (refresh sliding
+    /// renewal cannot extend past this).
+    pub family_ttl_seconds: i64,
+    /// Seconds during which presenting an already-rotated refresh token is
+    /// treated as a benign concurrent retry (plain `invalid_grant`)
+    /// instead of reuse theft (family revocation).
+    pub refresh_reuse_grace_seconds: i64,
     /// Scopes this server will ever issue.
     pub supported_scopes: Vec<String>,
     /// Whether public clients (PKCE-only, no secret) may register.
     pub allow_public_clients: bool,
+}
+
+impl OAuthConfig {
+    /// Validates issuer and positive lifetimes. Static messages only.
+    pub fn validate(&self) -> Result<(), &'static str> {
+        if self.issuer.trim().is_empty() {
+            return Err("issuer must be a non-empty absolute identifier");
+        }
+        if self.code_ttl_seconds <= 0
+            || self.access_ttl_seconds <= 0
+            || self.refresh_ttl_seconds <= 0
+            || self.confirmation_ttl_seconds <= 0
+            || self.family_ttl_seconds <= 0
+            || self.refresh_reuse_grace_seconds < 0
+        {
+            return Err("token lifetimes must be positive");
+        }
+        if self.supported_scopes.is_empty() {
+            return Err("supported_scopes must be non-empty");
+        }
+        Ok(())
+    }
 }
 
 impl Default for OAuthConfig {
@@ -54,21 +95,35 @@ impl Default for OAuthConfig {
             access_ttl_seconds: 28_800,
             refresh_ttl_seconds: 30 * 86_400,
             confirmation_ttl_seconds: 600,
+            family_ttl_seconds: 90 * 86_400,
+            refresh_reuse_grace_seconds: 30,
             supported_scopes: Vec::new(),
             allow_public_clients: false,
         }
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClientRecord {
     pub client_id: String,
     pub redirect_uris: Vec<String>,
     pub grant_types: Vec<String>,
     pub scopes: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub secret_hash: Option<String>,
     pub created_at_unix: i64,
+}
+
+impl std::fmt::Debug for ClientRecord {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ClientRecord")
+            .field("client_id", &self.client_id)
+            .field("redirect_uris", &self.redirect_uris)
+            .field("grant_types", &self.grant_types)
+            .field("scopes", &self.scopes)
+            .field("has_secret", &self.secret_hash.is_some())
+            .field("created_at_unix", &self.created_at_unix)
+            .finish()
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -80,13 +135,24 @@ pub struct RegisterClientRequest {
     pub confidential: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RegisteredClient {
     pub client_id: String,
     /// Plaintext secret, returned exactly once (confidential clients only).
     pub client_secret: Option<String>,
     pub redirect_uris: Vec<String>,
     pub scopes: String,
+}
+
+impl std::fmt::Debug for RegisteredClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RegisteredClient")
+            .field("client_id", &self.client_id)
+            .field("has_secret", &self.client_secret.is_some())
+            .field("redirect_uris", &self.redirect_uris)
+            .field("scopes", &self.scopes)
+            .finish_non_exhaustive()
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -102,6 +168,8 @@ struct CodeRecord {
     username: Option<String>,
     expires_at_unix: i64,
     used: bool,
+    #[serde(default)]
+    failed_attempts: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -125,12 +193,16 @@ struct TokenRecord {
     revoked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     replaced_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rotated_at_unix: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct FamilyRecord {
     revoked: bool,
     token_hashes: Vec<String>,
+    #[serde(default)]
+    expires_at_unix: i64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -139,9 +211,14 @@ struct ConfirmRecord {
     expires_at_unix: i64,
     consumed: bool,
     identity: Option<AuthenticatedIdentity>,
-    /// Authorization code awaiting browser pickup (cleared on first take).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    auth_code: Option<String>,
+    #[serde(default)]
+    attempts: u32,
+    #[serde(default)]
+    locked: bool,
+    /// Set when the browser has taken the authorization code. The code
+    /// itself is minted at poll time and never stored in plaintext.
+    #[serde(default)]
+    code_taken: bool,
 }
 
 /// Authorization request parameters (principal already authenticated).
@@ -156,14 +233,28 @@ pub struct AuthorizeRequest {
     pub resource: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TokenPair {
     pub access_token: String,
-    pub refresh_token: String,
+    /// Present only when the client holds the `refresh_token` grant.
+    pub refresh_token: Option<String>,
     pub token_type: &'static str,
     pub expires_in: i64,
     pub scope: String,
     pub resource: Option<String>,
+}
+
+impl std::fmt::Debug for TokenPair {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TokenPair")
+            .field("has_access_token", &true)
+            .field("has_refresh_token", &self.refresh_token.is_some())
+            .field("token_type", &self.token_type)
+            .field("expires_in", &self.expires_in)
+            .field("scope", &self.scope)
+            .field("resource", &self.resource)
+            .finish_non_exhaustive()
+    }
 }
 
 /// Result of polling a bot-mediated authorization by its context id.
@@ -174,6 +265,8 @@ pub enum BotAuthorizationStatus {
     Ready {
         code: String,
     },
+    /// The authorization code was already taken by an earlier poll.
+    Consumed,
     Expired,
     Unknown,
 }
@@ -194,7 +287,7 @@ struct MintParams<'a> {
     resource: Option<String>,
     family_id: String,
     access_token: String,
-    refresh_token: String,
+    refresh_token: Option<String>,
     now_unix: i64,
 }
 
@@ -216,10 +309,16 @@ fn secrets_equal(a: &str, b: &str) -> bool {
 }
 
 fn validate_redirect_uri(uri: &str) -> Result<(), OAuthError> {
+    if uri.len() > 2048 {
+        return Err(OAuthError::InvalidRequest("redirect_uri is too long"));
+    }
     let parsed = url::Url::parse(uri)
         .map_err(|_| OAuthError::InvalidRequest("redirect_uri must be an absolute URI"))?;
-    if parsed.fragment().is_some_and(|f| !f.is_empty()) {
+    if parsed.fragment().is_some() {
         return Err(OAuthError::InvalidRequest("redirect_uri must not contain a fragment"));
+    }
+    if parsed.host_str().is_none_or(|host| host.is_empty()) {
+        return Err(OAuthError::InvalidRequest("redirect_uri must contain a host"));
     }
     if parsed.username() != "" || parsed.password().is_some() {
         return Err(OAuthError::InvalidRequest("redirect_uri must not contain credentials"));
@@ -247,7 +346,9 @@ fn validate_pkce(challenge: &str, method: &str) -> Result<(), OAuthError> {
 }
 
 fn verify_pkce(verifier: &str, challenge: &str) -> bool {
-    if !(43..=128).contains(&verifier.len()) {
+    let valid_charset =
+        verifier.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_' | '~'));
+    if !(43..=128).contains(&verifier.len()) || !valid_charset {
         return false;
     }
     let digest = Sha256::digest(verifier.as_bytes());
@@ -266,8 +367,16 @@ impl<S> OAuthServer<S>
 where
     S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
 {
+    pub fn try_new(storage: Arc<S>, scope: Scope, config: OAuthConfig) -> Result<Self, OAuthError> {
+        config.validate().map_err(OAuthError::InvalidRequest)?;
+        Ok(Self { storage, scope, config })
+    }
+
+    /// Like [`Self::try_new`] but panics on invalid configuration: a
+    /// misconfigured authorization server must fail fast at startup,
+    /// never half-work with an empty issuer or negative lifetimes.
     pub fn new(storage: Arc<S>, scope: Scope, config: OAuthConfig) -> Self {
-        Self { storage, scope, config }
+        Self::try_new(storage, scope, config).expect("invalid OAuthConfig")
     }
 
     fn key(&self, suffix: String) -> Result<ScopedKey, OAuthError> {
@@ -281,6 +390,12 @@ where
         match self.storage.get(key).await? {
             Some(bytes) => Ok(Some(decode(&bytes)?)),
             None => Ok(None),
+        }
+    }
+
+    async fn remove_keys(&self, keys: Vec<ScopedKey>) {
+        for k in keys {
+            let _ = self.storage.remove(&k).await;
         }
     }
 
@@ -463,13 +578,14 @@ where
                 redirect_uri: req.redirect_uri.clone(),
                 code_challenge: req.code_challenge.clone(),
                 scope: scope.clone(),
-                resource: req.resource.clone(),
+                resource: req.resource.clone().filter(|r| !r.is_empty()),
                 provider: identity.provider.clone(),
                 subject: identity.subject.clone(),
                 display_name: identity.display_name.clone(),
                 username: identity.username.clone(),
-                expires_at_unix: now_unix + self.config.code_ttl_seconds,
+                expires_at_unix: now_unix.saturating_add(self.config.code_ttl_seconds),
                 used: false,
+                failed_attempts: 0,
             };
             let key = self.key(format!("code:{}", sha256_hex(code.as_bytes())))?;
             match self.storage.insert_if_absent(key, encode(&record)?).await? {
@@ -493,7 +609,11 @@ where
     }
 
     /// Starts a bot-mediated authorization: stores a pending confirmation
-    /// and returns the 6-character code to show the user for the bot.
+    /// and returns the 10-character code to show the user for the bot.
+    ///
+    /// The confirmation is bound to `authorize_id`: guessing wrong codes
+    /// against it counts attempts (see [`Self::confirm_bot_authorization`])
+    /// and locks the flow after [`BOT_CONFIRM_MAX_ATTEMPTS`] failures.
     pub async fn begin_bot_authorization(
         &self,
         req: AuthorizeRequest,
@@ -503,67 +623,104 @@ where
         let scopes = self.validate_authorize_shape(&client, &req)?;
         let authorize_id = random_token(16);
         let code = confirmation_code();
+        let code_hash = sha256_hex(code.as_bytes());
         let record = ConfirmRecord {
             authorize_id: authorize_id.clone(),
-            expires_at_unix: now_unix + self.config.confirmation_ttl_seconds,
+            expires_at_unix: now_unix.saturating_add(self.config.confirmation_ttl_seconds),
             consumed: false,
             identity: None,
-            auth_code: None,
+            attempts: 0,
+            locked: false,
+            code_taken: false,
         };
-        // Stash the authorize parameters alongside the confirmation so the
-        // code mint at confirm time needs no caller state replay: keep the
-        // normalized request in the record keyed by authorize_id.
         let pending = PendingAuthorize { req: AuthorizeRequestStored::from(req.clone()), scopes };
-        let confirm_key = self.key(format!("confirm:{}", sha256_hex(code.as_bytes())))?;
-        match self.storage.insert_if_absent(confirm_key, encode(&record)?).await? {
-            InsertOutcome::Inserted => {}
-            InsertOutcome::Existing { .. } => {
-                return Err(OAuthError::Storage(StorageError::VersionConflict))
+        let pending_key = self.key(format!("confirm-pending:{authorize_id}"))?;
+        let confirm_key = self.key(format!("confirm:{code_hash}"))?;
+        let lookup_key = self.key(format!("confirm-lookup:{authorize_id}"))?;
+        // Best-effort multi-record setup: on any failure, remove the
+        // records already written so no half-live flow leaks.
+        match self.storage.insert_if_absent(pending_key.clone(), encode(&pending)?).await {
+            Ok(InsertOutcome::Inserted) => {}
+            Ok(InsertOutcome::Existing { .. }) => {
+                return Err(OAuthError::Storage(StorageError::VersionConflict));
+            }
+            Err(err) => return Err(err.into()),
+        }
+        let all_keys = || vec![pending_key.clone(), confirm_key.clone(), lookup_key.clone()];
+        match self.storage.insert_if_absent(confirm_key.clone(), encode(&record)?).await {
+            Ok(InsertOutcome::Inserted) => {}
+            Ok(InsertOutcome::Existing { .. }) => {
+                self.remove_keys(all_keys()).await;
+                return Err(OAuthError::Storage(StorageError::VersionConflict));
+            }
+            Err(err) => {
+                self.remove_keys(all_keys()).await;
+                return Err(err.into());
             }
         }
-        let pending_key = self.key(format!("confirm-pending:{authorize_id}"))?;
-        self.storage.insert_if_absent(pending_key, encode(&pending)?).await?;
-        let lookup_key = self.key(format!("confirm-lookup:{authorize_id}"))?;
-        self.storage.insert_if_absent(lookup_key, sha256_hex(code.as_bytes()).into_bytes()).await?;
+        match self.storage.insert_if_absent(lookup_key.clone(), code_hash.into_bytes()).await {
+            Ok(InsertOutcome::Inserted) => {}
+            Ok(InsertOutcome::Existing { .. }) => {
+                self.remove_keys(all_keys()).await;
+                return Err(OAuthError::Storage(StorageError::VersionConflict));
+            }
+            Err(err) => {
+                self.remove_keys(all_keys()).await;
+                return Err(err.into());
+            }
+        }
         Ok(BotAuthorizationStarted { confirmation_code: code, authorize_id })
     }
 
-    /// Completes a bot-mediated authorization with a verified identity,
-    /// minting the authorization code for browser pickup via polling.
+    /// Completes a bot-mediated authorization with a verified identity.
+    ///
+    /// The `identity` must come from a bot-side proof verification by the
+    /// consumer (e.g. a Telegram message from the authenticated user):
+    /// this core cannot authenticate the confirmer channel itself, so it
+    /// binds the presented 10-character code to `authorize_id`, counts
+    /// failed attempts, and locks the flow after
+    /// [`BOT_CONFIRM_MAX_ATTEMPTS`] wrong codes. The authorization code is
+    /// NOT minted here; it is minted at poll time (see
+    /// [`Self::bot_authorization_result`]) so a plaintext code is never
+    /// stored.
     pub async fn confirm_bot_authorization(
         &self,
+        authorize_id: &str,
         confirmation_code: &str,
         identity: AuthenticatedIdentity,
         now_unix: i64,
     ) -> Result<String, OAuthError> {
-        let key = self.key(format!("confirm:{}", sha256_hex(confirmation_code.as_bytes())))?;
+        let lookup_key = self.key(format!("confirm-lookup:{authorize_id}"))?;
+        let Some(hash_bytes) = self.storage.get(&lookup_key).await? else {
+            return Err(OAuthError::InvalidGrant);
+        };
+        let code_hash = String::from_utf8_lossy(&hash_bytes).into_owned();
+        let key = self.key(format!("confirm:{code_hash}"))?;
         for _ in 0..16 {
             match self.storage.observe(&key).await? {
                 Observed::Present { value, version } => {
                     let mut record: ConfirmRecord = decode(&value)?;
-                    if record.consumed || record.expires_at_unix <= now_unix {
+                    if record.consumed || record.locked || record.expires_at_unix <= now_unix {
                         return Err(OAuthError::InvalidGrant);
                     }
-                    let pending_key =
-                        self.key(format!("confirm-pending:{}", record.authorize_id))?;
-                    let pending: PendingAuthorize = match self.storage.get(&pending_key).await? {
-                        Some(bytes) => decode(&bytes)?,
-                        None => return Err(OAuthError::InvalidGrant),
-                    };
-                    let authorize_req = AuthorizeRequest::from(&pending.req);
-                    let code = self
-                        .mint_authorization_code(
-                            &authorize_req,
-                            pending.scopes,
-                            &identity,
-                            now_unix,
-                        )
-                        .await?;
+                    if !secrets_equal(&sha256_hex(confirmation_code.as_bytes()), &code_hash) {
+                        record.attempts = record.attempts.saturating_add(1);
+                        if record.attempts >= BOT_CONFIRM_MAX_ATTEMPTS {
+                            record.locked = true;
+                        }
+                        match self
+                            .storage
+                            .replace_if_version(&key, version, encode(&record)?)
+                            .await?
+                        {
+                            ConditionalOutcome::Applied => return Err(OAuthError::InvalidGrant),
+                            ConditionalOutcome::Changed { .. } => continue,
+                        }
+                    }
                     record.consumed = true;
                     record.identity = Some(identity.clone());
-                    record.auth_code = Some(code);
                     match self.storage.replace_if_version(&key, version, encode(&record)?).await? {
-                        ConditionalOutcome::Applied => return Ok(record.authorize_id),
+                        ConditionalOutcome::Applied => return Ok(authorize_id.to_owned()),
                         ConditionalOutcome::Changed { .. } => continue,
                     }
                 }
@@ -573,22 +730,23 @@ where
         Err(OAuthError::Storage(StorageError::VersionConflict))
     }
 
-    /// Polls a bot-mediated authorization by context id. `Ready` takes the
-    /// authorization code exactly once (subsequent polls report `Pending`
-    /// is false — they report `Ready` no more; the code is gone).
+    /// Polls a bot-mediated authorization by context id.
+    ///
+    /// Once the confirmer's identity is attached, the first poll mints the
+    /// authorization code and wins it through a take-once CAS
+    /// (`Ready { code }`); later polls report
+    /// [`BotAuthorizationStatus::Consumed`]. The plaintext code exists only
+    /// in the winning call's return value.
     pub async fn bot_authorization_result(
         &self,
         authorize_id: &str,
         now_unix: i64,
     ) -> Result<BotAuthorizationStatus, OAuthError> {
         let pending_key = self.key(format!("confirm-pending:{authorize_id}"))?;
-        if self.storage.get(&pending_key).await?.is_none() {
+        let Some(pending_bytes) = self.storage.get(&pending_key).await? else {
             return Ok(BotAuthorizationStatus::Unknown);
-        }
-        // Find by scanning cannot be done; the confirm record is keyed by
-        // code hash, so store the code hash in a lookup record at confirm
-        // time is impossible — instead the pending record carries it:
-        // (see begin_bot_authorization: lookup via confirm-lookup key)
+        };
+        let pending: PendingAuthorize = decode(&pending_bytes)?;
         let lookup_key = self.key(format!("confirm-lookup:{authorize_id}"))?;
         let Some(hash_bytes) = self.storage.get(&lookup_key).await? else {
             return Ok(BotAuthorizationStatus::Pending);
@@ -596,23 +754,35 @@ where
         let code_hash = String::from_utf8_lossy(&hash_bytes).into_owned();
         let key = self.key(format!("confirm:{code_hash}"))?;
         for _ in 0..16 {
-            match self.storage.observe(&key).await? {
+            let (record, version) = match self.storage.observe(&key).await? {
                 Observed::Present { value, version } => {
-                    let mut record: ConfirmRecord = decode(&value)?;
-                    if record.expires_at_unix <= now_unix {
-                        return Ok(BotAuthorizationStatus::Expired);
-                    }
-                    let Some(code) = record.auth_code.take() else {
-                        return Ok(BotAuthorizationStatus::Pending);
-                    };
-                    match self.storage.replace_if_version(&key, version, encode(&record)?).await? {
-                        ConditionalOutcome::Applied => {
-                            return Ok(BotAuthorizationStatus::Ready { code })
-                        }
-                        ConditionalOutcome::Changed { .. } => continue,
-                    }
+                    let record: ConfirmRecord = decode(&value)?;
+                    (record, version)
                 }
                 Observed::Absent { .. } => return Ok(BotAuthorizationStatus::Unknown),
+            };
+            if record.expires_at_unix <= now_unix || record.locked {
+                return Ok(BotAuthorizationStatus::Expired);
+            }
+            if record.code_taken {
+                return Ok(BotAuthorizationStatus::Consumed);
+            }
+            let Some(identity) = &record.identity else {
+                return Ok(BotAuthorizationStatus::Pending);
+            };
+            // Mint first (a loser's minted code is discarded unseen), then
+            // claim the take-once slot: exactly one poller returns Ready.
+            let authorize_req = AuthorizeRequest::from(&pending.req);
+            let code = self
+                .mint_authorization_code(&authorize_req, pending.scopes.clone(), identity, now_unix)
+                .await?;
+            let mut claimed = record.clone();
+            claimed.code_taken = true;
+            match self.storage.replace_if_version(&key, version, encode(&claimed)?).await? {
+                ConditionalOutcome::Applied => {
+                    return Ok(BotAuthorizationStatus::Ready { code });
+                }
+                ConditionalOutcome::Changed { .. } => continue,
             }
         }
         Err(OAuthError::Storage(StorageError::VersionConflict))
@@ -626,15 +796,19 @@ where
     async fn revoke_family(&self, family_id: &str) -> Result<(), OAuthError> {
         let fam_key = self.key(format!("fam:{family_id}"))?;
         let mut hashes: Vec<String> = Vec::new();
-        self.cas_loop(&fam_key, FamilyRecord { revoked: false, token_hashes: Vec::new() }, |fam| {
-            hashes = fam.token_hashes.clone();
-            if fam.revoked {
-                false
-            } else {
-                fam.revoked = true;
-                true
-            }
-        })
+        self.cas_loop(
+            &fam_key,
+            FamilyRecord { revoked: false, token_hashes: Vec::new(), expires_at_unix: 0 },
+            |fam| {
+                hashes = fam.token_hashes.clone();
+                if fam.revoked {
+                    false
+                } else {
+                    fam.revoked = true;
+                    true
+                }
+            },
+        )
         .await?;
         for hash in hashes {
             let key = self.key(format!("tok:{hash}"))?;
@@ -668,7 +842,11 @@ where
             resource,
             family_id,
             access_token: random_token(32),
-            refresh_token: random_token(32),
+            refresh_token: if client.grant_types.iter().any(|g| g == "refresh_token") {
+                Some(random_token(32))
+            } else {
+                None
+            },
             now_unix,
         })
         .await
@@ -682,6 +860,9 @@ where
     ) -> Result<TokenPair, OAuthError> {
         let client = self.load_client(&req.client_id).await?;
         self.authenticate_client(&client, req.client_secret.as_deref())?;
+        if !client.grant_types.iter().any(|g| g == "authorization_code") {
+            return Err(OAuthError::UnauthorizedClient);
+        }
         let code_key = self.key(format!("code:{}", sha256_hex(req.code.as_bytes())))?;
         for _ in 0..4 {
             match self.storage.observe(&code_key).await? {
@@ -691,10 +872,31 @@ where
                         || record.expires_at_unix <= now_unix
                         || record.client_id != req.client_id
                         || record.redirect_uri != req.redirect_uri
-                        || !verify_pkce(&req.code_verifier, &record.code_challenge)
                     {
                         return Err(OAuthError::InvalidGrant);
                     }
+                    if !verify_pkce(&req.code_verifier, &record.code_challenge) {
+                        // Count verifier failures; the code dies after
+                        // CODE_MAX_FAILED_ATTEMPTS so online guessing
+                        // against a leaked code is bounded even without
+                        // transport rate limiting.
+                        let mut bumped = record.clone();
+                        bumped.failed_attempts = bumped.failed_attempts.saturating_add(1);
+                        if bumped.failed_attempts >= CODE_MAX_FAILED_ATTEMPTS {
+                            bumped.used = true;
+                        }
+                        match self
+                            .storage
+                            .replace_if_version(&code_key, version, encode(&bumped)?)
+                            .await?
+                        {
+                            ConditionalOutcome::Applied => return Err(OAuthError::InvalidGrant),
+                            ConditionalOutcome::Changed { .. } => continue,
+                        }
+                    }
+                    // Re-validate against the *current* client record:
+                    // scopes/grants revoked after authorize must not mint.
+                    let _ = self.check_scopes(&record.scope, &client.scopes)?;
                     let mut consumed = record.clone();
                     consumed.used = true;
                     match self
@@ -732,6 +934,15 @@ where
     }
 
     /// Refresh-token grant with rotation + reuse detection.
+    ///
+    /// The client must currently hold the `refresh_token` grant and the
+    /// token's scope must still be within the client's registered scopes.
+    /// Rotation is CAS-atomic with precomputed successor hashes. Reuse of
+    /// a rotated token outside the grace window revokes the family; a
+    /// reuse inside the grace window (concurrent retry / lost response)
+    /// is a plain `invalid_grant`. Rotation also revokes the superseded
+    /// access token, and no refresh can extend past the family's
+    /// absolute expiry.
     pub async fn refresh(
         &self,
         req: RefreshRequest,
@@ -752,14 +963,27 @@ where
             }
             let client = self.load_client(&req.client_id).await?;
             self.authenticate_client(&client, req.client_secret.as_deref())?;
-            if let Some(family) = self.family_record(&record.family_id).await? {
-                if family.revoked {
-                    return Err(OAuthError::InvalidGrant);
-                }
+            if !client.grant_types.iter().any(|g| g == "refresh_token") {
+                return Err(OAuthError::UnauthorizedClient);
+            }
+            let scope = self.check_scopes(&record.scope, &client.scopes)?;
+            // Missing family record = corruption/tamper: fail closed.
+            let family =
+                self.family_record(&record.family_id).await?.ok_or(OAuthError::InvalidGrant)?;
+            if family.revoked || family.expires_at_unix <= now_unix {
+                return Err(OAuthError::InvalidGrant);
             }
             if record.revoked {
                 if record.replaced_by.is_some() {
-                    // Reuse of a rotated refresh token: revoke the family.
+                    let rotated_at = record.rotated_at_unix.unwrap_or(0);
+                    let within_grace = record.rotated_at_unix.is_some()
+                        && now_unix.saturating_sub(rotated_at)
+                            <= self.config.refresh_reuse_grace_seconds.max(0);
+                    if within_grace {
+                        // Benign concurrent retry: do not punish the
+                        // winner's fresh tokens.
+                        return Err(OAuthError::InvalidGrant);
+                    }
                     self.revoke_family(&record.family_id).await?;
                     return Err(OAuthError::RefreshTokenReuse);
                 }
@@ -775,8 +999,11 @@ where
             let mut rotated = record.clone();
             rotated.revoked = true;
             rotated.replaced_by = Some(new_refresh_hash.clone());
+            rotated.rotated_at_unix = Some(now_unix);
             match self.storage.replace_if_version(&key, version, encode(&rotated)?).await? {
                 ConditionalOutcome::Applied => {
+                    // Rotation kills the superseded access token too.
+                    self.revoke_family_access_tokens(&family.token_hashes).await;
                     let identity = AuthenticatedIdentity {
                         provider: record.provider.clone(),
                         subject: record.subject.clone(),
@@ -784,18 +1011,15 @@ where
                         username: record.username.clone(),
                         auth_time_unix: now_unix,
                     };
-                    // Mint the successor pair with the precomputed hashes:
-                    // reuse the pair-minter by temporarily... instead insert
-                    // records directly here.
                     return self
                         .mint_token_pair_with_hashes(MintParams {
                             client: &client,
                             identity: &identity,
-                            scope: record.scope.clone(),
+                            scope,
                             resource: record.resource.clone(),
                             family_id: record.family_id.clone(),
                             access_token: new_access,
-                            refresh_token: new_refresh,
+                            refresh_token: Some(new_refresh),
                             now_unix,
                         })
                         .await;
@@ -804,6 +1028,22 @@ where
             }
         }
         Err(OAuthError::Storage(StorageError::VersionConflict))
+    }
+
+    async fn revoke_family_access_tokens(&self, hashes: &[String]) {
+        for hash in hashes {
+            let Ok(key) = self.key(format!("tok:{hash}")) else { continue };
+            let _ = self
+                .cas_loop(&key, TokenRecord::placeholder(), |tok| {
+                    if tok.kind == TokenKind::Access && !tok.revoked {
+                        tok.revoked = true;
+                        true
+                    } else {
+                        false
+                    }
+                })
+                .await;
+        }
     }
 
     async fn mint_token_pair_with_hashes(
@@ -820,8 +1060,21 @@ where
             refresh_token,
             now_unix,
         } = params;
+        // Resolve the family expiry first: new families get the absolute
+        // cap; existing families keep theirs (a revoked/expired family
+        // mints nothing).
+        let family_expires = match self.family_record(&family_id).await? {
+            Some(family) => {
+                if family.revoked || family.expires_at_unix <= now_unix {
+                    return Err(OAuthError::InvalidGrant);
+                }
+                family.expires_at_unix
+            }
+            None => now_unix.saturating_add(self.config.family_ttl_seconds),
+        };
         let access_hash = sha256_hex(access_token.as_bytes());
-        let refresh_hash = sha256_hex(refresh_token.as_bytes());
+        let access_expires =
+            (now_unix.saturating_add(self.config.access_ttl_seconds)).min(family_expires);
         let base = TokenRecord {
             kind: TokenKind::Access,
             client_id: client.client_id.clone(),
@@ -832,37 +1085,70 @@ where
             scope: scope.clone(),
             resource: resource.clone(),
             family_id: family_id.clone(),
-            expires_at_unix: now_unix + self.config.access_ttl_seconds,
+            expires_at_unix: access_expires,
             revoked: false,
             replaced_by: None,
+            rotated_at_unix: None,
         };
-        let mut refresh_record = base.clone();
-        refresh_record.kind = TokenKind::Refresh;
-        refresh_record.expires_at_unix = now_unix + self.config.refresh_ttl_seconds;
+        let refresh_pair = refresh_token.map(|token| {
+            let hash = sha256_hex(token.as_bytes());
+            let mut record = base.clone();
+            record.kind = TokenKind::Refresh;
+            record.expires_at_unix =
+                (now_unix.saturating_add(self.config.refresh_ttl_seconds)).min(family_expires);
+            (token, hash, record)
+        });
         let fam_key = self.key(format!("fam:{family_id}"))?;
-        self.cas_loop(&fam_key, FamilyRecord { revoked: false, token_hashes: Vec::new() }, |fam| {
-            if fam.revoked {
-                return false;
-            }
-            fam.token_hashes.push(access_hash.clone());
-            fam.token_hashes.push(refresh_hash.clone());
-            true
-        })
-        .await?;
-        for (hash, rec) in [(&access_hash, &base), (&refresh_hash, &refresh_record)] {
-            let key = self.key(format!("tok:{hash}"))?;
-            match self.storage.insert_if_absent(key, encode(rec)?).await? {
-                InsertOutcome::Inserted => {}
-                InsertOutcome::Existing { .. } => {
-                    return Err(OAuthError::Storage(StorageError::VersionConflict))
+        self.cas_loop(
+            &fam_key,
+            FamilyRecord {
+                revoked: false,
+                token_hashes: Vec::new(),
+                expires_at_unix: family_expires,
+            },
+            |fam| {
+                if fam.revoked {
+                    return false;
                 }
+                fam.token_hashes.push(access_hash.clone());
+                if let Some((_, hash, _)) = &refresh_pair {
+                    fam.token_hashes.push(hash.clone());
+                }
+                true
+            },
+        )
+        .await?;
+        // Re-check after the append: a family revoked in between must not
+        // hand out tokens (they would be unusable anyway, fail-closed).
+        match self.family_record(&family_id).await? {
+            Some(family) if !family.revoked && family.expires_at_unix > now_unix => {}
+            _ => return Err(OAuthError::InvalidGrant),
+        }
+        let access_key = self.key(format!("tok:{access_hash}"))?;
+        match self.storage.insert_if_absent(access_key, encode(&base)?).await? {
+            InsertOutcome::Inserted => {}
+            InsertOutcome::Existing { .. } => {
+                return Err(OAuthError::Storage(StorageError::VersionConflict));
             }
         }
+        let refresh_token = match refresh_pair {
+            Some((token, hash, record)) => {
+                let key = self.key(format!("tok:{hash}"))?;
+                match self.storage.insert_if_absent(key, encode(&record)?).await? {
+                    InsertOutcome::Inserted => {}
+                    InsertOutcome::Existing { .. } => {
+                        return Err(OAuthError::Storage(StorageError::VersionConflict));
+                    }
+                }
+                Some(token)
+            }
+            None => None,
+        };
         Ok(TokenPair {
             access_token,
             refresh_token,
             token_type: "Bearer",
-            expires_in: self.config.access_ttl_seconds,
+            expires_in: (access_expires - now_unix).max(0),
             scope,
             resource,
         })
@@ -870,6 +1156,8 @@ where
 
     /// RFC 7009 revocation. Unknown tokens and client mismatches return
     /// Ok(()) without action (no existence oracle), per RFC 7009 §2.2.
+    /// Revoking a refresh token also revokes its whole family; revoking an
+    /// access token affects only that token.
     pub async fn revoke(&self, req: RevokeRequest, _now_unix: i64) -> Result<(), OAuthError> {
         let hash = sha256_hex(req.token.as_bytes());
         let key = self.key(format!("tok:{hash}"))?;
@@ -879,10 +1167,14 @@ where
         if record.client_id != req.client_id {
             return Ok(());
         }
-        let client = self.load_client(&req.client_id).await?;
+        // Unknown client: same silent Ok as every other failure here.
+        let Ok(client) = self.load_client(&req.client_id).await else {
+            return Ok(());
+        };
         if self.authenticate_client(&client, req.client_secret.as_deref()).is_err() {
             return Ok(());
         }
+        let (kind, family_id) = (record.kind, record.family_id.clone());
         self.cas_loop(&key, record, |tok| {
             if tok.revoked {
                 false
@@ -891,17 +1183,38 @@ where
                 true
             }
         })
-        .await
+        .await?;
+        if kind == TokenKind::Refresh {
+            self.revoke_family(&family_id).await?;
+        }
+        Ok(())
     }
 
     /// Validates an access token for a resource server call.
+    ///
+    /// `resource` is the calling resource server's own identifier:
+    /// - `Some(r)` requires the token to have been issued bound to exactly `r`
+    ///   (an unbound token, or a different binding, is rejected);
+    /// - `None` means "authentication-only endpoint" and accepts ONLY tokens
+    ///   issued without a resource binding. Passing `None` for a bound-token
+    ///   deployment is a programming error the type now makes explicit; there
+    ///   is no empty-string escape hatch.
+    ///
+    /// `required_scope`: `Some(s)` requires scope `s` in the token grant
+    /// (`Some("")` is rejected); `None` is authentication-only.
     pub async fn validate_access(
         &self,
         token: &str,
         required_scope: Option<&str>,
-        resource: &str,
+        resource: Option<&str>,
         now_unix: i64,
     ) -> Result<ValidatedAccess, OAuthError> {
+        if resource == Some("") {
+            return Err(OAuthError::InvalidGrant);
+        }
+        if required_scope == Some("") {
+            return Err(OAuthError::InvalidScope);
+        }
         let hash = sha256_hex(token.as_bytes());
         let key = self.key(format!("tok:{hash}"))?;
         let record: TokenRecord = self.get_record(&key).await?.ok_or(OAuthError::InvalidGrant)?;
@@ -909,20 +1222,24 @@ where
         {
             return Err(OAuthError::InvalidGrant);
         }
-        if let Some(family) = self.family_record(&record.family_id).await? {
-            if family.revoked {
-                return Err(OAuthError::InvalidGrant);
-            }
+        // Missing family record = corruption/tamper: fail closed.
+        let family =
+            self.family_record(&record.family_id).await?.ok_or(OAuthError::InvalidGrant)?;
+        if family.revoked || family.expires_at_unix <= now_unix {
+            return Err(OAuthError::InvalidGrant);
         }
-        if !resource.is_empty() {
-            match &record.resource {
-                Some(bound) if bound == resource => {}
-                _ => return Err(OAuthError::InvalidGrant),
-            }
+        let audience_ok = match (resource, &record.resource) {
+            (Some(want), Some(bound)) => want == bound.as_str(),
+            (None, None) => true,
+            _ => false,
+        };
+        if !audience_ok {
+            return Err(OAuthError::InvalidGrant);
         }
-        let required = required_scope.unwrap_or("");
-        if !crate::identity::scope_allows(&record.scope, required) {
-            return Err(OAuthError::InvalidScope);
+        if let Some(required) = required_scope {
+            if !crate::identity::scope_allows(&record.scope, required) {
+                return Err(OAuthError::InvalidScope);
+            }
         }
         Ok(ValidatedAccess {
             principal: Principal {
@@ -1019,7 +1336,7 @@ pub struct BotAuthorizationStarted {
     pub authorize_id: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct CodeExchangeRequest {
     pub code: String,
     pub redirect_uri: String,
@@ -1028,24 +1345,58 @@ pub struct CodeExchangeRequest {
     pub client_secret: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RefreshRequest {
     pub refresh_token: String,
     pub client_id: String,
     pub client_secret: Option<String>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct RevokeRequest {
     pub token: String,
     pub client_id: String,
     pub client_secret: Option<String>,
 }
 
-/// 6-character confirmation code from an unambiguous alphabet.
+impl std::fmt::Debug for CodeExchangeRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CodeExchangeRequest")
+            .field("redirect_uri", &self.redirect_uri)
+            .field("client_id", &self.client_id)
+            .field("has_client_secret", &self.client_secret.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RefreshRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RefreshRequest")
+            .field("client_id", &self.client_id)
+            .field("has_client_secret", &self.client_secret.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for RevokeRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("RevokeRequest")
+            .field("client_id", &self.client_id)
+            .field("has_client_secret", &self.client_secret.is_some())
+            .finish_non_exhaustive()
+    }
+}
+
+/// Wrong confirmation codes tolerated before the bot flow locks.
+pub const BOT_CONFIRM_MAX_ATTEMPTS: u32 = 5;
+
+/// Failed PKCE verifications tolerated before a code is invalidated.
+pub const CODE_MAX_FAILED_ATTEMPTS: u32 = 3;
+
+/// 10-character confirmation code (50 bits) from an unambiguous alphabet.
 fn confirmation_code() -> String {
     const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-    (0..6)
+    (0..10)
         .map(|_| {
             let idx = (rand::random::<u8>() as usize) % ALPHABET.len();
             ALPHABET[idx] as char
@@ -1068,6 +1419,7 @@ impl TokenRecord {
             expires_at_unix: 0,
             revoked: true,
             replaced_by: None,
+            rotated_at_unix: None,
         }
     }
 }
@@ -1188,24 +1540,36 @@ mod tests {
 
         // Resource-bound validation.
         let ok = srv
-            .validate_access(&pair.access_token, Some("read"), "mcp", 1_700_000_200)
+            .validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_200)
             .await
             .unwrap();
         assert_eq!(ok.principal.id.subject, "42");
         assert!(matches!(
-            srv.validate_access(&pair.access_token, Some("read"), "other", 1_700_000_200).await,
+            srv.validate_access(&pair.access_token, Some("read"), Some("other"), 1_700_000_200)
+                .await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        // None only accepts unbound tokens: the audience check cannot be
+        // silently skipped for a resource-bound token.
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("read"), None, 1_700_000_200).await,
             Err(OAuthError::InvalidGrant)
         ));
         assert!(matches!(
-            srv.validate_access(&pair.access_token, Some("write"), "mcp", 1_700_000_200).await,
+            srv.validate_access(&pair.access_token, Some("read"), Some(""), 1_700_000_200).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("write"), Some("mcp"), 1_700_000_200)
+                .await,
             Err(OAuthError::InvalidScope)
         ));
 
-        // Rotation works; reuse of the old refresh revokes the family.
+        // Rotation works; the superseded access token dies with it.
         let pair2 = srv
             .refresh(
                 RefreshRequest {
-                    refresh_token: pair.refresh_token.clone(),
+                    refresh_token: pair.refresh_token.clone().unwrap(),
                     client_id: client.client_id.clone(),
                     client_secret: Some(secret.clone()),
                 },
@@ -1213,10 +1577,33 @@ mod tests {
             )
             .await
             .unwrap();
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_310).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        // Re-presenting the rotated token inside the grace window is a
+        // benign concurrent retry: plain invalid_grant, family survives.
+        let grace = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.refresh_token.clone().unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_310,
+            )
+            .await;
+        assert!(matches!(grace, Err(OAuthError::InvalidGrant)));
+        assert!(srv
+            .validate_access(&pair2.access_token, Some("read"), Some("mcp"), 1_700_000_320)
+            .await
+            .is_ok());
+        // After the grace window the same presentation is reuse theft:
+        // the family (including pair2) is revoked.
         let reuse = srv
             .refresh(
                 RefreshRequest {
-                    refresh_token: pair.refresh_token.clone(),
+                    refresh_token: pair.refresh_token.clone().unwrap(),
                     client_id: client.client_id.clone(),
                     client_secret: Some(secret.clone()),
                 },
@@ -1224,9 +1611,9 @@ mod tests {
             )
             .await;
         assert!(matches!(reuse, Err(OAuthError::RefreshTokenReuse)));
-        // New access token is dead too (family revoked).
         assert!(matches!(
-            srv.validate_access(&pair2.access_token, Some("read"), "mcp", 1_700_000_500).await,
+            srv.validate_access(&pair2.access_token, Some("read"), Some("mcp"), 1_700_000_500)
+                .await,
             Err(OAuthError::InvalidGrant)
         ));
     }
@@ -1260,6 +1647,32 @@ mod tests {
             )
             .await;
         assert!(ok.is_ok());
+        // IPv6 loopback http is accepted too.
+        let v6 = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["http://[::1]:8080/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await;
+        assert!(v6.is_ok());
+        // Fragments are rejected even when empty.
+        let frag = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["https://app.example.com/cb#".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await;
+        assert!(matches!(frag, Err(OAuthError::InvalidRequest(_))));
     }
 
     #[tokio::test]
@@ -1287,16 +1700,34 @@ mod tests {
             srv.bot_authorization_result(&started.authorize_id, 1_700_000_010).await.unwrap(),
             BotAuthorizationStatus::Pending
         );
-        // Wrong code cannot confirm.
-        assert!(srv.confirm_bot_authorization("ZZZZ99", identity(), 1_700_000_010).await.is_err());
+        // Wrong code cannot confirm (and counts an attempt).
+        assert!(srv
+            .confirm_bot_authorization(
+                &started.authorize_id,
+                "ZZZZZZZZZZ",
+                identity(),
+                1_700_000_010
+            )
+            .await
+            .is_err());
         let authorize_id = srv
-            .confirm_bot_authorization(&started.confirmation_code, identity(), 1_700_000_020)
+            .confirm_bot_authorization(
+                &started.authorize_id,
+                &started.confirmation_code,
+                identity(),
+                1_700_000_020,
+            )
             .await
             .unwrap();
         assert_eq!(authorize_id, started.authorize_id);
         // Second confirm of the same code fails (consumed).
         assert!(srv
-            .confirm_bot_authorization(&started.confirmation_code, identity(), 1_700_000_030)
+            .confirm_bot_authorization(
+                &started.authorize_id,
+                &started.confirmation_code,
+                identity(),
+                1_700_000_030,
+            )
             .await
             .is_err());
 
@@ -1305,10 +1736,10 @@ mod tests {
         let BotAuthorizationStatus::Ready { code } = status else {
             panic!("expected Ready, got {status:?}");
         };
-        // Take-once: second poll no longer yields a code.
+        // Take-once: second poll reports Consumed, never a second code.
         assert_eq!(
             srv.bot_authorization_result(&started.authorize_id, 1_700_000_050).await.unwrap(),
-            BotAuthorizationStatus::Pending
+            BotAuthorizationStatus::Consumed
         );
         // The minted code exchanges normally.
         let pair = srv
@@ -1325,6 +1756,111 @@ mod tests {
             .await
             .unwrap();
         assert!(!pair.access_token.is_empty());
+    }
+
+    #[tokio::test]
+    async fn bot_confirmation_locks_after_max_bad_codes() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let started = srv
+            .begin_bot_authorization(
+                AuthorizeRequest {
+                    client_id: client.client_id.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    scope: "read".to_owned(),
+                    state: None,
+                    code_challenge: pkce(verifier),
+                    code_challenge_method: "S256".to_owned(),
+                    resource: None,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        for _ in 0..BOT_CONFIRM_MAX_ATTEMPTS {
+            assert!(srv
+                .confirm_bot_authorization(
+                    &started.authorize_id,
+                    "AAAAAAAAAA",
+                    identity(),
+                    1_700_000_010,
+                )
+                .await
+                .is_err());
+        }
+        // Locked: even the correct code no longer confirms.
+        assert!(srv
+            .confirm_bot_authorization(
+                &started.authorize_id,
+                &started.confirmation_code,
+                identity(),
+                1_700_000_020,
+            )
+            .await
+            .is_err());
+        assert_eq!(
+            srv.bot_authorization_result(&started.authorize_id, 1_700_000_030).await.unwrap(),
+            BotAuthorizationStatus::Expired
+        );
+    }
+
+    #[tokio::test]
+    async fn code_only_client_gets_no_refresh_token() {
+        let srv = server();
+        let client = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["https://app.example.com/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                AuthorizeRequest {
+                    client_id: client.client_id.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    scope: "read".to_owned(),
+                    state: None,
+                    code_challenge: pkce(verifier),
+                    code_challenge_method: "S256".to_owned(),
+                    resource: None,
+                },
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_060,
+            )
+            .await
+            .unwrap();
+        assert!(pair.refresh_token.is_none(), "code-only client must not receive a refresh token");
+        // Unbound token: None audience accepts, Some audience rejects.
+        assert!(srv
+            .validate_access(&pair.access_token, Some("read"), None, 1_700_000_070)
+            .await
+            .is_ok());
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_070).await,
+            Err(OAuthError::InvalidGrant)
+        ));
     }
 
     #[tokio::test]

@@ -157,14 +157,14 @@ async fn oauth_full_flow() {
         .await
         .unwrap();
     let validated = server
-        .validate_access(&pair.access_token, Some("read"), "mcp", 1_700_000_030)
+        .validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_030)
         .await
         .unwrap();
     assert_eq!(validated.principal.id.subject, "42");
     let pair2 = server
         .refresh(
             RefreshRequest {
-                refresh_token: pair.refresh_token,
+                refresh_token: pair.refresh_token.unwrap(),
                 client_id: client.client_id,
                 client_secret: None,
             },

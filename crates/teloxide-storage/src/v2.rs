@@ -244,6 +244,10 @@ pub struct Lease {
 }
 
 impl Lease {
+    pub(crate) fn from_parts(key: ScopedKey, fencing: u64, deadline: Instant) -> Self {
+        Self { key, fencing, deadline }
+    }
+
     pub fn key(&self) -> &ScopedKey {
         &self.key
     }

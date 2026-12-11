@@ -11,6 +11,8 @@ use std::{
     fmt,
 };
 
+use serde::{Deserialize, Serialize};
+
 /// A timestamp on the caller's monotonic event-time timeline, in microseconds.
 pub type EventTimeMicros = u64;
 
@@ -60,7 +62,7 @@ impl std::error::Error for EwmaError {}
 /// `w / tau_seconds` events per second, and prior state decays by
 /// `exp(-delta / tau)`. This is a rate, not a hard-window count; use an exact
 /// window or token bucket for hard limits.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EwmaRate {
     tau_micros: u64,
     last_at: Option<EventTimeMicros>,
@@ -157,7 +159,7 @@ impl EwmaRate {
 /// The mean is `decayed_weighted_sum / decayed_weight`. Callers choose the
 /// minimum effective weight needed before exposing a value; before that, the
 /// result is `None` rather than a fabricated zero.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecayedMean {
     tau_micros: u64,
     minimum_effective_weight: f64,
@@ -252,6 +254,11 @@ impl DecayedMean {
         self.accepted_samples
     }
 
+    /// The configured exponential time constant, in microseconds.
+    pub fn tau_micros(&self) -> u64 {
+        self.tau_micros
+    }
+
     /// The current effective sample weight at the most recent event time.
     pub fn effective_weight(&self) -> f64 {
         self.effective_weight
@@ -299,7 +306,7 @@ impl std::error::Error for WindowError {}
 /// window becomes explicitly incomplete until that dropped event must have
 /// aged out. [`count_at`](Self::count_at) then returns `None`, never a
 /// deceptively low count. Samples must be submitted in nondecreasing time.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExactWindow {
     window_micros: u64,
     capacity: usize,

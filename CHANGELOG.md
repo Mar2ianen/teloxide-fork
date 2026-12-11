@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- `teloxide-core` no longer depends on `vecrem`. The legacy `vecrem` feature
+  remains available as a no-op for downstream manifests, and `throttle` still
+  enables the throttle adaptor without pulling in that dependency (#560).
+
 - Documented timeout precedence: the HTTP client timeout governs the
   bundled transports; `Payload::timeout_hint` is advisory and currently
   not acted on (no behavior change) — see #404 inventory.
@@ -79,6 +83,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- For `BotCommands` with `parse_with = "split"`, an empty argument input
+  that fails to parse now reports `TooFewArguments { expected, found: 0, .. }`
+  instead of a field-format error or counting an implicit empty token.
+  Successful parses, literal whitespace, and explicit empty fields delimited
+  by a separator are unchanged (#537).
+
 - Rich-text frontend lexing uses bounded prefix checks for automatic URI
   detection and HTML extensions, without changing explicit link destinations.
 

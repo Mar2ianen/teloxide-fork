@@ -182,7 +182,7 @@ fn parser_with_separator<'a>(
         }
     };
 
-    let res = quote! {
+    let parse = quote! {
         (
             |#input: ::std::string::String| {
                 let mut #split = #input.split(#separator);
@@ -201,5 +201,23 @@ fn parser_with_separator<'a>(
         )
     };
 
-    res
+    // Keep the original tokenization and run the original parser once.
+    // FromStr (including through aliases) can legitimately accept "".
+    quote! {
+        (
+            |#input: ::std::string::String| {
+                let #value = #input.is_empty();
+                let #result = #parse(#input);
+                if #value {
+                    #result.map_err(|_| #crate_path::utils::command::ParseError::TooFewArguments {
+                        expected: #expected,
+                        found: 0,
+                        message: ::std::string::String::from("Expected but not found arg number 1"),
+                    })
+                } else {
+                    #result
+                }
+            }
+        )
+    }
 }

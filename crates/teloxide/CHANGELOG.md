@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- [**BC**] teloxide-core's implicit `vecrem` feature was removed along with the unused optional dependency (#560); the `throttle` feature itself is kept (now empty). Downstream crates enabling `teloxide-core/vecrem` directly must drop it.
+
 - Documented timeout precedence: the HTTP client timeout governs the
   bundled transports; `Payload::timeout_hint` is advisory and currently
   not acted on (no behavior change) — see #404 inventory.

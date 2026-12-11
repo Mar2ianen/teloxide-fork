@@ -33,7 +33,7 @@ native-tls = ["reqwest/native-tls"]
 nightly = []
 
 # Throttling bot adaptor
-throttle = ["vecrem"]
+throttle = []
 
 # Trace bot adaptor
 trace_adaptor = []
@@ -82,7 +82,6 @@ either = "1.6.1"
 bitflags = "2"
 rgb = "0.8.48"
 
-vecrem = { version = "0.1", optional = true }
 
 
 [dev-dependencies]

@@ -56,8 +56,8 @@ where
 /// Use [`Cbor`] or [`Json`] if you are storing structs like [`Message`].
 ///
 /// [Bincode]: https://github.com/servo/bincode
-/// [`Cbor`]: crate::dispatching::dialogue::serializer::Cbor
-/// [`Json`]: crate::dispatching::dialogue::serializer::Json
+/// [`Cbor`]: crate::serializer::Cbor
+/// [`Json`]: crate::serializer::Json
 /// [`Message`]: crate::types::Message
 #[cfg(feature = "bincode-serializer")]
 pub struct Bincode;

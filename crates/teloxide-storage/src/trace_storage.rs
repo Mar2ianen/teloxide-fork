@@ -3,7 +3,7 @@ use std::{fmt::Debug, sync::Arc};
 use futures::future::BoxFuture;
 use teloxide_core::types::ChatId;
 
-use crate::dispatching::dialogue::Storage;
+use crate::Storage;
 
 /// A dialogue storage wrapper which logs all actions performed on an underlying
 /// storage.

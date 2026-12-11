@@ -453,7 +453,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dispatching::dialogue::serializer::Json;
+    use crate::serializer::Json;
 
     #[tokio::test]
     async fn memory_storage_shares_state_across_pool_connections() {

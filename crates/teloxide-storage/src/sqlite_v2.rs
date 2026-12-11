@@ -92,7 +92,6 @@ CREATE TABLE IF NOT EXISTS teloxide_storage_v2_leases (
         migration.commit().await.map_err(backend_err)?;
         Ok(Arc::new(Self { pool }))
     }
-
 }
 
 impl KvStorage for SqliteKvStorage {

@@ -269,6 +269,8 @@ jobs:
       - name: Cache Dependencies
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
 
+      - name: Check storage driver feature isolation
+        run: bash tools/check-storage-feature-graph.sh
       - name: Check examples
         run: |
           cargo +stable check --locked --examples --features full

@@ -43,18 +43,24 @@ time-rendering = ["rich-text"]
 webhooks = ["rand"]
 webhooks-axum = ["webhooks", "axum", "tower", "tower-http"]
 
+# Preserve the old implicit `sqlx` feature and its two-driver graph for
+# callers selecting it directly. Storage features activate only one driver:
+# weak forwards below must not implicitly activate this compatibility alias.
+sqlx = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/postgres"]
 sqlite-storage-nativetls = [
-    "sqlx",
-    "sqlx/runtime-tokio-native-tls",
+    "dep:sqlx",
+    "sqlx?/sqlite",
+    "sqlx?/runtime-tokio-native-tls",
     "native-tls",
 ]
-sqlite-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
+sqlite-storage-rustls = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/runtime-tokio-rustls", "rustls"]
 postgres-storage-nativetls = [
-    "sqlx",
-    "sqlx/runtime-tokio-native-tls",
+    "dep:sqlx",
+    "sqlx?/postgres",
+    "sqlx?/runtime-tokio-native-tls",
     "native-tls",
 ]
-postgres-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
+postgres-storage-rustls = ["dep:sqlx", "sqlx?/postgres", "sqlx?/runtime-tokio-rustls", "rustls"]
 redis-storage = ["deadpool-redis"]
 # Opt-in atomic conditional dialogue initialization.
 atomic-dialogue-storage = []
@@ -70,6 +76,7 @@ tracing = ["dep:tracing"]
 
 native-tls = ["teloxide-core/native-tls"]
 rustls = ["teloxide-core/rustls"]
+# Compatibility alias: reqwest 0.13 rustls already uses the platform verifier.
 rustls-native-roots = ["teloxide-core/rustls-native-roots"]
 throttle = ["teloxide-core/throttle"]
 cache-me = [
@@ -127,11 +134,7 @@ futures = "0.3.15"
 pin-project = "1.0"
 either = "1.9.0"
 
-sqlx = { version = "0.8.1", optional = true, default-features = false, features = [
-    "macros",
-    "sqlite",
-    "postgres",
-] }
+sqlx = { version = "0.8.1", optional = true, default-features = false, features = ["macros"] }
 deadpool-redis = { version = "0.22", features = [
     "rt_tokio_1",
 ], optional = true }

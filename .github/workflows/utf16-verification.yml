@@ -29,17 +29,75 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
+          fetch-depth: 2
+      # Keep the existing check name. Skip work only for known non-input edits
+      # relative to the actual first parent of the tested PR merge commit.
+      - name: Identify changes to Formal inputs
+        id: formal-inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          base, head, checked, ref = (
+              os.environ[key] for key in ("BASE_SHA", "HEAD_SHA", "GITHUB_SHA", "GITHUB_REF")
+          )
+          valid_shas = all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head, checked))
+          if not (
+              valid_shas
+              and re.fullmatch(r"refs/pull/[0-9]+/merge", ref)
+              and git("rev-parse", "HEAD").decode().strip() == checked
+              and git("show", "-s", "--format=%P", checked).decode().split() == [base, head]
+          ):
+              print("Full Formal: could not establish the exact PR merge and parents.")
+              raise SystemExit(0)
+
+          # No broad Markdown or docs exemption: some are Rust/package inputs.
+          allowed = {b"AGENTS.md", b".github/copilot-instructions.md"}
+          raw = git("diff", "--raw", "--no-renames", "-z", base, checked, "--")
+          entries = raw.split(b"\0")
+          changes = entries[:-1]
+          excluded = (
+              entries[-1] == b""
+              and bool(changes)
+              and len(changes) % 2 == 0
+              and all(
+                  path in allowed and
+                  re.fullmatch(rb":100644 100644 [0-9a-f]+ [0-9a-f]+ M", meta)
+                  for meta, path in zip(changes[::2], changes[1::2])
+              )
+          )
+          if excluded:
+              print("Skipping heavy Formal: exact PR merge only edits repository agent guidance.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write("skip=true\n")
+          else:
+              print("Full Formal: changes are not limited to repository agent guidance.")
+          PY
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        if: steps.formal-inputs.outputs.skip != 'true'
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
             accept-flake-config = true
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        if: steps.formal-inputs.outputs.skip != 'true'
         with:
           toolchain: nightly-2025-06-12
       # Reuse only pinned third-party Lake dependencies. Current project proofs,
       # generated evidence, Rust targets and the executable oracle are rebuilt.
       - name: Restore pinned Lake dependencies
+        if: steps.formal-inputs.outputs.skip != 'true'
         id: lake-dependencies
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         continue-on-error: true
@@ -47,10 +105,11 @@ jobs:
           path: crates/teloxide-core/lean/.lake/packages
           key: formal-lake-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/utf16-verification.yml', 'crates/teloxide-core/lean/lean-toolchain', 'crates/teloxide-core/lean/lake-manifest.json', 'crates/teloxide-core/lean/lakefile.toml') }}-exact
       - name: Require an exact Lake cache hit or use a clean build
-        if: steps.lake-dependencies.outputs.cache-hit != 'true'
+        if: steps.formal-inputs.outputs.skip != 'true' && steps.lake-dependencies.outputs.cache-hit != 'true'
         run: rm -rf -- crates/teloxide-core/lean/.lake/packages
 
       - name: Extract, check and require the pinned Aeneas proof
+        if: steps.formal-inputs.outputs.skip != 'true'
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
             tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
@@ -78,6 +137,7 @@ jobs:
             fi
           '
       - name: Build the executable Lean oracle
+        if: steps.formal-inputs.outputs.skip != 'true'
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
             cd "$GITHUB_WORKSPACE/verification/utf16/oracle"
@@ -85,6 +145,7 @@ jobs:
             lake build utf16Oracle
           '
       - name: Differential test against the Lean oracle
+        if: steps.formal-inputs.outputs.skip != 'true'
         env:
           TELOXIDE_UTF16_LEAN_ORACLE: ${{ github.workspace }}/verification/utf16/oracle/.lake/build/bin/utf16Oracle
         run: |
@@ -113,10 +174,13 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
       - name: Published crate package preflight
+        if: steps.formal-inputs.outputs.skip != 'true'
         run: scripts/check_utf16_package_preflight.sh
       - name: Test proof-gate failure handling and restoration
+        if: steps.formal-inputs.outputs.skip != 'true'
         run: bash scripts/test_utf16_gate_restore.sh
       - name: Run negative proof-gate scenarios
+        if: steps.formal-inputs.outputs.skip != 'true'
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
             tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"

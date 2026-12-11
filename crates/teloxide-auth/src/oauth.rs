@@ -71,6 +71,9 @@ impl OAuthConfig {
         if self.issuer.trim().is_empty() {
             return Err("issuer must be a non-empty absolute identifier");
         }
+        if self.refresh_reuse_grace_seconds > 3600 {
+            return Err("refresh_reuse_grace_seconds must be <= 3600");
+        }
         if self.code_ttl_seconds <= 0
             || self.access_ttl_seconds <= 0
             || self.refresh_ttl_seconds <= 0
@@ -222,7 +225,7 @@ struct ConfirmRecord {
 }
 
 /// Authorization request parameters (principal already authenticated).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct AuthorizeRequest {
     pub client_id: String,
     pub redirect_uri: String,
@@ -231,6 +234,20 @@ pub struct AuthorizeRequest {
     pub code_challenge: String,
     pub code_challenge_method: String,
     pub resource: Option<String>,
+}
+
+impl std::fmt::Debug for AuthorizeRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthorizeRequest")
+            .field("client_id", &self.client_id)
+            .field("redirect_uri", &self.redirect_uri)
+            .field("scope", &self.scope)
+            .field("has_state", &self.state.is_some())
+            .field("code_challenge", &self.code_challenge)
+            .field("code_challenge_method", &self.code_challenge_method)
+            .field("resource", &self.resource)
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -258,7 +275,7 @@ impl std::fmt::Debug for TokenPair {
 }
 
 /// Result of polling a bot-mediated authorization by its context id.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BotAuthorizationStatus {
     Pending,
     /// Take-once authorization code for the browser redirect.
@@ -269,6 +286,18 @@ pub enum BotAuthorizationStatus {
     Consumed,
     Expired,
     Unknown,
+}
+
+impl std::fmt::Debug for BotAuthorizationStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Pending => f.write_str("Pending"),
+            Self::Ready { .. } => f.write_str("Ready { code: <redacted> }"),
+            Self::Consumed => f.write_str("Consumed"),
+            Self::Expired => f.write_str("Expired"),
+            Self::Unknown => f.write_str("Unknown"),
+        }
+    }
 }
 
 /// A validated access-token presentation.
@@ -560,6 +589,9 @@ where
         if !client.grant_types.iter().any(|g| g == "authorization_code") {
             return Err(OAuthError::UnauthorizedClient);
         }
+        if matches!(&req.resource, Some(r) if r.is_empty()) {
+            return Err(OAuthError::InvalidRequest("resource must be non-empty when present"));
+        }
         validate_pkce(&req.code_challenge, &req.code_challenge_method)?;
         self.check_scopes(&req.scope, &client.scopes).map_err(|_| OAuthError::InvalidScope)
     }
@@ -637,35 +669,36 @@ where
         let pending_key = self.key(format!("confirm-pending:{authorize_id}"))?;
         let confirm_key = self.key(format!("confirm:{code_hash}"))?;
         let lookup_key = self.key(format!("confirm-lookup:{authorize_id}"))?;
-        // Best-effort multi-record setup: on any failure, remove the
-        // records already written so no half-live flow leaks.
+        // Best-effort multi-record setup: on any failure, remove only the
+        // records this call inserted so no half-live flow leaks (and a
+        // colliding record belonging to another flow is never deleted).
+        let mut inserted: Vec<ScopedKey> = Vec::new();
         match self.storage.insert_if_absent(pending_key.clone(), encode(&pending)?).await {
-            Ok(InsertOutcome::Inserted) => {}
+            Ok(InsertOutcome::Inserted) => inserted.push(pending_key),
             Ok(InsertOutcome::Existing { .. }) => {
                 return Err(OAuthError::Storage(StorageError::VersionConflict));
             }
             Err(err) => return Err(err.into()),
         }
-        let all_keys = || vec![pending_key.clone(), confirm_key.clone(), lookup_key.clone()];
         match self.storage.insert_if_absent(confirm_key.clone(), encode(&record)?).await {
-            Ok(InsertOutcome::Inserted) => {}
+            Ok(InsertOutcome::Inserted) => inserted.push(confirm_key),
             Ok(InsertOutcome::Existing { .. }) => {
-                self.remove_keys(all_keys()).await;
+                self.remove_keys(inserted).await;
                 return Err(OAuthError::Storage(StorageError::VersionConflict));
             }
             Err(err) => {
-                self.remove_keys(all_keys()).await;
+                self.remove_keys(inserted).await;
                 return Err(err.into());
             }
         }
         match self.storage.insert_if_absent(lookup_key.clone(), code_hash.into_bytes()).await {
             Ok(InsertOutcome::Inserted) => {}
             Ok(InsertOutcome::Existing { .. }) => {
-                self.remove_keys(all_keys()).await;
+                self.remove_keys(inserted).await;
                 return Err(OAuthError::Storage(StorageError::VersionConflict));
             }
             Err(err) => {
-                self.remove_keys(all_keys()).await;
+                self.remove_keys(inserted).await;
                 return Err(err.into());
             }
         }
@@ -977,6 +1010,7 @@ where
                 if record.replaced_by.is_some() {
                     let rotated_at = record.rotated_at_unix.unwrap_or(0);
                     let within_grace = record.rotated_at_unix.is_some()
+                        && rotated_at <= now_unix
                         && now_unix.saturating_sub(rotated_at)
                             <= self.config.refresh_reuse_grace_seconds.max(0);
                     if within_grace {
@@ -1330,10 +1364,19 @@ impl From<&AuthorizeRequestStored> for AuthorizeRequest {
 }
 
 /// Started bot-mediated authorization (browser side polls by `authorize_id`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BotAuthorizationStarted {
     pub confirmation_code: String,
     pub authorize_id: String,
+}
+
+impl std::fmt::Debug for BotAuthorizationStarted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("BotAuthorizationStarted")
+            .field("confirmation_code", &"<redacted>")
+            .field("authorize_id", &self.authorize_id)
+            .finish()
+    }
 }
 
 #[derive(Clone)]
@@ -1861,6 +1904,53 @@ mod tests {
             srv.validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_070).await,
             Err(OAuthError::InvalidGrant)
         ));
+    }
+
+    #[tokio::test]
+    async fn authorize_rejects_empty_resource() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let err = srv
+            .authorize(
+                AuthorizeRequest {
+                    client_id: client.client_id.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    scope: "read".to_owned(),
+                    state: None,
+                    code_challenge: pkce(verifier),
+                    code_challenge_method: "S256".to_owned(),
+                    resource: Some(String::new()),
+                },
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)));
+    }
+
+    #[test]
+    fn secret_bearing_debug_output_is_redacted() {
+        let started = BotAuthorizationStarted {
+            confirmation_code: "LIVECODE42".to_owned(),
+            authorize_id: "ctx-1".to_owned(),
+        };
+        let dbg = format!("{started:?}");
+        assert!(!dbg.contains("LIVECODE42"), "confirmation code leaked: {dbg}");
+        let dbg =
+            format!("{:?}", BotAuthorizationStatus::Ready { code: "LIVEAUTHCODE".to_owned() });
+        assert!(!dbg.contains("LIVEAUTHCODE"), "auth code leaked: {dbg}");
+        let pair = TokenPair {
+            access_token: "LIVEACCESS".to_owned(),
+            refresh_token: Some("LIVEREFRESH".to_owned()),
+            token_type: "Bearer",
+            expires_in: 1,
+            scope: "read".to_owned(),
+            resource: None,
+        };
+        let dbg = format!("{pair:?}");
+        assert!(!dbg.contains("LIVEACCESS") && !dbg.contains("LIVEREFRESH"), "{dbg}");
     }
 
     #[tokio::test]

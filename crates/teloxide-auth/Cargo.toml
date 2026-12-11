@@ -1,0 +1,37 @@
+[package]
+name = "teloxide-auth"
+version = "0.1.0"
+description = "Authentication and OAuth primitives for teloxide applications: Telegram identity providers, principals, grants, and a storage-backed OAuth2 authorization server core"
+
+rust-version.workspace = true
+
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+documentation = "https://docs.rs/teloxide-auth/"
+readme = "README.md"
+
+keywords = ["teloxide", "telegram", "auth", "oauth2", "oidc"]
+categories = ["asynchronous", "authentication"]
+
+[features]
+default = []
+# OAuth authorization-server core over teloxide-storage V2 repositories.
+storage = ["dep:teloxide-storage"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+hmac = "0.13"
+subtle = "2"
+base64 = "0.23"
+rand = "0.10"
+url = "2"
+teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false, optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false }

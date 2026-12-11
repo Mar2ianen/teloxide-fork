@@ -1,7 +1,9 @@
 //! Offline wire-level checks: no Telegram credentials or external network
 //! needed.
 
-use std::{io::Write, net::TcpListener, thread, time::Duration};
+#[cfg(feature = "cache_me")]
+use std::time::Duration;
+use std::{io::Write, net::TcpListener, thread};
 
 mod support;
 

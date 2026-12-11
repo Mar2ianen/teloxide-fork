@@ -3,7 +3,7 @@
 
 use std::{io::ErrorKind, net::SocketAddr, sync::Arc, time::Duration};
 
-use super::axum_with_listener;
+use super::{axum_with_listener, DEFAULT_QUEUE_CAPACITY};
 use crate::{
     types::UpdateKind,
     update_listeners::{
@@ -120,13 +120,30 @@ async fn axum_binds_before_registering_webhook() {
 }
 
 #[tokio::test]
+async fn axum_router_rejects_invalid_capacity_before_registering() {
+    let address = "127.0.0.1:0".parse().unwrap();
+    let mock = Mock::start_with_result(address, None, true).await;
+
+    let start = tokio::spawn(webhooks::axum_to_router_with_queue_capacity(
+        mock.bot.clone(),
+        options(address),
+        0,
+    ));
+    assert!(matches!(timeout(DEADLINE, start).await.unwrap(), Err(err) if err.is_panic()));
+    mock.finish().await;
+}
+
+#[tokio::test]
 async fn failed_registration_releases_the_bound_port() {
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();
     let mut mock = Mock::start(address, None).await;
-    let result = timeout(DEADLINE, axum_with_listener(mock.bot.clone(), options(address), socket))
-        .await
-        .unwrap();
+    let result = timeout(
+        DEADLINE,
+        axum_with_listener(mock.bot.clone(), options(address), socket, DEFAULT_QUEUE_CAPACITY),
+    )
+    .await
+    .unwrap();
     assert!(matches!(result, Err(RequestError::Api(_))));
     assert_set_webhook_bound(mock.next_request().await);
     let _rebound = TcpListener::bind(address).await.expect("failed registration left socket bound");
@@ -139,7 +156,12 @@ async fn cancelling_registration_releases_the_bound_port() {
     let address = socket.local_addr().unwrap();
     let release = Arc::new(Notify::new());
     let mut mock = Mock::start(address, Some(release.clone())).await;
-    let start = tokio::spawn(axum_with_listener(mock.bot.clone(), options(address), socket));
+    let start = tokio::spawn(axum_with_listener(
+        mock.bot.clone(),
+        options(address),
+        socket,
+        DEFAULT_QUEUE_CAPACITY,
+    ));
     assert_set_webhook_bound(mock.next_request().await);
     start.abort();
     assert!(matches!(timeout(DEADLINE, start).await.unwrap(), Err(err) if err.is_cancelled()));
@@ -175,10 +197,13 @@ async fn accepted_webhook_reaches_the_listener_stream_before_normal_stop() {
     let address = socket.local_addr().unwrap();
     let mut mock = Mock::start_with_result(address, None, true).await;
     let options = options(address).secret_token("test-only-secret".into());
-    let mut listener = timeout(DEADLINE, axum_with_listener(mock.bot.clone(), options, socket))
-        .await
-        .unwrap()
-        .unwrap();
+    let mut listener = timeout(
+        DEADLINE,
+        axum_with_listener(mock.bot.clone(), options, socket, DEFAULT_QUEUE_CAPACITY),
+    )
+    .await
+    .unwrap()
+    .unwrap();
     assert_set_webhook_bound(mock.next_request().await);
     let response = timeout(
         DEADLINE,

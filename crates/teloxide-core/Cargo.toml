@@ -23,6 +23,9 @@ categories = ["api-bindings", "asynchronous"]
 default = ["native-tls"]
 
 rustls = ["reqwest/rustls"]
+# Explicit alias: reqwest 0.13 `rustls` verifies via
+# `rustls-platform-verifier` (OS native roots), so this feature
+# enables native roots exactly like `rustls` (#544).
 rustls-native-roots = ["reqwest/rustls"]
 native-tls = ["reqwest/native-tls"]
 

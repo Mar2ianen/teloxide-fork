@@ -44,17 +44,19 @@ webhooks = ["rand"]
 webhooks-axum = ["webhooks", "axum", "tower", "tower-http"]
 
 sqlite-storage-nativetls = [
-    "sqlx",
+    "dep:sqlx",
+    "sqlx/sqlite",
     "sqlx/runtime-tokio-native-tls",
     "native-tls",
 ]
-sqlite-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
+sqlite-storage-rustls = ["dep:sqlx", "sqlx/sqlite", "sqlx/runtime-tokio-rustls", "rustls"]
 postgres-storage-nativetls = [
-    "sqlx",
+    "dep:sqlx",
+    "sqlx/postgres",
     "sqlx/runtime-tokio-native-tls",
     "native-tls",
 ]
-postgres-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
+postgres-storage-rustls = ["dep:sqlx", "sqlx/postgres", "sqlx/runtime-tokio-rustls", "rustls"]
 redis-storage = ["deadpool-redis"]
 # Opt-in atomic conditional dialogue initialization.
 atomic-dialogue-storage = []
@@ -70,6 +72,9 @@ tracing = ["dep:tracing"]
 
 native-tls = ["teloxide-core/native-tls"]
 rustls = ["teloxide-core/rustls"]
+# Alias kept for compatibility: reqwest 0.13's `rustls` feature already
+# verifies certificates with `rustls-platform-verifier` (OS native roots),
+# so this enables native roots exactly like `rustls` (#544).
 rustls-native-roots = ["teloxide-core/rustls-native-roots"]
 throttle = ["teloxide-core/throttle"]
 cache-me = [
@@ -131,11 +136,10 @@ futures = "0.3.15"
 pin-project = "1.0"
 either = "1.9.0"
 
-sqlx = { version = "0.8.1", optional = true, default-features = false, features = [
-    "macros",
-    "sqlite",
-    "postgres",
-] }
+# Driver features (`sqlite`/`postgres`) are enabled per-backend by the
+# `*-storage-*` features above, so a sqlite-only build does not compile
+# the Postgres driver and vice versa (#544).
+sqlx = { version = "0.8.1", optional = true, default-features = false, features = ["macros"] }
 deadpool-redis = { version = "0.22", features = [
     "rt_tokio_1",
 ], optional = true }

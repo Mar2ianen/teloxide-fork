@@ -88,7 +88,7 @@ pub struct Poll {
     pub explanation_entities: Option<Vec<MessageEntity>>,
 
     /// Media added to the quiz explanation.
-    pub explanation_media: Option<PollMedia>,
+    pub explanation_media: Option<Box<PollMedia>>,
 
     /// Description of the poll.
     pub description: Option<String>,
@@ -97,7 +97,7 @@ pub struct Poll {
     pub description_entities: Option<Vec<MessageEntity>>,
 
     /// Media added to the poll description.
-    pub media: Option<PollMedia>,
+    pub media: Option<Box<PollMedia>>,
 
     /// Amount of time in seconds the poll will be active after creation.
     pub open_period: Option<Seconds>,
@@ -130,7 +130,7 @@ pub struct PollOption {
     pub persistent_id: String,
 
     /// Media added to the poll option.
-    pub media: Option<PollMedia>,
+    pub media: Option<Box<PollMedia>>,
 
     /// User who added the option.
     pub added_by_user: Option<User>,

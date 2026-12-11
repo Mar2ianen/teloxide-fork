@@ -1938,9 +1938,11 @@ mod tests {
         };
         let dbg = format!("{started:?}");
         assert!(!dbg.contains("LIVECODE42"), "confirmation code leaked: {dbg}");
+        assert!(dbg.contains("redacted"), "expected redacted placeholder: {dbg}");
         let dbg =
             format!("{:?}", BotAuthorizationStatus::Ready { code: "LIVEAUTHCODE".to_owned() });
         assert!(!dbg.contains("LIVEAUTHCODE"), "auth code leaked: {dbg}");
+        assert!(dbg.contains("redacted"), "expected redacted placeholder: {dbg}");
         let pair = TokenPair {
             access_token: "LIVEACCESS".to_owned(),
             refresh_token: Some("LIVEREFRESH".to_owned()),
@@ -1951,6 +1953,654 @@ mod tests {
         };
         let dbg = format!("{pair:?}");
         assert!(!dbg.contains("LIVEACCESS") && !dbg.contains("LIVEREFRESH"), "{dbg}");
+        assert!(dbg.contains("has_access_token"), "expected structured debug: {dbg}");
+        let req = AuthorizeRequest {
+            client_id: "c1".to_owned(),
+            redirect_uri: "https://app.example.com/cb".to_owned(),
+            scope: "read".to_owned(),
+            state: Some("LIVESTATE".to_owned()),
+            code_challenge: "chal".to_owned(),
+            code_challenge_method: "S256".to_owned(),
+            resource: None,
+        };
+        let dbg = format!("{req:?}");
+        assert!(!dbg.contains("LIVESTATE"), "state leaked: {dbg}");
+        assert!(dbg.contains("has_state"), "expected structured debug: {dbg}");
+        let req = CodeExchangeRequest {
+            code: "LIVECODE".to_owned(),
+            redirect_uri: "https://app.example.com/cb".to_owned(),
+            code_verifier: "LIVEVERIFIER".to_owned(),
+            client_id: "c1".to_owned(),
+            client_secret: Some("LIVESECRET".to_owned()),
+        };
+        let dbg = format!("{req:?}");
+        assert!(
+            !dbg.contains("LIVECODE")
+                && !dbg.contains("LIVEVERIFIER")
+                && !dbg.contains("LIVESECRET"),
+            "{dbg}"
+        );
+        assert!(dbg.contains("has_client_secret"), "expected structured debug: {dbg}");
+        let req = RefreshRequest {
+            refresh_token: "LIVEREFRESH".to_owned(),
+            client_id: "c1".to_owned(),
+            client_secret: Some("LIVESECRET".to_owned()),
+        };
+        let dbg = format!("{req:?}");
+        assert!(!dbg.contains("LIVEREFRESH") && !dbg.contains("LIVESECRET"), "{dbg}");
+        assert!(dbg.contains("has_client_secret"), "expected structured debug: {dbg}");
+        let req = RevokeRequest {
+            token: "LIVETOKEN".to_owned(),
+            client_id: "c1".to_owned(),
+            client_secret: Some("LIVESECRET".to_owned()),
+        };
+        let dbg = format!("{req:?}");
+        assert!(!dbg.contains("LIVETOKEN") && !dbg.contains("LIVESECRET"), "{dbg}");
+        assert!(dbg.contains("has_client_secret"), "expected structured debug: {dbg}");
+    }
+
+    fn authorize_req(client_id: &str, verifier: &str, resource: Option<&str>) -> AuthorizeRequest {
+        AuthorizeRequest {
+            client_id: client_id.to_owned(),
+            redirect_uri: "https://app.example.com/cb".to_owned(),
+            scope: "read".to_owned(),
+            state: None,
+            code_challenge: pkce(verifier),
+            code_challenge_method: "S256".to_owned(),
+            resource: resource.map(ToOwned::to_owned),
+        }
+    }
+
+    #[tokio::test]
+    async fn wrong_or_missing_client_secret_fails_exchange_without_consuming() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                authorize_req(&client.client_id, verifier, Some("mcp")),
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let exchange = |secret: Option<String>| CodeExchangeRequest {
+            code: code.clone(),
+            redirect_uri: "https://app.example.com/cb".to_owned(),
+            code_verifier: verifier.to_owned(),
+            client_id: client.client_id.clone(),
+            client_secret: secret,
+        };
+        let err = srv
+            .exchange_code(exchange(Some("wrong-secret".to_owned())), 1_700_000_010)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidClient), "{err:?}");
+        let err = srv.exchange_code(exchange(None), 1_700_000_020).await.unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidClient), "{err:?}");
+        // Auth failures happen before code lookup: the code is unconsumed.
+        let pair = srv.exchange_code(exchange(Some(secret)), 1_700_000_030).await.unwrap();
+        assert!(!pair.access_token.is_empty());
+    }
+
+    #[tokio::test]
+    async fn exchange_rejects_expired_wrong_redirect_and_wrong_client() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let other = registered(&srv).await;
+        let other_secret = other.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(authorize_req(&client.client_id, verifier, None), &identity(), 1_700_000_000)
+            .await
+            .unwrap();
+        // Wrong redirect_uri.
+        let err = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code: code.clone(),
+                    redirect_uri: "https://app.example.com/other".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_010,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidGrant), "{err:?}");
+        // Another (authenticated) client presents the code.
+        let err = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code: code.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: other.client_id.clone(),
+                    client_secret: Some(other_secret),
+                },
+                1_700_000_020,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidGrant), "{err:?}");
+        // Expired (code_ttl is 600s): even the rightful client is too late.
+        let err = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_601,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidGrant), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn revoke_access_token_and_refresh_family_revocation() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                authorize_req(&client.client_id, verifier, Some("mcp")),
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_010,
+            )
+            .await
+            .unwrap();
+        // Unknown token: silent Ok (RFC 7009, no existence oracle).
+        srv.revoke(
+            RevokeRequest {
+                token: "no-such-token".to_owned(),
+                client_id: client.client_id.clone(),
+                client_secret: Some(secret.clone()),
+            },
+            1_700_000_020,
+        )
+        .await
+        .unwrap();
+        // Wrong client: silent Ok, token still valid.
+        srv.revoke(
+            RevokeRequest {
+                token: pair.access_token.clone(),
+                client_id: "someone-else".to_owned(),
+                client_secret: Some(secret.clone()),
+            },
+            1_700_000_020,
+        )
+        .await
+        .unwrap();
+        assert!(srv
+            .validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_030)
+            .await
+            .is_ok());
+        // Rightful revoke of the access token kills only it.
+        srv.revoke(
+            RevokeRequest {
+                token: pair.access_token.clone(),
+                client_id: client.client_id.clone(),
+                client_secret: Some(secret.clone()),
+            },
+            1_700_000_040,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_050).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        // Revoking the refresh token revokes the whole family.
+        let pair2 = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.refresh_token.clone().unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_060,
+            )
+            .await
+            .unwrap();
+        srv.revoke(
+            RevokeRequest {
+                token: pair2.refresh_token.clone().unwrap(),
+                client_id: client.client_id.clone(),
+                client_secret: Some(secret.clone()),
+            },
+            1_700_000_070,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(
+            srv.validate_access(&pair2.access_token, Some("read"), Some("mcp"), 1_700_000_080)
+                .await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        assert!(matches!(
+            srv.refresh(
+                RefreshRequest {
+                    refresh_token: pair2.refresh_token.unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_090,
+            )
+            .await,
+            Err(OAuthError::InvalidGrant)
+        ));
+    }
+
+    #[tokio::test]
+    async fn refresh_token_is_not_an_access_token_and_rotation_keeps_new_refresh() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                authorize_req(&client.client_id, verifier, Some("mcp")),
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_010,
+            )
+            .await
+            .unwrap();
+        assert_eq!(pair.expires_in, 28_800);
+        let refresh = pair.refresh_token.clone().unwrap();
+        assert!(matches!(
+            srv.validate_access(&refresh, Some("read"), Some("mcp"), 1_700_000_020).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        // Rotation revokes only access tokens: the successor refresh works.
+        let pair2 = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: refresh,
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_030,
+            )
+            .await
+            .unwrap();
+        let pair3 = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair2.refresh_token.unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_040,
+            )
+            .await
+            .unwrap();
+        assert!(!pair3.access_token.is_empty());
+    }
+
+    #[tokio::test]
+    async fn refresh_respects_token_and_family_expiry() {
+        let mk = |refresh_ttl: i64, family_ttl: i64| {
+            OAuthServer::new(
+                InMemKvStorage::new(),
+                Scope::new("oauth-test").unwrap(),
+                OAuthConfig {
+                    issuer: "https://auth.example.com".to_owned(),
+                    supported_scopes: vec!["read".to_owned(), "write".to_owned()],
+                    refresh_ttl_seconds: refresh_ttl,
+                    family_ttl_seconds: family_ttl,
+                    ..Default::default()
+                },
+            )
+        };
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        // Token expiry: refresh_ttl 10s.
+        let srv = mk(10, 90 * 86_400);
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let code = srv
+            .authorize(authorize_req(&client.client_id, verifier, None), &identity(), 1_700_000_000)
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let err = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.refresh_token.unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_011,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidGrant), "{err:?}");
+        // Family expiry caps sliding renewal even with a long refresh ttl.
+        let srv = mk(10_000, 100);
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let code = srv
+            .authorize(authorize_req(&client.client_id, verifier, None), &identity(), 1_700_000_000)
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let pair2 = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.refresh_token.unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_050,
+            )
+            .await
+            .unwrap();
+        let err = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair2.refresh_token.unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_101,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidGrant), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn registration_redirect_uri_count_bounds() {
+        let srv = server();
+        let uris: Vec<String> = (0..16).map(|i| format!("https://app{i}.example.com/cb")).collect();
+        let ok = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: uris.clone(),
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await;
+        assert!(ok.is_ok());
+        let mut seventeen = uris;
+        seventeen.push("https://app16.example.com/cb".to_owned());
+        let err = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: seventeen,
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)), "{err:?}");
+        let err = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: Vec::new(),
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn public_registration_denied_when_server_disallows() {
+        let srv = server(); // allow_public_clients = false (default)
+        let err = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["https://app.example.com/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: false,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn refresh_denied_after_grant_removed_from_client_record() {
+        let backend = InMemKvStorage::new();
+        let srv = OAuthServer::new(
+            backend.clone(),
+            Scope::new("oauth-test").unwrap(),
+            OAuthConfig {
+                issuer: "https://auth.example.com".to_owned(),
+                supported_scopes: vec!["read".to_owned(), "write".to_owned()],
+                ..Default::default()
+            },
+        );
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(authorize_req(&client.client_id, verifier, None), &identity(), 1_700_000_000)
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_010,
+            )
+            .await
+            .unwrap();
+        // Access token presented as a refresh token: kind check rejects.
+        let err = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.access_token.clone(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_020,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidGrant), "{err:?}");
+        // Operator removes the refresh grant from the stored client.
+        let client_key = ScopedKey::new(
+            Scope::new("oauth-test").unwrap(),
+            format!("client:{}", client.client_id),
+        )
+        .unwrap();
+        let raw = backend.get(&client_key).await.unwrap().unwrap();
+        let mut record: ClientRecord = decode(&raw).unwrap();
+        record.grant_types = vec!["authorization_code".to_owned()];
+        backend.put(client_key, encode(&record).unwrap()).await.unwrap();
+        let err = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.refresh_token.unwrap(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_030,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::UnauthorizedClient), "{err:?}");
+    }
+
+    #[test]
+    fn oauth_config_validate_boundaries() {
+        let base = OAuthConfig {
+            issuer: "https://auth.example.com".to_owned(),
+            supported_scopes: vec!["read".to_owned(), "write".to_owned()],
+            ..Default::default()
+        };
+        assert!(base.validate().is_ok());
+        let mut c = base.clone();
+        c.refresh_reuse_grace_seconds = 3600;
+        assert!(c.validate().is_ok());
+        c.refresh_reuse_grace_seconds = 3601;
+        assert!(c.validate().is_err());
+        for zero in [
+            |c: &mut OAuthConfig| c.code_ttl_seconds = 0,
+            |c: &mut OAuthConfig| c.access_ttl_seconds = 0,
+            |c: &mut OAuthConfig| c.refresh_ttl_seconds = 0,
+            |c: &mut OAuthConfig| c.confirmation_ttl_seconds = 0,
+            |c: &mut OAuthConfig| c.family_ttl_seconds = 0,
+            |c: &mut OAuthConfig| c.refresh_reuse_grace_seconds = -1,
+        ] {
+            let mut c = base.clone();
+            zero(&mut c);
+            assert!(c.validate().is_err());
+        }
+        let mut c = base.clone();
+        c.issuer = "  ".to_owned();
+        assert!(c.validate().is_err());
+        let mut c = base.clone();
+        c.supported_scopes = Vec::new();
+        assert!(c.validate().is_err());
+    }
+
+    #[test]
+    fn confirmation_code_format_is_ten_unambiguous_chars() {
+        let code = confirmation_code();
+        assert_eq!(code.len(), 10);
+        assert!(code.chars().all(|c| "ABCDEFGHJKLMNPQRSTUVWXYZ23456789".contains(c)), "{code}");
+        // Sampling breadth: a modulo/division slip shrinking the alphabet
+        // (e.g. only the first 8 symbols) is caught deterministically.
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..200 {
+            seen.extend(confirmation_code().chars());
+        }
+        assert!(seen.len() > 16, "code alphabet collapsed: {seen:?}");
+    }
+
+    #[test]
+    fn verify_pkce_rejects_bad_length_and_charset_directly() {
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = pkce(verifier);
+        assert!(verify_pkce(verifier, &challenge));
+        assert!(!verify_pkce("short", &challenge));
+        let mut bad_charset = verifier.to_owned();
+        bad_charset.replace_range(0..1, "!");
+        assert!(!verify_pkce(&bad_charset, &pkce(&bad_charset)));
+        let too_long = "a".repeat(129);
+        assert!(!verify_pkce(&too_long, &pkce(&too_long)));
+    }
+
+    #[tokio::test]
+    async fn authorize_rejects_plain_pkce_and_malformed_challenge() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let mut req = authorize_req(&client.client_id, verifier, None);
+        req.code_challenge_method = "plain".to_owned();
+        let err = srv.authorize(req, &identity(), 1_700_000_000).await.unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)), "{err:?}");
+        let mut req = authorize_req(&client.client_id, verifier, None);
+        req.code_challenge = "short".to_owned();
+        let err = srv.authorize(req, &identity(), 1_700_000_000).await.unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)), "{err:?}");
+        let mut req = authorize_req(&client.client_id, verifier, None);
+        req.code_challenge = "!".repeat(43);
+        let err = srv.authorize(req, &identity(), 1_700_000_000).await.unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn registration_rejects_overlong_credentialed_and_hostless_redirects() {
+        let srv = server();
+        let long = format!("https://app.example.com/{}", "a".repeat(2100));
+        // Note: WHATWG parsing assigns a host even to "https:cb" /
+        // "https:///cb" (special schemes tolerate missing slashes), so a
+        // truly hostless https redirect is unreachable; the host check in
+        // validate_redirect_uri is defense-in-depth for odd parse shapes.
+        for uri in [long.as_str(), "https://user:pass@app.example.com/cb"] {
+            let err = srv
+                .register_client(
+                    RegisterClientRequest {
+                        redirect_uris: vec![uri.to_owned()],
+                        grant_types: vec!["authorization_code".to_owned()],
+                        scopes: "read".to_owned(),
+                        confidential: true,
+                    },
+                    1_700_000_000,
+                )
+                .await
+                .unwrap_err();
+            assert!(matches!(err, OAuthError::InvalidRequest(_)), "{uri}: {err:?}");
+        }
     }
 
     #[tokio::test]

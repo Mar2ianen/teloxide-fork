@@ -33,12 +33,28 @@ use std::{
 
 use futures::future::BoxFuture;
 
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls",
+    feature = "redis-storage",
+    feature = "turso-storage"
+))]
 pub(crate) fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
 }
 
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls",
+    feature = "redis-storage",
+    feature = "turso-storage"
+))]
 pub(crate) fn deadline_unix_ms(ttl: Duration) -> i64 {
     now_unix_ms() + ttl.as_millis() as i64
 }

@@ -334,6 +334,11 @@ impl<'a> MessageEntityRef<'a> {
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
+// Schemars reads these attributes for the schema shape even though
+// (de)serialization is implemented manually below (#530); gated to
+// test cfg because the schemars derive only exists there.
+#[cfg_attr(test, serde(rename_all = "snake_case"))]
+#[cfg_attr(test, serde(tag = "type"))]
 pub enum MessageEntityKind {
     Mention,
     Hashtag,
@@ -502,7 +507,24 @@ impl Serialize for MessageEntityKind {
         S: serde::Serializer,
     {
         match self {
-            MessageEntityKind::Unknown(value) => value.serialize(serializer),
+            MessageEntityKind::Unknown(value) => {
+                // Flattened into `MessageEntity`, the payload must be
+                // an object without the sibling `offset`/`length` keys,
+                // or serialization would emit duplicate keys / fail
+                // inside flatten with an opaque error (#530 review).
+                let Some(object) = value.as_object() else {
+                    return Err(<S::Error as serde::ser::Error>::custom(
+                        "Unknown entity kind payload must be a JSON object",
+                    ));
+                };
+                if object.contains_key("offset") || object.contains_key("length") {
+                    return Err(<S::Error as serde::ser::Error>::custom(
+                        "Unknown entity kind payload must not contain `offset`/`length` (owned by \
+                         the enclosing MessageEntity)",
+                    ));
+                }
+                value.serialize(serializer)
+            }
             known => known.to_wire().serialize(serializer),
         }
     }
@@ -1377,6 +1399,23 @@ mod tests {
         });
         let entity: MessageEntity = serde_json::from_value(known.clone()).unwrap();
         assert_eq!(serde_json::to_value(&entity).unwrap(), known);
+    }
+
+    #[test]
+    fn unknown_payload_must_be_object_without_sibling_keys() {
+        let entity = MessageEntity {
+            kind: MessageEntityKind::Unknown(serde_json::json!("not-an-object")),
+            offset: 0,
+            length: 1,
+        };
+        assert!(serde_json::to_value(&entity).is_err());
+
+        let entity = MessageEntity {
+            kind: MessageEntityKind::Unknown(serde_json::json!({"type": "future", "offset": 99})),
+            offset: 0,
+            length: 1,
+        };
+        assert!(serde_json::to_value(&entity).is_err());
     }
 
     #[test]

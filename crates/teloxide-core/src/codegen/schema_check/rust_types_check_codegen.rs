@@ -242,6 +242,14 @@ fn get_type(prop: &Value, initial_object_name: String) -> (bool, Kind) {
             // same type
             let mut all_variant_type = None;
             for variant in array {
+                // `true`/`false` variant schemas (e.g. a preserved
+                // unknown fallback carrying `serde_json::Value`, whose
+                // schemars schema is `true`) contribute no type
+                // information; skip them like the `IgnoreObjectField`
+                // escape hatch, but only for this variant (#561).
+                if matches!(variant, serde_json::Value::Bool(_)) {
+                    continue;
+                }
                 let variant_type = get_type(variant, initial_object_name.clone()).1;
 
                 if all_variant_type.is_none() {
@@ -1347,12 +1355,6 @@ fn dom_subset_rejects_deleted_optional_field() {
             // objects are checked individually. Absent from the mirror.
             Exception::RemoveObjectFromChecking { object: "RichText".to_owned() },
             Exception::RemoveObjectFromChecking { object: "RichBlock".to_owned() },
-            // MessageEntityKind::Unknown preserves the whole kind
-            // object as a JSON value (#530); its schemars variant is
-            // `true`, which the legacy oneOf checker cannot type.
-            // Kind dispatch/round-trip is pinned by wire tests in
-            // message_entity.rs instead.
-            Exception::RemoveObjectFromChecking { object: "MessageEntity".to_owned() },
             Exception::RemoveObjectFromChecking { object: "InputRichBlock".to_owned() },
             // Update has custom serialization, and it probably won't be wrong
             // any time soon

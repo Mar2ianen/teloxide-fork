@@ -52,19 +52,42 @@ jobs:
           cd "$bench"
           mapfile -t roots < roots.txt
           nix-store --query --requisites "${roots[@]}" > requisites.txt
-          mapfile -t store_paths < requisites.txt
+          nix path-info --json --sigs --stdin < requisites.txt > path-info.json
+          jq -r '
+            (if type == "array" then . else
+              to_entries | map(.value + {path: .key})
+            end)[]
+            | .path
+          ' path-info.json | LC_ALL=C sort -u > inspected-paths.txt
+          LC_ALL=C sort -u requisites.txt | diff -u - inspected-paths.txt
+          jq -r '
+            (if type == "array" then . else
+              to_entries | map(.value + {path: .key})
+            end)[]
+            | select(any(.signatures[]?; startswith("cache.nixos.org-1:")))
+            | .path
+          ' path-info.json | LC_ALL=C sort -u > substitutes.txt
+          # Let the warm runner fetch officially signed NixOS objects from the
+          # standard binary cache instead of shipping them twice.
+          grep -Fvx -f substitutes.txt requisites.txt > export-paths.txt
+          mapfile -t store_paths < export-paths.txt
           test "${#store_paths[@]}" -gt 0
+          printf 'Official substitutes: %s; locally exported paths: %s\n' \
+            "$(wc -l < substitutes.txt)" "${#store_paths[@]}"
           nix-store --export "${store_paths[@]}" | zstd -T2 -3 -o toolchain.nar.zst
           bytes="$(stat -c '%s' toolchain.nar.zst)"
           printf 'Closure archive: %s bytes\n' "$bytes"
           test "$bytes" -le 2147483648
-          hash="$(sha256sum toolchain.nar.zst | cut -d ' ' -f1)"
+          sha256sum roots.txt substitutes.txt toolchain.nar.zst > manifest.sha256
+          hash="$(sha256sum manifest.sha256 | cut -d ' ' -f1)"
           printf 'archive_sha256=%s\n' "$hash" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: formal-toolchain-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/formal-bench/roots.txt
+            ${{ runner.temp }}/formal-bench/substitutes.txt
+            ${{ runner.temp }}/formal-bench/manifest.sha256
             ${{ runner.temp }}/formal-bench/toolchain.nar.zst
           if-no-files-found: error
           retention-days: 1
@@ -94,7 +117,12 @@ jobs:
           set -euo pipefail
           bench="$RUNNER_TEMP/formal-bench"
           cd "$bench"
-          printf '%s  toolchain.nar.zst\n' "$ARCHIVE_SHA256" | sha256sum --check --strict
+          printf '%s  manifest.sha256\n' "$ARCHIVE_SHA256" | sha256sum --check --strict
+          sha256sum --check --strict manifest.sha256
+          mapfile -t substitute_paths < substitutes.txt
+          if (( ${#substitute_paths[@]} > 0 )); then
+            nix copy --from https://cache.nixos.org "${substitute_paths[@]}"
+          fi
           zstd -dc toolchain.nar.zst | sudo "$(command -v nix-store)" --import > imported-paths.txt
           nix develop --no-write-lock-file --profile "$RUNNER_TEMP/formal-profile" \
             "$LEAN_RUST_FLAKE" --command true

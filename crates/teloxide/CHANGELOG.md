@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Drafter segment rotation no longer reopens a stopped preview source.
+  Stop wins over an in-flight segment rotation in both preview modes (#352).
+- Redis dialogue reads release the pool connection before deserializing
+  the fetched bytes, so a slow decoder no longer occupies a pool slot (#186).
+
 - The Axum webhook listener buffers at most 256 accepted updates by default.
   A full queue returns HTTP 503 rather than acknowledging the update, so
   Telegram can retry. The new `*_with_queue_capacity` entry points override

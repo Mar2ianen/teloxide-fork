@@ -608,21 +608,24 @@ fn max_representable_polling_timeout_is_accepted() {
 }
 
 #[test]
-fn failed_polling_build_leaves_shutdown_token_idle() {
-    use crate::dispatching::ShutdownToken;
-
-    let token = ShutdownToken::new();
-    // The misconfiguration is rejected synchronously at build time,
-    // before any dispatcher could enter the Running phase (#539):
-    // the token therefore remains Idle and shutdown() is rejected
-    // instead of waiting on a cycle that will never complete.
+fn failed_polling_build_does_not_poison_later_valid_build() {
+    // The misconfiguration is rejected synchronously at `build()`
+    // (via the public field, bypassing the setter), before any
+    // `Polling`/dispatcher exists — so no dispatcher phase can be
+    // left stuck in `Running` by this path (#539 review: the
+    // previous version of this test asserted on an unrelated fresh
+    // ShutdownToken, which proved nothing about dispatchers).
     let failed = std::panic::catch_unwind(|| {
         let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
         builder.timeout = Some(Duration::from_secs(u64::MAX));
         builder.build()
     });
     assert!(failed.is_err(), "huge timeout must be rejected at build time");
-    assert!(token.shutdown().is_err(), "token must stay idle after a failed start");
+
+    // A subsequent valid build on the same thread works normally.
+    let mut polling =
+        Polling::builder(crate::Bot::new("TOKEN")).timeout(Duration::from_secs(1)).build();
+    let _stream = polling.as_stream();
 }
 
 #[test]

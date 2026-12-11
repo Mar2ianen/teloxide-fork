@@ -100,7 +100,7 @@ use crate::{errors::AsResponseParameters, payloads::*, requests::Request, types:
 /// ```
 ///
 /// Also note that most adaptors require specific cargo features to be enabled.
-/// For example, to use [`Throttle`] you need to enable `throttle` feature in
+/// For example, to use `Throttle` you need to enable `throttle` feature in
 /// your `Cargo.toml`:
 ///
 /// ```toml
@@ -137,7 +137,6 @@ use crate::{errors::AsResponseParameters, payloads::*, requests::Request, types:
 /// [`Filter`]: std::iter::Filter
 /// [`adaptors`]: crate::adaptors
 /// [`DefaultParseMode`]: crate::adaptors::DefaultParseMode
-/// [`Throttle`]: crate::adaptors::Throttle
 /// [`RequesterExt`]: crate::requests::RequesterExt
 /// [`.parse_mode(...)`]: crate::requests::RequesterExt::parse_mode
 #[cfg_attr(all(any(docsrs, dep_docsrs), feature = "nightly"), doc(notable_trait))]

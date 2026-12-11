@@ -38,8 +38,22 @@ fn hashes_equal(expected_hex: &str, provided: &str) -> bool {
 }
 
 fn check_freshness(auth_date: i64, now_unix: i64, max_age_seconds: i64) -> Result<(), AuthError> {
-    if auth_date > now_unix + MAX_FUTURE_SKEW_SECONDS || now_unix - auth_date > max_age_seconds {
+    // Saturating arithmetic: auth_date is fully attacker-controlled and
+    // must never overflow into a freshness bypass (or a debug panic).
+    if auth_date > now_unix.saturating_add(MAX_FUTURE_SKEW_SECONDS)
+        || now_unix.saturating_sub(auth_date) > max_age_seconds
+    {
         return Err(AuthError::Expired);
+    }
+    Ok(())
+}
+
+fn check_bot_token(bot_token: &str) -> Result<(), AuthError> {
+    // An empty/misconfigured token makes the HMAC key publicly computable:
+    // anyone could forge proofs for arbitrary user ids. Fail closed before
+    // any signature work.
+    if bot_token.trim().is_empty() {
+        return Err(AuthError::MalformedInput("bot_token"));
     }
     Ok(())
 }
@@ -52,6 +66,11 @@ fn sorted_check_string(pairs: &[(String, String)]) -> String {
 
 /// Telegram Login widget payload (already parsed by the consumer from the
 /// widget redirect/query parameters).
+///
+/// The consumer must reject unknown or duplicate widget parameters before
+/// building this struct: fields outside the known set are signed by
+/// Telegram but dropped here, and re-parsing them downstream with a
+/// different parser could disagree with the verified identity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LoginWidget {
     pub id: i64,
@@ -93,6 +112,7 @@ pub fn verify_login_widget(
     now_unix: i64,
     max_age_seconds: i64,
 ) -> Result<AuthenticatedIdentity, AuthError> {
+    check_bot_token(bot_token)?;
     if widget.id <= 0 {
         return Err(AuthError::MalformedInput("id must be positive"));
     }
@@ -134,9 +154,23 @@ pub fn verify_init_data(
     now_unix: i64,
     max_age_seconds: i64,
 ) -> Result<AuthenticatedIdentity, AuthError> {
+    check_bot_token(bot_token)?;
+    if init_data.len() > 8192 {
+        return Err(AuthError::MalformedInput("init_data"));
+    }
     let pairs: Vec<(String, String)> = url::form_urlencoded::parse(init_data.as_bytes())
         .map(|(k, v)| (k.into_owned(), v.into_owned()))
         .collect();
+    // Reject duplicate keys outright: Telegram never sends them, and
+    // first-wins vs last-wins parser differentials are a classic bypass.
+    {
+        let mut seen = std::collections::HashSet::new();
+        for (k, _) in &pairs {
+            if !seen.insert(k.as_str()) {
+                return Err(AuthError::MalformedInput("duplicate field"));
+            }
+        }
+    }
     let (hash, auth_date_raw) = {
         let get = |name: &str| pairs.iter().find(|(k, _)| k == name).map(|(_, v)| v.clone());
         (
@@ -172,6 +206,10 @@ pub fn verify_init_data(
     if user.id <= 0 {
         return Err(AuthError::MalformedInput("user.id must be positive"));
     }
+    if user.is_bot {
+        // Bot accounts are not human principals in this namespace.
+        return Err(AuthError::MalformedInput("user is a bot"));
+    }
     Ok(AuthenticatedIdentity {
         provider: "telegram-miniapp".to_owned(),
         subject: user.id.to_string(),
@@ -179,6 +217,61 @@ pub fn verify_init_data(
         username: user.username.clone(),
         auth_time_unix: auth_date,
     })
+}
+
+/// Stateful Login-widget verifier (token + freshness policy bound at
+/// construction; empty tokens are rejected).
+#[derive(Clone, Debug)]
+pub struct TelegramWidgetVerifier {
+    bot_token: String,
+    max_age_seconds: i64,
+}
+
+impl TelegramWidgetVerifier {
+    pub fn new(bot_token: impl Into<String>, max_age_seconds: i64) -> Result<Self, AuthError> {
+        let bot_token = bot_token.into();
+        check_bot_token(&bot_token)?;
+        Ok(Self { bot_token, max_age_seconds })
+    }
+}
+
+impl crate::identity::IdentityProvider<LoginWidget> for TelegramWidgetVerifier {
+    fn provider_id(&self) -> &str {
+        "telegram-widget"
+    }
+
+    fn verify(
+        &self,
+        proof: &LoginWidget,
+        now_unix: i64,
+    ) -> Result<AuthenticatedIdentity, AuthError> {
+        verify_login_widget(proof, &self.bot_token, now_unix, self.max_age_seconds)
+    }
+}
+
+/// Stateful Mini App `initData` verifier.
+#[derive(Clone, Debug)]
+pub struct MiniAppVerifier {
+    bot_token: String,
+    max_age_seconds: i64,
+}
+
+impl MiniAppVerifier {
+    pub fn new(bot_token: impl Into<String>, max_age_seconds: i64) -> Result<Self, AuthError> {
+        let bot_token = bot_token.into();
+        check_bot_token(&bot_token)?;
+        Ok(Self { bot_token, max_age_seconds })
+    }
+}
+
+impl crate::identity::IdentityProvider<str> for MiniAppVerifier {
+    fn provider_id(&self) -> &str {
+        "telegram-miniapp"
+    }
+
+    fn verify(&self, proof: &str, now_unix: i64) -> Result<AuthenticatedIdentity, AuthError> {
+        verify_init_data(proof, &self.bot_token, now_unix, self.max_age_seconds)
+    }
 }
 
 #[cfg(test)]
@@ -276,6 +369,16 @@ mod tests {
         assert_eq!(identity.provider, "telegram-miniapp");
         assert_eq!(identity.subject, "123");
         assert_eq!(identity.display_name.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn freshness_extreme_auth_dates_fail_closed_without_panic() {
+        // Attacker-controlled auth_date must saturate, never overflow
+        // into a freshness bypass (or a debug-build panic).
+        assert!(check_freshness(i64::MIN, 1_700_000_000, 3600).is_err());
+        assert!(check_freshness(i64::MAX, 1_700_000_000, 3600).is_err());
+        assert!(check_freshness(-1, 1_700_000_000, 3600).is_err());
+        assert!(check_freshness(1_700_000_000 - 3599, 1_700_000_000, 3600).is_ok());
     }
 
     #[test]

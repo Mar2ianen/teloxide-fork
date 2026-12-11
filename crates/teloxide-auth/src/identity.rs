@@ -54,10 +54,22 @@ pub struct Principal {
 
 /// An identity provider: verifies provider-specific proof and returns an
 /// [`AuthenticatedIdentity`]. Implementations must fail closed.
-pub trait IdentityProvider {
+///
+/// The trait is intentionally generic over the proof type: each provider
+/// defines what it accepts (a parsed widget payload, a raw `initData`
+/// string, ...). Identities must only ever be minted by a successful
+/// `verify` — hand-constructing [`AuthenticatedIdentity`] values bypasses
+/// proof and is a consumer-side trust decision.
+pub trait IdentityProvider<Proof: ?Sized> {
     /// Stable provider identifier recorded in [`PrincipalId::provider`]
     /// (e.g. `"telegram-widget"`, `"telegram-miniapp"`, `"telegram-oidc"`).
     fn provider_id(&self) -> &str;
+
+    fn verify(
+        &self,
+        proof: &Proof,
+        now_unix: i64,
+    ) -> Result<AuthenticatedIdentity, crate::error::AuthError>;
 }
 
 /// Normalizes a scope string: whitespace-split, deduplicated, sorted,

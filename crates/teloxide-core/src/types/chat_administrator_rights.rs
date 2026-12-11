@@ -147,9 +147,12 @@ mod tests {
     #[test]
     fn representations_agree_on_story_requiredness() {
         // ChatMemberKind::Administrator must agree with
-        // ChatAdministratorRights: story rights are IR-required in
-        // both representations, `can_manage_direct_messages` is
-        // optional in both.
+        // ChatAdministratorRights on requiredness: story rights are
+        // IR-required in both representations, while
+        // `can_manage_direct_messages` is decode-optional in both
+        // (`Option<bool>` here vs `bool` + `#[serde(default)]` there;
+        // the representations still differ in serialization presence
+        // for that field, a pre-existing dual pattern).
         let missing_story = ir_required_only_json().replace(r#""can_post_stories": false, "#, "");
         assert!(!missing_story.contains("can_post_stories"));
         assert!(serde_json::from_str::<ChatAdministratorRights>(&missing_story).is_err());

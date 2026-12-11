@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Decode the existing `InputMessageContent::Rich` variant without changing
   the decoding of the other content forms or adding public nested deserializers.
 
-- `PollType::Unknown(String)` fallback variant preserves future poll-type tags instead of failing the enclosing `Poll`/`Message` decode (#531). Exhaustive matches on `PollType` downstream need an arm for it.
+- [**BC**] `PollType::Unknown(String)` fallback variant preserves future poll-type tags instead of failing the enclosing `Poll`/`Message` decode (#531). Exhaustive matches on `PollType` downstream need an arm for it.
 
 - `ChatAction::ChooseSticker` (teloxide-core) completes the documented
   `sendChatAction` action set.

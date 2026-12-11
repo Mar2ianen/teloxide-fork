@@ -776,7 +776,7 @@ mod tests {
     async fn lease_excludes_second_acquirer_and_fences_stale_holder() {
         let storage = InMemKvStorage::new();
         let k = key("jobs", "job-1");
-        let first = storage.acquire(k.clone(), Duration::from_millis(30)).await.unwrap().unwrap();
+        let first = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().unwrap();
         assert!(storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().is_none());
         assert!(storage.renew(&first, Duration::from_secs(5)).await.unwrap());
         assert!(storage.release(&first).await.unwrap());

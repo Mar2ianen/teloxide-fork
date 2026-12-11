@@ -69,7 +69,7 @@ where
     axum_with_queue_capacity(bot, options, DEFAULT_QUEUE_CAPACITY).await
 }
 
-/// Like [`axum`], but sets the maximum number of updates waiting in the queue.
+/// Like [`axum()`], but sets the maximum number of updates waiting in the queue.
 ///
 /// ## Panics
 ///

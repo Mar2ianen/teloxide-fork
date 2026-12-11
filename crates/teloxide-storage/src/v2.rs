@@ -41,7 +41,7 @@ pub(crate) fn deadline_unix_ms(ttl: Duration) -> i64 {
     now_unix_ms() + ttl.as_millis() as i64
 }
 
-fn add_duration(now: Instant, ttl: Duration) -> Instant {
+pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {
     // Saturating add: halving loop keeps absurd TTLs from panicking.
     let mut ttl = ttl;
     loop {

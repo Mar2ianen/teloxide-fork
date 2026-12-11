@@ -64,6 +64,7 @@ postgres-storage-rustls = [
     "rustls",
 ]
 redis-storage = ["teloxide-storage/redis-storage"]
+turso-storage = ["teloxide-storage/turso-storage"]
 # Opt-in atomic conditional dialogue initialization.
 atomic-dialogue-storage = ["teloxide-storage/atomic-dialogue-storage"]
 

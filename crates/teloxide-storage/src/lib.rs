@@ -25,6 +25,12 @@ mod sqlite_v2;
 #[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
 pub use sqlite_v2::SqliteKvStorage;
 
+#[cfg(feature = "turso-storage")]
+mod turso_v2;
+
+#[cfg(feature = "turso-storage")]
+pub use turso_v2::TursoKvStorage;
+
 #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
 mod postgres_storage;
 

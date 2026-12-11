@@ -84,6 +84,22 @@
 //! enum Bad { Pair(String, String) }
 //! ```
 //!
+//! The same rules apply to `alias`/`aliases` values:
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command(alias = "")] Empty }
+//! ```
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command(aliases = ["a@b"])] At }
+//! ```
+//!
 //! See [examples/admin] as a more complicated examples.
 //!
 //! [examples/admin]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/admin.rs

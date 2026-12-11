@@ -53,6 +53,25 @@ impl Command {
             ));
         }
 
+        if let Some((aliases, aliases_span)) = &aliases {
+            for alias in aliases {
+                if alias.contains('@') {
+                    return Err(compile_error_at(
+                        "`alias` must not contain `@`: it separates the bot name and would make \
+                         the command unreachable",
+                        *aliases_span,
+                    ));
+                }
+                if alias.contains(global_options.command_separator.as_str()) {
+                    return Err(compile_error_at(
+                        "`alias` must not contain the command separator: it would make the \
+                         command unreachable",
+                        *aliases_span,
+                    ));
+                }
+            }
+        }
+
         if let Some((rename_value, rename_span)) = &rename {
             if rename_value.contains('@') {
                 return Err(compile_error_at(

@@ -242,6 +242,14 @@ fn get_type(prop: &Value, initial_object_name: String) -> (bool, Kind) {
             // same type
             let mut all_variant_type = None;
             for variant in array {
+                // `true`/`false` variant schemas (e.g. a preserved
+                // unknown fallback carrying `serde_json::Value`, whose
+                // schemars schema is `true`) contribute no type
+                // information; skip them like the `IgnoreObjectField`
+                // escape hatch, but only for this variant (#561).
+                if matches!(variant, serde_json::Value::Bool(_)) {
+                    continue;
+                }
                 let variant_type = get_type(variant, initial_object_name.clone()).1;
 
                 if all_variant_type.is_none() {

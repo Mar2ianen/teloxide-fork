@@ -10,7 +10,7 @@
 use std::{
     path::Path,
     sync::Arc,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
@@ -22,26 +22,18 @@ use sqlx::{
 use crate::{
     sqlite_storage::sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
-        Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed,
-        ScopedKey, StorageError, Version, VersionedStorage,
+        deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
+        Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
     },
 };
-
-/// SQLite-backed V2 storage (KV + versioned CAS + leases).
-pub struct SqliteKvStorage {
-    pool: SqlitePool,
-}
 
 fn backend_err(err: sqlx::Error) -> StorageError {
     StorageError::Backend(Box::new(err))
 }
 
-fn now_ms() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as i64)
-}
-
-fn deadline_ms(ttl: Duration) -> i64 {
-    now_ms() + ttl.as_millis() as i64
+/// SQLite-backed V2 storage (KV + versioned CAS + leases).
+pub struct SqliteKvStorage {
+    pool: SqlitePool,
 }
 
 impl SqliteKvStorage {
@@ -98,7 +90,7 @@ impl KvStorage for SqliteKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: false, prefix_scan: false }
+        Capabilities { versioned_cas: true, leases: true, transactions: false }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -140,9 +132,11 @@ impl KvStorage for SqliteKvStorage {
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            // Tombstone transition only from present state; removing an
+            // absent key is a no-op (matches the InMem backend).
             sqlx::query(
-                "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, ?, NULL, \
-                 1) ON CONFLICT(scope, key) DO UPDATE SET value = NULL, version = version + 1",
+                "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
+                 ? AND key = ? AND value IS NOT NULL",
             )
             .bind(scope)
             .bind(raw_key)
@@ -161,6 +155,7 @@ impl VersionedStorage for SqliteKvStorage {
         let pool = self.pool.clone();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
+        let key_owned = key.clone();
         Box::pin(async move {
             let row = sqlx::query(
                 "SELECT value, version FROM teloxide_storage_v2 WHERE scope = ? AND key = ?",
@@ -174,11 +169,16 @@ impl VersionedStorage for SqliteKvStorage {
                 Some(r) => {
                     let version: i64 = r.get(1);
                     match r.get::<Option<Vec<u8>>, _>(0) {
-                        Some(value) => Observed::Present { value, version: Version::new(version) },
-                        None => Observed::Absent { version: Version::new(version) },
+                        Some(value) => Observed::Present {
+                            value,
+                            version: Version::new(0, key_owned.clone(), version.max(0) as u64),
+                        },
+                        None => Observed::Absent {
+                            version: Version::new(0, key_owned.clone(), version.max(0) as u64),
+                        },
                     }
                 }
-                None => Observed::Absent { version: Version::new(0_i64) },
+                None => Observed::Absent { version: Version::new(0, key_owned, 0) },
             };
             Ok(observed)
         })
@@ -224,7 +224,7 @@ impl VersionedStorage for SqliteKvStorage {
                             let version: i64 = r.get(1);
                             return Ok(InsertOutcome::Existing {
                                 value: existing,
-                                version: Version::new(version),
+                                version: Version::new(0, key.clone(), version.max(0) as u64),
                             });
                         }
                         // Tombstoned concurrently; retry the conditional
@@ -249,22 +249,26 @@ impl VersionedStorage for SqliteKvStorage {
         let pool = self.pool.clone();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
+        let key_owned = key.clone();
         Box::pin(async move {
-            let Some(expected_version) = expected.downcast_ref::<i64>().copied() else {
-                return Ok(ConditionalOutcome::Changed { current: None });
+            let expected_version =
+                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let updated_rows = match expected_version {
+                Some(expected_version) => sqlx::query(
+                    "UPDATE teloxide_storage_v2 SET value = ?, version = version + 1 WHERE scope \
+                     = ? AND key = ? AND version = ? AND value IS NOT NULL",
+                )
+                .bind(&value)
+                .bind(&scope)
+                .bind(&raw_key)
+                .bind(expected_version)
+                .execute(&pool)
+                .await
+                .map_err(backend_err)?
+                .rows_affected(),
+                None => 0,
             };
-            let updated = sqlx::query(
-                "UPDATE teloxide_storage_v2 SET value = ?, version = version + 1 WHERE scope = ? \
-                 AND key = ? AND version = ? AND value IS NOT NULL",
-            )
-            .bind(&value)
-            .bind(&scope)
-            .bind(&raw_key)
-            .bind(expected_version)
-            .execute(&pool)
-            .await
-            .map_err(backend_err)?;
-            if updated.rows_affected() == 1 {
+            if updated_rows == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
             let row = sqlx::query(
@@ -276,8 +280,9 @@ impl VersionedStorage for SqliteKvStorage {
             .await
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
-                r.get::<Option<Vec<u8>>, _>(0)
-                    .map(|value| (value, Version::new(r.get::<i64, _>(1))))
+                r.get::<Option<Vec<u8>>, _>(0).map(|value| {
+                    (value, Version::new(0, key_owned.clone(), r.get::<i64, _>(1).max(0) as u64))
+                })
             });
             Ok(ConditionalOutcome::Changed { current })
         })
@@ -291,21 +296,25 @@ impl VersionedStorage for SqliteKvStorage {
         let pool = self.pool.clone();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
+        let key_owned = key.clone();
         Box::pin(async move {
-            let Some(expected_version) = expected.downcast_ref::<i64>().copied() else {
-                return Ok(ConditionalOutcome::Changed { current: None });
+            let expected_version =
+                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let updated_rows = match expected_version {
+                Some(expected_version) => sqlx::query(
+                    "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE \
+                     scope = ? AND key = ? AND version = ? AND value IS NOT NULL",
+                )
+                .bind(&scope)
+                .bind(&raw_key)
+                .bind(expected_version)
+                .execute(&pool)
+                .await
+                .map_err(backend_err)?
+                .rows_affected(),
+                None => 0,
             };
-            let updated = sqlx::query(
-                "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
-                 ? AND key = ? AND version = ? AND value IS NOT NULL",
-            )
-            .bind(&scope)
-            .bind(&raw_key)
-            .bind(expected_version)
-            .execute(&pool)
-            .await
-            .map_err(backend_err)?;
-            if updated.rows_affected() == 1 {
+            if updated_rows == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
             let row = sqlx::query(
@@ -317,8 +326,9 @@ impl VersionedStorage for SqliteKvStorage {
             .await
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
-                r.get::<Option<Vec<u8>>, _>(0)
-                    .map(|value| (value, Version::new(r.get::<i64, _>(1))))
+                r.get::<Option<Vec<u8>>, _>(0).map(|value| {
+                    (value, Version::new(0, key_owned.clone(), r.get::<i64, _>(1).max(0) as u64))
+                })
             });
             Ok(ConditionalOutcome::Changed { current })
         })
@@ -335,8 +345,8 @@ impl LeaseStorage for SqliteKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
-            let now = now_ms();
-            let deadline = deadline_ms(ttl);
+            let now = now_unix_ms();
+            let deadline = deadline_unix_ms(ttl);
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -372,11 +382,11 @@ impl LeaseStorage for SqliteKvStorage {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_ms(ttl))
+            .bind(deadline_unix_ms(ttl))
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
-            .bind(now_ms())
+            .bind(now_unix_ms())
             .execute(&pool)
             .await
             .map_err(backend_err)?;

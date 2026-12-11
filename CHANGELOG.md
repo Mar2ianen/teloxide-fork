@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Dialogue::get_or_default_atomic`. Existing `Storage` implementations and
   dialogue handlers retain their existing behavior.
 
+- Dialogue storage backends moved to the new `teloxide-storage` crate (0.1.0);
+  `teloxide::dispatching::dialogue::*` paths and persisted formats are
+  unchanged. The crate also adds Storage V2 contracts
+  (`teloxide_storage::v2`: scoped keys, versioned CAS, leases/fencing) with
+  InMem, SQLite and PostgreSQL implementations.
+
 - The opt-in `typed-reply-filter` feature adds `Message::filter_reply_to_message_typed`.
   It keeps the update's own `Message` and injects the replied-to message as
   `ReplyToMessage`. The legacy `filter_reply_to_message` still injects the

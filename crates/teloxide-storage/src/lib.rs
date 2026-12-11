@@ -28,6 +28,12 @@ pub use sqlite_v2::SqliteKvStorage;
 #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
 mod postgres_storage;
 
+#[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
+mod postgres_v2;
+
+#[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
+pub use postgres_v2::PostgresKvStorage;
+
 use futures::future::BoxFuture;
 use teloxide_core::types::ChatId;
 

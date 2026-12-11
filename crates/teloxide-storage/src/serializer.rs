@@ -58,7 +58,7 @@ where
 /// [Bincode]: https://github.com/servo/bincode
 /// [`Cbor`]: crate::serializer::Cbor
 /// [`Json`]: crate::serializer::Json
-/// [`Message`]: crate::types::Message
+/// [`Message`]: teloxide_core::types::Message
 #[cfg(feature = "bincode-serializer")]
 pub struct Bincode;
 

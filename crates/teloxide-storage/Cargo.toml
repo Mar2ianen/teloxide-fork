@@ -16,6 +16,10 @@ readme = "README.md"
 keywords = ["teloxide", "storage", "dialogue", "telegram"]
 categories = ["asynchronous", "database"]
 
+[package.metadata.release]
+tag-prefix = "storage-"
+enable-features = ["full"]
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(CI_POSTGRES)',
@@ -51,6 +55,16 @@ atomic-dialogue-storage = []
 
 cbor-serializer = ["serde_cbor"]
 bincode-serializer = ["bincode"]
+
+# All optional backends (mirrors the storage subset of teloxide's `full`).
+full = [
+    "sqlite-storage-nativetls",
+    "postgres-storage-nativetls",
+    "redis-storage",
+    "cbor-serializer",
+    "bincode-serializer",
+    "atomic-dialogue-storage",
+]
 
 [dependencies]
 teloxide-core = { path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }

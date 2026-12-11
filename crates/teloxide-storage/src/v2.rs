@@ -5,10 +5,19 @@
 //! report the rest through [`Capabilities`]; unsupported operations return
 //! [`StorageError::Unsupported`] and are never emulated.
 //!
+//! Outcome contract: conditional mismatches are reported as values
+//! (`Changed`/`Existing`), never as errors. `Err` is reserved for backend
+//! failures (transport, corruption of the storage itself, exhausted
+//! internal retries). Implementations should perform their work when the
+//! returned future is first polled, not at call time.
+//!
 //! Cancellation contract: dropping a future mid-operation can leave the
 //! outcome unknown. Conditional operations are retry-safe with the same
 //! version token (a retry converges to the winner's value instead of
 //! overwriting it); blind retries after an ambiguous outcome are forbidden.
+//! Conditional replace/remove apply only to a *present* value whose version
+//! still matches; absent or tombstone state always yields
+//! [`ConditionalOutcome::Changed`] regardless of the token version.
 //!
 //! Transactions are deliberately not defined yet: the trait shape will be
 //! fixed by the Turso/SQLite implementations first, not designed blind.
@@ -16,11 +25,32 @@
 use std::{
     collections::HashMap,
     fmt,
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
+
+pub(crate) fn now_unix_ms() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64)
+}
+
+pub(crate) fn deadline_unix_ms(ttl: Duration) -> i64 {
+    now_unix_ms() + ttl.as_millis() as i64
+}
+
+fn add_duration(now: Instant, ttl: Duration) -> Instant {
+    // Saturating add: halving loop keeps absurd TTLs from panicking.
+    let mut ttl = ttl;
+    loop {
+        match now.checked_add(ttl) {
+            Some(deadline) => return deadline,
+            None => ttl /= 2,
+        }
+    }
+}
 
 /// Validated namespace for scoped keys (e.g. `"dialogue"`, `"stats:v1"`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -36,7 +66,7 @@ impl Scope {
         if valid_len && valid_chars && valid_edges {
             Ok(Self(scope.to_owned()))
         } else {
-            Err(StorageError::InvalidScope(scope.to_owned()))
+            Err(StorageError::InvalidScope)
         }
     }
 
@@ -69,7 +99,8 @@ pub struct ScopedKey {
 impl ScopedKey {
     pub fn new(scope: Scope, key: impl Into<String>) -> Result<Self, StorageError> {
         let key = key.into();
-        if key.is_empty() || key.len() > 512 {
+        let valid = !key.is_empty() && key.len() <= 512 && key.chars().all(|c| !c.is_control());
+        if !valid {
             return Err(StorageError::InvalidKey);
         }
         Ok(Self { scope, key })
@@ -85,26 +116,59 @@ impl ScopedKey {
 }
 
 impl fmt::Display for ScopedKey {
+    /// Debug rendering only (`scope:key`); not parseable, because both
+    /// parts may themselves contain `:`.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "{}:{}", self.scope, self.key)
     }
 }
 
-/// Opaque backend-defined version token for one observed key state.
+#[derive(Clone, Debug)]
+pub(crate) struct VersionData {
+    instance: u64,
+    key: ScopedKey,
+    counter: u64,
+}
+
+/// Opaque version token for one observed key state.
 ///
 /// Tokens distinguish delete→recreate of the same key even when the stored
 /// bytes are identical (ABA protection), or the backend must not claim
-/// versioned CAS support. Tokens are only comparable within the backend
-/// instance that issued them and only for the same key.
+/// versioned CAS support. A token is bound to the issuing storage instance
+/// and to its key: conditional operations with a foreign-instance or
+/// foreign-key token never apply. SQL backends use instance `0`, meaning
+/// tokens are interchangeable between handles to the *same* database;
+/// using a token against a different database is API misuse.
 #[derive(Clone)]
 pub struct Version(Arc<dyn std::any::Any + Send + Sync>);
 
 impl Version {
-    pub(crate) fn new<T: Send + Sync + 'static>(version: T) -> Self {
-        Self(Arc::new(version))
+    /// Backend-implementor constructor. Tokens are a correctness contract,
+    /// not a security boundary.
+    pub fn new(instance: u64, key: ScopedKey, counter: u64) -> Self {
+        Self(Arc::new(VersionData { instance, key, counter }))
     }
 
-    pub(crate) fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+    pub fn instance_id(&self) -> Option<u64> {
+        self.downcast_ref::<VersionData>().map(|d| d.instance)
+    }
+
+    pub fn scoped_key(&self) -> Option<&ScopedKey> {
+        self.downcast_ref::<VersionData>().map(|d| &d.key)
+    }
+
+    pub fn counter(&self) -> Option<u64> {
+        self.downcast_ref::<VersionData>().map(|d| d.counter)
+    }
+
+    /// The counter iff this token was issued by `instance` for exactly `key`.
+    pub(crate) fn counter_for(&self, instance: u64, key: &ScopedKey) -> Option<u64> {
+        self.downcast_ref::<VersionData>()
+            .filter(|d| d.instance == instance && &d.key == key)
+            .map(|d| d.counter)
+    }
+
+    fn downcast_ref<T: 'static>(&self) -> Option<&T> {
         (*self.0).downcast_ref::<T>()
     }
 }
@@ -120,12 +184,13 @@ impl fmt::Debug for Version {
 #[derive(Debug)]
 pub enum StorageError {
     NotFound,
-    /// A conditional operation lost a race or found a different version.
+    /// Reserved for precondition failures and internal retry exhaustion;
+    /// ordinary version races are reported as outcomes, not errors.
     VersionConflict,
     /// The lease expired or was fenced out by a newer acquisition.
     LeaseLost,
     Unsupported(&'static str),
-    InvalidScope(String),
+    InvalidScope,
     InvalidKey,
     Backend(Box<dyn std::error::Error + Send + Sync>),
 }
@@ -137,7 +202,7 @@ impl fmt::Display for StorageError {
             Self::VersionConflict => f.write_str("version conflict"),
             Self::LeaseLost => f.write_str("lease lost"),
             Self::Unsupported(what) => write!(f, "unsupported: {what}"),
-            Self::InvalidScope(scope) => write!(f, "invalid scope: {scope}"),
+            Self::InvalidScope => f.write_str("invalid scope"),
             Self::InvalidKey => f.write_str("invalid key"),
             Self::Backend(err) => write!(f, "storage backend error: {err}"),
         }
@@ -175,21 +240,21 @@ pub enum InsertOutcome {
 #[derive(Clone, Debug)]
 pub enum ConditionalOutcome {
     Applied,
-    /// The observed version changed underneath; carries the current state
+    /// The token did not match a present value (changed, deleted, or
+    /// foreign-instance/foreign-key). Carries the current state
     /// (`None` = key currently absent). Nothing was written.
     Changed {
         current: Option<(Vec<u8>, Version)>,
     },
 }
 
-/// Backend capability report. `false` means the operation returns
-/// [`StorageError::Unsupported`] — never an emulation.
+/// Backend capability report. `false` means the corresponding operation
+/// returns [`StorageError::Unsupported`] — never an emulation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub versioned_cas: bool,
     pub leases: bool,
     pub transactions: bool,
-    pub prefix_scan: bool,
 }
 
 /// Raw byte access to scoped keys.
@@ -198,10 +263,14 @@ pub trait KvStorage: Send + Sync + 'static {
 
     fn capabilities(&self) -> Capabilities;
 
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, Self::Error>>;
 
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), Self::Error>>;
 
+    /// Removes the key. Idempotent: removing an absent key succeeds.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), Self::Error>>;
 }
 
@@ -209,16 +278,23 @@ pub trait KvStorage: Send + Sync + 'static {
 pub trait VersionedStorage: Send + Sync + 'static {
     type Error: std::error::Error + Send + Sync + 'static;
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { versioned_cas: true, ..Default::default() }
+    }
+
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, Self::Error>>;
 
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn insert_if_absent(
         &self,
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, Self::Error>>;
 
-    /// Replaces the value only if the current version still equals
+    /// Replaces the value only if a present value's version still equals
     /// `expected`. On mismatch nothing is written.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn replace_if_version(
         &self,
         key: &ScopedKey,
@@ -226,7 +302,9 @@ pub trait VersionedStorage: Send + Sync + 'static {
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, Self::Error>>;
 
-    /// Removes the key only if the current version still equals `expected`.
+    /// Removes the key only if a present value's version still equals
+    /// `expected`.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn remove_if_version(
         &self,
         key: &ScopedKey,
@@ -244,7 +322,8 @@ pub struct Lease {
 }
 
 impl Lease {
-    pub(crate) fn from_parts(key: ScopedKey, fencing: u64, deadline: Instant) -> Self {
+    /// Backend-implementor constructor.
+    pub fn from_parts(key: ScopedKey, fencing: u64, deadline: Instant) -> Self {
         Self { key, fencing, deadline }
     }
 
@@ -267,8 +346,14 @@ impl Lease {
 pub trait LeaseStorage: Send + Sync + 'static {
     type Error: std::error::Error + Send + Sync + 'static;
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { leases: true, ..Default::default() }
+    }
+
     /// Acquires the lease iff it is free or expired. `None` = held by another
-    /// live lease. Expiry is judged by the backend's clock at call time.
+    /// live lease. A zero TTL acquires an already-expired lease (renewal
+    /// will fail and the next acquisition succeeds).
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn acquire(
         &self,
         key: ScopedKey,
@@ -277,9 +362,12 @@ pub trait LeaseStorage: Send + Sync + 'static {
 
     /// Extends the lease iff it is still ours (same fencing token, not
     /// expired). `false` = lost; the caller must stop acting on the lease.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn renew(&self, lease: &Lease, ttl: Duration) -> BoxFuture<'static, Result<bool, Self::Error>>;
 
-    /// Releases iff the fencing token is still ours. `false` = already lost.
+    /// Releases iff the fencing token is still ours. Returns `true` even if
+    /// the lease already expired, as long as nobody else fenced it out.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, Self::Error>>;
 }
 
@@ -293,36 +381,45 @@ struct InMemLease {
     deadline: Instant,
 }
 
-/// In-memory V2 storage (std only): full KV + versioned CAS + leases,
-/// no transactions/scan (reported honestly via capabilities).
-pub struct InMemKvStorage {
-    entries: std::sync::Mutex<HashMap<ScopedKey, InMemEntry>>,
-    leases: std::sync::Mutex<HashMap<ScopedKey, InMemLease>>,
-    next_fencing: std::sync::Mutex<u64>,
+struct InMemInner {
+    instance_id: u64,
+    entries: Mutex<HashMap<ScopedKey, InMemEntry>>,
+    leases: Mutex<HashMap<ScopedKey, InMemLease>>,
+    next_fencing: Mutex<u64>,
 }
 
+/// In-memory V2 storage (std only): full KV + versioned CAS + leases,
+/// no transactions (reported honestly via capabilities).
+///
+/// Work is deferred to first poll like remote backends: dropping the
+/// returned future performs no mutation.
+pub struct InMemKvStorage {
+    inner: Arc<InMemInner>,
+}
+
+static NEXT_INSTANCE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+
 impl InMemKvStorage {
-    pub fn new() -> Self {
+    fn construct() -> Self {
+        let instance_id = NEXT_INSTANCE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Self {
-            entries: std::sync::Mutex::new(HashMap::new()),
-            leases: std::sync::Mutex::new(HashMap::new()),
-            next_fencing: std::sync::Mutex::new(0),
+            inner: Arc::new(InMemInner {
+                instance_id,
+                entries: Mutex::new(HashMap::new()),
+                leases: Mutex::new(HashMap::new()),
+                next_fencing: Mutex::new(0),
+            }),
         }
     }
 
-    fn version_of(entry: &InMemEntry) -> Version {
-        Version::new(entry.version)
-    }
-
-    /// Token equality for in-memory versions: both payloads must be `u64`.
-    fn versions_match(a: &Version, b: u64) -> bool {
-        a.downcast_ref::<u64>().is_some_and(|v| *v == b)
+    pub fn new() -> Arc<Self> {
+        Arc::new(Self::construct())
     }
 }
 
 impl Default for InMemKvStorage {
     fn default() -> Self {
-        Self::new()
+        Self::construct()
     }
 }
 
@@ -330,30 +427,43 @@ impl KvStorage for InMemKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: false, prefix_scan: false }
+        Capabilities { versioned_cas: true, leases: true, transactions: false }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let entries = self.entries.lock().unwrap();
-        let value = entries.get(key).and_then(|e| e.value.clone());
-        Box::pin(async move { Ok(value) })
+        let inner = Arc::clone(&self.inner);
+        let key = key.clone();
+        Box::pin(async move {
+            let entries = inner.entries.lock().unwrap();
+            Ok(entries.get(&key).and_then(|e| e.value.clone()))
+        })
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let mut entries = self.entries.lock().unwrap();
-        let entry = entries.entry(key).or_insert_with(|| InMemEntry { value: None, version: 0 });
-        entry.version += 1;
-        entry.value = Some(value);
-        Box::pin(async move { Ok(()) })
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let mut entries = inner.entries.lock().unwrap();
+            let entry =
+                entries.entry(key).or_insert_with(|| InMemEntry { value: None, version: 0 });
+            entry.version += 1;
+            entry.value = Some(value);
+            Ok(())
+        })
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let mut entries = self.entries.lock().unwrap();
-        if let Some(entry) = entries.get_mut(key) {
-            entry.version += 1;
-            entry.value = None;
-        }
-        Box::pin(async move { Ok(()) })
+        let inner = Arc::clone(&self.inner);
+        let key = key.clone();
+        Box::pin(async move {
+            let mut entries = inner.entries.lock().unwrap();
+            if let Some(entry) = entries.get_mut(&key) {
+                if entry.value.is_some() {
+                    entry.version += 1;
+                    entry.value = None;
+                }
+            }
+            Ok(())
+        })
     }
 }
 
@@ -361,16 +471,22 @@ impl VersionedStorage for InMemKvStorage {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let entries = self.entries.lock().unwrap();
-        let observed = match entries.get(key) {
-            Some(entry) if entry.value.is_some() => Observed::Present {
-                value: entry.value.clone().unwrap(),
-                version: Self::version_of(entry),
-            },
-            Some(entry) => Observed::Absent { version: Self::version_of(entry) },
-            None => Observed::Absent { version: Version::new(0_u64) },
-        };
-        Box::pin(async move { Ok(observed) })
+        let inner = Arc::clone(&self.inner);
+        let key = key.clone();
+        Box::pin(async move {
+            let entries = inner.entries.lock().unwrap();
+            let observed = match entries.get(&key) {
+                Some(entry) if entry.value.is_some() => Observed::Present {
+                    value: entry.value.clone().unwrap(),
+                    version: Version::new(inner.instance_id, key.clone(), entry.version),
+                },
+                Some(entry) => Observed::Absent {
+                    version: Version::new(inner.instance_id, key.clone(), entry.version),
+                },
+                None => Observed::Absent { version: Version::new(inner.instance_id, key, 0) },
+            };
+            Ok(observed)
+        })
     }
 
     fn insert_if_absent(
@@ -378,18 +494,24 @@ impl VersionedStorage for InMemKvStorage {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let mut entries = self.entries.lock().unwrap();
-        let entry =
-            entries.entry(key.clone()).or_insert_with(|| InMemEntry { value: None, version: 0 });
-        let outcome = if let Some(existing) = &entry.value {
-            InsertOutcome::Existing { value: existing.clone(), version: Self::version_of(entry) }
-        } else {
-            entry.version += 1;
-            entry.value = Some(value);
-            InsertOutcome::Inserted
-        };
-        let _ = &key;
-        Box::pin(async move { Ok(outcome) })
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let mut entries = inner.entries.lock().unwrap();
+            let entry = entries
+                .entry(key.clone())
+                .or_insert_with(|| InMemEntry { value: None, version: 0 });
+            let outcome = if let Some(existing) = &entry.value {
+                InsertOutcome::Existing {
+                    value: existing.clone(),
+                    version: Version::new(inner.instance_id, key, entry.version),
+                }
+            } else {
+                entry.version += 1;
+                entry.value = Some(value);
+                InsertOutcome::Inserted
+            };
+            Ok(outcome)
+        })
     }
 
     fn replace_if_version(
@@ -398,19 +520,28 @@ impl VersionedStorage for InMemKvStorage {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let mut entries = self.entries.lock().unwrap();
-        let outcome = match entries.get_mut(key) {
-            Some(entry) if Self::versions_match(&expected, entry.version) => {
-                entry.version += 1;
-                entry.value = Some(value);
-                ConditionalOutcome::Applied
-            }
-            Some(entry) => ConditionalOutcome::Changed {
-                current: entry.value.clone().map(|value| (value, Self::version_of(entry))),
-            },
-            None => ConditionalOutcome::Changed { current: None },
-        };
-        Box::pin(async move { Ok(outcome) })
+        let inner = Arc::clone(&self.inner);
+        let key = key.clone();
+        Box::pin(async move {
+            let mut entries = inner.entries.lock().unwrap();
+            let outcome = match entries.get_mut(&key) {
+                Some(entry)
+                    if entry.value.is_some()
+                        && expected.counter_for(inner.instance_id, &key) == Some(entry.version) =>
+                {
+                    entry.version += 1;
+                    entry.value = Some(value);
+                    ConditionalOutcome::Applied
+                }
+                Some(entry) => ConditionalOutcome::Changed {
+                    current: entry.value.clone().map(|value| {
+                        (value, Version::new(inner.instance_id, key.clone(), entry.version))
+                    }),
+                },
+                None => ConditionalOutcome::Changed { current: None },
+            };
+            Ok(outcome)
+        })
     }
 
     fn remove_if_version(
@@ -418,19 +549,28 @@ impl VersionedStorage for InMemKvStorage {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let mut entries = self.entries.lock().unwrap();
-        let outcome = match entries.get_mut(key) {
-            Some(entry) if Self::versions_match(&expected, entry.version) => {
-                entry.version += 1;
-                entry.value = None;
-                ConditionalOutcome::Applied
-            }
-            Some(entry) => ConditionalOutcome::Changed {
-                current: entry.value.clone().map(|value| (value, Self::version_of(entry))),
-            },
-            None => ConditionalOutcome::Changed { current: None },
-        };
-        Box::pin(async move { Ok(outcome) })
+        let inner = Arc::clone(&self.inner);
+        let key = key.clone();
+        Box::pin(async move {
+            let mut entries = inner.entries.lock().unwrap();
+            let outcome = match entries.get_mut(&key) {
+                Some(entry)
+                    if entry.value.is_some()
+                        && expected.counter_for(inner.instance_id, &key) == Some(entry.version) =>
+                {
+                    entry.version += 1;
+                    entry.value = None;
+                    ConditionalOutcome::Applied
+                }
+                Some(entry) => ConditionalOutcome::Changed {
+                    current: entry.value.clone().map(|value| {
+                        (value, Version::new(inner.instance_id, key.clone(), entry.version))
+                    }),
+                },
+                None => ConditionalOutcome::Changed { current: None },
+            };
+            Ok(outcome)
+        })
     }
 }
 
@@ -442,20 +582,23 @@ impl LeaseStorage for InMemKvStorage {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let mut leases = self.leases.lock().unwrap();
-        let now = Instant::now();
-        let held = leases.get(&key).is_some_and(|current| current.deadline > now);
-        let result = if held {
-            None
-        } else {
-            let mut next = self.next_fencing.lock().unwrap();
-            *next += 1;
-            let fencing = *next;
-            let deadline = now + ttl;
-            leases.insert(key.clone(), InMemLease { fencing, deadline });
-            Some(Lease { key, fencing, deadline })
-        };
-        Box::pin(async move { Ok(result) })
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let mut leases = inner.leases.lock().unwrap();
+            let now = Instant::now();
+            let held = leases.get(&key).is_some_and(|current| current.deadline > now);
+            let result = if held {
+                None
+            } else {
+                let mut next = inner.next_fencing.lock().unwrap();
+                *next += 1;
+                let fencing = *next;
+                let deadline = add_duration(now, ttl);
+                leases.insert(key.clone(), InMemLease { fencing, deadline });
+                Some(Lease { key, fencing, deadline })
+            };
+            Ok(result)
+        })
     }
 
     fn renew(
@@ -463,24 +606,34 @@ impl LeaseStorage for InMemKvStorage {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let mut leases = self.leases.lock().unwrap();
-        let now = Instant::now();
-        let renewed = matches!(leases.get_mut(&lease.key), Some(current)
-            if current.fencing == lease.fencing && current.deadline > now);
-        if renewed {
-            leases.get_mut(&lease.key).unwrap().deadline = now + ttl;
-        }
-        Box::pin(async move { Ok(renewed) })
+        let inner = Arc::clone(&self.inner);
+        let lease = lease.clone();
+        Box::pin(async move {
+            let mut leases = inner.leases.lock().unwrap();
+            let now = Instant::now();
+            let renewed = match leases.get_mut(&lease.key) {
+                Some(current) if current.fencing == lease.fencing && current.deadline > now => {
+                    current.deadline = add_duration(now, ttl);
+                    true
+                }
+                _ => false,
+            };
+            Ok(renewed)
+        })
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let mut leases = self.leases.lock().unwrap();
-        let released = matches!(leases.get(&lease.key), Some(current)
-            if current.fencing == lease.fencing);
-        if released {
-            leases.remove(&lease.key);
-        }
-        Box::pin(async move { Ok(released) })
+        let inner = Arc::clone(&self.inner);
+        let lease = lease.clone();
+        Box::pin(async move {
+            let mut leases = inner.leases.lock().unwrap();
+            let released =
+                matches!(leases.get(&lease.key), Some(current) if current.fencing == lease.fencing);
+            if released {
+                leases.remove(&lease.key);
+            }
+            Ok(released)
+        })
     }
 }
 
@@ -500,6 +653,17 @@ mod tests {
         assert!(Scope::new("-bad").is_err());
         assert!(Scope::new("bad scope").is_err());
         assert!(ScopedKey::new(Scope::new("s").unwrap(), "").is_err());
+    }
+
+    #[test]
+    fn scope_and_key_length_boundaries() {
+        assert!(Scope::new(&"a".repeat(128)).is_ok());
+        assert!(Scope::new(&"a".repeat(129)).is_err());
+        let scope = Scope::new("s").unwrap();
+        assert!(ScopedKey::new(scope.clone(), "k".repeat(512)).is_ok());
+        assert!(ScopedKey::new(scope.clone(), "k".repeat(513)).is_err());
+        assert!(ScopedKey::new(scope, "bad\u{0}key").is_err());
+        assert!(ScopedKey::new(Scope::new("s").unwrap(), "bad\nkey").is_err());
     }
 
     #[tokio::test]
@@ -545,6 +709,59 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn remove_if_version_applies_only_for_current_present_version() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"v1".to_vec()).await.unwrap();
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+        // Wrong-key token must not apply.
+        let other = key("dialogue", "chat-2");
+        let outcome = storage.remove_if_version(&other, version.clone()).await.unwrap();
+        assert!(matches!(outcome, ConditionalOutcome::Changed { current: None }));
+        // Current-version token applies exactly once.
+        let outcome = storage.remove_if_version(&k, version.clone()).await.unwrap();
+        assert!(matches!(outcome, ConditionalOutcome::Applied));
+        assert_eq!(storage.get(&k).await.unwrap(), None);
+        // Same token again: tombstone state never applies.
+        let outcome = storage.remove_if_version(&k, version).await.unwrap();
+        assert!(matches!(outcome, ConditionalOutcome::Changed { current: None }));
+    }
+
+    #[tokio::test]
+    async fn foreign_instance_token_never_applies() {
+        let a = InMemKvStorage::new();
+        let b = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        a.put(k.clone(), b"a".to_vec()).await.unwrap();
+        b.put(k.clone(), b"a".to_vec()).await.unwrap();
+        let Observed::Present { version, .. } = a.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+        let outcome = b.replace_if_version(&k, version, b"foreign".to_vec()).await.unwrap();
+        assert!(matches!(outcome, ConditionalOutcome::Changed { .. }));
+        assert_eq!(b.get(&k).await.unwrap().as_deref(), Some(b"a".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn observe_absent_then_insert_after_remove() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        let Observed::Absent { .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected absent");
+        };
+        storage.put(k.clone(), b"v1".to_vec()).await.unwrap();
+        storage.remove(&k).await.unwrap();
+        let Observed::Absent { .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected absent after remove");
+        };
+        let outcome = storage.insert_if_absent(k.clone(), b"v2".to_vec()).await.unwrap();
+        assert!(matches!(outcome, InsertOutcome::Inserted));
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"v2".as_slice()));
+    }
+
+    #[tokio::test]
     async fn scopes_are_isolated() {
         let storage = InMemKvStorage::new();
         let a = key("scope-a", "k");
@@ -571,10 +788,40 @@ mod tests {
         assert!(storage.release(&second).await.unwrap());
     }
 
+    #[tokio::test]
+    async fn lease_expiry_blocks_renew_and_allows_reacquire() {
+        let storage = InMemKvStorage::new();
+        let k = key("jobs", "job-expire");
+        let first = storage.acquire(k.clone(), Duration::from_millis(20)).await.unwrap().unwrap();
+        tokio::time::sleep(Duration::from_millis(35)).await;
+        assert!(!storage.renew(&first, Duration::from_secs(5)).await.unwrap());
+        let second = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().unwrap();
+        assert!(second.fencing_token() > first.fencing_token());
+        assert!(storage.release(&second).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn zero_ttl_lease_is_immediately_expired() {
+        let storage = InMemKvStorage::new();
+        let k = key("jobs", "job-zero");
+        let lease = storage.acquire(k.clone(), Duration::ZERO).await.unwrap().unwrap();
+        assert!(!storage.renew(&lease, Duration::from_secs(5)).await.unwrap());
+        let next = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap();
+        assert!(next.is_some(), "expired zero-ttl lease must not block acquisition");
+    }
+
+    #[tokio::test]
+    async fn unpolled_future_performs_no_mutation() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        drop(storage.put(k.clone(), b"never".to_vec()));
+        assert_eq!(storage.get(&k).await.unwrap(), None);
+    }
+
     #[test]
     fn inmem_capabilities_are_honest() {
-        let caps = InMemKvStorage::new().capabilities();
+        let caps = KvStorage::capabilities(&*InMemKvStorage::new());
         assert!(caps.versioned_cas && caps.leases);
-        assert!(!caps.transactions && !caps.prefix_scan);
+        assert!(!caps.transactions);
     }
 }

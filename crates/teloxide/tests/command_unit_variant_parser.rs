@@ -62,3 +62,24 @@ fn default_parser_on_unit_variant_stays_lenient() {
     assert_eq!(C::parse("/plainunit", "").unwrap(), C::PlainUnit);
     assert_eq!(C::parse("/plainunit anything", "").unwrap(), C::PlainUnit);
 }
+
+#[derive(BotCommands, Debug, PartialEq)]
+#[command(rename_rule = "lowercase", parse_with = "split")]
+enum GlobalSplit {
+    Help,
+    Pair(i32, i32),
+}
+
+#[test]
+fn enum_level_split_parser_applies_to_unit_variants() {
+    // The parser resolved from the enum-level attribute must reach
+    // unit variants too (#533 review): arity 0 for `help`.
+    assert_eq!(GlobalSplit::parse("/help", "").unwrap(), GlobalSplit::Help);
+    let Err(ParseError::TooManyArguments { expected, .. }) =
+        GlobalSplit::parse("/help anything", "")
+    else {
+        panic!("expected TooManyArguments for unit variant with arguments");
+    };
+    assert_eq!(expected, 0);
+    assert_eq!(GlobalSplit::parse("/pair 1 2", "").unwrap(), GlobalSplit::Pair(1, 2));
+}

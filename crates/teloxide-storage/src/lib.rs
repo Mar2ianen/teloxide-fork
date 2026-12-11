@@ -8,6 +8,7 @@
 //! leases/fencing, capability reporting) are being added in the `v2`
 //! module; backends implement only the guarantees they can prove.
 pub mod serializer;
+pub mod v2;
 
 mod in_mem_storage;
 mod trace_storage;

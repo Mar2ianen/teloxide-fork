@@ -83,6 +83,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- The Axum webhook listener buffers at most 256 accepted updates by default.
+  A full queue returns HTTP 503 rather than acknowledging the update, so
+  Telegram can retry. The new `*_with_queue_capacity` entry points override
+  that limit without changing existing webhook options or signatures (#538).
+
 - For `BotCommands` with `parse_with = "split"`, an empty argument input
   that fails to parse now reports `TooFewArguments { expected, found: 0, .. }`
   instead of a field-format error or counting an implicit empty token.

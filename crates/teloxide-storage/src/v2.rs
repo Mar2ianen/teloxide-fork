@@ -19,8 +19,10 @@
 //! still matches; absent or tombstone state always yields
 //! [`ConditionalOutcome::Changed`] regardless of the token version.
 //!
-//! Transactions are deliberately not defined yet: the trait shape will be
-//! fixed by the Turso/SQLite implementations first, not designed blind.
+//! Transactions: [`TransactionalStorage`] begins a [`Transaction`] handle
+//! that implements the same Kv/Versioned/Lease traits plus
+//! commit/rollback. Backends that cannot offer transactional semantics
+//! simply do not implement it and report `transactions: false`.
 
 use std::{
     collections::HashMap,
@@ -371,21 +373,205 @@ pub trait LeaseStorage: Send + Sync + 'static {
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, Self::Error>>;
 }
 
+/// A transaction scope over a [`TransactionalStorage`] backend.
+///
+/// Operations inside the transaction use the same Kv/Versioned/Lease
+/// contracts as the autocommit ones. Dropping a transaction without
+/// commit/rollback must leave no partial effects (backend documented);
+/// callers should always finish explicitly. A failed operation may doom
+/// the transaction (MVCC conflicts auto-roll-back in Turso); the caller
+/// retries the whole transaction, never a single statement.
+pub trait Transaction: Send + 'static {
+    type Error: std::error::Error + Send + Sync + 'static;
+
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn commit(self) -> BoxFuture<'static, Result<(), Self::Error>>;
+
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn rollback(self) -> BoxFuture<'static, Result<(), Self::Error>>;
+}
+
+/// Begins [`Transaction`] scopes.
+pub trait TransactionalStorage: Send + Sync + 'static {
+    type Error: std::error::Error + Send + Sync + 'static;
+    type Tx: Transaction<Error = Self::Error>;
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { transactions: true, ..Default::default() }
+    }
+
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn begin(&self) -> BoxFuture<'static, Result<Self::Tx, Self::Error>>;
+}
+
+#[derive(Clone)]
 struct InMemEntry {
     value: Option<Vec<u8>>,
     version: u64,
 }
 
+#[derive(Clone)]
 struct InMemLease {
     fencing: u64,
     deadline: Instant,
 }
 
+struct InMemState {
+    entries: HashMap<ScopedKey, InMemEntry>,
+    leases: HashMap<ScopedKey, InMemLease>,
+    /// Bumped on every successful mutation; transaction commit validates it.
+    generation: u64,
+}
+
+struct InMemSnapshot {
+    entries: HashMap<ScopedKey, InMemEntry>,
+    leases: HashMap<ScopedKey, InMemLease>,
+}
+
 struct InMemInner {
     instance_id: u64,
-    entries: Mutex<HashMap<ScopedKey, InMemEntry>>,
-    leases: Mutex<HashMap<ScopedKey, InMemLease>>,
-    next_fencing: Mutex<u64>,
+    state: Mutex<InMemState>,
+    next_fencing: Arc<std::sync::atomic::AtomicU64>,
+}
+
+fn mem_put(entries: &mut HashMap<ScopedKey, InMemEntry>, key: ScopedKey, value: Vec<u8>) {
+    let entry = entries.entry(key).or_insert_with(|| InMemEntry { value: None, version: 0 });
+    entry.version += 1;
+    entry.value = Some(value);
+}
+
+fn mem_remove_present(entries: &mut HashMap<ScopedKey, InMemEntry>, key: &ScopedKey) -> bool {
+    match entries.get_mut(key) {
+        Some(entry) if entry.value.is_some() => {
+            entry.version += 1;
+            entry.value = None;
+            true
+        }
+        _ => false,
+    }
+}
+
+fn mem_observe(
+    entries: &HashMap<ScopedKey, InMemEntry>,
+    instance_id: u64,
+    key: &ScopedKey,
+) -> Observed {
+    match entries.get(key) {
+        Some(entry) if entry.value.is_some() => Observed::Present {
+            value: entry.value.clone().unwrap(),
+            version: Version::new(instance_id, key.clone(), entry.version),
+        },
+        Some(entry) => {
+            Observed::Absent { version: Version::new(instance_id, key.clone(), entry.version) }
+        }
+        None => Observed::Absent { version: Version::new(instance_id, key.clone(), 0) },
+    }
+}
+
+fn mem_insert_if_absent(
+    entries: &mut HashMap<ScopedKey, InMemEntry>,
+    instance_id: u64,
+    key: ScopedKey,
+    value: Vec<u8>,
+) -> InsertOutcome {
+    let entry =
+        entries.entry(key.clone()).or_insert_with(|| InMemEntry { value: None, version: 0 });
+    if let Some(existing) = &entry.value {
+        return InsertOutcome::Existing {
+            value: existing.clone(),
+            version: Version::new(instance_id, key, entry.version),
+        };
+    }
+    entry.version += 1;
+    entry.value = Some(value);
+    InsertOutcome::Inserted
+}
+
+fn mem_replace_if_version(
+    entries: &mut HashMap<ScopedKey, InMemEntry>,
+    instance_id: u64,
+    key: &ScopedKey,
+    expected: &Version,
+    value: Vec<u8>,
+) -> ConditionalOutcome {
+    match entries.get_mut(key) {
+        Some(entry)
+            if entry.value.is_some()
+                && expected.counter_for(instance_id, key) == Some(entry.version) =>
+        {
+            entry.version += 1;
+            entry.value = Some(value);
+            ConditionalOutcome::Applied
+        }
+        Some(entry) => ConditionalOutcome::Changed {
+            current: entry
+                .value
+                .clone()
+                .map(|value| (value, Version::new(instance_id, key.clone(), entry.version))),
+        },
+        None => ConditionalOutcome::Changed { current: None },
+    }
+}
+
+fn mem_remove_if_version(
+    entries: &mut HashMap<ScopedKey, InMemEntry>,
+    instance_id: u64,
+    key: &ScopedKey,
+    expected: &Version,
+) -> ConditionalOutcome {
+    match entries.get_mut(key) {
+        Some(entry)
+            if entry.value.is_some()
+                && expected.counter_for(instance_id, key) == Some(entry.version) =>
+        {
+            entry.version += 1;
+            entry.value = None;
+            ConditionalOutcome::Applied
+        }
+        Some(entry) => ConditionalOutcome::Changed {
+            current: entry
+                .value
+                .clone()
+                .map(|value| (value, Version::new(instance_id, key.clone(), entry.version))),
+        },
+        None => ConditionalOutcome::Changed { current: None },
+    }
+}
+
+fn mem_acquire(
+    leases: &mut HashMap<ScopedKey, InMemLease>,
+    next_fencing: &std::sync::atomic::AtomicU64,
+    key: ScopedKey,
+    ttl: Duration,
+) -> Option<Lease> {
+    let now = Instant::now();
+    if leases.get(&key).is_some_and(|current| current.deadline > now) {
+        return None;
+    }
+    let fencing = next_fencing.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let deadline = add_duration(now, ttl);
+    leases.insert(key.clone(), InMemLease { fencing, deadline });
+    Some(Lease { key, fencing, deadline })
+}
+
+fn mem_renew(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease, ttl: Duration) -> bool {
+    let now = Instant::now();
+    match leases.get_mut(lease.key()) {
+        Some(current) if current.fencing == lease.fencing && current.deadline > now => {
+            current.deadline = add_duration(now, ttl);
+            true
+        }
+        _ => false,
+    }
+}
+
+fn mem_release(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease) -> bool {
+    if matches!(leases.get(lease.key()), Some(cur) if cur.fencing == lease.fencing) {
+        leases.remove(lease.key());
+        true
+    } else {
+        false
+    }
 }
 
 /// In-memory V2 storage (std only): full KV + versioned CAS + leases,
@@ -405,9 +591,12 @@ impl InMemKvStorage {
         Self {
             inner: Arc::new(InMemInner {
                 instance_id,
-                entries: Mutex::new(HashMap::new()),
-                leases: Mutex::new(HashMap::new()),
-                next_fencing: Mutex::new(0),
+                state: Mutex::new(InMemState {
+                    entries: HashMap::new(),
+                    leases: HashMap::new(),
+                    generation: 0,
+                }),
+                next_fencing: Arc::new(std::sync::atomic::AtomicU64::new(0)),
             }),
         }
     }
@@ -427,26 +616,24 @@ impl KvStorage for InMemKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: false }
+        Capabilities { versioned_cas: true, leases: true, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
         Box::pin(async move {
-            let entries = inner.entries.lock().unwrap();
-            Ok(entries.get(&key).and_then(|e| e.value.clone()))
+            let state = inner.state.lock().unwrap();
+            Ok(state.entries.get(&key).and_then(|e| e.value.clone()))
         })
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut entries = inner.entries.lock().unwrap();
-            let entry =
-                entries.entry(key).or_insert_with(|| InMemEntry { value: None, version: 0 });
-            entry.version += 1;
-            entry.value = Some(value);
+            let mut state = inner.state.lock().unwrap();
+            mem_put(&mut state.entries, key, value);
+            state.generation += 1;
             Ok(())
         })
     }
@@ -455,12 +642,9 @@ impl KvStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
         Box::pin(async move {
-            let mut entries = inner.entries.lock().unwrap();
-            if let Some(entry) = entries.get_mut(&key) {
-                if entry.value.is_some() {
-                    entry.version += 1;
-                    entry.value = None;
-                }
+            let mut state = inner.state.lock().unwrap();
+            if mem_remove_present(&mut state.entries, &key) {
+                state.generation += 1;
             }
             Ok(())
         })
@@ -474,18 +658,8 @@ impl VersionedStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
         Box::pin(async move {
-            let entries = inner.entries.lock().unwrap();
-            let observed = match entries.get(&key) {
-                Some(entry) if entry.value.is_some() => Observed::Present {
-                    value: entry.value.clone().unwrap(),
-                    version: Version::new(inner.instance_id, key.clone(), entry.version),
-                },
-                Some(entry) => Observed::Absent {
-                    version: Version::new(inner.instance_id, key.clone(), entry.version),
-                },
-                None => Observed::Absent { version: Version::new(inner.instance_id, key, 0) },
-            };
-            Ok(observed)
+            let state = inner.state.lock().unwrap();
+            Ok(mem_observe(&state.entries, inner.instance_id, &key))
         })
     }
 
@@ -496,20 +670,11 @@ impl VersionedStorage for InMemKvStorage {
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut entries = inner.entries.lock().unwrap();
-            let entry = entries
-                .entry(key.clone())
-                .or_insert_with(|| InMemEntry { value: None, version: 0 });
-            let outcome = if let Some(existing) = &entry.value {
-                InsertOutcome::Existing {
-                    value: existing.clone(),
-                    version: Version::new(inner.instance_id, key, entry.version),
-                }
-            } else {
-                entry.version += 1;
-                entry.value = Some(value);
-                InsertOutcome::Inserted
-            };
+            let mut state = inner.state.lock().unwrap();
+            let outcome = mem_insert_if_absent(&mut state.entries, inner.instance_id, key, value);
+            if matches!(outcome, InsertOutcome::Inserted) {
+                state.generation += 1;
+            }
             Ok(outcome)
         })
     }
@@ -523,23 +688,17 @@ impl VersionedStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
         Box::pin(async move {
-            let mut entries = inner.entries.lock().unwrap();
-            let outcome = match entries.get_mut(&key) {
-                Some(entry)
-                    if entry.value.is_some()
-                        && expected.counter_for(inner.instance_id, &key) == Some(entry.version) =>
-                {
-                    entry.version += 1;
-                    entry.value = Some(value);
-                    ConditionalOutcome::Applied
-                }
-                Some(entry) => ConditionalOutcome::Changed {
-                    current: entry.value.clone().map(|value| {
-                        (value, Version::new(inner.instance_id, key.clone(), entry.version))
-                    }),
-                },
-                None => ConditionalOutcome::Changed { current: None },
-            };
+            let mut state = inner.state.lock().unwrap();
+            let outcome = mem_replace_if_version(
+                &mut state.entries,
+                inner.instance_id,
+                &key,
+                &expected,
+                value,
+            );
+            if matches!(outcome, ConditionalOutcome::Applied) {
+                state.generation += 1;
+            }
             Ok(outcome)
         })
     }
@@ -552,23 +711,12 @@ impl VersionedStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
         Box::pin(async move {
-            let mut entries = inner.entries.lock().unwrap();
-            let outcome = match entries.get_mut(&key) {
-                Some(entry)
-                    if entry.value.is_some()
-                        && expected.counter_for(inner.instance_id, &key) == Some(entry.version) =>
-                {
-                    entry.version += 1;
-                    entry.value = None;
-                    ConditionalOutcome::Applied
-                }
-                Some(entry) => ConditionalOutcome::Changed {
-                    current: entry.value.clone().map(|value| {
-                        (value, Version::new(inner.instance_id, key.clone(), entry.version))
-                    }),
-                },
-                None => ConditionalOutcome::Changed { current: None },
-            };
+            let mut state = inner.state.lock().unwrap();
+            let outcome =
+                mem_remove_if_version(&mut state.entries, inner.instance_id, &key, &expected);
+            if matches!(outcome, ConditionalOutcome::Applied) {
+                state.generation += 1;
+            }
             Ok(outcome)
         })
     }
@@ -584,20 +732,12 @@ impl LeaseStorage for InMemKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
-            let mut leases = inner.leases.lock().unwrap();
-            let now = Instant::now();
-            let held = leases.get(&key).is_some_and(|current| current.deadline > now);
-            let result = if held {
-                None
-            } else {
-                let mut next = inner.next_fencing.lock().unwrap();
-                *next += 1;
-                let fencing = *next;
-                let deadline = add_duration(now, ttl);
-                leases.insert(key.clone(), InMemLease { fencing, deadline });
-                Some(Lease { key, fencing, deadline })
-            };
-            Ok(result)
+            let mut state = inner.state.lock().unwrap();
+            let lease = mem_acquire(&mut state.leases, &inner.next_fencing, key, ttl);
+            if lease.is_some() {
+                state.generation += 1;
+            }
+            Ok(lease)
         })
     }
 
@@ -609,15 +749,11 @@ impl LeaseStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         let lease = lease.clone();
         Box::pin(async move {
-            let mut leases = inner.leases.lock().unwrap();
-            let now = Instant::now();
-            let renewed = match leases.get_mut(&lease.key) {
-                Some(current) if current.fencing == lease.fencing && current.deadline > now => {
-                    current.deadline = add_duration(now, ttl);
-                    true
-                }
-                _ => false,
-            };
+            let mut state = inner.state.lock().unwrap();
+            let renewed = mem_renew(&mut state.leases, &lease, ttl);
+            if renewed {
+                state.generation += 1;
+            }
             Ok(renewed)
         })
     }
@@ -626,13 +762,195 @@ impl LeaseStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         let lease = lease.clone();
         Box::pin(async move {
-            let mut leases = inner.leases.lock().unwrap();
-            let released =
-                matches!(leases.get(&lease.key), Some(current) if current.fencing == lease.fencing);
+            let mut state = inner.state.lock().unwrap();
+            let released = mem_release(&mut state.leases, &lease);
             if released {
-                leases.remove(&lease.key);
+                state.generation += 1;
             }
             Ok(released)
+        })
+    }
+}
+
+/// Snapshot transaction for [`InMemKvStorage`]: operations run against a
+/// private copy taken at `begin()`; `commit()` swaps it in only if no
+/// intervening mutation happened (generation check), otherwise it fails
+/// with [`StorageError::VersionConflict`] and nothing is applied.
+pub struct InMemTx {
+    inner: Arc<InMemInner>,
+    snapshot: Arc<Mutex<InMemSnapshot>>,
+    base_generation: u64,
+}
+
+impl TransactionalStorage for InMemKvStorage {
+    type Error = StorageError;
+    type Tx = InMemTx;
+
+    fn begin(&self) -> BoxFuture<'static, Result<InMemTx, StorageError>> {
+        let inner = Arc::clone(&self.inner);
+        Box::pin(async move {
+            let state = inner.state.lock().unwrap();
+            Ok(InMemTx {
+                inner: Arc::clone(&inner),
+                snapshot: Arc::new(Mutex::new(InMemSnapshot {
+                    entries: state.entries.clone(),
+                    leases: state.leases.clone(),
+                })),
+                base_generation: state.generation,
+            })
+        })
+    }
+}
+
+impl Transaction for InMemTx {
+    type Error = StorageError;
+
+    fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        Box::pin(async move {
+            let mut snapshot = self.snapshot.lock().unwrap();
+            let mut state = self.inner.state.lock().unwrap();
+            if state.generation != self.base_generation {
+                return Err(StorageError::VersionConflict);
+            }
+            state.entries = std::mem::take(&mut snapshot.entries);
+            state.leases = std::mem::take(&mut snapshot.leases);
+            state.generation += 1;
+            Ok(())
+        })
+    }
+
+    fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        Box::pin(async move { Ok(()) })
+    }
+}
+
+impl KvStorage for InMemTx {
+    type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { versioned_cas: true, leases: true, transactions: true }
+    }
+
+    fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let key = key.clone();
+        Box::pin(async move {
+            let state = snapshot.lock().unwrap();
+            Ok(state.entries.get(&key).and_then(|e| e.value.clone()))
+        })
+    }
+
+    fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            mem_put(&mut state.entries, key, value);
+            Ok(())
+        })
+    }
+
+    fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let key = key.clone();
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            mem_remove_present(&mut state.entries, &key);
+            Ok(())
+        })
+    }
+}
+
+impl VersionedStorage for InMemTx {
+    type Error = StorageError;
+
+    fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let instance_id = self.inner.instance_id;
+        let key = key.clone();
+        Box::pin(async move {
+            let state = snapshot.lock().unwrap();
+            Ok(mem_observe(&state.entries, instance_id, &key))
+        })
+    }
+
+    fn insert_if_absent(
+        &self,
+        key: ScopedKey,
+        value: Vec<u8>,
+    ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let instance_id = self.inner.instance_id;
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            Ok(mem_insert_if_absent(&mut state.entries, instance_id, key, value))
+        })
+    }
+
+    fn replace_if_version(
+        &self,
+        key: &ScopedKey,
+        expected: Version,
+        value: Vec<u8>,
+    ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let instance_id = self.inner.instance_id;
+        let key = key.clone();
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            Ok(mem_replace_if_version(&mut state.entries, instance_id, &key, &expected, value))
+        })
+    }
+
+    fn remove_if_version(
+        &self,
+        key: &ScopedKey,
+        expected: Version,
+    ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let instance_id = self.inner.instance_id;
+        let key = key.clone();
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            Ok(mem_remove_if_version(&mut state.entries, instance_id, &key, &expected))
+        })
+    }
+}
+
+impl LeaseStorage for InMemTx {
+    type Error = StorageError;
+
+    fn acquire(
+        &self,
+        key: ScopedKey,
+        ttl: Duration,
+    ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let next_fencing = Arc::clone(&self.inner.next_fencing);
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            Ok(mem_acquire(&mut state.leases, &next_fencing, key, ttl))
+        })
+    }
+
+    fn renew(
+        &self,
+        lease: &Lease,
+        ttl: Duration,
+    ) -> BoxFuture<'static, Result<bool, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let lease = lease.clone();
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            Ok(mem_renew(&mut state.leases, &lease, ttl))
+        })
+    }
+
+    fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
+        let snapshot = Arc::clone(&self.snapshot);
+        let lease = lease.clone();
+        Box::pin(async move {
+            let mut state = snapshot.lock().unwrap();
+            Ok(mem_release(&mut state.leases, &lease))
         })
     }
 }
@@ -821,7 +1139,54 @@ mod tests {
     #[test]
     fn inmem_capabilities_are_honest() {
         let caps = KvStorage::capabilities(&*InMemKvStorage::new());
-        assert!(caps.versioned_cas && caps.leases);
-        assert!(!caps.transactions);
+        assert!(caps.versioned_cas && caps.leases && caps.transactions);
+    }
+
+    #[tokio::test]
+    async fn tx_commit_applies_atomically_and_rollback_discards() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"in-tx".to_vec()).await.unwrap();
+        // Outside readers still see the pre-transaction state.
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+        tx.rollback().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn tx_commit_conflicts_when_storage_changed_since_begin() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"in-tx".to_vec()).await.unwrap();
+        storage.put(k.clone(), b"outside".to_vec()).await.unwrap();
+        let err = tx.commit().await.unwrap_err();
+        assert!(matches!(err, StorageError::VersionConflict));
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"outside".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn tx_cas_within_snapshot() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"v1".to_vec()).await.unwrap();
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+        let tx = storage.begin().await.unwrap();
+        let outcome = tx.replace_if_version(&k, version, b"v2".to_vec()).await.unwrap();
+        assert!(matches!(outcome, ConditionalOutcome::Applied));
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"v2".as_slice()));
     }
 }

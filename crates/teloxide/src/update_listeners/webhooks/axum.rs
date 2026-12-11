@@ -589,6 +589,16 @@ mod tests {
         }
     }
 
+    #[test]
+    #[should_panic(expected = "queue_capacity must be at least 1")]
+    fn webhook_queue_capacity_zero_is_rejected() {
+        let _ = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.com/telegram".parse().unwrap(),
+        )
+        .queue_capacity(0);
+    }
+
     #[tokio::test]
     async fn webhook_queue_bound_rejects_with_503_when_full() {
         use axum::{body::Body, http::Request, Router};

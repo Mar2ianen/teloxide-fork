@@ -1,0 +1,9 @@
+[package]
+name = "mid"
+version = "0.0.0"
+edition = "2021"
+
+[workspace]
+
+[dependencies]
+teloxide = { path = "../../../../teloxide", features = ["macros"] }

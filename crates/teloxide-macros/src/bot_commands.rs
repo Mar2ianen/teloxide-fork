@@ -3,6 +3,7 @@ use crate::{
     command_enum::CommandEnum,
     command_name::registration_name,
     compile_error,
+    error::compile_error_at,
     fields_parse::{impl_parse_args, ParserBindings},
     unzip::Unzip,
     Result,
@@ -17,15 +18,30 @@ use syn::{ext::IdentExt, DeriveInput};
 /// The path the generated code uses to refer to the `teloxide` runtime
 /// crate, resolved once per expansion: a renamed dependency keeps working,
 /// and a caller-local `teloxide` module cannot shadow the absolute path.
-fn teloxide_crate_path() -> TokenStream {
+fn teloxide_crate_path() -> Result<TokenStream> {
     match proc_macro_crate::crate_name("teloxide") {
         // The package also contains examples and doctests, where `crate`
         // is not the library. The library provides this same absolute alias.
-        Ok(proc_macro_crate::FoundCrate::Itself) | Err(_) => quote!(::teloxide),
+        Ok(proc_macro_crate::FoundCrate::Itself) => Ok(quote!(::teloxide)),
         Ok(proc_macro_crate::FoundCrate::Name(name)) => {
             let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
-            quote!(::#ident)
+            Ok(quote!(::#ident))
         }
+        // `teloxide` is not a direct dependency of the crate being
+        // compiled (e.g. only re-exported through a middle crate):
+        // `::teloxide` paths would not resolve (E0433, misleadingly
+        // suggesting `std` items). Diagnose the missing direct
+        // dependency instead (#535). Other lookup failures (no
+        // manifest available in this context) keep the historical
+        // `::teloxide` fallback.
+        Err(proc_macro_crate::Error::CrateNotFound { .. }) => Err(compile_error_at(
+            "the `BotCommands` derive requires a direct `teloxide` dependency: generated code \
+             refers to `::teloxide` paths, which do not resolve when `teloxide` is only available \
+             transitively through a re-exporting crate. Add `teloxide` to your crate's \
+             [dependencies].",
+            proc_macro2::Span::call_site(),
+        )),
+        Err(_) => Ok(quote!(::teloxide)),
     }
 }
 
@@ -57,7 +73,7 @@ fn local_names(input: &DeriveInput) -> impl FnMut(&str) -> Ident {
 }
 
 pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
-    let crate_path = teloxide_crate_path();
+    let crate_path = teloxide_crate_path()?;
     let data_enum = get_enum_data(&input)?;
     let command_enum = CommandEnum::from_attributes(&input.attrs)?;
     let mut local = local_names(&input);

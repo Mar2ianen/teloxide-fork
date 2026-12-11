@@ -49,7 +49,6 @@ full = ["throttle", "trace_adaptor", "erased", "cache_me"]
 
 
 [dependencies]
-schemars = { version = "1.0.4", features = ["chrono04", "url2"]}
 futures = "0.3.5"
 tokio = { version = "1.39", features = ["fs", "io-util", "macros", "sync", "time"] }
 tokio-util = { version = "0.7.0", features = ["codec"] }
@@ -86,6 +85,7 @@ vecrem = { version = "0.1", optional = true }
 
 
 [dev-dependencies]
+schemars = { version = "1.0.4", features = ["chrono04", "url2"]}
 pretty_env_logger = "0.5"
 tokio = { version = "1.39.0", features = [
     "fs",

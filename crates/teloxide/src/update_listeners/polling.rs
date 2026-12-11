@@ -51,7 +51,15 @@ where
     /// [`default_reqwest_settings`] for default http client settings.
     ///
     /// [`default_reqwest_settings`]: crate::net::default_reqwest_settings
+    ///
+    /// ## Panics
+    ///
+    /// If the whole-second part of `timeout` does not fit in the Bot API
+    /// `timeout` parameter (`u32::MAX` seconds). The value is rejected here
+    /// (and in [`build`](Self::build) for direct field assignment) rather than
+    /// in `as_stream` after a dispatcher has started (#539).
     pub fn timeout(self, timeout: Duration) -> Self {
+        validate_polling_timeout(timeout);
         Self { timeout: Some(timeout), ..self }
     }
 
@@ -121,9 +129,17 @@ where
     /// builder.
     ///
     /// See also: [`polling_default`], [`Polling`].
+    ///
+    /// # Panics
+    ///
+    /// If the whole-second part of the configured timeout exceeds
+    /// `u32::MAX`, including when the public field was set directly.
     pub fn build(self) -> Polling<R> {
         let Self { bot, timeout, limit, allowed_updates, drop_pending_updates, backoff_strategy } =
             self;
+        if let Some(timeout) = timeout {
+            validate_polling_timeout(timeout);
+        }
         let (token, flag) = mk_stop_token();
         let polling = Polling {
             bot,
@@ -158,6 +174,15 @@ where
         Polling::builder(bot).timeout(Duration::from_secs(10)).delete_webhook().await.build();
 
     assert_update_listener(polling)
+}
+
+fn validate_polling_timeout(timeout: Duration) {
+    assert!(
+        timeout.as_secs() <= u64::from(u32::MAX),
+        "polling timeout is too big: {timeout:?} exceeds the maximum representable polling \
+         timeout of {} seconds",
+        u32::MAX
+    );
 }
 
 async fn delete_webhook_if_setup<R>(requester: &R)
@@ -380,7 +405,9 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
     type Stream = PollingStream<'a, B>;
 
     fn as_stream(&'a mut self) -> Self::Stream {
-        let timeout = self.timeout.map(|t| t.as_secs().try_into().expect("timeout is too big"));
+        // Validated at builder/build time (#539); saturating here as
+        // a defensive fallback so this path can never panic.
+        let timeout = self.timeout.map(|t| u32::try_from(t.as_secs()).unwrap_or(u32::MAX));
         let allowed_updates = self.allowed_updates.clone();
 
         self.reinit_stop_flag_if_needed();
@@ -560,6 +587,21 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         cx.waker().wake_by_ref();
         Poll::Pending
     }
+}
+
+#[test]
+#[should_panic(expected = "polling timeout is too big")]
+fn huge_polling_timeout_is_rejected_by_setter() {
+    let _ = Polling::builder(crate::Bot::new("TOKEN"))
+        .timeout(Duration::from_secs(u64::from(u32::MAX) + 1));
+}
+
+#[test]
+#[should_panic(expected = "polling timeout is too big")]
+fn huge_polling_timeout_is_rejected_by_build_via_field() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.timeout = Some(Duration::from_secs(u64::from(u32::MAX) + 1));
+    let _ = builder.build();
 }
 
 #[test]

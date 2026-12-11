@@ -3335,4 +3335,202 @@ mod tests {
         assert_eq!(update_segment, 1);
         drafter.finish("final".to_owned()).await.unwrap();
     }
+    struct GatedCommitBackend {
+        previews: Arc<Mutex<Vec<String>>>,
+        commit_started: Arc<Notify>,
+        release_commit: Arc<Notify>,
+        abort_calls: Arc<AtomicUsize>,
+    }
+
+    impl DrafterBackend for GatedCommitBackend {
+        type Preview = String;
+        type Final = String;
+        type SegmentOutput = String;
+        type Output = String;
+        type Error = Infallible;
+
+        fn capabilities(&self) -> DrafterCapabilities {
+            DrafterCapabilities {
+                mode: DrafterMode::EditInPlace,
+                expires_without_refresh: false,
+                supports_draft_thinking: false,
+                supports_rich_preview: false,
+            }
+        }
+
+        async fn update(&mut self, preview: String) -> Result<PreviewAck, Self::Error> {
+            self.previews.lock().unwrap().push(preview);
+            Ok(PreviewAck)
+        }
+
+        async fn commit_segment(&mut self, final_payload: &String) -> Result<String, Self::Error> {
+            self.commit_started.notify_one();
+            self.release_commit.notified().await;
+            Ok(final_payload.clone())
+        }
+
+        async fn finish(&mut self, final_payload: &String) -> Result<String, Self::Error> {
+            Ok(final_payload.clone())
+        }
+
+        async fn abort(&mut self) -> Result<(), Self::Error> {
+            self.abort_calls.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn classify_error(
+            &self,
+            _operation: DrafterOperation,
+            error: &Self::Error,
+        ) -> DrafterErrorDisposition {
+            match *error {}
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_during_segment_commit_wins_over_reopen() {
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let commit_started = Arc::new(Notify::new());
+        let release_commit = Arc::new(Notify::new());
+        let abort_calls = Arc::new(AtomicUsize::new(0));
+        let backend = GatedCommitBackend {
+            previews: Arc::clone(&previews),
+            commit_started: Arc::clone(&commit_started),
+            release_commit: Arc::clone(&release_commit),
+            abort_calls: Arc::clone(&abort_calls),
+        };
+        let observer = RecordingObserver::default();
+        let (mut drafter, sink) = Drafter::snapshots_with_observer(
+            backend,
+            NoopLimiter,
+            DraftConfig::default(),
+            Arc::new(observer.clone()) as Arc<dyn DrafterObserver>,
+        )
+        .unwrap();
+        sink.update("preview-1".to_owned()).unwrap();
+        drafter.flush().await.unwrap();
+        assert_eq!(&*previews.lock().unwrap(), &["preview-1"]);
+
+        // Commit runs in the worker and blocks inside the backend.
+        let handle = drafter.handle();
+        let commit = tokio::spawn(async move { drafter.commit_segment("final".to_owned()).await });
+        commit_started.notified().await;
+
+        // Stop lands while the commit is in flight: it closes the
+        // source and queues Abort behind the commit command.
+        let mut stop = std::pin::pin!(handle.stop());
+        assert!(futures::poll!(&mut stop).is_pending());
+        assert!(matches!(sink.update("during-stop".to_owned()), Err(DraftPushError::Closed)));
+
+        // The in-flight commit still completes successfully, but its
+        // segment rotation must not resurrect the closed source.
+        release_commit.notify_one();
+        assert_eq!(commit.await.unwrap().unwrap(), "final");
+        stop.await.unwrap();
+        assert_eq!(abort_calls.load(Ordering::SeqCst), 1);
+
+        // After stop, producers stay rejected and nothing late is delivered.
+        assert!(matches!(sink.update("late".to_owned()), Err(DraftPushError::Closed)));
+        assert_eq!(&*previews.lock().unwrap(), &["preview-1"]);
+
+        assert!(matches!(handle.stop().await, Err(DraftAbortError::WorkerStopped)));
+
+        // Emitted events: the in-flight commit is reported once, the
+        // terminal abort runs exactly once, and nothing is delivered
+        // after it.
+        let kinds: Vec<DrafterEventKind> =
+            observer.events.lock().unwrap().iter().map(|event| event.kind).collect();
+        assert_eq!(
+            kinds.iter().filter(|kind| **kind == DrafterEventKind::SegmentCommit).count(),
+            1,
+            "{kinds:?}"
+        );
+        assert_eq!(
+            kinds.iter().filter(|kind| **kind == DrafterEventKind::Abort).count(),
+            1,
+            "{kinds:?}"
+        );
+        let abort_pos =
+            kinds.iter().position(|kind| *kind == DrafterEventKind::Abort).expect("abort event");
+        assert!(
+            kinds[abort_pos..].iter().all(|kind| {
+                *kind != DrafterEventKind::PreviewStart && *kind != DrafterEventKind::PreviewSuccess
+            }),
+            "no preview delivery after abort: {kinds:?}"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stop_during_segment_commit_wins_over_reopen_accumulator() {
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let commit_started = Arc::new(Notify::new());
+        let release_commit = Arc::new(Notify::new());
+        let abort_calls = Arc::new(AtomicUsize::new(0));
+        let backend = GatedCommitBackend {
+            previews: Arc::clone(&previews),
+            commit_started: Arc::clone(&commit_started),
+            release_commit: Arc::clone(&release_commit),
+            abort_calls: Arc::clone(&abort_calls),
+        };
+        let observer = RecordingObserver::default();
+        let (mut drafter, sink) = Drafter::accumulating_with_observer(
+            TextAccumulator(String::new()),
+            backend,
+            NoopLimiter,
+            DraftConfig {
+                coalesce_window: Duration::from_millis(1),
+                min_update_interval: Duration::from_millis(1),
+                ..DraftConfig::default()
+            },
+            Arc::new(observer.clone()) as Arc<dyn DrafterObserver>,
+        )
+        .unwrap();
+        sink.push("preview-1".to_owned()).unwrap();
+        drafter.flush().await.unwrap();
+        assert_eq!(&*previews.lock().unwrap(), &["preview-1"]);
+
+        // Commit runs in the worker and blocks inside the backend.
+        let handle = drafter.handle();
+        let commit = tokio::spawn(async move { drafter.commit_segment("final".to_owned()).await });
+        commit_started.notified().await;
+
+        // Stop lands while the commit is in flight: closes the
+        // accumulator source, queues Abort behind the commit.
+        let mut stop = std::pin::pin!(handle.stop());
+        assert!(futures::poll!(&mut stop).is_pending());
+        assert!(matches!(sink.push("during-stop".to_owned()), Err(DraftPushError::Closed)));
+
+        // The in-flight commit still completes, but its segment
+        // rotation must not resurrect the closed accumulator source
+        // (and must not reset the user accumulator from Closed).
+        release_commit.notify_one();
+        assert_eq!(commit.await.unwrap().unwrap(), "final");
+        stop.await.unwrap();
+        assert_eq!(abort_calls.load(Ordering::SeqCst), 1, "cleanup runs exactly once");
+
+        assert!(matches!(sink.push("late".to_owned()), Err(DraftPushError::Closed)));
+        assert_eq!(&*previews.lock().unwrap(), &["preview-1"]);
+        assert!(matches!(handle.stop().await, Err(DraftAbortError::WorkerStopped)));
+
+        let kinds: Vec<DrafterEventKind> =
+            observer.events.lock().unwrap().iter().map(|event| event.kind).collect();
+        assert_eq!(
+            kinds.iter().filter(|kind| **kind == DrafterEventKind::SegmentCommit).count(),
+            1,
+            "{kinds:?}"
+        );
+        assert_eq!(
+            kinds.iter().filter(|kind| **kind == DrafterEventKind::Abort).count(),
+            1,
+            "{kinds:?}"
+        );
+        let abort_pos =
+            kinds.iter().position(|kind| *kind == DrafterEventKind::Abort).expect("abort event");
+        assert!(
+            kinds[abort_pos..].iter().all(|kind| {
+                *kind != DrafterEventKind::PreviewStart && *kind != DrafterEventKind::PreviewSuccess
+            }),
+            "no preview delivery after abort: {kinds:?}"
+        );
+    }
 }

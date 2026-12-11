@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- `ChatId::from(UserId)` saturates at `i64::MAX` for ids above it instead of wrapping to negative values and reclassifying the user as a group (#542); `classify::user_id_scope` likewise keeps extreme user ids out of numeric chat scopes. Representable ids are unaffected.
+
 - Documented timeout precedence: the HTTP client timeout governs the
   bundled transports; `Payload::timeout_hint` is advisory and currently
   not acted on (no behavior change) — see #404 inventory.

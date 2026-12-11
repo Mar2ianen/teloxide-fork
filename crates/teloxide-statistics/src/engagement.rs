@@ -70,7 +70,7 @@ pub fn retention_table(activity: &[(i64, i64)], max_offset: i64) -> BTreeMap<i64
             let row = (0..=max_offset)
                 .map(|offset| {
                     active
-                        .get(&(cohort + offset))
+                        .get(&(cohort.checked_add(offset).unwrap_or(i64::MAX)))
                         .map(|day_users| {
                             users.iter().filter(|user| day_users.contains(user)).count() as u64
                         })
@@ -88,7 +88,12 @@ pub fn retention_table(activity: &[(i64, i64)], max_offset: i64) -> BTreeMap<i64
 /// (e.g. `5 * 3600` for a 05:00 boundary). Pure floor division, correct for
 /// negative timestamps.
 pub fn day_index_for(unix_seconds: i64, utc_offset_seconds: i64, day_start_seconds: i64) -> i64 {
-    (unix_seconds + utc_offset_seconds - day_start_seconds).div_euclid(86_400)
+    // Saturating shift: realistic timestamps never approach the bounds,
+    // but a hostile/extreme input must not overflow into the wrong sign.
+    unix_seconds
+        .saturating_add(utc_offset_seconds)
+        .saturating_sub(day_start_seconds)
+        .div_euclid(86_400)
 }
 
 /// One horizon of cumulative new-author returns: share of eligible authors
@@ -131,15 +136,30 @@ pub fn cumulative_returns(
     horizons
         .iter()
         .map(|&horizon| {
+            // A non-positive horizon is a meaningless window: report it
+            // as missing data (eligible 0, rate None), never a valid zero.
+            if horizon <= 0 {
+                return CumulativeReturn {
+                    horizon_days: horizon,
+                    eligible: 0,
+                    returned: 0,
+                    rate: None,
+                };
+            }
             let mut eligible = 0_u64;
             let mut returned = 0_u64;
             for days in days_by_user.values() {
                 let first = *days.iter().next().expect("nonempty day set");
-                if first < min_first_day || first + horizon > cutoff_day {
+                // checked_add: an overflowing first+horizon ends beyond
+                // any representable cutoff, i.e. the cohort is immature.
+                let Some(window_end) = first.checked_add(horizon) else {
+                    continue;
+                };
+                if first < min_first_day || window_end > cutoff_day {
                     continue;
                 }
                 eligible += 1;
-                if days.iter().any(|&d| d > first && d <= first + horizon) {
+                if days.iter().any(|&d| d > first && d <= window_end) {
                     returned += 1;
                 }
             }
@@ -184,6 +204,30 @@ mod tests {
         assert_eq!(day_index_for(7_199, 10_800, 18_000), -1);
         // Negative timestamps floor-divide correctly.
         assert_eq!(day_index_for(-1, 0, 0), -1);
+        assert_eq!(day_index_for(0, 0, 0), 0);
+        assert_eq!(day_index_for(86_400, 0, 0), 1);
+        assert_eq!(day_index_for(-86_400, 0, 0), -1);
+        assert_eq!(day_index_for(-86_401, 0, 0), -2);
+    }
+
+    #[test]
+    fn day_index_extreme_timestamps_do_not_overflow() {
+        // Saturating shift: no panic in debug, no sign wrap in release.
+        assert!(day_index_for(i64::MAX, 3_600, 0) > 0);
+        assert!(day_index_for(i64::MIN, -3_600, 0) < 0);
+        assert!(day_index_for(i64::MAX, 0, i64::MIN) > 0);
+    }
+
+    #[test]
+    fn cumulative_returns_nonpositive_horizons_are_missing_not_zero() {
+        let results = cumulative_returns(&[(1, 10), (1, 11)], 100, 0, &[0, -5]);
+        for r in &results {
+            assert_eq!((r.eligible, r.returned, r.rate), (0, 0, None));
+        }
+        // First day near i64::MAX: window end overflows -> immature, not panic.
+        let results = cumulative_returns(&[(1, i64::MAX - 1)], 100, 0, &[30]);
+        assert_eq!(results[0].eligible, 0);
+        assert_eq!(results[0].rate, None);
     }
 
     #[test]

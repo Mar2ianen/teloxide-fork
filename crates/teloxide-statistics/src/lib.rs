@@ -5,7 +5,7 @@
 //! SQL queries, Telegram API calls, and rendering into bot messages belong
 //! to the consuming application. The opt-in `storage` feature adds
 //! backend-neutral persistence over `teloxide-storage` V2 contracts
-//! (scoped keys, CAS, leases) without imposing a schema; see `storage`.
+//! (scoped keys, CAS) without imposing a schema; see `storage`.
 
 #[cfg(feature = "engagement")]
 pub mod engagement;

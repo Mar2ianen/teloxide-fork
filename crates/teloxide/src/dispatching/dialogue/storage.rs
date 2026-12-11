@@ -372,13 +372,13 @@ where
         let inner_observed = match observed {
             ObservedDialogue::Present(value) => ObservedDialogue::Present(value.clone()),
             ObservedDialogue::Absent(token) => match token.downcast_ref::<ObservedVersion>() {
-                Some(inner) => ObservedDialogue::Absent(ObservedVersion::new(inner.clone_token())),
+                // Unwrap exactly the eraser layer added by observe: the
+                // inner token payload is the backend's version type.
+                Some(inner) => ObservedDialogue::Absent(inner.clone_token()),
                 None => ObservedDialogue::Absent(ObservedVersion::unit()),
             },
             ObservedDialogue::Undecodable(token) => match token.downcast_ref::<ObservedVersion>() {
-                Some(inner) => {
-                    ObservedDialogue::Undecodable(ObservedVersion::new(inner.clone_token()))
-                }
+                Some(inner) => ObservedDialogue::Undecodable(inner.clone_token()),
                 None => ObservedDialogue::Undecodable(ObservedVersion::unit()),
             },
         };

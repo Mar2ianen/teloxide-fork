@@ -95,8 +95,17 @@ CREATE TABLE IF NOT EXISTS teloxide_dialogue_generations (
         .execute(&mut *migration)
         .await?;
         for (operation, row) in [("INSERT", "NEW"), ("UPDATE", "NEW"), ("DELETE", "OLD")] {
+            // Recreate canonically on every open, inside the migration
+            // transaction: a same-name trigger with a divergent body (draft
+            // build, manual edit) must not silently disable fencing, which
+            // CREATE TRIGGER IF NOT EXISTS would preserve forever.
+            sqlx::query(&format!(
+                "DROP TRIGGER IF EXISTS teloxide_dialogue_generation_{operation}"
+            ))
+            .execute(&mut *migration)
+            .await?;
             let trigger = format!(
-                "CREATE TRIGGER IF NOT EXISTS teloxide_dialogue_generation_{operation}
+                "CREATE TRIGGER teloxide_dialogue_generation_{operation}
                  AFTER {operation} ON teloxide_dialogues BEGIN
                     INSERT INTO teloxide_dialogue_generations (chat_id, generation)
                     VALUES ({row}.chat_id, 1)
@@ -779,6 +788,96 @@ mod tests {
         );
         drop(a);
         drop(b);
+        std::fs::remove_file(&path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn erased_storage_recovers_undecodable_row() {
+        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
+        let storage = SqliteStorage::open(":memory:", Json).await.unwrap();
+        storage.clone().update_dialogue(ChatId(1), "corrupt-me".to_owned()).await.unwrap();
+        corrupt_row(&storage, 1).await;
+
+        // The eraser must forward the backend version token payload
+        // intact: a double-wrapped token fails the backend downcast and
+        // silently downgrades recovery to Unsupported.
+        let erased = storage.clone().erase();
+        let observed = erased.clone().observe_dialogue(ChatId(1)).await.unwrap();
+        assert!(matches!(observed, ObservedDialogue::Undecodable(_)));
+        let outcome =
+            erased.clone().recover_dialogue(ChatId(1), "fresh".to_owned(), observed).await.unwrap();
+        assert!(matches!(outcome, DialogueRecovery::Recovered(ref v) if v == "fresh"));
+        let stored = erased.get_dialogue(ChatId(1)).await.unwrap();
+        assert_eq!(stored.as_deref(), Some("fresh"));
+    }
+
+    #[tokio::test]
+    async fn generation_overflow_fails_closed_without_changing_row() {
+        let storage = SqliteStorage::open(":memory:", Json).await.unwrap();
+        storage.clone().update_dialogue(ChatId(1), "value".to_owned()).await.unwrap();
+        sqlx::query("UPDATE teloxide_dialogue_generations SET generation = ? WHERE chat_id = 1")
+            .bind(i64::MAX - 1)
+            .execute(&storage.pool)
+            .await
+            .unwrap();
+        // Reaches MAX and succeeds; the next write must fail closed with
+        // the stored row unchanged (no silent wrap to a reusable value).
+        storage.clone().update_dialogue(ChatId(1), "at-max".to_owned()).await.unwrap();
+        let outcome = storage.clone().update_dialogue(ChatId(1), "overflow".to_owned()).await;
+        assert!(outcome.is_err(), "generation overflow must abort the write");
+        let stored =
+            <SqliteStorage<Json> as Storage<String>>::get_dialogue(storage.clone(), ChatId(1))
+                .await
+                .unwrap();
+        assert_eq!(stored.as_deref(), Some("at-max"));
+    }
+
+    #[tokio::test]
+    async fn open_repairs_divergent_generation_trigger() {
+        let path = temp_db_path("trigger-repair");
+        let first = SqliteStorage::open(&path, Json).await.unwrap();
+        first.pool.close().await;
+        drop(first);
+
+        // Simulate a draft/manual edit: same-name trigger, wrong body.
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite:{path}")).await.unwrap();
+        sqlx::query("DROP TRIGGER teloxide_dialogue_generation_INSERT")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "CREATE TRIGGER teloxide_dialogue_generation_INSERT AFTER INSERT ON \
+             teloxide_dialogues BEGIN SELECT 1; END",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        pool.close().await;
+
+        let storage = SqliteStorage::open(&path, Json).await.unwrap();
+        let sql: String = sqlx::query_scalar(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = \
+             'teloxide_dialogue_generation_INSERT'",
+        )
+        .fetch_one(&storage.pool)
+        .await
+        .unwrap();
+        assert!(
+            sql.split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .contains("teloxide_dialogue_generations"),
+            "canonical trigger body restored: {sql}"
+        );
+        storage.clone().update_dialogue(ChatId(1), "fenced".to_owned()).await.unwrap();
+        let generation: i64 = sqlx::query_scalar(
+            "SELECT generation FROM teloxide_dialogue_generations WHERE chat_id = 1",
+        )
+        .fetch_one(&storage.pool)
+        .await
+        .unwrap();
+        assert_eq!(generation, 1, "repaired trigger advances the generation");
+        drop(storage);
         std::fs::remove_file(&path).unwrap();
     }
 }

@@ -402,6 +402,15 @@ impl std::fmt::Display for EnterStage {
     }
 }
 
+/// Resolves the env-selected behaviour at most once, caching the outcome
+/// so mutually exclusive error paths can share the single consultation.
+fn resolve_behaviour<F: FnOnce() -> BehaviourOnError>(
+    slot: &mut Option<F>,
+    resolved: &mut Option<BehaviourOnError>,
+) -> BehaviourOnError {
+    *resolved.get_or_insert_with(|| slot.take().expect("behaviour closure must be available")())
+}
+
 /// Staged `enter` resolution (#188): observe, then initial insert on
 /// miss, with the env-selected error behaviour applied per stage
 /// instead of to the conflated `get_or_default` result.
@@ -409,9 +418,11 @@ impl std::fmt::Display for EnterStage {
 /// Continuation condition is unchanged in every mode: the handler runs
 /// only with a dialogue value that was observed or successfully
 /// stored. Error paths never blind-write: transport/unknown read
-/// errors skip without any write attempt; in explicit `"default"`
-/// mode a *decode* failure or a miss triggers exactly one conditional
-/// recovery attempt (`Storage::recover_dialogue`) — backends without
+/// errors skip without any write attempt; a *decode* failure triggers
+/// exactly one conditional recovery attempt (`Storage::recover_dialogue`)
+/// only in explicit `"default"` mode — in every other mode the stored
+/// row is preserved untouched. A genuine miss always attempts the
+/// initial insert (it is not an error path). Backends without
 /// conditional support report `Unsupported` and nothing is written
 /// after a read failure (on a genuine miss the legacy single upsert
 /// remains, still non-atomic and not claimed otherwise). A recovery
@@ -427,17 +438,35 @@ where
 {
     use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
 
+    let mut behaviour_slot = Some(behaviour);
+    let mut resolved_behaviour: Option<BehaviourOnError> = None;
+
     // Stage 1: observe (read + version token). Transport/unknown
     // failures surface as `Err` here and never reach recovery.
     let observed = match dialogue.storage.clone().observe_dialogue(dialogue.chat_id).await {
         Ok(observed) => observed,
-        Err(err) => return enter_error_path(behaviour(), EnterStage::Read, &err),
+        Err(err) => {
+            return enter_error_path(
+                resolve_behaviour(&mut behaviour_slot, &mut resolved_behaviour),
+                EnterStage::Read,
+                &err,
+            );
+        }
     };
 
     match observed {
         ObservedDialogue::Present(existing) => Some(existing),
         ObservedDialogue::Absent(_) | ObservedDialogue::Undecodable(_) => {
             let was_absent = matches!(observed, ObservedDialogue::Absent(_));
+            if !was_absent {
+                // Conditional replacement of undecodable bytes runs only
+                // in explicit "default" mode; other modes preserve the
+                // row untouched (and `D::default()` is not constructed).
+                let mode = resolve_behaviour(&mut behaviour_slot, &mut resolved_behaviour);
+                if mode != BehaviourOnError::Default {
+                    return enter_error_path(mode, EnterStage::Read, &"undecodable dialogue");
+                }
+            }
             let (to_store, to_return) = fresh_policy(D::default());
             match dialogue
                 .storage
@@ -458,13 +487,17 @@ where
                             .await
                         {
                             Ok(()) => Some(to_return),
-                            Err(err) => {
-                                enter_error_path(behaviour(), EnterStage::InitialInsert, &err)
-                            }
+                            Err(err) => enter_error_path(
+                                resolve_behaviour(&mut behaviour_slot, &mut resolved_behaviour),
+                                EnterStage::InitialInsert,
+                                &err,
+                            ),
                         }
                     } else {
                         // Undecodable but backend cannot conditionally
-                        // replace: never blind-upsert over it.
+                        // replace: never blind-upsert over it. Only
+                        // reachable in explicit "default" mode (gated
+                        // above), where log-and-skip is the behaviour.
                         log::error!("{}", enter_failure_message(EnterStage::Read, &""));
                         None
                     }
@@ -474,7 +507,11 @@ where
                     // retry on either path.
                     let stage =
                         if was_absent { EnterStage::InitialInsert } else { EnterStage::Read };
-                    enter_error_path(behaviour(), stage, &err)
+                    enter_error_path(
+                        resolve_behaviour(&mut behaviour_slot, &mut resolved_behaviour),
+                        stage,
+                        &err,
+                    )
                 }
             }
         }
@@ -803,6 +840,35 @@ mod enter_stage_tests {
         assert_eq!(resolved.as_deref(), Some(""), "handler continues with the fresh default");
         assert_eq!(storage.stored().as_deref(), Some(""));
         assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0, "recovery is not an upsert");
+    }
+
+    #[tokio::test]
+    async fn decode_read_error_in_log_and_skip_mode_never_recovers() {
+        // Recovery replaces stored bytes, so it is gated on explicit
+        // "default" mode: in log-and-skip mode the corrupt row must be
+        // preserved untouched and the handler skipped.
+        let storage = FakeStorage::new(Some("corrupt".to_owned()));
+        storage.script_read(Err(FakeError::Decode));
+        storage.script_recover(RecoverScript::Recovered);
+        let resolved =
+            resolve_enter_dialogue(&dialogue(&storage), || BehaviourOnError::LogAndSkip).await;
+        assert_eq!(resolved, None, "handler must be skipped");
+        assert_eq!(
+            storage.recover_calls.load(Ordering::SeqCst),
+            0,
+            "no recovery attempt outside default mode"
+        );
+        assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(storage.stored().as_deref(), Some("corrupt"), "row preserved untouched");
+    }
+
+    #[tokio::test]
+    #[should_panic(expected = "TELOXIDE_DIALOGUE_BEHAVIOUR")]
+    async fn decode_read_error_in_panic_mode_panics_without_recovery() {
+        let storage = FakeStorage::new(Some("corrupt".to_owned()));
+        storage.script_read(Err(FakeError::Decode));
+        storage.script_recover(RecoverScript::Recovered);
+        let _ = resolve_enter_dialogue(&dialogue(&storage), || BehaviourOnError::Panic).await;
     }
 
     #[tokio::test]

@@ -19,13 +19,15 @@ env:
 
 jobs:
   cold:
-    if: github.event.pull_request.head.repo.full_name == github.repository
+    if: github.head_ref == 'ci/formal-toolchain-benchmark' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 45
     outputs:
       archive_sha256: ${{ steps.export.outputs.archive_sha256 }}
       eligible: ${{ steps.export.outputs.eligible }}
       cold_seconds: ${{ steps.build.outputs.cold_seconds }}
+      export_seconds: ${{ steps.export.outputs.export_seconds }}
+      upload_seconds: ${{ steps.upload_done.outputs.upload_seconds }}
     steps:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
         with:
@@ -107,28 +109,56 @@ jobs:
           export_start=$SECONDS
           nix-store --export "${store_paths[@]}" | zstd -T2 -3 -o toolchain.nar.zst
           bytes="$(stat -c '%s' toolchain.nar.zst)"
-          printf 'Tool closure archive: %s bytes; export: %ss\n' "$bytes" "$((SECONDS - export_start))" | tee -a "$GITHUB_STEP_SUMMARY"
-          if (( bytes > 2147483648 )); then
-            echo 'Warm leg skipped: tool-only archive exceeds 2 GiB.' | tee -a "$GITHUB_STEP_SUMMARY"
+          # Two balanced chunks, leaving room below the per-artifact 2 GiB budget.
+          max_part_bytes=2130706432
+          if (( bytes < 2 || bytes > 2 * max_part_bytes )); then
+            printf 'Warm leg skipped: %s bytes do not fit in two bounded parts.\n' "$bytes" | tee -a "$GITHUB_STEP_SUMMARY"
             printf 'eligible=false\n' >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          printf 'eligible=true\n' >> "$GITHUB_OUTPUT"
-          sha256sum roots.txt substitutes.txt toolchain.nar.zst > manifest.sha256
+          split --bytes="$(((bytes + 1) / 2))" --numeric-suffixes=1 --suffix-length=1 \
+            toolchain.nar.zst toolchain.part
+          for part in toolchain.part1 toolchain.part2; do
+            part_bytes="$(stat -c '%s' "$part")"
+            (( part_bytes > 0 && part_bytes <= max_part_bytes ))
+          done
+          part1_bytes="$(stat -c '%s' toolchain.part1)"
+          part2_bytes="$(stat -c '%s' toolchain.part2)"
+          (( part1_bytes + part2_bytes == bytes ))
+          rm -- toolchain.nar.zst
+          sha256sum roots.txt substitutes.txt toolchain.part1 toolchain.part2 > manifest.sha256
           hash="$(sha256sum manifest.sha256 | cut -d ' ' -f1)"
-          printf 'archive_sha256=%s\n' "$hash" >> "$GITHUB_OUTPUT"
+          export_seconds="$((SECONDS - export_start))"
+          printf 'Tool closure: %s bytes across two parts; export, split and hash: %ss.\n' "$bytes" "$export_seconds" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'eligible=true\narchive_sha256=%s\nexport_seconds=%s\n' "$hash" "$export_seconds" >> "$GITHUB_OUTPUT"
+          printf 'UPLOAD_START=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: steps.export.outputs.eligible == 'true'
         with:
-          name: formal-toolchain-${{ github.run_attempt }}
+          name: formal-toolchain-part1-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/formal-bench/roots.txt
             ${{ runner.temp }}/formal-bench/substitutes.txt
             ${{ runner.temp }}/formal-bench/manifest.sha256
-            ${{ runner.temp }}/formal-bench/toolchain.nar.zst
+            ${{ runner.temp }}/formal-bench/toolchain.part1
           if-no-files-found: error
           retention-days: 1
           compression-level: 0
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: steps.export.outputs.eligible == 'true'
+        with:
+          name: formal-toolchain-part2-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/formal-bench/toolchain.part2
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+      - name: Record time to publish both parts
+        if: steps.export.outputs.eligible == 'true'
+        id: upload_done
+        run: |
+          elapsed="$(($(date +%s) - UPLOAD_START))"
+          printf 'upload_seconds=%s\n' "$elapsed" >> "$GITHUB_OUTPUT"
+          printf 'Upload both parts: %ss.\n' "$elapsed" | tee -a "$GITHUB_STEP_SUMMARY"
 
   warm:
     needs: cold
@@ -145,16 +175,23 @@ jobs:
         run: printf 'WARM_START=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: formal-toolchain-${{ github.run_attempt }}
+          name: formal-toolchain-part1-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/formal-bench
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: formal-toolchain-part2-${{ github.run_attempt }}
           path: ${{ runner.temp }}/formal-bench
       - name: Verify the transfer and time the same pinned toolchain
         env:
           ARCHIVE_SHA256: ${{ needs.cold.outputs.archive_sha256 }}
           COLD_SECONDS: ${{ needs.cold.outputs.cold_seconds }}
+          EXPORT_SECONDS: ${{ needs.cold.outputs.export_seconds }}
+          UPLOAD_SECONDS: ${{ needs.cold.outputs.upload_seconds }}
         run: |
           set -euo pipefail
           bench="$RUNNER_TEMP/formal-bench"
           cd "$bench"
+          download_seconds="$(($(date +%s) - WARM_START))"
           printf '%s  manifest.sha256\n' "$ARCHIVE_SHA256" | sha256sum --check --strict
           sha256sum --check --strict manifest.sha256
           local_start=$SECONDS
@@ -162,7 +199,7 @@ jobs:
           if (( ${#substitute_paths[@]} > 0 )); then
             nix copy --from https://cache.nixos.org "${substitute_paths[@]}"
           fi
-          zstd -dc toolchain.nar.zst | sudo "$(command -v nix-store)" --import > imported-paths.txt
+          cat toolchain.part1 toolchain.part2 | zstd -dc | sudo "$(command -v nix-store)" --import > imported-paths.txt
           import_complete=$SECONDS
           # Re-enter the pinned shell normally: its shell-only paths are not imported.
           nix develop --no-write-lock-file --profile "$RUNNER_TEMP/formal-profile" \
@@ -171,7 +208,8 @@ jobs:
           "$tool/bin/cargo-lean-rust" --version | grep -Fx 'cargo-lean-rust 0.5.0'
           printf '%s\n' "$tool" "$(readlink -f "$RUNNER_TEMP/formal-profile")" > warm-roots.txt
           diff -u roots.txt warm-roots.txt
-          printf 'Copy/import: %ss; pinned shell/tool verification: %ss.\n' "$((import_complete - local_start))" "$((SECONDS - import_complete))" | tee -a "$GITHUB_STEP_SUMMARY"
+          printf 'Download: %ss; copy/import: %ss; pinned shell/tool verification: %ss.\n' "$download_seconds" "$((import_complete - local_start))" "$((SECONDS - import_complete))" | tee -a "$GITHUB_STEP_SUMMARY"
           end="$(date +%s)"
-          printf 'Cold: %ss; warm including download, import and verification: %ss.\n' \
-            "$COLD_SECONDS" "$((end - WARM_START))" | tee -a "$GITHUB_STEP_SUMMARY"
+          warm_seconds="$((end - WARM_START))"
+          printf 'Cold: %ss; warm including download, import and verification: %ss; one-time export/split/hash: %ss; upload: %ss.\n' \
+            "$COLD_SECONDS" "$warm_seconds" "$EXPORT_SECONDS" "$UPLOAD_SECONDS" | tee -a "$GITHUB_STEP_SUMMARY"

@@ -4,7 +4,7 @@ use crate::{
         DpHandlerDescription,
     },
     types::{Me, Message},
-    utils::command::BotCommands,
+    utils::command::{BotCommands, ParseError},
 };
 use dptree::Handler;
 
@@ -96,7 +96,28 @@ where
     }
 }
 
+// Let BotCommands identify the command header: a custom command separator or
+// prefix need not follow whitespace-based Telegram command syntax.
+fn parse_for_me<C: BotCommands>(text: &str, me: &Me) -> Option<C> {
+    let primary = me.user.username.as_deref().unwrap_or_default();
+    match C::parse(text, primary) {
+        Ok(command) => Some(command),
+        Err(ParseError::WrongBotName(name))
+            if !name.is_empty()
+                && me.active_usernames.iter().flatten().any(|alias| {
+                    alias.eq_ignore_ascii_case(&name)
+                }) =>
+        {
+            C::parse(text, &name).ok()
+        }
+        Err(_) => None,
+    }
+}
+
 /// Returns a handler that accepts a parsed command `C`.
+///
+/// Commands may be addressed to the primary username or any active username.
+/// Unaddressed commands are accepted even if the primary username is absent.
 ///
 /// A call to this function is the same as `dptree::entry().filter_command()`.
 ///
@@ -113,13 +134,15 @@ where
     Output: Send + Sync + 'static,
 {
     dptree::filter_map(move |message: Message, me: Me| {
-        let bot_name = me.user.username.expect("Bots must have a username");
-        message.text().or_else(|| message.caption()).and_then(|text| C::parse(text, &bot_name).ok())
+        let text = message.text().or_else(|| message.caption())?;
+        parse_for_me::<C>(text, &me)
     })
 }
 
 /// Returns a handler that accepts a parsed command `C` if the command
 /// contains a bot mention, for example `/start@my_bot`.
+///
+/// Both the primary username and active usernames are accepted.
 ///
 /// A call to this function is the same as
 /// `dptree::entry().filter_mention_command()`.
@@ -137,19 +160,14 @@ where
     Output: Send + Sync + 'static,
 {
     dptree::filter_map(move |message: Message, me: Me| {
-        let bot_name = me.user.username.expect("Bots must have a username");
-
-        let text_or_caption = message.text().or_else(|| message.caption());
-        let command = text_or_caption.and_then(|text| C::parse(text, &bot_name).ok());
-        // If the parsing succeeds with a bot_name,
-        // but fails without - there is a mention
-        let is_username_required =
-            text_or_caption.and_then(|text| C::parse(text, "").ok()).is_none();
-
-        if !is_username_required {
+        let text = message.text().or_else(|| message.caption())?;
+        let command = parse_for_me::<C>(text, &me)?;
+        // Preserve the BotCommands contract for custom parsers: the command
+        // must parse with a known username but not without one.
+        if C::parse(text, "").is_ok() {
             return None;
         }
-        command
+        Some(command)
     })
 }
 
@@ -164,7 +182,7 @@ mod tests {
         MessageCommon, MessageId, MessageKind, Update, UpdateId, UpdateKind, User, UserId,
     };
 
-    use super::HandlerExt;
+    use super::{parse_for_me, HandlerExt};
 
     #[derive(BotCommands, Clone)]
     #[command(rename_rule = "lowercase")]
@@ -313,4 +331,70 @@ mod tests {
         let result = h.dispatch(deps![update, me.clone()]).await;
         assert!(result.is_continue());
     }
+
+    #[tokio::test]
+    async fn command_filters_accept_active_usernames_and_missing_primary() {
+        let regular = dptree::entry()
+            .branch(Update::filter_message().filter_command::<Cmd>().endpoint(|| async {}));
+        let mention = dptree::entry()
+            .branch(Update::filter_message().filter_mention_command::<Cmd>().endpoint(|| async {}));
+        let mut me = make_me();
+        me.active_usernames = Some(vec!["Alias_Bot".to_owned(), "SecondBot".to_owned()]);
+
+        for primary in [Some("SomethingSomethingBot".to_owned()), None] {
+            me.user.username = primary;
+            for (text, regular_expected, mention_expected) in [
+                ("/test", true, false),
+                ("/test@alias_bot", true, true),
+                ("/test@SECONDBOT", true, true),
+                ("/test@somethingsomethingbot", me.user.username.is_some(), me.user.username.is_some()),
+                ("/test@OtherBot", false, false),
+                ("/test@", false, false),
+                ("/test@Alias_Bot@OtherBot", false, false),
+                ("/unknown@Alias_Bot", false, false),
+                ("ordinary text", false, false),
+            ] {
+                let update = make_update(text.to_owned());
+                assert_eq!(
+                    regular.dispatch(deps![update.clone(), me.clone()]).await.is_break(),
+                    regular_expected,
+                    "regular: {text}, primary={:?}",
+                    me.user.username,
+                );
+                assert_eq!(
+                    mention.dispatch(deps![update, me.clone()]).await.is_break(),
+                    mention_expected,
+                    "mention: {text}, primary={:?}",
+                    me.user.username,
+                );
+            }
+        }
+
+        me.active_usernames = None;
+        for (text, expected) in [("/test", true), ("/test@Alias_Bot", false), ("/test@", false)] {
+            let update = make_update(text.to_owned());
+            assert_eq!(regular.dispatch(deps![update.clone(), me.clone()]).await.is_break(), expected);
+            assert!(mention.dispatch(deps![update, me.clone()]).await.is_continue());
+        }
+    }
+
+    #[derive(BotCommands, Clone, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase", prefix = "!", command_separator = "|")]
+    enum CustomCommand {
+        Echo(String),
+    }
+
+    #[test]
+    fn active_username_resolution_respects_custom_command_grammar() {
+        let mut me = make_me();
+        me.active_usernames = Some(vec!["Alias_Bot".to_owned()]);
+        for text in ["!echo@alias_bot|hello@world", "!echo|hello@world"] {
+            assert_eq!(
+                parse_for_me::<CustomCommand>(text, &me),
+                Some(CustomCommand::Echo("hello@world".to_owned())),
+            );
+        }
+        assert_eq!(parse_for_me::<CustomCommand>("!echo@other|hello", &me), None);
+    }
+
 }

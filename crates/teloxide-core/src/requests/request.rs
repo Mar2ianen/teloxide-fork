@@ -15,10 +15,9 @@ use crate::requests::{HasPayload, Output};
 /// future. In other words — keep it lazy.
 ///
 /// This is crucial for request wrappers which may want to cancel and/or never
-/// send the underlying request. E.g.: [`Throttle<B>`]'s `send_ref` calls
+/// send the underlying request. E.g.: `Throttle<B>`'s `send_ref` calls
 /// `B::send_ref` while _not_ meaning to really send the request at the moment.
 ///
-/// [`Throttle<B>`]: crate::adaptors::Throttle
 #[cfg_attr(all(any(docsrs, dep_docsrs), feature = "nightly"), doc(notable_trait))]
 pub trait Request
 where

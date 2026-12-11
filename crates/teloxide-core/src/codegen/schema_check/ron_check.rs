@@ -554,10 +554,7 @@ mod tests {
                 if let Some(ref sibling) = ron_method.sibling {
                     let ron_sibling_method = find_ron_method_by_name(sibling, &ron_schema)
                         .unwrap_or_else(|| {
-                            panic!(
-                                "{}",
-                                format!("Sibling method of {} does not exist", &method.name)
-                            )
+                            panic!("Sibling method of {} does not exist", method.name)
                         });
 
                     if ron_sibling_method.sibling != Some(ron_method.names.0.clone()) {

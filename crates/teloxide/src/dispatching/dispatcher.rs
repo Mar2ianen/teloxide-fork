@@ -728,7 +728,8 @@ where
 
         match self.try_dispatch_update(key.clone(), item).await {
             Ok(()) => {}
-            Err((item, first_termination)) => {
+            Err(boxed) => {
+                let (item, first_termination) = *boxed;
                 // The worker task died; the retry below spawns a fresh worker.
                 match self.try_dispatch_update(key, item).await {
                     Ok(()) => {
@@ -741,7 +742,8 @@ where
                         )
                         .await;
                     }
-                    Err((item, retry_termination)) => {
+                    Err(boxed) => {
+                        let (item, retry_termination) = *boxed;
                         // The replacement worker also stopped before accepting
                         // the update. Report the undeliverable update through
                         // the dispatcher error policy instead of panicking.
@@ -777,7 +779,7 @@ where
         &mut self,
         key: Option<Key>,
         item: UpdateWithPermit,
-    ) -> Result<(), (UpdateWithPermit, WorkerTermination)> {
+    ) -> Result<(), Box<(UpdateWithPermit, WorkerTermination)>> {
         let worker = match key {
             Some(ref key) => {
                 if !self.workers.contains_key(key) {
@@ -815,7 +817,7 @@ where
                 // against the global limit until it is delivered or reported
                 // undeliverable.
                 let termination = await_worker_termination(worker.handle).await;
-                Err((item, termination))
+                Err(Box::new((item, termination)))
             }
         }
     }

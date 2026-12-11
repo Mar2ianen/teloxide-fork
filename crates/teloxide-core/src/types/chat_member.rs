@@ -85,15 +85,12 @@ pub struct Administrator {
     pub can_delete_messages: bool,
 
     /// `true` if the administrator can post stories to the chat.
-    #[serde(default)]
     pub can_post_stories: bool,
 
     /// `true` if the administrator can edit stories posted by other users.
-    #[serde(default)]
     pub can_edit_stories: bool,
 
     /// `true` if the administrator can delete stories posted by other users.
-    #[serde(default)]
     pub can_delete_stories: bool,
 
     /// `true` if the administrator can manage video chats.
@@ -126,7 +123,6 @@ pub struct Administrator {
 
     /// `true`, if the administrator can send welcome messages; groups and
     /// supergroups only.
-    #[serde(default)]
     pub can_send_welcome_messages: bool,
 
     /// `true` if the administrator can add new administrators with a subset of
@@ -741,6 +737,10 @@ mod tests {
             "can_restrict_members": true,
             "can_pin_messages": true,
             "can_manage_direct_messages": true,
+            "can_post_stories": false,
+            "can_edit_stories": false,
+            "can_delete_stories": false,
+            "can_send_welcome_messages": false,
             "can_promote_members": true
         }"#;
         let expected = ChatMember {

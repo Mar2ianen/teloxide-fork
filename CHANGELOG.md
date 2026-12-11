@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- [**BC**] `ChatAdministratorRights` optionality reconciled with the Bot API 10.5 IR (#529): `can_post_stories`/`can_edit_stories`/`can_delete_stories` are now required `bool` (were `Option<bool>`), and `can_manage_direct_messages` is now `Option<bool>` (was required `bool`). `ChatMemberKind::Administrator` story/welcome fields lost their `#[serde(default)]` likewise. Payloads omitting `can_manage_direct_messages` now decode; payloads missing story rights now fail.
+
 - Documented timeout precedence: the HTTP client timeout governs the
   bundled transports; `Payload::timeout_hint` is advisory and currently
   not acted on (no behavior change) — see #404 inventory.

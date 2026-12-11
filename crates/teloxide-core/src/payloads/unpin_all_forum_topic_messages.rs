@@ -5,11 +5,11 @@ use serde::Serialize;
 use crate::types::{Recipient, ThreadId, True};
 
 impl_payload! {
-    /// Use this method to clear the list of pinned messages in a forum topic. The bot must be an administrator in the chat for this to work and must have the _can\_pin\_messages_ administrator right in the supergroup. Returns True on success.
+    /// Use this method to clear the list of pinned messages in a forum topic in a forum supergroup chat or a private chat with a user. In the case of a supergroup chat the bot must be an administrator in the chat for this to work and must have the can_pin_messages administrator right in the supergroup. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub UnpinAllForumTopicMessages (UnpinAllForumTopicMessagesSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Unique identifier for the target message thread of the forum topic
             pub message_thread_id: ThreadId,

@@ -6,11 +6,11 @@ use serde::Serialize;
 use crate::types::{ChatPermissions, Recipient, True, UserId};
 
 impl_payload! {
-    /// Use this method to restrict a user in a supergroup. The bot must be an administrator in the supergroup for this to work and must have the appropriate admin rights. Pass _True_ for all permissions to lift restrictions from a user. Returns _True_ on success.
+    /// Use this method to restrict a user in a supergroup. The bot must be an administrator in the supergroup for this to work and must have the appropriate administrator rights. Pass True for all permissions to lift restrictions from a user. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub RestrictChatMember (RestrictChatMemberSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Unique identifier of the target user
             pub user_id: UserId,
@@ -18,9 +18,9 @@ impl_payload! {
             pub permissions: ChatPermissions,
         }
         optional {
-            /// Pass _True_ if chat permissions are set independently. Otherwise, the _can\_send\_other\_messages_ and _can\_add\_web\_page\_previews_ permissions will imply the _can\_send\_messages_, _can\_send\_audios_, _can\_send\_documents_, _can\_send\_photos_, _can\_send\_videos_, _can\_send\_video\_notes_, and _can\_send\_voice\_notes_ permissions; the _can\_send\_polls_ permission will imply the _can\_send\_messages_ permission.
+            /// Pass True if chat permissions are set independently. Otherwise, the can_send_other_messages and can_add_web_page_previews permissions will imply the can_send_messages, can_send_audios, can_send_documents, can_send_photos, can_send_videos, can_send_video_notes, and can_send_voice_notes permissions; the can_send_polls permission will imply the can_send_messages permission.
             pub use_independent_chat_permissions: bool,
-            /// Date when the user will be unbanned, unix time. If user is banned for more than 366 days or less than 30 seconds from the current time they are considered to be banned forever
+            /// Date when restrictions will be lifted for the user; Unix time. If user is restricted for more than 366 days or less than 30 seconds from the current time, they are considered to be restricted forever.
             #[serde(with = "crate::types::serde_opt_date_from_unix_timestamp")]
             pub until_date: DateTime<Utc> [into],
         }

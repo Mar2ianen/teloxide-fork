@@ -35,7 +35,7 @@ env:
   # - down below in a matrix
   # - `Cargo.toml`
   # - **/CHANGELOG.md
-  rust_msrv: 1.85.0
+  rust_msrv: 1.88.0
 
   CI: 1
 
@@ -79,6 +79,26 @@ jobs:
           python3 docs/bot-api-10.5/audit.py
           python3 -B -m unittest discover -s docs/bot-api-10.5 -p 'test_*.py'
 
+      - name: Bot API 10.5 DOM lane (parallel, legacy inputs unchanged)
+        run: |
+          gzip -dc docs/bot-api-10.5/api.html.gz > "$RUNNER_TEMP/api-10.5.html"
+          cargo test --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml
+          TBA_DOM_TEST_HTML="$RUNNER_TEMP/api-10.5.html" \
+            cargo test --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml \
+              --test full_document_heading -- --ignored
+          cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
+            check "$RUNNER_TEMP/api-10.5.html" tools/bot-api-dom/expected-ir.json .
+          cmp tools/bot-api-dom/expected-ir.json crates/teloxide-core/src/codegen/bot_api_ir.json
+
+      - name: Check packaged teloxide docs are current
+        run: |
+          for f in README.md CHANGELOG.md; do
+            cmp -- "$f" "crates/teloxide/$f" || {
+              echo "Update the packaged copy: cp $f crates/teloxide/"
+              exit 1
+            }
+          done
+
       - name: Check formatting
         run: |
           cargo fmt --all -- --check
@@ -97,10 +117,12 @@ jobs:
       - name: rustdoc
         run: |
           cargo docs # from .cargo/config.toml
+          RUSTDOCFLAGS=-Dwarnings cargo doc --locked -p teloxide-core --no-deps
 
   test:
     name: Test
-    runs-on: ubuntu-latest
+    # Keep Redis package availability predictable across runner image rollouts.
+    runs-on: ubuntu-24.04
     env:
       # Keep debug assertions and the test matrix; only omit linker debug symbols.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -138,7 +160,7 @@ jobs:
             toolchain: nightly-2025-06-12
             features: "--features full nightly"
           - rust: msrv
-            toolchain: 1.85.0
+            toolchain: 1.88.0
             features: "--features full"
 
     steps:
@@ -218,7 +240,7 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p teloxide \
             --features "full atomic-dialogue-storage" --lib --test dialogue_atomic \
-            --test sqlite --test postgres --test redis
+            --test dialogue_contract_model --test sqlite --test postgres --test redis
 
       - name: Test opt-in dispatcher queue accounting
         if: ${{ matrix.rust == 'stable' }}
@@ -247,6 +269,8 @@ jobs:
       - name: Cache Dependencies
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
 
+      - name: Check storage driver feature isolation
+        run: bash tools/check-storage-feature-graph.sh
       - name: Check examples
         run: |
           cargo +stable check --locked --examples --features full

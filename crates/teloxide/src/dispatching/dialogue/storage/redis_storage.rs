@@ -94,13 +94,18 @@ where
         ChatId(chat_id): ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
         Box::pin(async move {
-            self.pool
-                .get()
-                .await?
-                .get::<_, Option<Vec<u8>>>(chat_id)
-                .await?
-                .map(|d| self.serializer.deserialize(&d).map_err(RedisStorageError::SerdeError))
-                .transpose()
+            // Fetch in a separate statement so the pooled connection is
+            // dropped before the (synchronous, user-supplied) serializer
+            // deserializes: a slow decoder must not occupy a pool slot
+            // after the Redis request has completed (#186).
+            let bytes: Option<Vec<u8>> =
+                self.pool.get().await?.get::<_, Option<Vec<u8>>>(chat_id).await?;
+            match bytes {
+                None => Ok(None),
+                Some(data) => Ok(Some(
+                    self.serializer.deserialize(&data).map_err(RedisStorageError::SerdeError)?,
+                )),
+            }
         })
     }
 }
@@ -127,5 +132,100 @@ where
             let inserted = conn.set_nx::<_, _, bool>(chat_id.0, bytes).await?;
             Ok(inserted)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{mpsc, Arc, Mutex};
+
+    use super::{super::serializer::Json, *};
+
+    /// Serializer whose `deserialize` signals entry and then blocks until
+    /// released, so tests can observe pool occupancy during decoding.
+    struct SlowSerializer {
+        entered: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+        release: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
+    }
+
+    impl SlowSerializer {
+        fn new(
+            entered: Arc<Mutex<Option<mpsc::Sender<()>>>>,
+            release: Arc<Mutex<Option<mpsc::Receiver<()>>>>,
+        ) -> Self {
+            Self { entered, release }
+        }
+    }
+
+    impl Serializer<String> for SlowSerializer {
+        type Error = serde_json::Error;
+
+        fn serialize(&self, val: &String) -> Result<Vec<u8>, Self::Error> {
+            Json.serialize(val)
+        }
+
+        fn deserialize(&self, data: &[u8]) -> Result<String, Self::Error> {
+            if let Some(tx) = self.entered.lock().unwrap().take() {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.release.lock().unwrap().take() {
+                let _ = rx.recv_timeout(std::time::Duration::from_secs(10));
+            }
+            Json.deserialize(data)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn get_dialogue_releases_pool_connection_before_deserializing() {
+        let mut config = deadpool_redis::Config::from_url("redis://127.0.0.1:7777");
+        config.pool = Some(deadpool_redis::PoolConfig::new(1));
+        let pool = config.create_pool(Some(deadpool_redis::Runtime::Tokio1)).unwrap();
+
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let (release_tx, release_rx) = mpsc::channel::<()>();
+        let storage = Arc::new(RedisStorage {
+            pool,
+            serializer: SlowSerializer::new(
+                Arc::new(Mutex::new(Some(entered_tx))),
+                Arc::new(Mutex::new(Some(release_rx))),
+            ),
+        });
+        let chat = ChatId(910_186);
+
+        storage.clone().update_dialogue(chat, "state".to_owned()).await.unwrap();
+
+        let get_task = {
+            let storage = Arc::clone(&storage);
+            tokio::spawn(async move { storage.get_dialogue(chat).await })
+        };
+        entered_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("deserialize entered");
+
+        // Decoding is blocked, but the single pool connection must
+        // already be back: a second checkout succeeds promptly.
+        let checkout =
+            tokio::time::timeout(std::time::Duration::from_secs(2), storage.pool.get()).await;
+        assert!(
+            checkout.is_ok_and(|r| r.is_ok()),
+            "pool connection was not released before deserialize"
+        );
+
+        release_tx.send(()).unwrap();
+        assert_eq!(get_task.await.unwrap().unwrap().as_deref(), Some("state"));
+
+        // Missing key: no deserialize call, clean None.
+        assert_eq!(storage.clone().get_dialogue(ChatId(910_187)).await.unwrap(), None);
+
+        // Decode error on garbage bytes propagates as SerdeError.
+        {
+            let mut conn = storage.pool.get().await.unwrap();
+            redis::AsyncCommands::set::<_, _, ()>(&mut conn, 910_188_i64, b"not json".as_slice())
+                .await
+                .unwrap();
+        }
+        assert!(matches!(
+            storage.clone().get_dialogue(ChatId(910_188)).await,
+            Err(RedisStorageError::SerdeError(_))
+        ));
     }
 }

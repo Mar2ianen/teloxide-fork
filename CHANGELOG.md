@@ -31,6 +31,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - Redis dialogue deletion uses a single typed `DEL` instead of a
   MULTI/EXEC pipeline with raw reply decoding (same semantics).
+- `DefaultParseMode` now visits each `InputChecklist` task independently.
+  An explicit mode wins, and explicit entities (including an empty list)
+  suppress the default. Poll question/description and guest-query results
+  are unchanged in this slice (#390).
+
+- `teloxide-core` no longer depends on `vecrem`. The legacy `vecrem` feature
+  remains available as a no-op for downstream manifests, and `throttle` still
+  enables the throttle adaptor without pulling in that dependency (#560).
+
+- Documented timeout precedence: the HTTP client timeout governs the
+  bundled transports; `Payload::timeout_hint` is advisory and currently
+  not acted on (no behavior change) — see #404 inventory.
+
+- Clarified Bot API 10.5 callback modes and added fixtures for callback
+  field presence and documented Dice/BackgroundFill constraints.
+
+- Added bounded dialogue-storage contract tests for InMem, SQLite, PostgreSQL and Redis (#378).
+
+- Added requester and adaptor wire contract tests for JSON and multipart (#381).
+
+- Added schema-gate fixtures for legacy false negatives to guide the replacement checker (#250).
 
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
@@ -69,6 +90,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Drafter segment rotation no longer reopens a stopped preview source.
+  Stop wins over an in-flight segment rotation in both preview modes (#352).
+- Redis dialogue reads release the pool connection before deserializing
+  the fetched bytes, so a slow decoder no longer occupies a pool slot (#186).
+
+- The Axum webhook listener buffers at most 256 accepted updates by default.
+  A full queue returns HTTP 503 rather than acknowledging the update, so
+  Telegram can retry. The new `*_with_queue_capacity` entry points override
+  that limit without changing existing webhook options or signatures (#538).
+
+- For `BotCommands` with `parse_with = "split"`, an empty argument input
+  that fails to parse now reports `TooFewArguments { expected, found: 0, .. }`
+  instead of a field-format error or counting an implicit empty token.
+  Successful parses, literal whitespace, and explicit empty fields delimited
+  by a separator are unchanged (#537).
+
 - Rich-text frontend lexing uses bounded prefix checks for automatic URI
   detection and HTML extensions, without changing explicit link destinations.
 

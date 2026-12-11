@@ -6,21 +6,23 @@ use crate::types::{InlineKeyboardMarkup, InputMedia, Recipient, True, UserId};
 
 impl_payload! {
     @[multipart = media]
-    /// Use this method to edit the media of an ephemeral message. Returns _True_ on success.
+    /// Use this method to edit the media of an ephemeral message. Note that it is not guaranteed that the user will receive the message edit event, especially if they are offline. On success, True is returned.
     #[derive(Debug, Clone, Serialize)]
     pub EditEphemeralMessageMedia (EditEphemeralMessageMediaSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target supergroup
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Identifier of the user who received the message
             pub receiver_user_id: UserId,
             /// Identifier of the ephemeral message to edit
             pub ephemeral_message_id: i32,
-            /// New media content
+            /// A JSON-serialized object for the new media content of the message
             pub media: InputMedia,
         }
         optional {
-            /// Inline keyboard for the message
+            /// A JSON-serialized object for an [inline keyboard]
+            ///
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: InlineKeyboardMarkup,
         }
     }

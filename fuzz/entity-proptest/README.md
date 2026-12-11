@@ -24,18 +24,18 @@ proptest! {
 From the repository root:
 
 ```sh
-cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
+cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
 cargo +nightly-2025-06-12 fmt --manifest-path fuzz/entity-proptest/Cargo.toml -- --check
 ```
 
 The standalone lockfile is checked in and uses dependency versions compatible
-with Rust 1.85, including the main workspace's `psm` 0.1.27. The main
+with Rust 1.88, including the main workspace's `psm` 0.1.27. The main
 workspace lockfile and existing CI gates are untouched. The framework
 dependency is enabled only with the opt-in `tdlib-oracle` test feature.
 
 ## TDLib differential
 
-The dedicated workflow checks this isolated crate on Rust 1.85.1, then builds
+The dedicated workflow checks this isolated crate on Rust 1.88.0, then builds
 only the local parser probe from [pinned TDLib](https://github.com/tdlib/td/tree/f10611ee1f03f91ddae8185483a1ccfd3d664668)
 and runs the bounded differential. It does not use a bot token, make Telegram
 requests or add TDLib to production dependencies. On Linux, with `g++`,
@@ -44,7 +44,7 @@ CMake, Ninja, gperf, OpenSSL and zlib development headers:
 ```sh
 CXX=g++ bash fuzz/entity-proptest/tdlib-oracle/build.sh /path/to/pinned-tdlib /tmp/tdlib-oracle
 TDLIB_MARKDOWN_ORACLE=/tmp/tdlib-oracle/render-oracle \
-  cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+  cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tdlib-oracle -- --nocapture
 ```
 
@@ -178,9 +178,9 @@ Build the existing TDLib driver with the original two arguments, then run:
 
 ```sh
 export TDLIB_MARKDOWN_ORACLE=/absolute/path/to/build/render-oracle
-cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tdlib-oracle --test tdlib_primitives -- --nocapture
-cargo +1.85.1 test --locked --release --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.88.0 test --locked --release --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tdlib-oracle --test tdlib_primitives utf16_benchmark \
     -- --ignored --nocapture --test-threads=1
 ```
@@ -200,7 +200,7 @@ its source directory as the optional third build argument:
 ```sh
 bash fuzz/entity-proptest/tdlib-oracle/build.sh "$TDLIB_SRC" "$BUILD" "$TBA_SRC"
 export TDLIB_MARKDOWN_ORACLE="$BUILD/render-oracle"
-cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tba-oracle --test tba_wire -- --nocapture
 ```
 
@@ -223,7 +223,7 @@ upstream commit, with its own Rust 1.96.1 and upstream Cargo.lock:
 ```sh
 bash fuzz/entity-proptest/netsim/build.sh "$MTPROTO_ENGINE_CHECKOUT" "$BUILD/netsim-sidecar"
 export MTPROTO_NETSIM_SIDECAR="$BUILD/netsim-sidecar"
-cargo +1.85.1 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features netsim-oracle --test netsim -- --nocapture
 ```
 

@@ -5,11 +5,11 @@ use serde::Serialize;
 use crate::types::{Recipient, True, UserId};
 
 impl_payload! {
-    /// Use this method to set a custom title for an administrator in a supergroup promoted by the bot. Returns _True_on success.
+    /// Use this method to set a custom title for an administrator in a supergroup promoted by the bot. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SetChatAdministratorCustomTitle (SetChatAdministratorCustomTitleSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Unique identifier of the target user
             pub user_id: UserId,

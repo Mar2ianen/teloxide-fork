@@ -41,6 +41,10 @@ fn test_rust_objects() {
             field_name: "voter_chat".to_owned(),
         },
         Exception::IgnoreObjectField {
+            object: "InputRichMessageMedia".to_owned(),
+            field_name: "media".to_owned(),
+        },
+        Exception::IgnoreObjectField {
             object: "InaccessibleMessage".to_owned(),
             field_name: "date".to_owned(),
         },
@@ -107,197 +111,15 @@ fn test_rust_objects() {
 
     check_object(
         api_schema.clone(),
-        schema_for!(AreaPosition),
-        "AreaPosition".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(Widget),
-        "Widget".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(PaidMessagesWaived),
-        "PaidMessagesWaived".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(TonWalletTransfer),
-        "TonWalletTransfer".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(WidgetQueryType),
-        "WidgetQueryType".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(WidgetQueryTypeData),
-        "WidgetQueryTypeData".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(WidgetQueryTypeSignData),
-        "WidgetQueryTypeSignData".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(WidgetQueryTypeSentTransaction),
-        "WidgetQueryTypeSentTransaction".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(WidgetQueryWallet),
-        "WidgetQueryWallet".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(WidgetQuery),
-        "WidgetQuery".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(SharedWidgetQuery),
-        "SharedWidgetQuery".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(TonNft),
-        "TonNft".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(TonNftAttribute),
-        "TonNftAttribute".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(TonWalletCardSticker),
-        "TonWalletCardSticker".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(TonWalletCard),
-        "TonWalletCard".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(EmojiType),
-        "EmojiType".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(EmojiTypeEmoji),
-        "EmojiTypeEmoji".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(EmojiTypeCustomEmoji),
-        "EmojiTypeCustomEmoji".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(ChatShareTheme),
-        "ChatShareTheme".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(ChatShareThemeEmoji),
-        "ChatShareThemeEmoji".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(ChatShareThemeUniqueGift),
-        "ChatShareThemeUniqueGift".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(ChatShareThemeBackdrops),
-        "ChatShareThemeBackdrops".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(ChatShareThemeBackdrop),
-        "ChatShareThemeBackdrop".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(RichTextTonAddress),
-        "RichTextTonAddress".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(InputWidgetMessageContent),
-        "InputWidgetMessageContent".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(InputSharedWidgetMessageContent),
-        "InputSharedWidgetMessageContent".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(EphemeralMessageParameters),
-        "EphemeralMessageParameters".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
         schema_for!(WebhookInfo),
         "WebhookInfo".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(BotFullInfo),
+        "BotFullInfo".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -380,6 +202,13 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(EphemeralMessageParameters),
+        "EphemeralMessageParameters".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(MessageOrigin),
         "MessageOrigin".to_owned(),
         &mut errors,
@@ -415,8 +244,22 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(LivePhoto),
+        "LivePhoto".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(Story),
         "Story".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(VideoQuality),
+        "VideoQuality".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -443,6 +286,13 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(Widget),
+        "Widget".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(PaidMediaInfo),
         "PaidMediaInfo".to_owned(),
         &mut errors,
@@ -457,8 +307,8 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
-        schema_for!(PaidMediaPreview),
-        "PaidMediaPreview".to_owned(),
+        schema_for!(PaidMediaLivePhoto),
+        "PaidMediaLivePhoto".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -466,6 +316,13 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(PaidMediaPhoto),
         "PaidMediaPhoto".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(PaidMediaPreview),
+        "PaidMediaPreview".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -487,6 +344,27 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(Dice),
         "Dice".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(PollMedia),
+        "PollMedia".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputPollMedia),
+        "InputPollMedia".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputPollOptionMedia),
+        "InputPollOptionMedia".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -548,20 +426,6 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
-        schema_for!(ChecklistTasksDone),
-        "ChecklistTasksDone".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(ChecklistTasksAdded),
-        "ChecklistTasksAdded".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
         schema_for!(Location),
         "Location".to_owned(),
         &mut errors,
@@ -592,6 +456,41 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(MessageAutoDeleteTimerChanged),
         "MessageAutoDeleteTimerChanged".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ManagedBotCreated),
+        "ManagedBotCreated".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ManagedBotUpdated),
+        "ManagedBotUpdated".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(MessageGenerationStopped),
+        "MessageGenerationStopped".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(PollOptionAdded),
+        "PollOptionAdded".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(PollOptionDeleted),
+        "PollOptionDeleted".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -669,6 +568,41 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(ChatBackground),
         "ChatBackground".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChecklistTasksDone),
+        "ChecklistTasksDone".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChecklistTasksAdded),
+        "ChecklistTasksAdded".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(CommunityChatAdded),
+        "CommunityChatAdded".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(CommunityChatJoined),
+        "CommunityChatJoined".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(CommunityChatRemoved),
+        "CommunityChatRemoved".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -821,6 +755,20 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(PaidMessagesWaived),
+        "PaidMessagesWaived".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(TonWalletTransfer),
+        "TonWalletTransfer".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(GiveawayCreated),
         "GiveawayCreated".to_owned(),
         &mut errors,
@@ -891,6 +839,13 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(UserProfileAudios),
+        "UserProfileAudios".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(File),
         "File".to_owned(),
         &mut errors,
@@ -928,6 +883,13 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(KeyboardButtonRequestChat),
         "KeyboardButtonRequestChat".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(KeyboardButtonRequestManagedBot),
+        "KeyboardButtonRequestManagedBot".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -982,6 +944,13 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(DisabledButton),
+        "DisabledButton".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(CallbackQuery),
         "CallbackQuery".to_owned(),
         &mut errors,
@@ -989,8 +958,64 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(WidgetQueryType),
+        "WidgetQueryType".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(WidgetQueryTypeData),
+        "WidgetQueryTypeData".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(WidgetQueryTypeSignData),
+        "WidgetQueryTypeSignData".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(WidgetQueryTypeSentTransaction),
+        "WidgetQueryTypeSentTransaction".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(WidgetQueryWallet),
+        "WidgetQueryWallet".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(WidgetQuery),
+        "WidgetQuery".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(SharedWidgetQuery),
+        "SharedWidgetQuery".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(ForceReply),
         "ForceReply".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(Community),
+        "Community".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1075,6 +1100,104 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(BusinessOpeningHours),
         "BusinessOpeningHours".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(UserRating),
+        "UserRating".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(AreaPosition),
+        "AreaPosition".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(TonNft),
+        "TonNft".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(TonNftAttribute),
+        "TonNftAttribute".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(TonWalletCardSticker),
+        "TonWalletCardSticker".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(TonWalletCard),
+        "TonWalletCard".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(EmojiType),
+        "EmojiType".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(EmojiTypeEmoji),
+        "EmojiTypeEmoji".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(EmojiTypeCustomEmoji),
+        "EmojiTypeCustomEmoji".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChatShareTheme),
+        "ChatShareTheme".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChatShareThemeEmoji),
+        "ChatShareThemeEmoji".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChatShareThemeUniqueGift),
+        "ChatShareThemeUniqueGift".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChatShareThemeBackdrops),
+        "ChatShareThemeBackdrops".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChatShareThemeBackdrop),
+        "ChatShareThemeBackdrop".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1178,6 +1301,13 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(GiftBackground),
+        "GiftBackground".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(Gift),
         "Gift".to_owned(),
         &mut errors,
@@ -1215,6 +1345,13 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(UniqueGiftBackdrop),
         "UniqueGiftBackdrop".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(UniqueGiftColors),
+        "UniqueGiftColors".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1264,6 +1401,13 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(OwnedGifts),
         "OwnedGifts".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(BotAccessSettings),
+        "BotAccessSettings".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1374,6 +1518,20 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(ChatOwnerLeft),
+        "ChatOwnerLeft".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(ChatOwnerChanged),
+        "ChatOwnerChanged".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(UserChatBoosts),
         "UserChatBoosts".to_owned(),
         &mut errors,
@@ -1402,6 +1560,34 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(SentWebAppMessage),
+        "SentWebAppMessage".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(SentGuestMessage),
+        "SentGuestMessage".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(PreparedInlineMessage),
+        "PreparedInlineMessage".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(PreparedKeyboardButton),
+        "PreparedKeyboardButton".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(ResponseParameters),
         "ResponseParameters".to_owned(),
         &mut errors,
@@ -1411,20 +1597,6 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(InputMedia),
         "InputMedia".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(InputMediaPhoto),
-        "InputMediaPhoto".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(InputMediaVideo),
-        "InputMediaVideo".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1451,6 +1623,55 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(InputMediaLivePhoto),
+        "InputMediaLivePhoto".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputMediaLocation),
+        "InputMediaLocation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputMediaPhoto),
+        "InputMediaPhoto".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputMediaSticker),
+        "InputMediaSticker".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputMediaVenue),
+        "InputMediaVenue".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputMediaVideo),
+        "InputMediaVideo".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputMediaVoiceNote),
+        "InputMediaVoiceNote".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(InputFile),
         "InputFile".to_owned(),
         &mut errors,
@@ -1460,6 +1681,13 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(InputPaidMedia),
         "InputPaidMedia".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputPaidMediaLivePhoto),
+        "InputPaidMediaLivePhoto".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1544,6 +1772,587 @@ fn test_rust_objects() {
         api_schema.clone(),
         schema_for!(InputSticker),
         "InputSticker".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichMessage),
+        "RichMessage".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichMessage),
+        "InputRichMessage".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichMessageMedia),
+        "InputRichMessageMedia".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichMessageButton),
+        "RichMessageButton".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextBold),
+        "RichTextBold".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextItalic),
+        "RichTextItalic".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextUnderline),
+        "RichTextUnderline".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextStrikethrough),
+        "RichTextStrikethrough".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextSpoiler),
+        "RichTextSpoiler".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextDateTime),
+        "RichTextDateTime".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextTextMention),
+        "RichTextTextMention".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextSubscript),
+        "RichTextSubscript".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextSuperscript),
+        "RichTextSuperscript".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextMarked),
+        "RichTextMarked".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextCode),
+        "RichTextCode".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextCustomEmoji),
+        "RichTextCustomEmoji".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextMathematicalExpression),
+        "RichTextMathematicalExpression".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextUrl),
+        "RichTextUrl".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextEmailAddress),
+        "RichTextEmailAddress".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextPhoneNumber),
+        "RichTextPhoneNumber".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextBankCardNumber),
+        "RichTextBankCardNumber".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextTonAddress),
+        "RichTextTonAddress".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextMention),
+        "RichTextMention".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextHashtag),
+        "RichTextHashtag".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextCashtag),
+        "RichTextCashtag".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextBotCommand),
+        "RichTextBotCommand".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextButton),
+        "RichTextButton".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextAnchor),
+        "RichTextAnchor".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextAnchorLink),
+        "RichTextAnchorLink".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextReference),
+        "RichTextReference".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichTextReferenceLink),
+        "RichTextReferenceLink".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockCaption),
+        "RichBlockCaption".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockTableCell),
+        "RichBlockTableCell".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockListItem),
+        "RichBlockListItem".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockParagraph),
+        "RichBlockParagraph".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockSectionHeading),
+        "RichBlockSectionHeading".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockPreformatted),
+        "RichBlockPreformatted".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockFooter),
+        "RichBlockFooter".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockDivider),
+        "RichBlockDivider".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockMathematicalExpression),
+        "RichBlockMathematicalExpression".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockAnchor),
+        "RichBlockAnchor".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockList),
+        "RichBlockList".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockBlockQuotation),
+        "RichBlockBlockQuotation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockExpandableBlockQuotation),
+        "RichBlockExpandableBlockQuotation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockPullQuotation),
+        "RichBlockPullQuotation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockCollage),
+        "RichBlockCollage".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockSlideshow),
+        "RichBlockSlideshow".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockTable),
+        "RichBlockTable".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockDetails),
+        "RichBlockDetails".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockMap),
+        "RichBlockMap".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockButtons),
+        "RichBlockButtons".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockAnimation),
+        "RichBlockAnimation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockAudio),
+        "RichBlockAudio".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockDocument),
+        "RichBlockDocument".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockPhoto),
+        "RichBlockPhoto".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockVideo),
+        "RichBlockVideo".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockVoiceNote),
+        "RichBlockVoiceNote".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(RichBlockThinking),
+        "RichBlockThinking".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockListItem),
+        "InputRichBlockListItem".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockParagraph),
+        "InputRichBlockParagraph".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockSectionHeading),
+        "InputRichBlockSectionHeading".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockPreformatted),
+        "InputRichBlockPreformatted".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockFooter),
+        "InputRichBlockFooter".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockDivider),
+        "InputRichBlockDivider".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockMathematicalExpression),
+        "InputRichBlockMathematicalExpression".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockAnchor),
+        "InputRichBlockAnchor".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockList),
+        "InputRichBlockList".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockBlockQuotation),
+        "InputRichBlockBlockQuotation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockExpandableBlockQuotation),
+        "InputRichBlockExpandableBlockQuotation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockPullQuotation),
+        "InputRichBlockPullQuotation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockCollage),
+        "InputRichBlockCollage".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockSlideshow),
+        "InputRichBlockSlideshow".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockTable),
+        "InputRichBlockTable".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockDetails),
+        "InputRichBlockDetails".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockMap),
+        "InputRichBlockMap".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockButtons),
+        "InputRichBlockButtons".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockAnimation),
+        "InputRichBlockAnimation".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockAudio),
+        "InputRichBlockAudio".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockDocument),
+        "InputRichBlockDocument".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockPhoto),
+        "InputRichBlockPhoto".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockVideo),
+        "InputRichBlockVideo".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockVoiceNote),
+        "InputRichBlockVoiceNote".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputRichBlockThinking),
+        "InputRichBlockThinking".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1724,6 +2533,13 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(InputRichMessageContent),
+        "InputRichMessageContent".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(InputMessageContentLocation),
         "InputLocationMessageContent".to_owned(),
         &mut errors,
@@ -1752,22 +2568,22 @@ fn test_rust_objects() {
     );
     check_object(
         api_schema.clone(),
+        schema_for!(InputWidgetMessageContent),
+        "InputWidgetMessageContent".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
+        schema_for!(InputSharedWidgetMessageContent),
+        "InputSharedWidgetMessageContent".to_owned(),
+        &mut errors,
+        &exceptions,
+    );
+    check_object(
+        api_schema.clone(),
         schema_for!(ChosenInlineResult),
         "ChosenInlineResult".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(SentWebAppMessage),
-        "SentWebAppMessage".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(PreparedInlineMessage),
-        "PreparedInlineMessage".to_owned(),
         &mut errors,
         &exceptions,
     );
@@ -1974,33 +2790,249 @@ fn test_rust_objects() {
         &mut errors,
         &exceptions,
     );
-    check_object(
-        api_schema.clone(),
-        schema_for!(BotFullInfo),
-        "BotFullInfo".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(RichBlockExpandableBlockQuotation),
-        "RichBlockExpandableBlockQuotation".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
-    check_object(
-        api_schema.clone(),
-        schema_for!(InputRichBlockExpandableBlockQuotation),
-        "InputRichBlockExpandableBlockQuotation".to_owned(),
-        &mut errors,
-        &exceptions,
-    );
 
     if !errors.is_empty() {
         let mut errors_string = String::new();
         for (i, error) in errors.iter().enumerate() {
             errors_string = format!("{errors_string}\n\n{}. {error}", i + 1);
         }
-        panic!("custom_v2.json does not match the rust types. The errors are:\n\n{errors_string}",);
+        panic!("check schema does not match the rust types. The errors are:\n\n{errors_string}",);
     }
+
+    check_dom_ir_subset();
+}
+
+// ---- Parallel DOM-IR subset check (Bot API 10.5 DOM lane) ----
+//
+// Runs inside test_rust_objects alongside the legacy custom_v2.json
+// check; neither replaces the other yet. The subset is chosen where
+// the two pictures are known to diverge on the frozen 10.5 snapshot:
+//   * Video.qualities, ReplyParameters.poll_option_id, BotCommand.is_ephemeral,
+//     ChatJoinRequest.query_id are documented in the HTML and present in the
+//     DOM IR, but absent from the legacy mirror, so the old check cannot see
+//     them at all.
+//   * BotFullInfo.is_bot is a `True` type cell in HTML: DOM IR carries
+//     const:true + required. Rust exposes a plain bool (known #250 gap, pinned
+//     in tools/bot-api-dom); this check asserts the IR side only and does not
+//     re-litigate the Rust shape here.
+//   * User.is_bot is a plain Boolean (contrast with the row above) and
+//     ChecklistTask.completed_by_chat is present in all three sources.
+
+fn dom_ir_subset_wire(ty: &serde_json::Value) -> String {
+    match ty.get("kind").and_then(serde_json::Value::as_str) {
+        Some("bool") => {
+            if ty.get("const") == Some(&serde_json::Value::Bool(true)) {
+                "True".to_owned()
+            } else {
+                "Boolean".to_owned()
+            }
+        }
+        Some("string") => "String".to_owned(),
+        Some("integer") => "Integer".to_owned(),
+        Some("float") => "Float".to_owned(),
+        Some("reference") => ty["name"].as_str().unwrap_or("?").to_owned(),
+        Some("array") => format!("Array of {}", dom_ir_subset_wire(&ty["items"])),
+        Some("or") => ty["items"]
+            .as_array()
+            .map(|items| items.iter().map(dom_ir_subset_wire).collect::<Vec<_>>().join(" or "))
+            .unwrap_or_default(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn check_dom_ir_subset_on(ir: &serde_json::Value) -> Result<(), String> {
+    // (object, field, required, wire type in the frozen HTML table)
+    const EXPECTED: &[(&str, &str, bool, &str)] = &[
+        ("BotFullInfo", "is_bot", true, "True"),
+        ("User", "is_bot", true, "Boolean"),
+        ("User", "is_premium", false, "True"),
+        ("Video", "qualities", false, "Array of VideoQuality"),
+        ("ReplyParameters", "poll_option_id", false, "String"),
+        ("BotCommand", "is_ephemeral", false, "Boolean"),
+        ("ChatJoinRequest", "query_id", false, "String"),
+        ("ChecklistTask", "completed_by_chat", false, "Chat"),
+    ];
+    let objects = ir["objects"].as_array().ok_or("DOM IR: objects array missing")?;
+    for &(object, field, required, wire) in EXPECTED {
+        let obj = objects
+            .iter()
+            .find(|o| o["name"] == object)
+            .ok_or_else(|| format!("DOM IR missing object {object}"))?;
+        let found = obj["fields"]
+            .as_array()
+            .and_then(|fields| fields.iter().find(|f| f["name"] == field))
+            .ok_or_else(|| format!("DOM IR missing documented field {object}.{field}"))?;
+        if found["required"] != required {
+            return Err(format!(
+                "DOM IR {object}.{field}: required={} != documented {required}",
+                found["required"]
+            ));
+        }
+        let actual = dom_ir_subset_wire(&found["type"]);
+        if actual != wire {
+            return Err(format!("DOM IR {object}.{field}: type {actual} != documented {wire}"));
+        }
+    }
+    Ok(())
+}
+
+fn dom_ir() -> serde_json::Value {
+    // Embedded canonical IR: single source with schema::get().
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src/codegen/bot_api_ir.json");
+    let text =
+        std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+    serde_json::from_str(&text).expect("DOM IR golden parses")
+}
+
+fn dom_mirror_wire(info: &serde_json::Value) -> String {
+    match info.get("type").and_then(serde_json::Value::as_str) {
+        Some("reference") => {
+            let name = info["reference"].as_str().unwrap_or("?");
+            if name == "Recipient" {
+                "Integer or String".to_owned()
+            } else {
+                name.to_owned()
+            }
+        }
+        Some("array") => format!("Array of {}", dom_mirror_wire(&info["array"])),
+        Some("any_of") => info["any_of"]
+            .as_array()
+            .map(|items| items.iter().map(dom_mirror_wire).collect::<Vec<_>>().join(" or "))
+            .unwrap_or_default(),
+        Some("bool") => {
+            if info.get("default") == Some(&serde_json::Value::Bool(true)) {
+                "True".to_owned()
+            } else {
+                "Boolean".to_owned()
+            }
+        }
+        Some("integer") => "Integer".to_owned(),
+        Some("float") => "Float".to_owned(),
+        Some("string") => "String".to_owned(),
+        Some("object") => "Object".to_owned(),
+        Some("null") => "Null".to_owned(),
+        other => format!("{other:?}"),
+    }
+}
+
+fn dom_wire_set(wire: &str) -> Vec<String> {
+    let normalized = wire.replace(", ", " or ").replace(" and ", " or ");
+    let mut parts: Vec<String> =
+        normalized.split(" or ").map(|p| p.trim().to_owned()).filter(|p| !p.is_empty()).collect();
+    parts.sort();
+    parts
+}
+
+/// Full object coverage: DOM IR vs the legacy mirror, pinned to the
+/// same 196-entry debt list the Python audit uses
+/// (docs/bot-api-10.5/legacy-object-field-debt.json). Any new or
+/// resolved divergence fails until the pin is updated deliberately.
+fn check_dom_ir_full_objects_on(
+    ir: &serde_json::Value,
+    mirror: &serde_json::Value,
+    pinned: &std::collections::BTreeSet<String>,
+) -> Result<(), String> {
+    let mut drift = std::collections::BTreeSet::new();
+    let mirror_objects = mirror["objects"].as_array().ok_or("mirror objects missing")?;
+    for object in ir["objects"].as_array().ok_or("DOM IR objects missing")? {
+        if object["kind"] != "fields" {
+            continue;
+        }
+        let name = object["name"].as_str().unwrap_or("?");
+        let mobj = mirror_objects.iter().find(|o| o["name"] == name);
+        let shape = mobj.and_then(|o| o["type"].as_str()).unwrap_or("absent");
+        if shape != "properties" {
+            drift.insert(format!("{name}: object field table represented as {shape}"));
+            continue;
+        }
+        let props = mobj.unwrap()["properties"].as_array().cloned().unwrap_or_default();
+        for field in object["fields"].as_array().cloned().unwrap_or_default() {
+            let fname = field["name"].as_str().unwrap_or("?");
+            let key = format!("{name}.{fname}");
+            let expected = dom_ir_subset_wire(&field["type"]);
+            match props.iter().find(|p| p["name"] == fname) {
+                None => {
+                    let req = if field["required"] == serde_json::Value::Bool(true) {
+                        "required"
+                    } else {
+                        "optional"
+                    };
+                    drift.insert(format!("{key}: missing {req} {expected} field"));
+                }
+                Some(prop) => {
+                    if prop["required"] != field["required"] {
+                        drift.insert(format!("{key}: requiredness differs from official HTML"));
+                    }
+                    let actual = dom_mirror_wire(&prop["type_info"]);
+                    if dom_wire_set(&actual) != dom_wire_set(&expected) {
+                        drift.insert(format!(
+                            "{key}: type is {actual}, official HTML says {expected}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+    if drift == *pinned {
+        return Ok(());
+    }
+    let mut msg = String::from("DOM IR object drift pin changed:");
+    for d in drift.difference(pinned).take(5) {
+        msg.push_str(&format!("\n  new drift: {d}"));
+    }
+    for d in pinned.difference(&drift).take(5) {
+        msg.push_str(&format!("\n  resolved drift (update pin): {d}"));
+    }
+    Err(msg)
+}
+
+fn check_dom_ir_subset() {
+    let ir = dom_ir();
+    if let Err(error) = check_dom_ir_subset_on(&ir) {
+        panic!("DOM IR subset check failed: {error}");
+    }
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mirror: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(root.join("../../tools/bot-api-dom/legacy/custom_v2.json"))
+            .expect("read legacy custom_v2.json snapshot"),
+    )
+    .expect("legacy custom_v2.json snapshot parses");
+    let debt: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(
+            root.join("../../docs/bot-api-10.5/legacy-object-field-debt.json"),
+        )
+        .expect("read legacy-object-field-debt.json"),
+    )
+    .expect("legacy debt pin parses");
+    let pinned: std::collections::BTreeSet<String> = debt["drift"]
+        .as_array()
+        .map(|arr| arr.iter().filter_map(serde_json::Value::as_str).map(str::to_owned).collect())
+        .unwrap_or_default();
+    if let Err(error) = check_dom_ir_full_objects_on(&ir, &mirror, &pinned) {
+        panic!("{error}");
+    }
+}
+
+#[test]
+fn dom_subset_rejects_deleted_required_field() {
+    // Deleting a documented required field must fail the NEW check
+    // specifically, on the IR it actually reads.
+    let mut ir = dom_ir();
+    for object in ir["objects"].as_array_mut().unwrap() {
+        if object["name"] == "BotFullInfo" {
+            object["fields"].as_array_mut().unwrap().retain(|f| f["name"] != "is_bot");
+        }
+    }
+    assert!(check_dom_ir_subset_on(&ir).is_err());
+}
+
+#[test]
+fn dom_subset_rejects_deleted_optional_field() {
+    let mut ir = dom_ir();
+    for object in ir["objects"].as_array_mut().unwrap() {
+        if object["name"] == "Video" {
+            object["fields"].as_array_mut().unwrap().retain(|f| f["name"] != "qualities");
+        }
+    }
+    assert!(check_dom_ir_subset_on(&ir).is_err());
 }

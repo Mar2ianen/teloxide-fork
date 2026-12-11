@@ -5,18 +5,17 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, Message, MessageId, Recipient, ReplyMarkup};
 
 impl_payload! {
-    /// Use this method to edit live location messages. A location can be edited until its live_period expires or editing is explicitly disabled by a call to [`StopMessageLiveLocation`]. On success, the edited Message is returned.
+    /// Use this method to stop updating a live location message before live_period expires. On success, if the message is not an inline message, the edited [`Message`] is returned, otherwise True is returned.
     ///
     /// See also: [`StopMessageLiveLocationInline`](crate::payloads::StopMessageLiveLocationInline)
     ///
     /// [`Message`]: crate::types::Message
-    /// [`StopMessageLiveLocation`]: crate::payloads::StopMessageLiveLocation
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub StopMessageLiveLocation (StopMessageLiveLocationSetters) => Message {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Required if inline_message_id is not specified. Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username.
             pub chat_id: Recipient [into],
-            /// Identifier of the message to edit
+            /// Required if inline_message_id is not specified. Identifier of the message with live location to stop.
             #[serde(flatten)]
             pub message_id: MessageId,
         }
@@ -25,8 +24,8 @@ impl_payload! {
             pub business_connection_id: BusinessConnectionId,
             /// Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.
             ///
-            /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
             /// [custom reply keyboard]: https://core.telegram.org/bots#keyboards
+            /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
             pub reply_markup: ReplyMarkup [into],
         }
     }

@@ -6,13 +6,17 @@ use url::Url;
 use crate::types::True;
 
 impl_payload! {
-    /// Use this method to process a received chat join request query by showing a Mini App to the user before deciding the outcome. Returns _True_ on success.
+    /// Use this method to process a received chat join request query by showing a Mini App to the user before deciding the outcome. Call [`AnswerChatJoinRequestQuery`] to resolve the join request query based on the user interaction with the Mini App. Returns True on success.
+    ///
+    /// [`AnswerChatJoinRequestQuery`]: crate::payloads::AnswerChatJoinRequestQuery
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SendChatJoinRequestWebApp (SendChatJoinRequestWebAppSetters) => True {
         required {
             /// Unique identifier of the join request query
             pub chat_join_request_query_id: String [into],
-            /// HTTPS URL of a Web App to be opened
+            /// An HTTPS URL of a Web App to be opened with additional data as specified in [Initializing Web Apps]
+            ///
+            /// [Initializing Web Apps]: /bots/webapps#initializing-mini-apps
             pub web_app_url: Url,
         }
     }

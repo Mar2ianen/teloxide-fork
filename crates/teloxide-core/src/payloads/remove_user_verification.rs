@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{True, UserId};
 
 impl_payload! {
-    /// Removes verification from a user who is currently verified [on behalf of the organization] represented by the bot. Returns _true_ on success.
+    /// Removes verification from a user who is currently verified [on behalf of the organization] represented by the bot. Returns True on success.
     ///
     /// [on behalf of the organization]: https://telegram.org/verify#third-party-verification
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]

@@ -6,27 +6,33 @@ use crate::types::{MessageEntity, ParseMode, ThreadId, True, UserId};
 
 impl_payload! {
     @[validate = crate::requests::validation::validate_send_message_draft]
-    /// Use this method to stream a partial message to a user while the message is being generated. Returns _True_ on success.
+    /// Use this method to stream a partial message to a user while the message is being generated. Note that the streamed draft is ephemeral and acts as a temporary 30-second preview - once the output is finalized, you must call [`SendMessage`] with the complete message to persist it in the user's chat. Returns True on success.
+    ///
+    /// [`SendMessage`]: crate::payloads::SendMessage
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SendMessageDraft (SendMessageDraftSetters) => True {
         required {
             /// Unique identifier for the target private chat
             pub chat_id: UserId,
-            /// Unique identifier of the message draft; must be non-zero
+            /// Unique identifier of the message draft; must be non-zero. Changes to drafts with the same identifier are animated. Otherwise, the draft is replaced without animation.
             pub draft_id: i32,
         }
         optional {
             /// Unique identifier for the target message thread
             pub message_thread_id: ThreadId,
-            /// Text of the message to be sent
+            /// Text of the message to be sent, 0-4096 characters after entities parsing. Pass an empty text to show a “Thinking…” placeholder.
             pub text: String [into],
-            /// Mode for parsing entities in the message text
+            /// Mode for parsing entities in the message text. See [formatting options] for more details.
+            ///
+            /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub parse_mode: ParseMode,
-            /// List of special entities that appear in message text
+            /// A JSON-serialized list of special entities that appear in message text, which can be specified instead of parse_mode
             pub entities: Vec<MessageEntity> [collect],
-            /// Pass True to show the user a button to stop further drafts
+            /// Pass True to show the user a button to stop further drafts. The bot will receive an [`Update`] “stopped_message_generation” if the user presses the button.
+            ///
+            /// [`Update`]: crate::types::Update
             pub can_stop: bool,
-            /// Pass True to keep the draft in the chat when the button is pressed
+            /// Pass True to keep the draft in the chat when the button is pressed. The draft will still disappear after a short time or if the bot sends a message. To fully preserve the partial draft, the bot should send it as a new message.
             pub keep_on_stop: bool,
         }
     }

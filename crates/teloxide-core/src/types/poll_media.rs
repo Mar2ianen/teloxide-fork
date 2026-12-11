@@ -5,6 +5,17 @@ use crate::types::{
     Venue, Video,
 };
 
+/// This object describes a link shown as poll media.
+///
+/// [The official docs](https://core.telegram.org/bots/api#link).
+#[serde_with::skip_serializing_none]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct Link {
+    /// URL of the link.
+    pub url: String,
+}
+
 /// This object describes media attached to a poll description, quiz
 /// explanation, or poll option.
 ///
@@ -16,6 +27,7 @@ pub struct PollMedia {
     pub animation: Option<Animation>,
     pub audio: Option<Audio>,
     pub document: Option<Document>,
+    pub link: Option<Link>,
     pub live_photo: Option<LivePhoto>,
     pub location: Option<Location>,
     pub photo: Option<Vec<PhotoSize>>,
@@ -54,6 +66,7 @@ pub enum InputPollMedia {
 #[allow(clippy::large_enum_variant)]
 pub enum InputPollOptionMedia {
     Animation(crate::types::InputMediaAnimation),
+    Link(crate::types::InputMediaLink),
     LivePhoto(crate::types::InputMediaLivePhoto),
     Location(crate::types::InputMediaLocation),
     Photo(crate::types::InputMediaPhoto),
@@ -176,7 +189,7 @@ impl InputPollOptionMedia {
                 files.extend(media.thumbnail.iter());
                 files.extend(media.cover.iter());
             }
-            Self::Location(_) | Self::Venue(_) => {}
+            Self::Link(_) | Self::Location(_) | Self::Venue(_) => {}
         }
 
         files.into_iter()
@@ -201,7 +214,7 @@ impl InputPollOptionMedia {
                 files.extend(media.thumbnail.iter_mut());
                 files.extend(media.cover.iter_mut());
             }
-            Self::Location(_) | Self::Venue(_) => {}
+            Self::Link(_) | Self::Location(_) | Self::Venue(_) => {}
         }
 
         files.into_iter()

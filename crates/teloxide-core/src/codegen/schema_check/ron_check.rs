@@ -7,7 +7,9 @@ use derive_more::derive::Display;
 enum ApiCheckError {
     #[display("Method `{method}` does not exist in schema.ron")]
     MethodDoesNotExist { method: String },
-    #[display("Method `{method}` exists in schema.ron but is absent from custom_v2.json")]
+    #[display(
+        "Method `{method}` exists in the generated schema but is absent from the check schema"
+    )]
     MethodIsNotChecked { method: String },
     #[display("Method `{method}` does not have `{param}` parameter")]
     ParamDoesNotExist { method: String, param: String },
@@ -56,6 +58,9 @@ enum Exception {
     FieldType { ron_raw_type: String, actual_type: String },
     SiblingParam { param: String },
     Requiredness { method: String, param: String },
+    // Teloxide-synthetic method with no documented HTML source
+    // (sibling *Inline splits, aliases); emitted from override data.
+    SyntheticMethod { method: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -86,6 +91,10 @@ impl Exceptions {
 
     fn is_requiredness_exception(&self, method: String, param: String) -> bool {
         self.exceptions.contains(&Exception::Requiredness { method, param })
+    }
+
+    fn is_synthetic_method_exception(&self, method: String) -> bool {
+        self.exceptions.contains(&Exception::SyntheticMethod { method })
     }
 }
 
@@ -122,8 +131,8 @@ fn check_ron_siblings(
 
     for param in &method.arguments {
         let mut param_name = param.name.clone();
-        escape_kw(&mut param_name); // Converts type to type_. Will think field is missing
-                                    // otherwise.
+        escape_kw(&mut param_name); // Converts type to type_. Will think field
+                                    // is missing otherwise.
 
         // Try to find both parameters
         let maybe_ron_param = find_ron_param_by_name(&param_name, ron_method);
@@ -212,8 +221,8 @@ fn check_ron_siblings_only_one_field(
             param: param.name.clone(),
         });
     } else {
-        // It is in some exceptions. We don't care about optional fields, since its an
-        // exception.
+        // It is in some exceptions. We don't care about optional fields, since
+        // its an exception.
         check_param(ron_param, param, ron_method_name, true, errors, exceptions);
     }
 }
@@ -230,7 +239,8 @@ fn check_ron_params(
         if all_params.contains(&param1) && all_params.contains(&param2) {
             if let Some(ron_param1) = find_ron_param_by_name(param1, ron_method) {
                 if let Some(ron_param2) = find_ron_param_by_name(param2, ron_method) {
-                    // If they arent optional then its like chat_id and user_id in getChatMember
+                    // If they arent optional then its like chat_id and user_id
+                    // in getChatMember
                     if let schema::Type::Option(_) = ron_param1.ty {
                         if let schema::Type::Option(_) = ron_param2.ty {
                             errors.push(ApiCheckError::ParamsShouldBeSiblings {
@@ -310,8 +320,8 @@ fn check_param(
     ron_param: &schema::Param,
     param: &Argument,
     method_name: String,
-    // If it is a method with a sibling, some optional fields could be required in our
-    // schema
+    // If it is a method with a sibling, some optional fields could be required
+    // in our schema
     ignore_optional: bool,
     errors: &mut Vec<ApiCheckError>,
     exceptions: &Exceptions,
@@ -354,8 +364,8 @@ fn check_type(
     errors: &mut Vec<ApiCheckError>,
     exceptions: &Exceptions,
 ) {
-    // Assumes that the ron_type is not Option, since api_type has `required` field
-    // instead
+    // Assumes that the ron_type is not Option, since api_type has `required`
+    // field instead
     assert!(!matches!(ron_type, &schema::Type::Option(_)), "ron_type can't be Option");
 
     // If it matches, do nothing
@@ -376,7 +386,8 @@ fn check_type(
                 schema::Type::u16 => (u16::MIN as i64, u16::MAX as i64),
                 schema::Type::u32 => (u32::MIN as i64, u32::MAX as i64),
                 schema::Type::u64 => (u64::MIN as i64, i64::MAX), // u64::MAX will
-                // overflow. And the TBA will never return something bigger than i64.
+                // overflow. And the TBA will never return something bigger than
+                // i64.
                 schema::Type::i32 => (i32::MIN as i64, i32::MAX as i64),
                 schema::Type::i64 => (i64::MIN, i64::MAX),
                 schema::Type::DateTime => (i64::MIN, i64::MAX),
@@ -446,10 +457,11 @@ mod tests {
         let api_schema = get_api_schema();
         let mut errors = vec![];
 
-        // Here you can set exceptions for fields that don't exist in our schema for
-        // some reason
+        // Here you can set exceptions for fields that don't exist in our schema
+        // for some reason
         let mut exceptions = Exceptions::new(vec![
-            // Legacy combined checking schema field, replaced by link_preview_options.
+            // Legacy combined checking schema field, replaced by
+            // link_preview_options.
             Exception::MethodField {
                 method: "editMessageText".to_owned(),
                 param: "disable_web_page_preview".to_owned(),
@@ -473,7 +485,27 @@ mod tests {
             },
         ]);
 
-        // Some types can be more narrow in teloxide, e.g. `Me` is a subset of `User`
+        // Synthetic teloxide methods with no documented HTML source:
+        // sibling *Inline splits of edit*/setGameScore/stopMessageLiveLocation
+        // plus aliases. Emitted from ron-overrides.json synthetic_methods.
+        for synthetic in [
+            "editMessageCaptionInline",
+            "editMessageLiveLocationInline",
+            "editMessageMediaInline",
+            "editMessageReplyMarkupInline",
+            "editMessageTextInline",
+            "editMessageWidgetDataInline",
+            "getChatMembersCount",
+            "kickChatMember",
+            "sendGiftChat",
+            "setGameScoreInline",
+            "stopMessageLiveLocationInline",
+        ] {
+            exceptions.extend(vec![Exception::SyntheticMethod { method: synthetic.to_owned() }]);
+        }
+
+        // Some types can be more narrow in teloxide, e.g. `Me` is a subset of
+        // `User`
         exceptions.extend(vec![
             Exception::FieldType {
                 ron_raw_type: "ReplyMarkup".to_owned(),
@@ -482,9 +514,9 @@ mod tests {
             Exception::FieldType { ron_raw_type: "Me".to_owned(), actual_type: "User".to_owned() },
         ]);
 
-        // If checker finds that one sibling has that field name, while the other
-        // doesn't, it will consider it normal. To add a one-time exception,
-        // refer to `missing_field_exceptions` argument.
+        // If checker finds that one sibling has that field name, while the
+        // other doesn't, it will consider it normal. To add a one-time
+        // exception, refer to `missing_field_exceptions` argument.
         exceptions.extend(vec![
             Exception::SiblingParam { param: "inline_message_id".to_owned() },
             Exception::SiblingParam { param: "user_id".to_owned() },
@@ -502,7 +534,7 @@ mod tests {
         let ron_version = ron_schema.api_version.ver.clone();
         if api_version != ron_version {
             panic!(
-                "schema.ron is of api version {ron_version}, while the checking schema is \
+                "generated schema is of api version {ron_version}, while the checking schema is \
                  {api_version}. Please update the checking schema."
             );
         }
@@ -510,7 +542,9 @@ mod tests {
         let checked_methods: HashSet<_> =
             api_schema.methods.iter().map(|method| method.name.as_str()).collect();
         for method in &ron_schema.methods {
-            if !checked_methods.contains(method.names.0.as_str()) {
+            if !checked_methods.contains(method.names.0.as_str())
+                && !exceptions.is_synthetic_method_exception(method.names.0.clone())
+            {
                 errors.push(ApiCheckError::MethodIsNotChecked { method: method.names.0.clone() });
             }
         }
@@ -562,8 +596,181 @@ mod tests {
                 errors_string = format!("{errors_string}\n\n{}. {error}", i + 1);
             }
             panic!(
-                "schema.ron does not match the check schema. The errors are:\n\n{errors_string}",
+                "generated schema does not match the check schema. The errors \
+                 are:\n\n{errors_string}",
             );
         }
+    }
+    // ---- Mutation fixtures for historical schema-gate blind spots (#250) ----
+    //
+    // These construct schema/API pairs in memory (independent of the
+    // checked-in schema files) and assert that the intended check
+    // fails — or, where the current IR/tooling deliberately or
+    // accidentally does not represent the constraint, pin that gap
+    // explicitly so fixing it flips the pin.
+
+    fn ron_param(ty: schema::Type) -> schema::Param {
+        schema::Param {
+            name: "p".to_owned(),
+            ty,
+            descr: schema::Doc { md: String::new(), md_links: Default::default() },
+        }
+    }
+
+    fn api_arg(required: bool, kind: Kind) -> Argument {
+        Argument {
+            name: "p".to_owned(),
+            description: String::new(),
+            required,
+            kind: KindWrapper(kind),
+        }
+    }
+
+    fn int_kind(min: Option<i64>, max: Option<i64>) -> Kind {
+        Kind::Integer { default: None, min, max, enumeration: vec![] }
+    }
+
+    fn check_fixture(ron_ty: schema::Type, api_kind: Kind) -> Vec<ApiCheckError> {
+        let mut errors = vec![];
+        check_type(
+            &ron_ty,
+            &api_kind,
+            "p".to_owned(),
+            "m".to_owned(),
+            &mut errors,
+            &Exceptions::new(vec![]),
+        );
+        errors
+    }
+
+    #[test]
+    fn integer_narrowing_that_cannot_represent_documented_range_fails() {
+        // u8 in schema.ron cannot represent an API integer documented
+        // up to 300 (cf. #236-style widening): the gate must reject.
+        let errors = check_fixture(schema::Type::u8, int_kind(None, Some(300)));
+        assert!(matches!(
+            errors.as_slice(),
+            [ApiCheckError::ParamIsTooRestrictive { param_limit: 255, actual_limit: 300, .. }]
+        ));
+        let errors = check_fixture(schema::Type::u8, int_kind(Some(-1), None));
+        assert!(matches!(
+            errors.as_slice(),
+            [ApiCheckError::ParamIsTooRestrictive { param_limit: 0, actual_limit: -1, .. }]
+        ));
+        // i64 covers the documented range: no error.
+        assert!(check_fixture(schema::Type::i64, int_kind(Some(-5), Some(5000))).is_empty());
+        // u32 cannot represent the full i64 range either.
+        let errors = check_fixture(schema::Type::u32, int_kind(None, Some(i64::MAX)));
+        assert!(matches!(
+            errors.as_slice(),
+            [ApiCheckError::ParamIsTooRestrictive {
+                param_limit: 4294967295,
+                actual_limit: i64::MAX,
+                ..
+            }]
+        ));
+    }
+
+    #[test]
+    fn bool_requiredness_mismatch_fails() {
+        let check = |ron_ty: schema::Type, required: bool, default: Option<bool>| {
+            let mut errors = vec![];
+            check_param(
+                &ron_param(ron_ty),
+                &api_arg(required, Kind::Bool { default }),
+                "m".to_owned(),
+                false,
+                &mut errors,
+                &Exceptions::new(vec![]),
+            );
+            errors
+        };
+        let optional_bool = || schema::Type::Option(Box::new(schema::Type::bool));
+        let errors = check(optional_bool(), true, None);
+        assert!(matches!(errors.as_slice(), [ApiCheckError::ParamIsNotOptional { .. }]));
+        for default in [None, Some(false), Some(true)] {
+            let errors = check(schema::Type::bool, false, default);
+            assert!(matches!(errors.as_slice(), [ApiCheckError::ParamIsNotRequired { .. }]));
+            assert!(check(optional_bool(), false, default).is_empty());
+        }
+        assert!(check(schema::Type::bool, true, None).is_empty());
+    }
+
+    #[test]
+    fn true_literal_does_not_match_unrestricted_bool() {
+        // ron `True` against an unrestricted Boolean must fail; against
+        // Bool{default: Some(true)} (the literal-true wire shape) it passes.
+        let errors = check_fixture(schema::Type::True, Kind::Bool { default: None });
+        assert!(matches!(errors.as_slice(), [ApiCheckError::ParamTyDoesNotMatch { .. }]));
+        let errors = check_fixture(schema::Type::True, Kind::Bool { default: Some(false) });
+        assert!(matches!(errors.as_slice(), [ApiCheckError::ParamTyDoesNotMatch { .. }]));
+        assert!(check_fixture(schema::Type::True, Kind::Bool { default: Some(true) }).is_empty());
+        // Deliberate widening exception: ron `bool` against the
+        // literal-true API shape is accepted (bool also admits false at
+        // runtime; schema derivation alone cannot distinguish). Pinned
+        // so tightening this later is a conscious change.
+        assert!(check_fixture(schema::Type::bool, Kind::Bool { default: Some(true) }).is_empty());
+    }
+
+    #[test]
+    fn true_wire_contract_distinguishes_literal_and_bool() {
+        use crate::types::True;
+
+        assert_eq!(serde_json::from_str::<True>("true").unwrap(), True);
+        assert_eq!(serde_json::to_string(&True).unwrap(), "true");
+        assert!(serde_json::from_str::<True>("false").is_err());
+        assert!(!serde_json::from_str::<bool>("false").unwrap());
+    }
+
+    #[test]
+    fn string_enumeration_loss_is_currently_unrepresentable_pin() {
+        // KNOWN GAP (#250 item 4): `schema::Type` has no enum
+        // representation, so losing a documented string enumeration
+        // alternative cannot be detected by ron_check today. This pin
+        // asserts current behavior; adding enum representation to the
+        // IR must flip it to an error assertion.
+        let errors = check_fixture(
+            schema::Type::String,
+            Kind::String {
+                default: None,
+                min_len: None,
+                max_len: None,
+                enumeration: vec!["a".to_owned(), "b".to_owned()],
+            },
+        );
+        assert!(errors.is_empty(), "gap pin: string enumeration is not compared: {errors:?}");
+    }
+
+    #[test]
+    fn union_arms_are_deliberate_exceptions() {
+        // ron RawTy types (e.g. Recipient) intentionally stand in for
+        // API AnyOf unions, and ron True stands in for True-or-Message
+        // unions (editMessageMedia-style): both are accepted by design.
+        let any_of = Kind::AnyOf {
+            any_of: vec![
+                KindWrapper(Kind::Integer {
+                    default: None,
+                    min: None,
+                    max: None,
+                    enumeration: vec![],
+                }),
+                KindWrapper(Kind::String {
+                    default: None,
+                    min_len: None,
+                    max_len: None,
+                    enumeration: vec![],
+                }),
+            ],
+        };
+        assert!(
+            check_fixture(schema::Type::RawTy("Recipient".to_owned()), any_of.clone()).is_empty()
+        );
+        let true_or_message = Kind::AnyOf {
+            any_of: vec![
+                KindWrapper(Kind::Bool { default: Some(true) }),
+                KindWrapper(Kind::Reference { reference: "Message".to_owned() }),
+            ],
+        };
+        assert!(check_fixture(schema::Type::True, true_or_message).is_empty());
     }
 }

@@ -5,7 +5,9 @@ use serde::Serialize;
 use crate::types::StickerSet;
 
 impl_payload! {
-    /// Use this method to get a sticker set. On success, a StickerSet object is returned.
+    /// Use this method to get a sticker set. On success, a [`StickerSet`] object is returned.
+    ///
+    /// [`StickerSet`]: crate::types::StickerSet
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetStickerSet (GetStickerSetSetters) => StickerSet {
         required {

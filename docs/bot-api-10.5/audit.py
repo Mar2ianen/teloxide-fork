@@ -97,7 +97,7 @@ def read_inputs():
     parser = Tables()
     parser.feed(raw.decode())
     parser.close()
-    schema = json.loads((ROOT / "crates/teloxide-core/custom_v2.json").read_text())
+    schema = json.loads((ROOT / "tools/bot-api-dom/legacy/custom_v2.json").read_text())
     if schema["version"] != {"major": 10, "minor": 5, "patch": 0}:
         raise ValueError("the Rust schema check does not target Bot API 10.5")
     return parser, schema, source["sha256"]

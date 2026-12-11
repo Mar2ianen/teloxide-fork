@@ -127,7 +127,7 @@ pub struct PollOption {
 
     /// Unique identifier of the option, persistent on option addition and
     /// deletion.
-    pub persistent_id: Option<String>,
+    pub persistent_id: String,
 
     /// Media added to the poll option.
     pub media: Option<PollMedia>,
@@ -185,22 +185,27 @@ mod tests {
             "options": [
                 {
                     "text": "1",
+                    "persistent_id": "pid",
                     "voter_count": 1
                 },
                 {
                     "text": "2",
+                    "persistent_id": "pid",
                     "voter_count": 0
                 },
                 {
                     "text": "3",
+                    "persistent_id": "pid",
                     "voter_count": 0
                 },
                 {
                     "text": "4",
+                    "persistent_id": "pid",
                     "voter_count": 0
                 },
                 {
                     "text": "5",
+                    "persistent_id": "pid",
                     "voter_count": 0
                 }
             ],
@@ -225,17 +230,20 @@ mod tests {
             "options": [
                 {
                     "text": "a",
+                    "persistent_id": "pid",
                     "text_entities": [mention(21)],
                     "voter_count": 0,
                     "added_by_user": user(22)
                 },
                 {
                     "text": "b",
+                    "persistent_id": "pid",
                     "voter_count": 0,
                     "added_by_user": user(22)
                 },
                 {
                     "text": "c",
+                    "persistent_id": "pid",
                     "text_entities": [
                         { "type": "custom_emoji", "offset": 0, "length": 1, "custom_emoji_id": "7" }
                     ],
@@ -272,7 +280,7 @@ mod tests {
         let poll: Poll = serde_json::from_value(serde_json::json!({
             "id": "1",
             "question": "q",
-            "options": [{ "text": "a", "voter_count": 0 }],
+            "options": [{ "text": "a", "persistent_id": "pid", "voter_count": 0 }],
             "is_closed": false,
             "total_voter_count": 0,
             "is_anonymous": true,

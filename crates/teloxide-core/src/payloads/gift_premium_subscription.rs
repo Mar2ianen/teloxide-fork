@@ -9,7 +9,7 @@ impl_payload! {
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GiftPremiumSubscription (GiftPremiumSubscriptionSetters) => True {
         required {
-            /// Unique identifier of the target user
+            /// Unique identifier of the target user who will receive a Telegram Premium subscription
             pub user_id: UserId,
             /// Number of months the Telegram Premium subscription will be active for the user; must be one of 3, 6, or 12
             pub month_count: u8,
@@ -19,13 +19,11 @@ impl_payload! {
         optional {
             /// Text that will be shown along with the service message about the subscription; 0-128 characters
             pub text: String [into],
-            /// Mode for parsing entities in the text. See [formatting options] for more details. Entities other than “bold”, “italic”, “underline”, “strikethrough”, “spoiler”, and “custom_emoji” are ignored.
+            /// Mode for parsing entities in the text. See [formatting options] for more details. Entities other than “bold”, “italic”, “underline”, “strikethrough”, “spoiler”, “custom_emoji”, and “date_time” are ignored.
             ///
             /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub text_parse_mode: ParseMode,
-            /// List of special entities that appear in the gift text. It can be specified instead of `text_parse_mode`. See [formatting options] for more details. Entities other than “bold”, “italic”, “underline”, “strikethrough”, “spoiler”, and “custom_emoji” are ignored.
-            ///
-            /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
+            /// A JSON-serialized list of special entities that appear in the gift text. It can be specified instead of text_parse_mode. Entities other than “bold”, “italic”, “underline”, “strikethrough”, “spoiler”, “custom_emoji”, and “date_time” are ignored.
             pub text_entities: Vec<MessageEntity> [collect],
         }
     }

@@ -40,6 +40,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Raise MSRV from Rust 1.85 to 1.88; cap `takecell <0.1.2` and
   `uuid <1.27` (newer releases require Rust 1.96/1.89) so fresh
   downstream resolution stays within the declared MSRV (#120).
+- Raise workspace MSRV from Rust 1.88 to 1.94, required by the sqlx 0.9
+  upgrade in the sibling `teloxide` crate; `proptest` is uncapped to the
+  1.x line (1.12 requires Rust 1.88).
 - [**BC**] `SuggestedPostPaid::amount` is now `Option<i64>` instead of
   `Option<u32>`, matching the documented nanotoncoin range up to 10^13. Valid
   payments above `u32::MAX` no longer fail to decode; struct literals and code

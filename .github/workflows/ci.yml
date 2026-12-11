@@ -28,14 +28,14 @@ env:
   # - crates/teloxide-core/src/codegen.rs
   # - rust-toolchain.toml
   # - below in the test matrix
-  rust_nightly: nightly-2025-06-12
+  rust_nightly: nightly-2026-04-01
   # When updating this, also update:
   # - **/README.md
   # - **/src/lib.rs
   # - down below in a matrix
   # - `Cargo.toml`
   # - **/CHANGELOG.md
-  rust_msrv: 1.88.0
+  rust_msrv: 1.94.0
 
   CI: 1
 
@@ -157,10 +157,10 @@ jobs:
             toolchain: beta
             features: "--features full"
           - rust: nightly
-            toolchain: nightly-2025-06-12
+            toolchain: nightly-2026-04-01
             features: "--features full nightly"
           - rust: msrv
-            toolchain: 1.88.0
+            toolchain: 1.94.0
             features: "--features full"
 
     steps:

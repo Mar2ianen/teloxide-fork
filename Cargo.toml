@@ -7,7 +7,7 @@ resolver = "2"
 # MSRV (minimal supported Rust version).
 # Raised from 1.85: fresh downstream resolution on 1.85 selects
 # transitive releases requiring newer compilers (see #120 audit).
-rust-version = "1.88"
+rust-version = "1.94"
 edition = "2021"
 
 license = "MIT"

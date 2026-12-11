@@ -31,6 +31,12 @@ mod turso_v2;
 #[cfg(feature = "turso-storage")]
 pub use turso_v2::TursoKvStorage;
 
+#[cfg(feature = "redis-storage")]
+mod redis_v2;
+
+#[cfg(feature = "redis-storage")]
+pub use redis_v2::RedisKvStorage;
+
 #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
 mod postgres_storage;
 

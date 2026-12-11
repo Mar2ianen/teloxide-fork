@@ -69,6 +69,8 @@ impl<'de> Deserialize<'de> for KeyboardButton {
                 let mut icon_custom_emoji_id: Option<CustomEmojiId> = None;
                 let mut style: Option<String> = None;
                 let mut request_entries: Vec<(String, serde_json::Value)> = Vec::new();
+                let mut seen_request_keys: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
 
                 while let Some(key) = map.next_key::<String>()? {
                     match key.as_str() {
@@ -97,6 +99,12 @@ impl<'de> Deserialize<'de> for KeyboardButton {
                         | "request_managed_bot"
                         | "request_poll"
                         | "web_app" => {
+                            // Duplicated request_* keys are an error, not
+                            // last-wins (#546 review): the derived
+                            // flatten-Option previously deduped silently.
+                            if !seen_request_keys.insert(key.clone()) {
+                                return Err(de::Error::custom(format!("duplicate field `{key}`")));
+                            }
                             request_entries.push((key, map.next_value()?));
                         }
                         _ => {
@@ -425,6 +433,14 @@ mod tests {
     fn absent_request_still_decodes_as_none() {
         let button: KeyboardButton = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
         assert_eq!(button.request, None);
+    }
+
+    #[test]
+    fn duplicate_request_keys_error() {
+        assert!(serde_json::from_str::<KeyboardButton>(
+            r#"{"text":"hi","request_contact":true,"request_contact":true}"#
+        )
+        .is_err());
     }
 
     #[test]

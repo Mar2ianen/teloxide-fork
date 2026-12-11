@@ -15,19 +15,33 @@ pub enum InMemStorageError {
 
 /// A dialogue storage based on [`std::collections::HashMap`].
 ///
-/// ## Note
-/// All your dialogues will be lost after you restart your bot. If you need to
-/// store them somewhere on a drive, you should use e.g.
-/// [`super::SqliteStorage`] or implement your own.
+/// Each chat id has its own entry lock: the global map lock is only held
+/// to look up or insert the entry itself, never while running
+/// user-defined `Clone`/`Drop` code for a dialogue. A slow or blocking
+/// `Clone` therefore stalls only its own chat id, not unrelated keys
+/// (#187). Snapshot semantics are unchanged: a read clones the value
+/// that was current under that entry's lock, and updates replace the
+/// entry value atomically under the same lock. Note that a `Clone`
+/// implementation must still not re-enter the *same* chat id's dialogue
+/// operation from within `clone()`.
 #[derive(Debug)]
 pub struct InMemStorage<D> {
-    map: Mutex<HashMap<ChatId, D>>,
+    map: Mutex<HashMap<ChatId, Arc<Mutex<Option<D>>>>>,
 }
 
 impl<S> InMemStorage<S> {
     #[must_use]
     pub fn new() -> Arc<Self> {
         Arc::new(Self { map: Mutex::new(HashMap::new()) })
+    }
+
+    async fn entry(&self, chat_id: ChatId) -> Arc<Mutex<Option<S>>> {
+        use std::collections::hash_map::Entry;
+        let mut map = self.map.lock().await;
+        match map.entry(chat_id) {
+            Entry::Occupied(entry) => entry.get().clone(),
+            Entry::Vacant(entry) => entry.insert(Arc::new(Mutex::new(None))).clone(),
+        }
     }
 }
 
@@ -47,7 +61,12 @@ where
     {
         Box::pin(async move {
             let removed = self.map.lock().await.remove(&chat_id);
-            removed.map_or(Err(InMemStorageError::DialogueNotFound), |_| Ok(()))
+            // The entry (and the dialogue inside it, on last reference)
+            // drops here, after the map lock has been released.
+            match removed {
+                Some(_) => Ok(()),
+                None => Err(InMemStorageError::DialogueNotFound),
+            }
         })
     }
 
@@ -60,8 +79,12 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            // User-defined Drop should not run while holding the storage lock.
-            let replaced = self.map.lock().await.insert(chat_id, dialogue);
+            let entry = self.entry(chat_id).await;
+            let replaced = {
+                let mut slot = entry.lock().await;
+                slot.replace(dialogue)
+            };
+            // User-defined Drop runs after the entry lock is released.
             drop(replaced);
             Ok(())
         })
@@ -71,7 +94,16 @@ where
         self: Arc<Self>,
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
-        Box::pin(async move { Ok(self.map.lock().await.get(&chat_id).map(ToOwned::to_owned)) })
+        Box::pin(async move {
+            let entry = { self.map.lock().await.get(&chat_id).cloned() };
+            let Some(entry) = entry else {
+                return Ok(None);
+            };
+            // Clone under only this entry's lock: unrelated chat ids
+            // keep making progress while a slow user `Clone` runs.
+            let cloned = entry.lock().await.clone();
+            Ok(cloned)
+        })
     }
 }
 
@@ -89,17 +121,18 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
+            let entry = self.entry(chat_id).await;
             let inserted = {
-                use std::collections::hash_map::Entry;
-                let mut map = self.map.lock().await;
-                match map.entry(chat_id) {
-                    Entry::Vacant(entry) => {
-                        entry.insert(dialogue);
-                        true
-                    }
-                    Entry::Occupied(_) => false,
+                let mut slot = entry.lock().await;
+                if slot.is_none() {
+                    *slot = Some(dialogue);
+                    true
+                } else {
+                    false
                 }
             };
+            // On rejection the candidate drops here, after the entry
+            // lock has been released.
             Ok(inserted)
         })
     }
@@ -132,7 +165,13 @@ mod tests {
             if let Some(storage) = self.storage.upgrade() {
                 let state = match storage.map.try_lock() {
                     Ok(map) => match map.get(&self.chat) {
-                        Some(current) => Observation::Present(current.revision),
+                        Some(entry) => match entry.try_lock() {
+                            Ok(slot) => match &*slot {
+                                Some(current) => Observation::Present(current.revision),
+                                None => Observation::Removed,
+                            },
+                            Err(_) => Observation::Locked,
+                        },
                         None => Observation::Removed,
                     },
                     Err(_) => Observation::Locked,
@@ -170,7 +209,10 @@ mod tests {
 
         assert_eq!(*old_drop.lock().unwrap(), Observation::Present(2));
         assert_eq!(*new_drop.lock().unwrap(), Observation::NotDropped);
-        assert!(Arc::ptr_eq(&storage.map.lock().await[&chat].observed, &new_drop));
+        assert!(Arc::ptr_eq(
+            &storage.map.lock().await[&chat].lock().await.as_ref().unwrap().observed,
+            &new_drop
+        ));
     }
 
     #[tokio::test]
@@ -204,6 +246,64 @@ mod tests {
 
         assert_eq!(*rejected_drop.lock().unwrap(), Observation::Present(1));
         assert_eq!(*stored_drop.lock().unwrap(), Observation::NotDropped);
-        assert!(Arc::ptr_eq(&storage.map.lock().await[&chat].observed, &stored_drop));
+        assert!(Arc::ptr_eq(
+            &storage.map.lock().await[&chat].lock().await.as_ref().unwrap().observed,
+            &stored_drop
+        ));
+    }
+    /// A dialogue whose `Clone` blocks until released, so tests can
+    /// observe whether an unrelated chat id can progress meanwhile.
+    type CloneGate =
+        Arc<(ProbeMutex<Option<std::sync::mpsc::Receiver<()>>>, std::sync::mpsc::Sender<()>)>;
+
+    #[derive(Debug)]
+    struct BlockingClone {
+        value: u8,
+        gate: CloneGate,
+    }
+
+    impl Clone for BlockingClone {
+        fn clone(&self) -> Self {
+            if let Some(tx) = self.gate.0.lock().unwrap().as_ref().map(|_| self.gate.1.clone()) {
+                let _ = tx.send(());
+            }
+            if let Some(rx) = self.gate.0.lock().unwrap().as_ref() {
+                let _ = rx.recv_timeout(std::time::Duration::from_secs(10));
+            }
+            Self { value: self.value, gate: Arc::clone(&self.gate) }
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn slow_clone_blocks_only_its_own_chat_id() {
+        let storage = InMemStorage::<BlockingClone>::new();
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+        let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+        let gate = Arc::new((ProbeMutex::new(Some(release_rx)), entered_tx.clone()));
+        let slow = BlockingClone { value: 1, gate: Arc::clone(&gate) };
+        let fast =
+            BlockingClone { value: 2, gate: Arc::new((ProbeMutex::new(None), entered_tx.clone())) };
+
+        storage.clone().update_dialogue(ChatId(1), slow).await.unwrap();
+        storage.clone().update_dialogue(ChatId(2), fast).await.unwrap();
+
+        let blocked_get = {
+            let storage = Arc::clone(&storage);
+            tokio::spawn(async move { storage.get_dialogue(ChatId(1)).await })
+        };
+        // Wait until the clone of chat 1's dialogue is actually running.
+        entered_rx.recv_timeout(std::time::Duration::from_secs(5)).expect("clone entered");
+
+        // An unrelated chat id progresses despite the blocked clone.
+        let other = tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            storage.clone().get_dialogue(ChatId(2)),
+        )
+        .await
+        .expect("unrelated chat id must not block behind another key's clone");
+        assert_eq!(other.unwrap().unwrap().value, 2);
+
+        release_tx.send(()).unwrap();
+        assert_eq!(blocked_get.await.unwrap().unwrap().unwrap().value, 1);
     }
 }

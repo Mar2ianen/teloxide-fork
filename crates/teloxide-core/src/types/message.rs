@@ -5368,6 +5368,31 @@ mod nesting_depth_tests {
     }
 
     #[test]
+    fn nesting_depth_boundary_is_exact() {
+        // 15 wraps = 16 nested Messages: parses. 16 wraps = 17: Err.
+        assert!(parse_on_small_stack(nested_reply_json(15)).is_ok());
+        assert!(parse_on_small_stack(nested_reply_json(16)).is_err());
+    }
+
+    #[test]
+    fn depth_counter_resets_after_error_on_same_thread() {
+        // After a depth Err, the thread-local counter must be
+        // restored (drop guard), so a subsequent shallow parse on
+        // the same thread still succeeds (#559 review).
+        let deep = nested_reply_json(60);
+        let shallow = nested_reply_json(2);
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || {
+                let deep_result = serde_json::from_str::<Message>(&deep);
+                let shallow_result = serde_json::from_str::<Message>(&shallow);
+                (deep_result.is_err(), shallow_result.is_ok())
+            })
+            .expect("spawn parse thread");
+        assert_eq!(handle.join().expect("parse thread must not panic"), (true, true));
+    }
+
+    #[test]
     fn shallow_reply_chain_still_parses_on_small_stack() {
         let parsed = parse_on_small_stack(nested_reply_json(2)).expect("depth 2 parses");
         assert!(parsed.reply_to_message().is_some());

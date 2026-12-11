@@ -23,6 +23,8 @@ categories = ["api-bindings", "asynchronous"]
 default = ["native-tls"]
 
 rustls = ["reqwest/rustls"]
+# Compatibility alias: this reqwest 0.13 feature already verifies against
+# platform native roots via rustls-platform-verifier.
 rustls-native-roots = ["reqwest/rustls"]
 native-tls = ["reqwest/native-tls"]
 

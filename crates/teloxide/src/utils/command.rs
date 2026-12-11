@@ -45,6 +45,23 @@
 //! assert_eq!(args, vec!["3", "hours"]);
 //! ```
 //!
+//! `#[command(...)]` on a field, and empty `#[command()]`, are
+//! rejected instead of being silently ignored (#536):
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { Variant(#[command(rename = "zzz")] String) }
+//! ```
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command()] Empty }
+//! ```
+//!
 //! See [examples/admin] as a more complicated examples.
 //!
 //! [examples/admin]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/admin.rs

@@ -182,32 +182,9 @@ fn parser_with_separator<'a>(
         }
     };
 
-    // `"".split(sep)` yields one empty token, which would parse the
-    // first field from `""` (IncorrectFormat, or Ok("") for String)
-    // instead of reporting the arity error (#537). Treat empty input
-    // as zero arguments when at least one field is expected.
-    let empty_check = if expected > 0 {
-        quote! {
-            if #input.is_empty() {
-                return ::std::result::Result::Err(
-                    #crate_path::utils::command::ParseError::TooFewArguments {
-                        expected: #expected,
-                        found: 0,
-                        message: ::std::fmt::format(::std::format_args!(
-                            "Expected but not found arg number {}", 1,
-                        )),
-                    },
-                );
-            }
-        }
-    } else {
-        quote! {}
-    };
-
-    let res = quote! {
+    let parse = quote! {
         (
             |#input: ::std::string::String| {
-                #empty_check
                 let mut #split = #input.split(#separator);
 
                 let #result = #res;
@@ -224,5 +201,23 @@ fn parser_with_separator<'a>(
         )
     };
 
-    res
+    // Keep the original tokenization and run the original parser once.
+    // FromStr (including through aliases) can legitimately accept "".
+    quote! {
+        (
+            |#input: ::std::string::String| {
+                let #value = #input.is_empty();
+                let #result = #parse(#input);
+                if #value {
+                    #result.map_err(|_| #crate_path::utils::command::ParseError::TooFewArguments {
+                        expected: #expected,
+                        found: 0,
+                        message: ::std::string::String::from("Expected but not found arg number 1"),
+                    })
+                } else {
+                    #result
+                }
+            }
+        )
+    }
 }

@@ -13,7 +13,9 @@
 //!   and change nothing, and sub-second ordering is collapsed to the
 //!   one-second grid;
 //! - the consumer encodes instance+chat isolation into `Scope` and
-//!   subject uniqueness into `subject`; this layer cannot enforce it;
+//!   subject uniqueness into `subject`; this layer cannot enforce it.
+//!   Subjects/detectors must fit the V2 key budget (<= 512 bytes, no
+//!   control characters); violations surface as `InvalidKey` per call;
 //! - stored state with an unknown `state_version`, a configuration
 //!   mismatch (tau/minimum weight/window/capacity), or a record that
 //!   fails structural validation is an error, never silently reset;
@@ -47,7 +49,7 @@ pub enum ReputationError {
     Ewma(EwmaError),
     Window(WindowError),
     InvalidStateVersion(u32),
-    /// Stored tau/window/capacity disagrees with the configured one.
+    /// Stored tau/minimum-weight/window/capacity disagrees with config.
     IncompatibleState,
     /// Stored bytes do not decode, or decode into a state violating the
     /// primitive invariants (permanently poisoned record; retrying the
@@ -168,11 +170,6 @@ where
         scope: Scope,
         config: ReputationConfig,
     ) -> Result<Self, ReputationError> {
-        if !VersionedStorage::capabilities(&*storage).versioned_cas {
-            return Err(ReputationError::Storage(StorageError::Unsupported(
-                "backend does not support versioned CAS",
-            )));
-        }
         if config.tau_micros == 0 {
             return Err(ReputationError::InvalidConfig(
                 "tau_micros must be positive",
@@ -192,6 +189,11 @@ where
             return Err(ReputationError::InvalidConfig(
                 "window_capacity must be positive",
             ));
+        }
+        if !VersionedStorage::capabilities(&*storage).versioned_cas {
+            return Err(ReputationError::Storage(StorageError::Unsupported(
+                "backend does not support versioned CAS",
+            )));
         }
         Ok(Self {
             storage,
@@ -352,7 +354,9 @@ where
         }
     }
 
-    /// Removes the stored reputation for `subject` (idempotent).
+    /// Removes the stored reputation for `subject` (idempotent). Race:
+    /// an in-flight observe may re-insert after the clear returns (see
+    /// `clear_window`); clear between deliveries.
     pub async fn clear_reputation(&self, subject: &str) -> Result<(), ReputationError> {
         let key = self.reputation_key(subject)?;
         self.storage.remove(&key).await?;
@@ -803,11 +807,13 @@ mod tests {
     async fn concurrent_writers_same_subject_all_apply() {
         let store = std::sync::Arc::new(store());
         let mut handles = Vec::new();
-        for _ in 0..16 {
+        for i in 0..16 {
             let store = store.clone();
             handles.push(tokio::spawn(async move {
+                // Distinct values at equal weight: any lost update moves
+                // the mean off the exact average 7.5.
                 store
-                    .observe_reputation("u1", 1.0, 1.0, 1_700_000_000)
+                    .observe_reputation("u1", i as f64, 1.0, 1_700_000_000)
                     .await
             }));
         }
@@ -819,7 +825,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        assert!((mean - 1.0).abs() < 1e-9, "mean={mean}");
+        assert!((mean - 7.5).abs() < 1e-9, "mean={mean} (lost update?)");
     }
 
     #[tokio::test]

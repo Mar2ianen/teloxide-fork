@@ -93,20 +93,6 @@ CREATE TABLE IF NOT EXISTS teloxide_storage_v2_leases (
         Ok(Arc::new(Self { pool }))
     }
 
-    async fn read_row(
-        &self,
-        key: &ScopedKey,
-    ) -> Result<Option<(Option<Vec<u8>>, i64)>, StorageError> {
-        let row = sqlx::query(
-            "SELECT value, version FROM teloxide_storage_v2 WHERE scope = ? AND key = ?",
-        )
-        .bind(key.scope().as_str())
-        .bind(key.key())
-        .fetch_optional(&self.pool)
-        .await
-        .map_err(backend_err)?;
-        Ok(row.map(|r| (r.get::<Option<Vec<u8>>, _>(0), r.get::<i64, _>(1))))
-    }
 }
 
 impl KvStorage for SqliteKvStorage {

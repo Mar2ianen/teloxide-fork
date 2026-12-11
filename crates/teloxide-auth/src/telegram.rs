@@ -221,10 +221,19 @@ pub fn verify_init_data(
 
 /// Stateful Login-widget verifier (token + freshness policy bound at
 /// construction; empty tokens are rejected).
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct TelegramWidgetVerifier {
     bot_token: String,
     max_age_seconds: i64,
+}
+
+impl std::fmt::Debug for TelegramWidgetVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TelegramWidgetVerifier")
+            .field("bot_token", &"<redacted>")
+            .field("max_age_seconds", &self.max_age_seconds)
+            .finish()
+    }
 }
 
 impl TelegramWidgetVerifier {
@@ -250,10 +259,19 @@ impl crate::identity::IdentityProvider<LoginWidget> for TelegramWidgetVerifier {
 }
 
 /// Stateful Mini App `initData` verifier.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct MiniAppVerifier {
     bot_token: String,
     max_age_seconds: i64,
+}
+
+impl std::fmt::Debug for MiniAppVerifier {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MiniAppVerifier")
+            .field("bot_token", &"<redacted>")
+            .field("max_age_seconds", &self.max_age_seconds)
+            .finish()
+    }
 }
 
 impl MiniAppVerifier {
@@ -369,6 +387,19 @@ mod tests {
         assert_eq!(identity.provider, "telegram-miniapp");
         assert_eq!(identity.subject, "123");
         assert_eq!(identity.display_name.as_deref(), Some("Ada"));
+    }
+
+    #[test]
+    fn verifier_debug_redacts_bot_token() {
+        let verifier = TelegramWidgetVerifier::new("123456:SECRETTOKEN", 300).unwrap();
+        let dbg = format!("{verifier:?}");
+        assert!(!dbg.contains("SECRETTOKEN"), "bot token leaked: {dbg}");
+        let verifier = MiniAppVerifier::new("123456:SECRETTOKEN", 300).unwrap();
+        let dbg = format!("{verifier:?}");
+        assert!(!dbg.contains("SECRETTOKEN"), "bot token leaked: {dbg}");
+        // Empty tokens are rejected at construction, too.
+        assert!(TelegramWidgetVerifier::new("", 300).is_err());
+        assert!(MiniAppVerifier::new("   ", 300).is_err());
     }
 
     #[test]

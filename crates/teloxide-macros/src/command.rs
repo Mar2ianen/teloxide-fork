@@ -53,6 +53,23 @@ impl Command {
             ));
         }
 
+        if let Some((rename_value, rename_span)) = &rename {
+            if rename_value.contains('@') {
+                return Err(compile_error_at(
+                    "`rename` must not contain `@`: it separates the bot name and would make the \
+                     command unreachable",
+                    *rename_span,
+                ));
+            }
+            if rename_value.contains(global_options.command_separator.as_str()) {
+                return Err(compile_error_at(
+                    "`rename` must not contain the command separator: it would make the command \
+                     unreachable",
+                    *rename_span,
+                ));
+            }
+        }
+
         let name = match (rename, rename_rule) {
             (Some((rename, _)), None) => rename,
             (Some(_), Some((_, sp))) => {

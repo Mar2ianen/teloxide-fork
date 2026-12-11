@@ -45,6 +45,45 @@
 //! assert_eq!(args, vec!["3", "hours"]);
 //! ```
 //!
+//! Invalid `rename`/`separator` values are rejected at compile time
+//! (#534): empty names or separators, and renames containing `@` or
+//! the effective command separator, would be unreachable or ambiguous.
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command(rename = "")] Empty }
+//! ```
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command(rename = "a@b")] At }
+//! ```
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command(rename = "foo bar")] Space }
+//! ```
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase", command_separator = "")]
+//! enum Bad { Go }
+//! ```
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase", parse_with = "split", separator = "")]
+//! enum Bad { Pair(String, String) }
+//! ```
+//!
 //! See [examples/admin] as a more complicated examples.
 //!
 //! [examples/admin]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/admin.rs

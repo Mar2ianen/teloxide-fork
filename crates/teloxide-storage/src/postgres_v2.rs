@@ -37,6 +37,17 @@ impl PostgresKvStorage {
     pub async fn open(database_url: &str) -> Result<Arc<Self>, StorageError> {
         let pool = PgPoolOptions::new().connect(database_url).await.map_err(backend_err)?;
         let mut migration = pool.begin().await.map_err(backend_err)?;
+        // Serialize schema installation across concurrent open() calls:
+        // two transactions racing CREATE TABLE IF NOT EXISTS can both pass
+        // the existence check and one dies on pg_type_typname_nsp_index
+        // (23505). The transaction-scoped advisory lock makes the second
+        // migrator wait, then observe the finished schema.
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtext('teloxide-storage-v2-schema-v1')::bigint)",
+        )
+        .execute(&mut *migration)
+        .await
+        .map_err(backend_err)?;
         sqlx::query(
             "
 CREATE TABLE IF NOT EXISTS teloxide_storage_v2 (

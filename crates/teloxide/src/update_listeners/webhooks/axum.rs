@@ -13,6 +13,17 @@ use crate::{
     update_listeners::{webhooks::Options, UpdateListener},
 };
 
+/// Default maximum number of accepted updates waiting in the Axum webhook
+/// queue.
+pub const DEFAULT_QUEUE_CAPACITY: usize = 256;
+
+fn validate_queue_capacity(capacity: usize) {
+    assert!(
+        (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity),
+        "webhook queue capacity must be in 1..=tokio::sync::Semaphore::MAX_PERMITS"
+    );
+}
+
 /// Webhook implementation based on the [mod@axum] framework.
 ///
 /// This function does all the work necessary for webhook to work, it:
@@ -45,7 +56,8 @@ use crate::{
 /// ## See also
 ///
 /// [`axum_to_router`] and [`axum_no_setup`] for lower-level versions of this
-/// function.
+/// function. This entry point uses [`DEFAULT_QUEUE_CAPACITY`]; see
+/// [`axum_with_queue_capacity`] to override it.
 pub async fn axum<R>(
     bot: R,
     options: Options,
@@ -54,6 +66,25 @@ where
     R: Requester + Send + 'static,
     <R as Requester>::DeleteWebhook: Send,
 {
+    axum_with_queue_capacity(bot, options, DEFAULT_QUEUE_CAPACITY).await
+}
+
+/// Like [`axum`], but sets the maximum number of updates waiting in the queue.
+///
+/// ## Panics
+///
+/// Panics before binding or registering if `capacity` is outside
+/// `1..=tokio::sync::Semaphore::MAX_PERMITS`. Binding failures also panic.
+pub async fn axum_with_queue_capacity<R>(
+    bot: R,
+    options: Options,
+    capacity: usize,
+) -> Result<impl UpdateListener<Err = Infallible>, R::Err>
+where
+    R: Requester + Send + 'static,
+    <R as Requester>::DeleteWebhook: Send,
+{
+    validate_queue_capacity(capacity);
     let Options { address, .. } = options;
 
     // Bind *before* registering the webhook: otherwise, on a bind failure,
@@ -63,19 +94,21 @@ where
     let tcp_listener =
         tokio::net::TcpListener::bind(address).await.expect("Couldn't bind to the address");
 
-    axum_with_listener(bot, options, tcp_listener).await
+    axum_with_listener(bot, options, tcp_listener, capacity).await
 }
 
 async fn axum_with_listener<R>(
     bot: R,
     options: Options,
     tcp_listener: tokio::net::TcpListener,
+    capacity: usize,
 ) -> Result<impl UpdateListener<Err = Infallible>, R::Err>
 where
     R: Requester + Send + 'static,
     <R as Requester>::DeleteWebhook: Send,
 {
-    let (mut update_listener, stop_flag, app) = axum_to_router(bot, options).await?;
+    let (mut update_listener, stop_flag, app) =
+        axum_to_router_with_queue_capacity(bot, options, capacity).await?;
     let stop_token = update_listener.stop_token();
 
     tokio::spawn(async move {
@@ -137,10 +170,33 @@ where
 /// ## See also
 ///
 /// [`fn@axum`] for higher-level and [`axum_no_setup`] for lower-level
-/// versions of this function.
+/// versions of this function. See [`axum_to_router_with_queue_capacity`] to
+/// override [`DEFAULT_QUEUE_CAPACITY`].
 pub async fn axum_to_router<R>(
     bot: R,
+    options: Options,
+) -> Result<
+    (impl UpdateListener<Err = Infallible>, impl Future<Output = ()> + Send, axum::Router),
+    R::Err,
+>
+where
+    R: Requester + Send,
+    <R as Requester>::DeleteWebhook: Send,
+{
+    axum_to_router_with_queue_capacity(bot, options, DEFAULT_QUEUE_CAPACITY).await
+}
+
+/// Like [`axum_to_router`], but sets the maximum number of updates waiting in
+/// the queue.
+///
+/// ## Panics
+///
+/// Panics before webhook registration if `capacity` is outside
+/// `1..=tokio::sync::Semaphore::MAX_PERMITS`.
+pub async fn axum_to_router_with_queue_capacity<R>(
+    bot: R,
     mut options: Options,
+    capacity: usize,
 ) -> Result<
     (impl UpdateListener<Err = Infallible>, impl Future<Output = ()> + Send, axum::Router),
     R::Err,
@@ -152,9 +208,10 @@ where
     use crate::{requests::Request, update_listeners::webhooks::setup_webhook};
     use futures::FutureExt;
 
+    validate_queue_capacity(capacity);
     setup_webhook(&bot, &mut options).await?;
 
-    let (listener, stop_flag, router) = axum_no_setup(options);
+    let (listener, stop_flag, router) = axum_no_setup_with_queue_capacity(options, capacity);
 
     let stop_flag = stop_flag.then(move |()| async move {
         // This assignment is needed to not require `R: Sync` since without it `&bot`
@@ -192,10 +249,15 @@ where
 ///     state.name
 /// }
 ///
-/// let options = Options::new(
-///     "127.0.0.1:8080".parse().unwrap(),
-///     "https://example.com/telegram".parse().unwrap(),
-/// );
+/// let options = Options {
+///     address: "127.0.0.1:8080".parse().unwrap(),
+///     url: "https://example.com/telegram".parse().unwrap(),
+///     path: "/telegram".into(),
+///     certificate: None,
+///     max_connections: None,
+///     drop_pending_updates: false,
+///     secret_token: None,
+/// };
 /// let (_listener, _stop, webhook_router) = axum_no_setup(options);
 /// let app: Router<AppState> = Router::new()
 ///     .route("/health", get(health))
@@ -205,8 +267,11 @@ where
 ///
 /// ## Delivery acknowledgement
 ///
-/// A successful response means an update was accepted into the in-memory
-/// listener queue, not that it was processed or durably stored. A JSON update
+/// A successful response means an update was accepted into the bounded
+/// in-memory listener queue, not that it was processed or durably stored.
+/// When the queue is full the handler returns `503` so Telegram can retry.
+/// This entry point uses [`DEFAULT_QUEUE_CAPACITY`]; to override it, see
+/// [`axum_no_setup_with_queue_capacity`]. A JSON update
 /// that fails typed decoding but has exactly one valid update identifier enters
 /// the queue as [`UpdateKind::Malformed`]. If it cannot be quarantined, the
 /// handler returns `422`; this is a non-acknowledgement and Telegram may retry
@@ -227,15 +292,29 @@ where
 pub fn axum_no_setup(
     options: Options,
 ) -> (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router) {
+    axum_no_setup_with_queue_capacity(options, DEFAULT_QUEUE_CAPACITY)
+}
+
+/// Like [`axum_no_setup`], but sets the maximum number of updates waiting in
+/// the queue.
+///
+/// ## Panics
+///
+/// Panics if `capacity` is outside `1..=tokio::sync::Semaphore::MAX_PERMITS`.
+pub fn axum_no_setup_with_queue_capacity(
+    options: Options,
+    capacity: usize,
+) -> (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router) {
     use crate::{
         stop::{mk_stop_token, StopToken},
         update_listeners::{webhooks::tuple_first_mut, StatefulListener},
     };
     use axum::{response::IntoResponse, routing::post};
-    use tokio_stream::wrappers::UnboundedReceiverStream;
+    use tokio_stream::wrappers::ReceiverStream;
     use tower_http::trace::TraceLayer;
 
-    let (tx, rx): (UpdateSender, _) = mpsc::unbounded_channel();
+    validate_queue_capacity(capacity);
+    let (tx, rx): (UpdateSender, _) = mpsc::channel(capacity);
 
     async fn telegram_request(
         State(WebhookState { secret, flag, mut tx }): State<WebhookState>,
@@ -281,10 +360,20 @@ pub fn axum_no_setup(
             },
         };
 
-        // Acknowledge only after the listener's in-memory queue accepts the update.
-        if let Err(err) = tx.send(Ok(update)) {
-            log::error!("Webhook update receiver is closed, update dropped: {err}");
-            return StatusCode::SERVICE_UNAVAILABLE;
+        // Acknowledge only after the bounded in-memory queue accepts
+        // the update (#538): a full queue (or a closed receiver) is a
+        // non-acknowledgement, so Telegram redelivers instead of this
+        // process retaining an unbounded backlog.
+        match tx.try_send(Ok(update)) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                log::warn!("Webhook update queue is full, update not acknowledged");
+                return StatusCode::SERVICE_UNAVAILABLE;
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                log::error!("Webhook update receiver is closed, update dropped");
+                return StatusCode::SERVICE_UNAVAILABLE;
+            }
         }
 
         StatusCode::OK
@@ -301,7 +390,7 @@ pub fn axum_no_setup(
             secret: options.secret_token,
         });
 
-    let stream = UnboundedReceiverStream::new(rx);
+    let stream = ReceiverStream::new(rx);
 
     // FIXME: this should support `hint_allowed_updates()`
     let listener = StatefulListener::new(
@@ -343,7 +432,7 @@ fn restore_raw_update(update: &mut Update, input: &str) {
     }
 }
 
-type UpdateSender = mpsc::UnboundedSender<Result<Update, std::convert::Infallible>>;
+type UpdateSender = mpsc::Sender<Result<Update, std::convert::Infallible>>;
 type UpdateCSender = ClosableSender<Result<Update, std::convert::Infallible>>;
 
 #[derive(Clone)]
@@ -355,7 +444,7 @@ struct WebhookState {
 
 /// A terrible workaround to drop axum extension
 struct ClosableSender<T> {
-    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::UnboundedSender<T>>>>,
+    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::Sender<T>>>>,
 }
 
 impl<T> Clone for ClosableSender<T> {
@@ -365,11 +454,11 @@ impl<T> Clone for ClosableSender<T> {
 }
 
 impl<T> ClosableSender<T> {
-    fn new(sender: mpsc::UnboundedSender<T>) -> Self {
+    fn new(sender: mpsc::Sender<T>) -> Self {
         Self { origin: std::sync::Arc::new(std::sync::RwLock::new(Some(sender))) }
     }
 
-    fn get(&self) -> Option<mpsc::UnboundedSender<T>> {
+    fn get(&self) -> Option<mpsc::Sender<T>> {
         self.origin.read().unwrap().clone()
     }
 
@@ -570,6 +659,71 @@ mod tests {
                 "unquarantinable update reached listener: {body}"
             );
         }
+    }
+
+    #[test]
+    fn webhook_queue_capacity_validates_both_bounds() {
+        use tokio::sync::Semaphore;
+
+        for capacity in [0, Semaphore::MAX_PERMITS + 1, usize::MAX] {
+            assert!(std::panic::catch_unwind(|| validate_queue_capacity(capacity)).is_err());
+        }
+        validate_queue_capacity(1);
+        validate_queue_capacity(Semaphore::MAX_PERMITS);
+    }
+
+    #[tokio::test]
+    async fn webhook_queue_bound_rejects_with_503_when_full() {
+        use axum::{body::Body, http::Request, Router};
+        use futures::StreamExt;
+        use tower::ServiceExt;
+
+        use crate::update_listeners::AsUpdateStream;
+
+        // #538: with a never-polled consumer, at most `queue_capacity`
+        // updates are accepted (200); the rest get 503 (non-ack), and
+        // the accepted ones are delivered in order once polling starts.
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.com/telegram".parse().unwrap(),
+        );
+        let (mut listener, _stop, router) = axum_no_setup_with_queue_capacity(options, 2);
+        let app: Router = router;
+
+        let request = |update_id: u32| {
+            let body = format!(
+                r#"{{"update_id":{update_id},"message":{{"message_id":1,"date":1700000000,"chat":{{"id":42,"type":"private","first_name":"Fixture"}},"text":"fixture"}}}}"#
+            );
+            Request::post("/telegram").body(Body::from(body)).unwrap()
+        };
+        let mut statuses = Vec::new();
+        for update_id in 1..=4 {
+            statuses.push(app.clone().oneshot(request(update_id)).await.unwrap().status());
+        }
+        assert_eq!(
+            statuses,
+            [
+                StatusCode::OK,
+                StatusCode::OK,
+                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::SERVICE_UNAVAILABLE
+            ]
+        );
+
+        let mut updates = std::pin::pin!(listener.as_stream());
+        let mut next = async || {
+            tokio::time::timeout(std::time::Duration::from_secs(1), updates.next())
+                .await
+                .expect("queued update must be delivered once polling starts")
+                .expect("listener must stay open")
+                .unwrap()
+                .id
+        };
+        assert_eq!(next().await, teloxide_core::types::UpdateId(1));
+        // Retry the first rejected update after one slot is released.
+        assert_eq!(app.oneshot(request(3)).await.unwrap().status(), StatusCode::OK);
+        assert_eq!(next().await, teloxide_core::types::UpdateId(2));
+        assert_eq!(next().await, teloxide_core::types::UpdateId(3));
     }
 
     #[test]

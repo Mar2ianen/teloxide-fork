@@ -6,4 +6,4 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-teloxide = { path = "../../../../teloxide", features = ["macros"] }
+teloxide = { path = "../../../../teloxide", default-features = false, features = ["macros"] }

@@ -20,7 +20,7 @@ fn transitive_only_derive_fails_with_direct_dependency_diagnostic() {
     let target_dir = manifest_dir.join("../../target");
 
     let output = Command::new(env!("CARGO"))
-        .args(["check", "--offline", "--manifest-path"])
+        .args(["check", "--offline", "--locked", "--manifest-path"])
         .arg(&user_manifest)
         .env("CARGO_TARGET_DIR", &target_dir)
         .output()

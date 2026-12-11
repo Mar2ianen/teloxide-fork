@@ -156,6 +156,7 @@ pub enum MessageKind {
     SuggestedPostPaid(MessageSuggestedPostPaid),
     SuggestedPostRefunded(MessageSuggestedPostRefunded),
     GiftInfo(MessageGiftInfo),
+    GiftUpgradeSent(MessageGiftUpgradeSent),
     UniqueGiftInfo(MessageUniqueGiftInfo),
     ChatOwnerLeft(MessageChatOwnerLeft),
     ChatOwnerChanged(MessageChatOwnerChanged),
@@ -245,6 +246,7 @@ impl std::fmt::Debug for MessageKind {
             SuggestedPostPaid,
             SuggestedPostRefunded,
             GiftInfo,
+            GiftUpgradeSent,
             UniqueGiftInfo,
             ChatOwnerLeft,
             ChatOwnerChanged,
@@ -408,6 +410,7 @@ impl<'de> Deserialize<'de> for MessageKind {
             MessageSuggestedPostRefunded
         );
         deserialize_variant!("gift", GiftInfo, MessageGiftInfo);
+        deserialize_variant!("gift_upgrade_sent", GiftUpgradeSent, MessageGiftUpgradeSent);
         deserialize_variant!("unique_gift", UniqueGiftInfo, MessageUniqueGiftInfo);
         deserialize_variant!("chat_owner_left", ChatOwnerLeft, MessageChatOwnerLeft);
         deserialize_variant!("chat_owner_changed", ChatOwnerChanged, MessageChatOwnerChanged);
@@ -649,6 +652,7 @@ const MESSAGE_SERVICE_FIELDS: &[&str] = &[
     "suggested_post_paid",
     "suggested_post_refunded",
     "gift",
+    "gift_upgrade_sent",
     "unique_gift",
     "chat_owner_left",
     "chat_owner_changed",
@@ -1345,8 +1349,9 @@ pub enum MediaKind {
     // - `Venue` must be in front of `Location`
     // - `Animation` must be in front of `Document`
     //
-    // This is needed so serde doesn't parse `Venue` as `Location` or `Animation` as `Document`
-    // (for backward compatability telegram duplicates some fields)
+    // This is needed so serde doesn't parse `Venue` as `Location` or
+    // `Animation` as `Document` (for backward compatability telegram duplicates
+    // some fields)
     //
     // See <https://github.com/teloxide/teloxide/issues/481>
     Animation(MediaAnimation),
@@ -2000,6 +2005,14 @@ pub struct MessageSuggestedPostRefunded {
 pub struct MessageGiftInfo {
     /// Service message: a regular gift was sent or received
     pub gift: GiftInfo,
+}
+
+#[serde_with::skip_serializing_none]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct MessageGiftUpgradeSent {
+    /// Service message: upgrade of a gift was purchased after the gift was sent
+    pub gift_upgrade_sent: GiftInfo,
 }
 
 #[serde_with::skip_serializing_none]
@@ -3205,6 +3218,16 @@ mod getters {
         }
 
         #[must_use]
+        pub fn gift_upgrade_sent(&self) -> Option<&types::GiftInfo> {
+            match &self.kind {
+                GiftUpgradeSent(message_gift_upgrade_sent) => {
+                    Some(&message_gift_upgrade_sent.gift_upgrade_sent)
+                }
+                _ => None,
+            }
+        }
+
+        #[must_use]
         pub fn unique_gift_info(&self) -> Option<&types::UniqueGiftInfo> {
             match &self.kind {
                 UniqueGiftInfo(MessageUniqueGiftInfo { unique_gift }) => Some(unique_gift),
@@ -3385,15 +3408,16 @@ impl Message {
 
         // Note: `t.me` links use bare chat ids
         let chat_id = match chat_id.to_bare() {
-            // For private chats (i.e.: DMs) we can't produce "normal" t.me link.
+            // For private chats (i.e.: DMs) we can't produce "normal" t.me
+            // link.
             //
-            // There are "tg://openmessage?user_id={0}&message_id={1}" links, which are
-            // supposed to open any chat, including private messages, but they
-            // are only supported by some telegram clients (e.g. Plus Messenger,
-            // Telegram for Android 4.9+).
+            // There are "tg://openmessage?user_id={0}&message_id={1}" links,
+            // which are supposed to open any chat, including private messages,
+            // but they are only supported by some telegram clients (e.g. Plus
+            // Messenger, Telegram for Android 4.9+).
             User(_) => return None,
-            // Similarly to user chats, there is no way to create a link to a message in a normal,
-            // private group.
+            // Similarly to user chats, there is no way to create a link to a
+            // message in a normal, private group.
             //
             // (public groups are always supergroup which are in turn channels).
             Group(_) => return None,
@@ -3401,11 +3425,11 @@ impl Message {
         };
 
         let url = match chat_username {
-            // If it's public group (i.e. not DM, not private group), we can produce
-            // "normal" t.me link (accessible to everyone).
+            // If it's public group (i.e. not DM, not private group), we can
+            // produce "normal" t.me link (accessible to everyone).
             Some(username) => format!("https://t.me/{0}/{1}", username, message_id.0),
-            // For private supergroups and channels we produce "private" t.me/c links. These are
-            // only accessible to the group members.
+            // For private supergroups and channels we produce "private" t.me/c
+            // links. These are only accessible to the group members.
             None => format!("https://t.me/c/{0}/{1}", chat_id, message_id.0),
         };
 
@@ -3648,7 +3672,8 @@ impl<'a> MessageUserSources<'a> {
                 other_users: &message.video_chat_participants_invited.users,
                 ..Self::default()
             },
-            // Existing traversal does not inspect these nested service payloads.
+            // Existing traversal does not inspect these nested service
+            // payloads.
             MessageKind::Pinned(_)
             | MessageKind::GiveawayCompleted(_)
             | MessageKind::GiveawayWinners(_)
@@ -3663,6 +3688,7 @@ impl<'a> MessageUserSources<'a> {
             | MessageKind::ChatOwnerChanged(_)
             | MessageKind::ManagedBotCreated(_)
             | MessageKind::GiftInfo(_)
+            | MessageKind::GiftUpgradeSent(_)
             | MessageKind::UniqueGiftInfo(_)
             | MessageKind::PollOptionAdded(_)
             | MessageKind::PollOptionDeleted(_) => Self::default(),
@@ -4988,6 +5014,7 @@ mod tests {
             "unique_gift": {
                 "gift": {
                     "base_name": "name",
+                    "gift_id": "gift_id",
                     "name": "name",
                     "number": 123,
                     "model": {

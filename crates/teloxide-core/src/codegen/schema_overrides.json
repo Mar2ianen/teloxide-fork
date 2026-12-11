@@ -1,0 +1,4040 @@
+{
+ "_provenance": {
+  "destination_overrides": "RON-only destination params (e.g. synthetic TargetMessage) replacing documented chat_id/message_id/inline_message_id; derived as set difference RON vs IR",
+  "doc_link_deny_types": "IR elements objects modelled as enum variants in Rust (no standalone type); their links fail rustdoc after intra_links rewriting (patch.rs). From CI rustdoc errors on the flipped candidate.",
+  "doc_patch_link_keys": "ReplaceLink names from patch.rs DOC_PATCHES; candidate must retain these md_links because patch_schema rewrites them at load and panics if absent",
+  "param_ty/return_ty": "present only where the RON type differs from the DOM-derived base mapping; teloxide newtypes/widths/unions",
+  "patch_ty": "patch.rs patch_ty list (11 entries), teloxide type choices not present in HTML",
+  "sibling/validation/multipart/tg_*": "verbatim teloxide generation metadata with no HTML source",
+  "source": "extracted from crates/teloxide-core/schema.ron + src/codegen/patch.rs at teloxide PR510 base 7fd5c910 for the replacement-readiness candidate generator",
+  "synthetic_methods": "methods present in schema.ron but absent from the documented API (sibling *Inline splits, aliases); emitted verbatim as teloxide-owned data"
+ },
+ "api_version": {
+  "date": "November 22, 2026",
+  "ver": "10.5"
+ },
+ "destination_overrides": {
+  "editMessageCaption": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageLiveLocation": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageMedia": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageReplyMarkup": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageText": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "editMessageWidgetData": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "getGameHighScores": {
+   "add": [
+    {
+     "descr": {
+      "md": "Target message",
+      "md_links": {}
+     },
+     "name": "target",
+     "ty": {
+      "RawTy": "TargetMessage"
+     }
+    }
+   ],
+   "drop": [
+    "chat_id",
+    "inline_message_id",
+    "message_id"
+   ]
+  },
+  "sendGift": {
+   "add": [],
+   "drop": [
+    "chat_id"
+   ]
+  },
+  "setGameScore": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  },
+  "stopMessageLiveLocation": {
+   "add": [],
+   "drop": [
+    "inline_message_id"
+   ]
+  }
+ },
+ "doc_link_deny_types": [
+  "BotCommandScopeDefault",
+  "MenuButtonDefault"
+ ],
+ "doc_patch_link_keys": [
+  "More info on Sending Files \u00bb",
+  "text messages",
+  "photos",
+  "videos",
+  "voice notes",
+  "general files",
+  "location data",
+  "video notes",
+  "stickers"
+ ],
+ "methods": {
+  "addStickerToSet": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#addstickertoset"
+  },
+  "answerCallbackQuery": {
+   "param_ty": {
+    "cache_time": {
+     "Option": "u32"
+    },
+    "callback_query_id": {
+     "RawTy": "CallbackQueryId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#answercallbackquery"
+  },
+  "answerChatJoinRequestQuery": {
+   "param_ty": {
+    "result": {
+     "RawTy": "ChatJoinRequestQueryResult"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#answerchatjoinrequestquery"
+  },
+  "answerGuestQuery": {
+   "multipart": [
+    "result"
+   ],
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#answerguestquery",
+   "validation": "crate::requests::validation::validate_answer_guest_query"
+  },
+  "answerInlineQuery": {
+   "multipart": [
+    "results"
+   ],
+   "param_ty": {
+    "cache_time": {
+     "Option": "u32"
+    },
+    "inline_query_id": {
+     "RawTy": "InlineQueryId"
+    }
+   },
+   "tg_category": "Inline Mode",
+   "tg_doc": "https://core.telegram.org/bots/api#answerinlinequery",
+   "validation": "crate::requests::validation::validate_answer_inline_query"
+  },
+  "answerPreCheckoutQuery": {
+   "param_ty": {
+    "pre_checkout_query_id": {
+     "RawTy": "PreCheckoutQueryId"
+    }
+   },
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#answerprecheckoutquery"
+  },
+  "answerShippingQuery": {
+   "param_ty": {
+    "shipping_query_id": {
+     "RawTy": "ShippingQueryId"
+    }
+   },
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#answershippingquery"
+  },
+  "answerWebAppQuery": {
+   "multipart": [
+    "result"
+   ],
+   "tg_category": "Inline Mode",
+   "tg_doc": "https://core.telegram.org/bots/api#answerwebappquery",
+   "validation": "crate::requests::validation::validate_answer_web_app_query"
+  },
+  "answerWidgetQuery": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#answerwidgetquery"
+  },
+  "approveChatJoinRequest": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#approvechatjoinrequest"
+  },
+  "approveSuggestedPost": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "send_date": {
+     "Option": "u64"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#approvesuggestedpost"
+  },
+  "banChatMember": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "until_date": {
+     "Option": "u64"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#banchatmember"
+  },
+  "banChatSenderChat": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "sender_chat_id": {
+     "RawTy": "ChatId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#banchatsenderchat"
+  },
+  "close": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#close"
+  },
+  "closeForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#closeforumtopic"
+  },
+  "closeGeneralForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#closegeneralforumtopic"
+  },
+  "convertGiftToStars": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#convertgifttostars"
+  },
+  "copyMessage": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "video_start_timestamp": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#copymessage"
+  },
+  "copyMessages": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#copymessages"
+  },
+  "createChatInviteLink": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "member_limit": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#createchatinvitelink"
+  },
+  "createChatSubscriptionInviteLink": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "subscription_period": {
+     "RawTy": "Seconds"
+    },
+    "subscription_price": "u32"
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#createchatsubscriptioninvitelink"
+  },
+  "createForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "icon_color": {
+     "Option": {
+      "RawTy": "Rgb"
+     }
+    },
+    "icon_custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#createforumtopic"
+  },
+  "createInvoiceLink": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "max_tip_amount": {
+     "Option": "u32"
+    },
+    "photo_height": {
+     "Option": "u32"
+    },
+    "photo_size": {
+     "Option": "u32"
+    },
+    "photo_width": {
+     "Option": "u32"
+    },
+    "subscription_period": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    },
+    "suggested_tip_amounts": {
+     "Option": {
+      "ArrayOf": "u32"
+     }
+    }
+   },
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#createinvoicelink"
+  },
+  "createNewStickerSet": {
+   "param_ty": {
+    "sticker_type": {
+     "Option": {
+      "RawTy": "StickerType"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#createnewstickerset"
+  },
+  "declineChatJoinRequest": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#declinechatjoinrequest"
+  },
+  "declineSuggestedPost": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#declinesuggestedpost"
+  },
+  "deleteAllMessageReactions": {
+   "param_ty": {
+    "actor_chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "Option": {
+      "RawTy": "UserId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#deleteallmessagereactions"
+  },
+  "deleteBusinessAccountGift": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#deletebusinessaccountgift"
+  },
+  "deleteBusinessMessages": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#deletebusinessmessages"
+  },
+  "deleteChatPhoto": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#deletechatphoto"
+  },
+  "deleteChatStickerSet": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#deletechatstickerset"
+  },
+  "deleteEphemeralMessage": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "ephemeral_message_id": "i32",
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#deleteephemeralmessage"
+  },
+  "deleteForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#deleteforumtopic"
+  },
+  "deleteMessage": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#deletemessage"
+  },
+  "deleteMessageReaction": {
+   "param_ty": {
+    "actor_chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "user_id": {
+     "Option": {
+      "RawTy": "UserId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#deletemessagereaction"
+  },
+  "deleteMessages": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#deletemessages"
+  },
+  "deleteMyCommands": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#deletemycommands"
+  },
+  "deleteStickerFromSet": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#deletestickerfromset"
+  },
+  "deleteStickerSet": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#deletestickerset"
+  },
+  "deleteStory": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "story_id": {
+     "RawTy": "StoryId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#deletestory"
+  },
+  "deleteWebhook": {
+   "tg_category": "Getting updates",
+   "tg_doc": "https://core.telegram.org/bots/api#deletewebhook"
+  },
+  "editChatInviteLink": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "member_limit": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editchatinvitelink"
+  },
+  "editChatSubscriptionInviteLink": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editchatsubscriptioninvitelink"
+  },
+  "editEphemeralMessageCaption": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "ephemeral_message_id": "i32",
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagecaption"
+  },
+  "editEphemeralMessageMedia": {
+   "multipart": [
+    "media"
+   ],
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "ephemeral_message_id": "i32",
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagemedia"
+  },
+  "editEphemeralMessageReplyMarkup": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "ephemeral_message_id": "i32",
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagereplymarkup"
+  },
+  "editEphemeralMessageText": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "ephemeral_message_id": "i32",
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "receiver_user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagetext",
+   "validation": "crate::requests::validation::validate_edit_ephemeral_message_text"
+  },
+  "editForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "icon_custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editforumtopic"
+  },
+  "editGeneralForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editgeneralforumtopic"
+  },
+  "editMessageCaption": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
+   },
+   "return_ty": {
+    "RawTy": "Message"
+   },
+   "sibling": "editMessageCaptionInline",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagecaption"
+  },
+  "editMessageChecklist": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagechecklist"
+  },
+  "editMessageLiveLocation": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "heading": {
+     "Option": "u16"
+    },
+    "live_period": {
+     "Option": {
+      "RawTy": "LivePeriod"
+     }
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "proximity_alert_radius": {
+     "Option": "u32"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "return_ty": {
+    "RawTy": "Message"
+   },
+   "sibling": "editMessageLiveLocationInline",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagelivelocation"
+  },
+  "editMessageMedia": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "return_ty": {
+    "RawTy": "Message"
+   },
+   "sibling": "editMessageMediaInline",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagemedia"
+  },
+  "editMessageReplyMarkup": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "return_ty": {
+    "RawTy": "Message"
+   },
+   "sibling": "editMessageReplyMarkupInline",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagereplymarkup"
+  },
+  "editMessageText": {
+   "multipart": [
+    "rich_message"
+   ],
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "text": "String"
+   },
+   "return_ty": {
+    "RawTy": "Message"
+   },
+   "sibling": "editMessageTextInline",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagetext",
+   "validation": "crate::requests::validation::validate_edit_message_text"
+  },
+  "editMessageWidgetData": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "sibling": "editMessageWidgetDataInline",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagewidgetdata"
+  },
+  "editSharedWidgetData": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editsharedwidgetdata"
+  },
+  "editStory": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "story_id": {
+     "RawTy": "StoryId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editstory"
+  },
+  "editUserStarSubscription": {
+   "param_ty": {
+    "telegram_payment_charge_id": {
+     "RawTy": "TelegramTransactionId"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#edituserstarsubscription"
+  },
+  "exportChatInviteLink": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#exportchatinvitelink"
+  },
+  "forwardMessage": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "video_start_timestamp": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#forwardmessage"
+  },
+  "forwardMessages": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "from_chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_ids": {
+     "ArrayOf": {
+      "RawTy": "MessageId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#forwardmessages"
+  },
+  "getAvailableGifts": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#getavailablegifts"
+  },
+  "getBusinessAccountGifts": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "limit": {
+     "Option": "u8"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#getbusinessaccountgifts"
+  },
+  "getBusinessAccountStarBalance": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#getbusinessaccountstarbalance"
+  },
+  "getBusinessConnection": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getbusinessconnection"
+  },
+  "getChat": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchat"
+  },
+  "getChatAdministrators": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatadministrators"
+  },
+  "getChatGifts": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "limit": {
+     "Option": "u8"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatgifts"
+  },
+  "getChatMember": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatmember"
+  },
+  "getChatMemberCount": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "return_ty": "u32",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatmembercount"
+  },
+  "getChatMenuButton": {
+   "param_ty": {
+    "chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatmenubutton"
+  },
+  "getChatShareThemeBackdrops": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatsharethemebackdrops"
+  },
+  "getCustomEmojiStickers": {
+   "param_ty": {
+    "custom_emoji_ids": {
+     "ArrayOf": {
+      "RawTy": "CustomEmojiId"
+     }
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#getcustomemojistickers"
+  },
+  "getFile": {
+   "param_ty": {
+    "file_id": {
+     "RawTy": "FileId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getfile"
+  },
+  "getForumTopicIconStickers": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getforumtopiciconstickers"
+  },
+  "getGameHighScores": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Games",
+   "tg_doc": "https://core.telegram.org/bots/api#getgamehighscores"
+  },
+  "getManagedBotAccessSettings": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getmanagedbotaccesssettings"
+  },
+  "getManagedBotToken": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getmanagedbottoken"
+  },
+  "getMe": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getme"
+  },
+  "getMyCommands": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getmycommands"
+  },
+  "getMyDefaultAdministratorRights": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api/#getmydefaultadministratorrights"
+  },
+  "getMyDescription": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getmydescription"
+  },
+  "getMyName": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getmyname"
+  },
+  "getMyShortDescription": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getmyshortdescription"
+  },
+  "getMyStarBalance": {
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#getmystarbalance"
+  },
+  "getStarTransactions": {
+   "param_ty": {
+    "limit": {
+     "Option": "u8"
+    },
+    "offset": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#getstartransactions"
+  },
+  "getStickerSet": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#getstickerset"
+  },
+  "getUniqueGift": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getuniquegift"
+  },
+  "getUpdates": {
+   "param_ty": {
+    "allowed_updates": {
+     "Option": {
+      "ArrayOf": {
+       "RawTy": "AllowedUpdate"
+      }
+     }
+    },
+    "limit": {
+     "Option": "u8"
+    },
+    "timeout": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Getting updates",
+   "tg_doc": "https://core.telegram.org/bots/api#getupdates"
+  },
+  "getUserChatBoosts": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getuserchatboosts"
+  },
+  "getUserGifts": {
+   "param_ty": {
+    "limit": {
+     "Option": "u8"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getusergifts"
+  },
+  "getUserPersonalChatMessages": {
+   "param_ty": {
+    "limit": "u8",
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getuserpersonalchatmessages"
+  },
+  "getUserProfileAudios": {
+   "param_ty": {
+    "limit": {
+     "Option": "u8"
+    },
+    "offset": {
+     "Option": "u32"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getuserprofileaudios"
+  },
+  "getUserProfilePhotos": {
+   "param_ty": {
+    "limit": {
+     "Option": "u8"
+    },
+    "offset": {
+     "Option": "u32"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getuserprofilephotos"
+  },
+  "getWebhookInfo": {
+   "tg_category": "Getting updates",
+   "tg_doc": "https://core.telegram.org/bots/api#getwebhookinfo"
+  },
+  "giftPremiumSubscription": {
+   "param_ty": {
+    "month_count": "u8",
+    "star_count": "u32",
+    "text_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#giftpremiumsubscription"
+  },
+  "hideGeneralForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#hidegeneralforumtopic"
+  },
+  "leaveChat": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#leavechat"
+  },
+  "logOut": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#logout"
+  },
+  "pinChatMessage": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#pinchatmessage"
+  },
+  "postStory": {
+   "param_ty": {
+    "active_period": {
+     "RawTy": "Seconds"
+    },
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#poststory"
+  },
+  "promoteChatMember": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#promotechatmember"
+  },
+  "readBusinessMessage": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#readbusinessmessage"
+  },
+  "refundStarPayment": {
+   "param_ty": {
+    "telegram_payment_charge_id": {
+     "RawTy": "TelegramTransactionId"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#refundstarpayment"
+  },
+  "removeBusinessAccountProfilePhoto": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#removebusinessaccountprofilephoto"
+  },
+  "removeChatVerification": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#removechatverification"
+  },
+  "removeMyProfilePhoto": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#removemyprofilephoto"
+  },
+  "removeUserVerification": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#removeuserverification"
+  },
+  "reopenForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#reopenforumtopic"
+  },
+  "reopenGeneralForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#reopengeneralforumtopic"
+  },
+  "replaceManagedBotToken": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#replacemanagedbottoken"
+  },
+  "replaceStickerInSet": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#replacestickerinset"
+  },
+  "repostStory": {
+   "param_ty": {
+    "active_period": {
+     "RawTy": "Seconds"
+    },
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "from_chat_id": {
+     "RawTy": "ChatId"
+    },
+    "from_story_id": {
+     "RawTy": "StoryId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#repoststory"
+  },
+  "restrictChatMember": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "until_date": {
+     "Option": "u64"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#restrictchatmember"
+  },
+  "revokeChatInviteLink": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#revokechatinvitelink"
+  },
+  "savePreparedInlineMessage": {
+   "multipart": [
+    "result"
+   ],
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Inline Mode",
+   "tg_doc": "https://core.telegram.org/bots/api#savepreparedinlinemessage",
+   "validation": "crate::requests::validation::validate_save_prepared_inline_message"
+  },
+  "savePreparedKeyboardButton": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#savepreparedkeyboardbutton"
+  },
+  "sendAnimation": {
+   "param_ty": {
+    "animation": {
+     "RawTy": "InputFile"
+    },
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "height": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "width": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendanimation",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendAudio": {
+   "param_ty": {
+    "audio": {
+     "RawTy": "InputFile"
+    },
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendaudio",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendChatAction": {
+   "param_ty": {
+    "action": {
+     "RawTy": "ChatAction"
+    },
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendchataction"
+  },
+  "sendChatJoinRequestWebApp": {
+   "param_ty": {
+    "web_app_url": "Url"
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendchatjoinrequestwebapp"
+  },
+  "sendChecklist": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendchecklist"
+  },
+  "sendContact": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendcontact",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendDice": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "emoji": {
+     "Option": {
+      "RawTy": "DiceEmoji"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#senddice"
+  },
+  "sendDocument": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "document": {
+     "RawTy": "InputFile"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#senddocument",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendGame": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Games",
+   "tg_doc": "https://core.telegram.org/bots/api#sendgame"
+  },
+  "sendGift": {
+   "param_ty": {
+    "gift_id": {
+     "RawTy": "GiftId"
+    },
+    "text_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "sibling": "sendGiftChat",
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#sendgift"
+  },
+  "sendInvoice": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "max_tip_amount": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "photo_height": {
+     "Option": "u32"
+    },
+    "photo_size": {
+     "Option": "u32"
+    },
+    "photo_width": {
+     "Option": "u32"
+    },
+    "suggested_tip_amounts": {
+     "Option": {
+      "ArrayOf": "u32"
+     }
+    }
+   },
+   "tg_category": "Payments",
+   "tg_doc": "https://core.telegram.org/bots/api#sendinvoice"
+  },
+  "sendLivePhoto": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "live_photo": {
+     "RawTy": "InputFile"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "photo": {
+     "RawTy": "InputFile"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendlivephoto",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendLocation": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "heading": {
+     "Option": "u16"
+    },
+    "live_period": {
+     "Option": {
+      "RawTy": "LivePeriod"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "proximity_alert_radius": {
+     "Option": "u32"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendlocation",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendMediaGroup": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "media": {
+     "ArrayOf": {
+      "RawTy": "InputMedia"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendmediagroup"
+  },
+  "sendMessage": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendmessage",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendMessageDraft": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "UserId"
+    },
+    "draft_id": "i32",
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendmessagedraft",
+   "validation": "crate::requests::validation::validate_send_message_draft"
+  },
+  "sendPaidMedia": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "star_count": "u32"
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendpaidmedia"
+  },
+  "sendPhoto": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "photo": {
+     "RawTy": "InputFile"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendphoto",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendPoll": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "close_date": {
+     "Option": "u64"
+    },
+    "correct_option_ids": {
+     "Option": {
+      "ArrayOf": "u8"
+     }
+    },
+    "description_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "explanation_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "open_period": {
+     "Option": "u32"
+    },
+    "question_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "type": {
+     "Option": {
+      "RawTy": "PollType"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendpoll"
+  },
+  "sendRichMessage": {
+   "multipart": [
+    "rich_message"
+   ],
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendrichmessage",
+   "validation": "crate::requests::validation::validate_send_rich_message"
+  },
+  "sendRichMessageDraft": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "UserId"
+    },
+    "draft_id": "i32",
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendrichmessagedraft",
+   "validation": "crate::requests::validation::validate_send_rich_message_draft"
+  },
+  "sendSharedWidget": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendsharedwidget"
+  },
+  "sendSticker": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "sticker": {
+     "RawTy": "InputFile"
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#sendsticker",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendVenue": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendvenue",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendVideo": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "cover": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "height": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "start_timestamp": {
+     "Option": {
+      "RawTy": "Seconds"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "video": {
+     "RawTy": "InputFile"
+    },
+    "width": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendvideo",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendVideoNote": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "length": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "video_note": {
+     "RawTy": "InputFile"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendvideonote",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendVoice": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "Option": {
+      "RawTy": "Recipient"
+     }
+    },
+    "direct_messages_topic_id": {
+     "Option": {
+      "RawTy": "TopicId"
+     }
+    },
+    "duration": {
+     "Option": "u32"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    },
+    "voice": {
+     "RawTy": "InputFile"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendvoice",
+   "validation": "crate::requests::validation::validate_ephemeral_send_target"
+  },
+  "sendWidget": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_effect_id": {
+     "Option": {
+      "RawTy": "EffectId"
+     }
+    },
+    "message_thread_id": {
+     "Option": {
+      "RawTy": "ThreadId"
+     }
+    },
+    "parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#sendwidget"
+  },
+  "setBusinessAccountBio": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountbio"
+  },
+  "setBusinessAccountGiftSettings": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountgiftsettings"
+  },
+  "setBusinessAccountName": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountname"
+  },
+  "setBusinessAccountProfilePhoto": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountprofilephoto"
+  },
+  "setBusinessAccountUsername": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#setbusinessaccountusername"
+  },
+  "setChatAdministratorCustomTitle": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchatadministratorcustomtitle"
+  },
+  "setChatDescription": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchatdescription"
+  },
+  "setChatMemberTag": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchatmembertag"
+  },
+  "setChatMenuButton": {
+   "param_ty": {
+    "chat_id": {
+     "Option": {
+      "RawTy": "ChatId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchatmenubutton"
+  },
+  "setChatPermissions": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchatpermissions"
+  },
+  "setChatPhoto": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchatphoto"
+  },
+  "setChatStickerSet": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchatstickerset"
+  },
+  "setChatTitle": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setchattitle"
+  },
+  "setCustomEmojiStickerSetThumbnail": {
+   "param_ty": {
+    "custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#setcustomemojistickersetthumbnail"
+  },
+  "setGameScore": {
+   "param_ty": {
+    "chat_id": "u32",
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "score": "u64",
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "return_ty": {
+    "RawTy": "Message"
+   },
+   "sibling": "setGameScoreInline",
+   "tg_category": "Games",
+   "tg_doc": "https://core.telegram.org/bots/api#setgamescore"
+  },
+  "setManagedBotAccessSettings": {
+   "param_ty": {
+    "added_user_ids": {
+     "Option": {
+      "ArrayOf": {
+       "RawTy": "UserId"
+      }
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmanagedbotaccesssettings"
+  },
+  "setMessageReaction": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmessagereaction"
+  },
+  "setMyCommands": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmycommands"
+  },
+  "setMyDefaultAdministratorRights": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmydefaultadministratorrights"
+  },
+  "setMyDescription": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmydescription"
+  },
+  "setMyName": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmyname"
+  },
+  "setMyProfilePhoto": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmyprofilephoto"
+  },
+  "setMySettings": {
+   "param_ty": {
+    "callback_query_mode": {
+     "Option": {
+      "RawTy": "CallbackQueryMode"
+     }
+    },
+    "inline_feedback_share_denominator": {
+     "Option": "u16"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmysettings",
+   "validation": "crate::requests::validation::validate_set_my_settings"
+  },
+  "setMyShortDescription": {
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setmyshortdescription"
+  },
+  "setPassportDataErrors": {
+   "param_ty": {
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Telegram Passport",
+   "tg_doc": "https://core.telegram.org/bots/api#setpassportdataerrors"
+  },
+  "setStickerEmojiList": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#setstickeremojilist"
+  },
+  "setStickerKeywords": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#setstickerkeywords"
+  },
+  "setStickerMaskPosition": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#setstickermaskposition"
+  },
+  "setStickerPositionInSet": {
+   "param_ty": {
+    "position": "u32"
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#setstickerpositioninset"
+  },
+  "setStickerSetThumbnail": {
+   "param_ty": {
+    "format": {
+     "RawTy": "StickerFormat"
+    },
+    "thumbnail": {
+     "Option": {
+      "RawTy": "InputFile"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#setstickersetthumbnail"
+  },
+  "setStickerSetTitle": {
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#setstickersettitle"
+  },
+  "setUserEmojiStatus": {
+   "param_ty": {
+    "emoji_status_custom_emoji_id": {
+     "Option": {
+      "RawTy": "CustomEmojiId"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#setuseremojistatus"
+  },
+  "setWebhook": {
+   "param_ty": {
+    "allowed_updates": {
+     "Option": {
+      "ArrayOf": {
+       "RawTy": "AllowedUpdate"
+      }
+     }
+    },
+    "max_connections": {
+     "Option": "u8"
+    }
+   },
+   "tg_category": "Getting updates",
+   "tg_doc": "https://core.telegram.org/bots/api#setwebhook"
+  },
+  "stopMessageLiveLocation": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    },
+    "reply_markup": {
+     "Option": {
+      "RawTy": "ReplyMarkup"
+     }
+    }
+   },
+   "return_ty": {
+    "RawTy": "Message"
+   },
+   "sibling": "stopMessageLiveLocationInline",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#stopmessagelivelocation"
+  },
+  "stopPoll": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "RawTy": "MessageId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#stoppoll"
+  },
+  "transferBusinessAccountStars": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "star_count": "u32"
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#transferbusinessaccountstars"
+  },
+  "transferGift": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "new_owner_chat_id": {
+     "RawTy": "ChatId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    },
+    "star_count": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#transfergift"
+  },
+  "unbanChatMember": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#unbanchatmember"
+  },
+  "unbanChatSenderChat": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "sender_chat_id": {
+     "RawTy": "ChatId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#unbanchatsenderchat"
+  },
+  "unhideGeneralForumTopic": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#unhidegeneralforumtopic"
+  },
+  "unpinAllChatMessages": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#unpinallchatmessages"
+  },
+  "unpinAllForumTopicMessages": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_thread_id": {
+     "RawTy": "ThreadId"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#unpinallforumtopicmessages"
+  },
+  "unpinAllGeneralForumTopicMessages": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#unpinallgeneralforumtopicmessages"
+  },
+  "unpinChatMessage": {
+   "param_ty": {
+    "business_connection_id": {
+     "Option": {
+      "RawTy": "BusinessConnectionId"
+     }
+    },
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "message_id": {
+     "Option": {
+      "RawTy": "MessageId"
+     }
+    }
+   },
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#unpinchatmessage"
+  },
+  "upgradeGift": {
+   "param_ty": {
+    "business_connection_id": {
+     "RawTy": "BusinessConnectionId"
+    },
+    "owned_gift_id": {
+     "RawTy": "OwnedGiftId"
+    },
+    "star_count": {
+     "Option": "u32"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#upgradegift"
+  },
+  "uploadStickerFile": {
+   "param_ty": {
+    "sticker_format": {
+     "RawTy": "StickerFormat"
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#uploadstickerfile"
+  },
+  "verifyChat": {
+   "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
+    "custom_description_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#verifychat"
+  },
+  "verifyUser": {
+   "param_ty": {
+    "custom_description_parse_mode": {
+     "Option": {
+      "RawTy": "ParseMode"
+     }
+    },
+    "user_id": {
+     "RawTy": "UserId"
+    }
+   },
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#verifyuser"
+  }
+ },
+ "patch_ty": [
+  {
+   "from": "String",
+   "method": "setWebhook",
+   "param": "url",
+   "to": "Url"
+  },
+  {
+   "from": {
+    "Option": "String"
+   },
+   "method": "answerCallbackQuery",
+   "param": "url",
+   "to": {
+    "Option": "Url"
+   }
+  },
+  {
+   "from": {
+    "Option": "String"
+   },
+   "method": "sendInvoice",
+   "param": "photo_url",
+   "to": {
+    "Option": "Url"
+   }
+  },
+  {
+   "from": {
+    "Option": "u64"
+   },
+   "method": "sendPoll",
+   "param": "close_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  },
+  {
+   "from": {
+    "Option": "u64"
+   },
+   "method": "banChatMember",
+   "param": "until_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  },
+  {
+   "from": {
+    "Option": "u64"
+   },
+   "method": "kickChatMember",
+   "param": "until_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  },
+  {
+   "from": {
+    "Option": "u64"
+   },
+   "method": "restrictChatMember",
+   "param": "until_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  },
+  {
+   "from": {
+    "Option": "u64"
+   },
+   "method": "approveSuggestedPost",
+   "param": "send_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  },
+  {
+   "from": {
+    "Option": "i64"
+   },
+   "method": "createChatInviteLink",
+   "param": "expire_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  },
+  {
+   "from": {
+    "Option": "i64"
+   },
+   "method": "editChatInviteLink",
+   "param": "expire_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  },
+  {
+   "from": {
+    "Option": "i64"
+   },
+   "method": "setUserEmojiStatus",
+   "param": "emoji_status_expiration_date",
+   "to": {
+    "Option": "DateTime"
+   }
+  }
+ ],
+ "synthetic_methods": {
+  "editMessageCaptionInline": {
+   "doc": {
+    "md": "Use this method to edit captions of messages. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageCaptionInline",
+    "EditMessageCaptionInline",
+    "edit_message_caption_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "New caption of the message, 0-1024 characters after entities parsing",
+      "md_links": {}
+     },
+     "name": "caption",
+     "ty": {
+      "Option": "String"
+     }
+    },
+    {
+     "descr": {
+      "md": "Mode for parsing entities in the message text. See [formatting options] for more details.",
+      "md_links": {
+       "formatting options": "https://core.telegram.org/bots/api#formatting-options"
+      }
+     },
+     "name": "parse_mode",
+     "ty": {
+      "Option": {
+       "RawTy": "ParseMode"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "List of special entities that appear in the caption, which can be specified instead of _parse\\_mode_",
+      "md_links": {}
+     },
+     "name": "caption_entities",
+     "ty": {
+      "Option": {
+       "ArrayOf": {
+        "RawTy": "MessageEntity"
+       }
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "Pass True, if the caption must be shown above the message media. Supported only for animation, photo and video messages",
+      "md_links": {}
+     },
+     "name": "show_caption_above_media",
+     "ty": {
+      "Option": "bool"
+     }
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageCaption",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagecaption",
+   "validation": null
+  },
+  "editMessageLiveLocationInline": {
+   "doc": {
+    "md": "Use this method to edit live location messages. A location can be edited until its live_period expires or editing is explicitly disabled by a call to [stopMessageLiveLocation]. On success, True is returned.",
+    "md_links": {
+     "stopMessageLiveLocation": "https://core.telegram.org/bots/api#stopmessagelivelocation"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "editMessageLiveLocationInline",
+    "EditMessageLiveLocationInline",
+    "edit_message_live_location_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Latitude of new location",
+      "md_links": {}
+     },
+     "name": "latitude",
+     "ty": "f64"
+    },
+    {
+     "descr": {
+      "md": "Longitude of new location",
+      "md_links": {}
+     },
+     "name": "longitude",
+     "ty": "f64"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "New period in seconds during which the location can be updated, starting from the message send date. If 0x7FFFFFFF is specified, then the location can be updated forever. Otherwise, the new value must not exceed the current live_period by more than a day, and the live location expiration date must remain within the next 90 days. If not specified, then live_period remains unchanged",
+      "md_links": {}
+     },
+     "name": "live_period",
+     "ty": {
+      "Option": {
+       "RawTy": "LivePeriod"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "The radius of uncertainty for the location, measured in meters; 0-1500",
+      "md_links": {}
+     },
+     "name": "horizontal_accuracy",
+     "ty": {
+      "Option": "f64"
+     }
+    },
+    {
+     "descr": {
+      "md": "For live locations, a direction in which the user is moving, in degrees. Must be between 1 and 360 if specified.",
+      "md_links": {}
+     },
+     "name": "heading",
+     "ty": {
+      "Option": "u16"
+     }
+    },
+    {
+     "descr": {
+      "md": "For live locations, a maximum distance for proximity alerts about approaching another chat member, in meters. Must be between 1 and 100000 if specified.",
+      "md_links": {}
+     },
+     "name": "proximity_alert_radius",
+     "ty": {
+      "Option": "u32"
+     }
+    },
+    {
+     "descr": {
+      "md": "Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.",
+      "md_links": {
+       "custom reply keyboard": "https://core.telegram.org/bots#keyboards",
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": {
+      "Option": {
+       "RawTy": "ReplyMarkup"
+      }
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageLiveLocation",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagelivelocation",
+   "validation": null
+  },
+  "editMessageMediaInline": {
+   "doc": {
+    "md": "Use this method to edit animation, audio, document, photo, or video messages, or to add media to text messages. If a message is a part of a message album, then it can be edited only to a photo or a video. Otherwise, message type can be changed arbitrarily. When inline message is edited, new file can't be uploaded. Use previously uploaded file via its file_id or specify a URL. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageMediaInline",
+    "EditMessageMediaInline",
+    "edit_message_media_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for a new media content of the message",
+      "md_links": {}
+     },
+     "name": "media",
+     "ty": {
+      "RawTy": "InputMedia"
+     }
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageMedia",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagemedia",
+   "validation": null
+  },
+  "editMessageReplyMarkupInline": {
+   "doc": {
+    "md": "Use this method to edit only the reply markup of messages. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageReplyMarkupInline",
+    "EditMessageReplyMarkupInline",
+    "edit_message_reply_markup_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageReplyMarkup",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagereplymarkup",
+   "validation": null
+  },
+  "editMessageTextInline": {
+   "doc": {
+    "md": "Use this method to edit text and [games] messages. On success, _True_ is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.",
+    "md_links": {
+     "games": "https://core.telegram.org/bots/api#games"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "editMessageTextInline",
+    "EditMessageTextInline",
+    "edit_message_text_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "New text of the message, 1-4096 characters after entities parsing",
+      "md_links": {}
+     },
+     "name": "text",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "A new rich message to replace the current message content",
+      "md_links": {}
+     },
+     "name": "rich_message",
+     "ty": {
+      "Option": {
+       "RawTy": "InputRichMessage"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "Mode for parsing entities in the message text. See [formatting options] for more details.",
+      "md_links": {
+       "formatting options": "https://core.telegram.org/bots/api#formatting-options"
+      }
+     },
+     "name": "parse_mode",
+     "ty": {
+      "Option": {
+       "RawTy": "ParseMode"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "List of special entities that appear in message text, which can be specified instead of _parse\\_mode_",
+      "md_links": {}
+     },
+     "name": "entities",
+     "ty": {
+      "Option": {
+       "ArrayOf": {
+        "RawTy": "MessageEntity"
+       }
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "Link preview generation options for the message",
+      "md_links": {}
+     },
+     "name": "link_preview_options",
+     "ty": {
+      "Option": {
+       "RawTy": "LinkPreviewOptions"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "A JSON-serialized object for an [inline keyboard].",
+      "md_links": {
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": {
+      "Option": {
+       "RawTy": "InlineKeyboardMarkup"
+      }
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageText",
+   "tg_category": "Updating messages",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagetext",
+   "validation": "crate::requests::validation::validate_edit_message_text_inline"
+  },
+  "editMessageWidgetDataInline": {
+   "doc": {
+    "md": "Use this method to edit data of a widget in a message sent by the bot or via the bot (for inline bots). Public data of a shared widget can be changed at most once per second. On success, True is returned.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "editMessageWidgetDataInline",
+    "EditMessageWidgetDataInline",
+    "edit_message_widget_data_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Required if chat_id and message_id are not specified. Identifier of the inline message.",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "New public data of the widget, 0-1024 bytes; pass an empty string to remove the public data. If omitted, then the public data isn't changed.",
+      "md_links": {}
+     },
+     "name": "public_data",
+     "ty": {
+      "Option": "String"
+     }
+    },
+    {
+     "descr": {
+      "md": "New data of the widget, which is specific to the message, 0-1024 bytes; pass an empty string to remove the data. If omitted, then the data isn't changed.",
+      "md_links": {}
+     },
+     "name": "chat_data",
+     "ty": {
+      "Option": "String"
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "editMessageWidgetData",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#editmessagewidgetdata",
+   "validation": null
+  },
+  "getChatMembersCount": {
+   "doc": {
+    "md": "Use this method to get the number of members in a chat. Returns _Int_ on success.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "getChatMembersCount",
+    "GetChatMembersCount",
+    "get_chat_members_count"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)",
+      "md_links": {}
+     },
+     "name": "chat_id",
+     "ty": {
+      "RawTy": "Recipient"
+     }
+    }
+   ],
+   "return_ty": "u32",
+   "sibling": null,
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#getchatmemberscount",
+   "validation": null
+  },
+  "kickChatMember": {
+   "doc": {
+    "md": "Use this method to kick a user from a group, a supergroup or a channel. In the case of supergroups and channels, the user will not be able to return to the group on their own using invite links, etc., unless [unbanned] first. The bot must be an administrator in the chat for this to work and must have the appropriate admin rights. Returns _True_ on success.",
+    "md_links": {
+     "unbanned": "https://core.telegram.org/bots/api#unbanchatmember"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "kickChatMember",
+    "KickChatMember",
+    "kick_chat_member"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)",
+      "md_links": {}
+     },
+     "name": "chat_id",
+     "ty": {
+      "RawTy": "Recipient"
+     }
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the target user",
+      "md_links": {}
+     },
+     "name": "user_id",
+     "ty": {
+      "RawTy": "UserId"
+     }
+    },
+    {
+     "descr": {
+      "md": "Date when the user will be unbanned, unix time. If user is banned for more than 366 days or less than 30 seconds from the current time they are considered to be banned forever",
+      "md_links": {}
+     },
+     "name": "until_date",
+     "ty": {
+      "Option": "u64"
+     }
+    },
+    {
+     "descr": {
+      "md": "Pass True to delete all messages from the chat for the user that is being removed. If False, the user will be able to see messages in the group that were sent before the user was removed. Always True for supergroups and channels.",
+      "md_links": {}
+     },
+     "name": "revoke_messages",
+     "ty": {
+      "Option": "bool"
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": null,
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#kickchatmember",
+   "validation": null
+  },
+  "sendGiftChat": {
+   "doc": {
+    "md": "Sends a gift to the given channel chat. The gift can't be converted to Telegram Stars by the receiver. Returns True on success.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "sendGiftChat",
+    "SendGiftChat",
+    "send_gift_chat"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Unique identifier for the chat or username of the channel that will receive the gift",
+      "md_links": {}
+     },
+     "name": "chat_id",
+     "ty": {
+      "RawTy": "Recipient"
+     }
+    },
+    {
+     "descr": {
+      "md": "Identifier of the gift",
+      "md_links": {}
+     },
+     "name": "gift_id",
+     "ty": {
+      "RawTy": "GiftId"
+     }
+    },
+    {
+     "descr": {
+      "md": "Pass _true_ to pay for the gift upgrade from the bot's balance, thereby making the upgrade free for the receiver",
+      "md_links": {}
+     },
+     "name": "pay_for_upgrade",
+     "ty": {
+      "Option": "bool"
+     }
+    },
+    {
+     "descr": {
+      "md": "Text that will be shown along with the gift; 0-255 characters",
+      "md_links": {}
+     },
+     "name": "text",
+     "ty": {
+      "Option": "String"
+     }
+    },
+    {
+     "descr": {
+      "md": "Mode for parsing entities in the text. See [formatting options] for more details. Entities other than \u201cbold\u201d, \u201citalic\u201d, \u201cunderline\u201d, \u201cstrikethrough\u201d, \u201cspoiler\u201d, and \u201ccustom_emoji\u201d are ignored",
+      "md_links": {
+       "formatting options": "https://core.telegram.org/bots/api#formatting-options"
+      }
+     },
+     "name": "text_parse_mode",
+     "ty": {
+      "Option": {
+       "RawTy": "ParseMode"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "List of special entities that appear in the gift text. It can be specified instead of text_parse_mode. Entities other than \u201cbold\u201d, \u201citalic\u201d, \u201cunderline\u201d, \u201cstrikethrough\u201d, \u201cspoiler\u201d, and \u201ccustom_emoji\u201d are ignored.",
+      "md_links": {}
+     },
+     "name": "text_entities",
+     "ty": {
+      "Option": {
+       "ArrayOf": {
+        "RawTy": "MessageEntity"
+       }
+      }
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "sendGift",
+   "tg_category": "Stickers",
+   "tg_doc": "https://core.telegram.org/bots/api#sendgift",
+   "validation": null
+  },
+  "setGameScoreInline": {
+   "doc": {
+    "md": "Use this method to set the score of the specified user in a game. On success, returns _True_. Returns an error, if the new score is not greater than the user's current score in the chat and force is False.",
+    "md_links": {}
+   },
+   "multipart": [],
+   "names": [
+    "setGameScoreInline",
+    "SetGameScoreInline",
+    "set_game_score_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "User identifier",
+      "md_links": {}
+     },
+     "name": "user_id",
+     "ty": {
+      "RawTy": "UserId"
+     }
+    },
+    {
+     "descr": {
+      "md": "New score",
+      "md_links": {}
+     },
+     "name": "score",
+     "ty": "u64"
+    },
+    {
+     "descr": {
+      "md": "Pass True, if the high score is allowed to decrease. This can be useful when fixing mistakes or banning cheaters",
+      "md_links": {}
+     },
+     "name": "force",
+     "ty": {
+      "Option": "bool"
+     }
+    },
+    {
+     "descr": {
+      "md": "Pass True, if the game message should not be automatically edited to include the current scoreboard",
+      "md_links": {}
+     },
+     "name": "disable_edit_message",
+     "ty": {
+      "Option": "bool"
+     }
+    },
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "setGameScore",
+   "tg_category": "Games",
+   "tg_doc": "https://core.telegram.org/bots/api#setgamescore",
+   "validation": null
+  },
+  "stopMessageLiveLocationInline": {
+   "doc": {
+    "md": "Use this method to edit live location messages. A location can be edited until its live_period expires or editing is explicitly disabled by a call to [stopMessageLiveLocation]. On success, True is returned.",
+    "md_links": {
+     "stopMessageLiveLocation": "https://core.telegram.org/bots/api#stopmessagelivelocation"
+    }
+   },
+   "multipart": [],
+   "names": [
+    "stopMessageLiveLocationInline",
+    "StopMessageLiveLocationInline",
+    "stop_message_live_location_inline"
+   ],
+   "params": [
+    {
+     "descr": {
+      "md": "Identifier of the inline message",
+      "md_links": {}
+     },
+     "name": "inline_message_id",
+     "ty": "String"
+    },
+    {
+     "descr": {
+      "md": "Unique identifier of the business connection on behalf of which the message to be edited was sent",
+      "md_links": {}
+     },
+     "name": "business_connection_id",
+     "ty": {
+      "Option": {
+       "RawTy": "BusinessConnectionId"
+      }
+     }
+    },
+    {
+     "descr": {
+      "md": "Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.",
+      "md_links": {
+       "custom reply keyboard": "https://core.telegram.org/bots#keyboards",
+       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      }
+     },
+     "name": "reply_markup",
+     "ty": {
+      "Option": {
+       "RawTy": "ReplyMarkup"
+      }
+     }
+    }
+   ],
+   "return_ty": "True",
+   "sibling": "stopMessageLiveLocation",
+   "tg_category": "Available methods",
+   "tg_doc": "https://core.telegram.org/bots/api#stopmessagelivelocation",
+   "validation": null
+  }
+ },
+ "tg_categories": {
+  "Available methods": "https://core.telegram.org/bots/api#available-methods",
+  "Games": "https://core.telegram.org/bots/api#games",
+  "Getting updates": "https://core.telegram.org/bots/api#getting-updates",
+  "Inline Mode": "https://core.telegram.org/bots/api#inline-mode",
+  "Payments": "https://core.telegram.org/bots/api#payments",
+  "Stickers": "https://core.telegram.org/bots/api#stickers",
+  "Telegram Passport": "https://core.telegram.org/bots/api#telegram-passport",
+  "Updating messages": "https://core.telegram.org/bots/api#updating-messages"
+ }
+}

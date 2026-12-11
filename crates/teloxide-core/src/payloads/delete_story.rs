@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, StoryId, True};
 
 impl_payload! {
-    /// Deletes a story previously posted by the bot on behalf of a managed business account. Requires the _can_manage_stories_ business bot right. Returns _true_ on success.
+    /// Deletes a story previously posted by the bot on behalf of a managed business account. Requires the can_manage_stories business bot right. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub DeleteStory (DeleteStorySetters) => True {
         required {

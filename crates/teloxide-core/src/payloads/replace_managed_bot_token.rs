@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::UserId;
 
 impl_payload! {
-    /// Use this method to revoke the current token of a managed bot and generate a new one. Returns the new token as _String_ on success.
+    /// Use this method to revoke the current token of a managed bot and generate a new one. Returns the new token as String on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub ReplaceManagedBotToken (ReplaceManagedBotTokenSetters) => String {
         required {

@@ -2815,16 +2815,13 @@ version = "0.21.0-rc.2"
 dependencies = [
  "axum",
  "bincode",
- "bytes",
  "chrono",
  "deadpool-redis",
- "derive_more",
  "dptree",
  "either",
  "futures",
  "jiff",
  "log",
- "mime",
  "pin-project",
  "pretty_env_logger",
  "rand 0.9.4",
@@ -2838,7 +2835,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "tokio-stream",
- "tokio-util",
  "tower",
  "tower-http",
  "tracing",
@@ -2883,7 +2879,6 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
- "vecrem",
  "xshell",
 ]
 
@@ -3276,12 +3271,6 @@ name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
-
-[[package]]
-name = "vecrem"
-version = "0.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c4808a28789238714a29163e4cb8031f0f050dd670f7a0cc74b6d80f3ce343fa"
 
 [[package]]
 name = "version_check"

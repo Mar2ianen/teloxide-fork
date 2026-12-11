@@ -519,6 +519,16 @@ impl VisitParseModes for SendChecklist {
 impl VisitParseModes for InputChecklist {
     fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
         visit_if_default_needed(&mut self.parse_mode, self.title_entities.is_some(), &mut visitor);
+        // Each task has its own parse mode/entities pair, visited
+        // independently of the title (and of each other), mirroring
+        // per-item media-group captions (#390 checklist slice).
+        for task in &mut self.tasks {
+            visit_if_default_needed(
+                &mut task.parse_mode,
+                task.text_entities.is_some(),
+                &mut visitor,
+            );
+        }
     }
 }
 

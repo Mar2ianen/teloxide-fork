@@ -15,7 +15,7 @@ impl_payload! {
         required {
             /// Unique identifier for the query to be answered
             pub guest_query_id: String [into],
-            /// An object describing the message to be sent
+            /// A JSON-serialized object describing the message to be sent
             pub result: InlineQueryResult,
         }
     }

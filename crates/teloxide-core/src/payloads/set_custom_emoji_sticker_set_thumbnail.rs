@@ -13,7 +13,7 @@ impl_payload! {
             pub name: String [into],
         }
         optional {
-            /// Custom emoji identifier of a sticker from the sticker set; pass an empty string to drop the thumbnail and use the first sticker as the thumbnail.
+            /// Custom emoji identifier of a sticker from the sticker set; pass an empty string to drop the thumbnail and use the first sticker as the thumbnail
             pub custom_emoji_id: CustomEmojiId,
         }
     }

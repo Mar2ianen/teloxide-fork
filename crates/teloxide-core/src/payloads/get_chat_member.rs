@@ -5,13 +5,11 @@ use serde::Serialize;
 use crate::types::{ChatMember, Recipient, UserId};
 
 impl_payload! {
-    /// Use this method to get information about a member of a chat. Returns a [`ChatMember`] object on success.
-    ///
-    /// [`ChatMember`]: crate::types::ChatMember
+    /// Use this method to get information about a member of a chat. The method is only guaranteed to work for other users if the bot is an administrator in the chat. Returns a ChatMember object on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub GetChatMember (GetChatMemberSetters) => ChatMember {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`)
+            /// Unique identifier for the target chat or username of the target supergroup or channel in the format @username
             pub chat_id: Recipient [into],
             /// Unique identifier of the target user
             pub user_id: UserId,

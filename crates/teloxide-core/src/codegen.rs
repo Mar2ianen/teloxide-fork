@@ -13,6 +13,7 @@ pub(crate) mod convert;
 mod patch;
 pub(crate) mod schema;
 pub(crate) mod schema_check;
+pub(crate) mod schema_from_ir;
 
 use std::{
     fs,

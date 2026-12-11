@@ -5,11 +5,11 @@ use serde::Serialize;
 use crate::types::{InlineKeyboardMarkup, Recipient, True, UserId};
 
 impl_payload! {
-    /// Use this method to edit only the reply markup of an ephemeral message. Returns _True_ on success.
+    /// Use this method to edit only the reply markup of an ephemeral message. Note that it is not guaranteed that the user will receive the message edit event, especially if they are offline. On success, True is returned.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub EditEphemeralMessageReplyMarkup (EditEphemeralMessageReplyMarkupSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target supergroup
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Identifier of the user who received the message
             pub receiver_user_id: UserId,
@@ -17,7 +17,9 @@ impl_payload! {
             pub ephemeral_message_id: i32,
         }
         optional {
-            /// Inline keyboard for the message
+            /// A JSON-serialized object for an [inline keyboard]
+            ///
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: InlineKeyboardMarkup,
         }
     }

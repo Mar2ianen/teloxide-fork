@@ -9,11 +9,11 @@ use crate::types::{
 
 impl_payload! {
     @[validate = crate::requests::validation::validate_edit_ephemeral_message_text]
-    /// Use this method to edit an ephemeral text or rich message. Returns _True_ on success.
+    /// Use this method to edit an ephemeral text or rich message. Note that it is not guaranteed that the user will receive the message edit event, especially if they are offline. On success, True is returned.
     #[derive(Debug, Clone, Serialize)]
     pub EditEphemeralMessageText (EditEphemeralMessageTextSetters) => True {
         required {
-            /// Unique identifier for the target chat or username of the target supergroup
+            /// Unique identifier for the target chat or username of the target supergroup in the format @username
             pub chat_id: Recipient [into],
             /// Identifier of the user who received the message
             pub receiver_user_id: UserId,
@@ -23,15 +23,19 @@ impl_payload! {
         optional {
             /// New text of the message, 1-4096 characters after entity parsing; required if rich_message isn't specified
             pub text: String [into],
-            /// New rich message content
-            pub rich_message: InputRichMessage,
-            /// Mode for parsing entities in the message text
+            /// Mode for parsing entities in the message text. See [formatting options] for more details.
+            ///
+            /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub parse_mode: ParseMode,
-            /// List of special entities that appear in message text
+            /// A JSON-serialized list of special entities that appear in message text, which can be specified instead of parse_mode
             pub entities: Vec<MessageEntity> [collect],
+            /// New rich content of the message; required if text isn't specified
+            pub rich_message: InputRichMessage,
             /// Link preview generation options for the message
             pub link_preview_options: LinkPreviewOptions,
-            /// Inline keyboard for the message
+            /// A JSON-serialized object for an [inline keyboard]
+            ///
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: InlineKeyboardMarkup,
         }
     }

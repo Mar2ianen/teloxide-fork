@@ -47,6 +47,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added bounded dialogue-storage contract tests for InMem, SQLite, PostgreSQL and Redis (#378).
 
+- `TELOXIDE_DIALOGUE_BEHAVIOUR=default` no longer blindly overwrites dialogue
+  state after an error. SQLite attempts to recover unreadable state only while
+  the observed row is unchanged. A generation table and triggers keep SQLite
+  row versions current, including writes from older Teloxide processes (#188, #357).
+
 - Added requester and adaptor wire contract tests for JSON and multipart (#381).
 
 - Added schema-gate fixtures for legacy false negatives to guide the replacement checker (#250).

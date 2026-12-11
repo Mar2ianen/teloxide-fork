@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- Redis dialogue deletion uses a single typed `DEL` instead of a
+  MULTI/EXEC pipeline with raw reply decoding (same semantics).
 - `DefaultParseMode` now visits each `InputChecklist` task independently.
   An explicit mode wins, and explicit entities (including an empty list)
   suppress the default. Poll question/description and guest-query results

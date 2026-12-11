@@ -1347,6 +1347,12 @@ fn dom_subset_rejects_deleted_optional_field() {
             // objects are checked individually. Absent from the mirror.
             Exception::RemoveObjectFromChecking { object: "RichText".to_owned() },
             Exception::RemoveObjectFromChecking { object: "RichBlock".to_owned() },
+            // MessageEntityKind::Unknown preserves the whole kind
+            // object as a JSON value (#530); its schemars variant is
+            // `true`, which the legacy oneOf checker cannot type.
+            // Kind dispatch/round-trip is pinned by wire tests in
+            // message_entity.rs instead.
+            Exception::RemoveObjectFromChecking { object: "MessageEntity".to_owned() },
             Exception::RemoveObjectFromChecking { object: "InputRichBlock".to_owned() },
             // Update has custom serialization, and it probably won't be wrong
             // any time soon

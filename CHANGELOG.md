@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- [**BC**] `MessageEntityKind::Unknown` now carries the full preserved kind object (`Unknown(serde_json::Value)`) instead of being a unit variant (#530): unknown future entity kinds round-trip with their original `type` tag and fields intact. Constructions/matches should bind the payload (`Unknown(_)`).
+
 - Documented timeout precedence: the HTTP client timeout governs the
   bundled transports; `Payload::timeout_hint` is advisory and currently
   not acted on (no behavior change) — see #404 inventory.

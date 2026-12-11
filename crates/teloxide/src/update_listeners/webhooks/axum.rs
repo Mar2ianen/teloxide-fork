@@ -205,8 +205,11 @@ where
 ///
 /// ## Delivery acknowledgement
 ///
-/// A successful response means an update was accepted into the in-memory
-/// listener queue, not that it was processed or durably stored. A JSON update
+/// A successful response means an update was accepted into the bounded
+/// in-memory listener queue (`Options::queue_capacity`, default
+/// [`DEFAULT_QUEUE_CAPACITY`](super::DEFAULT_QUEUE_CAPACITY)), not that it
+/// was processed or durably stored. When the queue is full the handler
+/// returns `503` so Telegram redelivers (#538). A JSON update
 /// that fails typed decoding but has exactly one valid update identifier enters
 /// the queue as [`UpdateKind::Malformed`]. If it cannot be quarantined, the
 /// handler returns `422`; this is a non-acknowledgement and Telegram may retry
@@ -232,10 +235,14 @@ pub fn axum_no_setup(
         update_listeners::{webhooks::tuple_first_mut, StatefulListener},
     };
     use axum::{response::IntoResponse, routing::post};
-    use tokio_stream::wrappers::UnboundedReceiverStream;
+    use tokio_stream::wrappers::ReceiverStream;
     use tower_http::trace::TraceLayer;
 
-    let (tx, rx): (UpdateSender, _) = mpsc::unbounded_channel();
+    assert!(
+        options.queue_capacity >= 1,
+        "webhook queue_capacity must be at least 1 (see Options::queue_capacity)"
+    );
+    let (tx, rx): (UpdateSender, _) = mpsc::channel(options.queue_capacity);
 
     async fn telegram_request(
         State(WebhookState { secret, flag, mut tx }): State<WebhookState>,
@@ -281,10 +288,20 @@ pub fn axum_no_setup(
             },
         };
 
-        // Acknowledge only after the listener's in-memory queue accepts the update.
-        if let Err(err) = tx.send(Ok(update)) {
-            log::error!("Webhook update receiver is closed, update dropped: {err}");
-            return StatusCode::SERVICE_UNAVAILABLE;
+        // Acknowledge only after the bounded in-memory queue accepts
+        // the update (#538): a full queue (or a closed receiver) is a
+        // non-acknowledgement, so Telegram redelivers instead of this
+        // process retaining an unbounded backlog.
+        match tx.try_send(Ok(update)) {
+            Ok(()) => {}
+            Err(mpsc::error::TrySendError::Full(_)) => {
+                log::warn!("Webhook update queue is full, update not acknowledged");
+                return StatusCode::SERVICE_UNAVAILABLE;
+            }
+            Err(mpsc::error::TrySendError::Closed(_)) => {
+                log::error!("Webhook update receiver is closed, update dropped");
+                return StatusCode::SERVICE_UNAVAILABLE;
+            }
         }
 
         StatusCode::OK
@@ -301,7 +318,7 @@ pub fn axum_no_setup(
             secret: options.secret_token,
         });
 
-    let stream = UnboundedReceiverStream::new(rx);
+    let stream = ReceiverStream::new(rx);
 
     // FIXME: this should support `hint_allowed_updates()`
     let listener = StatefulListener::new(
@@ -343,7 +360,7 @@ fn restore_raw_update(update: &mut Update, input: &str) {
     }
 }
 
-type UpdateSender = mpsc::UnboundedSender<Result<Update, std::convert::Infallible>>;
+type UpdateSender = mpsc::Sender<Result<Update, std::convert::Infallible>>;
 type UpdateCSender = ClosableSender<Result<Update, std::convert::Infallible>>;
 
 #[derive(Clone)]
@@ -355,7 +372,7 @@ struct WebhookState {
 
 /// A terrible workaround to drop axum extension
 struct ClosableSender<T> {
-    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::UnboundedSender<T>>>>,
+    origin: std::sync::Arc<std::sync::RwLock<Option<mpsc::Sender<T>>>>,
 }
 
 impl<T> Clone for ClosableSender<T> {
@@ -365,11 +382,11 @@ impl<T> Clone for ClosableSender<T> {
 }
 
 impl<T> ClosableSender<T> {
-    fn new(sender: mpsc::UnboundedSender<T>) -> Self {
+    fn new(sender: mpsc::Sender<T>) -> Self {
         Self { origin: std::sync::Arc::new(std::sync::RwLock::new(Some(sender))) }
     }
 
-    fn get(&self) -> Option<mpsc::UnboundedSender<T>> {
+    fn get(&self) -> Option<mpsc::Sender<T>> {
         self.origin.read().unwrap().clone()
     }
 
@@ -569,6 +586,58 @@ mod tests {
                 updates.next().now_or_never().is_none(),
                 "unquarantinable update reached listener: {body}"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn webhook_queue_bound_rejects_with_503_when_full() {
+        use axum::{body::Body, http::Request, Router};
+        use futures::StreamExt;
+        use tower::ServiceExt;
+
+        use crate::update_listeners::AsUpdateStream;
+
+        // #538: with a never-polled consumer, at most `queue_capacity`
+        // updates are accepted (200); the rest get 503 (non-ack), and
+        // the accepted ones are delivered in order once polling starts.
+        let options = Options::new(
+            "127.0.0.1:8080".parse().unwrap(),
+            "https://example.com/telegram".parse().unwrap(),
+        )
+        .queue_capacity(2);
+        let (mut listener, _stop, router) = axum_no_setup(options);
+        let app: Router = router;
+
+        let mut statuses = Vec::new();
+        for update_id in 1..=4u32 {
+            let body = format!(
+                r#"{{"update_id":{update_id},"message":{{"message_id":1,"date":1700000000,"chat":{{"id":42,"type":"private","first_name":"Fixture"}},"text":"fixture"}}}}"#
+            );
+            let response = app
+                .clone()
+                .oneshot(Request::post("/telegram").body(Body::from(body)).unwrap())
+                .await
+                .unwrap();
+            statuses.push(response.status());
+        }
+        assert_eq!(
+            statuses,
+            [
+                StatusCode::OK,
+                StatusCode::OK,
+                StatusCode::SERVICE_UNAVAILABLE,
+                StatusCode::SERVICE_UNAVAILABLE
+            ]
+        );
+
+        let mut updates = std::pin::pin!(listener.as_stream());
+        for expected_id in [1u32, 2] {
+            let update = tokio::time::timeout(std::time::Duration::from_secs(1), updates.next())
+                .await
+                .expect("queued update must be delivered once polling starts")
+                .expect("listener must stay open")
+                .unwrap();
+            assert_eq!(update.id, teloxide_core::types::UpdateId(expected_id));
         }
     }
 

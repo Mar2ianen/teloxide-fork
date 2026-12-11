@@ -3,6 +3,11 @@ use std::net::SocketAddr;
 
 use crate::{requests::Requester, types::InputFile};
 
+/// Default capacity of the bounded webhook update queue (#538):
+/// at most this many accepted updates are retained in memory while
+/// the consumer is not polling; further requests get `503`.
+pub const DEFAULT_QUEUE_CAPACITY: usize = 256;
+
 /// Options related to setting up webhooks.
 #[must_use]
 pub struct Options {
@@ -58,6 +63,16 @@ pub struct Options {
     ///
     /// Default - `teloxide` will generate a random token.
     pub secret_token: Option<String>,
+
+    /// Maximum number of accepted updates buffered in memory while
+    /// the consumer is not polling. A `200 OK` response means the
+    /// update was accepted into this bounded queue; when the queue
+    /// is full (or the consumer is gone) the handler returns `503`
+    /// instead, so Telegram redelivers rather than the process
+    /// retaining an unbounded backlog (#538).
+    ///
+    /// Default - [`DEFAULT_QUEUE_CAPACITY`].
+    pub queue_capacity: usize,
 }
 
 impl Options {
@@ -73,6 +88,7 @@ impl Options {
             max_connections: None,
             drop_pending_updates: false,
             secret_token: None,
+            queue_capacity: DEFAULT_QUEUE_CAPACITY,
         }
     }
 
@@ -117,6 +133,17 @@ impl Options {
         check_secret(token.as_bytes()).expect("Invalid secret token");
 
         Self { secret_token: Some(token), ..self }
+    }
+
+    /// Sets the bounded in-memory queue capacity for accepted webhook
+    /// updates (see [`Options::queue_capacity`]).
+    ///
+    /// ## Panics
+    ///
+    /// If `capacity` is 0.
+    pub fn queue_capacity(self, capacity: usize) -> Self {
+        assert!(capacity >= 1, "webhook queue_capacity must be at least 1");
+        Self { queue_capacity: capacity, ..self }
     }
 
     /// Returns `self.secret_token`, generating a new one if it's `None`.

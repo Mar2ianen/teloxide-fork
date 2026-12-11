@@ -5,6 +5,18 @@ use crate::types::serde_timestamp;
 
 /// A range of time, before some date (for example a time before a restrictions
 /// will be lifted from a member of a chat).
+///
+/// The wire representation is whole Unix seconds, with `0` reserved for
+/// [`Forever`](UntilDate::Forever). Rust code can construct a
+/// [`Date`](UntilDate::Date) at the epoch, but it serializes to `0` and decodes
+/// as `Forever`.
+///
+/// Serialization drops fractions of a second by using [`DateTime::timestamp`],
+/// including before the epoch (e.g. −0.5 seconds encodes as `-1`). A date
+/// within the first second after the epoch also encodes as `0`. Dates at
+/// whole, nonzero seconds round-trip exactly when representable in Chrono.
+/// Decoding rejects integers outside Chrono's range, including unsigned
+/// integers above `i64::MAX`.
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[cfg_attr(test, schemars(with = "i64"))]
@@ -118,5 +130,51 @@ mod tests {
                 .unwrap(),
             "1620000000"
         );
+    }
+
+    #[test]
+    fn wire_round_trips_the_representable_whole_seconds() {
+        for seconds in [
+            DateTime::<Utc>::MIN_UTC.timestamp(),
+            -62_167_219_200,
+            -1,
+            1,
+            253_402_300_799,
+            DateTime::<Utc>::MAX_UTC.timestamp(),
+        ] {
+            let date = UntilDate::Date(Utc.timestamp_opt(seconds, 0).unwrap());
+            let wire = seconds.to_string();
+            assert_eq!(serde_json::to_string(&date).unwrap(), wire);
+            assert_eq!(serde_json::from_str::<UntilDate>(&wire).unwrap(), date);
+        }
+    }
+
+    #[test]
+    fn epoch_and_fractional_dates_have_explicit_wire_normalization() {
+        for (seconds, nanos, expected) in
+            [(0, 0, 0), (0, 500_000_000, 0), (1, 500_000_000, 1), (-1, 500_000_000, -1)]
+        {
+            let date = UntilDate::Date(Utc.timestamp_opt(seconds, nanos).unwrap());
+            let wire = expected.to_string();
+            assert_eq!(serde_json::to_string(&date).unwrap(), wire);
+            let normalized = if expected == 0 {
+                UntilDate::Forever
+            } else {
+                UntilDate::Date(Utc.timestamp_opt(expected, 0).unwrap())
+            };
+            assert_eq!(serde_json::from_str::<UntilDate>(&wire).unwrap(), normalized);
+        }
+    }
+
+    #[test]
+    fn wire_rejects_seconds_just_outside_chrono_range() {
+        for seconds in [
+            DateTime::<Utc>::MIN_UTC.timestamp() - 1,
+            DateTime::<Utc>::MAX_UTC.timestamp() + 1,
+            i64::MIN,
+            i64::MAX,
+        ] {
+            assert!(serde_json::from_str::<UntilDate>(&seconds.to_string()).is_err());
+        }
     }
 }

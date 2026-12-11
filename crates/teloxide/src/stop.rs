@@ -56,3 +56,39 @@ impl Future for StopFlag {
         self.project().0.poll(cx).map(|_res| ())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::{Context, Poll};
+
+    fn poll_flag(flag: &mut StopFlag) -> Poll<()> {
+        let waker = task::Waker::noop();
+        let mut cx = Context::from_waker(waker);
+        Pin::new(flag).poll(&mut cx)
+    }
+
+    #[test]
+    fn not_stopped_until_token_stops() {
+        let (token, mut flag) = mk_stop_token();
+        assert!(!flag.is_stopped());
+        assert_eq!(poll_flag(&mut flag), Poll::Pending);
+
+        token.stop();
+        assert!(flag.is_stopped());
+        assert_eq!(poll_flag(&mut flag), Poll::Ready(()));
+    }
+
+    #[test]
+    fn stop_is_idempotent_and_visible_to_clones() {
+        let (token, mut flag) = mk_stop_token();
+        let clone = flag.clone();
+
+        token.stop();
+        token.stop();
+
+        assert!(flag.is_stopped());
+        assert!(clone.is_stopped());
+        assert_eq!(poll_flag(&mut flag), Poll::Ready(()));
+    }
+}

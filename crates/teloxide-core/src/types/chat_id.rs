@@ -185,4 +185,63 @@ mod tests {
         assert_eq!(-1i64, u64::MAX as i64);
         assert_ne!(ChatId(-1), UserId(u64::MAX));
     }
+
+    // Regression tests from mutant testing (cargo-mutants on this file):
+    // `is_group -> false` and `is_channel_or_supergroup -> true` survived the
+    // previous suite because the positive classification cases and the
+    // `as_user() -> None` branches were never asserted.
+    #[test]
+    fn group_ids_are_classified_as_group() {
+        // Group range: MIN_MARKED_CHAT_ID..=MAX_MARKED_CHAT_ID (i.e.
+        // -999_999_999_999..=-1).
+        for id in [-1, -42, -999_999_999_999] {
+            let chat = ChatId(id);
+            assert!(chat.is_group(), "{id} must be a group");
+            assert!(!chat.is_user(), "{id} must not be a user");
+            assert!(!chat.is_channel_or_supergroup(), "{id} must not be a channel");
+            assert_eq!(chat.as_user(), None, "{id} must have no user id");
+        }
+    }
+
+    #[test]
+    fn channel_ids_are_classified_as_channel() {
+        // Marked channel range: MIN_MARKED_CHANNEL_ID..=MAX_MARKED_CHANNEL_ID.
+        for id in [-1_000_000_000_000, -1_997_852_516_352] {
+            let chat = ChatId(id);
+            assert!(chat.is_channel_or_supergroup(), "{id} must be a channel");
+            assert!(!chat.is_group(), "{id} must not be a group");
+            assert!(!chat.is_user(), "{id} must not be a user");
+            assert_eq!(chat.as_user(), None, "{id} must have no user id");
+        }
+    }
+
+    #[test]
+    fn max_user_id_boundary_is_a_user() {
+        // `to_bare` has an explicit inclusive range arm
+        // `MIN_USER_ID..=MAX_USER_ID => User` (chat_id.rs:74) before the
+        // forward-compat guard `id > MAX_USER_ID` (:76), so MAX_USER_ID
+        // itself is a user. (This also makes the `>` -> `>=` mutant on :76
+        // an equivalent mutant — the range arm fires first.)
+        let at_max = ChatId(super::MAX_USER_ID);
+        assert!(at_max.is_user());
+        assert!(!at_max.is_group());
+        assert!(!at_max.is_channel_or_supergroup());
+        assert_eq!(at_max.as_user(), Some(UserId(super::MAX_USER_ID as u64)));
+
+        let above_max = ChatId(super::MAX_USER_ID + 1);
+        assert!(above_max.is_user());
+        assert!(!above_max.is_group());
+        assert!(!above_max.is_channel_or_supergroup());
+    }
+
+    #[test]
+    fn bare_roundtrip_preserves_classification() {
+        // Kills arithmetic mutants in `to_bot_api` (- -> /, - -> +): the
+        // roundtrip must be the identity on classification and raw id for
+        // representative ids of every class, not only `< 2^40`.
+        for id in [5298363099, -1, -999_999_999_999, -1_000_000_000_000, -1_997_852_516_352] {
+            let chat = ChatId(id);
+            assert_eq!(chat.to_bare().to_bot_api(), chat, "{id} must roundtrip");
+        }
+    }
 }

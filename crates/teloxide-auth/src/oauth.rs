@@ -1,0 +1,1340 @@
+//! OAuth2 authorization-server core over `teloxide-storage` V2.
+//!
+//! Protocol state machines only: no HTTP, no sessions, no policy. The
+//! consumer authenticates the principal first (any identity provider),
+//! then calls [`OAuthServer::authorize`] (or the bot-confirmation variant).
+//!
+//! Security invariants enforced here:
+//! - authorization codes are single-use (CAS-consumed), short-lived,
+//!   PKCE-S256-bound, client- and redirect-bound;
+//! - all secrets/codes/tokens are stored only as SHA-256 hashes and compared in
+//!   constant time;
+//! - refresh rotation is CAS-atomic with family reuse detection;
+//! - access tokens are resource-bound when issued with a resource and scope
+//!   checks fail closed (empty scope grants nothing);
+//! - registration validates redirect URIs (https, or http loopback only).
+
+use std::sync::Arc;
+
+use base64::Engine as _;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use subtle::ConstantTimeEq;
+use teloxide_storage::v2::{
+    ConditionalOutcome, InsertOutcome, KvStorage, Observed, Scope, ScopedKey, StorageError,
+    VersionedStorage,
+};
+
+use crate::{
+    error::OAuthError,
+    identity::{normalize_scopes, random_token, sha256_hex, AuthenticatedIdentity, Principal},
+};
+
+/// Server configuration (consumer policy, lifetimes in seconds).
+#[derive(Clone, Debug)]
+pub struct OAuthConfig {
+    /// Public issuer identifier (discovery `issuer`), e.g. the AS base URL.
+    pub issuer: String,
+    pub code_ttl_seconds: i64,
+    pub access_ttl_seconds: i64,
+    pub refresh_ttl_seconds: i64,
+    /// Confirmation-code lifetime for bot-mediated authorization.
+    pub confirmation_ttl_seconds: i64,
+    /// Scopes this server will ever issue.
+    pub supported_scopes: Vec<String>,
+    /// Whether public clients (PKCE-only, no secret) may register.
+    pub allow_public_clients: bool,
+}
+
+impl Default for OAuthConfig {
+    fn default() -> Self {
+        Self {
+            issuer: String::new(),
+            code_ttl_seconds: 600,
+            access_ttl_seconds: 28_800,
+            refresh_ttl_seconds: 30 * 86_400,
+            confirmation_ttl_seconds: 600,
+            supported_scopes: Vec::new(),
+            allow_public_clients: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ClientRecord {
+    pub client_id: String,
+    pub redirect_uris: Vec<String>,
+    pub grant_types: Vec<String>,
+    pub scopes: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub secret_hash: Option<String>,
+    pub created_at_unix: i64,
+}
+
+#[derive(Clone, Debug)]
+pub struct RegisterClientRequest {
+    pub redirect_uris: Vec<String>,
+    pub grant_types: Vec<String>,
+    pub scopes: String,
+    /// `true` registers a confidential client (secret issued).
+    pub confidential: bool,
+}
+
+#[derive(Clone, Debug)]
+pub struct RegisteredClient {
+    pub client_id: String,
+    /// Plaintext secret, returned exactly once (confidential clients only).
+    pub client_secret: Option<String>,
+    pub redirect_uris: Vec<String>,
+    pub scopes: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct CodeRecord {
+    client_id: String,
+    redirect_uri: String,
+    code_challenge: String,
+    scope: String,
+    resource: Option<String>,
+    provider: String,
+    subject: String,
+    display_name: Option<String>,
+    username: Option<String>,
+    expires_at_unix: i64,
+    used: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum TokenKind {
+    Access,
+    Refresh,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct TokenRecord {
+    kind: TokenKind,
+    client_id: String,
+    provider: String,
+    subject: String,
+    display_name: Option<String>,
+    username: Option<String>,
+    scope: String,
+    resource: Option<String>,
+    family_id: String,
+    expires_at_unix: i64,
+    revoked: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replaced_by: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct FamilyRecord {
+    revoked: bool,
+    token_hashes: Vec<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct ConfirmRecord {
+    authorize_id: String,
+    expires_at_unix: i64,
+    consumed: bool,
+    identity: Option<AuthenticatedIdentity>,
+    /// Authorization code awaiting browser pickup (cleared on first take).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    auth_code: Option<String>,
+}
+
+/// Authorization request parameters (principal already authenticated).
+#[derive(Clone, Debug)]
+pub struct AuthorizeRequest {
+    pub client_id: String,
+    pub redirect_uri: String,
+    pub scope: String,
+    pub state: Option<String>,
+    pub code_challenge: String,
+    pub code_challenge_method: String,
+    pub resource: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct TokenPair {
+    pub access_token: String,
+    pub refresh_token: String,
+    pub token_type: &'static str,
+    pub expires_in: i64,
+    pub scope: String,
+    pub resource: Option<String>,
+}
+
+/// Result of polling a bot-mediated authorization by its context id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BotAuthorizationStatus {
+    Pending,
+    /// Take-once authorization code for the browser redirect.
+    Ready {
+        code: String,
+    },
+    Expired,
+    Unknown,
+}
+
+/// A validated access-token presentation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatedAccess {
+    pub principal: Principal,
+    pub scope: String,
+    pub resource: Option<String>,
+    pub expires_at_unix: i64,
+}
+
+struct MintParams<'a> {
+    client: &'a ClientRecord,
+    identity: &'a AuthenticatedIdentity,
+    scope: String,
+    resource: Option<String>,
+    family_id: String,
+    access_token: String,
+    refresh_token: String,
+    now_unix: i64,
+}
+
+fn json_err(err: serde_json::Error) -> OAuthError {
+    let _ = err;
+    OAuthError::MalformedStoredRecord
+}
+
+fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, OAuthError> {
+    serde_json::to_vec(value).map_err(|_| OAuthError::MalformedStoredRecord)
+}
+
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, OAuthError> {
+    serde_json::from_slice(bytes).map_err(json_err)
+}
+
+fn secrets_equal(a: &str, b: &str) -> bool {
+    a.as_bytes().ct_eq(b.as_bytes()).into()
+}
+
+fn validate_redirect_uri(uri: &str) -> Result<(), OAuthError> {
+    let parsed = url::Url::parse(uri)
+        .map_err(|_| OAuthError::InvalidRequest("redirect_uri must be an absolute URI"))?;
+    if parsed.fragment().is_some_and(|f| !f.is_empty()) {
+        return Err(OAuthError::InvalidRequest("redirect_uri must not contain a fragment"));
+    }
+    if parsed.username() != "" || parsed.password().is_some() {
+        return Err(OAuthError::InvalidRequest("redirect_uri must not contain credentials"));
+    }
+    let is_loopback =
+        matches!(parsed.host_str(), Some("localhost") | Some("127.0.0.1") | Some("[::1]"));
+    let scheme_ok = parsed.scheme() == "https" || (parsed.scheme() == "http" && is_loopback);
+    if !scheme_ok {
+        return Err(OAuthError::InvalidRequest("redirect_uri must use https, or http on loopback"));
+    }
+    Ok(())
+}
+
+fn validate_pkce(challenge: &str, method: &str) -> Result<(), OAuthError> {
+    if method != "S256" {
+        return Err(OAuthError::InvalidRequest("code_challenge_method must be S256"));
+    }
+    let valid_len = (43..=128).contains(&challenge.len());
+    let valid_chars =
+        challenge.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_'));
+    if !valid_len || !valid_chars {
+        return Err(OAuthError::InvalidRequest("code_challenge is malformed"));
+    }
+    Ok(())
+}
+
+fn verify_pkce(verifier: &str, challenge: &str) -> bool {
+    if !(43..=128).contains(&verifier.len()) {
+        return false;
+    }
+    let digest = Sha256::digest(verifier.as_bytes());
+    let computed = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest);
+    secrets_equal(&computed, challenge)
+}
+
+/// OAuth2 authorization server over a V2 backend.
+pub struct OAuthServer<S> {
+    storage: Arc<S>,
+    scope: Scope,
+    config: OAuthConfig,
+}
+
+impl<S> OAuthServer<S>
+where
+    S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
+{
+    pub fn new(storage: Arc<S>, scope: Scope, config: OAuthConfig) -> Self {
+        Self { storage, scope, config }
+    }
+
+    fn key(&self, suffix: String) -> Result<ScopedKey, OAuthError> {
+        Ok(ScopedKey::new(self.scope.clone(), suffix)?)
+    }
+
+    async fn get_record<T>(&self, key: &ScopedKey) -> Result<Option<T>, OAuthError>
+    where
+        T: serde::de::DeserializeOwned,
+    {
+        match self.storage.get(key).await? {
+            Some(bytes) => Ok(Some(decode(&bytes)?)),
+            None => Ok(None),
+        }
+    }
+
+    async fn cas_loop<T, F>(
+        &self,
+        key: &ScopedKey,
+        default: T,
+        mut apply: F,
+    ) -> Result<(), OAuthError>
+    where
+        T: Serialize + serde::de::DeserializeOwned + Clone,
+        F: FnMut(&mut T) -> bool,
+    {
+        for _ in 0..16 {
+            match self.storage.observe(key).await? {
+                Observed::Present { value, version } => {
+                    let mut current: T = decode(&value)?;
+                    if !apply(&mut current) {
+                        return Ok(());
+                    }
+                    match self.storage.replace_if_version(key, version, encode(&current)?).await? {
+                        ConditionalOutcome::Applied => return Ok(()),
+                        ConditionalOutcome::Changed { .. } => continue,
+                    }
+                }
+                Observed::Absent { .. } => {
+                    let mut fresh = default.clone();
+                    if !apply(&mut fresh) {
+                        return Ok(());
+                    }
+                    match self.storage.insert_if_absent(key.clone(), encode(&fresh)?).await? {
+                        InsertOutcome::Inserted => return Ok(()),
+                        InsertOutcome::Existing { .. } => continue,
+                    }
+                }
+            }
+        }
+        Err(OAuthError::Storage(StorageError::VersionConflict))
+    }
+
+    fn check_scopes(&self, requested: &str, allowed: &str) -> Result<String, OAuthError> {
+        let normalized = normalize_scopes(requested);
+        if normalized.is_empty() {
+            return Err(OAuthError::InvalidScope);
+        }
+        let allowed_set: Vec<&str> = allowed.split_whitespace().collect();
+        let server_set: Vec<&str> =
+            self.config.supported_scopes.iter().map(String::as_str).collect();
+        for scope in normalized.split_whitespace() {
+            if !allowed_set.contains(&scope) || !server_set.contains(&scope) {
+                return Err(OAuthError::InvalidScope);
+            }
+        }
+        Ok(normalized)
+    }
+
+    fn authenticate_client(
+        &self,
+        record: &ClientRecord,
+        provided_secret: Option<&str>,
+    ) -> Result<(), OAuthError> {
+        match (&record.secret_hash, provided_secret) {
+            (Some(expected_hash), Some(provided)) => {
+                let provided_hash = sha256_hex(provided.as_bytes());
+                if secrets_equal(expected_hash, &provided_hash) {
+                    Ok(())
+                } else {
+                    Err(OAuthError::InvalidClient)
+                }
+            }
+            (Some(_), None) => Err(OAuthError::InvalidClient),
+            (None, _) => {
+                if self.config.allow_public_clients {
+                    Ok(())
+                } else {
+                    Err(OAuthError::InvalidClient)
+                }
+            }
+        }
+    }
+
+    async fn load_client(&self, client_id: &str) -> Result<ClientRecord, OAuthError> {
+        let key = self.key(format!("client:{client_id}"))?;
+        self.get_record(&key).await?.ok_or(OAuthError::InvalidClient)
+    }
+
+    /// Dynamic client registration (strict): redirect URIs must be https
+    /// (or http loopback), grant types and scopes must be subsets of what
+    /// this server issues. Client secrets are returned once, stored hashed.
+    pub async fn register_client(
+        &self,
+        req: RegisterClientRequest,
+        now_unix: i64,
+    ) -> Result<RegisteredClient, OAuthError> {
+        if req.redirect_uris.is_empty() || req.redirect_uris.len() > 16 {
+            return Err(OAuthError::InvalidRequest(
+                "redirect_uris must contain between 1 and 16 entries",
+            ));
+        }
+        for uri in &req.redirect_uris {
+            validate_redirect_uri(uri)?;
+        }
+        const SUPPORTED_GRANTS: [&str; 2] = ["authorization_code", "refresh_token"];
+        for grant in &req.grant_types {
+            if !SUPPORTED_GRANTS.contains(&grant.as_str()) {
+                return Err(OAuthError::InvalidRequest("unsupported grant_type"));
+            }
+        }
+        if !req.grant_types.iter().any(|g| g == "authorization_code") {
+            return Err(OAuthError::InvalidRequest("authorization_code grant is required"));
+        }
+        let scopes = self.check_scopes(
+            &req.scopes,
+            &normalize_scopes(&self.config.supported_scopes.join(" ")),
+        )?;
+        if req.confidential {
+            // confidential client: secret issued below
+        } else if !self.config.allow_public_clients {
+            return Err(OAuthError::InvalidRequest(
+                "public clients are not accepted by this server",
+            ));
+        }
+        let client_id = random_token(16);
+        let (secret_hash, client_secret) = if req.confidential {
+            let secret = random_token(32);
+            (Some(sha256_hex(secret.as_bytes())), Some(secret))
+        } else {
+            (None, None)
+        };
+        let record = ClientRecord {
+            client_id: client_id.clone(),
+            redirect_uris: req.redirect_uris.clone(),
+            grant_types: req.grant_types.clone(),
+            scopes: scopes.clone(),
+            secret_hash,
+            created_at_unix: now_unix,
+        };
+        let key = self.key(format!("client:{client_id}"))?;
+        match self.storage.insert_if_absent(key, encode(&record)?).await? {
+            InsertOutcome::Inserted => Ok(RegisteredClient {
+                client_id,
+                client_secret,
+                redirect_uris: req.redirect_uris,
+                scopes,
+            }),
+            InsertOutcome::Existing { .. } => {
+                Err(OAuthError::Storage(StorageError::VersionConflict))
+            }
+        }
+    }
+
+    fn validate_authorize_shape(
+        &self,
+        client: &ClientRecord,
+        req: &AuthorizeRequest,
+    ) -> Result<String, OAuthError> {
+        if !client.redirect_uris.iter().any(|u| u == &req.redirect_uri) {
+            return Err(OAuthError::InvalidRequest(
+                "redirect_uri is not registered for this client",
+            ));
+        }
+        if !client.grant_types.iter().any(|g| g == "authorization_code") {
+            return Err(OAuthError::UnauthorizedClient);
+        }
+        validate_pkce(&req.code_challenge, &req.code_challenge_method)?;
+        self.check_scopes(&req.scope, &client.scopes).map_err(|_| OAuthError::InvalidScope)
+    }
+
+    async fn mint_authorization_code(
+        &self,
+        req: &AuthorizeRequest,
+        scope: String,
+        identity: &AuthenticatedIdentity,
+        now_unix: i64,
+    ) -> Result<String, OAuthError> {
+        for _ in 0..4 {
+            let code = random_token(32);
+            let record = CodeRecord {
+                client_id: req.client_id.clone(),
+                redirect_uri: req.redirect_uri.clone(),
+                code_challenge: req.code_challenge.clone(),
+                scope: scope.clone(),
+                resource: req.resource.clone(),
+                provider: identity.provider.clone(),
+                subject: identity.subject.clone(),
+                display_name: identity.display_name.clone(),
+                username: identity.username.clone(),
+                expires_at_unix: now_unix + self.config.code_ttl_seconds,
+                used: false,
+            };
+            let key = self.key(format!("code:{}", sha256_hex(code.as_bytes())))?;
+            match self.storage.insert_if_absent(key, encode(&record)?).await? {
+                InsertOutcome::Inserted => return Ok(code),
+                InsertOutcome::Existing { .. } => continue,
+            }
+        }
+        Err(OAuthError::Storage(StorageError::VersionConflict))
+    }
+
+    /// Direct authorization step for an already-authenticated principal.
+    pub async fn authorize(
+        &self,
+        req: AuthorizeRequest,
+        identity: &AuthenticatedIdentity,
+        now_unix: i64,
+    ) -> Result<String, OAuthError> {
+        let client = self.load_client(&req.client_id).await?;
+        let scopes = self.validate_authorize_shape(&client, &req)?;
+        self.mint_authorization_code(&req, scopes, identity, now_unix).await
+    }
+
+    /// Starts a bot-mediated authorization: stores a pending confirmation
+    /// and returns the 6-character code to show the user for the bot.
+    pub async fn begin_bot_authorization(
+        &self,
+        req: AuthorizeRequest,
+        now_unix: i64,
+    ) -> Result<BotAuthorizationStarted, OAuthError> {
+        let client = self.load_client(&req.client_id).await?;
+        let scopes = self.validate_authorize_shape(&client, &req)?;
+        let authorize_id = random_token(16);
+        let code = confirmation_code();
+        let record = ConfirmRecord {
+            authorize_id: authorize_id.clone(),
+            expires_at_unix: now_unix + self.config.confirmation_ttl_seconds,
+            consumed: false,
+            identity: None,
+            auth_code: None,
+        };
+        // Stash the authorize parameters alongside the confirmation so the
+        // code mint at confirm time needs no caller state replay: keep the
+        // normalized request in the record keyed by authorize_id.
+        let pending = PendingAuthorize { req: AuthorizeRequestStored::from(req.clone()), scopes };
+        let confirm_key = self.key(format!("confirm:{}", sha256_hex(code.as_bytes())))?;
+        match self.storage.insert_if_absent(confirm_key, encode(&record)?).await? {
+            InsertOutcome::Inserted => {}
+            InsertOutcome::Existing { .. } => {
+                return Err(OAuthError::Storage(StorageError::VersionConflict))
+            }
+        }
+        let pending_key = self.key(format!("confirm-pending:{authorize_id}"))?;
+        self.storage.insert_if_absent(pending_key, encode(&pending)?).await?;
+        let lookup_key = self.key(format!("confirm-lookup:{authorize_id}"))?;
+        self.storage.insert_if_absent(lookup_key, sha256_hex(code.as_bytes()).into_bytes()).await?;
+        Ok(BotAuthorizationStarted { confirmation_code: code, authorize_id })
+    }
+
+    /// Completes a bot-mediated authorization with a verified identity,
+    /// minting the authorization code for browser pickup via polling.
+    pub async fn confirm_bot_authorization(
+        &self,
+        confirmation_code: &str,
+        identity: AuthenticatedIdentity,
+        now_unix: i64,
+    ) -> Result<String, OAuthError> {
+        let key = self.key(format!("confirm:{}", sha256_hex(confirmation_code.as_bytes())))?;
+        for _ in 0..16 {
+            match self.storage.observe(&key).await? {
+                Observed::Present { value, version } => {
+                    let mut record: ConfirmRecord = decode(&value)?;
+                    if record.consumed || record.expires_at_unix <= now_unix {
+                        return Err(OAuthError::InvalidGrant);
+                    }
+                    let pending_key =
+                        self.key(format!("confirm-pending:{}", record.authorize_id))?;
+                    let pending: PendingAuthorize = match self.storage.get(&pending_key).await? {
+                        Some(bytes) => decode(&bytes)?,
+                        None => return Err(OAuthError::InvalidGrant),
+                    };
+                    let authorize_req = AuthorizeRequest::from(&pending.req);
+                    let code = self
+                        .mint_authorization_code(
+                            &authorize_req,
+                            pending.scopes,
+                            &identity,
+                            now_unix,
+                        )
+                        .await?;
+                    record.consumed = true;
+                    record.identity = Some(identity.clone());
+                    record.auth_code = Some(code);
+                    match self.storage.replace_if_version(&key, version, encode(&record)?).await? {
+                        ConditionalOutcome::Applied => return Ok(record.authorize_id),
+                        ConditionalOutcome::Changed { .. } => continue,
+                    }
+                }
+                Observed::Absent { .. } => return Err(OAuthError::InvalidGrant),
+            }
+        }
+        Err(OAuthError::Storage(StorageError::VersionConflict))
+    }
+
+    /// Polls a bot-mediated authorization by context id. `Ready` takes the
+    /// authorization code exactly once (subsequent polls report `Pending`
+    /// is false — they report `Ready` no more; the code is gone).
+    pub async fn bot_authorization_result(
+        &self,
+        authorize_id: &str,
+        now_unix: i64,
+    ) -> Result<BotAuthorizationStatus, OAuthError> {
+        let pending_key = self.key(format!("confirm-pending:{authorize_id}"))?;
+        if self.storage.get(&pending_key).await?.is_none() {
+            return Ok(BotAuthorizationStatus::Unknown);
+        }
+        // Find by scanning cannot be done; the confirm record is keyed by
+        // code hash, so store the code hash in a lookup record at confirm
+        // time is impossible — instead the pending record carries it:
+        // (see begin_bot_authorization: lookup via confirm-lookup key)
+        let lookup_key = self.key(format!("confirm-lookup:{authorize_id}"))?;
+        let Some(hash_bytes) = self.storage.get(&lookup_key).await? else {
+            return Ok(BotAuthorizationStatus::Pending);
+        };
+        let code_hash = String::from_utf8_lossy(&hash_bytes).into_owned();
+        let key = self.key(format!("confirm:{code_hash}"))?;
+        for _ in 0..16 {
+            match self.storage.observe(&key).await? {
+                Observed::Present { value, version } => {
+                    let mut record: ConfirmRecord = decode(&value)?;
+                    if record.expires_at_unix <= now_unix {
+                        return Ok(BotAuthorizationStatus::Expired);
+                    }
+                    let Some(code) = record.auth_code.take() else {
+                        return Ok(BotAuthorizationStatus::Pending);
+                    };
+                    match self.storage.replace_if_version(&key, version, encode(&record)?).await? {
+                        ConditionalOutcome::Applied => {
+                            return Ok(BotAuthorizationStatus::Ready { code })
+                        }
+                        ConditionalOutcome::Changed { .. } => continue,
+                    }
+                }
+                Observed::Absent { .. } => return Ok(BotAuthorizationStatus::Unknown),
+            }
+        }
+        Err(OAuthError::Storage(StorageError::VersionConflict))
+    }
+
+    async fn family_record(&self, family_id: &str) -> Result<Option<FamilyRecord>, OAuthError> {
+        let key = self.key(format!("fam:{family_id}"))?;
+        self.get_record(&key).await
+    }
+
+    async fn revoke_family(&self, family_id: &str) -> Result<(), OAuthError> {
+        let fam_key = self.key(format!("fam:{family_id}"))?;
+        let mut hashes: Vec<String> = Vec::new();
+        self.cas_loop(&fam_key, FamilyRecord { revoked: false, token_hashes: Vec::new() }, |fam| {
+            hashes = fam.token_hashes.clone();
+            if fam.revoked {
+                false
+            } else {
+                fam.revoked = true;
+                true
+            }
+        })
+        .await?;
+        for hash in hashes {
+            let key = self.key(format!("tok:{hash}"))?;
+            let _ = self
+                .cas_loop(&key, TokenRecord::placeholder(), |tok| {
+                    if tok.revoked {
+                        false
+                    } else {
+                        tok.revoked = true;
+                        true
+                    }
+                })
+                .await;
+        }
+        Ok(())
+    }
+
+    async fn mint_token_pair(
+        &self,
+        client: &ClientRecord,
+        identity: &AuthenticatedIdentity,
+        scope: String,
+        resource: Option<String>,
+        family_id: String,
+        now_unix: i64,
+    ) -> Result<TokenPair, OAuthError> {
+        self.mint_token_pair_with_hashes(MintParams {
+            client,
+            identity,
+            scope,
+            resource,
+            family_id,
+            access_token: random_token(32),
+            refresh_token: random_token(32),
+            now_unix,
+        })
+        .await
+    }
+
+    /// Authorization-code grant exchange (grant_type=authorization_code).
+    pub async fn exchange_code(
+        &self,
+        req: CodeExchangeRequest,
+        now_unix: i64,
+    ) -> Result<TokenPair, OAuthError> {
+        let client = self.load_client(&req.client_id).await?;
+        self.authenticate_client(&client, req.client_secret.as_deref())?;
+        let code_key = self.key(format!("code:{}", sha256_hex(req.code.as_bytes())))?;
+        for _ in 0..4 {
+            match self.storage.observe(&code_key).await? {
+                Observed::Present { value, version } => {
+                    let record: CodeRecord = decode(&value)?;
+                    if record.used
+                        || record.expires_at_unix <= now_unix
+                        || record.client_id != req.client_id
+                        || record.redirect_uri != req.redirect_uri
+                        || !verify_pkce(&req.code_verifier, &record.code_challenge)
+                    {
+                        return Err(OAuthError::InvalidGrant);
+                    }
+                    let mut consumed = record.clone();
+                    consumed.used = true;
+                    match self
+                        .storage
+                        .replace_if_version(&code_key, version, encode(&consumed)?)
+                        .await?
+                    {
+                        ConditionalOutcome::Applied => {
+                            let identity = AuthenticatedIdentity {
+                                provider: record.provider.clone(),
+                                subject: record.subject.clone(),
+                                display_name: record.display_name.clone(),
+                                username: record.username.clone(),
+                                auth_time_unix: now_unix,
+                            };
+                            let family_id = random_token(16);
+                            return self
+                                .mint_token_pair(
+                                    &client,
+                                    &identity,
+                                    record.scope,
+                                    record.resource,
+                                    family_id,
+                                    now_unix,
+                                )
+                                .await;
+                        }
+                        ConditionalOutcome::Changed { .. } => continue,
+                    }
+                }
+                Observed::Absent { .. } => return Err(OAuthError::InvalidGrant),
+            }
+        }
+        Err(OAuthError::Storage(StorageError::VersionConflict))
+    }
+
+    /// Refresh-token grant with rotation + reuse detection.
+    pub async fn refresh(
+        &self,
+        req: RefreshRequest,
+        now_unix: i64,
+    ) -> Result<TokenPair, OAuthError> {
+        let refresh_hash = sha256_hex(req.refresh_token.as_bytes());
+        let key = self.key(format!("tok:{refresh_hash}"))?;
+        for _ in 0..4 {
+            let (record, version) = match self.storage.observe(&key).await? {
+                Observed::Present { value, version } => {
+                    let record: TokenRecord = decode(&value)?;
+                    (record, version)
+                }
+                Observed::Absent { .. } => return Err(OAuthError::InvalidGrant),
+            };
+            if record.kind != TokenKind::Refresh || record.client_id != req.client_id {
+                return Err(OAuthError::InvalidGrant);
+            }
+            let client = self.load_client(&req.client_id).await?;
+            self.authenticate_client(&client, req.client_secret.as_deref())?;
+            if let Some(family) = self.family_record(&record.family_id).await? {
+                if family.revoked {
+                    return Err(OAuthError::InvalidGrant);
+                }
+            }
+            if record.revoked {
+                if record.replaced_by.is_some() {
+                    // Reuse of a rotated refresh token: revoke the family.
+                    self.revoke_family(&record.family_id).await?;
+                    return Err(OAuthError::RefreshTokenReuse);
+                }
+                return Err(OAuthError::InvalidGrant);
+            }
+            if record.expires_at_unix <= now_unix {
+                return Err(OAuthError::InvalidGrant);
+            }
+            // Pre-mint hashes so the CAS names its successor atomically.
+            let new_access = random_token(32);
+            let new_refresh = random_token(32);
+            let new_refresh_hash = sha256_hex(new_refresh.as_bytes());
+            let mut rotated = record.clone();
+            rotated.revoked = true;
+            rotated.replaced_by = Some(new_refresh_hash.clone());
+            match self.storage.replace_if_version(&key, version, encode(&rotated)?).await? {
+                ConditionalOutcome::Applied => {
+                    let identity = AuthenticatedIdentity {
+                        provider: record.provider.clone(),
+                        subject: record.subject.clone(),
+                        display_name: record.display_name.clone(),
+                        username: record.username.clone(),
+                        auth_time_unix: now_unix,
+                    };
+                    // Mint the successor pair with the precomputed hashes:
+                    // reuse the pair-minter by temporarily... instead insert
+                    // records directly here.
+                    return self
+                        .mint_token_pair_with_hashes(MintParams {
+                            client: &client,
+                            identity: &identity,
+                            scope: record.scope.clone(),
+                            resource: record.resource.clone(),
+                            family_id: record.family_id.clone(),
+                            access_token: new_access,
+                            refresh_token: new_refresh,
+                            now_unix,
+                        })
+                        .await;
+                }
+                ConditionalOutcome::Changed { .. } => continue,
+            }
+        }
+        Err(OAuthError::Storage(StorageError::VersionConflict))
+    }
+
+    async fn mint_token_pair_with_hashes(
+        &self,
+        params: MintParams<'_>,
+    ) -> Result<TokenPair, OAuthError> {
+        let MintParams {
+            client,
+            identity,
+            scope,
+            resource,
+            family_id,
+            access_token,
+            refresh_token,
+            now_unix,
+        } = params;
+        let access_hash = sha256_hex(access_token.as_bytes());
+        let refresh_hash = sha256_hex(refresh_token.as_bytes());
+        let base = TokenRecord {
+            kind: TokenKind::Access,
+            client_id: client.client_id.clone(),
+            provider: identity.provider.clone(),
+            subject: identity.subject.clone(),
+            display_name: identity.display_name.clone(),
+            username: identity.username.clone(),
+            scope: scope.clone(),
+            resource: resource.clone(),
+            family_id: family_id.clone(),
+            expires_at_unix: now_unix + self.config.access_ttl_seconds,
+            revoked: false,
+            replaced_by: None,
+        };
+        let mut refresh_record = base.clone();
+        refresh_record.kind = TokenKind::Refresh;
+        refresh_record.expires_at_unix = now_unix + self.config.refresh_ttl_seconds;
+        let fam_key = self.key(format!("fam:{family_id}"))?;
+        self.cas_loop(&fam_key, FamilyRecord { revoked: false, token_hashes: Vec::new() }, |fam| {
+            if fam.revoked {
+                return false;
+            }
+            fam.token_hashes.push(access_hash.clone());
+            fam.token_hashes.push(refresh_hash.clone());
+            true
+        })
+        .await?;
+        for (hash, rec) in [(&access_hash, &base), (&refresh_hash, &refresh_record)] {
+            let key = self.key(format!("tok:{hash}"))?;
+            match self.storage.insert_if_absent(key, encode(rec)?).await? {
+                InsertOutcome::Inserted => {}
+                InsertOutcome::Existing { .. } => {
+                    return Err(OAuthError::Storage(StorageError::VersionConflict))
+                }
+            }
+        }
+        Ok(TokenPair {
+            access_token,
+            refresh_token,
+            token_type: "Bearer",
+            expires_in: self.config.access_ttl_seconds,
+            scope,
+            resource,
+        })
+    }
+
+    /// RFC 7009 revocation. Unknown tokens and client mismatches return
+    /// Ok(()) without action (no existence oracle), per RFC 7009 §2.2.
+    pub async fn revoke(&self, req: RevokeRequest, _now_unix: i64) -> Result<(), OAuthError> {
+        let hash = sha256_hex(req.token.as_bytes());
+        let key = self.key(format!("tok:{hash}"))?;
+        let Some(record) = self.get_record::<TokenRecord>(&key).await? else {
+            return Ok(());
+        };
+        if record.client_id != req.client_id {
+            return Ok(());
+        }
+        let client = self.load_client(&req.client_id).await?;
+        if self.authenticate_client(&client, req.client_secret.as_deref()).is_err() {
+            return Ok(());
+        }
+        self.cas_loop(&key, record, |tok| {
+            if tok.revoked {
+                false
+            } else {
+                tok.revoked = true;
+                true
+            }
+        })
+        .await
+    }
+
+    /// Validates an access token for a resource server call.
+    pub async fn validate_access(
+        &self,
+        token: &str,
+        required_scope: Option<&str>,
+        resource: &str,
+        now_unix: i64,
+    ) -> Result<ValidatedAccess, OAuthError> {
+        let hash = sha256_hex(token.as_bytes());
+        let key = self.key(format!("tok:{hash}"))?;
+        let record: TokenRecord = self.get_record(&key).await?.ok_or(OAuthError::InvalidGrant)?;
+        if record.kind != TokenKind::Access || record.revoked || record.expires_at_unix <= now_unix
+        {
+            return Err(OAuthError::InvalidGrant);
+        }
+        if let Some(family) = self.family_record(&record.family_id).await? {
+            if family.revoked {
+                return Err(OAuthError::InvalidGrant);
+            }
+        }
+        if !resource.is_empty() {
+            match &record.resource {
+                Some(bound) if bound == resource => {}
+                _ => return Err(OAuthError::InvalidGrant),
+            }
+        }
+        let required = required_scope.unwrap_or("");
+        if !crate::identity::scope_allows(&record.scope, required) {
+            return Err(OAuthError::InvalidScope);
+        }
+        Ok(ValidatedAccess {
+            principal: Principal {
+                id: crate::identity::PrincipalId::new(record.provider, record.subject),
+                display_name: record.display_name,
+                username: record.username,
+            },
+            scope: record.scope,
+            resource: record.resource,
+            expires_at_unix: record.expires_at_unix,
+        })
+    }
+
+    /// RFC 8414 authorization-server metadata.
+    pub fn discovery_metadata(&self) -> serde_json::Value {
+        let mut auth_methods = vec!["client_secret_post"];
+        if self.config.allow_public_clients {
+            auth_methods.push("none");
+        }
+        serde_json::json!({
+            "issuer": self.config.issuer,
+            "authorization_endpoint": format!("{}/authorize", self.config.issuer.trim_end_matches('/')),
+            "token_endpoint": format!("{}/token", self.config.issuer.trim_end_matches('/')),
+            "revocation_endpoint": format!("{}/revoke", self.config.issuer.trim_end_matches('/')),
+            "registration_endpoint": format!("{}/register", self.config.issuer.trim_end_matches('/')),
+            "response_types_supported": ["code"],
+            "grant_types_supported": ["authorization_code", "refresh_token"],
+            "token_endpoint_auth_methods_supported": auth_methods,
+            "code_challenge_methods_supported": ["S256"],
+            "scopes_supported": self.config.supported_scopes,
+        })
+    }
+
+    /// RFC 9728 protected-resource metadata for one resource identifier.
+    pub fn protected_resource_metadata(&self, resource: &str) -> serde_json::Value {
+        serde_json::json!({
+            "resource": resource,
+            "authorization_servers": [self.config.issuer],
+            "scopes_supported": self.config.supported_scopes,
+            "bearer_methods_supported": ["header"],
+        })
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct PendingAuthorize {
+    req: AuthorizeRequestStored,
+    scopes: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct AuthorizeRequestStored {
+    client_id: String,
+    redirect_uri: String,
+    scope: String,
+    state: Option<String>,
+    code_challenge: String,
+    code_challenge_method: String,
+    resource: Option<String>,
+}
+
+impl From<AuthorizeRequest> for AuthorizeRequestStored {
+    fn from(req: AuthorizeRequest) -> Self {
+        Self {
+            client_id: req.client_id,
+            redirect_uri: req.redirect_uri,
+            scope: req.scope,
+            state: req.state,
+            code_challenge: req.code_challenge,
+            code_challenge_method: req.code_challenge_method,
+            resource: req.resource,
+        }
+    }
+}
+
+impl From<&AuthorizeRequestStored> for AuthorizeRequest {
+    fn from(req: &AuthorizeRequestStored) -> Self {
+        Self {
+            client_id: req.client_id.clone(),
+            redirect_uri: req.redirect_uri.clone(),
+            scope: req.scope.clone(),
+            state: req.state.clone(),
+            code_challenge: req.code_challenge.clone(),
+            code_challenge_method: req.code_challenge_method.clone(),
+            resource: req.resource.clone(),
+        }
+    }
+}
+
+/// Started bot-mediated authorization (browser side polls by `authorize_id`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BotAuthorizationStarted {
+    pub confirmation_code: String,
+    pub authorize_id: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct CodeExchangeRequest {
+    pub code: String,
+    pub redirect_uri: String,
+    pub code_verifier: String,
+    pub client_id: String,
+    pub client_secret: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RefreshRequest {
+    pub refresh_token: String,
+    pub client_id: String,
+    pub client_secret: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct RevokeRequest {
+    pub token: String,
+    pub client_id: String,
+    pub client_secret: Option<String>,
+}
+
+/// 6-character confirmation code from an unambiguous alphabet.
+fn confirmation_code() -> String {
+    const ALPHABET: &[u8] = b"ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+    (0..6)
+        .map(|_| {
+            let idx = (rand::random::<u8>() as usize) % ALPHABET.len();
+            ALPHABET[idx] as char
+        })
+        .collect()
+}
+
+impl TokenRecord {
+    fn placeholder() -> Self {
+        Self {
+            kind: TokenKind::Access,
+            client_id: String::new(),
+            provider: String::new(),
+            subject: String::new(),
+            display_name: None,
+            username: None,
+            scope: String::new(),
+            resource: None,
+            family_id: String::new(),
+            expires_at_unix: 0,
+            revoked: true,
+            replaced_by: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::identity::AuthenticatedIdentity;
+    use teloxide_storage::v2::{InMemKvStorage, Scope};
+
+    fn server() -> OAuthServer<InMemKvStorage> {
+        OAuthServer::new(
+            InMemKvStorage::new(),
+            Scope::new("oauth-test").unwrap(),
+            OAuthConfig {
+                issuer: "https://auth.example.com".to_owned(),
+                supported_scopes: vec!["read".to_owned(), "write".to_owned()],
+                ..Default::default()
+            },
+        )
+    }
+
+    fn pkce(verifier: &str) -> String {
+        use base64::Engine as _;
+        let digest = Sha256::digest(verifier.as_bytes());
+        base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(digest)
+    }
+
+    async fn registered(srv: &OAuthServer<InMemKvStorage>) -> RegisteredClient {
+        srv.register_client(
+            RegisterClientRequest {
+                redirect_uris: vec!["https://app.example.com/cb".to_owned()],
+                grant_types: vec!["authorization_code".to_owned(), "refresh_token".to_owned()],
+                scopes: "read write".to_owned(),
+                confidential: true,
+            },
+            1_700_000_000,
+        )
+        .await
+        .unwrap()
+    }
+
+    fn identity() -> AuthenticatedIdentity {
+        AuthenticatedIdentity {
+            provider: "telegram-widget".to_owned(),
+            subject: "42".to_owned(),
+            display_name: Some("Ada".to_owned()),
+            username: Some("ada".to_owned()),
+            auth_time_unix: 1_700_000_000,
+        }
+    }
+
+    #[tokio::test]
+    async fn full_code_flow_with_rotation_and_reuse_detection() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                AuthorizeRequest {
+                    client_id: client.client_id.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    scope: "read".to_owned(),
+                    state: Some("xyz".to_owned()),
+                    code_challenge: pkce(verifier),
+                    code_challenge_method: "S256".to_owned(),
+                    resource: Some("mcp".to_owned()),
+                },
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+
+        // Wrong verifier fails and does not consume the code.
+        let wrong = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code: code.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: "wrong-verifier-wrong-verifier-wrong-verifier-12".to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_100,
+            )
+            .await;
+        assert!(matches!(wrong, Err(OAuthError::InvalidGrant)));
+
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code: code.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_100,
+            )
+            .await
+            .unwrap();
+        // Code is single-use.
+        let replay = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_100,
+            )
+            .await;
+        assert!(matches!(replay, Err(OAuthError::InvalidGrant)));
+
+        // Resource-bound validation.
+        let ok = srv
+            .validate_access(&pair.access_token, Some("read"), "mcp", 1_700_000_200)
+            .await
+            .unwrap();
+        assert_eq!(ok.principal.id.subject, "42");
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("read"), "other", 1_700_000_200).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("write"), "mcp", 1_700_000_200).await,
+            Err(OAuthError::InvalidScope)
+        ));
+
+        // Rotation works; reuse of the old refresh revokes the family.
+        let pair2 = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.refresh_token.clone(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_300,
+            )
+            .await
+            .unwrap();
+        let reuse = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: pair.refresh_token.clone(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_400,
+            )
+            .await;
+        assert!(matches!(reuse, Err(OAuthError::RefreshTokenReuse)));
+        // New access token is dead too (family revoked).
+        assert!(matches!(
+            srv.validate_access(&pair2.access_token, Some("read"), "mcp", 1_700_000_500).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+    }
+
+    #[tokio::test]
+    async fn registration_rejects_non_loopback_http_redirect() {
+        let srv = server();
+        let err = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["http://evil.example.com/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, OAuthError::InvalidRequest(_)));
+        // Loopback http is accepted.
+        let ok = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["http://127.0.0.1:8080/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned()],
+                    scopes: "read".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await;
+        assert!(ok.is_ok());
+    }
+
+    #[tokio::test]
+    async fn bot_confirmation_flow_mints_code_once() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let started = srv
+            .begin_bot_authorization(
+                AuthorizeRequest {
+                    client_id: client.client_id.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    scope: "read".to_owned(),
+                    state: None,
+                    code_challenge: pkce(verifier),
+                    code_challenge_method: "S256".to_owned(),
+                    resource: Some("mcp".to_owned()),
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            srv.bot_authorization_result(&started.authorize_id, 1_700_000_010).await.unwrap(),
+            BotAuthorizationStatus::Pending
+        );
+        // Wrong code cannot confirm.
+        assert!(srv.confirm_bot_authorization("ZZZZ99", identity(), 1_700_000_010).await.is_err());
+        let authorize_id = srv
+            .confirm_bot_authorization(&started.confirmation_code, identity(), 1_700_000_020)
+            .await
+            .unwrap();
+        assert_eq!(authorize_id, started.authorize_id);
+        // Second confirm of the same code fails (consumed).
+        assert!(srv
+            .confirm_bot_authorization(&started.confirmation_code, identity(), 1_700_000_030)
+            .await
+            .is_err());
+
+        let status =
+            srv.bot_authorization_result(&started.authorize_id, 1_700_000_040).await.unwrap();
+        let BotAuthorizationStatus::Ready { code } = status else {
+            panic!("expected Ready, got {status:?}");
+        };
+        // Take-once: second poll no longer yields a code.
+        assert_eq!(
+            srv.bot_authorization_result(&started.authorize_id, 1_700_000_050).await.unwrap(),
+            BotAuthorizationStatus::Pending
+        );
+        // The minted code exchanges normally.
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_060,
+            )
+            .await
+            .unwrap();
+        assert!(!pair.access_token.is_empty());
+    }
+
+    #[tokio::test]
+    async fn discovery_and_protected_resource_metadata() {
+        let srv = server();
+        let meta = srv.discovery_metadata();
+        assert_eq!(meta["issuer"], "https://auth.example.com");
+        assert_eq!(meta["code_challenge_methods_supported"][0], "S256");
+        let prm = srv.protected_resource_metadata("mcp");
+        assert_eq!(prm["resource"], "mcp");
+        assert_eq!(prm["authorization_servers"][0], "https://auth.example.com");
+    }
+}

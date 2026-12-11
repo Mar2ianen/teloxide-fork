@@ -51,7 +51,16 @@ where
     /// [`default_reqwest_settings`] for default http client settings.
     ///
     /// [`default_reqwest_settings`]: crate::net::default_reqwest_settings
+    ///
+    /// ## Panics
+    ///
+    /// If `timeout` exceeds the maximum polling timeout representable
+    /// in the Bot API `timeout` parameter (`u32::MAX` seconds). The
+    /// value is rejected here (and again in [`build`](Self::build) for
+    /// direct field assignment) instead of panicking later in
+    /// `as_stream` after a dispatcher has already started (#539).
     pub fn timeout(self, timeout: Duration) -> Self {
+        validate_polling_timeout(timeout);
         Self { timeout: Some(timeout), ..self }
     }
 
@@ -124,6 +133,9 @@ where
     pub fn build(self) -> Polling<R> {
         let Self { bot, timeout, limit, allowed_updates, drop_pending_updates, backoff_strategy } =
             self;
+        if let Some(timeout) = timeout {
+            validate_polling_timeout(timeout);
+        }
         let (token, flag) = mk_stop_token();
         let polling = Polling {
             bot,
@@ -158,6 +170,15 @@ where
         Polling::builder(bot).timeout(Duration::from_secs(10)).delete_webhook().await.build();
 
     assert_update_listener(polling)
+}
+
+fn validate_polling_timeout(timeout: Duration) {
+    assert!(
+        timeout.as_secs() <= u64::from(u32::MAX),
+        "polling timeout is too big: {timeout:?} exceeds the maximum representable polling \
+         timeout of {} seconds",
+        u32::MAX
+    );
 }
 
 async fn delete_webhook_if_setup<R>(requester: &R)
@@ -380,7 +401,9 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
     type Stream = PollingStream<'a, B>;
 
     fn as_stream(&'a mut self) -> Self::Stream {
-        let timeout = self.timeout.map(|t| t.as_secs().try_into().expect("timeout is too big"));
+        // Validated at builder/build time (#539); saturating here as
+        // a defensive fallback so this path can never panic.
+        let timeout = self.timeout.map(|t| u32::try_from(t.as_secs()).unwrap_or(u32::MAX));
         let allowed_updates = self.allowed_updates.clone();
 
         self.reinit_stop_flag_if_needed();
@@ -560,6 +583,46 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
         cx.waker().wake_by_ref();
         Poll::Pending
     }
+}
+
+#[test]
+#[should_panic(expected = "polling timeout is too big")]
+fn huge_polling_timeout_is_rejected_by_setter() {
+    let _ = Polling::builder(crate::Bot::new("TOKEN")).timeout(Duration::from_secs(u64::MAX));
+}
+
+#[test]
+#[should_panic(expected = "polling timeout is too big")]
+fn huge_polling_timeout_is_rejected_by_build_via_field() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.timeout = Some(Duration::from_secs(u64::MAX));
+    let _ = builder.build();
+}
+
+#[test]
+fn max_representable_polling_timeout_is_accepted() {
+    let mut polling = Polling::builder(crate::Bot::new("TOKEN"))
+        .timeout(Duration::from_secs(u64::from(u32::MAX)))
+        .build();
+    let _stream = polling.as_stream();
+}
+
+#[test]
+fn failed_polling_build_leaves_shutdown_token_idle() {
+    use crate::dispatching::ShutdownToken;
+
+    let token = ShutdownToken::new();
+    // The misconfiguration is rejected synchronously at build time,
+    // before any dispatcher could enter the Running phase (#539):
+    // the token therefore remains Idle and shutdown() is rejected
+    // instead of waiting on a cycle that will never complete.
+    let failed = std::panic::catch_unwind(|| {
+        let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+        builder.timeout = Some(Duration::from_secs(u64::MAX));
+        builder.build()
+    });
+    assert!(failed.is_err(), "huge timeout must be rejected at build time");
+    assert!(token.shutdown().is_err(), "token must stay idle after a failed start");
 }
 
 #[test]

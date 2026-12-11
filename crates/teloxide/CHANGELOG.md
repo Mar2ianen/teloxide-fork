@@ -79,6 +79,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- [**BC**] The `BotCommands` split parser now reports `TooFewArguments` with
+  `found: 0` when no arguments were supplied for a variant with fields,
+  including a single `String` field. Use `parse_with = "default"` on a
+  single `String` variant to keep accepting absence as an empty string.
+  Explicit empty delimited fields are still parsed as before (#537).
 - Rich-text frontend lexing uses bounded prefix checks for automatic URI
   detection and HTML extensions, without changing explicit link destinations.
 

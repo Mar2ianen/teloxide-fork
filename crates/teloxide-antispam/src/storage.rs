@@ -4,8 +4,19 @@
 //! The pure scoring/EWMA/window primitives in `flood` remain the default
 //! surface; this layer only persists them. Semantics are deliberately
 //! fail-closed:
-//! - stored state with an unknown `state_version` or a configuration
-//!   mismatch (tau/window/capacity) is an error, never silently reset;
+//! - delivery is **at-least-once**: there is no event-id deduplication in
+//!   this layer, so replaying one delivery double-counts. Dedupe upstream
+//!   by update/message id before calling, and never blindly retry after an
+//!   ambiguous backend error (the write may have applied);
+//! - all timestamps are whole seconds expanded to microseconds; event
+//!   times per subject must be nondecreasing — backwards timestamps error
+//!   and change nothing, and sub-second ordering is collapsed to the
+//!   one-second grid;
+//! - the consumer encodes instance+chat isolation into `Scope` and
+//!   subject uniqueness into `subject`; this layer cannot enforce it;
+//! - stored state with an unknown `state_version`, a configuration
+//!   mismatch (tau/minimum weight/window/capacity), or a record that
+//!   fails structural validation is an error, never silently reset;
 //! - EWMA/window ordering violations surface as typed errors and leave
 //!   stored state untouched;
 //! - window capacity overflow surfaces as `Ok(None)` counts (the stored
@@ -38,6 +49,10 @@ pub enum ReputationError {
     InvalidStateVersion(u32),
     /// Stored tau/window/capacity disagrees with the configured one.
     IncompatibleState,
+    /// Stored bytes do not decode, or decode into a state violating the
+    /// primitive invariants (permanently poisoned record; retrying the
+    /// same read/write will fail the same way until cleared/repaired).
+    CorruptRecord,
     InvalidTimestamp,
     InvalidConfig(&'static str),
 }
@@ -52,6 +67,7 @@ impl fmt::Display for ReputationError {
             Self::IncompatibleState => {
                 f.write_str("stored state configuration does not match the configured one")
             }
+            Self::CorruptRecord => f.write_str("stored record is corrupt"),
             Self::InvalidTimestamp => f.write_str("timestamp out of representable range"),
             Self::InvalidConfig(what) => write!(f, "invalid reputation config: {what}"),
         }
@@ -115,16 +131,12 @@ struct StoredWindow {
     window: ExactWindow,
 }
 
-fn json_err(err: serde_json::Error) -> StorageError {
-    StorageError::Backend(Box::new(err))
-}
-
 fn encode<T: Serialize>(value: &T) -> Result<Vec<u8>, StorageError> {
-    serde_json::to_vec(value).map_err(json_err)
+    serde_json::to_vec(value).map_err(|err| StorageError::Backend(Box::new(err)))
 }
 
-fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, StorageError> {
-    serde_json::from_slice(bytes).map_err(json_err)
+fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, ReputationError> {
+    serde_json::from_slice(bytes).map_err(|_| ReputationError::CorruptRecord)
 }
 
 fn to_micros(unix_seconds: i64) -> Result<u64, ReputationError> {
@@ -146,11 +158,21 @@ impl<S> ReputationStore<S>
 where
     S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
 {
+    /// Creates a store over `storage`. Fails closed when the backend does
+    /// not report versioned-CAS capability.
+    ///
+    /// `scope` is the consumer's isolation namespace (encode instance and
+    /// chat into it): subjects are only unique within one scope.
     pub fn new(
         storage: Arc<S>,
         scope: Scope,
         config: ReputationConfig,
     ) -> Result<Self, ReputationError> {
+        if !VersionedStorage::capabilities(&*storage).versioned_cas {
+            return Err(ReputationError::Storage(StorageError::Unsupported(
+                "backend does not support versioned CAS",
+            )));
+        }
         if config.tau_micros == 0 {
             return Err(ReputationError::InvalidConfig(
                 "tau_micros must be positive",
@@ -183,10 +205,16 @@ where
     }
 
     fn reputation_key(&self, subject: &str) -> Result<ScopedKey, StorageError> {
+        if subject.is_empty() {
+            return Err(StorageError::InvalidKey);
+        }
         self.key(format!("rep:{subject}"))
     }
 
     fn window_key(&self, detector: &str, subject: &str) -> Result<ScopedKey, StorageError> {
+        if detector.is_empty() || subject.is_empty() {
+            return Err(StorageError::InvalidKey);
+        }
         // Length-prefixed detector segment keeps composite keys injective.
         self.key(format!("win:{}:{}:{}", detector.len(), detector, subject))
     }
@@ -212,7 +240,16 @@ where
         if stored.state_version != STATE_VERSION {
             return Err(ReputationError::InvalidStateVersion(stored.state_version));
         }
+        stored
+            .mean
+            .validate_state()
+            .map_err(|_| ReputationError::CorruptRecord)?;
         if stored.mean.tau_micros() != config.tau_micros {
+            return Err(ReputationError::IncompatibleState);
+        }
+        if stored.mean.minimum_effective_weight().to_bits()
+            != config.minimum_effective_weight.to_bits()
+        {
             return Err(ReputationError::IncompatibleState);
         }
         Ok(())
@@ -225,10 +262,17 @@ where
         if stored.state_version != STATE_VERSION {
             return Err(ReputationError::InvalidStateVersion(stored.state_version));
         }
-        if stored.window_micros != config.window_micros || stored.capacity != config.window_capacity
+        if stored.window_micros != config.window_micros
+            || stored.capacity != config.window_capacity
+            || stored.window.window_micros() != config.window_micros
+            || stored.window.capacity() != config.window_capacity
         {
             return Err(ReputationError::IncompatibleState);
         }
+        stored
+            .window
+            .validate_state()
+            .map_err(|_| ReputationError::CorruptRecord)?;
         Ok(())
     }
 
@@ -244,7 +288,7 @@ where
     ) -> Result<Option<f64>, ReputationError> {
         let at = to_micros(at_unix_seconds)?;
         let key = self.reputation_key(subject)?;
-        for _ in 0..16 {
+        for _ in 0..64 {
             match self.storage.observe(&key).await? {
                 Observed::Present {
                     value: bytes,
@@ -315,9 +359,23 @@ where
         Ok(())
     }
 
+    /// Removes the stored detector window for `subject` (idempotent).
+    /// This is the recovery path for a corrupt or incompatible window
+    /// record. Note the race shared with `clear_reputation`: an
+    /// in-flight write that already observed the old record fails its CAS,
+    /// re-observes absence, and may re-insert after the clear returned —
+    /// clear between deliveries, not concurrently with them.
+    pub async fn clear_window(&self, detector: &str, subject: &str) -> Result<(), ReputationError> {
+        let key = self.window_key(detector, subject)?;
+        self.storage.remove(&key).await?;
+        Ok(())
+    }
+
     /// Records one detector-window event and returns the exact count at
     /// that instant (`None` while the window is incomplete due to capacity
-    /// overflow, per `ExactWindow` semantics).
+    /// overflow, per `ExactWindow` semantics). Per-subject event times
+    /// must be nondecreasing on the one-second grid; backwards timestamps
+    /// error and change nothing.
     pub async fn record_window_event(
         &self,
         detector: &str,
@@ -327,7 +385,7 @@ where
     ) -> Result<Option<u64>, ReputationError> {
         let at = to_micros(at_unix_seconds)?;
         let key = self.window_key(detector, subject)?;
-        for _ in 0..16 {
+        for _ in 0..64 {
             match self.storage.observe(&key).await? {
                 Observed::Present {
                     value: bytes,
@@ -385,7 +443,7 @@ where
     }
 
     /// Exact detector-window count for `subject` at `at_unix_seconds`
-    /// (`None` when absent or incomplete).
+    /// (`None` when absent or incomplete). Backwards reads error.
     pub async fn window_count(
         &self,
         detector: &str,
@@ -544,6 +602,224 @@ mod tests {
                 .unwrap(),
             Some(0)
         );
+    }
+
+    #[tokio::test]
+    async fn minimum_weight_mismatch_fails_closed_on_read_and_write() {
+        let backend = InMemKvStorage::new();
+        let store = ReputationStore::new(
+            backend.clone(),
+            Scope::new("antispam-test").unwrap(),
+            config(),
+        )
+        .unwrap();
+        let key = ScopedKey::new(Scope::new("antispam-test").unwrap(), "rep:u9").unwrap();
+        // Same tau/version as config, different warmup weight (2.0 vs 0.5).
+        let bogus = StoredReputation {
+            state_version: STATE_VERSION,
+            mean: DecayedMean::new(config().tau_micros, 2.0).unwrap(),
+        };
+        backend
+            .put(key.clone(), encode(&bogus).unwrap())
+            .await
+            .unwrap();
+        let err = store.reputation("u9", 1_700_000_000).await.unwrap_err();
+        assert!(matches!(err, ReputationError::IncompatibleState), "{err:?}");
+        let err = store
+            .observe_reputation("u9", 0.9, 1.0, 1_700_000_000)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ReputationError::IncompatibleState), "{err:?}");
+        // Failed checks leave bytes untouched.
+        let raw = backend.get(&key).await.unwrap().unwrap();
+        assert_eq!(raw, encode(&bogus).unwrap());
+    }
+
+    #[tokio::test]
+    async fn garbage_record_is_corrupt_not_backend_error() {
+        let backend = InMemKvStorage::new();
+        let store = ReputationStore::new(
+            backend.clone(),
+            Scope::new("antispam-test").unwrap(),
+            config(),
+        )
+        .unwrap();
+        let key = ScopedKey::new(Scope::new("antispam-test").unwrap(), "rep:u9").unwrap();
+        backend.put(key, b"not json".to_vec()).await.unwrap();
+        let err = store.reputation("u9", 1_700_000_000).await.unwrap_err();
+        assert!(matches!(err, ReputationError::CorruptRecord), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn window_internal_dims_mismatch_fails_closed() {
+        let backend = InMemKvStorage::new();
+        let store = ReputationStore::new(
+            backend.clone(),
+            Scope::new("antispam-test").unwrap(),
+            config(),
+        )
+        .unwrap();
+        let key = store.window_key("flood", "u1").unwrap();
+        // External dims match config; internal window does not.
+        let bogus = StoredWindow {
+            state_version: STATE_VERSION,
+            window_micros: config().window_micros,
+            capacity: config().window_capacity,
+            window: ExactWindow::new(123, config().window_capacity).unwrap(),
+        };
+        backend.put(key, encode(&bogus).unwrap()).await.unwrap();
+        let err = store
+            .window_count("flood", "u1", 1_700_000_000)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ReputationError::IncompatibleState), "{err:?}");
+    }
+
+    async fn tamper_window_record(
+        backend: &InMemKvStorage,
+        store: &ReputationStore<InMemKvStorage>,
+        mutate: impl Fn(&mut serde_json::Value),
+    ) {
+        let key = store.window_key("flood", "u1").unwrap();
+        let raw = backend.get(&key).await.unwrap().unwrap();
+        let mut value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
+        mutate(&mut value);
+        backend
+            .put(key, serde_json::to_vec(&value).unwrap())
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn retained_weight_tamper_is_corrupt_instead_of_panic() {
+        let backend = InMemKvStorage::new();
+        let store = ReputationStore::new(
+            backend.clone(),
+            Scope::new("antispam-test").unwrap(),
+            config(),
+        )
+        .unwrap();
+        store
+            .record_window_event("flood", "u1", 5, 1_700_000_000)
+            .await
+            .unwrap();
+        tamper_window_record(&backend, &store, |value| {
+            value["window"]["retained_weight"] = serde_json::json!(0);
+        })
+        .await;
+        // count_at past the window would previously underflow retained−expired.
+        let err = store
+            .window_count("flood", "u1", 1_700_000_000 + 61)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ReputationError::CorruptRecord), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn over_capacity_retained_events_are_corrupt() {
+        let backend = InMemKvStorage::new();
+        let store = ReputationStore::new(
+            backend.clone(),
+            Scope::new("antispam-test").unwrap(),
+            config(),
+        )
+        .unwrap();
+        store
+            .record_window_event("flood", "u1", 1, 1_700_000_000)
+            .await
+            .unwrap();
+        tamper_window_record(&backend, &store, |value| {
+            // Capacity is 4: five retained events of weight 1, retained agrees.
+            let events = value["window"]["events"].as_array_mut().unwrap();
+            for _ in 0..4 {
+                events.push(serde_json::json!([1_700_000_000_000_000u64, 1]));
+            }
+            value["window"]["retained_weight"] = serde_json::json!(5);
+        })
+        .await;
+        let err = store
+            .window_count("flood", "u1", 1_700_000_000)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, ReputationError::CorruptRecord), "{err:?}");
+    }
+
+    #[tokio::test]
+    async fn clear_window_recovers_from_corrupt_record() {
+        let backend = InMemKvStorage::new();
+        let store = ReputationStore::new(
+            backend.clone(),
+            Scope::new("antispam-test").unwrap(),
+            config(),
+        )
+        .unwrap();
+        store
+            .record_window_event("flood", "u1", 1, 1_700_000_000)
+            .await
+            .unwrap();
+        let key = store.window_key("flood", "u1").unwrap();
+        backend.put(key, b"garbage".to_vec()).await.unwrap();
+        assert!(
+            store
+                .window_count("flood", "u1", 1_700_000_000)
+                .await
+                .is_err()
+        );
+        store.clear_window("flood", "u1").await.unwrap();
+        store.clear_window("flood", "u1").await.unwrap(); // idempotent
+        assert_eq!(
+            store
+                .window_count("flood", "u1", 1_700_000_000)
+                .await
+                .unwrap(),
+            None
+        );
+        let count = store
+            .record_window_event("flood", "u1", 1, 1_700_000_000)
+            .await
+            .unwrap();
+        assert_eq!(count, Some(1));
+    }
+
+    #[tokio::test]
+    async fn empty_subject_and_detector_are_rejected() {
+        let store = store();
+        let err = store.reputation("", 1_700_000_000).await.unwrap_err();
+        assert!(
+            matches!(err, ReputationError::Storage(StorageError::InvalidKey)),
+            "{err:?}"
+        );
+        let err = store
+            .record_window_event("", "u1", 1, 1_700_000_000)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(err, ReputationError::Storage(StorageError::InvalidKey)),
+            "{err:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn concurrent_writers_same_subject_all_apply() {
+        let store = std::sync::Arc::new(store());
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let store = store.clone();
+            handles.push(tokio::spawn(async move {
+                store
+                    .observe_reputation("u1", 1.0, 1.0, 1_700_000_000)
+                    .await
+            }));
+        }
+        for handle in handles {
+            handle.await.unwrap().unwrap();
+        }
+        let mean = store
+            .reputation("u1", 1_700_000_000)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!((mean - 1.0).abs() < 1e-9, "mean={mean}");
     }
 
     #[tokio::test]

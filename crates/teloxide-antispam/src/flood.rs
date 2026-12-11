@@ -62,7 +62,7 @@ impl std::error::Error for EwmaError {}
 /// `w / tau_seconds` events per second, and prior state decays by
 /// `exp(-delta / tau)`. This is a rate, not a hard-window count; use an exact
 /// window or token bucket for hard limits.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct EwmaRate {
     tau_micros: u64,
     last_at: Option<EventTimeMicros>,
@@ -263,6 +263,45 @@ impl DecayedMean {
     pub fn effective_weight(&self) -> f64 {
         self.effective_weight
     }
+
+    /// The configured warmup weight (minimum effective weight).
+    pub fn minimum_effective_weight(&self) -> f64 {
+        self.minimum_effective_weight
+    }
+
+    /// Validates the structural invariants every reachable state
+    /// satisfies. Deserialization writes fields directly, bypassing
+    /// [`Self::new`] and [`Self::observe`] checks, so persistence layers
+    /// must call this on decoded states before any use.
+    pub(crate) fn validate_state(&self) -> Result<(), &'static str> {
+        if self.tau_micros == 0 {
+            return Err("tau_micros must be positive");
+        }
+        if !self.minimum_effective_weight.is_finite() || self.minimum_effective_weight <= 0.0 {
+            return Err("minimum_effective_weight must be finite and positive");
+        }
+        if !self.weighted_sum.is_finite() || !self.effective_weight.is_finite() {
+            return Err("decayed sums must be finite");
+        }
+        if self.effective_weight < 0.0 {
+            return Err("effective_weight must be non-negative");
+        }
+        match (self.accepted_samples, self.last_at) {
+            (0, None) => {
+                if self.weighted_sum != 0.0 || self.effective_weight != 0.0 {
+                    return Err("empty mean must carry zero sums");
+                }
+            }
+            (0, Some(_)) => return Err("empty mean must not carry a timestamp"),
+            (_, None) => return Err("sampled mean must carry a timestamp"),
+            (_, Some(_)) => {
+                if self.effective_weight <= 0.0 {
+                    return Err("sampled mean must carry positive effective weight");
+                }
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Errors from the exact sliding window used for hard limits.
@@ -432,6 +471,68 @@ impl ExactWindow {
             .map(|(_, weight)| u64::from(*weight))
             .sum::<u64>();
         Ok(Some(self.retained_weight - expired))
+    }
+
+    /// The configured sliding-window length in microseconds.
+    pub fn window_micros(&self) -> u64 {
+        self.window_micros
+    }
+
+    /// The configured maximum number of retained events.
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Validates the structural invariants every reachable state
+    /// satisfies. Deserialization writes fields directly, bypassing
+    /// [`Self::new`] and [`Self::observe`] checks, so persistence layers
+    /// must call this on decoded states before any use: a decoded window
+    /// whose retained weight disagrees with its events would otherwise
+    /// underflow (panic) or fabricate counts in [`Self::count_at`].
+    pub(crate) fn validate_state(&self) -> Result<(), &'static str> {
+        if self.window_micros == 0 {
+            return Err("window_micros must be positive");
+        }
+        if self.capacity == 0 {
+            return Err("capacity must be positive");
+        }
+        if self.events.len() > self.capacity {
+            return Err("retained events exceed capacity");
+        }
+        let mut retained: u64 = 0;
+        let mut previous_at: Option<EventTimeMicros> = None;
+        for (event_at, weight) in &self.events {
+            if *weight == 0 {
+                return Err("retained event weight must be positive");
+            }
+            if previous_at.is_some_and(|previous| *event_at < previous) {
+                return Err("retained events must be in nondecreasing time order");
+            }
+            previous_at = Some(*event_at);
+            retained = retained
+                .checked_add(u64::from(*weight))
+                .ok_or("retained weight overflows u64")?;
+        }
+        if retained != self.retained_weight {
+            return Err("retained weight disagrees with retained events");
+        }
+        match self.last_at {
+            None => {
+                if !self.events.is_empty()
+                    || self.retained_weight != 0
+                    || self.incomplete_until.is_some()
+                    || self.incomplete_forever
+                {
+                    return Err("fresh window must be entirely empty");
+                }
+            }
+            Some(last_at) => {
+                if previous_at.is_some_and(|newest| newest > last_at) {
+                    return Err("retained events must not postdate the last observation");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Whether the configured bound can currently represent the full window.

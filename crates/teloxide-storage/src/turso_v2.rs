@@ -39,6 +39,7 @@ const MAX_ATTEMPTS: usize = 5;
 /// Turso-backed V2 storage (KV + versioned CAS + leases).
 pub struct TursoKvStorage {
     db: turso::Database,
+    mvcc: bool,
 }
 
 fn backend_err(err: turso::Error) -> StorageError {
@@ -64,7 +65,7 @@ impl TursoKvStorage {
 
     async fn open_inner(path: &str, mvcc: bool) -> Result<Arc<Self>, StorageError> {
         let db = turso::Builder::new_local(path).build().await.map_err(backend_err)?;
-        let storage = Arc::new(Self { db });
+        let storage = Arc::new(Self { db, mvcc });
         if mvcc {
             storage
                 .with_conn(|conn| async move {
@@ -164,7 +165,7 @@ impl KvStorage for TursoKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: false }
+        Capabilities { versioned_cas: true, leases: true, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -514,7 +515,350 @@ impl TursoKvStorage {
     /// underlying `turso::Database` (cloning `Database` is cheap and is the
     /// intended DI pattern for this SDK).
     fn clone_handle(&self) -> Arc<Self> {
-        Arc::new(Self { db: self.db.clone() })
+        Arc::new(Self { db: self.db.clone(), mvcc: self.mvcc })
+    }
+}
+
+/// Transaction scope for [`TursoKvStorage`]: one dedicated connection held
+/// under an explicit `BEGIN IMMEDIATE` (WAL) or `BEGIN CONCURRENT` (MVCC).
+///
+/// Conflict errors inside the transaction doom it (MVCC auto-rolls-back);
+/// the caller retries the *whole* transaction. Dropping the handle without
+/// finishing rolls back via connection drop in the core engine — callers
+/// should still finish explicitly.
+pub struct TursoTx {
+    conn: turso::Connection,
+}
+
+impl TursoKvStorage {
+    async fn begin_tx(&self) -> Result<TursoTx, StorageError> {
+        let begin_sql = if self.mvcc { "BEGIN CONCURRENT" } else { "BEGIN IMMEDIATE" };
+        let mut last_err: Option<StorageError> = None;
+        for attempt in 0..MAX_ATTEMPTS {
+            let conn = self.db.connect().map_err(backend_err)?;
+            let _ = conn.busy_timeout(BUSY_TIMEOUT);
+            match conn.execute(begin_sql, ()).await {
+                Ok(_) => return Ok(TursoTx { conn }),
+                Err(err) => {
+                    let retryable = is_conflict(&err);
+                    last_err = Some(backend_err(err));
+                    if !retryable {
+                        return Err(last_err.unwrap());
+                    }
+                    tokio::time::sleep(Duration::from_millis(1 << attempt.min(4))).await;
+                }
+            }
+        }
+        Err(last_err.unwrap_or(StorageError::VersionConflict))
+    }
+}
+
+impl crate::v2::TransactionalStorage for TursoKvStorage {
+    type Error = StorageError;
+    type Tx = TursoTx;
+
+    fn begin(&self) -> BoxFuture<'static, Result<TursoTx, StorageError>> {
+        let this = self.clone_handle();
+        Box::pin(async move { this.begin_tx().await })
+    }
+}
+
+impl crate::v2::Transaction for TursoTx {
+    type Error = StorageError;
+
+    fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        Box::pin(async move {
+            self.conn.execute("COMMIT", ()).await.map_err(backend_err)?;
+            Ok(())
+        })
+    }
+
+    fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        Box::pin(async move {
+            // Idempotent: a conflict may already have auto-rolled-back the
+            // transaction (MVCC), in which case ROLLBACK reports no active
+            // transaction — that is a successful rollback.
+            match self.conn.execute("ROLLBACK", ()).await {
+                Ok(_) => Ok(()),
+                Err(err) if err.to_string().contains("no transaction is active") => Ok(()),
+                Err(err) => Err(backend_err(err)),
+            }
+        })
+    }
+}
+
+impl KvStorage for TursoTx {
+    type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { versioned_cas: true, leases: true, transactions: true }
+    }
+
+    fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
+        let conn = self.conn.clone();
+        let scope = key.scope().as_str().to_owned();
+        let raw_key = key.key().to_owned();
+        Box::pin(async move {
+            let mut rows = conn
+                .query(
+                    "SELECT value FROM teloxide_storage_v2 WHERE scope = ? AND key = ?",
+                    (scope, raw_key),
+                )
+                .await
+                .map_err(backend_err)?;
+            match rows.next().await.map_err(backend_err)? {
+                Some(row) => match row.get_value(0).map_err(backend_err)? {
+                    turso::Value::Blob(bytes) => Ok(Some(bytes)),
+                    _ => Ok(None),
+                },
+                None => Ok(None),
+            }
+        })
+    }
+
+    fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
+        let conn = self.conn.clone();
+        Box::pin(async move {
+            conn.execute(
+                "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, ?, ?, 1) \
+                 ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, version = version \
+                 + 1",
+                (key.scope().as_str().to_owned(), key.key().to_owned(), value),
+            )
+            .await
+            .map_err(backend_err)?;
+            Ok(())
+        })
+    }
+
+    fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
+        let conn = self.conn.clone();
+        let scope = key.scope().as_str().to_owned();
+        let raw_key = key.key().to_owned();
+        Box::pin(async move {
+            conn.execute(
+                "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
+                 ? AND key = ? AND value IS NOT NULL",
+                (scope, raw_key),
+            )
+            .await
+            .map_err(backend_err)?;
+            Ok(())
+        })
+    }
+}
+
+impl VersionedStorage for TursoTx {
+    type Error = StorageError;
+
+    fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
+        let conn = self.conn.clone();
+        let scope = key.scope().as_str().to_owned();
+        let raw_key = key.key().to_owned();
+        let key_owned = key.clone();
+        Box::pin(async move {
+            let current =
+                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
+            let observed = match current {
+                Some((Some(value), version)) => Observed::Present {
+                    value,
+                    version: Version::new(0, key_owned, version.max(0) as u64),
+                },
+                Some((None, version)) => {
+                    Observed::Absent { version: Version::new(0, key_owned, version.max(0) as u64) }
+                }
+                None => Observed::Absent { version: Version::new(0, key_owned, 0) },
+            };
+            Ok(observed)
+        })
+    }
+
+    fn insert_if_absent(
+        &self,
+        key: ScopedKey,
+        value: Vec<u8>,
+    ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
+        let conn = self.conn.clone();
+        Box::pin(async move {
+            for _ in 0..4 {
+                let inserted = conn
+                    .execute(
+                        "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, \
+                         ?, ?, 1) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, \
+                         version = teloxide_storage_v2.version + 1 WHERE \
+                         teloxide_storage_v2.value IS NULL",
+                        (key.scope().as_str().to_owned(), key.key().to_owned(), value.clone()),
+                    )
+                    .await
+                    .map_err(backend_err)?;
+                if inserted == 1 {
+                    return Ok(InsertOutcome::Inserted);
+                }
+                match TursoKvStorage::read_current(&conn, key.scope().as_str(), key.key())
+                    .await
+                    .map_err(backend_err)?
+                {
+                    Some((Some(existing), version)) => {
+                        return Ok(InsertOutcome::Existing {
+                            value: existing,
+                            version: Version::new(0, key.clone(), version.max(0) as u64),
+                        });
+                    }
+                    _ => {}
+                }
+            }
+            Err(StorageError::VersionConflict)
+        })
+    }
+
+    fn replace_if_version(
+        &self,
+        key: &ScopedKey,
+        expected: Version,
+        value: Vec<u8>,
+    ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
+        let conn = self.conn.clone();
+        let scope = key.scope().as_str().to_owned();
+        let raw_key = key.key().to_owned();
+        let key_owned = key.clone();
+        Box::pin(async move {
+            let expected_version =
+                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let updated = match expected_version {
+                Some(expected_version) => conn
+                    .execute(
+                        "UPDATE teloxide_storage_v2 SET value = ?, version = version + 1 WHERE \
+                         scope = ? AND key = ? AND version = ? AND value IS NOT NULL",
+                        (value, scope.clone(), raw_key.clone(), expected_version),
+                    )
+                    .await
+                    .map_err(backend_err)?,
+                None => 0,
+            };
+            if updated == 1 {
+                return Ok(ConditionalOutcome::Applied);
+            }
+            let current =
+                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
+            Ok(TursoKvStorage::current_outcome(&key_owned, current))
+        })
+    }
+
+    fn remove_if_version(
+        &self,
+        key: &ScopedKey,
+        expected: Version,
+    ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
+        let conn = self.conn.clone();
+        let scope = key.scope().as_str().to_owned();
+        let raw_key = key.key().to_owned();
+        let key_owned = key.clone();
+        Box::pin(async move {
+            let expected_version =
+                expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
+            let updated = match expected_version {
+                Some(expected_version) => conn
+                    .execute(
+                        "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE \
+                         scope = ? AND key = ? AND version = ? AND value IS NOT NULL",
+                        (scope.clone(), raw_key.clone(), expected_version),
+                    )
+                    .await
+                    .map_err(backend_err)?,
+                None => 0,
+            };
+            if updated == 1 {
+                return Ok(ConditionalOutcome::Applied);
+            }
+            let current =
+                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
+            Ok(TursoKvStorage::current_outcome(&key_owned, current))
+        })
+    }
+}
+
+impl LeaseStorage for TursoTx {
+    type Error = StorageError;
+
+    fn acquire(
+        &self,
+        key: ScopedKey,
+        ttl: Duration,
+    ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
+        let conn = self.conn.clone();
+        Box::pin(async move {
+            let now = now_unix_ms();
+            let deadline = deadline_unix_ms(ttl);
+            let mut rows = conn
+                .query(
+                    "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
+                     deadline_unix_ms) VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET \
+                     fencing = teloxide_storage_v2_leases.fencing + 1, deadline_unix_ms = \
+                     excluded.deadline_unix_ms WHERE teloxide_storage_v2_leases.deadline_unix_ms \
+                     <= ? RETURNING fencing",
+                    (key.scope().as_str().to_owned(), key.key().to_owned(), deadline, now),
+                )
+                .await
+                .map_err(backend_err)?;
+            let lease = match rows.next().await.map_err(backend_err)? {
+                Some(row) => {
+                    let fencing: i64 = row.get(0).map_err(backend_err)?;
+                    Some(Lease::from_parts(
+                        key.clone(),
+                        fencing.max(0) as u64,
+                        add_duration(Instant::now(), ttl),
+                    ))
+                }
+                None => None,
+            };
+            Ok(lease)
+        })
+    }
+
+    fn renew(
+        &self,
+        lease: &Lease,
+        ttl: Duration,
+    ) -> BoxFuture<'static, Result<bool, StorageError>> {
+        let conn = self.conn.clone();
+        let lease = lease.clone();
+        Box::pin(async move {
+            let updated = conn
+                .execute(
+                    "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? \
+                     AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
+                    (
+                        deadline_unix_ms(ttl),
+                        lease.key().scope().as_str().to_owned(),
+                        lease.key().key().to_owned(),
+                        lease.fencing_token() as i64,
+                        now_unix_ms(),
+                    ),
+                )
+                .await
+                .map_err(backend_err)?;
+            Ok(updated == 1)
+        })
+    }
+
+    fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
+        let conn = self.conn.clone();
+        let lease = lease.clone();
+        Box::pin(async move {
+            let updated = conn
+                .execute(
+                    "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = ? \
+                     AND key = ? AND fencing = ?",
+                    (
+                        lease.key().scope().as_str().to_owned(),
+                        lease.key().key().to_owned(),
+                        lease.fencing_token() as i64,
+                    ),
+                )
+                .await
+                .map_err(backend_err)?;
+            Ok(updated == 1)
+        })
     }
 }
 
@@ -631,6 +975,65 @@ mod tests {
         let k = key("dialogue", "chat-1");
         assert_eq!(reopened.get(&k).await.unwrap().as_deref(), Some(b"persisted".as_slice()));
         drop(reopened);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_tx_commit_applies_and_rollback_discards() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-commit");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"in-tx".to_vec()).await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+        tx.rollback().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_mvcc_concurrent_tx_conflict_then_whole_retry() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-mvcc");
+        let storage = TursoKvStorage::open_mvcc(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"v1".to_vec()).await.unwrap();
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+
+        let tx1 = storage.begin().await.unwrap();
+        let mut tx2 = storage.begin().await.unwrap();
+        tx1.replace_if_version(&k, version.clone(), b"winner".to_vec()).await.unwrap();
+        tx1.commit().await.unwrap();
+        // Loser: MVCC write-write conflict dooms the tx; rollback is clean.
+        let loser = tx2.replace_if_version(&k, version, b"loser".to_vec()).await;
+        let _ = tx2.rollback().await;
+        assert!(
+            loser.is_err()
+                || storage.get(&k).await.unwrap().as_deref() == Some(b"winner".as_slice())
+        );
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"winner".as_slice()));
+
+        // Whole-transaction retry with a fresh token succeeds.
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+        let tx3 = storage.begin().await.unwrap();
+        let outcome = tx3.replace_if_version(&k, version, b"retried".to_vec()).await.unwrap();
+        assert!(matches!(outcome, ConditionalOutcome::Applied));
+        tx3.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"retried".as_slice()));
+        drop(storage);
         cleanup(&path);
     }
 

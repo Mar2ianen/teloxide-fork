@@ -41,19 +41,15 @@
 //! - `native-tls` = use [`native-tls`] tls implementation (**enabled by
 //!   default**)
 //! - `rustls` — use [`rustls`] tls implementation
-//! - `trace_adaptor` — enables [`Trace`] bot adaptor
-//! - `erased` — enables [`ErasedRequester`] bot adaptor
-//! - `throttle` — enables [`Throttle`] bot adaptor
-//! - `cache_me` — enables [`CacheMe`] bot adaptor
+//! - `trace_adaptor` — enables `Trace` bot adaptor
+//! - `erased` — enables `ErasedRequester` bot adaptor
+//! - `throttle` — enables `Throttle` bot adaptor
+//! - `cache_me` — enables `CacheMe` bot adaptor
 //! - `full` — enables all features except `nightly` and tls-related
 //! - `nightly` — enables nightly-only features, currently:
 //!   - Removes some future boxing using `#![feature(type_alias_impl_trait)]`
 //!   - Used to built docs (`#![feature(doc_cfg, doc_notable_trait)]`)
 //!
-//! [`Trace`]: adaptors::Trace
-//! [`ErasedRequester`]: adaptors::ErasedRequester
-//! [`Throttle`]: adaptors::Throttle
-//! [`CacheMe`]: adaptors::CacheMe
 //! [`native-tls`]: https://docs.rs/native-tls
 //! [`rustls`]: https://docs.rs/rustls
 

@@ -34,7 +34,7 @@ use crate::types::{
 ///
 /// [The official docs](https://core.telegram.org/bots/api#message).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Message {
     /// Unique message identifier inside this chat.
@@ -100,6 +100,118 @@ pub struct Message {
 
     #[serde(flatten)]
     pub kind: MessageKind,
+}
+
+/// Maximum `reply_to_message` nesting depth accepted by
+/// `Deserialize for Message` (#559). Each level costs tens of KiB of
+/// stack in derived deserialization frames, so unbounded nesting
+/// (e.g. from a compromised endpoint or webhook sender) aborts the
+/// process before serde_json's own recursion limit trips. Telegram
+/// itself strips `reply_to_message` beyond the first level, so this
+/// bound is far above legitimate chains while keeping worst-case
+/// stack use bounded on small (2 MiB) worker threads.
+const MAX_MESSAGE_DESERIALIZE_DEPTH: u32 = 16;
+
+thread_local! {
+    static MESSAGE_DESERIALIZE_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+struct MessageDepthGuard(u32);
+
+impl Drop for MessageDepthGuard {
+    fn drop(&mut self) {
+        MESSAGE_DESERIALIZE_DEPTH.with(|depth| depth.set(self.0));
+    }
+}
+
+/// Derived-deserialization shadow of [`Message`]; see the manual
+/// `Deserialize` impl below.
+#[serde_with::skip_serializing_none]
+#[derive(Deserialize)]
+struct MessageWire {
+    #[serde(flatten)]
+    id: MessageId,
+
+    #[serde(rename = "message_thread_id")]
+    thread_id: Option<ThreadId>,
+
+    direct_messages_topic: Option<DirectMessagesTopic>,
+
+    from: Option<User>,
+
+    sender_chat: Option<Chat>,
+
+    sender_tag: Option<String>,
+
+    #[serde(with = "crate::types::serde_date_from_unix_timestamp")]
+    date: DateTime<Utc>,
+
+    chat: Chat,
+
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_topic_message: bool,
+
+    suggested_post_info: Option<SuggestedPostInfo>,
+
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_paid_post: bool,
+
+    via_bot: Option<User>,
+
+    sender_business_bot: Option<User>,
+
+    receiver_user: Option<User>,
+
+    ephemeral_message_id: Option<i32>,
+
+    #[serde(flatten)]
+    kind: MessageKind,
+}
+
+impl Message {
+    fn from_wire(wire: MessageWire) -> Self {
+        Self {
+            id: wire.id,
+            thread_id: wire.thread_id,
+            direct_messages_topic: wire.direct_messages_topic,
+            from: wire.from,
+            sender_chat: wire.sender_chat,
+            sender_tag: wire.sender_tag,
+            date: wire.date,
+            chat: wire.chat,
+            is_topic_message: wire.is_topic_message,
+            suggested_post_info: wire.suggested_post_info,
+            is_paid_post: wire.is_paid_post,
+            via_bot: wire.via_bot,
+            sender_business_bot: wire.sender_business_bot,
+            receiver_user: wire.receiver_user,
+            ephemeral_message_id: wire.ephemeral_message_id,
+            kind: wire.kind,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Message {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        let previous = MESSAGE_DESERIALIZE_DEPTH.with(|depth| depth.get());
+        if previous >= MAX_MESSAGE_DESERIALIZE_DEPTH {
+            return Err(<D::Error as de::Error>::custom(
+                "message `reply_to_message` nesting exceeds the maximum depth",
+            ));
+        }
+        MESSAGE_DESERIALIZE_DEPTH.with(|depth| depth.set(previous + 1));
+        let _guard = MessageDepthGuard(previous);
+        // Derived frames per nesting level are tens of KiB in
+        // release (far more in debug); grow the stack at every
+        // level so deep-but-legal chains cannot overflow small
+        // worker threads before the depth budget above trips (#559).
+        stacker::maybe_grow(1024 * 1024, 8 * 1024 * 1024, || {
+            MessageWire::deserialize(deserializer).map(Message::from_wire)
+        })
+    }
 }
 
 // FIXME: this could be a use-case for serde mixed-tags, some variants need to
@@ -5214,4 +5326,76 @@ pub struct MessageTonWalletTransfer {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MessagePaidMessagesWaived {
     pub paid_messages_waived: crate::types::PaidMessagesWaived,
+}
+
+#[cfg(test)]
+mod nesting_depth_tests {
+    use super::*;
+    use crate::types::Update;
+
+    fn nested_reply_json(depth: usize) -> String {
+        let mut json =
+            r#"{"message_id":1,"date":1700000000,"chat":{"id":42,"type":"private","first_name":"F"},"text":"x"}"#
+                .to_owned();
+        for _ in 0..depth {
+            json = format!(
+                r#"{{"message_id":1,"date":1700000000,"chat":{{"id":42,"type":"private","first_name":"F"}},"text":"x","reply_to_message":{json}}}"#
+            );
+        }
+        json
+    }
+
+    fn parse_on_small_stack(json: String) -> Result<Message, String> {
+        // 2 MiB thread stack, matching the smallest worker stacks in
+        // the acceptance criteria (#559): aborts inside would kill
+        // this test binary instead of returning Err.
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || serde_json::from_str::<Message>(&json).map_err(|e| e.to_string()))
+            .expect("spawn parse thread");
+        match handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        }
+    }
+
+    #[test]
+    fn deeply_nested_reply_to_message_errors_on_small_stack() {
+        for depth in [30usize, 60, 100, 120, 200] {
+            let result = parse_on_small_stack(nested_reply_json(depth));
+            assert!(result.is_err(), "depth {depth} must be Err, not abort/Ok");
+        }
+    }
+
+    #[test]
+    fn shallow_reply_chain_still_parses_on_small_stack() {
+        let parsed = parse_on_small_stack(nested_reply_json(2)).expect("depth 2 parses");
+        assert!(parsed.reply_to_message().is_some());
+    }
+
+    #[test]
+    fn deeply_nested_update_errors_on_small_stack() {
+        // Webhook-handler equivalent entry point (#559).
+        let json = format!(r#"{{"update_id":1,"message":{}}}"#, nested_reply_json(60));
+        let handle = std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(move || serde_json::from_str::<Update>(&json).map_err(|e| e.to_string()))
+            .expect("spawn parse thread");
+        let result = match handle.join() {
+            Ok(result) => result,
+            Err(payload) => std::panic::resume_unwind(payload),
+        };
+        // Either a typed Err, or the preserved unknown-update fallback
+        // (UpdateKind::Error) — the invariant is: no abort.
+        match result {
+            Err(_) => {}
+            Ok(update) => {
+                assert!(
+                    matches!(update.kind, crate::types::UpdateKind::Error(_)),
+                    "deep Update must be Err or preserved Error kind, got {:?}",
+                    update.kind
+                );
+            }
+        }
+    }
 }

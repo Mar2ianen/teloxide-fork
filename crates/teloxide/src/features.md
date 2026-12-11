@@ -14,6 +14,7 @@
 | `nightly`            | Enables nightly-only features (see the [`teloxide-core` features]). |
 | `native-tls`         | Enables the [`native-tls`] TLS implementation (**enabled by default**). |
 | `rustls`             | Enables the [`rustls`] TLS implementation. |
+| `rustls-native-roots` | Alias of `rustls`: reqwest 0.13 `rustls` already verifies via the platform verifier (OS native roots). |
 | `redis-storage`      | Enables the [Redis] storage support for dialogues. |
 | `sqlite-storage-nativetls`     | Enables the [Sqlite] storage support for dialogues (depends on `native-tls`). |
 | `sqlite-storage-rustls`     | Enables the [Sqlite] storage support for dialogues (depends on `rustls`, conflicts with `sqlite-storage-nativetls`). |

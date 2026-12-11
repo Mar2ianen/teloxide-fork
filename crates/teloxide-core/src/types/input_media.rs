@@ -325,6 +325,16 @@ pub struct InputMediaLocation {
     pub horizontal_accuracy: Option<f64>,
 }
 
+/// Represents a link to be sent.
+///
+/// [The official docs](https://core.telegram.org/bots/api#inputmedialink).
+#[serde_with::skip_serializing_none]
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+pub struct InputMediaLink {
+    pub url: String,
+}
+
 /// Represents a sticker file to be sent.
 ///
 /// [The official docs](https://core.telegram.org/bots/api#inputmediasticker).

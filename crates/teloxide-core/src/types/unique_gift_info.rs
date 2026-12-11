@@ -52,7 +52,9 @@ pub struct UniqueGiftInfo {
 
 /// Origin of the gift. Currently, either `Upgrade` for gifts upgraded from
 /// regular gifts, `Transfer` for gifts transferred from other users or
-/// channels, or `Resale` for gifts bought from other users
+/// channels, `Resale` for gifts bought from other users, `GiftedUpgrade`
+/// for upgrades purchased after the gift was sent, or `Offer` for gifts
+/// bought or sold through gift purchase offers
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +62,8 @@ pub enum UniqueGiftOrigin {
     Upgrade,
     Transfer,
     Resale,
+    GiftedUpgrade,
+    Offer,
 }
 
 #[cfg(test)]
@@ -71,6 +75,7 @@ mod tests {
         let data = r#"{
             "gift": {
                 "base_name": "name",
+                "gift_id": "gift_id",
                 "name": "name",
                 "number": 123,
                 "model": {

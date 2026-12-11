@@ -32,7 +32,7 @@ git diff --check
 The repo still pins nightly for **byte-for-byte reproducible historical
 formatting**, because `rustfmt.toml` uses nightly-only options. Stable
 rustfmt can run with reduced formatting features but may generate a diff.
-The user-facing compile path remains stable, including the 1.85 MSRV.
+The user-facing compile path remains stable, including the 1.88 MSRV.
 
 ## Deep quality
 

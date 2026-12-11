@@ -13,7 +13,7 @@ impl_payload! {
             pub user_id: UserId,
             /// Telegram payment identifier for the subscription
             pub telegram_payment_charge_id: TelegramTransactionId,
-            /// Pass `true` to cancel extension of the user subscription; the subscription must be active up to the end of the current subscription period. Pass `false` to allow the user to re-enable a subscription that was previously canceled by the bot.
+            /// Pass True to cancel extension of the user subscription; the subscription must be active up to the end of the current subscription period. Pass False to allow the user to re-enable a subscription that was previously canceled by the bot.
             pub is_canceled: bool,
         }
     }

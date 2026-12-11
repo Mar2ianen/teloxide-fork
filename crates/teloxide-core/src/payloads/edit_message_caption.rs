@@ -8,15 +8,17 @@ use crate::types::{
 };
 
 impl_payload! {
-    /// Use this method to edit captions of messages. On success, the edited Message is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within **48 hours** from the time they were sent.
+    /// Use this method to edit captions of messages. On success, if the edited message is not an inline message, the edited [`Message`] is returned, otherwise True is returned. Note that business messages that were not sent by the bot and do not contain an inline keyboard can only be edited within 48 hours from the time they were sent.
     ///
     /// See also: [`EditMessageCaptionInline`](crate::payloads::EditMessageCaptionInline)
+    ///
+    /// [`Message`]: crate::types::Message
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub EditMessageCaption (EditMessageCaptionSetters) => Message {
         required {
-            /// Unique identifier for the target chat or username of the target channel (in the format `@channelusername`).
+            /// Required if inline_message_id is not specified. Unique identifier for the target chat or username of the target bot, supergroup, or channel in the format @username.
             pub chat_id: Recipient [into],
-            /// Identifier of the message to edit
+            /// Required if inline_message_id is not specified. Identifier of the message to edit.
             #[serde(flatten)]
             pub message_id: MessageId,
         }

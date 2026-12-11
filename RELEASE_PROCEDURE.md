@@ -15,6 +15,9 @@ from a feature branch or directly from an untagged worktree.
    line; the macro bug fix takes a patch bump.
 3. Update each affected manifest, path dependency version, lockfile, changelog,
    `MIGRATION_GUIDE.md`, README install examples and release notes.
+   After updating the root README and changelog, run
+   `cp README.md CHANGELOG.md crates/teloxide/`. These checked-in copies
+   ship in the teloxide package; CI compares them with the root files.
 4. Run formatting, the complete workspace test/lint matrix, documentation
    builds and `cargo package --list` for every publishable crate. Run
    `cargo publish --dry-run` for packages whose candidate dependencies are

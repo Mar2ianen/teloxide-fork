@@ -1,0 +1,56 @@
+name: Async runtime audit
+
+on:
+  pull_request:
+    branches: [master, next]
+  push:
+    branches: [master, next]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  async-audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Inventory async runtime risk sites (manual triage)
+        run: bash tools/audit-async-candidates.sh
+      - name: Install pinned nightly and Clippy
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+          components: clippy
+      - name: Cache dependencies
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          key: async-audit
+      - name: Async-specific Clippy diagnostics (advisory)
+        run: |
+          cargo clippy --locked --workspace --all-targets --features full,nightly -- \
+            -D unknown_lints \
+            -W clippy::await_holding_lock \
+            -W clippy::await_holding_refcell_ref \
+            -W clippy::let_underscore_future \
+            -W clippy::async_yields_async \
+            -W clippy::future_not_send \
+            -W clippy::large_futures
+      - name: Async diagnostics with opt-in queue accounting
+        run: |
+          cargo clippy --locked -p teloxide --all-targets --features full,nightly,update-queue-limit -- \
+            -D unknown_lints \
+            -W clippy::await_holding_lock \
+            -W clippy::await_holding_refcell_ref \
+            -W clippy::let_underscore_future \
+            -W clippy::async_yields_async \
+            -W clippy::future_not_send \
+            -W clippy::large_futures

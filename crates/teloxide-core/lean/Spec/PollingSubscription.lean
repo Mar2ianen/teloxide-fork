@@ -28,4 +28,30 @@ theorem cleared_stays_clear (succeeded stopping : Bool) :
     afterResponse (none : Option α) succeeded stopping = none := by
   cases succeeded <;> cases stopping <;> rfl
 
+/- A local permission (true = consumed), not a claim about what the server
+did. Uncertain completion or cancellation supplies no explicit rejection. -/
+def afterDropAttempt (consumed initialDrop explicitlyRejected : Bool) : Bool :=
+  match initialDrop, explicitlyRejected with
+  | true, true => false
+  | true, false => true
+  | false, _ => consumed
+
+@[utf16_audit]
+theorem drop_dispatch_consumes (consumed : Bool) :
+    afterDropAttempt consumed true false = true := rfl
+
+@[utf16_audit]
+theorem drop_no_rejection_cannot_rearm (initialDrop : Bool) :
+    afterDropAttempt true initialDrop false = true := by
+  cases initialDrop <;> rfl
+
+@[utf16_audit]
+theorem drop_rejection_rearms (consumed : Bool) :
+    afterDropAttempt consumed true true = false := rfl
+
+@[utf16_audit]
+theorem ordinary_request_preserves_drop_permission (consumed explicitlyRejected : Bool) :
+    afterDropAttempt consumed false explicitlyRejected = consumed := by
+  cases explicitlyRejected <;> rfl
+
 end Teloxide.PollingSubscription

@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{Message, UserId};
 
 impl_payload! {
-    /// Use this method to get the last messages from the personal chat of a given user. On success, an array of [`Message`] objects is returned.
+    /// Use this method to get the last messages from the personal chat (i.e., the chat currently added to their profile) of a given user. On success, an Array of [`Message`] objects is returned.
     ///
     /// [`Message`]: crate::types::Message
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
@@ -13,7 +13,7 @@ impl_payload! {
         required {
             /// Unique identifier for the target user
             pub user_id: UserId,
-            /// The maximum number of messages to return
+            /// The maximum number of messages to return; 1-20
             pub limit: u8,
         }
     }

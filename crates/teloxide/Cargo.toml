@@ -11,7 +11,7 @@ homepage.workspace = true
 repository.workspace = true
 
 documentation = "https://docs.rs/teloxide/"
-readme = "../../README.md"
+readme = "README.md"
 
 keywords = ["teloxide", "telegram", "telegram-bot", "telegram-bot-api", "bot"]
 categories = ["web-programming", "api-bindings", "asynchronous"]
@@ -43,18 +43,24 @@ time-rendering = ["rich-text"]
 webhooks = ["rand"]
 webhooks-axum = ["webhooks", "axum", "tower", "tower-http"]
 
+# Preserve the old implicit `sqlx` feature and its two-driver graph for
+# callers selecting it directly. Storage features activate only one driver:
+# weak forwards below must not implicitly activate this compatibility alias.
+sqlx = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/postgres"]
 sqlite-storage-nativetls = [
-    "sqlx",
-    "sqlx/runtime-tokio-native-tls",
+    "dep:sqlx",
+    "sqlx?/sqlite",
+    "sqlx?/runtime-tokio-native-tls",
     "native-tls",
 ]
-sqlite-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
+sqlite-storage-rustls = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/runtime-tokio-rustls", "rustls"]
 postgres-storage-nativetls = [
-    "sqlx",
-    "sqlx/runtime-tokio-native-tls",
+    "dep:sqlx",
+    "sqlx?/postgres",
+    "sqlx?/runtime-tokio-native-tls",
     "native-tls",
 ]
-postgres-storage-rustls = ["sqlx", "sqlx/runtime-tokio-rustls", "rustls"]
+postgres-storage-rustls = ["dep:sqlx", "sqlx?/postgres", "sqlx?/runtime-tokio-rustls", "rustls"]
 redis-storage = ["deadpool-redis"]
 # Opt-in atomic conditional dialogue initialization.
 atomic-dialogue-storage = []
@@ -70,6 +76,7 @@ tracing = ["dep:tracing"]
 
 native-tls = ["teloxide-core/native-tls"]
 rustls = ["teloxide-core/rustls"]
+# Compatibility alias: reqwest 0.13 rustls already uses the platform verifier.
 rustls-native-roots = ["teloxide-core/rustls-native-roots"]
 throttle = ["teloxide-core/throttle"]
 cache-me = [
@@ -117,25 +124,17 @@ serde = { version = "1.0", features = ["derive"] }
 dptree = "0.5.1"
 
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
-tokio-util = "0.7"
 tokio-stream = "0.1.8"
 
 url = "2.2.2"
 log = "0.4"
-bytes = "1.0"
-mime = "0.3"
 
-derive_more = { version = "2.0.1", features = ["display", "from", "deref"] }
 thiserror = "2.0.11"
 futures = "0.3.15"
 pin-project = "1.0"
 either = "1.9.0"
 
-sqlx = { version = "0.8.1", optional = true, default-features = false, features = [
-    "macros",
-    "sqlite",
-    "postgres",
-] }
+sqlx = { version = "0.8.1", optional = true, default-features = false, features = ["macros"] }
 deadpool-redis = { version = "0.22", features = [
     "rt_tokio_1",
 ], optional = true }

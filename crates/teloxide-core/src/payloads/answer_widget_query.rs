@@ -5,7 +5,10 @@ use serde::Serialize;
 use crate::types::True;
 
 impl_payload! {
-    /// Use this method to send an answer to a query from a widget. The query must be answered within 15 seconds. The answer is received only by the widget that sent the query and doesn't change data of the widget; use editMessageWidgetData or editSharedWidgetData to change it. On success, True is returned.
+    /// Use this method to send an answer to a query from a widget. The query must be answered within 15 seconds. The answer is received only by the widget that sent the query and doesn't change data of the widget; use [`EditMessageWidgetData`] or [`EditSharedWidgetData`] to change it. On success, True is returned.
+    ///
+    /// [`EditMessageWidgetData`]: crate::payloads::EditMessageWidgetData
+    /// [`EditSharedWidgetData`]: crate::payloads::EditSharedWidgetData
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub AnswerWidgetQuery (AnswerWidgetQuerySetters) => True {
         required {

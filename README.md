@@ -129,6 +129,7 @@ For native streaming drafts, enable `drafter` and configure the Stop lifecycle
 through the high-level facade:
 
 ```rust,no_run
+# #[cfg(feature = "drafter")] {
 use teloxide::{
     drafter::{
         DraftConfig, InProcessRateLimiter, TelegramDraftOptions, TelegramDrafter,
@@ -153,6 +154,7 @@ async fn start_draft(bot: Bot, user_id: UserId) -> Result<(), Box<dyn std::error
     sink.update("streaming preview".to_owned())?;
     Ok(())
 }
+# }
 ```
 
 Match a `MessageGenerationStopped` update with the handle and call
@@ -204,7 +206,7 @@ $ set TELOXIDE_TOKEN=<Your token here>
 $ $env:TELOXIDE_TOKEN=<Your token here>
 ```
 
- 4. Make sure that your Rust compiler is up to date (`teloxide` currently requires rustc at least version 1.85):
+ 4. Make sure that your Rust compiler is up to date (`teloxide` currently requires rustc at least version 1.88):
 ```bash
 # If you're using stable
 $ rustup update stable
@@ -278,6 +280,7 @@ Commands are strongly typed and defined declaratively, similar to how we define 
 [[`examples/command.rs`](crates/teloxide/examples/command.rs)]
 
 ```rust,no_run
+# #[cfg(feature = "macros")] {
 use teloxide::{prelude::*, utils::command::BotCommands};
 
 #[tokio::main]
@@ -315,6 +318,7 @@ async fn answer(bot: Bot, msg: Message, cmd: Command) -> ResponseResult<()> {
 
     Ok(())
 }
+# }
 ```
 
 <div align="center">

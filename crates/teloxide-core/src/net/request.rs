@@ -50,10 +50,11 @@ where
         .multipart(params)
         .build()?;
 
-    // FIXME: uncomment this, when reqwest starts setting default timeout early
-    // if let Some(timeout) = timeout_hint {
-    //     *request.timeout_mut().get_or_insert(Duration::ZERO) += timeout;
-    // }
+    // The payload timeout hint is intentionally not applied here: the
+    // client's configured timeout governs (see `Payload::timeout_hint`
+    // for the precedence contract). Kept as a parameter so a future
+    // per-request-deadline policy can be implemented without plumbing
+    // changes through `Bot::execute_*`.
 
     let response = client.execute(request).await?;
 
@@ -90,10 +91,11 @@ where
         .body(params)
         .build()?;
 
-    // FIXME: uncomment this, when reqwest starts setting default timeout early
-    // if let Some(timeout) = timeout_hint {
-    //     *request.timeout_mut().get_or_insert(Duration::ZERO) += timeout;
-    // }
+    // The payload timeout hint is intentionally not applied here: the
+    // client's configured timeout governs (see `Payload::timeout_hint`
+    // for the precedence contract). Kept as a parameter so a future
+    // per-request-deadline policy can be implemented without plumbing
+    // changes through `Bot::execute_*`.
 
     let response = client.execute(request).await?;
 

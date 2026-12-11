@@ -7,7 +7,7 @@ use crate::types::{
 };
 
 impl_payload! {
-    /// Edits a story previously posted by the bot on behalf of a managed business account. Requires the _can_manage_stories_ business bot right. Returns [`Story`] on success.
+    /// Edits a story previously posted by the bot on behalf of a managed business account. Requires the can_manage_stories business bot right. Returns [`Story`] on success.
     ///
     /// [`Story`]: crate::types::Story
     #[derive(Debug, Clone, Serialize)]
@@ -23,13 +23,13 @@ impl_payload! {
         optional {
             /// Caption of the story, 0-2048 characters after entities parsing
             pub caption: String [into],
-            /// Mode for parsing entities in the story caption. See [formatting options] for more details
+            /// Mode for parsing entities in the story caption. See [formatting options] for more details.
             ///
             /// [formatting options]: https://core.telegram.org/bots/api#formatting-options
             pub parse_mode: ParseMode,
-            /// List of special entities that appear in the caption, which can be specified instead of _parse_mode_
+            /// A JSON-serialized list of special entities that appear in the caption, which can be specified instead of parse_mode
             pub caption_entities: Vec<MessageEntity> [collect],
-            /// List of clickable areas to be shown on the story
+            /// A JSON-serialized list of clickable areas to be shown on the story
             pub areas: Vec<StoryArea> [collect],
         }
     }

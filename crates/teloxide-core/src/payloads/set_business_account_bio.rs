@@ -5,7 +5,7 @@ use serde::Serialize;
 use crate::types::{BusinessConnectionId, True};
 
 impl_payload! {
-    /// Changes the bio of a managed business account. Requires the _can_change_bio_ business bot right. Returns _true_ on success.
+    /// Changes the bio of a managed business account. Requires the can_change_bio business bot right. Returns True on success.
     #[derive(Debug, PartialEq, Eq, Hash, Clone, Serialize)]
     pub SetBusinessAccountBio (SetBusinessAccountBioSetters) => True {
         required {

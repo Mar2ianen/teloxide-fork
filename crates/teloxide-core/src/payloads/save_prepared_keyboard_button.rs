@@ -13,7 +13,7 @@ impl_payload! {
         required {
             /// Unique identifier of the target user that can use the button
             pub user_id: UserId,
-            /// An object describing the button to be saved
+            /// A JSON-serialized object describing the button to be saved. The button must be of the type request_users, request_chat, or request_managed_bot.
             pub button: KeyboardButton,
         }
     }

@@ -24,7 +24,13 @@ pub struct SuggestedPostPaid {
     ///
     /// Valid amounts can exceed `u32::MAX`: [`SuggestedPostPrice`] documents
     /// nanotoncoin prices up to 10^13, so the value is stored in a 64-bit
-    /// integer. Negative values remain invalid when decoding.
+    /// integer.
+    ///
+    /// The public field can hold a negative value, but that is not a valid
+    /// Telegram amount. Serialization does not validate manually constructed
+    /// values; deserialization rejects negative amounts. For round-tripping,
+    /// construct `None` (omit the field) or a non-negative `Some` amount.
+    /// `Some(0)` is distinct from omission.
     ///
     /// Migrating from the former `Option<u32>` field requires widening
     /// existing values before assignment:
@@ -103,6 +109,20 @@ mod tests {
     fn still_rejects_negative_amounts() {
         let wire = r#"{"currency":"TON","amount":-1}"#;
         let error = serde_json::from_str::<SuggestedPostPaid>(wire).unwrap_err();
+        assert!(error.to_string().contains("paid amount cannot be negative"), "{error}");
+    }
+
+    #[test]
+    fn manual_negative_amount_encodes_but_does_not_decode() {
+        let paid = SuggestedPostPaid {
+            suggested_post_message: None,
+            currency: "TON".to_owned(),
+            amount: Some(-1),
+            star_amount: None,
+        };
+        let wire = serde_json::to_string(&paid).unwrap();
+        assert_eq!(wire, r#"{"currency":"TON","amount":-1}"#);
+        let error = serde_json::from_str::<SuggestedPostPaid>(&wire).unwrap_err();
         assert!(error.to_string().contains("paid amount cannot be negative"), "{error}");
     }
 

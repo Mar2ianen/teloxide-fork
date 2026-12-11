@@ -32,7 +32,12 @@
 //! same CAS as the counts: a crash or cancellation between the dedup
 //! insert and the projection write, or a `VersionConflict` return, is
 //! healed by replaying the identical event (the duplicate path compares
-//! the stored payload, then idempotently re-applies). A replay whose
+//! the stored payload, then idempotently re-applies). Known limitation:
+//! the applied-source sets grow with each author's / day's history and
+//! every ingest re-encodes the whole set under CAS — O(history) write
+//! amplification per prolific author; acceptable at current scale, revisit
+//! if a single author record approaches backend value-size limits. A
+//! replay whose
 //! payload *conflicts* with the stored record (same source id, different
 //! author/day/eligibility/emoji) is a typed error, never a silent
 //! `Duplicate`. Callers may safely retry a whole ingestion after any
@@ -214,14 +219,6 @@ fn decode<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, StatsError>
     serde_json::from_slice(bytes).map_err(|_| StatsError::CorruptRecord)
 }
 
-/// Corrupt-record failure in `StorageError`-typed internal paths.
-fn corrupt_storage() -> StorageError {
-    StorageError::Backend(Box::new(std::io::Error::new(
-        std::io::ErrorKind::InvalidData,
-        "corrupt stored record",
-    )))
-}
-
 /// Stateful statistics store over a caller-provided V2 backend and scope.
 pub struct StatsStore<S> {
     storage: Arc<S>,
@@ -235,8 +232,9 @@ where
     S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
 {
     /// Creates a store. The schema/boundary check is lazy: it runs (and
-    /// is cached) on the first operation, which also verifies the backend
-    /// reports versioned-CAS capability.
+    /// is cached) on the first operation — including reads, which
+    /// therefore write the `meta` record into a fresh scope —
+    /// which also verifies the backend reports versioned-CAS capability.
     pub fn new(storage: Arc<S>, scope: Scope, boundary: DayBoundary) -> Self {
         Self {
             storage,
@@ -295,14 +293,14 @@ where
         key: &ScopedKey,
         default: T,
         mut apply: impl FnMut(&mut T) -> bool,
-    ) -> Result<(), StorageError>
+    ) -> Result<(), StatsError>
     where
         T: Serialize + serde::de::DeserializeOwned + Clone,
     {
         for _ in 0..64 {
             match self.storage.observe(key).await? {
                 Observed::Present { value, version } => {
-                    let mut current: T = decode(&value).map_err(|_| corrupt_storage())?;
+                    let mut current: T = decode(&value)?;
                     if !apply(&mut current) {
                         return Ok(());
                     }
@@ -325,10 +323,10 @@ where
                 }
             }
         }
-        Err(StorageError::VersionConflict)
+        Err(StatsError::Storage(StorageError::VersionConflict))
     }
 
-    async fn ensure_author_indexed(&self, author_id: i64) -> Result<(), StorageError> {
+    async fn ensure_author_indexed(&self, author_id: i64) -> Result<(), StatsError> {
         let key = self.key("authors-index".to_owned())?;
         self.cas_loop(&key, Vec::<i64>::new(), |index| {
             if index.contains(&author_id) {
@@ -387,7 +385,7 @@ where
         source_id: &str,
         author_id: i64,
         day: i64,
-    ) -> Result<(), StorageError> {
+    ) -> Result<(), StatsError> {
         let author_key = self.key(format!("author:{author_id}"))?;
         let source = source_id.to_owned();
         self.cas_loop(
@@ -995,6 +993,42 @@ mod tests {
             matches!(err, StatsError::Storage(StorageError::InvalidKey)),
             "{err:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn concurrent_identical_deliveries_apply_exactly_once() {
+        let store = std::sync::Arc::new(store());
+        let mut handles = Vec::new();
+        for _ in 0..16 {
+            let store = store.clone();
+            handles.push(tokio::spawn(async move {
+                store.ingest_message(&msg("same-1", 7, 10, true)).await
+            }));
+        }
+        let mut applied = 0;
+        for handle in handles {
+            match handle.await.unwrap().unwrap() {
+                IngestOutcome::Applied => applied += 1,
+                IngestOutcome::Duplicate => {}
+            }
+        }
+        assert_eq!(applied, 1);
+        assert_eq!(store.author_activity(7).await.unwrap().unwrap().messages, 1);
+    }
+
+    #[tokio::test]
+    async fn eligibility_flip_on_replay_is_conflict_not_projection() {
+        let store = store();
+        store
+            .ingest_message(&msg("m1", 7, 10, false))
+            .await
+            .unwrap();
+        let err = store
+            .ingest_message(&msg("m1", 7, 10, true))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StatsError::ConflictingDuplicate), "{err:?}");
+        assert!(store.author_activity(7).await.unwrap().is_none());
     }
 
     #[tokio::test]

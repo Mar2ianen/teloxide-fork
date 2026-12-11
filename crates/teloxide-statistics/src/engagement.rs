@@ -69,8 +69,11 @@ pub fn retention_table(activity: &[(i64, i64)], max_offset: i64) -> BTreeMap<i64
         .map(|(cohort, users)| {
             let row = (0..=max_offset)
                 .map(|offset| {
-                    active
-                        .get(&(cohort.checked_add(offset).unwrap_or(i64::MAX)))
+                    // checked_add: a day beyond i64::MAX has no activity
+                    // by construction — count 0, never a wrapped lookup.
+                    cohort
+                        .checked_add(offset)
+                        .and_then(|day| active.get(&day))
                         .map(|day_users| {
                             users.iter().filter(|user| day_users.contains(user)).count() as u64
                         })
@@ -311,6 +314,16 @@ mod tests {
         let rates: Vec<f64> = results.iter().map(|r| r.rate.unwrap()).collect();
         assert!(rates[0] <= rates[1] && rates[1] <= rates[2], "{rates:?}");
         assert!(results.iter().all(|r| r.eligible == 3));
+    }
+
+    #[test]
+    fn retention_at_i64_edge_does_not_fabricate_returns() {
+        // cohort + offset overflows: the target day cannot exist, so the
+        // count is 0 (not a same-day/wrapped lookup).
+        let table = retention_table(&[(1, i64::MAX)], 1);
+        assert_eq!(table[&i64::MAX], vec![1, 0]);
+        let table = retention_table(&[(1, i64::MAX - 1), (1, i64::MAX)], 2);
+        assert_eq!(table[&(i64::MAX - 1)], vec![1, 1, 0]);
     }
 
     #[test]

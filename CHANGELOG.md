@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- [**BC**] `AllowedUpdate::Unknown(String)` fallback variant preserves future update-type tags from `getWebhookInfo` instead of failing decode (#532); it re-serializes verbatim (sending it forwards the tag to the server). `AllowedUpdate` no longer implements `Copy`, and exhaustive matches downstream need an arm for `Unknown`.
+
 - Documented timeout precedence: the HTTP client timeout governs the
   bundled transports; `Payload::timeout_hint` is advisory and currently
   not acted on (no behavior change) — see #404 inventory.

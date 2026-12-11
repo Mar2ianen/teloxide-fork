@@ -90,6 +90,15 @@ jobs:
             check "$RUNNER_TEMP/api-10.5.html" tools/bot-api-dom/expected-ir.json .
           cmp tools/bot-api-dom/expected-ir.json crates/teloxide-core/src/codegen/bot_api_ir.json
 
+      - name: Check packaged teloxide docs are current
+        run: |
+          for f in README.md CHANGELOG.md; do
+            cmp -- "$f" "crates/teloxide/$f" || {
+              echo "Update the packaged copy: cp $f crates/teloxide/"
+              exit 1
+            }
+          done
+
       - name: Check formatting
         run: |
           cargo fmt --all -- --check
@@ -108,6 +117,7 @@ jobs:
       - name: rustdoc
         run: |
           cargo docs # from .cargo/config.toml
+          RUSTDOCFLAGS=-Dwarnings cargo doc --locked -p teloxide-core --no-deps
 
   test:
     name: Test
@@ -259,6 +269,8 @@ jobs:
       - name: Cache Dependencies
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
 
+      - name: Check storage driver feature isolation
+        run: bash tools/check-storage-feature-graph.sh
       - name: Check examples
         run: |
           cargo +stable check --locked --examples --features full

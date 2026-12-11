@@ -132,7 +132,10 @@ impl Options {
 }
 
 #[cfg(feature = "webhooks-axum")]
-pub use self::axum::{axum, axum_no_setup, axum_to_router};
+pub use self::axum::{
+    axum, axum_no_setup, axum_no_setup_with_queue_capacity, axum_to_router,
+    axum_to_router_with_queue_capacity, axum_with_queue_capacity, DEFAULT_QUEUE_CAPACITY,
+};
 
 #[cfg(feature = "webhooks-axum")]
 mod axum;

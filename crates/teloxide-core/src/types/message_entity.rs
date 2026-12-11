@@ -1486,4 +1486,58 @@ mod tests {
             [entity if entity.text() == "" && entity.kind() == &Bold, entity if entity.text() == "" && entity.kind() == &Italic]
         );
     }
+
+    // Regression tests for the pub constructors/builders, which had zero
+    // call sites in the workspace (found via llvm-cov + cargo-mutants
+    // audit): tests built entities via `new`/struct literals, so a wrong
+    // kind mapping in a builder would have been invisible.
+    #[test]
+    fn constructors_map_to_their_kinds() {
+        assert_eq!(MessageEntity::bold(0, 1).kind, MessageEntityKind::Bold);
+        assert_eq!(MessageEntity::italic(0, 1).kind, MessageEntityKind::Italic);
+        assert_eq!(MessageEntity::underline(0, 1).kind, MessageEntityKind::Underline);
+        assert_eq!(MessageEntity::strikethrough(0, 1).kind, MessageEntityKind::Strikethrough);
+        assert_eq!(MessageEntity::spoiler(0, 1).kind, MessageEntityKind::Spoiler);
+        assert_eq!(MessageEntity::code(0, 1).kind, MessageEntityKind::Code);
+        assert_eq!(
+            MessageEntity::pre(Some("rust".to_string()), 0, 1).kind,
+            MessageEntityKind::Pre { language: Some("rust".to_string()) }
+        );
+        assert_eq!(MessageEntity::pre(None, 0, 1).kind, MessageEntityKind::Pre { language: None });
+
+        let url: reqwest::Url = "https://example.com".parse().unwrap();
+        assert_eq!(
+            MessageEntity::text_link(url.clone(), 0, 1).kind,
+            MessageEntityKind::TextLink { url }
+        );
+
+        let user: User =
+            serde_json::from_str(r#"{"id":7,"is_bot":false,"first_name":"A"}"#).unwrap();
+        assert_eq!(
+            MessageEntity::text_mention(user, 0, 1).kind,
+            MessageEntityKind::TextMention {
+                user: serde_json::from_str(r#"{"id":7,"is_bot":false,"first_name":"A"}"#).unwrap()
+            }
+        );
+
+        let mention_id = MessageEntity::text_mention_id(UserId(7), 0, 1);
+        assert_eq!(mention_id.kind, MessageEntityKind::TextLink { url: UserId(7).url() });
+
+        let custom_id = CustomEmojiId("123".to_string());
+        assert_eq!(
+            MessageEntity::custom_emoji(custom_id.clone(), 0, 1).kind,
+            MessageEntityKind::CustomEmoji { custom_emoji_id: custom_id }
+        );
+    }
+
+    #[test]
+    fn builder_helpers_override_fields() {
+        let entity = MessageEntity::new(MessageEntityKind::Bold, 1, 2)
+            .kind(MessageEntityKind::Italic)
+            .offset(3)
+            .length(4);
+        assert_eq!(entity.kind, MessageEntityKind::Italic);
+        assert_eq!(entity.offset, 3);
+        assert_eq!(entity.length, 4);
+    }
 }

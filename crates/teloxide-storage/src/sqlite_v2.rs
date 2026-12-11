@@ -613,17 +613,14 @@ impl VersionedStorage for SqliteTx {
                 .fetch_optional(&mut **guard)
                 .await
                 .map_err(backend_err)?;
-                match row {
-                    Some(r) => {
-                        if let Some(existing) = r.get::<Option<Vec<u8>>, _>(0) {
-                            let version: i64 = r.get(1);
-                            return Ok(InsertOutcome::Existing {
-                                value: existing,
-                                version: Version::new(0, key.clone(), version.max(0) as u64),
-                            });
-                        }
+                if let Some(r) = row {
+                    if let Some(existing) = r.get::<Option<Vec<u8>>, _>(0) {
+                        let version: i64 = r.get(1);
+                        return Ok(InsertOutcome::Existing {
+                            value: existing,
+                            version: Version::new(0, key.clone(), version.max(0) as u64),
+                        });
                     }
-                    None => {}
                 }
             }
             Err(StorageError::VersionConflict)

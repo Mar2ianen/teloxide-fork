@@ -694,17 +694,15 @@ impl VersionedStorage for TursoTx {
                 if inserted == 1 {
                     return Ok(InsertOutcome::Inserted);
                 }
-                match TursoKvStorage::read_current(&conn, key.scope().as_str(), key.key())
-                    .await
-                    .map_err(backend_err)?
+                if let Some((Some(existing), version)) =
+                    TursoKvStorage::read_current(&conn, key.scope().as_str(), key.key())
+                        .await
+                        .map_err(backend_err)?
                 {
-                    Some((Some(existing), version)) => {
-                        return Ok(InsertOutcome::Existing {
-                            value: existing,
-                            version: Version::new(0, key.clone(), version.max(0) as u64),
-                        });
-                    }
-                    _ => {}
+                    return Ok(InsertOutcome::Existing {
+                        value: existing,
+                        version: Version::new(0, key.clone(), version.max(0) as u64),
+                    });
                 }
             }
             Err(StorageError::VersionConflict)
@@ -1012,7 +1010,7 @@ mod tests {
         };
 
         let tx1 = storage.begin().await.unwrap();
-        let mut tx2 = storage.begin().await.unwrap();
+        let tx2 = storage.begin().await.unwrap();
         tx1.replace_if_version(&k, version.clone(), b"winner".to_vec()).await.unwrap();
         tx1.commit().await.unwrap();
         // Loser: MVCC write-write conflict dooms the tx; rollback is clean.

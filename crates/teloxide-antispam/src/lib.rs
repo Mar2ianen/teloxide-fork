@@ -1,8 +1,10 @@
 //! Independent anti-spam core for Telegram and community bots.
 //!
 //! Pure text processing, profile/message scoring, and optional reputation
-//! clients. Snapshot loading, Telegram actions, LLM calls, persistence, and
-//! enforcement authorization belong to the consuming application.
+//! clients by default. Snapshot loading, Telegram actions, LLM calls, and
+//! enforcement authorization belong to the consuming application. The
+//! opt-in `storage` feature adds backend-neutral persistence of reputation
+//! (EWMA) and detector-window state over `teloxide-storage` contracts.
 
 #[cfg(feature = "scoring")]
 pub mod assessment;
@@ -23,6 +25,8 @@ pub mod preprocess;
 pub mod scoring;
 #[cfg(feature = "scoring")]
 pub mod signals;
+#[cfg(feature = "storage")]
+pub mod storage;
 pub mod text;
 
 /// Optional standalone URL and Telegram reference parser.

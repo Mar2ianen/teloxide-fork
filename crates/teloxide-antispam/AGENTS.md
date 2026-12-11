@@ -2,7 +2,10 @@
 
 Independent Rust library. Do not introduce dependencies on a specific bot,
 SQL schema, owner, Telegram chat, or LLM provider. Configuration, snapshot
-loading, persistence, and Telegram enforcement belong to the consumer.
+loading, and Telegram enforcement belong to the consumer. The opt-in
+`storage` feature provides backend-neutral persistence over teloxide-storage
+V2 contracts (consumer-supplied scope and policy) and must not impose a
+bot-specific schema.
 
 - Documentation, comments, errors, and commit messages must be in English.
   Non-English strings are allowed for text-processing rules and test inputs.

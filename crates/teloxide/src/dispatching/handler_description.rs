@@ -22,7 +22,7 @@ impl DpHandlerDescription {
     }
 
     pub(crate) fn allowed_updates(&self) -> Vec<AllowedUpdate> {
-        self.allowed.observed.iter().map(|&Kind(x)| x).collect()
+        self.allowed.observed.iter().map(|Kind(x)| x.clone()).collect()
     }
 }
 
@@ -44,7 +44,7 @@ impl HandlerDescription for DpHandlerDescription {
     }
 }
 
-#[derive(Debug, Copy, Clone, Hash, PartialEq, Eq)]
+#[derive(Debug, Clone, Hash, PartialEq, Eq)]
 struct Kind(AllowedUpdate);
 
 impl EventKind for Kind {
@@ -134,7 +134,7 @@ mod tests {
         let mut v = h.description().allowed_updates();
 
         // Hash set randomizes element order, so to compare we need to sort
-        v.sort_by_key(|&a| a as u8);
+        v.sort_by_key(|a| serde_json::to_string(a).unwrap());
 
         assert_eq!(v, [Message, MyChatMember])
     }
@@ -209,6 +209,10 @@ mod tests {
                 | DeletedBusinessMessages => {
                     assert!(full_set.contains(&Kind(update)))
                 }
+                // The reference list contains only known kinds; the
+                // forward-compat fallback (#532) is never a full-set
+                // member.
+                Unknown(_) => panic!("Unknown must not appear in the reference list"),
             }
         }
     }

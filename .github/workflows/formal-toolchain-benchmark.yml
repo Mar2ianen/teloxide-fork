@@ -1,0 +1,107 @@
+name: Formal toolchain cold-warm benchmark
+
+on:
+  pull_request:
+    branches: [next]
+    paths:
+      - ".github/workflows/formal-toolchain-benchmark.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: formal-toolchain-benchmark-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# Experiment only: the required formal workflow does not consume any outputs.
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  cold:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      archive_sha256: ${{ steps.export.outputs.archive_sha256 }}
+      cold_seconds: ${{ steps.build.outputs.cold_seconds }}
+    steps:
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - name: Time the pinned cold toolchain
+        id: build
+        run: |
+          set -euo pipefail
+          bench="$RUNNER_TEMP/formal-bench"
+          mkdir -p "$bench"
+          start=$SECONDS
+          nix develop --no-write-lock-file --profile "$RUNNER_TEMP/formal-profile" \
+            "$LEAN_RUST_FLAKE" --command true
+          tool="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          "$tool/bin/cargo-lean-rust" --version | grep -Fx 'cargo-lean-rust 0.5.0'
+          printf '%s\n' "$tool" "$(readlink -f "$RUNNER_TEMP/formal-profile")" > "$bench/roots.txt"
+          printf 'cold_seconds=%s\n' "$((SECONDS - start))" >> "$GITHUB_OUTPUT"
+      - name: Export only the pinned tool and shell closures
+        id: export
+        run: |
+          set -euo pipefail
+          bench="$RUNNER_TEMP/formal-bench"
+          cd "$bench"
+          mapfile -t roots < roots.txt
+          nix-store --query --requisites "${roots[@]}" > requisites.txt
+          mapfile -t store_paths < requisites.txt
+          test "${#store_paths[@]}" -gt 0
+          nix-store --export "${store_paths[@]}" | zstd -T2 -3 -o toolchain.nar.zst
+          bytes="$(stat -c '%s' toolchain.nar.zst)"
+          printf 'Closure archive: %s bytes\n' "$bytes"
+          test "$bytes" -le 2147483648
+          hash="$(sha256sum toolchain.nar.zst | cut -d ' ' -f1)"
+          printf 'archive_sha256=%s\n' "$hash" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: formal-toolchain-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/formal-bench/roots.txt
+            ${{ runner.temp }}/formal-bench/toolchain.nar.zst
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  warm:
+    needs: cold
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - name: Start warm timer before artifact download
+        run: printf 'WARM_START=%s\n' "$(date +%s)" >> "$GITHUB_ENV"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: formal-toolchain-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/formal-bench
+      - name: Verify the transfer and time the same pinned toolchain
+        env:
+          ARCHIVE_SHA256: ${{ needs.cold.outputs.archive_sha256 }}
+          COLD_SECONDS: ${{ needs.cold.outputs.cold_seconds }}
+        run: |
+          set -euo pipefail
+          bench="$RUNNER_TEMP/formal-bench"
+          cd "$bench"
+          printf '%s  toolchain.nar.zst\n' "$ARCHIVE_SHA256" | sha256sum --check --strict
+          zstd -dc toolchain.nar.zst | sudo "$(command -v nix-store)" --import > imported-paths.txt
+          nix develop --no-write-lock-file --profile "$RUNNER_TEMP/formal-profile" \
+            "$LEAN_RUST_FLAKE" --command true
+          tool="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          "$tool/bin/cargo-lean-rust" --version | grep -Fx 'cargo-lean-rust 0.5.0'
+          printf '%s\n' "$tool" "$(readlink -f "$RUNNER_TEMP/formal-profile")" > warm-roots.txt
+          diff -u roots.txt warm-roots.txt
+          end="$(date +%s)"
+          printf 'Cold: %ss; warm including download, import and verification: %ss.\n' \
+            "$COLD_SECONDS" "$((end - WARM_START))" | tee -a "$GITHUB_STEP_SUMMARY"

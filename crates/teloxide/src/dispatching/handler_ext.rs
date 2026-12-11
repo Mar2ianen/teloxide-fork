@@ -104,9 +104,7 @@ fn parse_for_me<C: BotCommands>(text: &str, me: &Me) -> Option<C> {
         Ok(command) => Some(command),
         Err(ParseError::WrongBotName(name))
             if !name.is_empty()
-                && me.active_usernames.iter().flatten().any(|alias| {
-                    alias.eq_ignore_ascii_case(&name)
-                }) =>
+                && me.active_usernames.iter().flatten().any(|alias| alias.eq_ignore_ascii_case(&name)) =>
         {
             C::parse(text, &name).ok()
         }
@@ -343,11 +341,12 @@ mod tests {
 
         for primary in [Some("SomethingSomethingBot".to_owned()), None] {
             me.user.username = primary;
+            let has_primary = me.user.username.is_some();
             for (text, regular_expected, mention_expected) in [
                 ("/test", true, false),
                 ("/test@alias_bot", true, true),
                 ("/test@SECONDBOT", true, true),
-                ("/test@somethingsomethingbot", me.user.username.is_some(), me.user.username.is_some()),
+                ("/test@somethingsomethingbot", has_primary, has_primary),
                 ("/test@OtherBot", false, false),
                 ("/test@", false, false),
                 ("/test@Alias_Bot@OtherBot", false, false),
@@ -373,7 +372,10 @@ mod tests {
         me.active_usernames = None;
         for (text, expected) in [("/test", true), ("/test@Alias_Bot", false), ("/test@", false)] {
             let update = make_update(text.to_owned());
-            assert_eq!(regular.dispatch(deps![update.clone(), me.clone()]).await.is_break(), expected);
+            assert_eq!(
+                regular.dispatch(deps![update.clone(), me.clone()]).await.is_break(),
+                expected,
+            );
             assert!(mention.dispatch(deps![update, me.clone()]).await.is_continue());
         }
     }
@@ -396,5 +398,4 @@ mod tests {
         }
         assert_eq!(parse_for_me::<CustomCommand>("!echo@other|hello", &me), None);
     }
-
 }

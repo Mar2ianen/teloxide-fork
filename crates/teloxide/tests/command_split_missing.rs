@@ -53,3 +53,28 @@ fn split_parser_zero_arguments_for_string_field_is_arity_error() {
     assert_eq!((expected, found), (1, 0));
     assert_eq!(Command::parse("/text hello", "").unwrap(), Command::Text("hello".to_owned()));
 }
+
+#[derive(BotCommands, Debug, PartialEq)]
+#[command(rename_rule = "lowercase", parse_with = "split")]
+enum DefaultSeparatorCommand {
+    One(i32),
+}
+
+#[test]
+fn split_parser_whitespace_only_arguments_are_zero_arguments() {
+    // With the default (space) split separator, trailing whitespace
+    // after the command leaves a whitespace-only argument string,
+    // which is still zero arguments (#537 review follow-up).
+    for input in ["/one", "/one ", "/one  ", "/one   "] {
+        let Err(ParseError::TooFewArguments { expected, found, .. }) =
+            DefaultSeparatorCommand::parse(input, "")
+        else {
+            panic!("expected TooFewArguments for {input:?}");
+        };
+        assert_eq!((expected, found), (1, 0), "{input:?}");
+    }
+    assert_eq!(
+        DefaultSeparatorCommand::parse("/one 5", "").unwrap(),
+        DefaultSeparatorCommand::One(5)
+    );
+}

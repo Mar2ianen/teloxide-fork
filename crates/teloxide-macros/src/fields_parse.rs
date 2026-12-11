@@ -185,10 +185,17 @@ fn parser_with_separator<'a>(
     // `"".split(sep)` yields one empty token, which would parse the
     // first field from `""` (IncorrectFormat, or Ok("") for String)
     // instead of reporting the arity error (#537). Treat empty input
-    // as zero arguments when at least one field is expected.
+    // as zero arguments when at least one field is expected; for
+    // whitespace separators, whitespace-only input is zero arguments
+    // too ("/one  " with the default space separator).
+    let empty_condition = if separator.trim().is_empty() {
+        quote! { #input.trim().is_empty() }
+    } else {
+        quote! { #input.is_empty() }
+    };
     let empty_check = if expected > 0 {
         quote! {
-            if #input.is_empty() {
+            if #empty_condition {
                 return ::std::result::Result::Err(
                     #crate_path::utils::command::ParseError::TooFewArguments {
                         expected: #expected,

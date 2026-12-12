@@ -56,7 +56,7 @@ redis-storage = ["deadpool-redis"]
 # facade enables it unconditionally to preserve its public dialogue API.
 dialogue = ["dep:teloxide-core"]
 atomic-dialogue-storage = ["dialogue"]
-turso-storage = ["dep:turso", "dep:roaring"]
+turso-storage = ["dep:turso"]
 
 cbor-serializer = ["serde_cbor"]
 bincode-serializer = ["bincode"]
@@ -88,10 +88,11 @@ deadpool-redis = { version = "0.23", features = [
 ], optional = true }
 serde_cbor = { version = "0.11", optional = true }
 bincode = { version = "1.3", optional = true }
-turso = { version = "=0.8.4", default-features = false, optional = true }
-# turso_core allows roaring 0.11.x; 0.11.4+ requires rustc 1.90 (above the
-# workspace MSRV on this branch). Pinned via the turso-storage feature.
-roaring = { version = "=0.11.3", optional = true }
+# Turso backend tracks the maintainer fork at 0.9.0-pre.8 (issue #635):
+# crates.io stable 0.9.x is not adopted yet; the prerelease fork rev is
+# pinned explicitly. turso_core's roaring = "0.11.2" caret resolves
+# within workspace MSRV (1.94), so the former =0.11.3 pin is unneeded.
+turso = { git = "https://github.com/Mar2ianen/turso", rev = "0a340583eabbfeaea1f64c63290f85ec62b64173", default-features = false, optional = true }
 
 [dev-dependencies]
 tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }

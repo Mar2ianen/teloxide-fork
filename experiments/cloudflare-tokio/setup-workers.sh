@@ -35,6 +35,9 @@ fi
 rustup toolchain install "$rust" --profile minimal --target wasm32-unknown-emscripten
 rustc "+$rust" -vV | grep -Fx "commit-hash: a9eafdc7106a5e2d17095497c92f01f0de02a1d9"
 cargo "+$rust" build --locked --manifest-path "$workers/Cargo.toml" --target-dir "$tooling/host-target" --package worker-build
+# This exact wasm-bindgen gitlink does not commit its workspace Cargo.lock.
+# Seed the same lock used to build the locally verified CLI.
+install -m 0644 "$probe/wasm-bindgen-cli.Cargo.lock" "$workers/wasm-bindgen/Cargo.lock"
 cargo "+$rust" build --locked --manifest-path "$workers/wasm-bindgen/Cargo.toml" --target-dir "$tooling/host-target" --package wasm-bindgen-cli --bin wasm-bindgen
 # worker-build selects Emscripten 7.0.0 and applies its pinned epoll and DNS patches.
 grep -F 'CUR_EMSCRIPTEN_VERSION: &str = "7.0.0"' "$workers/worker-build/src/versions.rs"

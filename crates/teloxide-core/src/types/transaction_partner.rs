@@ -29,7 +29,7 @@ pub enum TransactionPartner {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TransactionPartnerFragment {
     /// State of the transaction if the transaction is outgoing.
-    pub withdrawal_state: Option<RevenueWithdrawalState>,
+    pub withdrawal_state: Option<Box<RevenueWithdrawalState>>,
 }
 
 /// Describes a transaction with a user.
@@ -71,7 +71,7 @@ pub enum TransactionPartnerUserKind {
 pub struct TransactionPartnerUserInvoicePayment {
     /// Information about the affiliate that received a commission via this
     /// transaction
-    pub affiliate: Option<AffiliateInfo>,
+    pub affiliate: Option<Box<AffiliateInfo>>,
 
     /// Bot-specified invoice payload.
     pub invoice_payload: Option<String>,
@@ -87,7 +87,7 @@ pub struct TransactionPartnerUserInvoicePayment {
 pub struct TransactionPartnerUserPaidMediaPayment {
     /// Information about the affiliate that received a commission via this
     /// transaction
-    pub affiliate: Option<AffiliateInfo>,
+    pub affiliate: Option<Box<AffiliateInfo>>,
 
     /// Information about the paid media bought by the user.
     pub paid_media: Option<Vec<PaidMedia>>,
@@ -102,7 +102,7 @@ pub struct TransactionPartnerUserPaidMediaPayment {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct TransactionPartnerUserGiftPurchase {
     /// The gift sent to the user by the bot
-    pub gift: Option<Gift>,
+    pub gift: Option<Box<Gift>>,
 }
 
 #[derive(Clone, Debug)]
@@ -178,7 +178,7 @@ pub struct TransactionPartnerChat {
     pub chat: Chat,
 
     /// The gift sent to the chat by the bot
-    pub gift: Option<Gift>,
+    pub gift: Option<Box<Gift>>,
 }
 
 /// Contains information about the affiliate that received a commission via this
@@ -194,7 +194,7 @@ pub struct AffiliateInfo {
 
     /// The chat that received an affiliate commission if it was received by a
     /// chat
-    pub affiliate_chat: Option<Chat>,
+    pub affiliate_chat: Option<Box<Chat>>,
 
     /// The number of Telegram Stars received by the affiliate for each 1000
     /// Telegram Stars received by the bot from referred users

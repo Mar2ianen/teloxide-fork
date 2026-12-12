@@ -1262,6 +1262,7 @@ dependencies = [
  "serde",
  "serde_json",
  "teloxide-core",
+ "teloxide-renderer",
  "teloxide-storage",
  "thiserror",
  "tokio",
@@ -1306,6 +1307,13 @@ dependencies = [
  "libfuzzer-sys",
  "serde_json",
  "teloxide",
+ "teloxide-core",
+]
+
+[[package]]
+name = "teloxide-renderer"
+version = "0.1.0"
+dependencies = [
  "teloxide-core",
 ]
 

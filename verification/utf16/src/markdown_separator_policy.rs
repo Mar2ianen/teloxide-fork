@@ -1,1 +1,1 @@
-../../../crates/teloxide/src/utils/markdown/separator_policy.rs
+../../../crates/teloxide-renderer/src/markdown/separator_policy.rs

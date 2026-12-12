@@ -216,6 +216,8 @@
 
 pub mod dialogue;
 
+#[cfg(feature = "command-cleanup")]
+mod command_cleanup;
 mod dispatcher;
 mod distribution;
 mod filter_ext;
@@ -240,3 +242,6 @@ pub use reply_to_message::ReplyToMessage;
 
 #[cfg(feature = "tracing")]
 pub use self::tracing::UpdateHandlerTracingExt;
+
+#[cfg(feature = "command-cleanup")]
+pub use self::command_cleanup::{cleanup_command_on_success, CommandCompletion};

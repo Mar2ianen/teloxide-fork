@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The opt-in `command-cleanup` feature adds `cleanup_command_on_success`
+  for terminal command handlers. It attempts to delete the original message
+  only when the handler reports `CommandCompletion::Applied`, leaving
+  command parsing, routing, and the handler's result unchanged.
+
 - `AffiliateInfo` fields are public, so affiliate commissions and signed
   refund amounts are readable without reserializing the object.
 - Decode the existing `InputMessageContent::Rich` variant without changing

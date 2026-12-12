@@ -73,6 +73,9 @@ bincode-serializer = ["teloxide-storage/bincode-serializer"]
 
 macros = ["teloxide-macros"]
 
+# Explicit command-message deletion after successful application.
+command-cleanup = []
+
 ctrlc_handler = ["tokio/signal"]
 
 tracing = ["dep:tracing"]
@@ -119,6 +122,7 @@ full = [
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.
 teloxide-core = { path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+teloxide-renderer = { path = "../teloxide-renderer", version = "0.1.0" }
 teloxide-macros = { path = "../teloxide-macros", version = "0.11.2-rc.1", optional = true }
 
 serde_json = "1.0"

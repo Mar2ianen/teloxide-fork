@@ -39,6 +39,9 @@ update-queue-limit = []
 # the shared semantic Rich Text pipeline was introduced.
 rich-text = ["dep:jiff"]
 time-rendering = ["rich-text"]
+# Experimental plain-text projection of wire rich messages and quotes.
+# Off by default and intentionally absent from `full`.
+rich-text-projection = []
 
 webhooks = ["rand"]
 webhooks-axum = ["webhooks", "axum", "tower", "tower-http"]

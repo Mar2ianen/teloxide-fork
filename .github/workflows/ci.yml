@@ -247,6 +247,11 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p teloxide --features full,update-queue-limit --lib dispatching::dispatcher::tests
 
+      - name: Test opt-in rich text projection
+        if: ${{ matrix.rust == 'stable' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide --features rich-text-projection --lib utils::rich_text_projection::tests
+
       - name: Test documentation tests
         if: ${{ matrix.rust != 'msrv' }}
         run: |

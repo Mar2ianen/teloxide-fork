@@ -24,7 +24,7 @@ pub struct InputPollOption {
     /// options deserialize as [`PollOption`](crate::types::PollOption),
     /// not as this send-side input type (#547).
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub media: Option<InputPollOptionMedia>,
+    pub media: Option<Box<InputPollOptionMedia>>,
 }
 
 #[derive(Deserialize)]
@@ -94,7 +94,7 @@ impl InputPollOption {
     /// Attaches media to the poll option (send-side only; see the
     /// `media` field docs — deserialization rejects `media`).
     pub fn media(mut self, media: InputPollOptionMedia) -> Self {
-        self.media = Some(media);
+        self.media = Some(Box::new(media));
         self
     }
 }

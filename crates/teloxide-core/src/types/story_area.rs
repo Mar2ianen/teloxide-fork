@@ -87,7 +87,7 @@ pub struct StoryAreaTypeLocation {
     pub longitude: f64,
 
     /// Address of the location
-    pub address: Option<LocationAddress>,
+    pub address: Option<Box<LocationAddress>>,
 }
 
 /// Describes a story area pointing to a suggested reaction. Currently, a story

@@ -73,6 +73,9 @@ bincode-serializer = ["teloxide-storage/bincode-serializer"]
 
 macros = ["teloxide-macros"]
 
+# Explicit command-message deletion after successful application.
+command-cleanup = []
+
 ctrlc_handler = ["tokio/signal"]
 
 tracing = ["dep:tracing"]

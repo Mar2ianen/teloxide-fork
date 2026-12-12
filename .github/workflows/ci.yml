@@ -235,6 +235,12 @@ jobs:
           cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
             --features star-transaction-stream --test star_transaction_pagination
 
+      - name: Test opt-in command cleanup at MSRV
+        if: ${{ matrix.rust == 'msrv' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
+            --features command-cleanup,native-tls --lib dispatching::command_cleanup::tests
+
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}
         run: |

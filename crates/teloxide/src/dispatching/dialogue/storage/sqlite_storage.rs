@@ -99,9 +99,11 @@ CREATE TABLE IF NOT EXISTS teloxide_dialogue_generations (
             // transaction: a same-name trigger with a divergent body (draft
             // build, manual edit) must not silently disable fencing, which
             // CREATE TRIGGER IF NOT EXISTS would preserve forever.
-            sqlx::query(&format!(
+            // Audited: `operation`/`row` come only from the literal array
+            // above; no external input reaches this DDL.
+            sqlx::query(sqlx::AssertSqlSafe(format!(
                 "DROP TRIGGER IF EXISTS teloxide_dialogue_generation_{operation}"
-            ))
+            )))
             .execute(&mut *migration)
             .await?;
             let trigger = format!(
@@ -116,7 +118,7 @@ CREATE TABLE IF NOT EXISTS teloxide_dialogue_generations (
                     END;
                  END"
             );
-            sqlx::query(&trigger).execute(&mut *migration).await?;
+            sqlx::query(sqlx::AssertSqlSafe(trigger)).execute(&mut *migration).await?;
         }
         migration.commit().await?;
 

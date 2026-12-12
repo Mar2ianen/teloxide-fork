@@ -50,17 +50,31 @@ sqlx = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/postgres"]
 sqlite-storage-nativetls = [
     "dep:sqlx",
     "sqlx?/sqlite",
-    "sqlx?/runtime-tokio-native-tls",
+    "sqlx?/runtime-tokio",
+    "sqlx?/tls-native-tls",
     "native-tls",
 ]
-sqlite-storage-rustls = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/runtime-tokio-rustls", "rustls"]
+sqlite-storage-rustls = [
+    "dep:sqlx",
+    "sqlx?/sqlite",
+    "sqlx?/runtime-tokio",
+    "sqlx?/tls-rustls",
+    "rustls",
+]
 postgres-storage-nativetls = [
     "dep:sqlx",
     "sqlx?/postgres",
-    "sqlx?/runtime-tokio-native-tls",
+    "sqlx?/runtime-tokio",
+    "sqlx?/tls-native-tls",
     "native-tls",
 ]
-postgres-storage-rustls = ["dep:sqlx", "sqlx?/postgres", "sqlx?/runtime-tokio-rustls", "rustls"]
+postgres-storage-rustls = [
+    "dep:sqlx",
+    "sqlx?/postgres",
+    "sqlx?/runtime-tokio",
+    "sqlx?/tls-rustls",
+    "rustls",
+]
 redis-storage = ["deadpool-redis"]
 # Opt-in atomic conditional dialogue initialization.
 atomic-dialogue-storage = []
@@ -134,8 +148,8 @@ futures = "0.3.15"
 pin-project = "1.0"
 either = "1.9.0"
 
-sqlx = { version = "0.8.1", optional = true, default-features = false, features = ["macros"] }
-deadpool-redis = { version = "0.22", features = [
+sqlx = { version = "0.9", optional = true, default-features = false, features = ["macros"] }
+deadpool-redis = { version = "0.23", features = [
     "rt_tokio_1",
 ], optional = true }
 serde_cbor = { version = "0.11", optional = true }

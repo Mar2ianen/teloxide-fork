@@ -102,7 +102,7 @@ where
 
 // Let BotCommands identify the command header: a custom command separator or
 // prefix need not follow whitespace-based Telegram command syntax.
-fn parse_for_me<C: BotCommands>(text: &str, me: &Me) -> Option<C> {
+pub(super) fn parse_for_me<C: BotCommands>(text: &str, me: &Me) -> Option<C> {
     let primary = me.user.username.as_deref().unwrap_or_default();
     match C::parse(text, primary) {
         Ok(command) => Some(command),

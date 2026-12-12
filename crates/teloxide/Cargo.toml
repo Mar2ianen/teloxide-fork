@@ -27,6 +27,9 @@ outbound = []
 # Opt-in injection of replied-to messages under a distinct dependency type.
 typed-reply-filter = []
 
+# Opt-in command-message cleanup adapter on dispatching handlers.
+command-cleanup = []
+
 # Optional runtime layers that are useful to applications but are not part of
 # the core Telegram transport.
 drafter = ["tokio/sync", "tokio/time", "tokio/macros"]

@@ -133,8 +133,22 @@ where
     /// Specifies size of the queue for workers.
     ///
     /// By default it's 64.
+    ///
+    /// ## Panics
+    ///
+    /// If `size` is 0 or exceeds the Tokio semaphore capacity limit
+    /// ([`tokio::sync::Semaphore::MAX_PERMITS`]); checked here, at the
+    /// configuration site, instead of inside `tokio::sync::mpsc::channel`
+    /// when the first worker spawns.
+    #[track_caller]
     #[must_use]
     pub fn worker_queue_size(self, size: usize) -> Self {
+        assert!(size > 0, "worker queue size must be at least 1");
+        assert!(
+            size <= tokio::sync::Semaphore::MAX_PERMITS,
+            "worker queue size exceeds the Tokio channel capacity limit"
+        );
+
         Self { worker_queue_size: size, ..self }
     }
 
@@ -2981,5 +2995,28 @@ mod tests {
         assert_eq!(handler_state.running, 0);
 
         server.stop();
+    }
+    #[test]
+    fn worker_queue_size_accepts_boundaries_without_allocating() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let builder = Dispatcher::builder(Bot::new("test"), panicking_handler(Arc::clone(&seen)));
+        let _ = builder.worker_queue_size(1);
+        let builder = Dispatcher::builder(Bot::new("test"), panicking_handler(Arc::clone(&seen)));
+        let _ = builder.worker_queue_size(tokio::sync::Semaphore::MAX_PERMITS);
+    }
+
+    #[test]
+    #[should_panic(expected = "worker queue size must be at least 1")]
+    fn worker_queue_size_rejects_zero() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _ = Dispatcher::builder(Bot::new("test"), panicking_handler(seen)).worker_queue_size(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "exceeds the Tokio channel capacity limit")]
+    fn worker_queue_size_rejects_above_tokio_limit() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _ = Dispatcher::builder(Bot::new("test"), panicking_handler(seen))
+            .worker_queue_size(tokio::sync::Semaphore::MAX_PERMITS + 1);
     }
 }

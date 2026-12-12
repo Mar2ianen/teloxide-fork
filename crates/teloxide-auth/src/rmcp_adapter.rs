@@ -7,9 +7,13 @@
 //! `Authorization: Bearer …` header against the [`OAuthServer`] core,
 //! and on success inserts the [`ValidatedAccess`] into the request
 //! extensions (visible to the MCP handler via RMCP's request context).
-//! Rejections are JSON OAuth errors with a `WWW-Authenticate` challenge
-//! (including `resource_metadata` when configured, per RFC 9728), and
-//! the inner MCP service is never invoked.
+//! Rejections carry a `WWW-Authenticate` challenge (including
+//! `resource_metadata` when configured, per RFC 9728) with an empty
+//! body — inner services use heterogeneous body types with no common
+//! bytes constructor — and the inner MCP service is never invoked.
+//! The inner service must be clone-per-call safe (RMCP's
+//! `StreamableHttpService` is); transport rate limiting remains the
+//! consumer's job, as with the core.
 //!
 //! Wiring sketch:
 //! ```ignore
@@ -36,15 +40,9 @@ use tower::{Layer, Service};
 
 use crate::{
     error::OAuthError,
+    now_unix,
     oauth::{OAuthServer, ValidatedAccess},
 };
-
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// Tower layer gating an inner service behind bearer-token validation.
 pub struct BearerAuthLayer<S> {
@@ -79,7 +77,11 @@ where
             server,
             required_scope: required_scope.map(ToOwned::to_owned),
             resource: resource.map(ToOwned::to_owned),
-            resource_metadata_url: resource_metadata_url.map(ToOwned::to_owned),
+            // Interpolated into a WWW-Authenticate quoted-string: drop
+            // values not safe to quote verbatim (quotes, commas, controls).
+            resource_metadata_url: resource_metadata_url
+                .filter(|url| !url.bytes().any(|b| matches!(b, b'"' | b',' | 0x00..=0x1f | 0x7f)))
+                .map(ToOwned::to_owned),
         }
     }
 }
@@ -152,13 +154,18 @@ where
         let layer = self.layer.clone();
         let mut inner = self.inner.clone();
         Box::pin(async move {
-            let token = req
-                .headers()
-                .get(header::AUTHORIZATION)
-                .and_then(|v| v.to_str().ok())
-                .and_then(|raw| raw.strip_prefix("Bearer "))
-                .filter(|t| !t.is_empty() && !t.chars().any(char::is_whitespace))
-                .map(ToOwned::to_owned);
+            let token = if req.headers().get_all(header::AUTHORIZATION).iter().count() == 1 {
+                req.headers()
+                    .get(header::AUTHORIZATION)
+                    .and_then(|v| v.to_str().ok())
+                    .and_then(|raw| raw.split_once(' '))
+                    .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+                    .map(|(_, rest)| rest.trim_start())
+                    .filter(|t| !t.is_empty() && !t.chars().any(char::is_whitespace))
+                    .map(ToOwned::to_owned)
+            } else {
+                None
+            };
             let Some(token) = token else {
                 return Ok(rejection(
                     StatusCode::UNAUTHORIZED,

@@ -25,6 +25,18 @@ pub mod axum_adapter;
 #[cfg(feature = "rmcp-adapter")]
 pub mod rmcp_adapter;
 
+/// Wall-clock seconds for adapter-internal expiry checks. Pre-epoch
+/// clocks map to 0 (minting paths then fail closed on recovery; the
+/// validation-only helpers would need a pre-1970 OS clock — which breaks
+/// TLS long before it matters here).
+#[cfg(any(feature = "axum-adapter", feature = "rmcp-adapter"))]
+pub(crate) fn now_unix() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 pub use error::{AuthError, OAuthError};
 pub use identity::{
     normalize_scopes, random_token, scope_allows, sha256_hex, AuthenticatedIdentity, Authorizer,

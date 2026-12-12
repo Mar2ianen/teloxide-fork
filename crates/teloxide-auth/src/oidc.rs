@@ -41,6 +41,10 @@ struct Jwk {
     kty: String,
     n: String,
     e: String,
+    #[serde(rename = "use", default)]
+    key_use: Option<String>,
+    #[serde(default)]
+    alg: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -52,6 +56,8 @@ struct Jwks {
 struct IdTokenHeader {
     alg: String,
     kid: String,
+    #[serde(default)]
+    typ: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -60,8 +66,9 @@ struct IdTokenClaims {
     aud: serde_json::Value,
     sub: String,
     exp: i64,
-    #[serde(default)]
-    iat: Option<i64>,
+    /// Required: `auth_time_unix` must be a proof-issuance time, never a
+    /// verifier-clock fallback. Telegram always sends `iat`.
+    iat: i64,
     #[serde(default)]
     nbf: Option<i64>,
     #[serde(default)]
@@ -114,28 +121,55 @@ impl TelegramOidcVerifier {
         jwks_json: &str,
         leeway_seconds: i64,
     ) -> Result<Self, AuthError> {
-        if leeway_seconds < 0 {
+        let issuer = issuer.into();
+        let client_id = client_id.into();
+        if issuer.is_empty() || client_id.is_empty() {
+            return Err(AuthError::MalformedInput("issuer/client_id must be non-empty"));
+        }
+        if !(0..=3600).contains(&leeway_seconds) {
             return Err(AuthError::MalformedInput("leeway_seconds"));
         }
         let jwks: Jwks =
             serde_json::from_str(jwks_json).map_err(|_| AuthError::MalformedInput("jwks"))?;
-        if jwks.keys.is_empty() {
-            return Err(AuthError::MalformedInput("jwks must contain keys"));
+        if jwks.keys.is_empty() || jwks.keys.len() > 32 {
+            return Err(AuthError::MalformedInput("jwks must contain 1..=32 keys"));
         }
         let mut keys = BTreeMap::new();
         for jwk in jwks.keys {
             if jwk.kty != "RSA" {
                 return Err(AuthError::MalformedInput("jwks key type must be RSA"));
             }
+            if jwk.kid.is_empty() {
+                return Err(AuthError::MalformedInput("jwks kid must be non-empty"));
+            }
+            if jwk.key_use.as_deref() == Some("enc")
+                || jwk.alg.as_deref().is_some_and(|alg| alg != "RS256")
+            {
+                return Err(AuthError::MalformedInput("jwks key is not an RS256 signing key"));
+            }
+            // Bound before materialising: trim useless leading zeros and
+            // cap encoded sizes (n <= 8192-bit modulus, small exponent),
+            // so limb counts track real key size, not padding.
+            fn trim_leading_zeros(bytes: &[u8]) -> &[u8] {
+                let start =
+                    bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len().saturating_sub(1));
+                &bytes[start..]
+            }
             let n_bytes = b64url_decode(&jwk.n)?;
             let e_bytes = b64url_decode(&jwk.e)?;
-            if n_bytes.is_empty() || e_bytes.is_empty() {
-                return Err(AuthError::MalformedInput("jwks RSA parameters"));
+            let n_trimmed = trim_leading_zeros(&n_bytes);
+            let e_trimmed = trim_leading_zeros(&e_bytes);
+            if n_trimmed.is_empty()
+                || e_trimmed.is_empty()
+                || n_trimmed.len() > 1024
+                || e_trimmed.len() > 64
+            {
+                return Err(AuthError::MalformedInput("jwks RSA parameters out of bounds"));
             }
             let precision = |bytes: &[u8]| (bytes.len() * 8).max(8) as u32;
-            let n = BoxedUint::from_be_slice(&n_bytes, precision(&n_bytes))
+            let n = BoxedUint::from_be_slice(n_trimmed, precision(n_trimmed))
                 .map_err(|_| AuthError::MalformedInput("jwks RSA modulus"))?;
-            let e = BoxedUint::from_be_slice(&e_bytes, precision(&e_bytes))
+            let e = BoxedUint::from_be_slice(e_trimmed, precision(e_trimmed))
                 .map_err(|_| AuthError::MalformedInput("jwks RSA exponent"))?;
             let public =
                 PublicKey::new(n, e).map_err(|_| AuthError::MalformedInput("jwks RSA key"))?;
@@ -143,12 +177,17 @@ impl TelegramOidcVerifier {
                 return Err(AuthError::MalformedInput("jwks duplicate kid"));
             }
         }
-        Ok(Self { issuer: issuer.into(), client_id: client_id.into(), keys, leeway_seconds })
+        Ok(Self { issuer, client_id, keys, leeway_seconds })
     }
 
     /// Verifies an `id_token` and returns the authenticated identity.
     /// `expected_nonce`, when `Some`, must match the token's `nonce`
     /// claim exactly (a token without a nonce claim then fails).
+    ///
+    /// Note: `name`/`preferred_username` claims flow into the identity
+    /// verbatim. They are Telegram-signed but attacker-controlled
+    /// profile data (newlines, markup) — consumers must encode on
+    /// output/log, as with any untrusted profile field.
     pub fn verify_id_token(
         &self,
         token: &str,
@@ -165,6 +204,11 @@ impl TelegramOidcVerifier {
             .map_err(|_| AuthError::MalformedInput("id_token header"))?;
         if header.alg != "RS256" {
             return Err(AuthError::InvalidSignature);
+        }
+        if let Some(typ) = &header.typ {
+            if !typ.eq_ignore_ascii_case("JWT") {
+                return Err(AuthError::InvalidSignature);
+            }
         }
         let public = self.keys.get(&header.kid).ok_or(AuthError::MalformedInput("unknown kid"))?;
         let signature = b64url_decode(signature_b64)?;
@@ -183,7 +227,9 @@ impl TelegramOidcVerifier {
         let audience_ok = match &claims.aud {
             serde_json::Value::String(single) => single == &self.client_id,
             serde_json::Value::Array(list) => {
-                list.iter().any(|v| v.as_str() == Some(self.client_id.as_str()))
+                // Strict: every member must be a string.
+                list.iter().all(|v| v.is_string())
+                    && list.iter().any(|v| v.as_str() == Some(self.client_id.as_str()))
             }
             _ => false,
         };
@@ -201,10 +247,8 @@ impl TelegramOidcVerifier {
                 return Err(AuthError::Expired);
             }
         }
-        if let Some(iat) = claims.iat {
-            if iat > now_unix.saturating_add(self.leeway_seconds) {
-                return Err(AuthError::Expired);
-            }
+        if claims.iat > now_unix.saturating_add(self.leeway_seconds) {
+            return Err(AuthError::Expired);
         }
         if let Some(expected) = expected_nonce {
             if claims.nonce.as_deref() != Some(expected) {
@@ -222,7 +266,7 @@ impl TelegramOidcVerifier {
             subject: claims.sub,
             display_name,
             username: claims.preferred_username,
-            auth_time_unix: claims.iat.unwrap_or(now_unix),
+            auth_time_unix: claims.iat,
         })
     }
 }
@@ -233,6 +277,8 @@ impl IdentityProvider<str> for TelegramOidcVerifier {
     }
 
     fn verify(&self, proof: &str, now_unix: i64) -> Result<AuthenticatedIdentity, AuthError> {
+        // The trait carries no nonce expectation: flows that issued a
+        // nonce must call verify_id_token directly.
         self.verify_id_token(proof, None, now_unix)
     }
 }
@@ -409,6 +455,40 @@ mod tests {
         assert!(v.verify_id_token("only.two", None, NOW).is_err());
         assert!(v.verify_id_token("a.b.c.d", None, NOW).is_err());
         assert!(v.verify_id_token("!.!.!", None, NOW).is_err());
+    }
+
+    #[test]
+    fn missing_iat_and_mixed_audience_fail_closed() {
+        let (private, jwks) = test_key();
+        let v = verifier(&jwks);
+        let mut c = claims();
+        c.as_object_mut().unwrap().remove("iat");
+        let token = sign_token(&private, header(), c);
+        assert!(v.verify_id_token(&token, None, NOW).is_err(), "iat is required");
+        let mut c = claims();
+        c["aud"] = serde_json::json!(["x", 42, CLIENT_ID]);
+        let token = sign_token(&private, header(), c);
+        assert!(matches!(v.verify_id_token(&token, None, NOW), Err(AuthError::WrongAudience)));
+        assert!(TelegramOidcVerifier::new("", CLIENT_ID, &jwks).is_err());
+        assert!(TelegramOidcVerifier::new(ISSUER, "", &jwks).is_err());
+        assert!(TelegramOidcVerifier::with_leeway(ISSUER, CLIENT_ID, &jwks, 3601).is_err());
+    }
+
+    #[test]
+    fn jwks_leading_zero_padding_is_trimmed_and_oversize_rejected() {
+        let (private, jwks) = test_key();
+        let mut doc: serde_json::Value = serde_json::from_str(&jwks).unwrap();
+        // Pad modulus with 3000 leading zero bytes: trimming restores it.
+        let n_b64 = doc["keys"][0]["n"].as_str().unwrap().to_owned();
+        let n_bytes = b64url_decode(&n_b64).unwrap();
+        let mut padded = vec![0u8; 3000];
+        padded.extend_from_slice(&n_bytes);
+        doc["keys"][0]["n"] = serde_json::json!(b64(&padded));
+        let token = sign_token(&private, header(), claims());
+        assert!(verifier(&doc.to_string()).verify_id_token(&token, None, NOW).is_ok());
+        // Oversized modulus (>1024 bytes after trim) rejected up front.
+        doc["keys"][0]["n"] = serde_json::json!(b64(&[0xFFu8; 2048]));
+        assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, &doc.to_string()).is_err());
     }
 
     #[test]

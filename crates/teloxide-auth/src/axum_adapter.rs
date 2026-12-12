@@ -21,6 +21,28 @@
 //!
 //! Resource servers should use [`authenticate_bearer`] (or read the
 //! metadata endpoints) instead of re-implementing token checks.
+//!
+//! # Consent and CSRF (read before wiring `/authorize`)
+//!
+//! The `AuthenticatedIdentity` Extension is an authentication gate, NOT
+//! consent. Any request reaching `/authorize` with the Extension present
+//! mints a code for whatever client/scope/redirect the request names.
+//! Insert the Extension only after the user has explicitly consented to
+//! that client, scope set, and redirect URI (e.g. middleware that checks
+//! a consent record keyed by those parameters), and protect the browser
+//! flow with CSRF defenses when the identity comes from ambient cookie
+//! sessions — otherwise a crafted link naming an attacker-registered
+//! client mints the victim's code to the attacker's callback.
+//!
+//! # Rate limiting is the transport's job (MUST)
+//!
+//! As with the core, the transport MUST rate-limit token, revoke, poll
+//! and confirm endpoints. This adapter adds two unauthenticated
+//! state-creation surfaces that must be limited too: `POST /register`
+//! (creates a client record per call) and `POST /bot/begin` (creates
+//! pending-flow records for any known public client id). Layer limiting
+//! (tower/governor, reverse proxy) onto the returned `Router`.
+//! `authorize_id` is a bearer secret: keep it out of logs and referers.
 
 use std::sync::Arc;
 
@@ -37,18 +59,12 @@ use teloxide_storage::v2::{KvStorage, StorageError, VersionedStorage};
 use crate::{
     error::OAuthError,
     identity::AuthenticatedIdentity,
+    now_unix,
     oauth::{
         AuthorizeRequest, BotAuthorizationStarted, BotAuthorizationStatus, CodeExchangeRequest,
         OAuthServer, RefreshRequest, RegisterClientRequest, RevokeRequest, TokenPair,
     },
 };
-
-fn now_unix() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() as i64)
-        .unwrap_or(0)
-}
 
 /// RFC 6749 error body. Descriptions are static strings from the core
 /// error type; storage internals are never echoed on 500s.
@@ -75,6 +91,18 @@ fn oauth_error_response(err: OAuthError) -> Response {
     (status, Json(ErrorBody { error: err.code(), error_description: description })).into_response()
 }
 
+/// Marks a credential-bearing response uncacheable (RFC 6749 §5.1;
+/// also covers the take-once code handed out by `GET /bot/result`).
+fn no_store(mut response: Response) -> Response {
+    if let Ok(value) = header::HeaderValue::from_str("no-store") {
+        response.headers_mut().insert(header::CACHE_CONTROL, value);
+    }
+    if let Ok(value) = header::HeaderValue::from_str("no-cache") {
+        response.headers_mut().insert(header::PRAGMA, value);
+    }
+    response
+}
+
 /// Rejection produced by [`authenticate_bearer`].
 #[derive(Clone, Debug)]
 pub struct BearerRejection {
@@ -86,7 +114,7 @@ impl IntoResponse for BearerRejection {
     fn into_response(self) -> Response {
         let mut response = (
             self.status,
-            Json(ErrorBody { error: self.error, error_description: "invalid_token".to_owned() }),
+            Json(ErrorBody { error: self.error, error_description: self.error.to_owned() }),
         )
             .into_response();
         if let Ok(value) =
@@ -111,11 +139,21 @@ where
     S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
 {
     let reject = |error: &'static str| BearerRejection { status: StatusCode::UNAUTHORIZED, error };
+    // Exactly one Authorization header; the scheme is case-insensitive
+    // per RFC 9110. Duplicate headers reject rather than picking a
+    // first/last-wins interpretation a proxy might disagree with.
+    if headers.get_all(header::AUTHORIZATION).iter().count() != 1 {
+        return Err(reject("invalid_request"));
+    }
     let raw = headers
         .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
         .ok_or_else(|| reject("invalid_request"))?;
-    let token = raw.strip_prefix("Bearer ").ok_or_else(|| reject("invalid_request"))?;
+    let token = raw
+        .split_once(' ')
+        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("Bearer"))
+        .map(|(_, rest)| rest.trim_start())
+        .ok_or_else(|| reject("invalid_request"))?;
     if token.is_empty() || token.chars().any(char::is_whitespace) {
         return Err(reject("invalid_request"));
     }
@@ -201,14 +239,17 @@ where
     Json(server.discovery_metadata())
 }
 
+#[derive(Clone)]
+struct ProtectedResourceId(String);
+
 async fn protected_resource_meta<S>(
     State(server): State<Arc<OAuthServer<S>>>,
-    Extension(resource): Extension<String>,
+    Extension(resource): Extension<ProtectedResourceId>,
 ) -> Json<serde_json::Value>
 where
     S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
 {
-    Json(server.protected_resource_metadata(&resource))
+    Json(server.protected_resource_metadata(&resource.0))
 }
 
 async fn register<S>(
@@ -230,7 +271,7 @@ where
         )
         .await
     {
-        Ok(registered) => (StatusCode::CREATED, Json(registered)).into_response(),
+        Ok(registered) => no_store((StatusCode::CREATED, Json(registered)).into_response()),
         Err(err) => oauth_error_response(err),
     }
 }
@@ -257,11 +298,30 @@ where
     let redirect_uri = query.redirect_uri.clone();
     match server.authorize(into_authorize_request(query), &identity, now_unix()).await {
         Ok(code) => {
-            let mut url = format!("{redirect_uri}?code={code}");
-            if let Some(state) = state {
-                url.push_str(&format!("&state={state}"));
-            }
-            Redirect::to(&url).into_response()
+            // Percent-encode code/state and handle redirect URIs that
+            // already carry a query: raw concatenation would let a
+            // hostile `state` inject duplicate `code` parameters or
+            // truncate the query with `#` (parameter pollution).
+            let location = match url::Url::parse(&redirect_uri) {
+                Ok(mut parsed) => {
+                    parsed.query_pairs_mut().append_pair("code", &code);
+                    if let Some(state) = &state {
+                        parsed.query_pairs_mut().append_pair("state", state);
+                    }
+                    parsed.to_string()
+                }
+                Err(_) => {
+                    // Unreachable in practice: the core only mints codes
+                    // for URIs it exact-matched against registration-
+                    // validated (parseable) redirect URIs.
+                    let mut url = format!("{redirect_uri}?code={code}");
+                    if let Some(state) = state {
+                        url.push_str(&format!("&state={state}"));
+                    }
+                    url
+                }
+            };
+            Redirect::to(&location).into_response()
         }
         Err(err) => oauth_error_response(err),
     }
@@ -330,7 +390,7 @@ where
         _ => return oauth_error_response(OAuthError::UnsupportedGrantType),
     };
     match result {
-        Ok(pair) => Json(token_pair_json(pair)).into_response(),
+        Ok(pair) => no_store(Json(token_pair_json(pair)).into_response()),
         Err(err) => oauth_error_response(err),
     }
 }
@@ -365,13 +425,13 @@ where
     S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
 {
     match server.begin_bot_authorization(into_authorize_request(body), now_unix()).await {
-        Ok(BotAuthorizationStarted { confirmation_code, authorize_id }) => {
+        Ok(BotAuthorizationStarted { confirmation_code, authorize_id }) => no_store(
             Json(serde_json::json!({
                 "authorize_id": authorize_id,
                 "confirmation_code": confirmation_code,
             }))
-            .into_response()
-        }
+            .into_response(),
+        ),
         Err(err) => oauth_error_response(err),
     }
 }
@@ -388,7 +448,7 @@ where
             Json(serde_json::json!({ "status": "pending" })).into_response()
         }
         Ok(BotAuthorizationStatus::Ready { code }) => {
-            Json(serde_json::json!({ "status": "ready", "code": code })).into_response()
+            no_store(Json(serde_json::json!({ "status": "ready", "code": code })).into_response())
         }
         Ok(BotAuthorizationStatus::Consumed) => {
             Json(serde_json::json!({ "status": "consumed" })).into_response()
@@ -405,22 +465,27 @@ where
 
 /// Builds the OAuth AS router. `protected_resource` is the resource
 /// identifier this server's tokens are bound to (RFC 9728 metadata);
-/// pass the empty string when tokens are issued unbound.
+/// pass the empty string to omit the protected-resource endpoint
+/// (tokens issued unbound).
 pub fn router<S>(server: Arc<OAuthServer<S>>, protected_resource: &str) -> Router<()>
 where
     S: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
 {
-    Router::new()
+    let mut router = Router::new()
         .route("/.well-known/openid-configuration", get(discovery::<S>))
         .route("/.well-known/oauth-authorization-server", get(discovery::<S>))
-        .route("/.well-known/oauth-protected-resource", get(protected_resource_meta::<S>))
         .route("/register", post(register::<S>))
         .route("/authorize", get(authorize::<S>))
         .route("/token", post(token::<S>))
         .route("/revoke", post(revoke::<S>))
         .route("/bot/begin", post(bot_begin::<S>))
-        .route("/bot/result", get(bot_result::<S>))
-        .layer(Extension(protected_resource.to_owned()))
+        .route("/bot/result", get(bot_result::<S>));
+    if !protected_resource.is_empty() {
+        router = router
+            .route("/.well-known/oauth-protected-resource", get(protected_resource_meta::<S>));
+    }
+    router
+        .layer(Extension(ProtectedResourceId(protected_resource.to_owned())))
         .with_state::<()>(server)
 }
 
@@ -564,6 +629,9 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
+        let cache_control =
+            resp.headers().get(header::CACHE_CONTROL).map(|v| v.to_str().unwrap().to_owned());
+        assert_eq!(cache_control.as_deref(), Some("no-store"));
         let tokens = body_json(resp).await;
         let access = tokens["access_token"].as_str().unwrap().to_owned();
         let refresh = tokens["refresh_token"].as_str().unwrap().to_owned();
@@ -575,6 +643,12 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(ok.principal.id.subject, "42");
+        // Scheme matching is case-insensitive (RFC 9110).
+        let mut lower = HeaderMap::new();
+        lower.insert(header::AUTHORIZATION, format!("bearer {access}").parse().unwrap());
+        assert!(authenticate_bearer(server.as_ref(), &lower, Some("read"), Some("mcp"))
+            .await
+            .is_ok());
         let rej = authenticate_bearer(server.as_ref(), &headers, Some("write"), Some("mcp"))
             .await
             .unwrap_err();
@@ -621,6 +695,63 @@ mod tests {
         assert!(authenticate_bearer(server.as_ref(), &headers2, Some("read"), Some("mcp"))
             .await
             .is_err());
+    }
+
+    #[tokio::test]
+    async fn authorize_redirect_percent_encodes_state() {
+        let server = test_server();
+        let app = router(server.clone(), "mcp").layer(Extension(identity()));
+        let resp = app
+            .clone()
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/register")
+                    .header("content-type", "application/json")
+                    .body(Body::from(
+                        serde_json::to_vec(&serde_json::json!({
+                            "redirect_uris": ["https://app.example.com/cb?lang=en"],
+                            "grant_types": ["authorization_code"],
+                            "scopes": "read",
+                            "confidential": false
+                        }))
+                        .unwrap(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        let registered = body_json(resp).await;
+        let client_id = registered["client_id"].as_str().unwrap().to_owned();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let challenge = {
+            use base64::Engine as _;
+            use sha2::{Digest, Sha256};
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .encode(Sha256::digest(verifier.as_bytes()))
+        };
+        // state tries parameter injection (&code=FAKE) and fragment truncation.
+        let uri = format!(
+            "/authorize?client_id={client_id}&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb%\
+             3Flang%3Den&scope=read&state=x%26code%3DFAKE%23frag&code_challenge={challenge}&\
+             code_challenge_method=S256"
+        );
+        let resp =
+            app.oneshot(Request::builder().uri(&uri).body(Body::empty()).unwrap()).await.unwrap();
+        assert!(resp.status().is_redirection(), "status={}", resp.status());
+        let location = resp.headers()[axum::http::header::LOCATION].to_str().unwrap().to_owned();
+        let parsed = url::Url::parse(&location).unwrap();
+        let params: Vec<(String, String)> =
+            parsed.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+        let codes: Vec<&String> =
+            params.iter().filter(|(k, _)| k == "code").map(|(_, v)| v).collect();
+        assert_eq!(codes.len(), 1, "exactly one code parameter: {params:?}");
+        assert!(!codes[0].is_empty() && codes[0] != "FAKE");
+        let states: Vec<&String> =
+            params.iter().filter(|(k, _)| k == "state").map(|(_, v)| v).collect();
+        assert_eq!(states, vec!["x&code=FAKE#frag"]);
+        assert!(params.iter().any(|(k, v)| k == "lang" && v == "en"));
+        assert!(parsed.fragment().is_none(), "fragment must not leak: {location}");
     }
 
     #[tokio::test]

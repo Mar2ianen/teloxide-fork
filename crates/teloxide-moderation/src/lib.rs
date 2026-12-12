@@ -1880,4 +1880,208 @@ mod tests {
             Err(Error::Store(_))
         ));
     }
+    #[test]
+    fn undo_decision_invariants_over_full_snapshot_space() {
+        // Exhaustive enumeration: every snapshot combination must
+        // satisfy the legacy branch-order invariants (independent
+        // oracle = the precedence rules, not a re-derived table).
+        let statuses = [
+            None,
+            Some(ActionStatus::Pending),
+            Some(ActionStatus::Processing),
+            Some(ActionStatus::Applied),
+            Some(ActionStatus::Failed),
+            Some(ActionStatus::Unknown),
+            Some(ActionStatus::Revoked),
+            Some(ActionStatus::Superseded),
+            Some(ActionStatus::Expired),
+        ];
+        let kinds = [
+            None,
+            Some(SanctionKind::Mute),
+            Some(SanctionKind::Ban),
+            Some(SanctionKind::Warn),
+            Some(SanctionKind::AutoMute),
+        ];
+        let op_kinds = [
+            (false, None, None),
+            (
+                true,
+                Some(OperationKind::Undo),
+                Some(OperationStatus::Pending),
+            ),
+            (
+                true,
+                Some(OperationKind::Restore),
+                Some(OperationStatus::Pending),
+            ),
+            (
+                true,
+                Some(OperationKind::Undo),
+                Some(OperationStatus::Processing),
+            ),
+            (true, None, None),
+        ];
+        let mut checked = 0_usize;
+        for &status in &statuses {
+            for &kind in &kinds {
+                for bits in 0_u32..64 {
+                    let snap = UndoClaimSnapshot {
+                        expired: bits & 1 != 0,
+                        already_undone: bits & 2 != 0,
+                        was_revoked_by_target_batch: bits & 4 != 0,
+                        inflight: bits & 8 != 0,
+                        active_restriction_exists: bits & 16 != 0,
+                        is_latest_active: bits & 32 != 0,
+                        status,
+                        action_kind: kind,
+                        existing_operation_present: false,
+                        existing_operation_kind: None,
+                        existing_operation_status: None,
+                    };
+                    for &(present, op_kind, op_status) in &op_kinds {
+                        let s = UndoClaimSnapshot {
+                            existing_operation_present: present,
+                            existing_operation_kind: op_kind,
+                            existing_operation_status: op_status,
+                            ..snap.clone()
+                        };
+                        let d = decide_undo_claim(&s);
+                        checked += 1;
+                        if s.expired {
+                            assert_eq!(d, UndoDecision::Expired, "{s:?}");
+                            continue;
+                        }
+                        if s.already_undone {
+                            assert_eq!(d, UndoDecision::Conflict, "{s:?}");
+                            continue;
+                        }
+                        match d {
+                            UndoDecision::WarningRestored => {
+                                assert_eq!(s.status, Some(ActionStatus::Revoked), "{s:?}");
+                                assert_eq!(s.action_kind, Some(SanctionKind::Warn), "{s:?}");
+                                assert!(s.was_revoked_by_target_batch, "{s:?}");
+                            }
+                            UndoDecision::WarningRevoked => {
+                                assert_eq!(s.action_kind, Some(SanctionKind::Warn), "{s:?}");
+                                assert_eq!(s.status, Some(ActionStatus::Applied), "{s:?}");
+                            }
+                            UndoDecision::RestrictionReapplyClaimed => {
+                                let via_existing = s.existing_operation_present
+                                    && s.existing_operation_status
+                                        == Some(OperationStatus::Pending)
+                                    && s.existing_operation_kind == Some(OperationKind::Restore);
+                                let via_revoked = s.status == Some(ActionStatus::Revoked)
+                                    && !s.active_restriction_exists
+                                    && !s.existing_operation_present;
+                                assert!(via_existing || via_revoked, "{s:?}");
+                            }
+                            UndoDecision::RestrictionClaimed => {
+                                let via_existing = s.existing_operation_present
+                                    && s.existing_operation_status
+                                        == Some(OperationStatus::Pending)
+                                    && s.existing_operation_kind != Some(OperationKind::Restore);
+                                let fresh = !s.existing_operation_present
+                                    && !s.inflight
+                                    && s.is_latest_active;
+                                assert!(via_existing || fresh, "{s:?}");
+                            }
+                            UndoDecision::Expired | UndoDecision::Conflict => {}
+                        }
+                        if s.status != Some(ActionStatus::Applied)
+                            && !(s.status == Some(ActionStatus::Revoked)
+                                && s.was_revoked_by_target_batch)
+                        {
+                            assert_eq!(d, UndoDecision::Conflict, "gate {s:?}");
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(checked, 9 * 5 * 64 * 5);
+    }
+
+    #[tokio::test]
+    async fn restriction_redelivery_after_apply_performs_no_second_effect() {
+        struct SwitchStore {
+            applied: std::sync::atomic::AtomicBool,
+        }
+        #[async_trait]
+        impl ModerationStore for SwitchStore {
+            async fn prepare_batch(
+                &self,
+                _preparations: &[Preparation],
+            ) -> Result<Vec<Option<PreparedAction>>, Error> {
+                let status = if self.applied.load(std::sync::atomic::Ordering::SeqCst) {
+                    "applied"
+                } else {
+                    "pending"
+                };
+                Ok(vec![Some(PreparedAction {
+                    id: 11,
+                    status: status.to_string(),
+                    expires_at: None,
+                })])
+            }
+            async fn start_prepared(&self, _id: i64) -> Result<bool, Error> {
+                Ok(true)
+            }
+            async fn mark_succeeded(&self, _id: i64) -> Result<(), Error> {
+                self.applied
+                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(())
+            }
+            async fn mark_failed(
+                &self,
+                _id: i64,
+                _outcome: EffectOutcome,
+                _details: &'static str,
+            ) -> Result<(), Error> {
+                Ok(())
+            }
+        }
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram = FakeTelegram {
+            outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let store = SwitchStore {
+            applied: std::sync::atomic::AtomicBool::new(false),
+        };
+        let preparations = vec![Preparation {
+            batch_id: 1,
+            chat_id: -100,
+            target_user_id: 42,
+            actor_user_id: 9,
+            action: "mute".to_string(),
+            reason: None,
+            expires_at: None,
+            automatic: false,
+        }];
+        let first =
+            execute_restriction_batch(&store, &telegram, &preparations, &[42], SanctionKind::Mute)
+                .await
+                .unwrap();
+        assert_eq!(
+            first,
+            vec![TargetOutcome::Applied {
+                user_id: 42,
+                expires_at: None
+            }]
+        );
+        // Redelivery of the same batch: store now reports applied,
+        // executor must not touch Telegram again.
+        let second =
+            execute_restriction_batch(&store, &telegram, &preparations, &[42], SanctionKind::Mute)
+                .await
+                .unwrap();
+        assert_eq!(
+            second,
+            vec![TargetOutcome::AlreadyApplied {
+                user_id: 42,
+                expires_at: None
+            }]
+        );
+        assert_eq!(telegram_calls.lock().unwrap().len(), 1);
+    }
 }

@@ -48,18 +48,14 @@ impl TargetRef {
     /// Telegram user ids are positive; channel ids are negative.
     pub fn user(user_id: i64) -> Result<Self, Error> {
         if user_id <= 0 {
-            return Err(Error::InvalidInput(
-                "user target id must be positive".to_string(),
-            ));
+            return Err(Error::InvalidInput("user target id must be positive".to_string()));
         }
         Ok(Self::User(user_id))
     }
 
     pub fn sender_chat(chat_id: i64) -> Result<Self, Error> {
         if chat_id >= 0 {
-            return Err(Error::InvalidInput(
-                "sender chat id must be negative".to_string(),
-            ));
+            return Err(Error::InvalidInput("sender chat id must be negative".to_string()));
         }
         Ok(Self::SenderChat(chat_id))
     }
@@ -107,11 +103,7 @@ pub struct BatchTarget {
 
 impl BatchTarget {
     pub fn reply(user_id: i64) -> Self {
-        Self {
-            user_id,
-            resolution_source: TargetResolutionSource::Reply,
-            requested_username: None,
-        }
+        Self { user_id, resolution_source: TargetResolutionSource::Reply, requested_username: None }
     }
 
     pub fn numeric(user_id: i64) -> Self {
@@ -210,9 +202,7 @@ impl ActionStatus {
     }
 
     pub fn from_db_str(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|status| status.as_str() == value)
+        Self::ALL.into_iter().find(|status| status.as_str() == value)
     }
 }
 
@@ -229,13 +219,7 @@ pub enum OperationKind {
 }
 
 impl OperationKind {
-    pub const ALL: [Self; 5] = [
-        Self::Apply,
-        Self::Revoke,
-        Self::Undo,
-        Self::Restore,
-        Self::Legacy,
-    ];
+    pub const ALL: [Self; 5] = [Self::Apply, Self::Revoke, Self::Undo, Self::Restore, Self::Legacy];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -263,13 +247,8 @@ pub enum OperationStatus {
 }
 
 impl OperationStatus {
-    pub const ALL: [Self; 5] = [
-        Self::Pending,
-        Self::Processing,
-        Self::Succeeded,
-        Self::Failed,
-        Self::Unknown,
-    ];
+    pub const ALL: [Self; 5] =
+        [Self::Pending, Self::Processing, Self::Succeeded, Self::Failed, Self::Unknown];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -282,9 +261,7 @@ impl OperationStatus {
     }
 
     pub fn from_db_str(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|status| status.as_str() == value)
+        Self::ALL.into_iter().find(|status| status.as_str() == value)
     }
 }
 
@@ -299,13 +276,8 @@ pub enum BatchStatus {
 }
 
 impl BatchStatus {
-    pub const ALL: [Self; 5] = [
-        Self::Accepted,
-        Self::Prepared,
-        Self::Running,
-        Self::Completed,
-        Self::Unknown,
-    ];
+    pub const ALL: [Self; 5] =
+        [Self::Accepted, Self::Prepared, Self::Running, Self::Completed, Self::Unknown];
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -318,9 +290,7 @@ impl BatchStatus {
     }
 
     pub fn from_db_str(value: &str) -> Option<Self> {
-        Self::ALL
-            .into_iter()
-            .find(|status| status.as_str() == value)
+        Self::ALL.into_iter().find(|status| status.as_str() == value)
     }
 }
 
@@ -553,7 +523,7 @@ pub fn decide_undo_claim(snapshot: &UndoClaimSnapshot) -> UndoDecision {
     }
     let is_applied = snapshot.status == Some(ActionStatus::Applied);
     let is_revoked = snapshot.status == Some(ActionStatus::Revoked);
-    if !is_applied && !(is_revoked && snapshot.was_revoked_by_target_batch) {
+    if !(is_applied || (is_revoked && snapshot.was_revoked_by_target_batch)) {
         return UndoDecision::Conflict;
     }
     let is_warn = snapshot.action_kind == Some(SanctionKind::Warn);
@@ -641,15 +611,11 @@ where
     S: WarnStore,
 {
     if preparation.target_user_ids != target_user_ids {
-        return Err(Error::InvalidInput(
-            "warn preparation and targets must align".to_string(),
-        ));
+        return Err(Error::InvalidInput("warn preparation and targets must align".to_string()));
     }
     let recorded = store.add_warnings(preparation).await?;
     if recorded.len() != target_user_ids.len() {
-        return Err(Error::InvalidInput(
-            "store returned misaligned warn results".to_string(),
-        ));
+        return Err(Error::InvalidInput("store returned misaligned warn results".to_string()));
     }
     Ok(target_user_ids
         .iter()
@@ -704,25 +670,11 @@ pub trait UndoStore: Send + Sync {
 /// these variants is the transport adapter's job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoExecutionOutcome {
-    AlreadyRunning {
-        user_id: i64,
-    },
-    Restored {
-        user_id: i64,
-        previous_action: Option<String>,
-    },
-    Reapplied {
-        user_id: i64,
-        action: String,
-    },
-    Rejected {
-        user_id: i64,
-        reapply: bool,
-    },
-    Unknown {
-        user_id: i64,
-        reapply: bool,
-    },
+    AlreadyRunning { user_id: i64 },
+    Restored { user_id: i64, previous_action: Option<String> },
+    Reapplied { user_id: i64, action: String },
+    Rejected { user_id: i64, reapply: bool },
+    Unknown { user_id: i64, reapply: bool },
 }
 
 /// Execute claimed undos sequentially: previous lookup (restore
@@ -741,25 +693,16 @@ where
 {
     let mut outcomes = Vec::with_capacity(claimed.len());
     for claim in claimed {
-        let previous = if claim.reapply {
-            None
-        } else {
-            store.previous_action(claim.action_id).await?
-        };
+        let previous =
+            if claim.reapply { None } else { store.previous_action(claim.action_id).await? };
         if !store.start_undo(undo_batch_id, claim.action_id).await? {
-            outcomes.push(UndoExecutionOutcome::AlreadyRunning {
-                user_id: claim.user_id,
-            });
+            outcomes.push(UndoExecutionOutcome::AlreadyRunning { user_id: claim.user_id });
             continue;
         }
         let outcome = if claim.reapply {
-            telegram
-                .reapply_restriction(claim.user_id, &claim.action, claim.expires_at)
-                .await
+            telegram.reapply_restriction(claim.user_id, &claim.action, claim.expires_at).await
         } else {
-            telegram
-                .restore_restriction(claim.user_id, &claim.action, previous.as_ref())
-                .await
+            telegram.restore_restriction(claim.user_id, &claim.action, previous.as_ref()).await
         };
         let (succeeded, unknown) = match outcome {
             EffectOutcome::Applied => (true, false),
@@ -790,14 +733,12 @@ where
                     }
                 }
             }
-            EffectOutcome::Rejected => UndoExecutionOutcome::Rejected {
-                user_id: claim.user_id,
-                reapply: claim.reapply,
-            },
-            EffectOutcome::Unknown => UndoExecutionOutcome::Unknown {
-                user_id: claim.user_id,
-                reapply: claim.reapply,
-            },
+            EffectOutcome::Rejected => {
+                UndoExecutionOutcome::Rejected { user_id: claim.user_id, reapply: claim.reapply }
+            }
+            EffectOutcome::Unknown => {
+                UndoExecutionOutcome::Unknown { user_id: claim.user_id, reapply: claim.reapply }
+            }
         });
     }
     Ok(outcomes)
@@ -839,15 +780,11 @@ where
             .zip(target_user_ids)
             .any(|(expected, actual)| expected != actual)
     {
-        return Err(Error::InvalidInput(
-            "revoke preparation and targets must align".to_string(),
-        ));
+        return Err(Error::InvalidInput("revoke preparation and targets must align".to_string()));
     }
     let claimed = store.claim_revokes(preparation).await?;
     if claimed.len() != target_user_ids.len() {
-        return Err(Error::InvalidInput(
-            "store returned misaligned revoke claims".to_string(),
-        ));
+        return Err(Error::InvalidInput("store returned misaligned revoke claims".to_string()));
     }
     let mut outcomes = Vec::with_capacity(target_user_ids.len());
     for (&user_id, prepared) in target_user_ids.iter().zip(claimed) {
@@ -870,10 +807,8 @@ where
             }
             "pending" => {}
             status => {
-                outcomes.push(RevokeOutcome::UnsupportedStatus {
-                    user_id,
-                    status: status.to_string(),
-                });
+                outcomes
+                    .push(RevokeOutcome::UnsupportedStatus { user_id, status: status.to_string() });
                 continue;
             }
         }
@@ -913,10 +848,7 @@ pub enum TargetOutcome {
     /// A restriction is already active; nothing was prepared.
     AlreadyLimited { user_id: i64 },
     /// The same action was already applied earlier.
-    AlreadyApplied {
-        user_id: i64,
-        expires_at: Option<DateTime<Utc>>,
-    },
+    AlreadyApplied { user_id: i64, expires_at: Option<DateTime<Utc>> },
     /// A previous attempt was definitively rejected by Telegram.
     PreviouslyFailed { user_id: i64 },
     /// Previous outcome is unconfirmed; repeating is forbidden.
@@ -926,10 +858,7 @@ pub enum TargetOutcome {
     /// Another handler already started this action.
     AlreadyRunning { user_id: i64 },
     /// Applied in Telegram and recorded.
-    Applied {
-        user_id: i64,
-        expires_at: Option<DateTime<Utc>>,
-    },
+    Applied { user_id: i64, expires_at: Option<DateTime<Utc>> },
     /// Applied in Telegram, but recording the outcome failed; the
     /// action must be reconciled from Telegram state, not retried.
     AppliedUnrecorded { user_id: i64 },
@@ -957,9 +886,7 @@ where
     T: TelegramEffectPort,
 {
     if preparations.len() != target_user_ids.len() {
-        return Err(Error::InvalidInput(
-            "preparations and targets must align".to_string(),
-        ));
+        return Err(Error::InvalidInput("preparations and targets must align".to_string()));
     }
     let prepared = store.prepare_batch(preparations).await?;
     let mut outcomes = Vec::with_capacity(target_user_ids.len());
@@ -972,10 +899,7 @@ where
         let expires_at = prepared.expires_at;
         match ActionStatus::from_db_str(&prepared.status) {
             Some(ActionStatus::Applied) => {
-                outcomes.push(TargetOutcome::AlreadyApplied {
-                    user_id,
-                    expires_at,
-                });
+                outcomes.push(TargetOutcome::AlreadyApplied { user_id, expires_at });
                 continue;
             }
             Some(ActionStatus::Failed) => {
@@ -1006,10 +930,7 @@ where
         };
         match outcome {
             EffectOutcome::Applied => match store.mark_succeeded(action_id).await {
-                Ok(()) => outcomes.push(TargetOutcome::Applied {
-                    user_id,
-                    expires_at,
-                }),
+                Ok(()) => outcomes.push(TargetOutcome::Applied { user_id, expires_at }),
                 Err(error) => {
                     tracing::error!(
                         %error,
@@ -1137,11 +1058,7 @@ mod tests {
     }
 
     fn prepared(id: i64, status: &str) -> Option<PreparedAction> {
-        Some(PreparedAction {
-            id,
-            status: status.to_string(),
-            expires_at: None,
-        })
+        Some(PreparedAction { id, status: status.to_string(), expires_at: None })
     }
 
     fn preparations(count: usize) -> Vec<Preparation> {
@@ -1170,10 +1087,8 @@ mod tests {
             fail_on_mark_failed: false,
             calls: store_calls.clone(),
         };
-        let telegram = FakeTelegram {
-            outcome: EffectOutcome::Applied,
-            calls: telegram_calls.clone(),
-        };
+        let telegram =
+            FakeTelegram { outcome: EffectOutcome::Applied, calls: telegram_calls.clone() };
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
@@ -1183,17 +1098,8 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            outcomes,
-            vec![TargetOutcome::Applied {
-                user_id: 42,
-                expires_at: None
-            }]
-        );
-        assert_eq!(
-            *store_calls.lock().unwrap(),
-            ["prepare", "start:11", "succeed:11"]
-        );
+        assert_eq!(outcomes, vec![TargetOutcome::Applied { user_id: 42, expires_at: None }]);
+        assert_eq!(*store_calls.lock().unwrap(), ["prepare", "start:11", "succeed:11"]);
         assert_eq!(*telegram_calls.lock().unwrap(), ["mute:42:false"]);
     }
 
@@ -1220,10 +1126,7 @@ mod tests {
                 fail_on_mark_failed: false,
                 calls: store_calls.clone(),
             };
-            let telegram = FakeTelegram {
-                outcome,
-                calls: telegram_calls.clone(),
-            };
+            let telegram = FakeTelegram { outcome, calls: telegram_calls.clone() };
             let outcomes = execute_restriction_batch(
                 &store,
                 &telegram,
@@ -1234,10 +1137,7 @@ mod tests {
             .await
             .unwrap();
             assert_eq!(outcomes, vec![expected]);
-            assert_eq!(
-                *store_calls.lock().unwrap(),
-                ["prepare", "start:11", expected_call]
-            );
+            assert_eq!(*store_calls.lock().unwrap(), ["prepare", "start:11", expected_call]);
             assert_eq!(*telegram_calls.lock().unwrap(), ["ban:42:false"]);
         }
     }
@@ -1259,10 +1159,8 @@ mod tests {
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
-        let telegram = FakeTelegram {
-            outcome: EffectOutcome::Applied,
-            calls: telegram_calls.clone(),
-        };
+        let telegram =
+            FakeTelegram { outcome: EffectOutcome::Applied, calls: telegram_calls.clone() };
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
@@ -1275,10 +1173,7 @@ mod tests {
         assert!(telegram_calls.lock().unwrap().is_empty());
         assert!(matches!(outcomes[0], TargetOutcome::AlreadyLimited { .. }));
         assert!(matches!(outcomes[1], TargetOutcome::AlreadyApplied { .. }));
-        assert!(matches!(
-            outcomes[2],
-            TargetOutcome::PreviouslyFailed { .. }
-        ));
+        assert!(matches!(outcomes[2], TargetOutcome::PreviouslyFailed { .. }));
         assert!(matches!(outcomes[3], TargetOutcome::Uncertain { .. }));
         assert!(matches!(outcomes[4], TargetOutcome::Uncertain { .. }));
         assert!(matches!(
@@ -1297,10 +1192,8 @@ mod tests {
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
-        let telegram = FakeTelegram {
-            outcome: EffectOutcome::Applied,
-            calls: telegram_calls.clone(),
-        };
+        let telegram =
+            FakeTelegram { outcome: EffectOutcome::Applied, calls: telegram_calls.clone() };
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
@@ -1332,10 +1225,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(matches!(
-            outcomes[0],
-            TargetOutcome::AppliedUnrecorded { .. }
-        ));
+        assert!(matches!(outcomes[0], TargetOutcome::AppliedUnrecorded { .. }));
     }
     #[tokio::test]
     async fn mark_failed_store_error_still_returns_classified_outcome() {
@@ -1377,10 +1267,8 @@ mod tests {
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
-        let telegram = FakeTelegram {
-            outcome: EffectOutcome::Applied,
-            calls: telegram_calls.clone(),
-        };
+        let telegram =
+            FakeTelegram { outcome: EffectOutcome::Applied, calls: telegram_calls.clone() };
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
@@ -1390,13 +1278,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(
-            outcomes,
-            vec![TargetOutcome::Applied {
-                user_id: 42,
-                expires_at: expires,
-            }]
-        );
+        assert_eq!(outcomes, vec![TargetOutcome::Applied { user_id: 42, expires_at: expires }]);
         assert_eq!(*telegram_calls.lock().unwrap(), ["mute:42:true"]);
     }
     #[test]
@@ -1405,10 +1287,7 @@ mod tests {
         assert!(TargetRef::user(42).unwrap().is_user());
         assert!(TargetRef::user(0).is_err());
         assert!(TargetRef::user(-5).is_err());
-        assert_eq!(
-            TargetRef::sender_chat(-1001).unwrap().sender_chat_id(),
-            Some(-1001)
-        );
+        assert_eq!(TargetRef::sender_chat(-1001).unwrap().sender_chat_id(), Some(-1001));
         assert!(TargetRef::sender_chat(-1001).unwrap().is_sender_chat());
         assert!(TargetRef::sender_chat(42).is_err());
         assert!(TargetRef::sender_chat(0).is_err());
@@ -1508,10 +1387,7 @@ mod tests {
         }
 
         async fn clear_restriction(&self, target_user_id: i64, action: &str) -> EffectOutcome {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("clear:{target_user_id}:{action}"));
+            self.calls.lock().unwrap().push(format!("clear:{target_user_id}:{action}"));
             self.clear_outcome
         }
     }
@@ -1595,10 +1471,7 @@ mod tests {
                 RevokeOutcome::PreviouslyFailed { user_id: 3 },
                 RevokeOutcome::Uncertain { user_id: 4 },
                 RevokeOutcome::Uncertain { user_id: 5 },
-                RevokeOutcome::UnsupportedStatus {
-                    user_id: 6,
-                    status: "weird".to_string(),
-                },
+                RevokeOutcome::UnsupportedStatus { user_id: 6, status: "weird".to_string() },
             ]
         );
         assert!(telegram_calls.lock().unwrap().is_empty());
@@ -1625,19 +1498,13 @@ mod tests {
                 fail_on_finish: false,
                 calls: store_calls.clone(),
             };
-            let telegram = FakeRevokeTelegram {
-                clear_outcome,
-                calls: Arc::new(Mutex::new(Vec::new())),
-            };
+            let telegram =
+                FakeRevokeTelegram { clear_outcome, calls: Arc::new(Mutex::new(Vec::new())) };
             let preparation = revoke_preparation();
-            let outcomes = execute_revoke_batch(&store, &telegram, &preparation, &[42], None)
-                .await
-                .unwrap();
+            let outcomes =
+                execute_revoke_batch(&store, &telegram, &preparation, &[42], None).await.unwrap();
             assert_eq!(outcomes, vec![expected]);
-            assert_eq!(
-                *store_calls.lock().unwrap(),
-                ["claim:1", "start:21", expected_call]
-            );
+            assert_eq!(*store_calls.lock().unwrap(), ["claim:1", "start:21", expected_call]);
         }
 
         let store = FakeRevokeStore {
@@ -1651,13 +1518,9 @@ mod tests {
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let preparation = revoke_preparation();
-        let outcomes = execute_revoke_batch(&store, &telegram, &preparation, &[42], None)
-            .await
-            .unwrap();
-        assert_eq!(
-            outcomes,
-            vec![RevokeOutcome::AlreadyRunning { user_id: 42 }]
-        );
+        let outcomes =
+            execute_revoke_batch(&store, &telegram, &preparation, &[42], None).await.unwrap();
+        assert_eq!(outcomes, vec![RevokeOutcome::AlreadyRunning { user_id: 42 }]);
 
         let store = FakeRevokeStore {
             claimed: vec![prepared_revoke("pending")],
@@ -1689,16 +1552,8 @@ mod tests {
     async fn warn_batch_aligns_outcomes_and_escalation_flags() {
         let store = FakeWarnStore {
             recorded: vec![
-                RecordedWarning {
-                    action_id: 11,
-                    active_count: 1,
-                    should_escalate: false,
-                },
-                RecordedWarning {
-                    action_id: 12,
-                    active_count: 3,
-                    should_escalate: true,
-                },
+                RecordedWarning { action_id: 11, active_count: 1, should_escalate: false },
+                RecordedWarning { action_id: 12, active_count: 3, should_escalate: true },
             ],
         };
         let preparation = WarnPreparation {
@@ -1709,24 +1564,12 @@ mod tests {
             ttl: std::time::Duration::from_secs(60),
             reason: Some("spam".to_string()),
         };
-        let outcomes = execute_warn_batch(&store, &preparation, &[42, 43])
-            .await
-            .unwrap();
+        let outcomes = execute_warn_batch(&store, &preparation, &[42, 43]).await.unwrap();
         assert_eq!(
             outcomes,
             vec![
-                WarnOutcome {
-                    user_id: 42,
-                    action_id: 11,
-                    active_count: 1,
-                    should_escalate: false,
-                },
-                WarnOutcome {
-                    user_id: 43,
-                    action_id: 12,
-                    active_count: 3,
-                    should_escalate: true,
-                },
+                WarnOutcome { user_id: 42, action_id: 11, active_count: 1, should_escalate: false },
+                WarnOutcome { user_id: 43, action_id: 12, active_count: 3, should_escalate: true },
             ]
         );
     }
@@ -1770,10 +1613,7 @@ mod tests {
     #[test]
     fn undo_decision_table_matches_legacy_branch_order() {
         // Happy path: applied mute, latest active -> claim.
-        assert_eq!(
-            decide_undo_claim(&undo_snapshot()),
-            UndoDecision::RestrictionClaimed
-        );
+        assert_eq!(decide_undo_claim(&undo_snapshot()), UndoDecision::RestrictionClaimed);
 
         // Expiry wins over everything.
         let mut s = undo_snapshot();
@@ -1820,10 +1660,7 @@ mod tests {
         s.inflight = true;
         assert_eq!(decide_undo_claim(&s), UndoDecision::RestrictionClaimed);
         s.existing_operation_kind = Some(OperationKind::Restore);
-        assert_eq!(
-            decide_undo_claim(&s),
-            UndoDecision::RestrictionReapplyClaimed
-        );
+        assert_eq!(decide_undo_claim(&s), UndoDecision::RestrictionReapplyClaimed);
         s.existing_operation_status = Some(OperationStatus::Processing);
         assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
 
@@ -1839,10 +1676,7 @@ mod tests {
         s.active_restriction_exists = true;
         assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
         s.active_restriction_exists = false;
-        assert_eq!(
-            decide_undo_claim(&s),
-            UndoDecision::RestrictionReapplyClaimed
-        );
+        assert_eq!(decide_undo_claim(&s), UndoDecision::RestrictionReapplyClaimed);
 
         // Applied but superseded by a newer active restriction.
         let mut s = undo_snapshot();
@@ -1859,18 +1693,12 @@ mod tests {
     #[async_trait]
     impl UndoStore for FakeUndoStore {
         async fn previous_action(&self, action_id: i64) -> Result<Option<PreviousAction>, Error> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("previous:{action_id}"));
+            self.calls.lock().unwrap().push(format!("previous:{action_id}"));
             Ok(self.previous.clone())
         }
 
         async fn start_undo(&self, undo_batch_id: i64, action_id: i64) -> Result<bool, Error> {
-            self.calls
-                .lock()
-                .unwrap()
-                .push(format!("start:{undo_batch_id}:{action_id}"));
+            self.calls.lock().unwrap().push(format!("start:{undo_batch_id}:{action_id}"));
             Ok(self.start_result)
         }
 
@@ -1884,7 +1712,8 @@ mod tests {
             reapply: bool,
         ) -> Result<(), Error> {
             self.calls.lock().unwrap().push(format!(
-                "finish:{undo_batch_id}:{action_id}:{actor_user_id}:{succeeded}:{unknown}:{reapply}"
+                "finish:{undo_batch_id}:{action_id}:{actor_user_id}:{succeeded}:{unknown}:\
+                 {reapply}"
             ));
             if self.fail_on_finish {
                 return Err(Error::Store("store unavailable".to_string()));
@@ -1936,10 +1765,10 @@ mod tests {
             action: &str,
             expires_at: Option<DateTime<Utc>>,
         ) -> EffectOutcome {
-            self.calls.lock().unwrap().push(format!(
-                "reapply:{target_user_id}:{action}:{}",
-                expires_at.is_some()
-            ));
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("reapply:{target_user_id}:{action}:{}", expires_at.is_some()));
             self.reapply_outcome
         }
     }
@@ -1959,10 +1788,7 @@ mod tests {
         let store_calls = Arc::new(Mutex::new(Vec::new()));
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
         let store = FakeUndoStore {
-            previous: Some(PreviousAction {
-                action: "ban".to_string(),
-                expires_at: None,
-            }),
+            previous: Some(PreviousAction { action: "ban".to_string(), expires_at: None }),
             start_result: true,
             fail_on_finish: false,
             calls: store_calls.clone(),
@@ -1972,9 +1798,8 @@ mod tests {
             reapply_outcome: EffectOutcome::Applied,
             calls: telegram_calls.clone(),
         };
-        let outcomes = execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)])
-            .await
-            .unwrap();
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)]).await.unwrap();
         assert_eq!(
             outcomes,
             vec![UndoExecutionOutcome::Restored {
@@ -1984,11 +1809,7 @@ mod tests {
         );
         assert_eq!(
             *store_calls.lock().unwrap(),
-            [
-                "previous:11",
-                "start:5:11",
-                "finish:5:11:9:true:false:false"
-            ]
+            ["previous:11", "start:5:11", "finish:5:11:9:true:false:false"]
         );
         assert_eq!(*telegram_calls.lock().unwrap(), ["restore:42:mute:ban"]);
     }
@@ -1997,10 +1818,7 @@ mod tests {
     async fn undo_reapply_skips_previous_lookup() {
         let store_calls = Arc::new(Mutex::new(Vec::new()));
         let store = FakeUndoStore {
-            previous: Some(PreviousAction {
-                action: "ban".to_string(),
-                expires_at: None,
-            }),
+            previous: Some(PreviousAction { action: "ban".to_string(), expires_at: None }),
             start_result: true,
             fail_on_finish: false,
             calls: store_calls.clone(),
@@ -2010,20 +1828,13 @@ mod tests {
             reapply_outcome: EffectOutcome::Applied,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
-        let outcomes = execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(true)])
-            .await
-            .unwrap();
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(true)]).await.unwrap();
         assert_eq!(
             outcomes,
-            vec![UndoExecutionOutcome::Reapplied {
-                user_id: 42,
-                action: "mute".to_string(),
-            }]
+            vec![UndoExecutionOutcome::Reapplied { user_id: 42, action: "mute".to_string() }]
         );
-        assert_eq!(
-            *store_calls.lock().unwrap(),
-            ["start:5:11", "finish:5:11:9:true:false:true"]
-        );
+        assert_eq!(*store_calls.lock().unwrap(), ["start:5:11", "finish:5:11:9:true:false:true"]);
     }
 
     #[tokio::test]
@@ -2039,13 +1850,9 @@ mod tests {
             fail_on_finish: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
-        let outcomes = execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)])
-            .await
-            .unwrap();
-        assert_eq!(
-            outcomes,
-            vec![UndoExecutionOutcome::AlreadyRunning { user_id: 42 }]
-        );
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)]).await.unwrap();
+        assert_eq!(outcomes, vec![UndoExecutionOutcome::AlreadyRunning { user_id: 42 }]);
 
         let store_calls = Arc::new(Mutex::new(Vec::new()));
         let store = FakeUndoStore {
@@ -2054,23 +1861,12 @@ mod tests {
             fail_on_finish: false,
             calls: store_calls.clone(),
         };
-        let outcomes = execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)])
-            .await
-            .unwrap();
-        assert_eq!(
-            outcomes,
-            vec![UndoExecutionOutcome::Unknown {
-                user_id: 42,
-                reapply: false,
-            }]
-        );
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)]).await.unwrap();
+        assert_eq!(outcomes, vec![UndoExecutionOutcome::Unknown { user_id: 42, reapply: false }]);
         assert_eq!(
             *store_calls.lock().unwrap(),
-            [
-                "previous:11",
-                "start:5:11",
-                "finish:5:11:9:false:true:false"
-            ]
+            ["previous:11", "start:5:11", "finish:5:11:9:false:true:false"]
         );
 
         let store = FakeUndoStore {

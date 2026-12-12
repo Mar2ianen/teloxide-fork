@@ -2,6 +2,7 @@
 name = "teloxide-url"
 version = "0.1.0"
 edition = "2024"
+rust-version.workspace = true
 license = "MIT"
 description = "Small URL and Telegram reference extraction helpers, with an opt-in teloxide adapter"
 repository = "https://github.com/Mar2ianen/teloxide-antispam"
@@ -14,7 +15,7 @@ teloxide = ["dep:teloxide"]
 [dependencies]
 url = "2.5"
 linkify = "0.11"
-teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "76591fdf626974fac492f1f8eb411b3e4f4d7601", default-features = false, optional = true, features = ["rich-text"] }
+teloxide = { version = "0.21.0-rc.2", path = "../../../../crates/teloxide", default-features = false, optional = true, features = ["rich-text"] }
 
 [dev-dependencies]
 serde_json = "1"

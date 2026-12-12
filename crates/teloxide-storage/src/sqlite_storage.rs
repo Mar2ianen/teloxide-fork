@@ -491,7 +491,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn recover_miss_race_exactly_one_wins() {
-        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
+        use crate::{DialogueRecovery, ObservedDialogue};
         let path = temp_db_path("miss");
         let a = SqliteStorage::open(&path, Json).await.unwrap();
         let b = SqliteStorage::open(&path, Json).await.unwrap();
@@ -546,7 +546,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn recover_decode_race_exactly_one_recovers() {
-        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
+        use crate::{DialogueRecovery, ObservedDialogue};
         let path = temp_db_path("decode");
         let a = SqliteStorage::open(&path, Json).await.unwrap();
         let b = SqliteStorage::open(&path, Json).await.unwrap();
@@ -603,7 +603,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn recover_after_competitor_repair_and_recreate_returns_existing() {
-        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
+        use crate::{DialogueRecovery, ObservedDialogue};
         let path = temp_db_path("repair");
         let a = SqliteStorage::open(&path, Json).await.unwrap();
         let b = SqliteStorage::open(&path, Json).await.unwrap();
@@ -647,9 +647,7 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn recover_never_overwrites_recreated_row_with_same_corrupt_bytes() {
-        use crate::dispatching::dialogue::storage::{
-            DialogueRecovery, ObservedDialogue, ObservedVersion,
-        };
+        use crate::{DialogueRecovery, ObservedDialogue, ObservedVersion};
         let path = temp_db_path("recreate");
         let a = SqliteStorage::open(&path, Json).await.unwrap();
         let b = SqliteStorage::open(&path, Json).await.unwrap();
@@ -793,7 +791,7 @@ mod tests {
 
     #[tokio::test]
     async fn erased_storage_recovers_undecodable_row() {
-        use crate::dispatching::dialogue::storage::{DialogueRecovery, ObservedDialogue};
+        use crate::{DialogueRecovery, ObservedDialogue};
         let storage = SqliteStorage::open(":memory:", Json).await.unwrap();
         storage.clone().update_dialogue(ChatId(1), "corrupt-me".to_owned()).await.unwrap();
         corrupt_row(&storage, 1).await;

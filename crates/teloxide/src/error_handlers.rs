@@ -233,5 +233,17 @@ mod tests {
         ok.on_error(Arc::clone(&handler)).await;
 
         assert_eq!(*seen.lock().unwrap(), vec![404]);
+
+        // The same erased handler must also be accepted by
+        // `DispatcherBuilder::error_handler` (whose parameter type is
+        // exactly `Arc<dyn ErrorHandler<Err> + Send + Sync>`), so one
+        // shared erased handler serves both public APIs (#258).
+        use crate::dispatching::UpdateFilterExt as _;
+        let _builder = crate::dispatching::Dispatcher::builder(
+            crate::Bot::new("token"),
+            crate::types::Update::filter_message()
+                .endpoint(|_msg: crate::types::Message| async { Ok::<(), i32>(()) }),
+        )
+        .error_handler(Arc::clone(&handler));
     }
 }

@@ -723,12 +723,10 @@ impl<R> NativeTextBackend<R> {
 
     /// Sets options for the initial send.
     ///
-    /// ## Panics
-    ///
-    /// If `options` carry a `business_connection_id`: subsequent edits and
-    /// best-effort deletes use the ordinary methods, which cannot address
-    /// the business namespace of the preview message.
-    #[track_caller]
+    /// Unlike the status/edit-in-place backends, a
+    /// `business_connection_id` is accepted here: both the native draft
+    /// and the final send carry it in their payloads, and the preview is
+    /// never edited or deleted through ordinary message methods.
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         self.send_options = options;
@@ -884,6 +882,12 @@ impl<R> NativeRichBackend<R> {
         self
     }
 
+    /// Sets options for the initial send.
+    ///
+    /// Unlike the status/edit-in-place backends, a
+    /// `business_connection_id` is accepted here: both the native draft
+    /// and the final send carry it in their payloads, and the preview is
+    /// never edited or deleted through ordinary message methods.
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         self.send_options = options;
@@ -1056,6 +1060,13 @@ impl<R> StatusThenRichBackend<R> {
     }
 
     /// Sets options for the permanent rich message.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry a `business_connection_id`: the status preview
+    /// is sent, edited and deleted through ordinary methods, which
+    /// cannot address the business namespace.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         options.assert_no_business_connection();

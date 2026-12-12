@@ -88,10 +88,15 @@ deadpool-redis = { version = "0.23", features = [
 ], optional = true }
 serde_cbor = { version = "0.11", optional = true }
 bincode = { version = "1.3", optional = true }
-# Turso backend tracks the maintainer fork at 0.9.0-pre.8 (issue #635):
-# crates.io stable 0.9.x is not adopted yet; the prerelease fork rev is
-# pinned explicitly. turso_core's roaring = "0.11.2" caret resolves
-# within workspace MSRV (1.94), so the former =0.11.3 pin is unneeded.
+# Turso backend tracks the maintainer fork at 0.9.0-pre.8 (issue #635).
+# No stable 0.9.x is published on crates.io (max stable is 0.8.4;
+# 0.9.0 prereleases exist), and this rev is currently byte-identical
+# to upstream tursodatabase/turso at the same rev — the fork is pinned
+# per maintainer direction so downstream patches land there. Note: a
+# git dependency makes teloxide-storage unpublishable to crates.io
+# until this is switched to a published version before release.
+# turso_core's roaring = "0.11.2" caret resolves within workspace MSRV
+# (1.94), so the former =0.11.3 pin is unneeded.
 turso = { git = "https://github.com/Mar2ianen/turso", rev = "0a340583eabbfeaea1f64c63290f85ec62b64173", default-features = false, optional = true }
 
 [dev-dependencies]

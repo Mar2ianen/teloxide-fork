@@ -6,12 +6,12 @@
 //! cloned into the storage and shared by all components; every operation
 //! uses a fresh `connect()` (no global `Mutex<Connection>`).
 //!
-//! Concurrency model (verified against 0.8.4 by probe + tests):
+//! Concurrency model (verified by probe + tests against the pinned SDK):
 //! - Default WAL mode is single-writer: a competing writer gets a typed
 //!   `Error::Busy` unless `busy_timeout` applies; we set a 5s busy timeout per
 //!   connection and retry conflict failures with backoff.
 //! - MVCC mode (`open_mvcc`) gives snapshot isolation with eager write-write
-//!   conflicts. The 0.8.4 binding surfaces conflicts as the untyped
+//!   conflicts. The binding surfaces conflicts as the untyped
 //!   `Error("Write-write conflict")` (plus `BusySnapshot`); both are treated as
 //!   retryable at the statement level. Single-statement conditional operations
 //!   never hold transactions open, which also keeps the binding's lazy
@@ -974,6 +974,34 @@ mod tests {
         let k = key("dialogue", "chat-1");
         assert_eq!(reopened.get(&k).await.unwrap().as_deref(), Some(b"persisted".as_slice()));
         drop(reopened);
+        cleanup(&path);
+    }
+
+    /// Cross-version compatibility: a checkpointed single-file database
+    /// written by turso 0.8.4 (tests/fixtures/turso-0.8.4.db; scope
+    /// `fixture-scope`, keys `alpha`/`beta`) must open and read back
+    /// under the pinned SDK. The fixture is copied before opening
+    /// because opening may rewrite WAL/header state in place.
+    #[tokio::test]
+    async fn turso_opens_084_fixture_and_reads_values() {
+        let scratch_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target/test-tmp/turso-084-fixture");
+        std::fs::create_dir_all(&scratch_dir).unwrap();
+        let path = scratch_dir
+            .join(format!("copy-{}.db", std::process::id()))
+            .to_string_lossy()
+            .into_owned();
+        std::fs::copy(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/turso-0.8.4.db"), &path)
+            .unwrap();
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let alpha = key("fixture-scope", "alpha");
+        let beta = key("fixture-scope", "beta");
+        assert_eq!(storage.get(&alpha).await.unwrap().as_deref(), Some(b"hello-084".as_slice()));
+        assert_eq!(
+            storage.get(&beta).await.unwrap().as_deref(),
+            Some(b"second-value-084".as_slice())
+        );
+        drop(storage);
         cleanup(&path);
     }
 

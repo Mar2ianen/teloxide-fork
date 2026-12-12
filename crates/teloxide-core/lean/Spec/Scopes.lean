@@ -1,22 +1,19 @@
 /-
-  Declarative specification of OAuth scope-string handling.
+  Declarative specification of storage scope/key validation.
 
-  Scope strings are whitespace-separated token lists (`read write`). This
-  file defines the intended semantics without referring to the production
-  algorithm (Rust `str::split_whitespace`, sort/dedup via `Vec`):
+  Scopes are 1..=128 bytes of ASCII alphanumerics plus `_`, `-`, `.`, `:`,
+  not starting or ending with a punctuation byte. Keys are 1..=512 bytes
+  without ASCII control bytes. This file defines the intended predicate
+  without referring to the production implementation (char scans).
 
-  * a token is a maximal run of non-whitespace bytes;
-  * `scopeAllows` holds iff no specific scope is required, or the exact
-    required token occurs in the granted token list (token-exact, never
-    substring);
-  * `normalizeScopes` sorts tokens bytewise, deduplicates, and joins
-    them with single spaces.
-
-  Domain boundary: the equivalence with the Rust implementation is only
-  claimed for ASCII inputs (`asciiTokens`). Rust `split_whitespace` splits
-  on Unicode whitespace; on ASCII inputs the Unicode and ASCII whitespace
-  sets coincide, and byte-wise token equality coincides with `str`
-  equality. Non-ASCII behavior remains covered by Rust tests, not proofs.
+  Boundaries:
+  * `scopeValid` is claimed equivalent on ALL inputs: the allowed set is
+    ASCII-only, so any non-ASCII scalar (whose UTF-8 bytes are all
+    >= 0x80, hence disallowed) invalidates in both formulations, and the
+    punctuation edge bytes are single-byte ASCII.
+  * `scopedKeyValid` equivalence is claimed only on ASCII inputs
+    (`asciiBytes`): beyond ASCII, control classification depends on
+    Unicode tables outside this spec.
 -/
 import Aeneas
 import Spec.AxiomAudit
@@ -25,21 +22,55 @@ open Aeneas Aeneas.Std
 
 namespace TeloxideAuth.Scopes
 
-/-- ASCII whitespace bytes: space, tab, LF, CR, VT, FF. -/
-def isAsciiWhitespace (b : U8) : Bool :=
-  b == 0x20#u8 || b == 0x09#u8 || b == 0x0A#u8 || b == 0x0D#u8 || b == 0x0B#u8 ||
-    b == 0x0C#u8
-
 /-- Every byte of the slice is ASCII. -/
 def asciiBytes (s : Slice U8) : Prop :=
   ∀ b ∈ s.val, b.val < 128
 
-/-- Domain precondition for the scope refinements: both inputs ASCII. -/
-def asciiTokens (granted required : Slice U8) : Prop :=
-  asciiBytes granted ∧ asciiBytes required
+/-- Domain precondition for the scoped-key refinement. -/
+def asciiTokens (scopes : Slice U8) : Prop :=
+  asciiBytes scopes
 
-/-- Maximal non-whitespace runs, in order, no empty tokens
-(structural recursion with a reversed-token accumulator). -/
+/-- Byte allowed in a scope: ASCII alphanumeric or `_ - . :`. -/
+def allowedScopeByte (b : U8) : Bool :=
+  (48 ≤ b.val ∧ b.val ≤ 57) || (65 ≤ b.val ∧ b.val ≤ 90) ||
+    (97 ≤ b.val ∧ b.val ≤ 122) || b.val == 95 || b.val == 45 || b.val == 46 ||
+    b.val == 58
+
+/-- Punctuation bytes that may not lead or trail a scope. -/
+def punctByte (b : U8) : Bool :=
+  b.val == 95 || b.val == 45 || b.val == 46 || b.val == 58
+
+/-- First byte is not punctuation (vacuously true when empty). -/
+def firstOk (l : List U8) : Bool :=
+  match l.head? with
+  | some b => !(punctByte b)
+  | none => true
+
+/-- Last byte is not punctuation (vacuously true when empty). -/
+def lastOk (l : List U8) : Bool :=
+  match l.getLast? with
+  | some b => !(punctByte b)
+  | none => true
+
+/-- Scope validity: length 1..=128, all bytes allowed, edges clean. -/
+def scopeValid (s : Slice U8) : Bool :=
+  (1 ≤ s.val.length && s.val.length ≤ 128) && s.val.all allowedScopeByte &&
+    firstOk s.val && lastOk s.val
+
+/-- ASCII control bytes: < 0x20 or 0x7F. -/
+def controlByte (b : U8) : Bool :=
+  b.val < 0x20 || b.val == 0x7F
+
+/-- Scoped-key validity (ASCII domain): length 1..=512, no controls. -/
+def scopedKeyValid (s : Slice U8) : Bool :=
+  (1 ≤ s.val.length && s.val.length ≤ 512) && s.val.all (fun b => !(controlByte b))
+
+/-- Token-exact scope membership (used by the auth grants domain). -/
+def isAsciiWhitespace (b : U8) : Bool :=
+  b == 0x20#u8 || b == 0x09#u8 || b == 0x0A#u8 || b == 0x0D#u8 || b == 0x0B#u8 ||
+    b == 0x0C#u8
+
+/-- Maximal non-whitespace runs, in order, no empty tokens. -/
 def tokensGo : List U8 → List U8 → List (List U8) → List (List U8)
   | [], cur, acc => if cur.isEmpty then acc.reverse else (cur.reverse :: acc).reverse
   | b :: bs, cur, acc =>
@@ -51,28 +82,9 @@ def tokensGo : List U8 → List U8 → List (List U8) → List (List U8)
 def tokens (s : List U8) : List (List U8) :=
   tokensGo s [] []
 
-/-- Token-exact scope check: empty requirement always passes; otherwise
-the required token must occur verbatim in the granted token list. -/
+/-- Token-exact scope check definition (spec side; the production
+`scope_allows` refinement is a later increment — see PR body). -/
 def scopeAllows (granted required : Slice U8) : Bool :=
   required.val.isEmpty || (tokens granted.val).contains required.val
-
-/-- Join token lists with a single ASCII space between tokens. -/
-def intercalateSpace : List (List U8) → List U8
-  | [] => []
-  | [t] => t
-  | t :: ts => t ++ [0x20#u8] ++ intercalateSpace ts
-
-/-- Bytewise lexicographic order on token byte lists. -/
-def lexLe : List U8 → List U8 → Bool
-  | [], _ => true
-  | _ :: _, [] => false
-  | a :: restA, b :: restB =>
-    if a < b then true else if a > b then false else lexLe restA restB
-
-/-- Sort bytewise, deduplicate, join with single spaces.
-Unmodeled this increment: Aeneas cannot translate the production
-`sort_unstable` body, so no refinement obligation is registered yet. -/
-def normalizeScopes (scopes : Slice U8) : List U8 :=
-  intercalateSpace ((tokens scopes.val).mergeSort lexLe |>.dedup)
 
 end TeloxideAuth.Scopes

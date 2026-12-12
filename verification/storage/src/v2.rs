@@ -1,0 +1,1 @@
+../../../crates/teloxide-storage/src/v2.rs

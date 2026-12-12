@@ -1,4 +1,4 @@
-use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{de, de::Error, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::types::{
     CustomEmojiId, KeyboardButtonPollType, KeyboardButtonRequestChat,
@@ -12,7 +12,7 @@ use crate::types::{
 ///
 /// [The official docs](https://core.telegram.org/bots/api#keyboardbutton).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct KeyboardButton {
     /// Text of the button. If none of the optional fields are used, it will
@@ -38,6 +38,99 @@ pub struct KeyboardButton {
     /// case variants, `"default"`, and the empty string. This does not
     /// change the string on the wire or restrict what may be decoded.
     pub style: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for KeyboardButton {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        // Manual visitor (#546): `#[serde(flatten)] Option<ButtonRequest>`
+        // converts any inner deserialization error (type errors,
+        // mutual-exclusion violations) into `None`, silently dropping
+        // malformed `request_*` payloads. Here, presence of any
+        // `request_*`/`web_app` key routes the collected entries
+        // through `ButtonRequest`'s own validation and propagates its
+        // errors; absence of all of them still decodes as `None`.
+        struct KeyboardButtonVisitor;
+
+        impl<'de> de::Visitor<'de> for KeyboardButtonVisitor {
+            type Value = KeyboardButton;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a keyboard button object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut text: Option<String> = None;
+                let mut icon_custom_emoji_id: Option<CustomEmojiId> = None;
+                let mut style: Option<String> = None;
+                let mut request_entries: Vec<(String, serde_json::Value)> = Vec::new();
+                let mut seen_request_keys: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "text" => {
+                            if text.is_some() {
+                                return Err(de::Error::duplicate_field("text"));
+                            }
+                            text = Some(map.next_value()?);
+                        }
+                        "icon_custom_emoji_id" => {
+                            if icon_custom_emoji_id.is_some() {
+                                return Err(de::Error::duplicate_field("icon_custom_emoji_id"));
+                            }
+                            icon_custom_emoji_id = Some(map.next_value()?);
+                        }
+                        "style" => {
+                            if style.is_some() {
+                                return Err(de::Error::duplicate_field("style"));
+                            }
+                            style = Some(map.next_value()?);
+                        }
+                        "request_contact"
+                        | "request_location"
+                        | "request_chat"
+                        | "request_users"
+                        | "request_managed_bot"
+                        | "request_poll"
+                        | "web_app" => {
+                            // Duplicated request_* keys are an error, not
+                            // last-wins (#546 review): the derived
+                            // flatten-Option previously deduped silently.
+                            if !seen_request_keys.insert(key.clone()) {
+                                return Err(de::Error::custom(format!("duplicate field `{key}`")));
+                            }
+                            request_entries.push((key, map.next_value()?));
+                        }
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+
+                let text = text.ok_or_else(|| de::Error::missing_field("text"))?;
+                let request = if request_entries.is_empty() {
+                    None
+                } else {
+                    let object: serde_json::Map<String, serde_json::Value> =
+                        request_entries.into_iter().collect();
+                    let request =
+                        serde_json::from_value::<ButtonRequest>(serde_json::Value::Object(object))
+                            .map_err(de::Error::custom)?;
+                    Some(request)
+                };
+
+                Ok(KeyboardButton { text, request, icon_custom_emoji_id, style })
+            }
+        }
+
+        deserializer.deserialize_map(KeyboardButtonVisitor)
+    }
 }
 
 impl KeyboardButton {
@@ -314,5 +407,54 @@ mod tests {
         };
         let actual = serde_json::from_str(json).unwrap();
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn malformed_request_payloads_error_instead_of_dropping_request() {
+        // #546: presence of any `request_*` key routes through
+        // ButtonRequest validation; errors must surface, not degrade
+        // silently to `request = None`.
+        for json in [
+            // Mutually exclusive variants.
+            r#"{"text":"hi","request_contact":true,"request_location":true}"#,
+            // Type error inside request_chat (chat_is_channel missing,
+            // chat_id mistyped) — invalid either way.
+            r#"{"text":"hi","request_chat":{"chat_id":"bad","request_id":1}}"#,
+            // Type error inside request_poll.
+            r#"{"text":"hi","request_poll":{"type":42}}"#,
+            // request_contact must be `true` when present.
+            r#"{"text":"hi","request_contact":false}"#,
+        ] {
+            assert!(serde_json::from_str::<KeyboardButton>(json).is_err(), "must error: {json}");
+        }
+    }
+
+    #[test]
+    fn absent_request_still_decodes_as_none() {
+        let button: KeyboardButton = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert_eq!(button.request, None);
+    }
+
+    #[test]
+    fn duplicate_request_keys_error() {
+        assert!(serde_json::from_str::<KeyboardButton>(
+            r#"{"text":"hi","request_contact":true,"request_contact":true}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn wellformed_request_variants_roundtrip() {
+        for json in [
+            r#"{"text":"hi","request_contact":true}"#,
+            r#"{"text":"hi","request_location":true}"#,
+            r#"{"text":"hi","request_chat":{"request_id":1,"chat_is_channel":true}}"#,
+            r#"{"text":"hi","request_poll":{"type":"quiz"}}"#,
+        ] {
+            let expected: serde_json::Value = serde_json::from_str(json).unwrap();
+            let button: KeyboardButton = serde_json::from_value(expected.clone()).unwrap();
+            assert!(button.request.is_some(), "{json}");
+            assert_eq!(serde_json::to_value(&button).unwrap(), expected, "{json}");
+        }
     }
 }

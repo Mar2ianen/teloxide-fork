@@ -4016,6 +4016,7 @@ version = "0.21.0-rc.2"
 dependencies = [
  "axum",
  "chrono",
+ "deadpool-redis",
  "dptree",
  "either",
  "futures",

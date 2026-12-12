@@ -1,0 +1,20 @@
+[package]
+name = "teloxide-renderer"
+version = "0.1.0"
+description = "Rich-text rendering (HTML and Markdown) for Telegram message entities"
+
+rust-version.workspace = true
+
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+
+[dependencies]
+# Keep workspace paths for local builds and versions for crates.io publishing.
+teloxide-core = { path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+
+[dev-dependencies]
+# Used only by moved unit tests.
+url = "2.2"
+serde_json = "1.0"

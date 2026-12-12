@@ -1,9 +1,9 @@
 //! Some useful utilities.
 
 pub mod command;
-pub mod html;
-pub mod markdown;
-pub mod render;
+// Rendering lives in the `teloxide-renderer` crate; re-exported here
+// so `teloxide::utils::{html, markdown, render}` paths are unchanged.
+pub use teloxide_renderer::{html, markdown, render};
 #[cfg(feature = "rich-text")]
 pub mod rich_text;
 pub(crate) mod shutdown_token;

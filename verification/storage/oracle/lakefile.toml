@@ -1,0 +1,18 @@
+name = "teloxide_storage_oracle"
+defaultTargets = ["storageOracle"]
+
+# Same pinned Aeneas checkout the crates Lean workspace uses
+# (rev c5eb4a28cef65e0aa27743105308243e535a2a2b); the storage CI job
+# restores the pinned Lake dependency cache before building.
+[[require]]
+name = "aeneas"
+path = "../../../crates/teloxide-core/lean/.lake/packages/aeneas/backends/lean"
+
+[[lean_lib]]
+name = "Spec"
+srcDir = "../lean"
+roots = ["Spec.AxiomAudit", "Spec.Scopes"]
+
+[[lean_exe]]
+name = "storageOracle"
+root = "StorageOracle"

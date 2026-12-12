@@ -1,0 +1,22 @@
+version = 1
+aeneas = "c5eb4a28cef65e0aa27743105308243e535a2a2b"
+charon = "0.1.313"
+
+[[model]]
+rust = "crate::model_scope_valid"
+lean = "teloxide_storage_verification.model_scope_valid"
+items = [
+  { rust = "crate::model_scope_valid", hash = "sha256:6afa1dbee1f27557f3d06cf3a1844547f73996951499014e398f34f2e740b665" },
+  { rust = "crate::v2::scope_is_valid", hash = "sha256:191b2db44b065fd5f0c1711e3ee3eb269f6338bbbd5352b51c413626a0bb3f0e" },
+  { rust = "crate::v2::scope_punct_byte", hash = "sha256:19f3b12ca213b66a55665c60fe433263d5f59a352119dea498b4c586b990a38e" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "scope_spec.scope_valid"
+spec_block = "crate::scope_spec"
+spec_hash = "sha256:9b5e780b231ee90d83190c44fbeac32ecbe81521f0f438fa8a7e6f4b1ec33496"
+hash = "sha256:6ceee2bd4e061e6a4bdfa6f6f28b7ed05df6fbc23cc418192931b5c9b54525c1"
+status = "axioms"
+axioms = ["Classical.choice", "Quot.sound", "core.num.U8.is_ascii_alphanumeric", "core.ops.range.RangeInclusive.contains", "core.str.Str.as_bytes", "propext", "teloxide_storage_verification.as_bytes_spec", "teloxide_storage_verification.contains_usize_spec", "teloxide_storage_verification.is_ascii_alphanumeric_spec"]
+proof = "lean/Proofs/Scopes.lean:183"

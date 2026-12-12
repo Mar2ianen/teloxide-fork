@@ -70,18 +70,80 @@ pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {
     }
 }
 
+/// Scope validity predicate (see `Scope::new`).
+///
+/// Manual scan (rather than `chars().all`/`starts_with`/`ends_with`) so
+/// the validation logic stays in the subset the Lean/Aeneas
+/// verification harness can extract (see verification/storage).
+// The branch structure below intentionally mirrors the Aeneas-extracted
+// loop shape proved in `Proofs/Scopes.lean` (`allowed_eq`); merging the
+// identical arms would change the extraction shape.
+#[allow(clippy::if_same_then_else, clippy::needless_bool)]
+pub(crate) fn scope_is_valid(scope: &str) -> bool {
+    // Byte-wise scan: equivalent to the char-wise predicate for every
+    // input because the allowed set is ASCII-only (any non-ASCII scalar
+    // has all UTF-8 bytes >= 0x80, hence disallowed; the punctuation
+    // edge bytes are single-byte ASCII). Index loops also stay inside
+    // the subset the Lean/Aeneas harness can extract.
+    let bytes = scope.as_bytes();
+    let valid_len = (1..=128).contains(&bytes.len());
+    let mut valid_chars = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let allowed = if b.is_ascii_alphanumeric() {
+            true
+        } else if b == b'_' || b == b'-' || b == b'.' || b == b':' {
+            true
+        } else {
+            false
+        };
+        if !allowed {
+            valid_chars = false;
+            break;
+        }
+        i += 1;
+    }
+    let first_ok = if bytes.is_empty() {
+        true
+    } else if scope_punct_byte(bytes[0]) {
+        false
+    } else {
+        true
+    };
+    let last_ok = if bytes.is_empty() {
+        true
+    } else if scope_punct_byte(bytes[bytes.len() - 1]) {
+        false
+    } else {
+        true
+    };
+    valid_len && valid_chars && first_ok && last_ok
+}
+
+fn scope_punct_byte(b: u8) -> bool {
+    b == b'_' || b == b'-' || b == b'.' || b == b':'
+}
+pub(crate) fn scoped_key_is_valid(key: &str) -> bool {
+    let mut valid = !key.is_empty() && key.len() <= 512;
+    if valid {
+        for c in key.chars() {
+            if c.is_control() {
+                valid = false;
+                break;
+            }
+        }
+    }
+    valid
+}
+
 /// Validated namespace for scoped keys (e.g. `"dialogue"`, `"stats:v1"`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Scope(String);
 
 impl Scope {
     pub fn new(scope: &str) -> Result<Self, StorageError> {
-        let valid_len = (1..=128).contains(&scope.len());
-        let valid_chars =
-            scope.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
-        let valid_edges =
-            !scope.starts_with(['_', '-', '.', ':']) && !scope.ends_with(['_', '-', '.', ':']);
-        if valid_len && valid_chars && valid_edges {
+        if scope_is_valid(scope) {
             Ok(Self(scope.to_owned()))
         } else {
             Err(StorageError::InvalidScope)
@@ -117,7 +179,7 @@ pub struct ScopedKey {
 impl ScopedKey {
     pub fn new(scope: Scope, key: impl Into<String>) -> Result<Self, StorageError> {
         let key = key.into();
-        let valid = !key.is_empty() && key.len() <= 512 && key.chars().all(|c| !c.is_control());
+        let valid = scoped_key_is_valid(&key);
         if !valid {
             return Err(StorageError::InvalidKey);
         }
@@ -985,7 +1047,16 @@ mod tests {
         assert!(Scope::new("stats:v1").is_ok());
         assert!(Scope::new("").is_err());
         assert!(Scope::new("-bad").is_err());
+        assert!(Scope::new("bad-").is_err());
+        assert!(Scope::new("_bad").is_err());
+        assert!(Scope::new("bad.").is_err());
+        assert!(Scope::new(":bad").is_err());
+        assert!(Scope::new("bad:").is_err());
+        assert!(Scope::new("-").is_err());
         assert!(Scope::new("bad scope").is_err());
+        assert!(Scope::new("café").is_err());
+        assert!(Scope::new("€").is_err());
+        assert!(Scope::new(&"é".repeat(64)).is_err());
         assert!(ScopedKey::new(Scope::new("s").unwrap(), "").is_err());
     }
 

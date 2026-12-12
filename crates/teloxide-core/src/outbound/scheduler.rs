@@ -213,7 +213,6 @@ enum PenaltyKey {
 
 /// A job that is ready to be granted: either an unlaned job or the head of
 /// a free ordering lane.
-#[derive(Clone)]
 struct Candidate {
     job: JobId,
     weight: NonZeroU32,
@@ -1420,27 +1419,24 @@ impl SchedulerState {
     /// Returns every ordinary and class-specific window applicable to a
     /// candidate. Keeping this list in one place prevents class windows from
     /// being accidentally skipped by reservations or re-arming.
-    fn applicable_windows(&self, candidate: &Candidate) -> Vec<WindowRef> {
-        let Some(job) = self.jobs.get(&candidate.job) else { return vec![WindowRef::Global] };
-        let class = job.meta.class;
-        match &candidate.scope {
-            OutboundScope::Global | OutboundScope::Resource(_) => {
-                vec![WindowRef::Global, WindowRef::ClassGlobal(class)]
-            }
-            OutboundScope::Chat(chat) | OutboundScope::ResourceInChat { chat, .. } => vec![
-                WindowRef::Global,
-                WindowRef::ClassGlobal(class),
-                WindowRef::Chat(chat.clone()),
-                WindowRef::ClassChat(chat.clone(), class),
-            ],
-        }
+    fn applicable_windows(&self, candidate: &Candidate) -> impl Iterator<Item = WindowRef> {
+        let class = self.jobs.get(&candidate.job).expect("candidate job exists").meta.class;
+        let chat = candidate.scope.chat_key();
+        [
+            Some(WindowRef::Global),
+            Some(WindowRef::ClassGlobal(class)),
+            chat.map(|chat| WindowRef::Chat(chat.clone())),
+            chat.map(|chat| WindowRef::ClassChat(chat.clone(), class)),
+        ]
+        .into_iter()
+        .flatten()
     }
 
     /// After a grant consumed a window, extends the window's hold (if any)
     /// to the moment the next parked candidate fits, so the parked queue
     /// paces itself through the window instead of being re-pushed.
-    fn rearm_reservations(&mut self, candidate: &Candidate, now: Instant) {
-        for window in self.applicable_windows(candidate) {
+    fn rearm_reservations(&mut self, windows: impl Iterator<Item = WindowRef>, now: Instant) {
+        for window in windows {
             let until = {
                 let Some(reservation) = self.reservations.get(&window) else { continue };
                 let Some(&head_ref) = reservation.queue.front() else { continue };
@@ -1586,11 +1582,12 @@ impl SchedulerState {
                     // the fresh debit, otherwise the reservation hold
                     // expires early and lighter/newer traffic can overtake
                     // the blocked heavy candidate.
-                    let rearm_candidate = candidate.clone();
+                    // Snapshot scope and class before grant removes the job.
+                    let rearm_windows = self.applicable_windows(&candidate);
                     let job = candidate.job;
                     let correlation_id = self.jobs.get(&job).and_then(|job| job.correlation_id);
                     self.grant(candidate, now);
-                    self.rearm_reservations(&rearm_candidate, now);
+                    self.rearm_reservations(rearm_windows, now);
                     grants.push(Grant { job, correlation_id });
                 }
                 Admission::Blocked { until, reserve } => {
@@ -1764,7 +1761,6 @@ impl SchedulerState {
     /// active hold, and the candidate joins that hold.
     fn reservation_window(&self, candidate: &Candidate, now: Instant) -> WindowRef {
         self.applicable_windows(candidate)
-            .into_iter()
             .find(|window| self.reservation_active(window.clone(), now))
             .expect("reserved candidate must have an active window")
     }
@@ -5524,5 +5520,87 @@ mod tests {
             failures.len(),
             failures.first()
         );
+    }
+    #[test]
+    fn rearm_after_grant_uses_global_window() {
+        check_rearm_after_grant(WindowRef::Global);
+    }
+
+    #[test]
+    fn rearm_after_grant_uses_chat_window() {
+        check_rearm_after_grant(WindowRef::Chat(OutboundChatKey::id(1)));
+    }
+
+    #[test]
+    fn rearm_after_grant_uses_class_global_window() {
+        check_rearm_after_grant(WindowRef::ClassGlobal(OutboundClass::new(1)));
+    }
+
+    #[test]
+    fn rearm_after_grant_uses_class_chat_window() {
+        check_rearm_after_grant(WindowRef::ClassChat(
+            OutboundChatKey::id(1),
+            OutboundClass::new(1),
+        ));
+    }
+
+    fn check_rearm_after_grant(window: WindowRef) {
+        let span = Duration::from_secs(1);
+        let t0 = base();
+        let class = OutboundClass::new(1);
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let m = |weight| OutboundMeta {
+            class,
+            weight: NonZeroU32::new(weight).unwrap(),
+            ..meta(chat.clone(), None, OutboundPriority::NORMAL)
+        };
+        let mut s = scheduler(
+            OutboundLimits {
+                global: if matches!(window, WindowRef::Global) {
+                    vec![WindowLimit::new(3, span)]
+                } else {
+                    vec![]
+                },
+                chat: if matches!(window, WindowRef::Chat(_)) {
+                    vec![WindowLimit::new(3, span)]
+                } else {
+                    vec![]
+                },
+            },
+            aging(),
+        );
+        let class_limit = || OutboundClassWindowLimit::new(class, 3, span);
+        s.set_class_limits(
+            OutboundClassLimits {
+                global: if matches!(window, WindowRef::ClassGlobal(_)) {
+                    vec![class_limit()]
+                } else {
+                    vec![]
+                },
+                chat: if matches!(window, WindowRef::ClassChat(..)) {
+                    vec![class_limit()]
+                } else {
+                    vec![]
+                },
+            },
+            t0,
+        )
+        .unwrap();
+
+        let fill = fifo(&mut s, m(3), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+        let owner = fifo(&mut s, m(2), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        let _light = fifo(&mut s, m(1), t0);
+        let _heavy = fifo(&mut s, m(3), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(s.reservations[&window].queue.len(), 2);
+
+        // Owner and one queue entry are eligible to wake at the reservation's
+        // old deadline. The owner's debit must extend the hold of the next
+        // queued job using the SAME window that it debited.
+        let grants = jobs(&s.grant_ready(t0 + span));
+        assert_eq!(grants.first(), Some(&owner));
+        assert_eq!(s.reservations[&window].until, t0 + 2 * span);
     }
 }

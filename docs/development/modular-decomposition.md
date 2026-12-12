@@ -269,3 +269,38 @@ extraction, which is where the critical path actually lives. No
 regression beyond noise was measured; the Lean proof boundary is
 unchanged (pure move; oracle test exercises the same code via the
 facade).
+
+## 13. Extraction result: teloxide-drafter (measured)
+
+Mechanical extraction on branch `refactor/teloxide-drafter-crate`
+(base `c1bb2d19`): `teloxide/src/drafter` moved by `git mv` into the
+new `teloxide-drafter` crate (depends only on `teloxide-core`, tokio,
+optional tracing). The facade re-exports it as `teloxide::drafter`
+behind the existing `drafter` feature; `teloxide`'s `tracing` feature
+forwards weakly (`teloxide-drafter?/tracing`). History preserved
+(`git log --follow` on `machine.rs`: 49 commits).
+
+Verification on the extraction head: 61 moved unit tests passed
+(`cargo test` and `nextest`), facade `teloxide --lib --features
+drafter` 113 passed plus `drafter_limiter_parity` 10 passed, clippy
+clean, `cargo hack` powerset 2/2 (tracing on/off), drafter example
+compiles under `drafter,tracing`, downstream minimal consumer
+(drafter + core types only) compiles and runs; no facade/dptree/
+sqlx/axum in its normal graph.
+
+Before/after with the §6 harness (`teloxide --features drafter`
+graph, same probes):
+
+| Graph | Before (`next`) | After extraction |
+| --- | --- | --- |
+| teloxide+drafter cold | 45.05 s / 141 crates | 44.62 s / 142 crates |
+| teloxide+drafter incr drafter leaf | 0.35 s / 1 crate | 0.39 s / 2 crates |
+| drafter graph cold | — (inside teloxide) | 43.59 s / 123 crates |
+| drafter graph incr leaf | — | 0.22 s / 1 crate |
+| minimal consumer cold check | 44.30 s / 127 via facade | 44.10 s / 124 drafter-only |
+
+Same conclusion as §12: no measurable build-time change beyond noise
+(core unit dominates); the benefit is an independent crate whose
+consumers skip the facade/dispatcher/storage graph. Existing draft
+drafter PRs (#474/#488/#497, currently rebasing-needed vs `next`)
+will need rebasing onto the new location after integration.

@@ -60,10 +60,30 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
-            let removed = self.map.lock().await.remove(&chat_id);
-            // The entry (and the dialogue inside it, on last reference)
-            // drops here, after the map lock has been released.
-            match removed {
+            // Look up (never create) the entry, then take its value
+            // under the entry lock. An empty slot means no dialogue was
+            // ever stored (e.g. an update/insert future cancelled after
+            // creating the entry but before filling it): that is
+            // NotFound, not a successful removal.
+            let entry = { self.map.lock().await.get(&chat_id).cloned() };
+            let Some(entry) = entry else {
+                return Err(InMemStorageError::DialogueNotFound);
+            };
+            let taken = entry.lock().await.take();
+            // Evict the map entry only if it is still ours: a concurrent
+            // update may have been handed a fresh entry for this chat id
+            // meanwhile, and removing that one would orphan its value.
+            {
+                let mut map = self.map.lock().await;
+                if let Some(current) = map.get(&chat_id) {
+                    if Arc::ptr_eq(current, &entry) {
+                        map.remove(&chat_id);
+                    }
+                }
+            }
+            match taken {
+                // User-defined Drop runs at the end of this scope, after
+                // both locks have been released.
                 Some(_) => Ok(()),
                 None => Err(InMemStorageError::DialogueNotFound),
             }
@@ -227,6 +247,33 @@ mod tests {
         assert!(!storage.map.lock().await.contains_key(&chat));
         assert!(matches!(
             storage.remove_dialogue(chat).await,
+            Err(InMemStorageError::DialogueNotFound)
+        ));
+    }
+
+    #[tokio::test]
+    async fn remove_from_empty_entry_is_not_found() {
+        // An entry can exist without a stored dialogue when an
+        // update/insert future was cancelled after creating the entry
+        // slot but before filling it. Removing such a chat must report
+        // DialogueNotFound (not Ok), evict the empty entry, and leave
+        // later updates fully functional.
+        let storage = InMemStorage::new();
+        let chat = ChatId(7);
+        let _entry = storage.entry(chat).await;
+        assert!(storage.map.lock().await.contains_key(&chat));
+
+        assert!(matches!(
+            Arc::clone(&storage).remove_dialogue(chat).await,
+            Err(InMemStorageError::DialogueNotFound)
+        ));
+        assert!(!storage.map.lock().await.contains_key(&chat));
+
+        Arc::clone(&storage).update_dialogue(chat, 42).await.unwrap();
+        assert_eq!(Arc::clone(&storage).get_dialogue(chat).await.unwrap(), Some(42));
+        Arc::clone(&storage).remove_dialogue(chat).await.unwrap();
+        assert!(matches!(
+            Arc::clone(&storage).remove_dialogue(chat).await,
             Err(InMemStorageError::DialogueNotFound)
         ));
     }

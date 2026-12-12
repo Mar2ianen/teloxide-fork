@@ -14,14 +14,225 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
-/// Sanction intent kinds the restriction executor drives. `Warn` is not
-/// an executor kind: warnings are recorded by the host store directly
-/// and only escalate into a mute through this path.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Typed sanction kind. Serializes to the exact strings stored in
+/// `manual_moderation_actions.action` since the first migration; those
+/// strings are the compatibility contract this enum pins.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum SanctionKind {
     Mute,
     Ban,
+    Warn,
     AutoMute,
+}
+
+impl SanctionKind {
+    pub const ALL: [Self; 4] = [Self::Mute, Self::Ban, Self::Warn, Self::AutoMute];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Mute => "mute",
+            Self::Ban => "ban",
+            Self::Warn => "warn",
+            Self::AutoMute => "auto_mute",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
+}
+
+/// Lifecycle status of one sanction action row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ActionStatus {
+    Pending,
+    Processing,
+    Applied,
+    Failed,
+    Unknown,
+    Revoked,
+    Superseded,
+    Expired,
+}
+
+impl ActionStatus {
+    pub const ALL: [Self; 8] = [
+        Self::Pending,
+        Self::Processing,
+        Self::Applied,
+        Self::Failed,
+        Self::Unknown,
+        Self::Revoked,
+        Self::Superseded,
+        Self::Expired,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Processing => "processing",
+            Self::Applied => "applied",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+            Self::Revoked => "revoked",
+            Self::Superseded => "superseded",
+            Self::Expired => "expired",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == value)
+    }
+}
+
+/// Kind of one durable operation intent (external Telegram effect).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OperationKind {
+    Apply,
+    Revoke,
+    Undo,
+    Restore,
+    /// Historical rows from the operations migration; never written by
+    /// current code, kept so `from_db_str` covers every stored value.
+    Legacy,
+}
+
+impl OperationKind {
+    pub const ALL: [Self; 5] = [
+        Self::Apply,
+        Self::Revoke,
+        Self::Undo,
+        Self::Restore,
+        Self::Legacy,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Apply => "apply",
+            Self::Revoke => "revoke",
+            Self::Undo => "undo",
+            Self::Restore => "restore",
+            Self::Legacy => "legacy",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
+}
+
+/// Lifecycle status of one operation intent row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum OperationStatus {
+    Pending,
+    Processing,
+    Succeeded,
+    Failed,
+    Unknown,
+}
+
+impl OperationStatus {
+    pub const ALL: [Self; 5] = [
+        Self::Pending,
+        Self::Processing,
+        Self::Succeeded,
+        Self::Failed,
+        Self::Unknown,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Processing => "processing",
+            Self::Succeeded => "succeeded",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == value)
+    }
+}
+
+/// Lifecycle status of one moderation batch row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum BatchStatus {
+    Accepted,
+    Prepared,
+    Running,
+    Completed,
+    Unknown,
+}
+
+impl BatchStatus {
+    pub const ALL: [Self; 5] = [
+        Self::Accepted,
+        Self::Prepared,
+        Self::Running,
+        Self::Completed,
+        Self::Unknown,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Accepted => "accepted",
+            Self::Prepared => "prepared",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|status| status.as_str() == value)
+    }
+}
+
+/// Append-only audit event kind (`manual_moderation_events.event`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum AuditEventKind {
+    Requested,
+    Applied,
+    Failed,
+    Unknown,
+    Revoked,
+    Superseded,
+    UndoSkipped,
+}
+
+impl AuditEventKind {
+    pub const ALL: [Self; 7] = [
+        Self::Requested,
+        Self::Applied,
+        Self::Failed,
+        Self::Unknown,
+        Self::Revoked,
+        Self::Superseded,
+        Self::UndoSkipped,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Requested => "requested",
+            Self::Applied => "applied",
+            Self::Failed => "failed",
+            Self::Unknown => "unknown",
+            Self::Revoked => "revoked",
+            Self::Superseded => "superseded",
+            Self::UndoSkipped => "undo_skipped",
+        }
+    }
+
+    pub fn from_db_str(value: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.as_str() == value)
+    }
 }
 
 /// One durable intent to prepare, owned strings (host adapters map their
@@ -127,27 +338,6 @@ pub enum TargetOutcome {
     Unknown { user_id: i64 },
 }
 
-/// DB status classification (wire strings are part of the durable
-/// contract and must not change): applied/failed/unknown|processing/
-/// pending are driven; anything else is unsupported for this executor.
-enum PreparedStatus {
-    Applied,
-    Failed,
-    Uncertain,
-    Pending,
-    Unsupported,
-}
-
-fn status_of(status: &str) -> PreparedStatus {
-    match status {
-        "applied" => PreparedStatus::Applied,
-        "failed" => PreparedStatus::Failed,
-        "unknown" | "processing" => PreparedStatus::Uncertain,
-        "pending" => PreparedStatus::Pending,
-        _ => PreparedStatus::Unsupported,
-    }
-}
-
 /// Execute one restriction batch through store + Telegram ports.
 ///
 /// `preparations` and `target_user_ids` are aligned positionally (the
@@ -178,23 +368,23 @@ where
         };
         let action_id = prepared.id;
         let expires_at = prepared.expires_at;
-        match status_of(&prepared.status) {
-            PreparedStatus::Applied => {
+        match ActionStatus::from_db_str(&prepared.status) {
+            Some(ActionStatus::Applied) => {
                 outcomes.push(TargetOutcome::AlreadyApplied {
                     user_id,
                     expires_at,
                 });
                 continue;
             }
-            PreparedStatus::Failed => {
+            Some(ActionStatus::Failed) => {
                 outcomes.push(TargetOutcome::PreviouslyFailed { user_id });
                 continue;
             }
-            PreparedStatus::Uncertain => {
+            Some(ActionStatus::Unknown | ActionStatus::Processing) => {
                 outcomes.push(TargetOutcome::Uncertain { user_id });
                 continue;
             }
-            PreparedStatus::Pending => {}
+            Some(ActionStatus::Pending) => {}
             _ => {
                 outcomes.push(TargetOutcome::UnsupportedStatus {
                     user_id,

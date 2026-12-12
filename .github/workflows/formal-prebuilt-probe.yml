@@ -1,0 +1,211 @@
+name: Formal prebuilt toolchain (experiment)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/formal-prebuilt-probe.yml
+
+permissions:
+  contents: read
+
+# Experimental transport within one workflow, not an approved production cache.
+# Only tool closures cross jobs; neither Lean packages nor project proofs do.
+env:
+  BASE: 7f53e52ab4d95beef95c502e8789875a6ff36a35
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  build:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/formal-prebuilt-toolchain'
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - name: Build and seal the exact formal toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          out="$RUNNER_TEMP/prebuilt-formal"
+          mkdir "$out"
+          printf '%s\n' "$BASE" "$LEAN_RUST_FLAKE" "$RUNNER_OS" "$RUNNER_ARCH" >"$out/context.txt"
+          tool_root=$(/usr/bin/time -f 'formal tool build wall=%e s' nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")
+          printf '%s/bin\n' "$tool_root" >"$out/tool-dirs"
+          export out
+          /usr/bin/time -f 'dev shell build wall=%e s' nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            for tool in rustc cargo elan; do
+              binary=$(type -P "$tool")
+              case "$binary" in /nix/store/*/bin/*) ;; *) exit 1 ;; esac
+              dirname "$binary"
+            done
+          ' >>"$out/tool-dirs"
+          awk '!seen[$0]++' "$out/tool-dirs" >"$out/tool-dirs.unique"
+          mv "$out/tool-dirs.unique" "$out/tool-dirs"
+          while IFS= read -r directory; do
+            [[ "$directory" =~ ^/nix/store/[a-z0-9]{32}-[a-zA-Z0-9._+?=-]+/bin$ ]]
+            printf '%s\n' "${directory%/bin}"
+          done <"$out/tool-dirs" >"$out/roots.txt"
+          mapfile -t roots <"$out/roots.txt"
+          nix-store --query --requisites "${roots[@]}" | sed 's@^/@@' | LC_ALL=C sort -u >"$out/store-paths.txt"
+          test -s "$out/store-paths.txt"
+          # Store paths include their dependencies, not Teloxide .lake builds or Cargo targets.
+          /usr/bin/time -f 'archive wall=%e s' tar --use-compress-program="zstd -1 -T2" -cf "$out/closure.tar.zst" -C / -T "$out/store-paths.txt"
+          du -h "$out/closure.tar.zst"
+          (cd "$out"; sha256sum closure.tar.zst tool-dirs store-paths.txt context.txt > manifest.sha256; cat manifest.sha256)
+          export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
+          test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+          { rustc --version --verbose; cargo --version; elan --version; } >"$out/tool-versions.txt"
+          cat "$out/tool-versions.txt"
+          (cd "$out"; sha256sum tool-versions.txt >> manifest.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: formal-toolchain
+          path: ${{ runner.temp }}/prebuilt-formal/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  formal-without-nix-client:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    env:
+      TELOXIDE_UTF16_REGRESSION_DIR: ${{ github.workspace }}/crates/teloxide-core/target/test-tmp/utf16-differential-failures
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: formal-toolchain
+          path: ${{ runner.temp }}/prebuilt-formal
+      - name: Verify and unpack exact tools; no Nix client
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e verification/utf16/lean/.lake/build
+          test ! -e verification/utf16/lean/.lake/packages
+          test ! -e verification/utf16/oracle/.lake/build
+          test ! -e target
+          if command -v nix >/dev/null; then
+            echo 'Expected a runner without a Nix client' >&2
+            exit 1
+          fi
+          out="$RUNNER_TEMP/prebuilt-formal"
+          (cd "$out"; sha256sum -c manifest.sha256)
+          printf '%s\n' "$BASE" "$LEAN_RUST_FLAKE" "$RUNNER_OS" "$RUNNER_ARCH" | cmp - "$out/context.txt"
+          # Install no Nix CLI. Binaries retain their hashed absolute loader paths.
+          # Create the mountpoint with sudo, but unpack only as the unprivileged user.
+          test ! -e /nix/store
+          sudo install -d -o "$(id -u)" -g "$(id -g)" /nix/store
+          df -h /nix/store
+          tar --zstd -tf "$out/closure.tar.zst" | awk '
+            !/^nix\/store\/[a-z0-9]+-/ || /(^|\/)\.\.(\/|$)/ { bad=1 }
+            END { if (bad || !NR) exit 1 }
+          '
+          /usr/bin/time -f 'unpack wall=%e s' tar --zstd -xf "$out/closure.tar.zst" --strip-components=2 -C /nix/store --no-same-owner --no-same-permissions
+          while IFS= read -r directory; do
+            [[ "$directory" =~ ^/nix/store/[a-z0-9]{32}-[a-zA-Z0-9._+?=-]+/bin$ ]]
+            test -d "$directory"
+          done <"$out/tool-dirs"
+          export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
+          { rustc --version --verbose; cargo --version; elan --version; } | cmp - "$out/tool-versions.txt"
+          command -v aeneas
+          charon --help >/dev/null
+          test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+      - name: Extract, check and require the pinned Aeneas proof
+        run: |
+          /usr/bin/time -f 'proof/check wall=%e s' bash -euo pipefail -c '
+            out="$RUNNER_TEMP/prebuilt-formal"
+            export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
+            export LEAN_RUST_CLI="$(head -n 1 "$out/tool-dirs")/lean-rust"
+            ! command -v nix >/dev/null
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            rustc --version
+
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            cargo lean-rust check
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" \
+              "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" \
+              "$GITHUB_WORKSPACE"
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+
+            cd "$GITHUB_WORKSPACE"
+            if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+              git status --short --untracked-files=all
+              echo "A clean checkout changed during extraction/check/build" >&2
+              exit 1
+            fi
+          '
+      - name: Build the executable Lean oracle
+        run: |
+          /usr/bin/time -f 'proof/check wall=%e s' bash -euo pipefail -c '
+            out="$RUNNER_TEMP/prebuilt-formal"
+            export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
+            export LEAN_RUST_CLI="$(head -n 1 "$out/tool-dirs")/lean-rust"
+            ! command -v nix >/dev/null
+            cd "$GITHUB_WORKSPACE/verification/utf16/oracle"
+            lean --version
+            lake build utf16Oracle
+          '
+      - name: Differential test against the Lean oracle
+        env:
+          TELOXIDE_UTF16_LEAN_ORACLE: ${{ github.workspace }}/verification/utf16/oracle/.lake/build/bin/utf16Oracle
+        run: |
+          cargo test --locked -p teloxide-core --features full \
+            --test utf16_lean_differential -- --ignored
+      - name: Exhaustive Unicode scalar-space verification
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: |
+          cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full --lib \
+            -- --ignored types::message_entity::tests::exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges
+      - name: Multi-seed deep Lean differential
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        env:
+          TELOXIDE_DEEP_TESTING: "1"
+          TELOXIDE_UTF16_SEEDS: "0x55544631365f4c4e,0x0123456789abcdef,0xfeedfacecafebeef"
+          TELOXIDE_UTF16_LEAN_ORACLE: ${{ github.workspace }}/verification/utf16/oracle/.lake/build/bin/utf16Oracle
+        run: |
+          cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full \
+            --test utf16_lean_differential -- --ignored
+      - name: Upload minimized UTF-16 differential failures
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: utf16-differential-failures
+          path: crates/teloxide-core/target/test-tmp/utf16-differential-failures/*.json
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Published crate package preflight
+        run: scripts/check_utf16_package_preflight.sh
+      - name: Test proof-gate failure handling and restoration
+        run: bash scripts/test_utf16_gate_restore.sh
+      - name: Run negative proof-gate scenarios
+        run: |
+          /usr/bin/time -f 'proof/check wall=%e s' bash -euo pipefail -c '
+            out="$RUNNER_TEMP/prebuilt-formal"
+            export PATH="$(paste -sd: "$out/tool-dirs"):$PATH"
+            export LEAN_RUST_CLI="$(head -n 1 "$out/tool-dirs")/lean-rust"
+            ! command -v nix >/dev/null
+            bash scripts/check_utf16_formal_gate.sh
+          '
+      - name: Verify the checkout remains clean
+        run: test -z "$(git status --porcelain --untracked-files=all)"

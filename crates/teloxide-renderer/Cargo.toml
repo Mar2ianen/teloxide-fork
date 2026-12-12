@@ -2,6 +2,9 @@
 name = "teloxide-renderer"
 version = "0.1.0"
 description = "Rich-text rendering (HTML and Markdown) for Telegram message entities"
+readme = "README.md"
+keywords = ["teloxide", "telegram", "telegram-bot", "telegram-bot-api", "bot"]
+categories = ["text-processing", "parsing"]
 
 rust-version.workspace = true
 
@@ -11,6 +14,9 @@ homepage.workspace = true
 repository.workspace = true
 
 documentation = "https://docs.rs/teloxide-renderer/"
+
+[package.metadata.release]
+tag-prefix = "renderer-"
 
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.

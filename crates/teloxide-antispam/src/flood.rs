@@ -11,6 +11,8 @@ use std::{
     fmt,
 };
 
+use serde::{Deserialize, Serialize};
+
 /// A timestamp on the caller's monotonic event-time timeline, in microseconds.
 pub type EventTimeMicros = u64;
 
@@ -157,7 +159,7 @@ impl EwmaRate {
 /// The mean is `decayed_weighted_sum / decayed_weight`. Callers choose the
 /// minimum effective weight needed before exposing a value; before that, the
 /// result is `None` rather than a fabricated zero.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DecayedMean {
     tau_micros: u64,
     minimum_effective_weight: f64,
@@ -252,9 +254,55 @@ impl DecayedMean {
         self.accepted_samples
     }
 
+    /// The configured exponential time constant, in microseconds.
+    pub fn tau_micros(&self) -> u64 {
+        self.tau_micros
+    }
+
     /// The current effective sample weight at the most recent event time.
     pub fn effective_weight(&self) -> f64 {
         self.effective_weight
+    }
+
+    /// The configured warmup weight (minimum effective weight).
+    pub fn minimum_effective_weight(&self) -> f64 {
+        self.minimum_effective_weight
+    }
+
+    /// Validates the structural invariants every reachable state
+    /// satisfies. Deserialization writes fields directly, bypassing
+    /// [`Self::new`] and [`Self::observe`] checks, so persistence layers
+    /// must call this on decoded states before any use. Public because
+    /// the type is publicly deserializable: direct consumers of the
+    /// serde format are responsible for this check.
+    pub fn validate_state(&self) -> Result<(), &'static str> {
+        if self.tau_micros == 0 {
+            return Err("tau_micros must be positive");
+        }
+        if !self.minimum_effective_weight.is_finite() || self.minimum_effective_weight <= 0.0 {
+            return Err("minimum_effective_weight must be finite and positive");
+        }
+        if !self.weighted_sum.is_finite() || !self.effective_weight.is_finite() {
+            return Err("decayed sums must be finite");
+        }
+        if self.effective_weight < 0.0 {
+            return Err("effective_weight must be non-negative");
+        }
+        match (self.accepted_samples, self.last_at) {
+            (0, None) => {
+                if self.weighted_sum != 0.0 || self.effective_weight != 0.0 {
+                    return Err("empty mean must carry zero sums");
+                }
+            }
+            (0, Some(_)) => return Err("empty mean must not carry a timestamp"),
+            (_, None) => return Err("sampled mean must carry a timestamp"),
+            (_, Some(_)) => {
+                if self.effective_weight <= 0.0 {
+                    return Err("sampled mean must carry positive effective weight");
+                }
+            }
+        }
+        Ok(())
     }
 }
 
@@ -299,7 +347,7 @@ impl std::error::Error for WindowError {}
 /// window becomes explicitly incomplete until that dropped event must have
 /// aged out. [`count_at`](Self::count_at) then returns `None`, never a
 /// deceptively low count. Samples must be submitted in nondecreasing time.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ExactWindow {
     window_micros: u64,
     capacity: usize,
@@ -425,6 +473,68 @@ impl ExactWindow {
             .map(|(_, weight)| u64::from(*weight))
             .sum::<u64>();
         Ok(Some(self.retained_weight - expired))
+    }
+
+    /// The configured sliding-window length in microseconds.
+    pub fn window_micros(&self) -> u64 {
+        self.window_micros
+    }
+
+    /// The configured maximum number of retained events.
+    pub fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Validates the structural invariants every reachable state
+    /// satisfies. Deserialization writes fields directly, bypassing
+    /// [`Self::new`] and [`Self::observe`] checks, so persistence layers
+    /// must call this on decoded states before any use: a decoded window
+    /// whose retained weight disagrees with its events would otherwise
+    /// underflow (panic) or fabricate counts in [`Self::count_at`].
+    pub fn validate_state(&self) -> Result<(), &'static str> {
+        if self.window_micros == 0 {
+            return Err("window_micros must be positive");
+        }
+        if self.capacity == 0 {
+            return Err("capacity must be positive");
+        }
+        if self.events.len() > self.capacity {
+            return Err("retained events exceed capacity");
+        }
+        let mut retained: u64 = 0;
+        let mut previous_at: Option<EventTimeMicros> = None;
+        for (event_at, weight) in &self.events {
+            if *weight == 0 {
+                return Err("retained event weight must be positive");
+            }
+            if previous_at.is_some_and(|previous| *event_at < previous) {
+                return Err("retained events must be in nondecreasing time order");
+            }
+            previous_at = Some(*event_at);
+            retained = retained
+                .checked_add(u64::from(*weight))
+                .ok_or("retained weight overflows u64")?;
+        }
+        if retained != self.retained_weight {
+            return Err("retained weight disagrees with retained events");
+        }
+        match self.last_at {
+            None => {
+                if !self.events.is_empty()
+                    || self.retained_weight != 0
+                    || self.incomplete_until.is_some()
+                    || self.incomplete_forever
+                {
+                    return Err("fresh window must be entirely empty");
+                }
+            }
+            Some(last_at) => {
+                if previous_at.is_some_and(|newest| newest > last_at) {
+                    return Err("retained events must not postdate the last observation");
+                }
+            }
+        }
+        Ok(())
     }
 
     /// Whether the configured bound can currently represent the full window.
@@ -831,6 +941,85 @@ mod tests {
         ConversationMessage, DecayedMean, EwmaError, EwmaRate, FloodActor, FloodMetricKind,
         WindowInputError, analyze_window,
     };
+
+    #[test]
+    fn decayed_mean_validate_state_rejects_unreachable_states() {
+        let mut ok = DecayedMean::new(1_000_000, 0.5).unwrap();
+        assert!(ok.validate_state().is_ok());
+        ok.observe(1_000, 0.5, 1.0).unwrap();
+        assert!(ok.validate_state().is_ok());
+
+        let base = DecayedMean::new(1_000_000, 0.5).unwrap();
+        let mut bad = base.clone();
+        bad.tau_micros = 0;
+        assert!(bad.validate_state().is_err());
+        let mut bad = base.clone();
+        bad.minimum_effective_weight = -1.0;
+        assert!(bad.validate_state().is_err());
+        let mut bad = base.clone();
+        bad.weighted_sum = f64::NAN;
+        assert!(bad.validate_state().is_err());
+        let mut bad = base.clone();
+        bad.effective_weight = 0.5;
+        assert!(bad.validate_state().is_err(), "empty mean with sums");
+        let mut bad = ok.clone();
+        bad.effective_weight = 0.0;
+        assert!(
+            bad.validate_state().is_err(),
+            "sampled mean with zero weight"
+        );
+        let mut bad = ok.clone();
+        bad.last_at = None;
+        assert!(
+            bad.validate_state().is_err(),
+            "sampled mean without timestamp"
+        );
+        let mut bad = ok.clone();
+        bad.effective_weight = -0.5;
+        assert!(bad.validate_state().is_err());
+    }
+
+    #[test]
+    fn exact_window_validate_state_rejects_unreachable_states() {
+        use crate::flood::ExactWindow;
+        let mut ok = ExactWindow::new(60_000_000, 4).unwrap();
+        assert!(ok.validate_state().is_ok());
+        ok.observe(1_000, 2).unwrap();
+        ok.observe(2_000, 1).unwrap();
+        assert!(ok.validate_state().is_ok());
+
+        let mut bad = ok.clone();
+        bad.retained_weight = 0;
+        assert!(
+            bad.validate_state().is_err(),
+            "retained disagrees with events"
+        );
+        let mut bad = ok.clone();
+        bad.events.push_back((3_000, 1));
+        bad.retained_weight += 1;
+        assert!(
+            bad.validate_state().is_err(),
+            "five events over capacity four"
+        );
+        let mut bad = ok.clone();
+        bad.events[0].1 = 0;
+        assert!(bad.validate_state().is_err(), "zero-weight retained event");
+        let mut bad = ok.clone();
+        bad.events.swap(0, 1);
+        assert!(bad.validate_state().is_err(), "events out of order");
+        let mut bad = ok.clone();
+        bad.last_at = Some(500);
+        assert!(
+            bad.validate_state().is_err(),
+            "events postdate last observation"
+        );
+        let mut bad = ExactWindow::new(60_000_000, 4).unwrap();
+        bad.incomplete_forever = true;
+        assert!(
+            bad.validate_state().is_err(),
+            "fresh window flagged incomplete"
+        );
+    }
 
     fn message(
         message_id: i64,

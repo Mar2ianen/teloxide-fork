@@ -205,7 +205,7 @@ fn parse_tg(url: &Url) -> TelegramLink {
         "user" => get_query(url, "id")
             .and_then(|s| s.parse::<u64>().ok())
             .filter(|id| *id > 0)
-            .map_or_else(|| TelegramLink::Other { route: name }, TelegramLink::UserId),
+            .map_or(TelegramLink::Other { route: name }, TelegramLink::UserId),
         "resolve" => {
             let username = get_query(url, "domain");
             match username.filter(|s| valid_username(s)) {
@@ -238,10 +238,9 @@ fn parse_tg(url: &Url) -> TelegramLink {
         }
         "join" => get_query(url, "invite")
             .filter(|s| is_token(s))
-            .map_or_else(
-                || TelegramLink::Other { route: name },
-                |hash| TelegramLink::Invite { hash },
-            ),
+            .map_or(TelegramLink::Other { route: name }, |hash| {
+                TelegramLink::Invite { hash }
+            }),
         "msg_url" => TelegramLink::Share {
             url: get_query(url, "url"),
         },

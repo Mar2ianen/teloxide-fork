@@ -1,1 +1,1 @@
-../../../crates/teloxide/src/utils/render/tag_order.rs
+../../../crates/teloxide-renderer/src/render/tag_order.rs

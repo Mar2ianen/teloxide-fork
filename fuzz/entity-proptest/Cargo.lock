@@ -1433,6 +1433,7 @@ dependencies = [
  "serde",
  "serde_json",
  "teloxide-core",
+ "teloxide-renderer",
  "teloxide-storage",
  "thiserror",
  "tokio",
@@ -1468,6 +1469,13 @@ dependencies = [
  "tokio-util",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "teloxide-renderer"
+version = "0.1.0"
+dependencies = [
+ "teloxide-core",
 ]
 
 [[package]]

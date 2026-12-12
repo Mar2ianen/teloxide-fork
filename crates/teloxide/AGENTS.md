@@ -13,7 +13,7 @@ Inherit the root [AGENTS.md](../../AGENTS.md). This crate owns application-facin
 - Compare public API and observable behavior against the applicable `v*` published release SHA, including reexports, enabled features and examples. Test actual framework behavior, not only core types.
 - Test cancellation, graceful shutdown, ordering, delivery, backpressure, storage failures, rendering and error boundaries when affected. Use fake transport/clock where existing facilities permit; real DB tests for backend-specific semantics.
 - Prove changed pure policies and transitions in Lean; separate proof assumptions from external effects and verify those effects with integration tests.
-- Read applicable nested instructions in `src/dispatching`, `src/dispatching/dialogue`, `src/update_listeners`, `src/drafter`, and `src/utils/render`. Consult core instructions when modifying cross-crate contracts.
+- Read applicable nested instructions in `src/dispatching`, `src/dispatching/dialogue`, `src/update_listeners`, `src/drafter`, and `../teloxide-renderer/src/render`. Consult core instructions when modifying cross-crate contracts.
 
 ## Public framework behavior
 - Test through the public facade, including actual handler/filter/command execution and emitted requests. Apply the [engineering practices](../../docs/development/engineering-practices.md) to deterministic test scenarios, supported feature combinations and public examples; do not create a second runtime or a full fake Telegram without authorization.

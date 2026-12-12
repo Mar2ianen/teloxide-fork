@@ -1,1 +1,1 @@
-../../../crates/teloxide/src/utils/render/literal_policy.rs
+../../../crates/teloxide-renderer/src/render/literal_policy.rs

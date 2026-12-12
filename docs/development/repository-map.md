@@ -9,7 +9,7 @@
 | `crates/teloxide-core/src/requests/` | Requester traits, request types, adaptor fan-out |
 | `crates/teloxide-core/src/types/` | Telegram objects, enums, IDs, Serde and media traversal |
 | `crates/teloxide-core/src/serde_multipart/` | Multipart construction and wire tests |
-| `crates/teloxide/src/utils/render/` | HTML and MarkdownV2 rendering |
+| `crates/teloxide-renderer/src/render/` | HTML and MarkdownV2 rendering |
 | `crates/teloxide-core/lean/` | Generated Aeneas model, specifications and proofs |
 | `verification/utf16/` | Isolated source-linked extraction workspace and Lean oracle |
 | `fuzz/`, `benchmarks/`, `scripts/` | Existing fuzz/benchmark/check infrastructure |
@@ -40,11 +40,11 @@ The root rules are mandatory for all paths. Read ancestor instructions and the o
 | Dispatcher and filters | [`crates/teloxide/src/dispatching/AGENTS.md`](../../crates/teloxide/src/dispatching/AGENTS.md) |
 | Dialogue storage | [`crates/teloxide/src/dispatching/dialogue/AGENTS.md`](../../crates/teloxide/src/dispatching/dialogue/AGENTS.md) |
 | Drafter | [`crates/teloxide/src/drafter/AGENTS.md`](../../crates/teloxide/src/drafter/AGENTS.md) |
-| Rich-text rendering | [`crates/teloxide/src/utils/render/AGENTS.md`](../../crates/teloxide/src/utils/render/AGENTS.md) |
+| Rich-text rendering | [`crates/teloxide-renderer/src/render/AGENTS.md`](../../crates/teloxide-renderer/src/render/AGENTS.md) |
 | Lean specs and proofs | [`crates/teloxide-core/lean/AGENTS.md`](../../crates/teloxide-core/lean/AGENTS.md) |
 | Verification infrastructure | [`verification/AGENTS.md`](../../verification/AGENTS.md) |
 | Fuzzing and historical regression | [`fuzz/AGENTS.md`](../../fuzz/AGENTS.md) |
 
-There are three published workspace crates. Verification and fuzzing are auxiliary workspaces/tools, not additional production crates. The dependency direction is `teloxide -> teloxide-core` and optionally `teloxide -> teloxide-macros`; core and macros must not acquire a reverse runtime dependency on the framework. Macro expansion may refer to the public framework API, which is tested downstream. Application-specific behavior remains in downstream applications.
+There are three published workspace crates plus `teloxide-renderer`, newly extracted and not yet published. Verification and fuzzing are auxiliary workspaces/tools, not additional production crates. The dependency direction is `teloxide -> teloxide-renderer -> teloxide-core`, `teloxide -> teloxide-core`, and optionally `teloxide -> teloxide-macros`; core, macros and renderer must not acquire a reverse runtime dependency on the framework. Macro expansion may refer to the public framework API, which is tested downstream. Application-specific behavior remains in downstream applications.
 
 Keep leaf policy files small. Add a new local file only when a distinct ownership boundary justifies different rules; otherwise extend the owning crate policy or shared runbook. Do not duplicate universal rules. When moving a subsystem, review its policy and cross-references in the same authorized change.

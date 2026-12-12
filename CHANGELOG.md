@@ -79,6 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cargo-renamed dependency and cannot be shadowed by a caller-local
   `teloxide` module.
 
+- `PollingBuilder::build` now validates `limit` (1-100) and `timeout`
+  (must fit `u32` seconds) centrally, so values assigned directly to the
+  public builder fields cannot bypass the setter checks and fail later
+  inside the polling stream.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

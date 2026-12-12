@@ -77,7 +77,11 @@ fn cbor_keyboard_buttons_decode_and_round_trip_poll_requests() {
         let wire = serde_cbor::to_vec(&poll_button(poll.clone())).unwrap();
         let button = serde_cbor::from_slice::<KeyboardButton>(&wire)
             .unwrap_or_else(|error| panic!("decode button with poll {poll:?}: {error}"));
-        assert_eq!(button.request, Some(Box::new(ButtonRequest::Poll(expected.clone()))), "{poll:?}");
+        assert_eq!(
+            button.request,
+            Some(Box::new(ButtonRequest::Poll(expected.clone()))),
+            "{poll:?}"
+        );
 
         let reencoded =
             serde_cbor::from_slice::<CborValue>(&serde_cbor::to_vec(&button).unwrap()).unwrap();

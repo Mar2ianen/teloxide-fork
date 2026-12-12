@@ -70,35 +70,76 @@ pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {
     }
 }
 
+/// Scope validity predicate (see `Scope::new`).
+///
+/// Manual scan (rather than `chars().all`/`starts_with`/`ends_with`) so
+/// the validation logic stays in the subset the Lean/Aeneas
+/// verification harness can extract (see verification/storage).
+pub(crate) fn scope_is_valid(scope: &str) -> bool {
+    // Byte-wise scan: equivalent to the char-wise predicate for every
+    // input because the allowed set is ASCII-only (any non-ASCII scalar
+    // has all UTF-8 bytes >= 0x80, hence disallowed; the punctuation
+    // edge bytes are single-byte ASCII). Index loops also stay inside
+    // the subset the Lean/Aeneas harness can extract.
+    let bytes = scope.as_bytes();
+    let valid_len = (1..=128).contains(&bytes.len());
+    let mut valid_chars = true;
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        let allowed = if b.is_ascii_alphanumeric() {
+            true
+        } else if b == b'_' || b == b'-' || b == b'.' || b == b':' {
+            true
+        } else {
+            false
+        };
+        if !allowed {
+            valid_chars = false;
+            break;
+        }
+        i += 1;
+    }
+    let first_ok = if bytes.is_empty() {
+        true
+    } else if scope_punct_byte(bytes[0]) {
+        false
+    } else {
+        true
+    };
+    let last_ok = if bytes.is_empty() {
+        true
+    } else if scope_punct_byte(bytes[bytes.len() - 1]) {
+        false
+    } else {
+        true
+    };
+    valid_len && valid_chars && first_ok && last_ok
+}
+
+fn scope_punct_byte(b: u8) -> bool {
+    b == b'_' || b == b'-' || b == b'.' || b == b':'
+}
+pub(crate) fn scoped_key_is_valid(key: &str) -> bool {
+    let mut valid = !key.is_empty() && key.len() <= 512;
+    if valid {
+        for c in key.chars() {
+            if c.is_control() {
+                valid = false;
+                break;
+            }
+        }
+    }
+    valid
+}
+
 /// Validated namespace for scoped keys (e.g. `"dialogue"`, `"stats:v1"`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Scope(String);
 
 impl Scope {
     pub fn new(scope: &str) -> Result<Self, StorageError> {
-        let valid_len = (1..=128).contains(&scope.len());
-        // Manual scan (rather than chars().all/starts_with/ends_with) so
-        // the validation logic stays in the subset the Lean/Aeneas
-        // verification harness can extract (see verification/storage).
-        let mut valid_chars = true;
-        let mut first: Option<char> = None;
-        let mut last: Option<char> = None;
-        for c in scope.chars() {
-            if first.is_none() {
-                first = Some(c);
-            }
-            last = Some(c);
-            if !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')) {
-                valid_chars = false;
-                break;
-            }
-        }
-        let edge_ok = |c: Option<char>| match c {
-            Some(c) => !matches!(c, '_' | '-' | '.' | ':'),
-            None => true,
-        };
-        let valid_edges = edge_ok(first) && edge_ok(last);
-        if valid_len && valid_chars && valid_edges {
+        if scope_is_valid(scope) {
             Ok(Self(scope.to_owned()))
         } else {
             Err(StorageError::InvalidScope)
@@ -134,16 +175,7 @@ pub struct ScopedKey {
 impl ScopedKey {
     pub fn new(scope: Scope, key: impl Into<String>) -> Result<Self, StorageError> {
         let key = key.into();
-        // Manual scan for the same extractability reason as Scope::new.
-        let mut valid = !key.is_empty() && key.len() <= 512;
-        if valid {
-            for c in key.chars() {
-                if c.is_control() {
-                    valid = false;
-                    break;
-                }
-            }
-        }
+        let valid = scoped_key_is_valid(&key);
         if !valid {
             return Err(StorageError::InvalidKey);
         }

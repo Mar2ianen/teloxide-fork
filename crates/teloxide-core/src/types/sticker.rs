@@ -50,7 +50,7 @@ pub struct Sticker {
     pub flags: StickerFormatFlags,
 
     /// Sticker thumbnail in the `.webp` or `.jpg` format.
-    pub thumbnail: Option<PhotoSize>,
+    pub thumbnail: Option<Box<PhotoSize>>,
 
     /// Emoji associated with the sticker.
     pub emoji: Option<String>,

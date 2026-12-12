@@ -33,7 +33,7 @@ pub struct Audio {
     pub mime_type: Option<Mime>,
 
     /// A thumbnail of the album cover to which the music file belongs.
-    pub thumbnail: Option<PhotoSize>,
+    pub thumbnail: Option<Box<PhotoSize>>,
 }
 
 #[cfg(test)]
@@ -70,7 +70,7 @@ mod tests {
             performer: Some("Performer".to_string()),
             title: Some("Title".to_string()),
             mime_type: Some("application/zip".parse().unwrap()),
-            thumbnail: Some(PhotoSize {
+            thumbnail: Some(Box::new(PhotoSize {
                 file: FileMeta {
                     id: FileId("id".to_owned()),
                     unique_id: FileUniqueId("".to_owned()),
@@ -78,7 +78,7 @@ mod tests {
                 },
                 width: 320,
                 height: 320,
-            }),
+            })),
             file_name: None,
         };
         let actual = serde_json::from_str::<Audio>(json).unwrap();

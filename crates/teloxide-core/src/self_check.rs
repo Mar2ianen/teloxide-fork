@@ -76,7 +76,7 @@ pub fn inspect_bot(info: BotFullInfo, expected: &ExpectedBotCapabilities) -> Bot
     if let Some(wanted) = &expected.username {
         if info.user.username.as_deref() != Some(wanted.as_str()) {
             issues.push(BotSelfCheckIssue::UsernameMismatch {
-                expected: wanted.clone(),
+                expected: (*wanted).clone(),
                 actual: info.user.username.clone(),
             });
         }
@@ -152,7 +152,7 @@ pub enum BotDeliveryMode {
 /// Optional transport requirements, checked using \`getWebhookInfo\`.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct ExpectedBotDelivery {
-    pub mode: Option<BotDeliveryMode>,
+    pub mode: Option<Box<BotDeliveryMode>>,
     pub max_pending_updates: Option<u32>,
 }
 
@@ -182,13 +182,13 @@ impl BotDeliveryReport {
 pub fn inspect_delivery(info: WebhookInfo, expected: &ExpectedBotDelivery) -> BotDeliveryReport {
     let mut issues = Vec::new();
     if let Some(wanted) = &expected.mode {
-        let matches = match wanted {
+        let matches = match &**wanted {
             BotDeliveryMode::Polling => info.url.is_none(),
             BotDeliveryMode::Webhook(url) => info.url.as_ref() == Some(url),
         };
         if !matches {
             issues.push(BotDeliveryIssue::ModeMismatch {
-                expected: wanted.clone(),
+                expected: *wanted.clone(),
                 actual: info.url.clone(),
             });
         }
@@ -254,7 +254,7 @@ mod tests {
         assert!(inspect_delivery(status.clone(), &ExpectedBotDelivery::default()).is_healthy());
 
         let expected = ExpectedBotDelivery {
-            mode: Some(BotDeliveryMode::Polling),
+            mode: Some(Box::new(BotDeliveryMode::Polling)),
             max_pending_updates: Some(3),
         };
         let report = inspect_delivery(status, &expected);
@@ -277,7 +277,7 @@ mod tests {
 
         // A matching webhook is healthy even if the backlog equals the limit.
         let expected = ExpectedBotDelivery {
-            mode: Some(BotDeliveryMode::Webhook(endpoint)),
+            mode: Some(Box::new(BotDeliveryMode::Webhook(endpoint))),
             max_pending_updates: Some(3),
         };
         let report = inspect_delivery(status.clone(), &expected);
@@ -287,7 +287,7 @@ mod tests {
         // A different webhook and a backlog above the limit are both errors.
         let other: reqwest::Url = "https://example.org/other".parse().unwrap();
         let expected = ExpectedBotDelivery {
-            mode: Some(BotDeliveryMode::Webhook(other.clone())),
+            mode: Some(Box::new(BotDeliveryMode::Webhook(other.clone()))),
             max_pending_updates: Some(2),
         };
         let report = inspect_delivery(status, &expected);

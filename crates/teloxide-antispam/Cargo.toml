@@ -1,0 +1,64 @@
+[package]
+name = "teloxide-antispam"
+version = "0.3.3"
+edition = "2024"
+rust-version.workspace = true
+license = "MIT"
+description = "Shared anti-spam core for teloxide-based community bots: text utils, profile/message scoring signals, external reputation clients"
+repository = "https://github.com/Mar2ianen/teloxide-antispam"
+readme = "README.md"
+keywords = ["telegram", "teloxide", "antispam", "moderation"]
+categories = ["text-processing"]
+
+[features]
+default = ["scoring", "classifier", "embedding"]
+unicode = ["dep:regex", "dep:unicode-normalization", "dep:unicode-properties", "dep:unicode-script"]
+unicode-v3 = ["unicode", "dep:icu_casemap", "dep:icu_normalizer", "dep:icu_properties", "dep:unicode-security"]
+classifier = ["unicode", "dep:anyhow"]
+embedding = ["dep:anyhow"]
+scoring = ["unicode", "dep:anyhow", "dep:chrono", "dep:teloxide-statistics"]
+cas = ["dep:reqwest", "dep:tracing"]
+url = ["dep:teloxide-url"]
+flood = []
+storage = ["dep:teloxide-storage", "flood"]
+
+[[example]]
+name = "score_text"
+required-features = ["classifier", "embedding"]
+
+[[example]]
+name = "bench_preprocess"
+required-features = ["unicode-v3"]
+
+[[test]]
+name = "flood_properties"
+path = "tests/flood_properties.rs"
+required-features = ["flood"]
+
+[lib]
+name = "teloxide_antispam"
+path = "src/lib.rs"
+
+[dependencies]
+teloxide-url = { version = "0.1.0", path = "crates/teloxide-url", optional = true, default-features = false }
+anyhow = { version = "1", optional = true }
+chrono = { version = "0.4", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+teloxide-storage = { version = "0.1.0", path = "../teloxide-storage", optional = true, default-features = false }
+reqwest = { version = "0.13", features = ["json", "query"], optional = true }
+tracing = { version = "0.1", optional = true }
+teloxide-statistics = { version = "0.2.0", path = "../teloxide-statistics", default-features = false, features = ["reputation"], optional = true }
+regex = { version = "1", optional = true }
+unicode-normalization = { version = "=0.1.25", optional = true }
+unicode-properties = { version = "=0.1.4", default-features = false, features = ["general-category"], optional = true }
+unicode-script = { version = "=0.5.8", optional = true }
+icu_casemap = { version = "=2.4.0", optional = true, default-features = false, features = ["compiled_data"] }
+icu_normalizer = { version = "=2.4.0", optional = true, default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "=2.4.0", optional = true, default-features = false, features = ["compiled_data"] }
+unicode-security = { version = "=0.1.3", optional = true }
+
+[dev-dependencies]
+base64 = "0.22"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+proptest = { version = "=1.12.0", default-features = false, features = ["std"] }

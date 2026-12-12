@@ -27,6 +27,7 @@ async fn main() {
     v2_sqlite_persistence().await;
     oauth_full_flow().await;
     statistics_storage_smoke().await;
+    antispam_storage_smoke().await;
     println!("storage-v2 downstream fixture: OK");
 }
 
@@ -48,6 +49,28 @@ async fn statistics_storage_smoke() {
     };
     assert_eq!(store.ingest_message(&event).await.unwrap(), IngestOutcome::Applied);
     assert_eq!(store.ingest_message(&event).await.unwrap(), IngestOutcome::Duplicate);
+}
+
+/// teloxide-antispam reputation store (D3 monorepo member) over
+/// teloxide-storage V2: observe then read back the decayed mean.
+async fn antispam_storage_smoke() {
+    use teloxide_antispam::storage::{ReputationConfig, ReputationStore};
+
+    let store = ReputationStore::new(
+        InMemKvStorage::new(),
+        Scope::new("antispam-fixture").unwrap(),
+        ReputationConfig {
+            tau_micros: 3_600_000_000,
+            minimum_effective_weight: 0.5,
+            window_micros: 60_000_000,
+            window_capacity: 4,
+        },
+    )
+    .unwrap();
+    store.observe_reputation("user-1", 1.0, 1.0, 1_700_000_100).await.unwrap();
+    let value = store.reputation("user-1", 1_700_000_100).await.unwrap();
+    assert!(value.is_some_and(|v| (v - 1.0).abs() < 1e-6), "unexpected reputation: {value:?}");
+    assert_eq!(store.reputation("absent", 1_700_000_100).await.unwrap(), None);
 }
 
 async fn legacy_dialogue_facade() {

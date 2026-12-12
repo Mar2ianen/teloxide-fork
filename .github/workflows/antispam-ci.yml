@@ -1,0 +1,97 @@
+name: teloxide-antispam CI
+
+# D3 transfer: preserves the standalone repository's per-feature matrix
+# and nightly flood-property job (previously .github/workflows/ci.yml
+# and quality-nightly.yml in Telorite/teloxide-antispam). The
+# workspace-wide CI in ci.yml does not build this crate's optional
+# feature surface (unicode/classifier/embedding/scoring/cas/url/flood/
+# storage), so these legs are explicit here.
+
+on:
+  pull_request:
+    branches: [master, next]
+    paths:
+      - "crates/teloxide-antispam/**"
+      - ".github/workflows/antispam-ci.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+  push:
+    branches: [next]
+    paths:
+      - "crates/teloxide-antispam/**"
+      - ".github/workflows/antispam-ci.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+  schedule:
+    - cron: "17 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: antispam-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      PROPTEST_CASES: "2048"
+      PROPTEST_RNG_SEED: "1"
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [minimal, unicode, unicode-v3, classifier, embedding, scoring, cas, url, flood, default, all]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2026-04-01
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - name: Python tool tests
+        run: |
+          python3 -m pip install numpy scikit-learn
+          python3 -m unittest discover -s crates/teloxide-antispam/tools -p 'test_*.py'
+      - shell: bash
+        run: |
+          args=()
+          case '${{ matrix.features }}' in
+            minimal) args=(--no-default-features) ;;
+            all) args=(--all-features) ;;
+            default) ;;
+            *) args=(--no-default-features --features '${{ matrix.features }}') ;;
+          esac
+          cargo test --locked -p teloxide-antispam --all-targets "${args[@]}"
+          # -A dead-code: inherited teloxide-storage lint (ObservedVersion
+          # items unused when the storage dep is built with
+          # default-features=false and no backend/dialogue features).
+          # Scoped to this crate's clippy legs; see issue #633.
+          cargo clippy --locked -p teloxide-antispam --all-targets "${args[@]}" -- -D warnings -A dead-code
+      - name: Compile Unicode V3 fuzz target
+        if: matrix.features == 'unicode-v3'
+        run: cargo check --locked --manifest-path crates/teloxide-antispam/fuzz/Cargo.toml
+
+  flood-properties-nightly:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PROPTEST_CASES: "20000"
+      PROPTEST_RNG_SEED: "1"
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2026-04-01
+      - uses: Swatinem/rust-cache@v2
+      - name: Run bounded flood-core property oracle
+        run: cargo test --locked -p teloxide-antispam --no-default-features --features flood --test flood_properties

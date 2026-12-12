@@ -2,10 +2,9 @@
 //! finish, per target. Detector/policy decisions happen before this
 //! crate; rendering of outcomes stays with the transport adapter.
 //!
-//! Phase 1 scope: the apply-restriction path (mute/ban/auto_mute) shared
-//! by manual commands and warn escalation. Undo/revoke/restore paths and
-//! sender-chat operations keep their existing direct repo calls until
-//! later phases (see docs/TELOXIDE_MODERATION_CANDIDATES.md).
+//! Scope: applying user restrictions (mute/ban/auto_mute), recording
+//! warnings, revoking restrictions, and deciding and executing undo.
+//! Sender-chat operations are outside the executor's scope.
 //!
 //! This crate has no teloxide/sqlx dependencies: durable storage and
 //! Telegram effects are injected through ports (`ModerationStore`,
@@ -371,6 +370,9 @@ pub enum EffectOutcome {
 /// the adapter.
 #[async_trait]
 pub trait ModerationStore: Send + Sync {
+    /// Reserve all intents in one transaction. Return exactly one slot per
+    /// preparation, in input order. Use `None` for an unreserved intent;
+    /// never omit that slot or reorder the results.
     async fn prepare_batch(
         &self,
         preparations: &[Preparation],
@@ -870,10 +872,12 @@ pub enum TargetOutcome {
 
 /// Execute one restriction batch through store + Telegram ports.
 ///
-/// `preparations` and `target_user_ids` are aligned positionally (the
-/// adapter built preparations from targets in order). All intents are
-/// reserved in one store transaction before the first Telegram effect,
-/// preserving the existing batch-atomicity contract.
+/// The slices must have equal lengths and each preparation's target user
+/// ID must match the ID at the same position. All intents are reserved in
+/// one store transaction before the first Telegram effect. The response
+/// must have the same number of slots in input order (including `None`).
+/// A malformed response prevents starting any action but does not roll
+/// back reservations already made by the store.
 pub async fn execute_restriction_batch<S, T>(
     store: &S,
     telegram: &T,
@@ -888,7 +892,17 @@ where
     if preparations.len() != target_user_ids.len() {
         return Err(Error::InvalidInput("preparations and targets must align".to_string()));
     }
+    if preparations
+        .iter()
+        .zip(target_user_ids)
+        .any(|(preparation, &user_id)| preparation.target_user_id != user_id)
+    {
+        return Err(Error::InvalidInput("preparation target IDs must match in order".to_string()));
+    }
     let prepared = store.prepare_batch(preparations).await?;
+    if prepared.len() != preparations.len() {
+        return Err(Error::Store("prepare_batch returned the wrong number of slots".to_string()));
+    }
     let mut outcomes = Vec::with_capacity(target_user_ids.len());
     for (&user_id, prepared) in target_user_ids.iter().zip(prepared) {
         let Some(prepared) = prepared else {
@@ -1061,12 +1075,13 @@ mod tests {
         Some(PreparedAction { id, status: status.to_string(), expires_at: None })
     }
 
-    fn preparations(count: usize) -> Vec<Preparation> {
-        (0..count)
-            .map(|_| Preparation {
+    fn preparations(target_user_ids: &[i64]) -> Vec<Preparation> {
+        target_user_ids
+            .iter()
+            .map(|&target_user_id| Preparation {
                 batch_id: 1,
                 chat_id: -100,
-                target_user_id: 0,
+                target_user_id,
                 actor_user_id: 9,
                 action: "mute".to_string(),
                 reason: None,
@@ -1074,6 +1089,48 @@ mod tests {
                 automatic: false,
             })
             .collect()
+    }
+
+    #[tokio::test]
+    async fn target_id_mismatch_does_not_prepare_or_apply() {
+        let store = FakeStore::default();
+        let telegram = FakeTelegram { outcome: EffectOutcome::Applied, calls: Arc::default() };
+        let result = execute_restriction_batch(
+            &store,
+            &telegram,
+            &preparations(&[41, 42]),
+            &[42, 41],
+            SanctionKind::Mute,
+        )
+        .await;
+
+        assert!(matches!(result, Err(Error::InvalidInput(_))));
+        assert!(store.calls.lock().unwrap().is_empty());
+        assert!(telegram.calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn wrong_store_slot_count_does_not_start_or_apply() {
+        for slot_count in [1, 3] {
+            let store = FakeStore {
+                prepared: vec![prepared(11, "pending"); slot_count],
+                start_result: true,
+                ..FakeStore::default()
+            };
+            let telegram = FakeTelegram { outcome: EffectOutcome::Applied, calls: Arc::default() };
+            let result = execute_restriction_batch(
+                &store,
+                &telegram,
+                &preparations(&[41, 42]),
+                &[41, 42],
+                SanctionKind::Mute,
+            )
+            .await;
+
+            assert!(matches!(result, Err(Error::Store(_))));
+            assert_eq!(*store.calls.lock().unwrap(), ["prepare"]);
+            assert!(telegram.calls.lock().unwrap().is_empty());
+        }
     }
 
     #[tokio::test]
@@ -1092,7 +1149,7 @@ mod tests {
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
-            &preparations(1),
+            &preparations(&[42]),
             &[42],
             SanctionKind::Mute,
         )
@@ -1130,7 +1187,7 @@ mod tests {
             let outcomes = execute_restriction_batch(
                 &store,
                 &telegram,
-                &preparations(1),
+                &preparations(&[42]),
                 &[42],
                 SanctionKind::Ban,
             )
@@ -1164,7 +1221,7 @@ mod tests {
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
-            &preparations(6),
+            &preparations(&[1, 2, 3, 4, 5, 6]),
             &[1, 2, 3, 4, 5, 6],
             SanctionKind::Mute,
         )
@@ -1197,7 +1254,7 @@ mod tests {
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
-            &preparations(1),
+            &preparations(&[42]),
             &[42],
             SanctionKind::Mute,
         )
@@ -1219,7 +1276,7 @@ mod tests {
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
-            &preparations(1),
+            &preparations(&[42]),
             &[42],
             SanctionKind::Mute,
         )
@@ -1243,7 +1300,7 @@ mod tests {
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
-            &preparations(1),
+            &preparations(&[42]),
             &[42],
             SanctionKind::Mute,
         )
@@ -1272,7 +1329,7 @@ mod tests {
         let outcomes = execute_restriction_batch(
             &store,
             &telegram,
-            &preparations(1),
+            &preparations(&[42]),
             &[42],
             SanctionKind::Mute,
         )

@@ -74,7 +74,7 @@ impl ChatId {
             id @ MIN_USER_ID..=MAX_USER_ID => User(UserId(id as _)),
             // Preserve forward compatibility if Telegram extends the currently known ID ranges.
             id if id > MAX_USER_ID => User(UserId(id as _)),
-            id => Channel((MAX_MARKED_CHANNEL_ID - id) as _),
+            id => Channel(MAX_MARKED_CHANNEL_ID.saturating_sub(id) as _),
         }
     }
 }
@@ -115,7 +115,9 @@ impl BareChatId {
             // saturation only guards hand-constructed extremes.
             User(UserId(id)) => ChatId(i64::try_from(id).unwrap_or(i64::MAX)),
             Group(id) => ChatId(-i64::try_from(id).unwrap_or(i64::MAX)),
-            Channel(id) => ChatId(MAX_MARKED_CHANNEL_ID - (id as i64)),
+            Channel(id) => {
+                ChatId(MAX_MARKED_CHANNEL_ID.saturating_sub(i64::try_from(id).unwrap_or(i64::MAX)))
+            }
         }
     }
 }

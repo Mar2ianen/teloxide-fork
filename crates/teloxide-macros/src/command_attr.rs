@@ -183,20 +183,54 @@ impl CommandAttr {
                     "rename_rule" => {
                         RenameRule(value.expect_string().and_then(|r| self::RenameRule::parse(&r))?)
                     }
-                    "rename" => Rename(value.expect_string()?),
+                    "rename" => {
+                        let value = value.expect_string()?;
+                        if value.is_empty() {
+                            return Err(compile_error_at("`rename` must not be empty", sp));
+                        }
+                        Rename(value)
+                    }
                     "parse_with" => ParseWith(ParserType::parse(value)?),
-                    "separator" => Separator(value.expect_string()?),
-                    "command_separator" => CommandSeparator(value.expect_string()?),
+                    "separator" => {
+                        let value = value.expect_string()?;
+                        if value.is_empty() {
+                            return Err(compile_error_at("`separator` must not be empty", sp));
+                        }
+                        Separator(value)
+                    }
+                    "command_separator" => {
+                        let value = value.expect_string()?;
+                        if value.is_empty() {
+                            return Err(compile_error_at(
+                                "`command_separator` must not be empty",
+                                sp,
+                            ));
+                        }
+                        CommandSeparator(value)
+                    }
                     "hide" => value.expect_none("hide").map(|_| Hide)?,
                     "hide_aliases" => value.expect_none("hide_aliases").map(|_| HideAliases)?,
-                    "alias" => Aliases(vec![value.expect_string()?]),
-                    "aliases" => Aliases(
-                        value
+                    "alias" => {
+                        let value = value.expect_string()?;
+                        if value.is_empty() {
+                            return Err(compile_error_at("`alias` must not be empty", sp));
+                        }
+                        Aliases(vec![value])
+                    }
+                    "aliases" => {
+                        let values: Vec<String> = value
                             .expect_array()?
                             .into_iter()
                             .map(AttrValue::expect_string)
-                            .collect::<Result<_>>()?,
-                    ),
+                            .collect::<Result<_>>()?;
+                        if values.iter().any(|a| a.is_empty()) {
+                            return Err(compile_error_at(
+                                "`aliases` must not contain empty entries",
+                                sp,
+                            ));
+                        }
+                        Aliases(values)
+                    }
                     _ => {
                         return Err(compile_error_at(
                             "unexpected attribute name (expected one of `prefix`, `description`, \

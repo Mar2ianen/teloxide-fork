@@ -1363,7 +1363,14 @@ impl SchedulerState {
     /// parked queue is re-inserted per tick (the hold is re-armed when it
     /// is granted or blocked again), so a rate-limited drain stays linear
     /// instead of re-pushing the whole queue on every tick.
-    fn promote_reservations(&mut self, now: Instant) {
+    /// Promotes the head of each expired reservation queue into the
+    /// candidate heap and returns the promoted `(window, reference)`
+    /// pairs for this pass. The caller keeps the promoted head at the
+    /// front of its queue if it is re-parked by a Reserved verdict in
+    /// the same pass (#373 succession); pass-local state cannot leak
+    /// into later ticks or match unrelated candidates of the same lane.
+    fn promote_reservations(&mut self, now: Instant) -> Vec<(WindowRef, CandidateRef)> {
+        let mut promoted = Vec::new();
         let expired: Vec<WindowRef> = self
             .reservations
             .iter()
@@ -1391,6 +1398,7 @@ impl SchedulerState {
                                 job.parked_in = None;
                             }
                         }
+                        promoted.push((window.clone(), reference));
                         Some(reference)
                     }
                     None => {
@@ -1405,6 +1413,7 @@ impl SchedulerState {
                 self.push_reference(reference, now);
             }
         }
+        promoted
     }
 
     /// Re-inserts a reference into the candidate heap: a lane reference
@@ -1574,7 +1583,7 @@ impl SchedulerState {
         self.promote_aging(now);
         self.promote_delayed(now);
         self.promote_blocked(now);
-        self.promote_reservations(now);
+        let promoted = self.promote_reservations(now);
         self.compact_lanes_if_needed();
 
         let mut grants = Vec::new();
@@ -1619,7 +1628,11 @@ impl SchedulerState {
                     let window = self.reservation_window(&candidate, now);
                     let reference = self.reference_of(&candidate);
                     if let Some(reservation) = self.reservations.get_mut(&window) {
-                        reservation.queue.push_back(reference);
+                        if promoted.iter().any(|(w, r)| *w == window && *r == reference) {
+                            reservation.queue.push_front(reference);
+                        } else {
+                            reservation.queue.push_back(reference);
+                        }
                         if let CandidateRef::Job(job_id) = reference {
                             if let Some(job) = self.jobs.get_mut(&job_id) {
                                 job.parked_in = Some(window);
@@ -5378,18 +5391,14 @@ mod tests {
         assert_eq!(d.model.jobs[b].state, ModelJobState::InFlight);
     }
 
-    /// Divergence (pinned, minimal trace): reservation succession
-    /// inverts FIFO among equal-priority jobs. Four NORMAL chat-1 jobs
-    /// under cap-1 global+chat windows: job0 grants at t0, job1 blocks
-    /// and reserves both windows, job2/job3 park behind it. At t10 job1
-    /// grants; the promoted head job2 is re-parked behind job3 by the
-    /// re-armed reservation, so job3 grants at t20 and job2 at t30.
-    /// Documented invariant "FIFO within the same effective priority"
-    /// predicts [0,1,2,3]; production yields [0,1,3,2]. This is the
-    /// shortest diverging trace found by the bounded enumeration
-    /// ([EnqueueNormalChat1 x4, Tick10, Tick10]).
+    /// Reservation succession preserves FIFO among equal priorities
+    /// (#373, fixed separately): four NORMAL chat-1 jobs on cap-1
+    /// global+chat windows grant [0,1,2,3]. Before the fix the
+    /// promoted head was re-parked behind job 3 by the re-armed
+    /// reservation, yielding [0,1,3,2] in production vs [0,1,2,3]
+    /// in the oracle.
     #[test]
-    fn bounded_model_reservation_succession_inverts_fifo() {
+    fn bounded_model_reservation_succession_preserves_fifo() {
         let win = Duration::from_secs(10);
         let (g, c) = model_limits(1, Some(1), win);
         let t0 = base();
@@ -5425,7 +5434,7 @@ mod tests {
             }
         }
         let prod_seqs: Vec<usize> = prod_grants.iter().map(|(_, seq)| *seq).collect();
-        assert_eq!(prod_seqs, vec![0, 1, 3, 2], "production reservation succession");
+        assert_eq!(prod_seqs, vec![0, 1, 2, 3], "production reservation succession");
         assert_eq!(model_grants, vec![0, 1, 2, 3], "oracle FIFO within priority");
     }
 
@@ -5451,10 +5460,9 @@ mod tests {
             let mut now = t0;
             for (i, op) in ops.iter().enumerate() {
                 let step = format!("op#{i} {op:?} in {ops:?}");
-                // Subdomain bound: at most 2 pending jobs. The
-                // reservation-succession divergence needs an owner
-                // plus two parked jobs (3 pending) and is pinned by
-                // the dedicated trace below instead.
+                // Subdomain bound: at most 2 pending jobs. Reservation
+                // succession (owner plus two parked jobs = 3 pending)
+                // is covered by the dedicated trace above instead.
                 let pending =
                     d.model.jobs.iter().filter(|job| job.state == ModelJobState::Pending).count();
                 match op {
@@ -5524,5 +5532,114 @@ mod tests {
             failures.len(),
             failures.first()
         );
+    }
+
+    #[test]
+    fn reservation_succession_preserves_fifo_for_equal_priority() {
+        // #373 minimal trace: paced admission (tick after each
+        // enqueue, as the actor does) of four NORMAL chat-1 jobs on
+        // cap-1 global+chat windows. Job 0 grants, job 1 blocks and
+        // reserves, jobs 2/3 park. FIFO within equal priority must
+        // hold across reservation successions: [0, 1, 2, 3]. Before
+        // the promoted-head re-park fix, the promoted head
+        // was re-parked behind job 3 and grants were [0, 1, 3, 2].
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let mut expected: Vec<Vec<JobId>> = Vec::new();
+        let mut ids = Vec::new();
+        for _ in 0..4 {
+            let job = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+            ids.push(job);
+            expected.push(jobs(&s.grant_ready(t0)));
+        }
+        assert_eq!(expected, vec![vec![ids[0]], vec![], vec![], vec![]]);
+
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![ids[1]]);
+        let t2 = t1 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t2)), vec![ids[2]]);
+        let t3 = t2 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t3)), vec![ids[3]]);
+    }
+
+    #[test]
+    fn reservation_promoted_head_competes_by_priority_at_expiry() {
+        // Heavy reservation owner keeps the window while full; at
+        // expiry the promoted queue head (CRITICAL) competes by
+        // priority and wins the freed slot, the heavy job grants at
+        // the next expiry. Ownership transfer at promotion must not
+        // change this ordering.
+        let limits = OutboundLimits {
+            global: vec![WindowLimit::new(2, Duration::from_secs(1))],
+            chat: Vec::new(),
+        };
+        let mut s = scheduler(limits, aging());
+        let t0 = base();
+        let weighted =
+            |scope: OutboundScope, priority: OutboundPriority, weight: u32| OutboundMeta {
+                scope,
+                lane: None,
+                class: OutboundClass::new(0),
+                priority,
+                weight: NonZeroU32::new(weight).unwrap(),
+            };
+        let j1 = fifo(
+            &mut s,
+            weighted(OutboundScope::Chat(OutboundChatKey::id(1)), OutboundPriority::NORMAL, 1),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![j1]);
+        let j2 = fifo(
+            &mut s,
+            weighted(OutboundScope::Chat(OutboundChatKey::id(1)), OutboundPriority::NORMAL, 2),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), Vec::<JobId>::new());
+        let j3 = fifo(
+            &mut s,
+            weighted(OutboundScope::Chat(OutboundChatKey::id(2)), OutboundPriority::CRITICAL, 1),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), Vec::<JobId>::new());
+
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![j3]);
+        let t2 = t1 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t2)), vec![j2]);
+    }
+
+    #[test]
+    fn reservation_succession_with_lane_head_preserves_fifo() {
+        // Lane variant of the succession trace (#373 review): a lane
+        // owner blocks, a lane-less job parks, the lane's next head
+        // arrives after the owner grants. FIFO across the succession
+        // must hold ([a1, a2, b1, b2]); the promoted set is pass-local,
+        // so no stale lane reference can re-park a later lane job
+        // ahead of the parked queue.
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let lane = Some(OutboundLaneKey(7));
+        let a1 = fifo(&mut s, meta(chat.clone(), lane, OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a1]);
+        // Serial lanes hold their lock until completion.
+        s.complete(a1, OutboundCompletion::Success, t0, t0);
+        let a2 = fifo(&mut s, meta(chat.clone(), lane, OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), Vec::<JobId>::new());
+        let b1 = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), Vec::<JobId>::new());
+
+        let t1 = t0 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![a2]);
+        s.complete(a2, OutboundCompletion::Success, t1, t1);
+        let b2 = fifo(&mut s, meta(chat.clone(), lane, OutboundPriority::NORMAL), t1);
+        assert_eq!(jobs(&s.grant_ready(t1)), Vec::<JobId>::new());
+
+        let t2 = t1 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t2)), vec![b1]);
+        s.complete(b1, OutboundCompletion::Success, t2, t2);
+        let t3 = t2 + Duration::from_secs(1);
+        assert_eq!(jobs(&s.grant_ready(t3)), vec![b2]);
     }
 }

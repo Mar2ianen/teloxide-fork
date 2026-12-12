@@ -112,6 +112,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- [**BC**] Drafter backends that edit ordinary previews now reject business
+  edit options and business or ephemeral preview send options at configuration
+  time, including legacy ephemeral fields. To apply those send options only
+  to a final message, set `final_send_options` on a status backend. Native
+  draft options and final-send payloads are unchanged.
 - Drafter segment rotation no longer reopens a stopped preview source.
   Stop wins over an in-flight segment rotation in both preview modes (#352).
 - Redis dialogue reads release the pool connection before deserializing

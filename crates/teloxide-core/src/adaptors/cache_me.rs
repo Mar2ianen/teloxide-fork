@@ -644,9 +644,12 @@ struct CoalescedFetch<F> {
     leader: Option<LeaderGuard>,
     /// Stored across polls while waiting: a `Notified` future created
     /// locally inside `poll` and dropped at `Pending` would deregister
-    /// the waiter and lose the wakeup. Box-pinned, so the field itself
-    /// needs no pin projection.
-    waiter: Option<Pin<Box<dyn Future<Output = ()> + std::marker::Send>>>,
+    /// the waiter and lose the wakeup. The `OwnedNotified` is created
+    /// eagerly while holding the flight lock, so its wakeup counter is
+    /// captured before the leader can finish and fire `notify_waiters`
+    /// (creating it lazily at first poll loses that wakeup forever on
+    /// the leader-error path, where the cell stays empty).
+    waiter: Option<Pin<Box<tokio::sync::futures::OwnedNotified>>>,
 }
 
 impl<F, E> Future for CoalescedFetch<F>
@@ -688,10 +691,19 @@ where
 
             // Not the leader yet: claim leadership, or wait for the
             // current leader without polling our own inner future.
-            let notify = {
+            let mut new_waiter: Option<Pin<Box<tokio::sync::futures::OwnedNotified>>> = None;
+            {
                 let mut flight = this.generation.flight.lock().unwrap_or_else(|p| p.into_inner());
                 match &*flight {
                     None => {
+                        // Recheck the cell under the lock: the previous
+                        // leader may have published and cleared the slot
+                        // between our cell check above and acquiring the
+                        // lock; claiming leadership then would issue a
+                        // redundant request returning an uncached Me.
+                        if let Some(me) = this.generation.me.get() {
+                            return Poll::Ready(Ok(me.clone()));
+                        }
                         let notify = Arc::new(tokio::sync::Notify::new());
                         *flight = Some(Arc::clone(&notify));
                         *this.leader = Some(LeaderGuard {
@@ -702,16 +714,18 @@ where
                         drop(flight);
                         continue;
                     }
-                    Some(current) => Arc::clone(current),
+                    // Capture the wakeup registration eagerly, while
+                    // still holding the lock: `notified_owned` snapshots
+                    // the notify_waiters counter at creation, so a leader
+                    // finishing right after we drop the lock cannot fire
+                    // past us.
+                    Some(current) => {
+                        new_waiter = Some(Box::pin(current.clone().notified_owned()))
+                    }
                 }
             };
-
-            // Register for wakeup before re-checking the cell, so a
-            // leader finishing between the check and the poll cannot be
-            // missed. The `Notified` future is stored across polls (see
-            // the `waiter` field).
             if this.waiter.is_none() {
-                *this.waiter = Some(Box::pin(async move { notify.notified().await }));
+                *this.waiter = new_waiter;
             }
             match this.waiter.as_mut().expect("waiter just created").as_mut().poll(cx) {
                 Poll::Ready(()) => {

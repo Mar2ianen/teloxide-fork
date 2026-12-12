@@ -79,6 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cargo-renamed dependency and cannot be shadowed by a caller-local
   `teloxide` module.
 
+- Outbound request validation now rejects `KeyboardButtonRequestUsers`
+  `max_quantity` values outside the documented 1-10 range (previously only
+  the builder setter asserted it, while the public field and wire decoding
+  bypassed the check). Incoming decoding stays permissive.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

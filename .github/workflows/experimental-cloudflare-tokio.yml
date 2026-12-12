@@ -1,0 +1,65 @@
+name: Experimental Cloudflare Tokio WASM
+
+on:
+  pull_request:
+    branches: [next]
+    paths:
+      - experiments/.gitignore
+      - experiments/cloudflare-tokio/**
+      - .github/workflows/experimental-cloudflare-tokio.yml
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+    working-directory: experiments/cloudflare-tokio
+
+env:
+  CI_RUST: beta-2026-12-05
+  CARGO_INCREMENTAL: 0
+
+jobs:
+  native-and-plain:
+    name: Stock Tokio (native) and plain WASM control
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - run: rustup toolchain install "$CI_RUST" --profile minimal --target wasm32-unknown-unknown
+      - name: Native current-thread and explicit multi-thread
+        run: |
+          cargo "+$CI_RUST" run --locked --manifest-path native/Cargo.toml
+          cargo "+$CI_RUST" run --locked --manifest-path native/Cargo.toml --features multi-thread
+      - name: Compile and execute portable Teloxide auth function
+        run: |
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/plain-target"
+          cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release
+          node plain/probe.cjs "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm"
+
+  workerd-emscripten:
+    name: Emscripten on workerd (runtime and fixture)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - run: bash setup-workers.sh
+      - run: bash build-workers.sh
+      - run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run real workerd, with a controlled outbound Fetch fixture
+        run: node probe-workerd.cjs | tee evidence.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: experimental-workerd-evidence
+          path: experiments/cloudflare-tokio/evidence.json
+          if-no-files-found: error

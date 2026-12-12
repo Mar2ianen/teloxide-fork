@@ -1,0 +1,8 @@
+/build/
+/.dev.vars
+/.wrangler/
+/node_modules/
+/target/
+/native/target/
+/plain/target/
+/evidence.json

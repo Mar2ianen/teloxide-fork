@@ -19,8 +19,13 @@ fn transitive_only_derive_fails_with_direct_dependency_diagnostic() {
     // so this stays cheap after the workspace itself has been built).
     let target_dir = manifest_dir.join("../../target");
 
+    // No `--locked`: the fixture lockfile is not committed (any future
+    // dependency bump would silently stale it and fail this test on lock
+    // errors instead of the diagnostic). Resolution is offline against
+    // the local registry cache and writes its lock into the gitignored
+    // fixture directory.
     let output = Command::new(env!("CARGO"))
-        .args(["check", "--offline", "--locked", "--manifest-path"])
+        .args(["check", "--offline", "--manifest-path"])
         .arg(&user_manifest)
         .env("CARGO_TARGET_DIR", &target_dir)
         .output()

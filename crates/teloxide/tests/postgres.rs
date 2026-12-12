@@ -7,25 +7,31 @@ use std::{
     sync::Arc,
 };
 use teloxide::{
-    dispatching::dialogue::{PostgresStorage, PostgresStorageError, Serializer, Storage},
+    dispatching::dialogue::{
+        serializer::Json, PostgresStorage, PostgresStorageError, Serializer, Storage,
+    },
     types::ChatId,
 };
 
 const JSON_TEST_DATABASE_URL: &str =
     "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_json";
 
+// These tests share a database. On an empty fixture, concurrent
+// CREATE TABLE IF NOT EXISTS calls can collide in the PostgreSQL catalog.
+// Serialize only setup, not the dialogue operations or competing pools.
+static JSON_OPEN_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+async fn open_json_storage(max_connections: u32) -> Arc<PostgresStorage<Json>> {
+    let _guard = JSON_OPEN_LOCK.lock().await;
+    PostgresStorage::open(JSON_TEST_DATABASE_URL, max_connections, Json).await.unwrap()
+}
+
 // These examples are meant to run under the CI with the postgres service
 // Were checked locally
 #[tokio::test]
 #[cfg_attr(not(CI_POSTGRES), ignore)]
 async fn test_postgres_json() {
-    let storage = PostgresStorage::open(
-        JSON_TEST_DATABASE_URL,
-        2,
-        teloxide::dispatching::dialogue::serializer::Json,
-    )
-    .await
-    .unwrap();
+    let storage = open_json_storage(2).await;
 
     test_postgres(storage).await;
 }
@@ -115,10 +121,10 @@ where
 #[tokio::test]
 #[cfg_attr(not(CI_POSTGRES), ignore)]
 async fn atomic_across_postgres_pools_preserves_undecodable_row() {
-    use teloxide::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
+    use teloxide::dispatching::dialogue::{AtomicInitError, Dialogue};
 
-    let first = PostgresStorage::open(JSON_TEST_DATABASE_URL, 1, Json).await.unwrap();
-    let second = PostgresStorage::open(JSON_TEST_DATABASE_URL, 1, Json).await.unwrap();
+    let first = open_json_storage(1).await;
+    let second = open_json_storage(1).await;
     let raw = sqlx::postgres::PgPoolOptions::new()
         .max_connections(1)
         .connect(JSON_TEST_DATABASE_URL)

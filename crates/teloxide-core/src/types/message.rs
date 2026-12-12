@@ -48,7 +48,7 @@ pub struct Message {
 
     /// Information about the direct messages chat topic that contains the
     /// message
-    pub direct_messages_topic: Option<DirectMessagesTopic>,
+    pub direct_messages_topic: Option<Box<DirectMessagesTopic>>,
 
     /// Sender, empty for messages sent to channels.
     pub from: Option<User>,
@@ -57,7 +57,7 @@ pub struct Message {
     /// channel messages. The supergroup itself for messages from anonymous
     /// group administrators. The linked channel for messages automatically
     /// forwarded to the discussion group
-    pub sender_chat: Option<Chat>,
+    pub sender_chat: Option<Box<Chat>>,
 
     /// Tag or custom title of the sender of the message; for supergroups only.
     pub sender_tag: Option<String>,
@@ -974,16 +974,16 @@ pub struct MessageCommonMetadata {
     pub author_signature: Option<String>,
     pub paid_star_count: Option<u32>,
     pub effect_id: Option<EffectId>,
-    pub forward_origin: Option<MessageOrigin>,
+    pub forward_origin: Option<Box<MessageOrigin>>,
     pub reply_to_message: Option<Box<Message>>,
-    pub external_reply: Option<ExternalReplyInfo>,
-    pub quote: Option<TextQuote>,
-    pub reply_to_story: Option<Story>,
+    pub external_reply: Option<Box<ExternalReplyInfo>>,
+    pub quote: Option<Box<TextQuote>>,
+    pub reply_to_story: Option<Box<Story>>,
     pub reply_to_checklist_task_id: Option<ChecklistTaskId>,
     pub reply_to_poll_option_id: Option<String>,
     pub guest_query_id: Option<String>,
     pub guest_bot_caller_user: Option<User>,
-    pub guest_bot_caller_chat: Option<Chat>,
+    pub guest_bot_caller_chat: Option<Box<Chat>>,
     pub sender_boost_count: Option<u16>,
     #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]
     #[cfg_attr(test, schemars(with = "Option<i64>"))]
@@ -1066,7 +1066,7 @@ pub struct MessageCommon {
     pub effect_id: Option<EffectId>,
 
     /// Information about the original message for forwarded messages
-    pub forward_origin: Option<MessageOrigin>,
+    pub forward_origin: Option<Box<MessageOrigin>>,
 
     /// For replies, the original message. Note that the Message object in this
     /// field will not contain further `reply_to_message` fields even if it
@@ -1075,14 +1075,14 @@ pub struct MessageCommon {
 
     /// Information about the message that is being replied to, which may come
     /// from another chat or forum topic
-    pub external_reply: Option<ExternalReplyInfo>,
+    pub external_reply: Option<Box<ExternalReplyInfo>>,
 
     /// For replies that quote part of the original message, the quoted part of
     /// the message
-    pub quote: Option<TextQuote>,
+    pub quote: Option<Box<TextQuote>>,
 
     /// For replies to a story, the original story
-    pub reply_to_story: Option<Story>,
+    pub reply_to_story: Option<Box<Story>>,
 
     /// Identifier of the specific checklist task that is being replied to
     pub reply_to_checklist_task_id: Option<ChecklistTaskId>,
@@ -1100,7 +1100,7 @@ pub struct MessageCommon {
 
     /// For a message sent by a guest bot, this is the chat whose original
     /// message triggered the bot's response.
-    pub guest_bot_caller_chat: Option<Chat>,
+    pub guest_bot_caller_chat: Option<Box<Chat>>,
 
     /// If the sender of the message boosted the chat, the number of boosts
     /// added by the user
@@ -2171,14 +2171,14 @@ mod getters {
         #[deprecated(since = "0.13.0", note = "use `.sender_chat` field instead")]
         #[must_use]
         pub fn sender_chat(&self) -> Option<&Chat> {
-            self.sender_chat.as_ref()
+            self.sender_chat.as_deref()
         }
 
         #[must_use]
         pub fn forward_origin(&self) -> Option<&MessageOrigin> {
             match &self.kind {
-                Common(MessageCommon { forward_origin, .. }) => forward_origin.as_ref(),
-                Unknown(content) => content.metadata.forward_origin.as_ref(),
+                Common(MessageCommon { forward_origin, .. }) => forward_origin.as_deref(),
+                Unknown(content) => content.metadata.forward_origin.as_deref(),
                 _ => None,
             }
         }
@@ -2186,8 +2186,8 @@ mod getters {
         #[must_use]
         pub fn quote(&self) -> Option<&TextQuote> {
             match &self.kind {
-                Common(MessageCommon { quote, .. }) => quote.as_ref(),
-                Unknown(content) => content.metadata.quote.as_ref(),
+                Common(MessageCommon { quote, .. }) => quote.as_deref(),
+                Unknown(content) => content.metadata.quote.as_deref(),
                 _ => None,
             }
         }
@@ -2195,8 +2195,8 @@ mod getters {
         #[must_use]
         pub fn reply_to_story(&self) -> Option<&Story> {
             match &self.kind {
-                Common(MessageCommon { reply_to_story, .. }) => reply_to_story.as_ref(),
-                Unknown(content) => content.metadata.reply_to_story.as_ref(),
+                Common(MessageCommon { reply_to_story, .. }) => reply_to_story.as_deref(),
+                Unknown(content) => content.metadata.reply_to_story.as_deref(),
                 _ => None,
             }
         }
@@ -3308,8 +3308,8 @@ mod getters {
         #[must_use]
         pub fn external_reply(&self) -> Option<&ExternalReplyInfo> {
             match &self.kind {
-                Common(MessageCommon { external_reply, .. }) => external_reply.as_ref(),
-                Unknown(content) => content.metadata.external_reply.as_ref(),
+                Common(MessageCommon { external_reply, .. }) => external_reply.as_deref(),
+                Unknown(content) => content.metadata.external_reply.as_deref(),
                 _ => None,
             }
         }
@@ -3644,13 +3644,13 @@ impl<'a> MessageUserSources<'a> {
         match kind {
             MessageKind::Common(common) => Self {
                 reply: common.reply_to_message.as_deref(),
-                forward_origin: common.forward_origin.as_ref(),
+                forward_origin: common.forward_origin.as_deref(),
                 media: Some(&common.media_kind),
                 ..Self::default()
             },
             MessageKind::Unknown(content) => Self {
                 reply: content.metadata.reply_to_message.as_deref(),
-                forward_origin: content.metadata.forward_origin.as_ref(),
+                forward_origin: content.metadata.forward_origin.as_deref(),
                 ..Self::default()
             },
             MessageKind::NewChatMembers(message) => {
@@ -4299,7 +4299,7 @@ mod tests {
 
         assert!(message.from.as_ref().unwrap().is_anonymous());
         assert_eq!(message.author_signature().unwrap(), "TITLE2");
-        assert_eq!(message.sender_chat.as_ref().unwrap(), &group);
+        assert_eq!(message.sender_chat.as_deref().unwrap(), &group);
         assert_eq!(&message.chat, &group);
         assert_eq!(message.forward_from_chat().unwrap(), &group);
         assert_eq!(message.forward_author_signature().unwrap(), "TITLE");

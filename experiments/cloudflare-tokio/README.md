@@ -1,10 +1,11 @@
 # Experimental Cloudflare Tokio WASM control
 
-This is a non-production, single-threaded Worker probe, not a WASM port of
-`teloxide::Bot` or `Dispatcher`. The workspace, the patch table and the lock
-are isolated from Teloxide's normal build. No target is set for the root
-workspace. Native control uses registry Tokio with an explicit optional
-`multi-thread` feature, not the Cloudflare fork. No Rayon dependency.
+This is a non-production Worker using the actual Teloxide facade, Bot,
+Telegram update types, command macro, Rich renderer and dptree. It builds
+against an isolated source overlay, so the root workspace, default native
+TLS and production manifests remain unchanged. The Worker runs single-threaded;
+the native runtime control uses unpatched registry Tokio, with explicit
+`multi-thread` opt-in. No Rayon dependency in the Worker.
 
 ## Reproduce
 
@@ -16,16 +17,20 @@ bash setup-workers.sh
 bash build-workers.sh
 npm ci --ignore-scripts --no-audit --no-fund
 node probe-workerd.cjs
+node probe-sqlite.cjs
 # Separate, optional external network checks against example.com:
 node probe-workerd.cjs build/index.js --live-network
 ```
 
 The default run executes the WASM in real local workerd (Miniflare); its
-outbound Fetch barrier and Reqwest JSON/multipart recorder are in-process
-fixtures, not real external HTTP/TLS or Telegram. `--live-network` replaces that barrier with a real, fixed public
+outbound Fetch barrier and Bot API wire recorder are fixtures, not a live
+Telegram bot. The SQLite test uses an actual SQLite-backed Durable Object
+and restarts workerd against the same local state. The experimental CI
+publishes the generated Worker bundle and the two evidence JSON files. `--live-network` replaces that barrier with a real, fixed public
 HTTPS destination and also runs the raw Tokio TCP probe. It does not need
 or send a bot token. The live checks exercise host TLS, not Rustls or
-Reqwest TLS. No Cloudflare deployment is necessary.
+Reqwest TLS. Do not deploy the fixture entrypoint to a production account;
+its outbound Bot API URL and token are deliberately synthetic.
 
 Native and plain WASM controls:
 
@@ -62,16 +67,13 @@ generation, real OAuth, or support for the whole Teloxide workspace.
 
 | Lane | Assertion and limit |
 |---|---|
-| Native baseline / opt-in multi-thread | Same Rust runtime probe with upstream Tokio: task spawning, local `Rc` future, bounded channels, timer, abort and timeout. |
+| Native baseline / opt-in multi-thread | Same runtime probe with upstream Tokio: spawn, local `Rc` future, bounded channels, timer, abort and timeout. |
 | Plain WASM | Execute portable Teloxide auth scope logic in Node; not Workers/Tokio networking. |
-| Emscripten + local workerd | Worker endpoint exercises spawned and local futures, bounded channels, timers, abort and timeout under the hosted event loop. |
-| dptree | Routes one typed fixture and rejects another through real dptree; not a Telegram webhook or full Dispatcher. |
-| Concurrent I/O | Two outbound Fetch calls must reach a controlled service before either receives a reply. This deliberately is not a real Telegram call. |
-| Reqwest WASM backend | Verify JSON encoding and actual FormData field names, filename, MIME, caption and non-UTF-8 bytes against a controlled Fetch service. No Telegram API semantics. |
-| TCP loopback | Three actual concurrent `tokio::net::TcpStream` HTTP requests in workerd, checked by a barrier in a real local Node server. This is not external egress. |
-| Live network | Optional two public HTTPS Fetch calls plus ordinary Tokio TCP/HTTP. No native Reqwest TLS claim. |
-| Bot API | **Not implemented in this slice.** No live `getMe`, webhook, text/Rich, uploads, edits, or callbacks. |
-| Renderer / macros | **Not verified as a combined Teloxide Worker.** The renderer currently depends on `teloxide-core`; proc macros are host-side. |
+| Emscripten + local workerd | Hosted Tokio event loop, cancellable tasks, local futures, timers and channels. |
+| Actual Teloxide | The fixture calls real `Bot::get_me`, processes typed message and callback updates via Teloxide filters and dptree, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
+| SQLite | The Bot fixture persists a success receipt in DO SQLite. Separate probes test exact signed text IDs beyond JS Number precision, BLOB bytes, concurrent revisions and persistence across workerd restarts. Not D1, SQLx or a general-purpose Teloxide dialogue store. |
+| Concurrent network I/O | Controlled Fetch response barrier plus three actual parallel Tokio TCP connections to a loopback HTTP server. |
+| Live network | Optional external TCP and HTTPS checks. No deployed Worker, real bot token or live Telegram calls are part of the test. |
 
 The JSON reports raw/gzip WASM, wall time from initiating local workerd to the
 first response, p50/p95 of 50 dptree fixture HTTP round trips, and (where
@@ -79,40 +81,45 @@ available) Linux workerd process RSS and peak RSS. The cold measurement includes
 the local harness, module loading and first request; memory is whole-process,
 not isolate memory. Neither figure is a production Cloudflare benchmark.
 
-## Local evidence on next `04e326a6`
+## Experimental boundaries
 
-A release build ran on local workerd: runtime and dptree route assertions
-passed; the Fetch and multipart recorder checked the three request bodies;
-three TCP requests reached the loopback server concurrently. Native stock
-Tokio passed with and without `multi-thread`; the 54,181-byte plain WASM
-auth control executed in Node without calling a host stub.
+- `prepare-teloxide.sh` materializes the checked-out source in a separate
+  workspace and applies `teloxide-workers.patch`. The real repo sources are
+  not edited. The patch removes only the Emscripten-incompatible Tokio
+  multi-thread requirement and adapts the Fetch transport. Native still
+  uses its existing Tokio and TLS defaults.
+- On Emscripten poll Bot sends inside a Tokio `LocalSet` (see
+  `src/bot_probe.rs`). The bridge creates and polls JS Fetch values only in
+  an owned local task, returns Rust data to the existing `Send` request
+  future, and aborts the local task on drop. This does not claim parity with
+  the long-lived Dispatcher worker queue. The example resolves `Me` before
+  routing, not per update inside the handler.
+- Workers Fetch owns the HTTPS connection. The adapter retains the native
+  default 17 s request timeout, preserves the timeout signal and drops
+  arbitrary host exception text rather than exposing sensitive URL data.
+  Host proxies, native TLS selection and native TCP client options are not
+  control knobs for this Fetch path.
+- Reqwest's existing FormData implementation supports memory attachments,
+  file IDs and URLs. Filesystem-path and reader uploads are rejected before
+  HTTP with `Unsupported` in this experimental Fetch adapter; they are not
+  silently dropped or buffered. Native upload streaming is unchanged.
+- The streaming dependency in the Emscripten Reqwest overlay is aligned
+  with the Worker SDK's `wasm-streams 0.7.1`; 0.5.0 failed unwind safety
+  checks against the pinned wasm-bindgen.
+- [YouKnow's WASM fork](https://github.com/YouKnow-sys/teloxide/commit/e0ed6e43f6550e4a72bc144fa0e2a0d56cddbc9f)
+  informed the target boundaries. This experiment does not copy its
+  Dispatcher or make the native Teloxide API Cloudflare-specific.
 
-One local run of the Worker: **805,381 bytes raw / 311,459 bytes gzip**,
-**242 ms** launch-to-first-response, **1.86 / 3.56 ms p50/p95** for 50
-fixture round trips, **104,132 KiB** peak whole-process workerd RSS.
-WASM memory declaration: 275 pages (17.19 MiB) initially, not shared.
-The optional external TCP and HTTPS checks were attempted separately;
-both stopped at DNS in this environment. No deployed Worker or live
-Telegram call was verified.
+## Local combined release evidence
 
-## Why the real Teloxide path is separate
+With the pinned stack, the Bot wire fixture and SQLite restart probe both
+passed in the same Worker bundle. The fixture used a single-update Telegram
+wire body as well as a two-update batch, rejected an oversized body and
+checked a controlled Fetch deadline. The receipt persisted before the
+HTTP success response. The separate native compile control confirmed that
+Bot request and download-stream futures still satisfy `Send` on native.
 
-On the original next tree, the facade and storage enable Tokio
-`rt-multi-thread` in normal dependency declarations. Merely lifting those
-in an isolated copy let the minimum facade reach a second blocker:
-Reqwest 0.13.5 chooses its native client on Emscripten, while Hyper-util
-0.1.22 hides `HttpConnector` and `HttpInfo` for `target_family = "wasm"`.
-This is not fixed by omitting the Rustls feature. The empty
-`wasm32-unknown-unknown` target also has no Tokio TCP support.
-
-The Fetch/FormData experiment selects that existing Reqwest implementation
-without touching the root workspace. It does not yet adapt Teloxide's
-requirement for Send futures or thread-backed tasks; retain its per-request
-timeout in the port. Workers host TLS is not a native Rustls connector.
-For local dispatch, [YouKnow's WASM fork](https://github.com/YouKnow-sys/teloxide/commit/e0ed6e43f6550e4a72bc144fa0e2a0d56cddbc9f)
-is useful reference: local futures and memory multipart, not a patch to
-apply blindly. Pass an already resolved `Me` into one-update dispatch;
-do not do a fresh `getMe().expect()` per update or claim equivalent worker
-queue/backpressure. Verify real request paths/payload bytes before trying a
-dedicated live Telegram test bot. Do not blanket-disable Emscripten VFS or
-alter the native API/contracts to get a green WASM build.
+One local run of this bundle: **3,493,405 bytes raw / 1,064,461 gzip**,
+**189 ms** launch-to-first-response, **1.54 / 2.76 ms p50/p95** for 50
+fixture round trips, **136,892 KiB** peak whole-process workerd RSS.
+The measurements are local checks only.

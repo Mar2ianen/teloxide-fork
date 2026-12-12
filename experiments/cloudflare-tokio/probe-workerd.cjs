@@ -18,9 +18,69 @@ const live = process.argv.includes("--live-network");
 let waiting = [];
 let arrivals = 0;
 const transportReceipts = [];
+const botMethods = [];
+const from = { id: 8, is_bot: false, first_name: "Fixture user" };
+const fixtureMe = {
+  id: 7, is_bot: true, first_name: "Fixture bot", username: "fixture_bot",
+  can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: false,
+  needs_inline_query_location: false, can_connect_to_business: false,
+  supports_guest_queries: false, supports_join_request_queries: false, has_topics_enabled: false,
+  allows_users_to_create_topics: false, has_topic_sidebar: false, can_manage_bots: false,
+  has_main_web_app: false,
+};
+const fixtureMessage = { message_id: 73, date: 1760000000, chat: { id: 42, type: "private" }, text: "pong" };
+
+async function botApiFixture(request, method) {
+  assert.equal(request.method, "POST");
+  botMethods.push(method);
+  let result;
+  if (method === "SendDocument" || method === "SendPhoto") {
+    const field = method === "SendDocument" ? "document" : "photo";
+    const form = await request.formData();
+    assert.equal(form.get("chat_id"), "42");
+    const reference = form.get(field);
+    assert.match(reference, /^attach:\/\//);
+    const key = reference.slice("attach://".length);
+    assert.deepEqual([...form.keys()].sort(), ["chat_id", field, key].sort());
+    const attachment = form.get(key);
+    assert.equal(attachment.name, field === "document" ? "fixture.bin" : "fixture.jpg");
+    assert.deepEqual(Buffer.from(await attachment.arrayBuffer()), Buffer.from([0, 128, 255, ...Buffer.from("payload")]));
+    result = fixtureMessage;
+  } else if (method === "EditMessageText") {
+    const form = await request.formData();
+    assert.deepEqual(Object.fromEntries(form), {
+      chat_id: "42", message_id: "73", text: "<b>x</b>&lt;&amp;", parse_mode: "HTML",
+    });
+    result = fixtureMessage;
+  } else {
+    const expected = {
+      GetMe: [{}, fixtureMe],
+      SendMessage: [{ chat_id: 42, text: "pong" }, fixtureMessage],
+      AnswerCallbackQuery: [{ callback_query_id: "fixture-callback" }, true],
+    }[method];
+    assert(expected, `Unexpected Telegram method ${method}`);
+    assert.deepEqual(await request.json(), expected[0]);
+    result = expected[1];
+  }
+  return Response.json({ ok: true, result });
+}
+
 async function outboundFixture(request) {
   const url = new URL(request.url);
+  if (url.origin === "https://telorite-probe.invalid" && url.pathname.startsWith("/botfixture/")) {
+    const method = url.pathname.slice("/botfixture/".length);
+    try {
+      return await botApiFixture(request, method);
+    } catch (error) {
+      console.error("Bot API fixture assertion:", method, error);
+      throw error;
+    }
+  }
   if (url.origin === "https://telorite-probe.invalid") {
+    if (url.pathname === "/controlled-timeout") {
+      assert.equal(request.method, "GET");
+      return new Promise((reply) => setTimeout(() => reply(new Response("too late")), 300));
+    }
     assert.equal(request.method, "POST");
     const name = url.pathname.slice(1);
     if (name === "json") {
@@ -79,9 +139,15 @@ async function startWorker(loopbackPort) {
         name: "telorite-cloudflare-tokio-probe",
         compatibilityDate: "2026-09-02",
         compatibilityFlags: ["new_module_registry"],
-        ...(loopbackPort ? { env: {
-          PROBE_LOOPBACK_PORT: { type: "text", value: String(loopbackPort) },
-        } } : {}),
+        env: {
+          PROBE_SQLITE: {
+            type: "durable-object", worker: "telorite-cloudflare-tokio-probe", exportName: "SqliteProbe",
+          },
+          ...(loopbackPort ? {
+            PROBE_LOOPBACK_PORT: { type: "text", value: String(loopbackPort) },
+          } : {}),
+        },
+        exports: { SqliteProbe: { type: "durable-object", storage: "sqlite" } },
         manifest: { mainModule: require("node:path").basename(entry), modulesRoot: root, modules },
       },
       ...(live ? {} : { dev: { outboundService: { type: "fetcher", handler: outboundFixture } } }),
@@ -176,9 +242,34 @@ async function procMemory() {
       const [https] = await request("/probe/https");
       assert.deepEqual(https.statuses, [200, 200]);
       assert.equal(arrivals, 2, "both Fetch requests hit the controlled outbound service");
+      const updates = JSON.stringify([
+        { update_id: 1, message: { ...fixtureMessage, text: "/ping@fixture_bot", from } },
+        { update_id: 2, callback_query: {
+          id: "fixture-callback", from, inline_message_id: "fixture-inline", chat_instance: "fixture-chat", data: "fixture",
+        } },
+      ]);
+      const dispatchFixture = (body) => mf.dispatchFetch("http://localhost/probe/teloxide-fixture", {
+        method: "POST",
+        headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) },
+        body,
+        signal: AbortSignal.timeout(15000),
+      });
+      const bot = await dispatchFixture(updates);
+      const result = await bot.text();
+      assert.equal(bot.status, 200, result);
+      assert.deepEqual(JSON.parse(result), { bot_id: 7, dispatched: 2, sqlite_revision: 1 });
+      assert.deepEqual(botMethods, ["GetMe", "SendMessage", "EditMessageText", "SendDocument", "SendPhoto", "AnswerCallbackQuery"]);
+      const one = await dispatchFixture(JSON.stringify(JSON.parse(updates)[1]));
+      const oneBody = await one.text();
+      assert.equal(one.status, 200, oneBody);
+      assert.deepEqual(JSON.parse(oneBody), { bot_id: 7, dispatched: 1, sqlite_revision: 2 });
+      assert.deepEqual(botMethods.slice(6), ["GetMe", "AnswerCallbackQuery"]);
+      assert.equal((await dispatchFixture("x".repeat(8193))).status, 413);
+      assert.equal(botMethods.length, 8);
       const [transport] = await request("/probe/fetch-fixture");
       assert.deepEqual(transport, ["json", "document", "photo"]);
       assert.deepEqual(transportReceipts, transport);
+
       const tcp = await Promise.all(Array.from({ length: 3 }, () => request("/probe/tcp")));
       assert(tcp.every(([reply]) => reply.http_reply_bytes > 0));
       assert.deepEqual(tcpArrivals, [["HEAD", "/"], ["HEAD", "/"], ["HEAD", "/"]]);

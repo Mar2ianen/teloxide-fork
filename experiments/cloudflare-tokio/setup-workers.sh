@@ -22,7 +22,8 @@ test -z "$(git -C "$workers/wasm-bindgen" status --porcelain)"
 # Refuse to use unverified upstream bytes. This patch is experimental and
 # only changes target selection; the production lock and Reqwest are untouched.
 reqwest="$tooling/reqwest-0.13.5"
-if [[ ! -e "$reqwest" ]]; then
+reqwest_stamp=$(sha256sum <"$probe/adapt-reqwest.py")
+if [[ ! -f "$reqwest/.patch-stamp" ]] || [[ "$(cat "$reqwest/.patch-stamp")" != "$reqwest_stamp" ]]; then
     download=$(mktemp -d "$tooling/reqwest.XXXXXX")
     trap 'rm -rf -- "$download"' EXIT
     curl -fsSL https://static.crates.io/crates/reqwest/reqwest-0.13.5.crate -o "$download/source.crate"
@@ -30,8 +31,13 @@ if [[ ! -e "$reqwest" ]]; then
         16a1cfa75cc186dd73d5818e510e042e40927bccc9c236b061cea97e1eb08029 | sha256sum --check)
     tar -xzf "$download/source.crate" -C "$download"
     python3 "$probe/adapt-reqwest.py" "$download/reqwest-0.13.5"
+    printf '%s\n' "$reqwest_stamp" >"$download/reqwest-0.13.5/.patch-stamp"
+    if [[ -e "$reqwest" ]]; then
+        mv "$reqwest" "$download/previous-reqwest"
+    fi
     mv "$download/reqwest-0.13.5" "$reqwest"
 fi
+bash "$probe/prepare-teloxide.sh"
 rustup toolchain install "$rust" --profile minimal --target wasm32-unknown-emscripten
 rustc "+$rust" -vV | grep -Fx "commit-hash: a9eafdc7106a5e2d17095497c92f01f0de02a1d9"
 cargo "+$rust" build --locked --manifest-path "$workers/Cargo.toml" --target-dir "$tooling/host-target" --package worker-build

@@ -54,5 +54,13 @@ pub async fn exercise() -> Result<Response> {
             .map_err(request_error)?;
         receipts.push(receipt.received);
     }
+    let deadline = client
+        .get(format!("{DESTINATION}/controlled-timeout"))
+        .timeout(Duration::from_millis(25))
+        .send()
+        .await;
+    if !matches!(deadline, Err(error) if error.is_timeout()) {
+        return Response::error("Expected a Fetch timeout", 500);
+    }
     Response::from_json(&receipts)
 }

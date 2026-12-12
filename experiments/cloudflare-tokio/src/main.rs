@@ -1,5 +1,7 @@
 //! Runtime and routing control, not a Telegram SDK or a production webhook.
 mod fetch_probe;
+mod bot_probe;
+mod sqlite_probe;
 mod runtime;
 
 use std::{net::Ipv4Addr, ops::ControlFlow, time::Duration};
@@ -28,6 +30,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         }
         (Method::Get, "/probe/dispatch") => dispatch_probe().await,
         (Method::Get, "/probe/fetch-fixture") => fetch_probe::exercise().await,
+        (Method::Post, "/probe/teloxide-fixture") => bot_probe::exercise(req, env).await,
+        (Method::Get | Method::Post, "/probe/sqlite") => sqlite_probe::exercise(req, env).await,
         (Method::Get, "/probe/tcp") => tcp_probe(env).await,
         (Method::Get, "/probe/https") => https_probe().await,
         _ => Response::error("Unknown probe", 404),

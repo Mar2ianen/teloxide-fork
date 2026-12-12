@@ -355,6 +355,7 @@ dependencies = [
  "sha2",
  "teloxide",
  "teloxide-auth",
+ "teloxide-statistics",
  "teloxide-storage",
  "tokio",
 ]
@@ -2071,6 +2072,15 @@ name = "teloxide-renderer"
 version = "0.1.0"
 dependencies = [
  "teloxide-core",
+]
+
+[[package]]
+name = "teloxide-statistics"
+version = "0.2.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "teloxide-storage",
 ]
 
 [[package]]

@@ -56,10 +56,19 @@ jobs:
       - run: bash setup-workers.sh
       - run: bash build-workers.sh
       - run: npm ci --ignore-scripts --no-audit --no-fund
-      - name: Run real workerd, with a controlled outbound Fetch fixture
+      - name: Run real workerd with a controlled Bot API fixture
         run: node probe-workerd.cjs | tee evidence.json
+      - name: Verify SQLite-backed Durable Object persistence
+        run: node probe-sqlite.cjs | tee sqlite-evidence.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: experimental-workerd-evidence
-          path: experiments/cloudflare-tokio/evidence.json
+          path: |
+            experiments/cloudflare-tokio/evidence.json
+            experiments/cloudflare-tokio/sqlite-evidence.json
+          if-no-files-found: error
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: experimental-worker-bundle
+          path: experiments/cloudflare-tokio/build/
           if-no-files-found: error

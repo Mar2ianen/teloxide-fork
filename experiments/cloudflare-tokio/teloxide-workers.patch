@@ -1,0 +1,571 @@
+--- a/crates/teloxide/Cargo.toml
++++ b/crates/teloxide/Cargo.toml
+@@ -130,7 +130,6 @@
+
+ dptree = "0.5.1"
+
+-tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
+ tokio-stream = "0.1.8"
+
+ url = "2.2.2"
+@@ -150,6 +149,12 @@
+ ], optional = true }
+ tracing = { version = "0.1", optional = true }
+ jiff = { version = "0.2", optional = true }
++
++[target.'cfg(not(target_os = "emscripten"))'.dependencies]
++tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
++
++[target.'cfg(target_os = "emscripten")'.dependencies]
++tokio = { version = "1.39", features = ["fs", "rt"] }
+
+ [dev-dependencies]
+ # Serializer/sqlx crates moved to teloxide-storage; tests still use them directly.
+--- a/crates/teloxide-core/src/bot/download.rs
++++ b/crates/teloxide-core/src/bot/download.rs
+@@ -1,7 +1,11 @@
+ use std::path::Path;
+
+ use bytes::Bytes;
+-use futures::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
++use futures::StreamExt;
++#[cfg(not(target_os = "emscripten"))]
++use futures::{future::BoxFuture, stream::BoxStream};
++#[cfg(target_os = "emscripten")]
++use futures::{future::LocalBoxFuture as BoxFuture, stream::LocalBoxStream as BoxStream};
+
+ use tokio::{
+     fs::File,
+@@ -27,17 +31,16 @@
+         destination: &'dst mut (dyn AsyncWrite + Unpin + Send),
+     ) -> Self::Fut<'dst> {
+         if is_local_download(&self.api_url, Path::new(path)) {
+-            return copy_file(path, destination).boxed();
++            return Box::pin(copy_file(path, destination));
+         }
+
+-        net::download_file(
++        Box::pin(net::download_file(
+             &self.client,
+             reqwest::Url::clone(&*self.api_url),
+             &self.token,
+             path,
+             destination,
+-        )
+-        .boxed()
++        ))
+     }
+
+     type StreamErr = reqwest::Error;
+@@ -45,14 +48,13 @@
+     type Stream = BoxStream<'static, Result<Bytes, Self::StreamErr>>;
+
+     fn download_file_stream(&self, path: &str) -> Self::Stream {
+-        net::download_file_stream(
++        Box::pin(net::download_file_stream(
+             &self.client,
+             reqwest::Url::clone(&*self.api_url),
+             &self.token,
+             path,
+         )
+-        .map(|res| res.map_err(crate::errors::hide_token))
+-        .boxed()
++        .map(|res| res.map_err(crate::errors::hide_token)))
+     }
+ }
+
+--- a/crates/teloxide-core/src/net/download.rs
++++ b/crates/teloxide-core/src/net/download.rs
+@@ -3,13 +3,27 @@
+ use bytes::Bytes;
+ use futures::{
+     future::{ready, Either},
+-    stream::{once, unfold},
++    stream::once,
+     FutureExt, Stream, StreamExt,
+ };
++#[cfg(not(target_os = "emscripten"))]
++use futures::stream::unfold;
+ use reqwest::{Client, Response, Url};
+ use tokio::io::{AsyncWrite, AsyncWriteExt};
+
+ use crate::{errors::DownloadError, net::file_url};
++
++/// A native download is Send. A Workers Fetch download is tied to its Worker.
++#[doc(hidden)]
++#[cfg(not(target_os = "emscripten"))]
++pub trait DownloadSend: Send {}
++#[cfg(not(target_os = "emscripten"))]
++impl<T: Send + ?Sized> DownloadSend for T {}
++#[doc(hidden)]
++#[cfg(target_os = "emscripten")]
++pub trait DownloadSend {}
++#[cfg(target_os = "emscripten")]
++impl<T: ?Sized> DownloadSend for T {}
+
+ /// A trait for downloading files from Telegram.
+ pub trait Download {
+@@ -17,7 +31,7 @@
+     type Err<'dst>;
+
+     /// A future returned from [`download_file`](Self::download_file).
+-    type Fut<'dst>: Future<Output = Result<(), Self::Err<'dst>>> + Send;
++    type Fut<'dst>: Future<Output = Result<(), Self::Err<'dst>>> + DownloadSend;
+
+     // NOTE: We currently only allow borrowing `dst` in the future,
+     //       however we could also allow borrowing `self` or `path`.
+@@ -68,7 +82,7 @@
+     /// A stream returned from [`download_file_stream`].
+     ///
+     ///[`download_file_stream`]: (Self::download_file_stream)
+-    type Stream: Stream<Item = Result<Bytes, Self::StreamErr>> + Send;
++    type Stream: Stream<Item = Result<Bytes, Self::StreamErr>> + DownloadSend;
+
+     /// Download a file from Telegram as [`Stream`].
+     ///
+@@ -99,6 +113,19 @@
+ where
+     D: ?Sized + AsyncWrite + Unpin,
+ {
++    #[cfg(target_os = "emscripten")]
++    {
++        let chunks = download_file_stream(client, api_url, token, path);
++        return async move {
++            let mut chunks = std::pin::pin!(chunks);
++            while let Some(chunk) = chunks.next().await {
++                dst.write_all(&chunk?).await.map_err(Arc::new)?;
++            }
++            Ok(())
++        };
++    }
++
++    #[cfg(not(target_os = "emscripten"))]
+     client.get(file_url(api_url, token, path)).send().then(move |r| async move {
+         let mut res = r?.error_for_status()?;
+
+@@ -121,8 +148,12 @@
+     token: &str,
+     path: &str,
+ ) -> impl Stream<Item = reqwest::Result<Bytes>> + 'static {
+-    client.get(file_url(api_url, token, path)).send().into_stream().flat_map(|res| {
++    let request = super::with_default_timeout(client.get(file_url(api_url, token, path)));
++    request.send().into_stream().flat_map(|res| {
+         match res.and_then(Response::error_for_status) {
++            #[cfg(target_os = "emscripten")]
++            Ok(res) => Either::Left(res.bytes_stream()),
++            #[cfg(not(target_os = "emscripten"))]
+             Ok(res) => Either::Left(unfold(res, |mut res| async {
+                 match res.chunk().await {
+                     Err(err) => Some((Err(err), res)),
+--- a/crates/teloxide-core/src/net/request.rs
++++ b/crates/teloxide-core/src/net/request.rs
+@@ -45,10 +45,10 @@
+     // [#460]: https://github.com/teloxide/teloxide/issues/460
+     let method_name = method_name.trim_end_matches("Inline");
+
+-    let request = client
++    let builder = client
+         .post(crate::net::method_url(api_url, token, method_name))
+-        .multipart(params)
+-        .build()?;
++        .multipart(params);
++    let request = super::with_default_timeout(builder).build()?;
+
+     // The payload timeout hint is intentionally not applied here: the
+     // client's configured timeout governs (see `Payload::timeout_hint`
+@@ -56,9 +56,8 @@
+     // per-request-deadline policy can be implemented without plumbing
+     // changes through `Bot::execute_*`.
+
+-    let response = client.execute(request).await?;
+-
+-    process_response(response).await
++    let text = execute_for_text(client, request).await?;
++    deserialize_response(text)
+ }
+
+ pub async fn request_json<T>(
+@@ -85,11 +84,11 @@
+     // [#460]: https://github.com/teloxide/teloxide/issues/460
+     let method_name = method_name.trim_end_matches("Inline");
+
+-    let request = client
++    let builder = client
+         .post(crate::net::method_url(api_url, token, method_name))
+         .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
+-        .body(params)
+-        .build()?;
++        .body(params);
++    let request = super::with_default_timeout(builder).build()?;
+
+     // The payload timeout hint is intentionally not applied here: the
+     // client's configured timeout governs (see `Payload::timeout_hint`
+@@ -97,22 +96,50 @@
+     // per-request-deadline policy can be implemented without plumbing
+     // changes through `Bot::execute_*`.
+
+-    let response = client.execute(request).await?;
+-
+-    process_response(response).await
+-}
+-
+-async fn process_response<T>(response: Response) -> ResponseResult<T>
+-where
+-    T: DeserializeOwned + 'static,
+-{
++    let text = execute_for_text(client, request).await?;
++    deserialize_response(text)
++}
++
++#[cfg(not(target_os = "emscripten"))]
++async fn execute_for_text(client: &Client, request: reqwest::Request) -> ResponseResult<String> {
++    response_text(client.execute(request).await?).await
++}
++
++#[cfg(target_os = "emscripten")]
++async fn execute_for_text(client: &Client, request: reqwest::Request) -> ResponseResult<String> {
++    // All JS values are created and polled in the Worker LocalSet. Only pure
++    // Rust request data crosses into the task, and only a String/error comes out.
++    // Request/Requester keep their existing Send-future contracts.
++    struct CancelOnDrop(tokio::task::AbortHandle);
++    impl Drop for CancelOnDrop {
++        fn drop(&mut self) {
++            self.0.abort();
++        }
++    }
++
++    let timeout = request.timeout().copied().unwrap_or(Duration::from_secs(17));
++    let client = client.clone();
++    let task = tokio::task::spawn_local(async move {
++        tokio::time::timeout(timeout, async {
++            response_text(client.execute(request).await?).await
++        })
++        .await
++        .map_err(|_| RequestError::from(reqwest::workers_timeout()))?
++    });
++    let _cancel = CancelOnDrop(task.abort_handle());
++    task.await.map_err(|_| {
++        RequestError::Io(Arc::new(std::io::Error::new(
++            std::io::ErrorKind::Interrupted,
++            "Worker Fetch task interrupted",
++        )))
++    })?
++}
++
++async fn response_text(response: Response) -> ResponseResult<String> {
+     if response.status().is_server_error() {
+         tokio::time::sleep(DELAY_ON_SERVER_ERROR).await;
+     }
+-
+-    let text = response.text().await?;
+-
+-    deserialize_response(text)
++    Ok(response.text().await?)
+ }
+
+ fn deserialize_response<T>(text: String) -> Result<T, RequestError>
+--- a/crates/teloxide-core/src/net.rs
++++ b/crates/teloxide-core/src/net.rs
+@@ -1,5 +1,6 @@
+ //! Network-specific API.
+
++#[cfg(not(target_os = "emscripten"))]
+ use std::time::Duration;
+
+ pub use self::download::{download_file, download_file_stream, Download};
+@@ -34,6 +35,7 @@
+ /// ## Panics
+ ///
+ /// If `TELOXIDE_PROXY` exists, but isn't correct url.
++#[cfg(not(target_os = "emscripten"))]
+ #[must_use]
+ pub fn client_from_env() -> reqwest::Client {
+     use reqwest::Proxy;
+@@ -48,6 +50,14 @@
+     }
+     .build()
+     .expect("creating reqwest::Client")
++}
++
++/// Constructs a host-Fetch client on Emscripten. Proxy behavior is provided by
++/// the Worker host, not TELOXIDE_PROXY.
++#[cfg(target_os = "emscripten")]
++#[must_use]
++pub fn client_from_env() -> reqwest::Client {
++    default_reqwest_settings().build().expect("creating reqwest::Client")
+ }
+
+ /// Returns a reqwest client builder with default settings.
+@@ -69,11 +79,25 @@
+ ///    guaranteed to work over long time durations.
+ ///
+ /// [issue 223]: https://github.com/teloxide/teloxide/issues/223
++#[cfg(not(target_os = "emscripten"))]
+ pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
+     reqwest::Client::builder()
+         .connect_timeout(Duration::from_secs(5))
+         .timeout(Duration::from_secs(17))
+         .tcp_nodelay(true)
++}
++
++/// Creates a host-Fetch client builder. The timeout is set on each request.
++#[cfg(target_os = "emscripten")]
++pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
++    reqwest::Client::builder()
++}
++
++/// Use the same timeout as the native default for Emscripten Fetch requests.
++fn with_default_timeout(builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
++    #[cfg(target_os = "emscripten")]
++    let builder = builder.timeout(std::time::Duration::from_secs(17));
++    builder
+ }
+
+ /// Creates URL for making HTTPS requests. See the [Telegram documentation].
+--- a/crates/teloxide-core/src/serde_multipart/mod.rs
++++ b/crates/teloxide-core/src/serde_multipart/mod.rs
+@@ -32,7 +32,7 @@
+ {
+     let form = val.serialize(MultipartSerializer::new())?;
+     let attachments = collect_attachments(|visit| val.move_files(visit));
+-    Ok(append_attachments(form, attachments))
++    finish_form(form, attachments)
+ }
+
+ /// Serializes given value into [`Form`].
+@@ -44,7 +44,7 @@
+ {
+     let form = val.serialize(MultipartSerializer::new())?;
+     let attachments = collect_attachments(|visit| val.copy_files(visit));
+-    Ok(append_attachments(form, attachments))
++    finish_form(form, attachments)
+ }
+
+ fn collect_attachments<F>(traverse: F) -> Vec<InputFile>
+@@ -64,6 +64,23 @@
+     attachments
+ }
+
++fn finish_form(form: Form, attachments: Vec<InputFile>) -> Result<impl Future<Output = Form>, Error> {
++    #[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten")))]
++    {
++        let mut form = form;
++        for file in attachments {
++            let id = file.id().to_owned();
++            if let Some(part) = file.into_fetch_part()? {
++                form = form.part(id, part);
++            }
++        }
++        Ok(std::future::ready(form))
++    }
++    #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
++    Ok(append_attachments(form, attachments))
++}
++
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ async fn append_attachments(mut form: Form, attachments: Vec<InputFile>) -> Form {
+     for file in attachments {
+         let id = file.id().to_owned();
+--- a/crates/teloxide-core/src/types/input_file.rs
++++ b/crates/teloxide-core/src/types/input_file.rs
+@@ -1,22 +1,27 @@
+-use bytes::{Bytes, BytesMut};
+-use futures::{
+-    future::{ready, Either},
+-    stream,
+-};
++#[cfg(not(target_os = "emscripten"))]
++use bytes::Bytes;
+ use once_cell::sync::OnceCell;
+-use rc_box::ArcBox;
+-use reqwest::{multipart::Part, Body};
++use reqwest::multipart::Part;
+ use serde::{de, Deserialize, Deserializer, Serialize};
++use std::{borrow::Cow, fmt, io, mem, path::PathBuf, sync::Arc};
+ use takecell::TakeCell;
+-use tokio::{
+-    io::{AsyncRead, AsyncReadExt, ReadBuf},
+-    sync::watch,
+-};
+-use tokio_util::codec::{Decoder, FramedRead};
+-
+-use std::{
+-    borrow::Cow, convert::Infallible, fmt, future::Future, io, iter, mem, path::PathBuf, pin::Pin,
+-    sync::Arc, task,
++use tokio::io::AsyncRead;
++
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
++use {
++    bytes::BytesMut,
++    futures::{
++        future::{ready, Either},
++        stream,
++    },
++    rc_box::ArcBox,
++    reqwest::Body,
++    std::{convert::Infallible, future::Future, iter, pin::Pin, task},
++    tokio::{
++        io::{AsyncReadExt, ReadBuf},
++        sync::watch,
++    },
++    tokio_util::codec::{Decoder, FramedRead},
+ };
+
+ use crate::types::{self, InputSticker};
+@@ -158,6 +163,9 @@
+     }
+
+     /// Creates an `InputFile` from a file path.
++    ///
++    /// The WebAssembly Fetch transport does not support path uploads. Sending
++    /// one fails before issuing an HTTP request; use [`Self::memory`] instead.
+     pub fn file(path: impl Into<PathBuf>) -> Self {
+         Self::new(File(path.into()))
+     }
+@@ -177,6 +185,9 @@
+     ///
+     /// Note: in some cases (e.g. sending the same `InputFile` multiple times)
+     /// this may read the whole `impl AsyncRead` into memory.
++    ///
++    /// The WebAssembly Fetch transport does not support reader uploads. Sending
++    /// one fails without polling the reader; use [`Self::memory`] instead.
+     pub fn read(it: impl AsyncRead + Send + Unpin + 'static) -> Self {
+         Self::new(Read(Read::new(Arc::new(TakeCell::new(it)))))
+     }
+@@ -328,6 +339,7 @@
+
+ // internal api
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ impl InputFile {
+     pub(crate) fn into_part(mut self) -> Option<impl Future<Output = Part>> {
+         let filename = self.take_or_guess_filename();
+@@ -365,14 +377,32 @@
+     }
+ }
+
++#[cfg(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten")))]
++impl InputFile {
++    pub(crate) fn into_fetch_part(mut self) -> io::Result<Option<Part>> {
++        let filename = self.take_or_guess_filename();
++        match self.inner {
++            // These sources were serialized as direct values, not attach references.
++            Url(_) | FileId(_) => Ok(None),
++            Bytes(data) => Ok(Some(Part::stream(data).file_name(filename))),
++            File(_) | Read(_) => Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "the WebAssembly Fetch transport requires InputFile::memory for uploads",
++            )),
++        }
++    }
++}
++
+ /// Adaptor for `AsyncRead` that allows cloning and converting to
+ /// `multipart/form-data`.
+ #[derive(Clone)]
+ struct Read {
+     inner: Arc<TakeCell<dyn AsyncRead + Send + Unpin>>,
++    #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+     outcome: Arc<watch::Sender<Option<SharedReadOutcome>>>,
+ }
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ #[derive(Clone)]
+ enum SharedReadOutcome {
+     Ready(Arc<Vec<Bytes>>),
+@@ -382,8 +412,10 @@
+
+ /// The sole owner of the reader must publish an outcome even if dropped
+ /// mid-read.
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ struct PublishReadOutcome<'a>(Option<&'a watch::Sender<Option<SharedReadOutcome>>>);
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ impl PublishReadOutcome<'_> {
+     fn finish(mut self, outcome: SharedReadOutcome) {
+         if let Some(sender) = self.0.take() {
+@@ -392,6 +424,7 @@
+     }
+ }
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ impl Drop for PublishReadOutcome<'_> {
+     fn drop(&mut self) {
+         if let Some(sender) = self.0 {
+@@ -402,11 +435,20 @@
+
+ impl Read {
+     fn new(it: Arc<TakeCell<dyn AsyncRead + Send + Unpin>>) -> Self {
++        #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+         let (tx, _) = watch::channel(None);
+
+-        Self { inner: it, outcome: Arc::new(tx) }
+-    }
+-
++        Self {
++            inner: it,
++            #[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
++            outcome: Arc::new(tx),
++        }
++    }
++
++}
++
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
++impl Read {
+     pub(crate) async fn into_part(mut self, filename: Cow<'static, str>) -> Part {
+         let exclusive = ArcBox::<TakeCell<dyn AsyncRead + Send + Unpin>>::try_from(self.inner);
+         self.inner = match exclusive {
+@@ -486,8 +528,10 @@
+ }
+
+ /// Wrapper over an `ArcBox` that implements `AsyncRead`.
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ struct ExclusiveArcAsyncRead(ArcBox<TakeCell<dyn AsyncRead + Send + Unpin>>);
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ impl AsyncRead for ExclusiveArcAsyncRead {
+     fn poll_read(
+         self: Pin<&mut Self>,
+@@ -500,8 +544,10 @@
+     }
+ }
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ struct BytesDecoder;
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ impl Decoder for BytesDecoder {
+     type Item = Bytes;
+     type Error = io::Error;
+@@ -577,6 +623,7 @@
+     }
+ }
+
++#[cfg(not(all(target_arch = "wasm32", any(target_os = "unknown", target_os = "none", target_os = "emscripten"))))]
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+--- a/crates/teloxide-storage/Cargo.toml
++++ b/crates/teloxide-storage/Cargo.toml
+@@ -79,7 +79,6 @@
+ serde_json = "1.0"
+ futures = "0.3.15"
+ thiserror = "2.0.11"
+-tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
+ log = "0.4"
+
+ sqlx = { version = "0.9", optional = true, default-features = false, features = ["macros"] }
+@@ -93,6 +92,12 @@
+ # workspace MSRV on this branch). Pinned via the turso-storage feature.
+ roaring = { version = "=0.11.3", optional = true }
+
++[target.'cfg(not(target_os = "emscripten"))'.dependencies]
++tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
++
++[target.'cfg(target_os = "emscripten")'.dependencies]
++tokio = { version = "1.39", features = ["sync", "rt", "macros", "time"] }
++
+ [dev-dependencies]
+ tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
+ criterion = { version = "0.8", features = ["async_tokio"] }

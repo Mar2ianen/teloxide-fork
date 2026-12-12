@@ -26,7 +26,28 @@ async fn main() {
     v2_inmem_cas_and_lease().await;
     v2_sqlite_persistence().await;
     oauth_full_flow().await;
+    statistics_storage_smoke().await;
     println!("storage-v2 downstream fixture: OK");
+}
+
+/// teloxide-statistics stateful layer (D3 monorepo member) over
+/// teloxide-storage V2: exactly-once ingestion + duplicate detection.
+async fn statistics_storage_smoke() {
+    use teloxide_statistics::storage::{DayBoundary, IngestOutcome, MessageEvent, StatsStore};
+
+    let store = StatsStore::new(
+        InMemKvStorage::new(),
+        Scope::new("stats-fixture").unwrap(),
+        DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
+    );
+    let event = MessageEvent {
+        source_id: "7".to_string(),
+        author_id: 42,
+        unix_seconds: 1_700_000_100,
+        eligible: true,
+    };
+    assert_eq!(store.ingest_message(&event).await.unwrap(), IngestOutcome::Applied);
+    assert_eq!(store.ingest_message(&event).await.unwrap(), IngestOutcome::Duplicate);
 }
 
 async fn legacy_dialogue_facade() {

@@ -673,6 +673,16 @@ impl InputFileLike for InputFile {
     }
 }
 
+impl<T: InputFileLike> InputFileLike for Box<T> {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        (**self).copy_into(only_attachments, into);
+    }
+
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        (**self).move_into(only_attachments, into);
+    }
+}
+
 impl<T> InputFileLike for Option<T>
 where
     T: InputFileLike,

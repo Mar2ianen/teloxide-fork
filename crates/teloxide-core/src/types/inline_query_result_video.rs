@@ -74,7 +74,7 @@ pub struct InlineQueryResultVideo {
     ///
     /// [`InlineQueryResultVideo`]:
     /// crate::types::InlineQueryResultVideo
-    pub input_message_content: Option<InputMessageContent>,
+    pub input_message_content: Option<Box<InputMessageContent>>,
 }
 
 impl InlineQueryResultVideo {
@@ -203,7 +203,7 @@ impl InlineQueryResultVideo {
 
     #[must_use]
     pub fn input_message_content(mut self, val: InputMessageContent) -> Self {
-        self.input_message_content = Some(val);
+        self.input_message_content = Some(Box::new(val));
         self
     }
 }

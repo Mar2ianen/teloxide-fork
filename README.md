@@ -1,31 +1,19 @@
-**English** · [Русский](README.ru.md)
+# teloxide
 
-<div align="center">
-  <img src="https://github.com/Mar2ianen/teloxide-fork/blob/master/media/teloxide-logo.png?raw=true" width="250"/>
-  <h1><code>teloxide</code></h1>
-  <a href="https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml">
-    <img src="https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml/badge.svg?branch=master">
-  </a>
-  <a href="https://core.telegram.org/bots/api">
-    <img src="https://img.shields.io/badge/API%20coverage-Bot%20API%2010.5%20core-yellowgreen.svg">
-  </a>
-  <a href="https://t.me/teloxide">
-    <img src="https://img.shields.io/badge/support-t.me%2Fteloxide-blueviolet">
-  </a>
-  <a href="https://devpod.sh/open#https://github.com/Mar2ianen/teloxide-fork">
-    <img src="https://img.shields.io/badge/Open_in-DevPod-blueviolet">
-  </a>
+**A typed Rust framework for Telegram bots.** The Telorite-maintained fork
+of [upstream teloxide](https://github.com/teloxide/teloxide) supports polling,
+webhooks, typed commands and pluggable dialogue storage.
 
-  A full-featured framework that empowers you to easily build [Telegram bots](https://telegram.org/blog/bot-revolution) using [Rust](https://www.rust-lang.org/). It handles all the difficult stuff so you can focus only on your business logic.
-</div>
+[Telorite](https://github.com/Telorite) · [CI](https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml) · [Русский](https://github.com/Mar2ianen/teloxide-fork/blob/next/README.ru.md) · [Bot API 10.5 audit](https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/bot-api-10.5/README.md) · [MIT](https://github.com/Mar2ianen/teloxide-fork/blob/next/LICENSE)
 
-This repository is a maintained fork of [`teloxide`](https://github.com/teloxide/teloxide).
-The 0.21.0-rc.1 release candidate introduced Bot API 10.4 support. Bot API
-10.5 is supported in the `next` development line and the `teloxide 0.21.0-rc.2`
-candidate. A separate, core-only `teloxide-core 0.17.0-rc.3` candidate is being
-prepared with checked UTF-16 entity-offset mapping; see the
-[core release notes](docs/releases/core-0.17.0-rc.3.md). Fork-specific runtime
-layers remain opt-in features documented below.
+**Status:** this README follows `next` (Rust 1.94). Bot API 10.5 coverage is
+documented in the audit above. A workspace version or Git tag is not a claim
+that the upstream crates.io package contains this fork's features; use an
+explicitly reviewed fork revision.
+
+For tagged prereleases, see [teloxide 0.21.0-rc.2](https://github.com/Mar2ianen/teloxide-fork/releases/tag/v0.21.0-rc.2)
+and the separate [teloxide-core 0.17.0-rc.3](https://github.com/Mar2ianen/teloxide-fork/releases/tag/core-v0.17.0-rc.3).
+The Git examples below follow `next`, not either release tag.
 
 ## Highlights
 
@@ -83,7 +71,7 @@ parser landmarks, not safe message-segmentation boundaries.
 Enable only the layer an application needs:
 
 ```toml
-teloxide = { version = "0.21.0-rc.2", features = ["macros", "drafter", "rich-text"] }
+teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "732d01bda207c13506a6fbafee644ca8f06d9d53", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The Drafter example requires the feature explicitly:
@@ -178,7 +166,7 @@ never the raw request error or preview payload.
 Changes to `drafter`, `time-rendering` or `rich-text` should be checked with the pinned formatter and with both feature combinations enabled and disabled:
 
 ```bash
-cargo +nightly-2025-06-12 fmt --all -- --check
+cargo +nightly-2026-04-01 fmt --all -- --check
 cargo test -p teloxide --features "drafter,time-rendering"
 cargo test -p teloxide --no-default-features --features drafter --lib
 cargo test -p teloxide --no-default-features --features time-rendering --lib
@@ -190,7 +178,7 @@ cargo check -p teloxide --example drafter --features drafter
 
 Applications consuming the fork must pin the full teloxide commit and refresh their lockfile before publishing a release.
 
-## Setting up your environment
+## Getting started
 
  1. [Download Rust](http://rustup.rs/).
  2. Create a new bot using [@Botfather](https://t.me/botfather) to get a token in the format `123456789:blablabla`.
@@ -220,7 +208,7 @@ $ rustup override set nightly
  5. Run `cargo new my_bot`, enter the directory and put these lines into your `Cargo.toml`:
 ```toml
 [dependencies]
-teloxide = { version = "0.21.0-rc.1", features = ["macros"] }
+teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "732d01bda207c13506a6fbafee644ca8f06d9d53", features = ["macros"] }
 log = "0.4"
 pretty_env_logger = "0.5"
 tokio = { version =  "1.39", features = ["rt-multi-thread", "macros"] }
@@ -230,7 +218,7 @@ The fork-only features are not supplied by the upstream crates.io release. Pin a
 full commit when consuming them from an application:
 
 ```toml
-teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "85c23bfaa59d1d9b927b95d28e63575813718faf", features = ["macros", "drafter", "rich-text"] }
+teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "732d01bda207c13506a6fbafee644ca8f06d9d53", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The `rev` above is an example of a full fork revision, not a floating branch;
@@ -522,3 +510,7 @@ See [2500+ other public repositories using `teloxide` >>](https://github.com/tel
 ## Contributing
 
 See [`CONRIBUTING.md`](CONTRIBUTING.md).
+
+## License
+
+[MIT](https://github.com/Mar2ianen/teloxide-fork/blob/next/LICENSE).

@@ -74,11 +74,46 @@ pub trait IdentityProvider<Proof: ?Sized> {
 
 /// Normalizes a scope string: whitespace-split, deduplicated, sorted,
 /// space-joined. Empty input normalizes to empty (grants nothing).
+///
+/// Written as explicit scans/insertion sort (rather than
+/// `split_whitespace`/`sort_unstable`) so the logic stays inside the
+/// subset the Lean/Aeneas verification harness can extract.
 pub fn normalize_scopes(scopes: &str) -> String {
-    let mut parts: Vec<&str> = scopes.split_whitespace().collect();
-    parts.sort_unstable();
+    let mut parts: Vec<&str> = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut offset = 0usize;
+    for c in scopes.chars() {
+        if c.is_whitespace() {
+            if let Some(st) = start.take() {
+                parts.push(&scopes[st..offset]);
+            }
+        } else if start.is_none() {
+            start = Some(offset);
+        }
+        offset += c.len_utf8();
+    }
+    if let Some(st) = start {
+        parts.push(&scopes[st..]);
+    }
+    // Insertion sort: same total order as sort_unstable for &str.
+    let mut i = 1;
+    while i < parts.len() {
+        let mut j = i;
+        while j > 0 && parts[j - 1] > parts[j] {
+            parts.swap(j - 1, j);
+            j -= 1;
+        }
+        i += 1;
+    }
     parts.dedup();
-    parts.join(" ")
+    let mut out = String::new();
+    for (idx, part) in parts.iter().enumerate() {
+        if idx > 0 {
+            out.push(' ');
+        }
+        out.push_str(part);
+    }
+    out
 }
 
 /// Fail-closed scope check: `required` (a single scope token) must be
@@ -88,7 +123,25 @@ pub fn scope_allows(granted: &str, required: &str) -> bool {
     if required.is_empty() {
         return true;
     }
-    granted.split_whitespace().any(|scope| scope == required)
+    // Manual token scan (see normalize_scopes for why).
+    let mut start: Option<usize> = None;
+    let mut offset = 0usize;
+    for c in granted.chars() {
+        if c.is_whitespace() {
+            if let Some(st) = start.take() {
+                if &granted[st..offset] == required {
+                    return true;
+                }
+            }
+        } else if start.is_none() {
+            start = Some(offset);
+        }
+        offset += c.len_utf8();
+    }
+    match start {
+        Some(st) => &granted[st..] == required,
+        None => false,
+    }
 }
 
 /// Consumer-implemented authorization decision over a [`Principal`].

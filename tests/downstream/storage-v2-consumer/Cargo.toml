@@ -13,6 +13,7 @@ publish = false
 teloxide = { path = "../../../crates/teloxide", default-features = false, features = ["sqlite-storage-nativetls"] }
 teloxide-storage = { path = "../../../crates/teloxide-storage", features = ["sqlite-storage-nativetls"] }
 teloxide-auth = { path = "../../../crates/teloxide-auth", features = ["storage"] }
+teloxide-statistics = { path = "../../../crates/teloxide-statistics", features = ["storage"] }
 tokio = { version = "1.47", features = ["macros", "rt-multi-thread"] }
 sha2 = "0.11"
 base64 = "0.23"

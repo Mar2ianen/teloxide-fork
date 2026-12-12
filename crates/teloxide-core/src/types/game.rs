@@ -38,7 +38,7 @@ pub struct Game {
     /// via [@Botfather].
     ///
     /// [@Botfather]: https://t.me/botfather
-    pub animation: Option<Animation>,
+    pub animation: Option<Box<Animation>>,
 }
 
 impl Game {

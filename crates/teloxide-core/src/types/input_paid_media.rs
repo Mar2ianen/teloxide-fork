@@ -56,8 +56,8 @@ impl InputPaidMedia {
             LivePhoto(InputPaidMediaLivePhoto { media, photo }) => (media, Some(photo), None),
             Video(input_paid_media_video) => (
                 &input_paid_media_video.media,
-                input_paid_media_video.thumbnail.as_ref(),
-                input_paid_media_video.cover.as_ref(),
+                input_paid_media_video.thumbnail.as_deref(),
+                input_paid_media_video.cover.as_deref(),
             ),
         };
 
@@ -73,8 +73,8 @@ impl InputPaidMedia {
             LivePhoto(InputPaidMediaLivePhoto { media, photo }) => (media, Some(photo), None),
             Video(input_paid_media_video) => (
                 &mut input_paid_media_video.media,
-                input_paid_media_video.thumbnail.as_mut(),
-                input_paid_media_video.cover.as_mut(),
+                input_paid_media_video.thumbnail.as_deref_mut(),
+                input_paid_media_video.cover.as_deref_mut(),
             ),
         };
 
@@ -154,14 +154,14 @@ pub struct InputPaidMediaVideo {
     /// <file_attach_name>. [More information on Sending Files »]
     ///
     /// [More information on Sending Files »]: https://core.telegram.org/bots/api#sending-files
-    pub thumbnail: Option<InputFile>,
+    pub thumbnail: Option<Box<InputFile>>,
 
     /// Cover for the video in the message. Pass a file_id to send a file that
     /// exists on the Telegram servers (recommended), pass an HTTP URL for
     /// Telegram to get a file from the Internet, or pass
     /// “attach://<file_attach_name>” to upload a new one using
     /// multipart/form-data under <file_attach_name> name
-    pub cover: Option<InputFile>,
+    pub cover: Option<Box<InputFile>>,
 
     /// Start timestamp for the video in the message
     pub start_timestamp: Option<Seconds>,
@@ -199,12 +199,12 @@ impl InputPaidMediaVideo {
     }
 
     pub fn thumbnail(mut self, val: InputFile) -> Self {
-        self.thumbnail = Some(val);
+        self.thumbnail = Some(Box::new(val));
         self
     }
 
     pub fn cover(mut self, val: InputFile) -> Self {
-        self.cover = Some(val);
+        self.cover = Some(Box::new(val));
         self
     }
 
@@ -284,8 +284,8 @@ mod tests {
 
         let mut video = InputPaidMedia::Video(Box::new(InputPaidMediaVideo {
             media: InputFile::file_id("123456".into()),
-            thumbnail: Some(InputFile::file_id("123456".into())),
-            cover: Some(InputFile::file_id("123456".into())),
+            thumbnail: Some(Box::new(InputFile::file_id("123456".into()))),
+            cover: Some(Box::new(InputFile::file_id("123456".into()))),
             start_timestamp: None,
             width: None,
             height: None,

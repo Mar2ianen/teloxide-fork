@@ -67,7 +67,7 @@ pub struct ChecklistTask {
 
     /// Chat that completed the task; omitted if the task wasn't completed by a
     /// chat
-    pub completed_by_chat: Option<Chat>,
+    pub completed_by_chat: Option<Box<Chat>>,
 
     /// Point in time (Unix timestamp) when the task was completed; 0 if the
     /// task wasn't completed

@@ -77,6 +77,31 @@ fn fixed_cases() -> Vec<String> {
     cases.push(format!("{}:", "a".repeat(127)));
     cases.push(format!(".{}", "a".repeat(127)));
     cases.push("a".repeat(200));
+    // Multibyte byte-length boundaries (bytes != chars): é = 2 bytes,
+    // € = 3 bytes, 😀 = 4 bytes. 127/128/129-byte totals in each width.
+    for (ch, fill) in [('é', 63usize), ('€', 42usize)] {
+        cases.push(ch.to_string().repeat(fill)); // 126 bytes
+        cases.push(format!("{}a", ch.to_string().repeat(fill))); // 127 bytes
+        cases.push(ch.to_string().repeat(fill + 1)); // 128+ bytes
+    }
+    cases.push("é".repeat(64)); // 128 bytes, non-ASCII: invalid either way
+    cases.push(format!("{}_", "é".repeat(63))); // 127 bytes, trailing punct
+    cases.push(format!("_{}a", "é".repeat(63))); // 128 bytes, leading punct
+    cases.push(format!("{}a", "😀".repeat(31))); // 127 bytes
+    cases.push("😀".repeat(32)); // 128 bytes
+    cases.push(format!("{}:", "😀".repeat(31))); // 125 bytes, trailing punct
+    cases
+}
+
+/// Every ASCII scalar alone and at both edges of a valid core.
+fn ascii_sweep_cases() -> Vec<String> {
+    let mut cases = Vec::with_capacity(128 * 3);
+    for code in 0u8..=0x7f {
+        let ch = char::from(code);
+        cases.push(ch.to_string());
+        cases.push(format!("{ch}a"));
+        cases.push(format!("a{ch}"));
+    }
     cases
 }
 
@@ -163,6 +188,7 @@ fn oracle_verdicts(cases: &[String]) -> Vec<bool> {
 #[ignore = "requires the Lean storage oracle binary (TELOXIDE_STORAGE_LEAN_ORACLE)"]
 fn scope_validity_matches_lean_oracle() {
     let mut cases = fixed_cases();
+    cases.extend(ascii_sweep_cases());
     cases.extend(exhaustive_short_cases());
     cases.extend(generated_cases(2_000, 0x5c09_3e11_7a2b_4d6f));
 
@@ -186,9 +212,9 @@ fn scope_validity_matches_lean_oracle() {
         // Preserve a minimized reproducible record under the crate target dir.
         if let Ok(manifest) = std::env::var("CARGO_MANIFEST_DIR") {
             let dir = std::path::Path::new(&manifest).join("target/test-tmp");
-            let _ = std::fs::create_dir_all(&dir);
-            let _ =
-                std::fs::write(dir.join("scope-differential-failures.txt"), format!("{report}\n"));
+            std::fs::create_dir_all(&dir).expect("create failure report dir");
+            std::fs::write(dir.join("scope-differential-failures.txt"), format!("{report}\n"))
+                .expect("write failure report");
         }
         panic!(
             "scope validity diverged from the Lean oracle in {} case(s):\n{report}",

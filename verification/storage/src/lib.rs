@@ -9,9 +9,6 @@ lean_rust::lean! {
 
     def scope_valid (s : Str) : Bool :=
       TeloxideAuth.Scopes.scopeValid s
-
-    def scoped_key_valid (s : Str) : Bool :=
-      TeloxideAuth.Scopes.scopedKeyValid s
     "#
 }
 

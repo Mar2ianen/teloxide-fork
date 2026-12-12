@@ -2,9 +2,10 @@ version = 1
 
 # The single D5 increment-1 obligation. Status is "axioms", not
 # "proved": the refinement depends on the three declared semantic
-# trust-boundary axioms of Proofs/Scopes.lean (Str::as_bytes,
-# RangeInclusive::contains, u8::is_ascii_alphanumeric) in addition to
-# the standard Lean axioms. Any change to this list is a trust-boundary
+# axioms of Proofs/Scopes.lean characterizing the three generated
+# external functions (Str::as_bytes, RangeInclusive::contains,
+# u8::is_ascii_alphanumeric), in addition to the standard Lean axioms
+# (9 names total below). Any change to this list is a trust-boundary
 # change and requires maintainer approval.
 
 [[obligation]]

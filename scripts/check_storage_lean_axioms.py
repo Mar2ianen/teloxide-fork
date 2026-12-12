@@ -75,9 +75,14 @@ def main() -> None:
         fail("theorem allowlist contains an empty or duplicate name")
 
     audit_source = AUDIT_FILE.read_text(encoding="utf-8")
-    for name in expected_names:
-        if f"#print axioms {name}" not in audit_source:
-            fail(f"audit file does not query {name!r}")
+    audit_commands = re.findall(
+        r"^\s*#print axioms ([A-Za-z0-9_.]+)\s*$", audit_source, re.MULTILINE
+    )
+    if sorted(audit_commands) != sorted(expected_names):
+        fail(
+            "audit file command set differs from the manifest: "
+            f"commands={sorted(audit_commands)!r}, expected={sorted(expected_names)!r}"
+        )
 
     external_source = (
         LEAN_DIR / "LeanRustGen/Model/teloxide_storage_verification/FunsExternal.lean"

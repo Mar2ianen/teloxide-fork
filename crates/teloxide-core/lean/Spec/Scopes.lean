@@ -57,11 +57,16 @@ def scopeValid (s : Slice U8) : Bool :=
   (1 ≤ s.val.length && s.val.length ≤ 128) && s.val.all allowedScopeByte &&
     firstOk s.val && lastOk s.val
 
-/-- ASCII control bytes: < 0x20 or 0x7F. -/
+/-- ASCII control bytes: < 0x20 or 0x7F. Note: production
+`char::is_control` also rejects C1 controls U+0080..=U+009F, whose
+UTF-8 bytes (>= 0x80) this byte predicate would accept; that is why
+the equivalence below is claimed only on ASCII inputs. -/
 def controlByte (b : U8) : Bool :=
   b.val < 0x20 || b.val == 0x7F
 
-/-- Scoped-key validity (ASCII domain): length 1..=512, no controls. -/
+/-- Scoped-key validity (ASCII domain): length 1..=512, no controls.
+Spec definition only: no refinement obligation, oracle, or
+differential coverage yet (follow-up increment). -/
 def scopedKeyValid (s : Slice U8) : Bool :=
   (1 ≤ s.val.length && s.val.length ≤ 512) && s.val.all (fun b => !(controlByte b))
 
@@ -82,8 +87,8 @@ def tokensGo : List U8 → List U8 → List (List U8) → List (List U8)
 def tokens (s : List U8) : List (List U8) :=
   tokensGo s [] []
 
-/-- Token-exact scope check definition (spec side; the production
-`scope_allows` refinement is a later increment — see PR body). -/
+/-- Token-exact scope check definition (spec side only: future auth
+increment, no production counterpart or obligation yet — see PR body). -/
 def scopeAllows (granted required : Slice U8) : Bool :=
   required.val.isEmpty || (tokens granted.val).contains required.val
 

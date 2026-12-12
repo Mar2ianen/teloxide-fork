@@ -174,12 +174,17 @@ jobs:
               mkdir -p "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages"
               git clone --quiet https://github.com/AeneasVerif/aeneas \
                 "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas"
-              git -C "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas" \
-                checkout --quiet c5eb4a28cef65e0aa27743105308243e535a2a2b
             fi
-            lake update
+            # The path-required Aeneas checkout must be exactly the pinned
+            # rev recorded in verification/storage/lean-rust.lock, whether
+            # it came from the cache restore or a fresh clone.
+            test "$(git -C "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas" rev-parse HEAD)" = "c5eb4a28cef65e0aa27743105308243e535a2a2b"
+            python3 "$GITHUB_WORKSPACE/scripts/check_storage_oracle_manifest.py"
             lake build storageOracle
           '
+      - name: Negative gate fixtures
+        if: steps.formal-inputs.outputs.skip != 'true'
+        run: python3 scripts/test_storage_gate_checks.py
       - name: Differential test against the Lean oracle
         if: steps.formal-inputs.outputs.skip != 'true'
         env:

@@ -112,7 +112,7 @@ def v2.scope_is_valid (scope : Str) : Result Bool := do
   else ok false
 
 /-- [teloxide_storage_verification::model_scope_valid]:
-    Source: 'src/lib.rs', lines 23:0-25:1
+    Source: 'src/lib.rs', lines 20:0-22:1
     Visibility: public -/
 def model_scope_valid (s : Str) : Result Bool := do
   v2.scope_is_valid s

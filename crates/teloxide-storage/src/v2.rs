@@ -75,6 +75,10 @@ pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {
 /// Manual scan (rather than `chars().all`/`starts_with`/`ends_with`) so
 /// the validation logic stays in the subset the Lean/Aeneas
 /// verification harness can extract (see verification/storage).
+// The branch structure below intentionally mirrors the Aeneas-extracted
+// loop shape proved in `Proofs/Scopes.lean` (`allowed_eq`); merging the
+// identical arms would change the extraction shape.
+#[allow(clippy::if_same_then_else, clippy::needless_bool)]
 pub(crate) fn scope_is_valid(scope: &str) -> bool {
     // Byte-wise scan: equivalent to the char-wise predicate for every
     // input because the allowed set is ASCII-only (any non-ASCII scalar
@@ -1043,7 +1047,16 @@ mod tests {
         assert!(Scope::new("stats:v1").is_ok());
         assert!(Scope::new("").is_err());
         assert!(Scope::new("-bad").is_err());
+        assert!(Scope::new("bad-").is_err());
+        assert!(Scope::new("_bad").is_err());
+        assert!(Scope::new("bad.").is_err());
+        assert!(Scope::new(":bad").is_err());
+        assert!(Scope::new("bad:").is_err());
+        assert!(Scope::new("-").is_err());
         assert!(Scope::new("bad scope").is_err());
+        assert!(Scope::new("café").is_err());
+        assert!(Scope::new("€").is_err());
+        assert!(Scope::new(&"é".repeat(64)).is_err());
         assert!(ScopedKey::new(Scope::new("s").unwrap(), "").is_err());
     }
 

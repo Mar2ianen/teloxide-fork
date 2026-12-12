@@ -5,11 +5,11 @@ open Aeneas Aeneas.Std Aeneas.Data.Coinductive Result WP
 
 namespace teloxide_storage_verification
 
-/-! Semantic characterization axioms for the external std functions the
-extracted `scope_is_valid` relies on. These are the explicit trust
-boundary: std behavior of `str::as_bytes` (identity on byte slices),
-`RangeInclusive::contains` (interval membership), and
-`u8::is_ascii_alphanumeric` (ASCII ranges). Everything else is proved. -/
+/-! Semantic characterization axioms for the three external std
+functions the extracted `scope_is_valid` relies on. Together with
+those externals (`str::as_bytes`, `RangeInclusive::contains`,
+`u8::is_ascii_alphanumeric`) they are the explicit trust boundary;
+everything else is proved. -/
 
 axiom as_bytes_spec (s : Str) :
     core.str.Str.as_bytes s = ok s

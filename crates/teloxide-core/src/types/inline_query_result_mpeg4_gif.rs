@@ -68,7 +68,7 @@ pub struct InlineQueryResultMpeg4Gif {
     pub reply_markup: Option<InlineKeyboardMarkup>,
 
     /// Content of the message to be sent instead of the video animation.
-    pub input_message_content: Option<InputMessageContent>,
+    pub input_message_content: Option<Box<InputMessageContent>>,
 }
 
 impl InlineQueryResultMpeg4Gif {
@@ -175,7 +175,7 @@ impl InlineQueryResultMpeg4Gif {
 
     #[must_use]
     pub fn input_message_content(mut self, val: InputMessageContent) -> Self {
-        self.input_message_content = Some(val);
+        self.input_message_content = Some(Box::new(val));
         self
     }
 }

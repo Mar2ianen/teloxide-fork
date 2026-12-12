@@ -61,7 +61,7 @@ pub struct Sticker {
     /// True, if the sticker must be repainted to a text color in messages, the
     /// color of the Telegram Premium badge in emoji status, white color on
     /// chat photos, or another appropriate color in other places
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_repainting: bool,
 }
 
@@ -78,6 +78,7 @@ pub enum StickerKind {
     /// "Normal", raster, animated or video sticker.
     Regular {
         /// Premium animation for the sticker, if the sticker is premium.
+        #[serde(skip_serializing_if = "Option::is_none")]
         premium_animation: Option<File>,
     },
     /// Mask sticker.
@@ -513,6 +514,28 @@ mod tests {
             let json2 = serde_json::to_string(&fmt_flags).unwrap();
             assert_eq!(json, json2);
         }
+    }
+
+    #[test]
+    fn regular_sticker_roundtrip_invents_no_fields() {
+        // #548: absent premium_animation / false needs_repainting stay
+        // absent on re-serialize.
+        let input = serde_json::json!({
+            "file_id": "f",
+            "file_unique_id": "u",
+            "width": 512,
+            "height": 512,
+            "is_animated": false,
+            "is_video": false,
+            "type": "regular"
+        });
+        let sticker: Sticker = serde_json::from_value(input.clone()).unwrap();
+        let encoded = serde_json::to_value(&sticker).unwrap();
+        assert!(encoded.get("premium_animation").is_none(), "{encoded}");
+        assert!(encoded.get("needs_repainting").is_none(), "{encoded}");
+        // (Full-object equality is not asserted: FileMeta deliberately
+        // synthesizes a `file_size` fallback when absent — documented
+        // sentinel behavior outside this issue's scope.)
     }
 
     #[test]

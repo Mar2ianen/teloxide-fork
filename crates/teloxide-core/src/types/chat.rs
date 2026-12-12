@@ -182,6 +182,7 @@ mod serde_helper {
         private,
     }
 
+    #[serde_with::skip_serializing_none]
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     pub(super) struct ChatPrivate {
@@ -280,5 +281,24 @@ mod tests {
     #[test]
     fn private_chat_de_wrong_type_field() {
         assert!(from_str::<Chat>(r#"{"id":0,"type":"WRONG"}"#).is_err());
+    }
+
+    #[test]
+    fn private_chat_roundtrip_invents_no_null_fields() {
+        // #548: absent optional fields stay absent on re-serialize
+        // (the serde helper struct now skips None like the outer type).
+        let input = serde_json::json!({"id": 1, "type": "private", "first_name": "A"});
+        let chat: Chat = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&chat).unwrap(), input);
+
+        // Likewise inside a Message.
+        let message_json = serde_json::json!({
+            "message_id": 1,
+            "date": 1700000000,
+            "chat": input,
+            "text": "hi"
+        });
+        let message: crate::types::Message = serde_json::from_value(message_json.clone()).unwrap();
+        assert_eq!(serde_json::to_value(&message).unwrap(), message_json);
     }
 }

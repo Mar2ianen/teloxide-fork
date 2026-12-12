@@ -1,0 +1,69 @@
+name: teloxide-statistics CI
+
+# D3 transfer: preserves the standalone repository's per-feature matrix
+# (previously .github/workflows/ci.yml in Telorite/teloxide-statistics).
+# The workspace-wide CI in ci.yml builds this crate only through the
+# facade feature graph (default + render), so the sentiment/engagement/
+# reputation/storage surface needs these explicit legs.
+
+on:
+  pull_request:
+    branches: [master, next]
+    paths:
+      - "crates/teloxide-statistics/**"
+      - ".github/workflows/statistics-ci.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+  push:
+    branches: [next]
+    paths:
+      - "crates/teloxide-statistics/**"
+      - ".github/workflows/statistics-ci.yml"
+      - "Cargo.lock"
+      - "Cargo.toml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: statistics-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        features: [minimal, sentiment, engagement, render, reputation, default, all]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2026-04-01
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - name: Python reputation tool tests
+        run: |
+          python3 -m pip install numpy scikit-learn
+          python3 -m unittest discover -s crates/teloxide-statistics/tools -p 'test_*.py'
+      - shell: bash
+        run: |
+          args=()
+          case '${{ matrix.features }}' in
+            minimal) args=(--no-default-features) ;;
+            all) args=(--all-features) ;;
+            default) ;;
+            *) args=(--no-default-features --features '${{ matrix.features }}') ;;
+          esac
+          cargo test --locked -p teloxide-statistics --all-targets "${args[@]}"
+          # -A dead-code: inherited teloxide-storage lint (ObservedVersion
+          # items unused when the storage dep is built with
+          # default-features=false and no backend features, as this crate
+          # consumes it). Scoped to this crate's clippy legs only; tracked
+          # as a follow-up in the teloxide-storage crate itself.
+          cargo clippy --locked -p teloxide-statistics --all-targets "${args[@]}" -- -D warnings -A dead-code

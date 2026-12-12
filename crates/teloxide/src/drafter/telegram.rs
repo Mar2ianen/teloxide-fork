@@ -123,6 +123,23 @@ impl TelegramSendOptions {
         })
     }
 
+    /// Rejects explicit ephemeral visibility for the status preview.
+    ///
+    /// The status backends send the preview as an ordinary message (it is
+    /// later edited/deleted as one), so ephemeral addressing cannot be
+    /// honored there. Silently stripping it would widen the audience of a
+    /// preview the caller marked private, so configuration fails here —
+    /// before any transport call — instead. Ephemeral parameters remain
+    /// available for the final message via `final_send_options`.
+    fn assert_preview_visibility_compatible(&self) {
+        assert!(
+            self.effective_ephemeral_parameters().is_none(),
+            "ephemeral send options cannot be used for the drafter status preview:              \
+             the preview is an ordinary public message; configure ephemeral              \
+             parameters for the final message only (final_send_options)"
+        );
+    }
+
     fn preview_safe(&self) -> Self {
         let mut options = self.clone();
         // An ephemeral send is not a regular status message: the returned
@@ -1026,17 +1043,37 @@ impl<R> StatusThenRichBackend<R> {
         self
     }
 
-    /// Sets options for the permanent rich message.
+    /// Sets options for the permanent rich message and derives the status
+    /// preview options from them.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry ephemeral visibility (explicit parameters or the
+    /// legacy receiver/callback fields): the derived preview would be an
+    /// ordinary public message, so the combination is rejected here instead
+    /// of silently stripping the privacy fields. Use `final_send_options`
+    /// for an ephemeral final message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_preview_visibility_compatible();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry ephemeral visibility (explicit parameters or the
+    /// legacy receiver/callback fields): the status preview is an ordinary
+    /// public message, so ephemeral addressing is rejected here instead of
+    /// being silently stripped.
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_preview_visibility_compatible();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -1270,17 +1307,37 @@ impl<R> StatusThenTextBackend<R> {
         self
     }
 
-    /// Sets options for the permanent text message.
+    /// Sets options for the permanent text message and derives the status
+    /// preview options from them.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry ephemeral visibility (explicit parameters or the
+    /// legacy receiver/callback fields): the derived preview would be an
+    /// ordinary public message, so the combination is rejected here instead
+    /// of silently stripping the privacy fields. Use `final_send_options`
+    /// for an ephemeral final message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_preview_visibility_compatible();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry ephemeral visibility (explicit parameters or the
+    /// legacy receiver/callback fields): the status preview is an ordinary
+    /// public message, so ephemeral addressing is rejected here instead of
+    /// being silently stripped.
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_preview_visibility_compatible();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -2618,5 +2675,70 @@ mod tests {
             TelegramDrafterPolicy::NativeOnly.try_mode_for(false),
             Err(DraftStartError::UnsupportedTarget(_))
         ));
+    }
+    #[test]
+    #[should_panic(
+        expected = "ephemeral send options cannot be used for the drafter status preview"
+    )]
+    fn rich_preview_rejects_explicit_ephemeral_parameters() {
+        let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1)).preview_send_options(
+            TelegramSendOptions::default()
+                .ephemeral_message_parameters(EphemeralMessageParameters::new(UserId(7))),
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ephemeral send options cannot be used for the drafter status preview"
+    )]
+    fn text_preview_rejects_legacy_receiver() {
+        let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1))
+            .preview_send_options(TelegramSendOptions::default().receiver_user_id(UserId(7)));
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ephemeral send options cannot be used for the drafter status preview"
+    )]
+    fn text_preview_rejects_legacy_callback_only() {
+        let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).preview_send_options(
+            TelegramSendOptions::default().callback_query_id(CallbackQueryId("q".to_owned())),
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ephemeral send options cannot be used for the drafter status preview"
+    )]
+    fn combined_send_options_reject_ephemeral_rich() {
+        let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1)).send_options(
+            TelegramSendOptions::default()
+                .ephemeral_message_parameters(EphemeralMessageParameters::new(UserId(7))),
+        );
+    }
+
+    #[test]
+    #[should_panic(
+        expected = "ephemeral send options cannot be used for the drafter status preview"
+    )]
+    fn combined_send_options_reject_ephemeral_text() {
+        let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1))
+            .send_options(TelegramSendOptions::default().receiver_user_id(UserId(7)));
+    }
+
+    #[test]
+    fn ordinary_preview_and_ephemeral_final_remain_accepted() {
+        let rich = StatusThenRichBackend::new(Bot::new("token"), ChatId(1))
+            .preview_send_options(TelegramSendOptions::default().disable_notification(true))
+            .final_send_options(
+                TelegramSendOptions::default()
+                    .ephemeral_message_parameters(EphemeralMessageParameters::new(UserId(7))),
+            );
+        assert!(rich.preview_send_options.ephemeral_message_parameters.is_none());
+        assert!(rich.final_send_options.ephemeral_message_parameters.is_some());
+
+        let text = StatusThenTextBackend::new(Bot::new("token"), ChatId(1))
+            .send_options(TelegramSendOptions::default().disable_notification(true));
+        assert!(text.preview_send_options.ephemeral_message_parameters.is_none());
     }
 }

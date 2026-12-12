@@ -119,8 +119,8 @@ pub struct CumulativeReturn {
 /// exact-day interpretation of [`retention_table`] for this metric:
 ///
 /// - an author's cohort day `D0` is their first recorded active day;
-/// - authors count for horizon `N` only when `D0 >= min_first_day` and the
-///   full window ended by the cutoff (`D0 + N <= cutoff_day`);
+/// - authors count for horizon `N` only when `D0 >= min_first_day` and the full
+///   window ended by the cutoff (`D0 + N <= cutoff_day`);
 /// - an author returns for `N` iff they were active on at least one day in
 ///   `[D0+1, D0+N]` (returning on D3 counts for N=7/30, not N=1);
 /// - aggregation is ratio-of-sums: total returned / total eligible.

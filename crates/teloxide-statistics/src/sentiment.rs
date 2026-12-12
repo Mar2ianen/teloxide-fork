@@ -104,9 +104,8 @@ const POSITIVE: &[&str] = &[
     "🎄",
 ];
 
-const NEGATIVE: &[&str] = &[
-    "👎", "😱", "🤬", "😢", "🤮", "💩", "🤡", "🥱", "💔", "🖕", "😭", "😨", "😡",
-];
+const NEGATIVE: &[&str] =
+    &["👎", "😱", "🤬", "😢", "🤮", "💩", "🤡", "🥱", "💔", "🖕", "😭", "😨", "😡"];
 
 const UNDEFINED: &[&str] = &[
     "🤔",
@@ -150,9 +149,8 @@ mod tests {
 
     #[test]
     fn observed_top_emoji_classify() {
-        for emoji in [
-            "👍", "😁", "💯", "🤣", "🔥", "👏", "🥰", "🤝", "🤩", "🎉", "👌",
-        ] {
+        for emoji in ["👍", "😁", "💯", "🤣", "🔥", "👏", "🥰", "🤝", "🤩", "🎉", "👌"]
+        {
             assert_eq!(classify(emoji), ReactionSentiment::Positive, "{emoji}");
         }
         for emoji in ["🤡", "😢", "👎", "💩", "😱"] {

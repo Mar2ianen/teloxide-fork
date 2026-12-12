@@ -6,9 +6,9 @@
 //! PostgreSQL, Redis, Turso) under one consumer-chosen [`Scope`].
 //!
 //! Ownership boundaries:
-//! - Day boundaries, eligibility (bots/service/channel populations),
-//!   cutoff and completeness policy are **consumer-supplied data**, never
-//!   inferred here. [`DayBoundary`] only converts timestamps to indices.
+//! - Day boundaries, eligibility (bots/service/channel populations), cutoff and
+//!   completeness policy are **consumer-supplied data**, never inferred here.
+//!   [`DayBoundary`] only converts timestamps to indices.
 //! - UI, sanctions and community policy stay in the consuming application.
 //! - No SQL schema is imposed: records are opaque JSON values in scoped KV.
 //!
@@ -20,12 +20,12 @@
 //!   the V2 layer has no prefix scan yet, so enumeration goes through the
 //!   index).
 //! - `rx-ev:{source_id}` — reaction-addition dedup record.
-//! - `rx-day:{day}` — per-day emoji→count addition aggregates plus the set
-//!   of applied reaction source ids (CAS).
+//! - `rx-day:{day}` — per-day emoji→count addition aggregates plus the set of
+//!   applied reaction source ids (CAS).
 //! - `rx-snap:{message_len}:{message_source_id}:{emoji}` — latest reaction
 //!   snapshot per (message, emoji); older observations are stale no-ops.
-//! - `meta` — schema version + day-boundary fingerprint; a scope reopened
-//!   with a different boundary (or an unknown schema version) fails closed.
+//! - `meta` — schema version + day-boundary fingerprint; a scope reopened with
+//!   a different boundary (or an unknown schema version) fails closed.
 //!
 //! Delivery is at-least-once. Effects converge exactly-once because the
 //! projection records carry the set of applied source ids, updated in the
@@ -43,8 +43,10 @@
 //! `Duplicate`. Callers may safely retry a whole ingestion after any
 //! error; replays converge.
 
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use serde::{Deserialize, Serialize};
 use teloxide_storage::v2::{
@@ -64,11 +66,7 @@ pub struct DayBoundary {
 
 impl DayBoundary {
     pub fn day_index(&self, unix_seconds: i64) -> i64 {
-        day_index_for(
-            unix_seconds,
-            self.utc_offset_seconds,
-            self.day_start_seconds,
-        )
+        day_index_for(unix_seconds, self.utc_offset_seconds, self.day_start_seconds)
     }
 }
 
@@ -236,12 +234,7 @@ where
     /// therefore write the `meta` record into a fresh scope —
     /// which also verifies the backend reports versioned-CAS capability.
     pub fn new(storage: Arc<S>, scope: Scope, boundary: DayBoundary) -> Self {
-        Self {
-            storage,
-            scope,
-            boundary,
-            meta_checked: std::sync::OnceLock::new(),
-        }
+        Self { storage, scope, boundary, meta_checked: std::sync::OnceLock::new() }
     }
 
     async fn ensure_meta(&self) -> Result<(), StatsError> {
@@ -350,31 +343,23 @@ where
         }
         self.ensure_meta().await?;
         let day = self.boundary.day_index(event.unix_seconds);
-        let stored = StoredMessage {
-            author_id: event.author_id,
-            day,
-            eligible: event.eligible,
-        };
+        let stored = StoredMessage { author_id: event.author_id, day, eligible: event.eligible };
         let ev_key = self.key(format!("msg:{}", event.source_id))?;
-        let (payload, outcome) = match self
-            .storage
-            .insert_if_absent(ev_key, encode(&stored)?)
-            .await?
-        {
-            InsertOutcome::Inserted => (stored, IngestOutcome::Applied),
-            InsertOutcome::Existing { value, .. } => {
-                let existing: StoredMessage = decode(&value)?;
-                if existing != stored {
-                    return Err(StatsError::ConflictingDuplicate);
+        let (payload, outcome) =
+            match self.storage.insert_if_absent(ev_key, encode(&stored)?).await? {
+                InsertOutcome::Inserted => (stored, IngestOutcome::Applied),
+                InsertOutcome::Existing { value, .. } => {
+                    let existing: StoredMessage = decode(&value)?;
+                    if existing != stored {
+                        return Err(StatsError::ConflictingDuplicate);
+                    }
+                    (existing, IngestOutcome::Duplicate)
                 }
-                (existing, IngestOutcome::Duplicate)
-            }
-        };
+            };
         if payload.eligible {
             // Idempotent: the applied-source set lives in the same CAS as
             // the counts, so replay after any interruption converges.
-            self.apply_message_projection(&event.source_id, payload.author_id, payload.day)
-                .await?;
+            self.apply_message_projection(&event.source_id, payload.author_id, payload.day).await?;
             self.ensure_author_indexed(payload.author_id).await?;
         }
         Ok(outcome)
@@ -390,11 +375,7 @@ where
         let source = source_id.to_owned();
         self.cas_loop(
             &author_key,
-            StoredAuthor {
-                days: Vec::new(),
-                messages: 0,
-                applied: BTreeSet::new(),
-            },
+            StoredAuthor { days: Vec::new(), messages: 0, applied: BTreeSet::new() },
             |author| {
                 if author.applied.contains(&source) {
                     return false;
@@ -425,34 +406,25 @@ where
         }
         self.ensure_meta().await?;
         let day = self.boundary.day_index(event.unix_seconds);
-        let stored = StoredReaction {
-            day,
-            emoji: event.emoji.clone(),
-        };
+        let stored = StoredReaction { day, emoji: event.emoji.clone() };
         let ev_key = self.key(format!("rx-ev:{}", event.source_id))?;
-        let (payload, outcome) = match self
-            .storage
-            .insert_if_absent(ev_key, encode(&stored)?)
-            .await?
-        {
-            InsertOutcome::Inserted => (stored, IngestOutcome::Applied),
-            InsertOutcome::Existing { value, .. } => {
-                let existing: StoredReaction = decode(&value)?;
-                if existing != stored {
-                    return Err(StatsError::ConflictingDuplicate);
+        let (payload, outcome) =
+            match self.storage.insert_if_absent(ev_key, encode(&stored)?).await? {
+                InsertOutcome::Inserted => (stored, IngestOutcome::Applied),
+                InsertOutcome::Existing { value, .. } => {
+                    let existing: StoredReaction = decode(&value)?;
+                    if existing != stored {
+                        return Err(StatsError::ConflictingDuplicate);
+                    }
+                    (existing, IngestOutcome::Duplicate)
                 }
-                (existing, IngestOutcome::Duplicate)
-            }
-        };
+            };
         let day_key = self.key(format!("rx-day:{}", payload.day))?;
         let source = event.source_id.clone();
         let emoji = payload.emoji;
         self.cas_loop(
             &day_key,
-            StoredDayCounts {
-                counts: BTreeMap::new(),
-                applied: BTreeSet::new(),
-            },
+            StoredDayCounts { counts: BTreeMap::new(), applied: BTreeSet::new() },
             |day_record| {
                 if day_record.applied.contains(&source) {
                     return false;
@@ -498,11 +470,7 @@ where
                         count: snapshot.count,
                         observed_at_unix: snapshot.observed_at_unix,
                     };
-                    match self
-                        .storage
-                        .replace_if_version(&key, version, encode(&next)?)
-                        .await?
-                    {
+                    match self.storage.replace_if_version(&key, version, encode(&next)?).await? {
                         ConditionalOutcome::Applied => return Ok(SnapshotOutcome::Applied),
                         ConditionalOutcome::Changed { .. } => continue,
                     }
@@ -512,11 +480,7 @@ where
                         count: snapshot.count,
                         observed_at_unix: snapshot.observed_at_unix,
                     };
-                    match self
-                        .storage
-                        .insert_if_absent(key.clone(), encode(&next)?)
-                        .await?
-                    {
+                    match self.storage.insert_if_absent(key.clone(), encode(&next)?).await? {
                         InsertOutcome::Inserted => return Ok(SnapshotOutcome::Applied),
                         InsertOutcome::Existing { .. } => continue,
                     }
@@ -582,12 +546,7 @@ where
                 activity.push((author_id, day));
             }
         }
-        Ok(crate::engagement::cumulative_returns(
-            &activity,
-            cutoff_day,
-            min_first_day,
-            horizons,
-        ))
+        Ok(crate::engagement::cumulative_returns(&activity, cutoff_day, min_first_day, horizons))
     }
 
     /// Reaction addition counts by emoji over an inclusive day window,
@@ -648,10 +607,7 @@ mod tests {
         StatsStore::new(
             InMemKvStorage::new(),
             Scope::new("stats-test").unwrap(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         )
     }
 
@@ -668,14 +624,8 @@ mod tests {
     async fn ingest_deduplicates_and_projects_author_activity() {
         let store = store();
         let ev = msg("m1", 7, 10, true);
-        assert_eq!(
-            store.ingest_message(&ev).await.unwrap(),
-            IngestOutcome::Applied
-        );
-        assert_eq!(
-            store.ingest_message(&ev).await.unwrap(),
-            IngestOutcome::Duplicate
-        );
+        assert_eq!(store.ingest_message(&ev).await.unwrap(), IngestOutcome::Applied);
+        assert_eq!(store.ingest_message(&ev).await.unwrap(), IngestOutcome::Duplicate);
         let activity = store.author_activity(7).await.unwrap().unwrap();
         assert_eq!(activity.messages, 1);
         assert_eq!(activity.first_day, Some(10));
@@ -684,20 +634,14 @@ mod tests {
         store.ingest_message(&msg("m2", 7, 10, true)).await.unwrap();
         store.ingest_message(&msg("m3", 7, 13, true)).await.unwrap();
         let activity = store.author_activity(7).await.unwrap().unwrap();
-        assert_eq!(
-            (activity.first_day, activity.last_day),
-            (Some(10), Some(13))
-        );
+        assert_eq!((activity.first_day, activity.last_day), (Some(10), Some(13)));
         assert_eq!((activity.active_days, activity.messages), (2, 3));
     }
 
     #[tokio::test]
     async fn ineligible_events_never_enter_projections() {
         let store = store();
-        store
-            .ingest_message(&msg("bot1", 99, 5, false))
-            .await
-            .unwrap();
+        store.ingest_message(&msg("bot1", 99, 5, false)).await.unwrap();
         assert!(store.author_activity(99).await.unwrap().is_none());
         let results = store.cumulative_returns(100, 0, &[7]).await.unwrap();
         let [r] = results.as_slice() else {
@@ -740,27 +684,15 @@ mod tests {
             unix_seconds: day * 86_400 + 3_600,
         };
         assert_eq!(
-            store
-                .ingest_reaction_addition(&rx("r1", "👍", 10))
-                .await
-                .unwrap(),
+            store.ingest_reaction_addition(&rx("r1", "👍", 10)).await.unwrap(),
             IngestOutcome::Applied
         );
         assert_eq!(
-            store
-                .ingest_reaction_addition(&rx("r1", "👍", 10))
-                .await
-                .unwrap(),
+            store.ingest_reaction_addition(&rx("r1", "👍", 10)).await.unwrap(),
             IngestOutcome::Duplicate
         );
-        store
-            .ingest_reaction_addition(&rx("r2", "👍", 10))
-            .await
-            .unwrap();
-        store
-            .ingest_reaction_addition(&rx("r3", "❤️", 12))
-            .await
-            .unwrap();
+        store.ingest_reaction_addition(&rx("r2", "👍", 10)).await.unwrap();
+        store.ingest_reaction_addition(&rx("r3", "❤️", 12)).await.unwrap();
         let window = store.reaction_additions_in_window(10, 11).await.unwrap();
         assert_eq!(window.get("👍"), Some(&2));
         assert_eq!(window.get("❤️"), None);
@@ -785,18 +717,12 @@ mod tests {
             store.put_reaction_snapshot(&snap(9, 100)).await.unwrap(),
             SnapshotOutcome::Stale
         );
-        assert_eq!(
-            store.reaction_snapshot("42", "👍").await.unwrap(),
-            Some((3, 200))
-        );
+        assert_eq!(store.reaction_snapshot("42", "👍").await.unwrap(), Some((3, 200)));
         assert_eq!(
             store.put_reaction_snapshot(&snap(4, 200)).await.unwrap(),
             SnapshotOutcome::Applied
         );
-        assert_eq!(
-            store.reaction_snapshot("42", "👍").await.unwrap(),
-            Some((4, 200))
-        );
+        assert_eq!(store.reaction_snapshot("42", "👍").await.unwrap(), Some((4, 200)));
     }
 
     #[tokio::test]
@@ -805,23 +731,13 @@ mod tests {
         let store = StatsStore::new(
             backend.clone(),
             Scope::new("stats-test").unwrap(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         );
         // Simulate a crash after the dedup insert, before any projection.
         let key = ScopedKey::new(Scope::new("stats-test").unwrap(), "msg:m-crash").unwrap();
-        let planted = StoredMessage {
-            author_id: 7,
-            day: 10,
-            eligible: true,
-        };
+        let planted = StoredMessage { author_id: 7, day: 10, eligible: true };
         backend.put(key, encode(&planted).unwrap()).await.unwrap();
-        let outcome = store
-            .ingest_message(&msg("m-crash", 7, 10, true))
-            .await
-            .unwrap();
+        let outcome = store.ingest_message(&msg("m-crash", 7, 10, true)).await.unwrap();
         assert_eq!(outcome, IngestOutcome::Duplicate);
         let activity = store.author_activity(7).await.unwrap().unwrap();
         assert_eq!(activity.messages, 1);
@@ -836,26 +752,17 @@ mod tests {
         let store = StatsStore::new(
             backend.clone(),
             Scope::new("stats-test").unwrap(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         );
         let key = ScopedKey::new(Scope::new("stats-test").unwrap(), "rx-ev:r-crash").unwrap();
-        let planted = StoredReaction {
-            day: 10,
-            emoji: "👍".to_owned(),
-        };
+        let planted = StoredReaction { day: 10, emoji: "👍".to_owned() };
         backend.put(key, encode(&planted).unwrap()).await.unwrap();
         let rx = ReactionAddition {
             source_id: "r-crash".to_owned(),
             emoji: "👍".to_owned(),
             unix_seconds: 10 * 86_400 + 3_600,
         };
-        assert_eq!(
-            store.ingest_reaction_addition(&rx).await.unwrap(),
-            IngestOutcome::Duplicate
-        );
+        assert_eq!(store.ingest_reaction_addition(&rx).await.unwrap(), IngestOutcome::Duplicate);
         let window = store.reaction_additions_in_window(10, 10).await.unwrap();
         assert_eq!(window.get("👍"), Some(&1));
     }
@@ -865,10 +772,7 @@ mod tests {
         let store = store();
         store.ingest_message(&msg("m1", 7, 10, true)).await.unwrap();
         // Same source id, different author/day: conflict, not silent Duplicate.
-        let err = store
-            .ingest_message(&msg("m1", 8, 99, true))
-            .await
-            .unwrap_err();
+        let err = store.ingest_message(&msg("m1", 8, 99, true)).await.unwrap_err();
         assert!(matches!(err, StatsError::ConflictingDuplicate), "{err:?}");
         // No dangling projection/index for the conflicting author.
         assert!(store.author_activity(8).await.unwrap().is_none());
@@ -892,26 +796,19 @@ mod tests {
         for i in 0..32 {
             let store = store.clone();
             handles.push(tokio::spawn(async move {
-                store
-                    .ingest_message(&msg(&format!("c{i}"), 7, 10, true))
-                    .await
+                store.ingest_message(&msg(&format!("c{i}"), 7, 10, true)).await
             }));
         }
         for handle in handles {
             handle.await.unwrap().unwrap();
         }
-        assert_eq!(
-            store.author_activity(7).await.unwrap().unwrap().messages,
-            32
-        );
+        assert_eq!(store.author_activity(7).await.unwrap().unwrap().messages, 32);
 
         let mut handles = Vec::new();
         for i in 0..32 {
             let store = store.clone();
             handles.push(tokio::spawn(async move {
-                store
-                    .ingest_message(&msg(&format!("d{i}"), 100 + i, 10, true))
-                    .await
+                store.ingest_message(&msg(&format!("d{i}"), 100 + i, 10, true)).await
             }));
         }
         for handle in handles {
@@ -931,16 +828,10 @@ mod tests {
         let store = StatsStore::new(
             backend.clone(),
             Scope::new("stats-test").unwrap(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         );
         let key = ScopedKey::new(Scope::new("stats-test").unwrap(), "authors-index").unwrap();
-        backend
-            .put(key, encode(&vec![42_i64]).unwrap())
-            .await
-            .unwrap();
+        backend.put(key, encode(&vec![42_i64]).unwrap()).await.unwrap();
         let err = store.cumulative_returns(100, 0, &[7]).await.unwrap_err();
         assert!(matches!(err, StatsError::CorruptRecord), "{err:?}");
     }
@@ -952,19 +843,13 @@ mod tests {
         let a = StatsStore::new(
             backend.clone(),
             scope.clone(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         );
         a.ingest_message(&msg("m1", 1, 0, true)).await.unwrap();
         let b = StatsStore::new(
             backend,
             scope,
-            DayBoundary {
-                utc_offset_seconds: 3_600,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 3_600, day_start_seconds: 0 },
         );
         let err = b.ingest_message(&msg("m2", 1, 0, true)).await.unwrap_err();
         assert!(matches!(err, StatsError::SchemaMismatch(_)), "{err:?}");
@@ -976,23 +861,14 @@ mod tests {
         let store = StatsStore::new(
             backend.clone(),
             Scope::new("stats-test").unwrap(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         );
         let key = ScopedKey::new(Scope::new("stats-test").unwrap(), "author:7").unwrap();
         backend.put(key, b"garbage".to_vec()).await.unwrap();
         let err = store.author_activity(7).await.unwrap_err();
         assert!(matches!(err, StatsError::CorruptRecord), "{err:?}");
-        let err = store
-            .ingest_message(&msg("", 7, 10, true))
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, StatsError::Storage(StorageError::InvalidKey)),
-            "{err:?}"
-        );
+        let err = store.ingest_message(&msg("", 7, 10, true)).await.unwrap_err();
+        assert!(matches!(err, StatsError::Storage(StorageError::InvalidKey)), "{err:?}");
     }
 
     #[tokio::test]
@@ -1019,14 +895,8 @@ mod tests {
     #[tokio::test]
     async fn eligibility_flip_on_replay_is_conflict_not_projection() {
         let store = store();
-        store
-            .ingest_message(&msg("m1", 7, 10, false))
-            .await
-            .unwrap();
-        let err = store
-            .ingest_message(&msg("m1", 7, 10, true))
-            .await
-            .unwrap_err();
+        store.ingest_message(&msg("m1", 7, 10, false)).await.unwrap();
+        let err = store.ingest_message(&msg("m1", 7, 10, true)).await.unwrap_err();
         assert!(matches!(err, StatsError::ConflictingDuplicate), "{err:?}");
         assert!(store.author_activity(7).await.unwrap().is_none());
     }
@@ -1037,18 +907,12 @@ mod tests {
         let a = StatsStore::new(
             backend.clone(),
             Scope::new("scope-a").unwrap(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         );
         let b = StatsStore::new(
             backend,
             Scope::new("scope-b").unwrap(),
-            DayBoundary {
-                utc_offset_seconds: 0,
-                day_start_seconds: 0,
-            },
+            DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
         );
         a.ingest_message(&msg("m1", 1, 0, true)).await.unwrap();
         assert!(b.author_activity(1).await.unwrap().is_none());

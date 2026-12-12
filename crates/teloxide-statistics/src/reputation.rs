@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 ///
 /// All features are point-in-time numerics: the 4PL id prior, the audit risk
 /// score, log activity counts, the received-reaction sentiment shares, the
-/// template-duplication counters, and log account age. See `tools/train_reputation.py`.
+/// template-duplication counters, and log account age. See
+/// `tools/train_reputation.py`.
 pub const FEATURES_V1: &[&str] = &[
     "id_prior",
     "audit_risk",
@@ -152,12 +153,7 @@ impl ReputationModel {
         if values.len() != self.weights.len() || values.iter().any(|v| !v.is_finite()) {
             return None;
         }
-        let dot: f64 = self
-            .weights
-            .iter()
-            .zip(values)
-            .map(|(weight, value)| weight * value)
-            .sum();
+        let dot: f64 = self.weights.iter().zip(values).map(|(weight, value)| weight * value).sum();
         Some(1.0 / (1.0 + (-(dot + self.intercept)).exp()))
     }
 

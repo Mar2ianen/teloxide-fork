@@ -46,10 +46,7 @@ mod tests {
     #[test]
     fn links_use_documented_schemes() {
         assert_eq!(message_link(1932061163, 42), "https://t.me/c/1932061163/42");
-        assert_eq!(
-            user_link(123, "Alice"),
-            "<a href=\"tg://user?id=123\">Alice</a>"
-        );
+        assert_eq!(user_link(123, "Alice"), "<a href=\"tg://user?id=123\">Alice</a>");
     }
 
     #[test]

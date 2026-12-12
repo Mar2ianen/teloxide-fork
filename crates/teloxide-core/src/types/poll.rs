@@ -136,7 +136,7 @@ pub struct PollOption {
     pub added_by_user: Option<User>,
 
     /// Chat that added the option.
-    pub added_by_chat: Option<Chat>,
+    pub added_by_chat: Option<Box<Chat>>,
 
     /// Point in time when the option was added.
     #[serde(default, with = "crate::types::serde_opt_date_from_unix_timestamp")]

@@ -36,7 +36,7 @@ pub struct PollAnswer {
 #[derive(Deserialize)]
 struct VoterDe {
     /// The chat that changed the answer to the poll, if the voter is anonymous
-    pub voter_chat: Option<Chat>,
+    pub voter_chat: Option<Box<Chat>>,
 
     /// The user that changed the answer to the poll, if the voter isn't
     /// anonymous
@@ -45,7 +45,7 @@ struct VoterDe {
 
 fn deserialize_voter<'d, D: Deserializer<'d>>(d: D) -> Result<MaybeAnonymousUser, D::Error> {
     let VoterDe { voter_chat, user } = VoterDe::deserialize(d)?;
-    MaybeAnonymousUser::from_options(user, voter_chat)
+    MaybeAnonymousUser::from_options(user, voter_chat.map(|c| *c))
         .ok_or_else(|| D::Error::custom("poll answer has neither `voter_chat` nor `user`"))
 }
 

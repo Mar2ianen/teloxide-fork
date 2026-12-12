@@ -43,9 +43,9 @@ pub struct StarTransaction {
     /// Source of an incoming transaction (e.g., a user purchasing goods or
     /// services, Fragment refunding a failed withdrawal). Only for incoming
     /// transactions.
-    pub source: Option<TransactionPartner>,
+    pub source: Option<Box<TransactionPartner>>,
 
     /// Receiver of an outgoing transaction (e.g., a user for a purchase refund,
     /// Fragment for a withdrawal). Only for outgoing transactions.
-    pub receiver: Option<TransactionPartner>,
+    pub receiver: Option<Box<TransactionPartner>>,
 }

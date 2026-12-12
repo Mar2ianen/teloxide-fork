@@ -78,7 +78,7 @@ pub struct Gift {
     pub unique_gift_variant_count: Option<u32>,
 
     /// Information about the chat that published the gift
-    pub publisher_chat: Option<Chat>,
+    pub publisher_chat: Option<Box<Chat>>,
 }
 
 impl Gift {

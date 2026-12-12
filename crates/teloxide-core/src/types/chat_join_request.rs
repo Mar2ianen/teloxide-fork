@@ -27,5 +27,5 @@ pub struct ChatJoinRequest {
     /// Bio of the user.
     pub bio: Option<String>,
     /// Chat invite link that was used by the user to send the join request
-    pub invite_link: Option<ChatInviteLink>,
+    pub invite_link: Option<Box<ChatInviteLink>>,
 }

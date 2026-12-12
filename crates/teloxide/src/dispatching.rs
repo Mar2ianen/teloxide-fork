@@ -216,6 +216,8 @@
 
 pub mod dialogue;
 
+#[cfg(feature = "command-cleanup")]
+mod command_cleanup;
 mod dispatcher;
 mod distribution;
 mod filter_ext;
@@ -228,6 +230,12 @@ mod reply_to_message;
 mod tracing;
 
 pub use crate::utils::shutdown_token::{IdleShutdownError, ShutdownToken};
+#[cfg(feature = "command-cleanup")]
+#[cfg_attr(docsrs, doc(cfg(feature = "command-cleanup")))]
+pub use command_cleanup::{
+    ChatScopeFilter, CommandCleanupConfig, CommandCleanupPolicy, CommandWordFilter,
+    UpdateHandlerCommandCleanupExt,
+};
 pub use dispatcher::{
     Dispatcher, DispatcherBuilder, UpdateHandler, WorkerError, WorkerTermination,
 };

@@ -31,6 +31,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `PostgresStorage` dialogue lookup now borrows the pool instead of
   cloning its `Arc` per read (internal only, no behavior change).
+- Refresh storage dependencies: `sqlx` 0.8 → 0.9 and `deadpool-redis` 0.22 → 0.23.
+  Upstream removed the combined `runtime-tokio-native-tls` / `runtime-tokio-rustls`
+  sqlx features; the `sqlite-storage-*` / `postgres-storage-*` teloxide features
+  now forward `runtime-tokio` plus `tls-native-tls` / `tls-rustls`. Public
+  teloxide feature names are unchanged.
+- Raise MSRV from Rust 1.88 to 1.94, as required by sqlx 0.9.
 - `DefaultParseMode` now visits each `InputChecklist` task independently.
   An explicit mode wins, and explicit entities (including an empty list)
   suppress the default. Poll question/description and guest-query results

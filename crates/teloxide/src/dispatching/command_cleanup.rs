@@ -3,8 +3,11 @@
 //! Opt-in by policy: the default ([`CommandCleanupPolicy::Never`]) leaves
 //! messages untouched, preserving the historical dispatcher behaviour.
 //! Recognition reuses the stock [`BotCommands::parse`] used by
-//! `filter_command` — this module is not a second parser, and it never
-//! deletes ordinary text or commands addressed to other bots.
+//! `filter_command` — this module is not a second parser. Without the
+//! unrecognized opt-in it never deletes ordinary text or commands
+//! addressed to other bots; with the opt-in, unknown commands whose
+//! token carries a punctuation prefix (`/`, `!`, …) and is addressed
+//! to this bot are deleted after routing completes unhandled.
 
 use super::UpdateHandler;
 
@@ -40,6 +43,10 @@ pub type CommandWordFilter = Arc<dyn Fn(&str) -> bool + Send + Sync + 'static>;
 /// Filter over the chat a cleanup applies to.
 pub type ChatScopeFilter = Arc<dyn Fn(ChatId) -> bool + Send + Sync + 'static>;
 
+/// Business-success predicate evaluated for `OnSuccess` after the
+/// inner handler completes technically successfully.
+pub type BusinessSuccessHook = Arc<dyn Fn(&Message) -> bool + Send + Sync + 'static>;
+
 /// Configuration for [`UpdateHandlerCommandCleanupExt::cleanup_command`].
 #[derive(Clone)]
 pub struct CommandCleanupConfig {
@@ -53,6 +60,18 @@ pub struct CommandCleanupConfig {
     pub command_filter: Option<CommandWordFilter>,
     /// Optional scope restriction by chat. `None` matches every chat.
     pub chat_filter: Option<ChatScopeFilter>,
+    /// Optional business-success predicate for `OnSuccess`.
+    ///
+    /// `Break(Ok(()))` from the inner handler only proves technical
+    /// completion, not business success (the handler may have denied,
+    /// no-oped, or partially applied the command while returning
+    /// `Ok`). When this hook is set, `OnSuccess` deletes only if the
+    /// hook also returns `true` for the message; it is evaluated only
+    /// on technical success and only for recognized commands. A
+    /// panicking hook is contained: the deletion is skipped, the
+    /// handler outcome is unchanged, and the panic is logged.
+    /// `None` (default) means technical success is sufficient.
+    pub business_success: Option<BusinessSuccessHook>,
 }
 
 impl Default for CommandCleanupConfig {
@@ -62,6 +81,7 @@ impl Default for CommandCleanupConfig {
             delete_unrecognized_addressed: false,
             command_filter: None,
             chat_filter: None,
+            business_success: None,
         }
     }
 }
@@ -97,26 +117,33 @@ enum CleanupTiming {
 }
 
 /// Pure composite cleanup decision — the formalizable boundary of this
-/// adapter. Callers compute `recognized` (stock `C::parse` succeeded
-/// and scope filters passed) and `addressed_unrecognized` (stock-style
-/// addressing, see [`addressed_to_bot`]) and pass `outcome = None`
-/// before running the inner handler, `Some(..)` afterwards.
-/// Async execution and dptree internals are covered by integration
+/// adapter. Callers compute `recognized` (stock parse matched a known
+/// command name and scope filters passed), `addressed_unrecognized`
+/// (stock parse returned `UnknownCommand` — the command is addressed
+/// to this bot but unknown to this enum), evaluate the business hook
+/// on technical success, and pass `outcome = None` before running the
+/// inner handler, `Some(..)` afterwards. Async execution, dptree
+/// internals, and the Telegram effect are covered by integration
 /// tests, not by this function.
 ///
-/// Unrecognized addressed commands (when opted in) are deleted
-/// *before* the inner handler regardless of `policy`: there is no
-/// handler outcome to wait for on that path.
+/// Unrecognized addressed commands (when opted in) are deleted *after*
+/// the inner routing completes with `Continue` — i.e. no wrapped
+/// branch handled the update — regardless of `policy`. For that
+/// guarantee to cover the whole route, place this wrapper around the
+/// entire dispatch entry, not around a single branch: a per-branch
+/// wrapper cannot know whether a later branch would have handled the
+/// command, and its `Continue` only means "not handled here".
 fn cleanup_decision(
     policy: CommandCleanupPolicy,
     delete_unrecognized_addressed: bool,
     recognized: bool,
     addressed_unrecognized: bool,
     already_deleted: bool,
+    business_success: Option<bool>,
     outcome: Option<InnerOutcome>,
 ) -> CleanupTiming {
-    if delete_unrecognized_addressed && addressed_unrecognized {
-        return CleanupTiming::Before;
+    if already_deleted {
+        return CleanupTiming::Never;
     }
     match outcome {
         None => {
@@ -127,19 +154,65 @@ fn cleanup_decision(
             }
         }
         Some(outcome) => {
-            if already_deleted || !recognized {
+            if delete_unrecognized_addressed
+                && addressed_unrecognized
+                && outcome == InnerOutcome::Continue
+            {
+                return CleanupTiming::After;
+            }
+            if !recognized {
                 return CleanupTiming::Never;
             }
             match policy {
                 CommandCleanupPolicy::OnCompleted if outcome != InnerOutcome::Continue => {
                     CleanupTiming::After
                 }
-                CommandCleanupPolicy::OnSuccess if outcome == InnerOutcome::BreakOk => {
+                CommandCleanupPolicy::OnSuccess
+                    if outcome == InnerOutcome::BreakOk && business_success.unwrap_or(true) =>
+                {
                     CleanupTiming::After
                 }
                 _ => CleanupTiming::Never,
             }
         }
+    }
+}
+
+/// Stock-parser-based classification of a message text for cleanup.
+/// Recognition and addressing come from `C::parse` itself (no second
+/// parser): argument errors (`TooFew`/`TooMany`/`IncorrectFormat`/
+/// `Custom`) mean the command name matched, hence recognized;
+/// `UnknownCommand` means addressed to this bot but unknown to this
+/// enum (custom prefixes/separators and aliases included);
+/// `WrongBotName` means addressed to a different bot. For hand-written
+/// `BotCommands` implementations the "argument errors imply the name
+/// matched" reading is an assumption about that implementation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ParseClass {
+    Recognized,
+    UnknownAddressed,
+    Foreign,
+    /// Not a command at all (plain text): stock parser yields
+    /// `UnknownCommand` for any unmatched header, so command shape
+    /// additionally requires a punctuation prefix (`/`, `!`, …).
+    /// Word-character prefixes (custom word commands) fail closed:
+    /// never treated as addressed.
+    NotACommand,
+}
+
+fn classify_parse<C>(text: &str, bot_name: &str) -> ParseClass
+where
+    C: BotCommands,
+{
+    use crate::utils::command::ParseError;
+    match C::parse(text, bot_name) {
+        Ok(_) => ParseClass::Recognized,
+        Err(ParseError::UnknownCommand(token)) => match token.chars().next() {
+            Some(prefix) if !prefix.is_alphanumeric() => ParseClass::UnknownAddressed,
+            _ => ParseClass::NotACommand,
+        },
+        Err(ParseError::WrongBotName(_)) => ParseClass::Foreign,
+        Err(_) => ParseClass::Recognized,
     }
 }
 
@@ -158,26 +231,6 @@ fn command_word(text: &str) -> Option<&str> {
     let rest = command_header(text).strip_prefix('/')?;
     let word = rest.split_once('@').map_or(rest, |(word, _)| word);
     (!word.is_empty()).then_some(word)
-}
-
-/// Whether the text's command (if any) is addressed to this bot,
-/// mirroring the generated parser's mention rule: header is split at
-/// the first `@`; a mention must be non-empty, contain no further `@`,
-/// and match the bot username case-insensitively. No mention means
-/// addressed (stock parses it against any bot name).
-fn addressed_to_bot(text: &str, bot_name: &str) -> bool {
-    let Some(rest) = command_header(text).strip_prefix('/') else {
-        return false;
-    };
-    match rest.split_once('@') {
-        None => !rest.is_empty(),
-        Some((word, mention)) => {
-            !word.is_empty()
-                && !mention.is_empty()
-                && !mention.contains('@')
-                && mention.eq_ignore_ascii_case(bot_name)
-        }
-    }
 }
 
 async fn delete_quietly<B>(bot: &B, message: &Message) -> bool
@@ -258,6 +311,12 @@ pub trait UpdateHandlerCommandCleanupExt<E> {
     /// Place the wrapper before `filter_command` so unrecognized
     /// addressed commands also pass through it.
     ///
+    /// For the unrecognized opt-in to be route-complete, wrap the
+    /// entire dispatch entry (all branches), not a single branch:
+    /// deletion happens only when the wrapped routing completes with
+    /// `Continue` (nobody handled the update). A per-branch wrapper
+    /// cannot know whether a later branch would have handled it.
+    ///
     /// Dependency requirements added by the wrapper: [`Update`],
     /// [`Me`] and the bot client type `B` (cloned from the dependency
     /// map to issue `delete_message`). Cleanup failures are logged and
@@ -298,21 +357,27 @@ impl<E: Send + 'static> UpdateHandlerCommandCleanupExt<E> for UpdateHandler<E> {
                         UpdateKind::Message(message) => Some(message.clone()),
                         _ => None,
                     });
-                    let (recognized, addressed_unrecognized) =
-                        match (&message, deps.try_get::<Me>()) {
-                            (Some(message), Some(me)) if message.ephemeral_message_id.is_none() => {
-                                let bot_name = me.user.username.as_deref().unwrap_or_default();
-                                let text =
-                                    message.text().or_else(|| message.caption()).unwrap_or("");
-                                let word = command_word(text).unwrap_or("");
-                                let in_scope = config.matches_filters(word, message.chat.id);
-                                let recognized = in_scope && C::parse(text, bot_name).is_ok();
-                                let addressed_unrecognized =
-                                    !recognized && in_scope && addressed_to_bot(text, bot_name);
-                                (recognized, addressed_unrecognized)
-                            }
-                            _ => (false, false),
-                        };
+                    let (recognized, addressed_unrecognized) = match &message {
+                        Some(message) if message.ephemeral_message_id.is_none() => {
+                            // Missing `Me` dep degrades gracefully: with
+                            // an empty bot name the stock parser still
+                            // classifies no-mention commands, and mention
+                            // commands classify as foreign (never deleted).
+                            let bot_name = deps
+                                .try_get::<Me>()
+                                .and_then(|me| me.user.username.clone())
+                                .unwrap_or_default();
+                            let text = message.text().or_else(|| message.caption()).unwrap_or("");
+                            let word = command_word(text).unwrap_or("");
+                            let in_scope = config.matches_filters(word, message.chat.id);
+                            let class = classify_parse::<C>(text, &bot_name);
+                            (
+                                in_scope && class == ParseClass::Recognized,
+                                in_scope && class == ParseClass::UnknownAddressed,
+                            )
+                        }
+                        _ => (false, false),
+                    };
 
                     let bot = deps.try_get::<B>();
                     let mut deleted = false;
@@ -322,6 +387,7 @@ impl<E: Send + 'static> UpdateHandlerCommandCleanupExt<E> for UpdateHandler<E> {
                         recognized,
                         addressed_unrecognized,
                         false,
+                        None,
                         None,
                     ) == CleanupTiming::Before
                     {
@@ -337,12 +403,37 @@ impl<E: Send + 'static> UpdateHandlerCommandCleanupExt<E> for UpdateHandler<E> {
                         ControlFlow::Break(Ok(())) => InnerOutcome::BreakOk,
                         ControlFlow::Break(Err(_)) => InnerOutcome::BreakErr,
                     };
+                    // Business-success hook: evaluated only on technical
+                    // success for recognized commands; a panic is
+                    // contained (logged, treated as not-successful) and
+                    // never alters the handler outcome.
+                    let business_success = if config.policy == CommandCleanupPolicy::OnSuccess
+                        && recognized
+                        && !deleted
+                        && outcome == InnerOutcome::BreakOk
+                    {
+                        config.business_success.as_ref().map(|hook| {
+                            let message_ref = message.as_ref().expect("recognized implies message");
+                            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                hook(message_ref)
+                            })) {
+                                Ok(success) => success,
+                                Err(_) => {
+                                    log::warn!("command cleanup business-success hook panicked");
+                                    false
+                                }
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     if cleanup_decision(
                         config.policy,
                         config.delete_unrecognized_addressed,
                         recognized,
                         addressed_unrecognized,
                         deleted,
+                        business_success,
                         Some(outcome),
                     ) == CleanupTiming::After
                     {
@@ -701,7 +792,7 @@ mod tests {
     #[test]
     fn pure_policy_table() {
         use CommandCleanupPolicy::{Never, OnCompleted, OnRecognized, OnSuccess};
-        // Before-phase decisions.
+        // Before-phase decisions (outcome=None, business=None).
         for (policy, recognized, expected) in [
             (OnRecognized, true, CleanupTiming::Before),
             (OnRecognized, false, CleanupTiming::Never),
@@ -710,25 +801,61 @@ mod tests {
             (Never, true, CleanupTiming::Never),
         ] {
             assert_eq!(
-                cleanup_decision(policy, false, recognized, false, false, None),
+                cleanup_decision(policy, false, recognized, false, false, None, None),
                 expected,
                 "{policy:?} recognized={recognized}"
             );
         }
-        // Unrecognized opt-in deletes before regardless of policy.
+        // Unrecognized addressed deletes only AFTER a Continue outcome,
+        // for every policy, and only with the opt-in (route-complete
+        // semantics: handled-by-some-branch Break never deletes).
         for policy in [Never, OnRecognized, OnCompleted, OnSuccess] {
             assert_eq!(
-                cleanup_decision(policy, true, false, true, false, None),
-                CleanupTiming::Before,
-                "{policy:?}"
+                cleanup_decision(policy, true, false, true, false, None, None),
+                CleanupTiming::Never,
+                "{policy:?} before-phase"
             );
             assert_eq!(
-                cleanup_decision(policy, false, false, true, false, None),
+                cleanup_decision(
+                    policy,
+                    true,
+                    false,
+                    true,
+                    false,
+                    None,
+                    Some(InnerOutcome::Continue)
+                ),
+                CleanupTiming::After,
+                "{policy:?} continue"
+            );
+            assert_eq!(
+                cleanup_decision(
+                    policy,
+                    true,
+                    false,
+                    true,
+                    false,
+                    None,
+                    Some(InnerOutcome::BreakOk)
+                ),
+                CleanupTiming::Never,
+                "{policy:?} handled-break"
+            );
+            assert_eq!(
+                cleanup_decision(
+                    policy,
+                    false,
+                    false,
+                    true,
+                    false,
+                    None,
+                    Some(InnerOutcome::Continue)
+                ),
                 CleanupTiming::Never,
                 "{policy:?} opt-out"
             );
         }
-        // After-phase decisions.
+        // After-phase decisions for recognized commands.
         for (policy, outcome, expected) in [
             (OnCompleted, InnerOutcome::BreakOk, CleanupTiming::After),
             (OnCompleted, InnerOutcome::BreakErr, CleanupTiming::After),
@@ -740,22 +867,58 @@ mod tests {
             (OnRecognized, InnerOutcome::BreakOk, CleanupTiming::Never),
         ] {
             assert_eq!(
-                cleanup_decision(policy, false, true, false, false, Some(outcome)),
+                cleanup_decision(policy, false, true, false, false, None, Some(outcome)),
                 expected,
                 "{policy:?} {outcome:?}"
             );
-            // Not recognized or already deleted: never again.
             assert_eq!(
-                cleanup_decision(policy, false, false, false, false, Some(outcome)),
+                cleanup_decision(policy, false, false, false, false, None, Some(outcome)),
                 CleanupTiming::Never,
                 "{policy:?} {outcome:?} unrecognized"
             );
             assert_eq!(
-                cleanup_decision(policy, false, true, false, true, Some(outcome)),
+                cleanup_decision(policy, false, true, false, true, None, Some(outcome)),
                 CleanupTiming::Never,
                 "{policy:?} {outcome:?} already-deleted"
             );
         }
+        // Business hook gates only OnSuccess technical success.
+        assert_eq!(
+            cleanup_decision(
+                OnSuccess,
+                false,
+                true,
+                false,
+                false,
+                Some(false),
+                Some(InnerOutcome::BreakOk)
+            ),
+            CleanupTiming::Never
+        );
+        assert_eq!(
+            cleanup_decision(
+                OnSuccess,
+                false,
+                true,
+                false,
+                false,
+                Some(true),
+                Some(InnerOutcome::BreakOk)
+            ),
+            CleanupTiming::After
+        );
+        assert_eq!(
+            cleanup_decision(
+                OnCompleted,
+                false,
+                true,
+                false,
+                false,
+                Some(false),
+                Some(InnerOutcome::BreakErr)
+            ),
+            CleanupTiming::After
+        );
     }
 
     #[test]
@@ -763,17 +926,305 @@ mod tests {
         assert_eq!(command_word("/start@Bot arg"), Some("start"));
         assert_eq!(command_word("plain"), None);
         assert_eq!(command_word("/"), None);
-        assert!(addressed_to_bot("/cmd@CleanupBot", "CleanupBot"));
-        assert!(addressed_to_bot("/cmd@cleanupbot", "CleanupBot"));
-        assert!(addressed_to_bot("/cmd", "CleanupBot"));
-        assert!(!addressed_to_bot("/cmd@OtherBot", "CleanupBot"));
-        assert!(!addressed_to_bot("not a command", "CleanupBot"));
-        // Stock-parser parity: leading space or newline inside the
-        // mention means the generated parser would not recognize this
-        // as addressed either.
-        assert!(!addressed_to_bot(" /cmd@CleanupBot", "CleanupBot"));
-        assert!(!addressed_to_bot("/cmd@CleanupBot\nargs", "CleanupBot"));
-        assert!(!addressed_to_bot("/cmd@", "CleanupBot"));
-        assert!(!addressed_to_bot("/cmd@", ""));
+        // Stock-parser classification (single source of truth):
+        assert_eq!(classify_parse::<Cmd>("/test", "CleanupBot"), ParseClass::Recognized);
+        assert_eq!(classify_parse::<Cmd>("/test@CleanupBot", "CleanupBot"), ParseClass::Recognized);
+        assert_eq!(classify_parse::<Cmd>("/test@OtherBot", "CleanupBot"), ParseClass::Foreign);
+        assert_eq!(
+            classify_parse::<Cmd>("/unknown@CleanupBot", "CleanupBot"),
+            ParseClass::UnknownAddressed
+        );
+        assert_eq!(classify_parse::<Cmd>("/unknown", "CleanupBot"), ParseClass::UnknownAddressed);
+        // Leading space: stock header is empty -> not a command at all.
+        assert_eq!(
+            classify_parse::<Cmd>(" /test@CleanupBot", "CleanupBot"),
+            ParseClass::NotACommand
+        );
+        assert_eq!(classify_parse::<Cmd>("plain text", "CleanupBot"), ParseClass::NotACommand);
+        // Newline inside mention (default separator is space): stock
+        // parser treats whole token as header -> WrongBotName here
+        // would be Foreign; with a matching mention it is Unknown for
+        // unknown names and Recognized check happens on the header.
+        assert_ne!(
+            classify_parse::<Cmd>("/test@CleanupBot\nargs", "CleanupBot"),
+            ParseClass::Recognized
+        );
+    }
+
+    #[derive(BotCommands, Clone)]
+    #[command(rename_rule = "lowercase")]
+    enum CmdA {
+        Test,
+    }
+
+    #[derive(BotCommands, Clone)]
+    #[command(rename_rule = "lowercase")]
+    enum CmdB {
+        Other,
+    }
+
+    #[derive(BotCommands, Clone)]
+    #[command(rename_rule = "lowercase")]
+    enum CmdBang {
+        #[command(prefix = "!")]
+        Test,
+    }
+
+    fn two_enum_handler(
+        cfg: CommandCleanupConfig,
+        events: Arc<Mutex<Vec<String>>>,
+    ) -> UpdateHandler<crate::RequestError> {
+        let branch_a = Update::filter_message().filter_command::<CmdA>().endpoint({
+            let events = Arc::clone(&events);
+            move |_cmd: CmdA| {
+                let events = Arc::clone(&events);
+                async move {
+                    events.lock().unwrap().push("handlerA".to_string());
+                    Ok(())
+                }
+            }
+        });
+        let branch_b = Update::filter_message().filter_command::<CmdB>().endpoint({
+            let events = Arc::clone(&events);
+            move |_cmd: CmdB| {
+                let events = Arc::clone(&events);
+                async move {
+                    events.lock().unwrap().push("handlerB".to_string());
+                    Ok(())
+                }
+            }
+        });
+        let group: UpdateHandler<crate::RequestError> =
+            dptree::entry().cleanup_command::<CmdA, Bot>(cfg).branch(branch_a).branch(branch_b);
+        dptree::entry().branch(group).endpoint(|_: Update| async { Ok(()) })
+    }
+
+    #[tokio::test]
+    async fn two_enum_routing_never_deletes_handled_by_other_branch() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+        let mut cfg = config(CommandCleanupPolicy::Never);
+        cfg.delete_unrecognized_addressed = true;
+        let handler = two_enum_handler(cfg, Arc::clone(&events));
+
+        // Handled by branch B (other enum): must NOT be deleted as unknown.
+        let result = dispatch(&handler, "/other", bot.clone()).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 0);
+        assert!(
+            events.lock().unwrap().contains(&"handlerB".to_string()),
+            "events={:?}",
+            events.lock().unwrap()
+        );
+
+        // Unknown addressed command: nobody handles it -> deleted once,
+        // after routing completes (fallback endpoint still breaks).
+        let result = dispatch(&handler, "/unknown@CleanupBot", bot.clone()).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+
+        // Foreign mention: never deleted.
+        let result = dispatch(&handler, "/unknown@OtherBot", bot).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+    }
+
+    #[tokio::test]
+    async fn custom_prefix_enum_recognizes_and_unknowns() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+        let handler: UpdateHandler<crate::RequestError> = dptree::entry().branch(
+            Update::filter_message()
+                .cleanup_command::<CmdBang, Bot>(config(CommandCleanupPolicy::OnSuccess))
+                .filter_command::<CmdBang>()
+                .endpoint({
+                    let events = Arc::clone(&events);
+                    move |_cmd: CmdBang| {
+                        let events = Arc::clone(&events);
+                        async move {
+                            events.lock().unwrap().push("handler".to_string());
+                            Ok(())
+                        }
+                    }
+                }),
+        );
+
+        let result = dispatch(&handler, "!test", bot.clone()).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+
+        // Slash form is unknown for the bang enum and (without the
+        // unrecognized opt-in) must not be deleted; no branch handles
+        // it, so dispatch continues.
+        let result = dispatch(&handler, "/test", bot).await;
+        assert!(matches!(result, ControlFlow::Continue(_)), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+    }
+
+    fn make_edited_update(text: &str) -> Update {
+        let mut update = make_update(text);
+        let UpdateKind::Message(message) = update.kind.clone() else { unreachable!() };
+        update.kind = UpdateKind::EditedMessage(message);
+        update
+    }
+
+    #[tokio::test]
+    async fn edited_updates_are_never_deleted() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+        let handler = build(config(CommandCleanupPolicy::OnSuccess), true, Arc::clone(&events));
+        let result = handler.dispatch(deps![make_edited_update("/test"), make_me(), bot]).await;
+        assert!(matches!(result, ControlFlow::Continue(_)), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 0);
+    }
+
+    fn make_caption_update(caption: &str) -> Update {
+        let mut update = make_update("");
+        let UpdateKind::Message(mut message) = update.kind.clone() else { unreachable!() };
+        let MessageKind::Common(common) = &mut message.kind else { unreachable!() };
+        common.media_kind = MediaKind::Photo(teloxide_core::types::MediaPhoto {
+            photo: vec![teloxide_core::types::PhotoSize {
+                file: teloxide_core::types::FileMeta {
+                    id: teloxide_core::types::FileId("file1".to_owned()),
+                    unique_id: teloxide_core::types::FileUniqueId("unique1".to_owned()),
+                    size: 0,
+                },
+                width: 10,
+                height: 10,
+            }],
+            caption: Some(caption.to_owned()),
+            caption_entities: vec![],
+            show_caption_above_media: false,
+            has_media_spoiler: false,
+            media_group_id: None,
+        });
+        update.kind = UpdateKind::Message(message);
+        update
+    }
+
+    #[tokio::test]
+    async fn caption_commands_are_recognized_and_cleaned() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+        let handler = build(config(CommandCleanupPolicy::OnSuccess), true, Arc::clone(&events));
+        let result = handler.dispatch(deps![make_caption_update("/test"), make_me(), bot]).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+        assert!(events.lock().unwrap().contains(&"handler".to_string()));
+    }
+
+    #[tokio::test]
+    async fn missing_me_dep_degrades_gracefully() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+        // No filter_command downstream (it would require Me); wrapper
+        // alone around a plain endpoint exercises the cleanup path.
+        let handler: UpdateHandler<crate::RequestError> = dptree::entry().branch(
+            Update::filter_message()
+                .cleanup_command::<Cmd, Bot>(config(CommandCleanupPolicy::OnSuccess))
+                .endpoint({
+                    let events = Arc::clone(&events);
+                    move |_msg: Message| {
+                        let events = Arc::clone(&events);
+                        async move {
+                            events.lock().unwrap().push("handler".to_string());
+                            Ok(())
+                        }
+                    }
+                }),
+        );
+
+        // No-mention command still recognized with empty bot name.
+        let result = handler.dispatch(deps![make_update("/test"), bot.clone()]).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+
+        // Mentioned command cannot be classified without Me: not deleted.
+        let result = handler.dispatch(deps![make_update("/test@CleanupBot"), bot]).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+    }
+
+    #[tokio::test]
+    async fn business_hook_gates_on_success_and_panic_is_contained() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+
+        let mut deny = config(CommandCleanupPolicy::OnSuccess);
+        deny.business_success = Some(Arc::new(|_| false));
+        let handler = build(deny, true, Arc::clone(&events));
+        let _ = dispatch(&handler, "/test", bot.clone()).await;
+        assert_eq!(delete_count(&events.lock().unwrap()), 0);
+
+        let mut panic_hook = config(CommandCleanupPolicy::OnSuccess);
+        panic_hook.business_success = Some(Arc::new(|_| panic!("hook boom")));
+        let handler = build(panic_hook, true, Arc::clone(&events));
+        let result = dispatch(&handler, "/test", bot.clone()).await;
+        assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        assert_eq!(delete_count(&events.lock().unwrap()), 0);
+
+        let mut allow = config(CommandCleanupPolicy::OnSuccess);
+        allow.business_success = Some(Arc::new(|_| true));
+        let handler = build(allow, true, Arc::clone(&events));
+        let _ = dispatch(&handler, "/test", bot).await;
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+    }
+
+    #[tokio::test]
+    async fn cancellation_after_recognized_delete_keeps_single_attempt() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+        let handler: UpdateHandler<crate::RequestError> = dptree::entry().branch(
+            Update::filter_message()
+                .cleanup_command::<Cmd, Bot>(config(CommandCleanupPolicy::OnRecognized))
+                .filter_command::<Cmd>()
+                .endpoint({
+                    let events = Arc::clone(&events);
+                    move |_cmd: Cmd| {
+                        let events = Arc::clone(&events);
+                        async move {
+                            events.lock().unwrap().push("handler".to_string());
+                            std::future::pending::<Result<(), crate::RequestError>>().await
+                        }
+                    }
+                }),
+        );
+
+        let task = tokio::spawn(async move {
+            handler.dispatch(deps![make_update("/test"), make_me(), bot]).await
+        });
+        // Wait until the handler has started (delete must already be done).
+        for _ in 0..100 {
+            if events.lock().unwrap().contains(&"handler".to_string()) {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        task.abort();
+        let _ = task.await;
+        assert_eq!(delete_count(&events.lock().unwrap()), 1);
+    }
+
+    #[tokio::test]
+    async fn redelivery_deletes_once_per_dispatch() {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let url = spawn_server(Arc::clone(&events), 200, r#"{"ok":true,"result":true}"#);
+        let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+        let handler = build(config(CommandCleanupPolicy::OnSuccess), true, Arc::clone(&events));
+        let update = make_update("/test");
+        for _ in 0..2 {
+            let result = handler.dispatch(deps![update.clone(), make_me(), bot.clone()]).await;
+            assert!(matches!(result, ControlFlow::Break(Ok(()))), "{result:?}");
+        }
+        let recorded = events.lock().unwrap().clone();
+        assert_eq!(delete_count(&recorded), 2, "{recorded:?}");
+        assert_eq!(recorded.iter().filter(|e| *e == "handler").count(), 2, "{recorded:?}");
     }
 }

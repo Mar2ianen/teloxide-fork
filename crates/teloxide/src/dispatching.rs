@@ -230,8 +230,8 @@ mod tracing;
 
 pub use crate::utils::shutdown_token::{IdleShutdownError, ShutdownToken};
 pub use command_cleanup::{
-    ChatScopeFilter, CommandCleanupConfig, CommandCleanupPolicy, CommandWordFilter,
-    UpdateHandlerCommandCleanupExt,
+    BusinessSuccessHook, ChatScopeFilter, CommandCleanupConfig, CommandCleanupPolicy,
+    CommandWordFilter, UpdateHandlerCommandCleanupExt,
 };
 pub use dispatcher::{
     Dispatcher, DispatcherBuilder, UpdateHandler, WorkerError, WorkerTermination,

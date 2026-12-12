@@ -163,26 +163,29 @@ impl ShutdownToken {
     /// forever. From `Idle`/`Cancelled` this is a no-op (a normally
     /// finished cycle already transitioned in `done`).
     pub(crate) fn cancelled(&self) {
-        let was_shutting_down = {
+        let (transitioned, was_shutting_down) = {
             let mut lifecycle =
                 self.dispatcher_state.lifecycle.lock().expect("the lifecycle lock is not poisoned");
             let was_shutting_down = lifecycle.phase == Phase::ShuttingDown;
-            match lifecycle.phase {
-                Phase::Running | Phase::ShuttingDown => lifecycle.phase = Phase::Cancelled,
-                Phase::Idle | Phase::Cancelled => {}
+            let transitioned = matches!(lifecycle.phase, Phase::Running | Phase::ShuttingDown);
+            if transitioned {
+                lifecycle.phase = Phase::Cancelled;
             }
             if was_shutting_down {
                 lifecycle.completions += 1;
             }
-            was_shutting_down
+            (transitioned, was_shutting_down)
         };
         self.dispatcher_state.bump_version();
+        // Only an actual transition to Cancelled is a cancellation to
+        // warn about: the guard also drops after a normal graceful
+        // completion (phase already Idle), which must stay silent.
         if was_shutting_down {
             log::warn!(
                 "Dispatching was cancelled while shutting down; waiters released, dispatcher is \
                  terminal."
             );
-        } else {
+        } else if transitioned {
             log::warn!(
                 "Dispatching was cancelled; the dispatcher instance is terminal and cannot be \
                  restarted."

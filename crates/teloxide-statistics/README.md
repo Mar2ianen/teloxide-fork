@@ -4,6 +4,9 @@
 sentiment, engagement, retention and reputation are computed in memory; SQL,
 Telegram requests and message delivery stay in the application.
 
+The opt-in `storage` feature adds backend-neutral persistence over
+`teloxide-storage` V2 contracts (scoped keys, CAS) without imposing a schema.
+
 [Telorite](https://github.com/Telorite) · [CI](https://github.com/Telorite/teloxide-statistics/actions/workflows/ci.yml) · [Releases](https://github.com/Telorite/teloxide-statistics/releases) · [MIT](LICENSE)
 
 ## Features
@@ -15,6 +18,7 @@ Telegram requests and message delivery stay in the application.
 | `engagement` | Engagement/answered rates, ChatKeeper-style user segments, retention cohort tables |
 | `render` | `t.me/c` message links, `tg://user` mention links, truncation, display names |
 | `reputation` | Versioned linear reputation heads over small stable feature vectors |
+| `storage` | Stateful ingestion with dedup, author-activity projections, cumulative returns, reaction aggregates/snapshots over teloxide-storage (implies `engagement`) |
 
 ## Getting started
 

@@ -1,16 +1,16 @@
 # teloxide-antispam
 
-An independent Rust anti-spam library for Telegram and community bots.
-No dependency on a specific bot, teloxide fork, SQL schema, LLM, or chat.
-Consumers supply typed snapshots and receive risk scores and observable
-signals. Data collection, persistence, authorization, and enforcement remain
-the consuming application's responsibility.
+**A Rust library for scoring spam in Telegram and community bots.** Feed it
+typed snapshots to get scores and observable signals. Collection, persistence,
+authorization and enforcement belong to your application.
+
+[Telorite](https://github.com/Telorite) · [CI](https://github.com/Telorite/teloxide-antispam/actions/workflows/ci.yml) · [Releases](https://github.com/Telorite/teloxide-antispam/releases) · [MIT](LICENSE)
 
 ## Features
 
 | Feature | Functionality |
 |---|---|
-| No defaults | Text helpers, calibration, categories taxonomy, action policy, CAS response parsing |
+| With default features disabled | Text helpers, calibration, categories taxonomy, action policy, CAS response parsing |
 | `unicode` | Versioned Unicode model view and word/character tokenization |
 | `unicode-v3` | Opt-in ICU4X 2.4 / Unicode 18 preprocessing and UTS #39 skeleton, while retaining V2 for existing model artifacts |
 | `classifier` | TF-IDF/LogReg v1/v2 loading and inference; enables `unicode` |
@@ -23,15 +23,19 @@ the consuming application's responsibility.
 ICU4X 2.4.0 requires Rust 1.88 or newer when `unicode-v3` is enabled. Other
 feature sets do not activate the direct ICU4X dependencies.
 
-Default features: `scoring`, `classifier`, `embedding`. Minimal classifier integration:
+Default features: `scoring`, `classifier`, `embedding`.
 
 The opt-in `flood` feature contains evidence-only temporal primitives and a
 bounded conversation snapshot analyzer. It does not persist state, select
 moderation thresholds, or enforce actions. See [FLOOD.md](docs/FLOOD.md) for
 event-time, completeness, and resource-bound contracts.
 
+## Getting started
+
+For a classifier-only integration, pin this Git revision and disable the defaults:
+
 ```toml
-teloxide-antispam = { git = "https://github.com/Mar2ianen/teloxide-antispam", tag = "v0.2.0", default-features = false, features = ["classifier"] }
+teloxide-antispam = { git = "https://github.com/Telorite/teloxide-antispam", rev = "85c339b121be19eb188be7e8534f3f34b86b4297", default-features = false, features = ["classifier"] }
 ```
 
 Consumers configure review thresholds, ID model parameters, snapshots, and
@@ -203,3 +207,7 @@ support and its dependencies. These are standalone consumer measurements,
 not full application build or size numbers.
 
 CI also tests each feature independently. Licensed under MIT.
+
+## License
+
+[MIT](LICENSE).

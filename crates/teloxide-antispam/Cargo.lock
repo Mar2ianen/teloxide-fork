@@ -1919,7 +1919,7 @@ dependencies = [
  "pin-project",
  "serde",
  "serde_json",
- "teloxide-core 0.17.0-rc.2",
+ "teloxide-core",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -1986,37 +1986,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-core"
-version = "0.17.0-rc.3"
-source = "git+https://github.com/Mar2ianen/teloxide-fork?rev=2beeec2087110f6f719824f206bb48edc8ac288d#2beeec2087110f6f719824f206bb48edc8ac288d"
-dependencies = [
- "bitflags",
- "bytes",
- "chrono",
- "derive_more",
- "either",
- "futures",
- "log",
- "mime",
- "once_cell",
- "pin-project",
- "rc-box",
- "reqwest",
- "rgb",
- "serde",
- "serde_json",
- "serde_with",
- "stacker",
- "take_mut",
- "takecell",
- "thiserror",
- "tokio",
- "tokio-util",
- "url",
- "uuid",
-]
-
-[[package]]
 name = "teloxide-statistics"
 version = "0.2.0"
 source = "git+https://github.com/Mar2ianen/teloxide-statistics?rev=7e2a5859849044121b9e693bc1ed36e7440db139#7e2a5859849044121b9e693bc1ed36e7440db139"
@@ -2029,13 +1998,12 @@ dependencies = [
 [[package]]
 name = "teloxide-storage"
 version = "0.1.0"
-source = "git+https://github.com/Mar2ianen/teloxide-fork?rev=2beeec2087110f6f719824f206bb48edc8ac288d#2beeec2087110f6f719824f206bb48edc8ac288d"
+source = "git+https://github.com/Mar2ianen/teloxide-fork?rev=ad10540743e7a218480aa8135f7c63e422354c7c#ad10540743e7a218480aa8135f7c63e422354c7c"
 dependencies = [
  "futures",
  "log",
  "serde",
  "serde_json",
- "teloxide-core 0.17.0-rc.3",
  "thiserror",
  "tokio",
 ]

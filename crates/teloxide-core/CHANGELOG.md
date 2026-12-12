@@ -65,6 +65,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and does not expose the parser error through the standard source chain.
 - Reject duplicate decoded JSON object keys while deserializing message
   content and updates, before extension-field ownership is assigned.
+- [**BC**] Remove the unconstrained generic parameters from
+  `InlineQueryResultPhoto::thumbnail_url` and
+  `InlineQueryResultLocation::horizontal_accuracy`; callers that supplied a
+  turbofish type argument must drop it.
 
 ### Fixed
 

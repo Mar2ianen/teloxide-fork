@@ -378,13 +378,13 @@ impl OutboundQueueHandle {
         correlation_id: Option<OutboundCorrelationId>,
     ) -> OutboundAcquire {
         OutboundAcquire {
-            inner: AcquireInner::Enqueuing(self.enqueue_inner(
+            inner: AcquireInner::Enqueuing(Box::new(self.enqueue_inner(
                 metadata,
                 lane,
                 lane_mode,
                 mode,
                 correlation_id,
-            )),
+            ))),
         }
     }
 
@@ -786,8 +786,8 @@ pub struct OutboundAcquire {
 }
 
 enum AcquireInner {
-    Enqueuing(OutboundEnqueue),
-    Waiting(OutboundGrant),
+    Enqueuing(Box<OutboundEnqueue>),
+    Waiting(Box<OutboundGrant>),
     Done,
 }
 
@@ -808,7 +808,7 @@ impl Future for OutboundAcquire {
                     Poll::Pending
                 }
             },
-            AcquireInner::Waiting(grant) => poll_grant(cx, &mut this.inner, grant),
+            AcquireInner::Waiting(grant) => poll_grant(cx, &mut this.inner, *grant),
             AcquireInner::Done => panic!("polled an outbound acquire after completion"),
         }
     }
@@ -826,7 +826,7 @@ fn poll_grant(
     match grant.poll_unpin(cx) {
         Poll::Ready(result) => Poll::Ready(result),
         Poll::Pending => {
-            *inner = AcquireInner::Waiting(grant);
+            *inner = AcquireInner::Waiting(Box::new(grant));
             Poll::Pending
         }
     }

@@ -719,9 +719,7 @@ where
                     // the notify_waiters counter at creation, so a leader
                     // finishing right after we drop the lock cannot fire
                     // past us.
-                    Some(current) => {
-                        new_waiter = Some(Box::pin(current.clone().notified_owned()))
-                    }
+                    Some(current) => new_waiter = Some(Box::pin(current.clone().notified_owned())),
                 }
             };
             if this.waiter.is_none() {

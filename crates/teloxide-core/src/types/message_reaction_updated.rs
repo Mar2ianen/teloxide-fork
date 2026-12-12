@@ -55,13 +55,13 @@ struct ActorDe {
     user: Option<User>,
     /// The chat on behalf of which the reaction was changed, if the user is
     /// anonymous
-    actor_chat: Option<Chat>,
+    actor_chat: Option<Box<Chat>>,
 }
 
 fn deserialize_actor<'d, D: Deserializer<'d>>(d: D) -> Result<MaybeAnonymousUser, D::Error> {
     let ActorDe { user, actor_chat } = ActorDe::deserialize(d)?;
 
-    MaybeAnonymousUser::from_options(user, actor_chat).ok_or_else(|| {
+    MaybeAnonymousUser::from_options(user, actor_chat.map(|c| *c)).ok_or_else(|| {
         D::Error::custom("message reaction update has neither `actor_chat` nor `user`")
     })
 }

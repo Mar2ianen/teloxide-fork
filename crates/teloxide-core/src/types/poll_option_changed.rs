@@ -9,7 +9,7 @@ use crate::types::{MaybeInaccessibleMessage, MessageEntity};
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PollOptionAdded {
-    pub poll_message: Option<MaybeInaccessibleMessage>,
+    pub poll_message: Option<Box<MaybeInaccessibleMessage>>,
     pub option_persistent_id: String,
     pub option_text: String,
     pub option_text_entities: Option<Vec<MessageEntity>>,
@@ -22,7 +22,7 @@ pub struct PollOptionAdded {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PollOptionDeleted {
-    pub poll_message: Option<MaybeInaccessibleMessage>,
+    pub poll_message: Option<Box<MaybeInaccessibleMessage>>,
     pub option_persistent_id: String,
     pub option_text: String,
     pub option_text_entities: Option<Vec<MessageEntity>>,

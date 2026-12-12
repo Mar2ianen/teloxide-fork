@@ -79,6 +79,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cargo-renamed dependency and cannot be shadowed by a caller-local
   `teloxide` module.
 
+- Inline keyboard style validation now shares the reply-keyboard native
+  acceptance rule of the pinned Bot API server (ASCII case-insensitive
+  `danger`/`success`/`primary`/`default` and empty style); previously
+  accepted inline requests stay accepted and previously rejected native
+  spellings such as `link` stay rejected.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

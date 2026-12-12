@@ -1,0 +1,202 @@
+name: Formal stage timings (experiment)
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/formal-performance-probe.yml
+
+permissions:
+  contents: read
+
+# Experiment only. This same-workflow artifact is not a trusted CI cache.
+jobs:
+  cold:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.head_ref == 'test/formal-stage-timings'
+    name: Cold reference and dependency producer
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    env:
+      BASE: 2bd613261f4101822e12be748edcec097d51916e
+      LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+      ROUND: cross-runner-cold
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Time cold source-linked verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e verification/utf16/lean/.lake/build
+          test ! -e target
+          printf 'image=%s arch=%s cpus=%s\n' "${ImageVersion:-unknown}" "$RUNNER_ARCH" "$(nproc)"
+          export TIMINGS="$RUNNER_TEMP/formal-timings.tsv"
+          export PROFILE_COMMANDS="$RUNNER_TEMP/profile-formal.sh"
+          cat >"$PROFILE_COMMANDS" <<'SH'
+          set -euo pipefail
+          time_phase() {
+            local label=$1
+            shift
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND $label %e %U %S %M %x" "$@"
+          }
+          tool_dir=$(time_phase tool-closure nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")
+          export PATH="$tool_dir/bin:$PATH"
+          export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+          test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+          rustc --version
+          # Optional child timing: tools invoked by absolute path won't hit
+          # these wrappers. Missing rows must not be interpreted as zero time.
+          wrapper_dir="$RUNNER_TEMP/timed-formal-bins"
+          mkdir -p "$wrapper_dir"
+          for binary in charon aeneas lake; do
+            original=$(type -P "$binary") || continue
+            {
+              printf '#!/usr/bin/env bash\n'
+              printf 'exec /usr/bin/time -a -o "$TIMINGS" -f "$ROUND child-%s %%e %%U %%S %%M %%x" %q "$@"\n' "$binary" "$original"
+            } > "$wrapper_dir/$binary"
+            chmod +x "$wrapper_dir/$binary"
+          done
+          export PATH="$wrapper_dir:$PATH"
+          cd "$GITHUB_WORKSPACE/verification/utf16"
+          time_phase extract cargo lean-rust extract
+          time_phase check cargo lean-rust check
+          time_phase normalize python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+          time_phase obligations python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+          time_phase sources python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
+          time_phase proved-build env LEAN_RUST_REQUIRE=proved cargo build --locked
+          time_phase axiom-audit python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          SH
+          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND nix-shell %e %U %S %M %x" nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command true
+          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
+          cat "$TIMINGS"
+          cat "$TIMINGS" >>"$GITHUB_STEP_SUMMARY"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Seal pinned Lake dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          lean=verification/utf16/lean
+          test -d "$lean/.lake/packages"
+          test ! -L "$lean/.lake/packages"
+          out="$RUNNER_TEMP/formal-transfer"
+          mkdir "$out"
+          printf '%s\n' "$BASE" "$LEAN_RUST_FLAKE" "$RUNNER_OS" "$RUNNER_ARCH" >"$out/context.txt"
+          sha256sum "$lean/lean-toolchain" "$lean/lake-manifest.json" >"$out/input.sha256"
+          # Export Lake dependencies only, never project proofs or Cargo targets.
+          /usr/bin/time -f 'archive wall=%e s' tar --use-compress-program="zstd -1 -T2" -cf "$out/packages.tar.zst" -C "$lean/.lake" packages
+          du -h "$out/packages.tar.zst"
+          (cd "$out"; sha256sum packages.tar.zst >archive.sha256; cat archive.sha256)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: formal-pinned-deps
+          path: ${{ runner.temp }}/formal-transfer/
+          if-no-files-found: error
+          retention-days: 1
+          compression-level: 0
+
+  restored:
+    name: Restore dependencies on a fresh runner
+    needs: cold
+    runs-on: ubuntu-latest
+    timeout-minutes: 85
+    env:
+      BASE: 2bd613261f4101822e12be748edcec097d51916e
+      LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+      ROUND: cross-runner-restored
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ env.BASE }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: formal-pinned-deps
+          path: ${{ runner.temp }}/formal-transfer
+      - name: Check pinned inputs and restore only dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          lean=verification/utf16/lean
+          test ! -e "$lean/.lake/build"
+          test ! -e "$lean/.lake/packages"
+          test ! -L "$lean/.lake/packages"
+          test ! -e target
+          out="$RUNNER_TEMP/formal-transfer"
+          printf '%s\n' "$BASE" "$LEAN_RUST_FLAKE" "$RUNNER_OS" "$RUNNER_ARCH" | cmp - "$out/context.txt"
+          sha256sum -c "$out/input.sha256"
+          (cd "$out"; sha256sum -c archive.sha256; cat archive.sha256)
+          mkdir -p "$lean/.lake"
+          /usr/bin/time -f 'restore wall=%e s' tar --zstd -xf "$out/packages.tar.zst" -C "$lean/.lake"
+          test -d "$lean/.lake/packages"
+          test ! -e "$lean/.lake/build"
+          touch "$RUNNER_TEMP/restored-packages.marker"
+      - name: Time fresh source-linked verification
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$BASE"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          test ! -e verification/utf16/lean/.lake/build
+          test ! -e target
+          printf 'image=%s arch=%s cpus=%s\n' "${ImageVersion:-unknown}" "$RUNNER_ARCH" "$(nproc)"
+          export TIMINGS="$RUNNER_TEMP/formal-timings.tsv"
+          export PROFILE_COMMANDS="$RUNNER_TEMP/profile-formal.sh"
+          cat >"$PROFILE_COMMANDS" <<'SH'
+          set -euo pipefail
+          time_phase() {
+            local label=$1
+            shift
+            /usr/bin/time -a -o "$TIMINGS" -f "$ROUND $label %e %U %S %M %x" "$@"
+          }
+          tool_dir=$(time_phase tool-closure nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")
+          export PATH="$tool_dir/bin:$PATH"
+          export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+          test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+          rustc --version
+          # Optional child timing: tools invoked by absolute path won't hit
+          # these wrappers. Missing rows must not be interpreted as zero time.
+          wrapper_dir="$RUNNER_TEMP/timed-formal-bins"
+          mkdir -p "$wrapper_dir"
+          for binary in charon aeneas lake; do
+            original=$(type -P "$binary") || continue
+            {
+              printf '#!/usr/bin/env bash\n'
+              printf 'exec /usr/bin/time -a -o "$TIMINGS" -f "$ROUND child-%s %%e %%U %%S %%M %%x" %q "$@"\n' "$binary" "$original"
+            } > "$wrapper_dir/$binary"
+            chmod +x "$wrapper_dir/$binary"
+          done
+          export PATH="$wrapper_dir:$PATH"
+          cd "$GITHUB_WORKSPACE/verification/utf16"
+          time_phase extract cargo lean-rust extract
+          time_phase check cargo lean-rust check
+          time_phase normalize python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+          time_phase obligations python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+          time_phase sources python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
+          time_phase proved-build env LEAN_RUST_REQUIRE=proved cargo build --locked
+          time_phase axiom-audit python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+          test -z "$(git status --porcelain --untracked-files=all)"
+          SH
+          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND nix-shell %e %U %S %M %x" nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command true
+          /usr/bin/time -a -o "$TIMINGS" -f "$ROUND proof-total %e %U %S %M %x" nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash "$PROFILE_COMMANDS"
+          cat "$TIMINGS"
+          cat "$TIMINGS" >>"$GITHUB_STEP_SUMMARY"
+          test -z "$(git status --porcelain --untracked-files=all)"
+      - name: Inspect rebuilt dependency artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf 'Dependency olean/trace artifacts rewritten: '
+          find verification/utf16/lean/.lake/packages -type f \( -name '*.olean' -o -name '*.trace' \) -newer "$RUNNER_TEMP/restored-packages.marker" | wc -l

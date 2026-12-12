@@ -77,10 +77,27 @@ pub struct Scope(String);
 impl Scope {
     pub fn new(scope: &str) -> Result<Self, StorageError> {
         let valid_len = (1..=128).contains(&scope.len());
-        let valid_chars =
-            scope.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
-        let valid_edges =
-            !scope.starts_with(['_', '-', '.', ':']) && !scope.ends_with(['_', '-', '.', ':']);
+        // Manual scan (rather than chars().all/starts_with/ends_with) so
+        // the validation logic stays in the subset the Lean/Aeneas
+        // verification harness can extract (see verification/storage).
+        let mut valid_chars = true;
+        let mut first: Option<char> = None;
+        let mut last: Option<char> = None;
+        for c in scope.chars() {
+            if first.is_none() {
+                first = Some(c);
+            }
+            last = Some(c);
+            if !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':')) {
+                valid_chars = false;
+                break;
+            }
+        }
+        let edge_ok = |c: Option<char>| match c {
+            Some(c) => !matches!(c, '_' | '-' | '.' | ':'),
+            None => true,
+        };
+        let valid_edges = edge_ok(first) && edge_ok(last);
         if valid_len && valid_chars && valid_edges {
             Ok(Self(scope.to_owned()))
         } else {
@@ -117,7 +134,16 @@ pub struct ScopedKey {
 impl ScopedKey {
     pub fn new(scope: Scope, key: impl Into<String>) -> Result<Self, StorageError> {
         let key = key.into();
-        let valid = !key.is_empty() && key.len() <= 512 && key.chars().all(|c| !c.is_control());
+        // Manual scan for the same extractability reason as Scope::new.
+        let mut valid = !key.is_empty() && key.len() <= 512;
+        if valid {
+            for c in key.chars() {
+                if c.is_control() {
+                    valid = false;
+                    break;
+                }
+            }
+        }
         if !valid {
             return Err(StorageError::InvalidKey);
         }

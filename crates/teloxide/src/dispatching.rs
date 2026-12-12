@@ -230,12 +230,6 @@ mod reply_to_message;
 mod tracing;
 
 pub use crate::utils::shutdown_token::{IdleShutdownError, ShutdownToken};
-#[cfg(feature = "command-cleanup")]
-#[cfg_attr(docsrs, doc(cfg(feature = "command-cleanup")))]
-pub use command_cleanup::{
-    ChatScopeFilter, CommandCleanupConfig, CommandCleanupPolicy, CommandWordFilter,
-    UpdateHandlerCommandCleanupExt,
-};
 pub use dispatcher::{
     Dispatcher, DispatcherBuilder, UpdateHandler, WorkerError, WorkerTermination,
 };
@@ -248,3 +242,6 @@ pub use reply_to_message::ReplyToMessage;
 
 #[cfg(feature = "tracing")]
 pub use self::tracing::UpdateHandlerTracingExt;
+
+#[cfg(feature = "command-cleanup")]
+pub use self::command_cleanup::{cleanup_command_on_success, CommandCompletion};

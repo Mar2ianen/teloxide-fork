@@ -1643,7 +1643,7 @@ impl SchedulerState {
     /// latest-wins slot cannot grow a reservation queue without bound
     /// while the hold stays active.
     fn compact_reservations_if_needed(&mut self) {
-        for (_, reservation) in self.reservations.iter_mut() {
+        for reservation in self.reservations.values_mut() {
             if reservation.stale == 0 || reservation.stale * 2 < reservation.queue.len() {
                 continue;
             }
@@ -5024,10 +5024,8 @@ mod tests {
             if let Some((cap, win)) = self.global {
                 windows.push((ModelWindow::Global, cap, win));
             }
-            if job.chat.is_some() {
-                if let Some((cap, win)) = self.chat {
-                    windows.push((ModelWindow::Chat(job.chat.unwrap()), cap, win));
-                }
+            if let (Some(chat), Some((cap, win))) = (job.chat, self.chat) {
+                windows.push((ModelWindow::Chat(chat), cap, win));
             }
             windows
         }

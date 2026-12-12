@@ -28,14 +28,14 @@ env:
   # - crates/teloxide-core/src/codegen.rs
   # - rust-toolchain.toml
   # - below in the test matrix
-  rust_nightly: nightly-2025-06-12
+  rust_nightly: nightly-2026-04-01
   # When updating this, also update:
   # - **/README.md
   # - **/src/lib.rs
   # - down below in a matrix
   # - `Cargo.toml`
   # - **/CHANGELOG.md
-  rust_msrv: 1.88.0
+  rust_msrv: 1.94.0
 
   CI: 1
 
@@ -157,10 +157,10 @@ jobs:
             toolchain: beta
             features: "--features full"
           - rust: nightly
-            toolchain: nightly-2025-06-12
+            toolchain: nightly-2026-04-01
             features: "--features full nightly"
           - rust: msrv
-            toolchain: 1.88.0
+            toolchain: 1.94.0
             features: "--features full"
 
     steps:
@@ -235,6 +235,12 @@ jobs:
           cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
             --features star-transaction-stream --test star_transaction_pagination
 
+      - name: Test opt-in command cleanup at MSRV
+        if: ${{ matrix.rust == 'msrv' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
+            --features command-cleanup,native-tls --lib dispatching::command_cleanup::tests
+
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}
         run: |
@@ -246,12 +252,6 @@ jobs:
         if: ${{ matrix.rust == 'stable' }}
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p teloxide --features full,update-queue-limit --lib dispatching::dispatcher::tests
-
-      - name: Test opt-in command cleanup
-        if: ${{ matrix.rust == 'stable' }}
-        run: >-
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features
-          --features macros,rustls,command-cleanup --lib dispatching::command_cleanup::tests
 
       - name: Test documentation tests
         if: ${{ matrix.rust != 'msrv' }}
@@ -319,6 +319,19 @@ jobs:
       - name: Compile and run the renamed-dependency fixture
         run: cargo +stable run --locked
         working-directory: tests/downstream/botcommands-renamed
+
+      - name: Cache storage-v2 fixture dependencies
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          workspaces: tests/downstream/storage-v2-consumer
+          key: downstream-fixture-storage-v2
+
+      # The fixture consumes teloxide-storage and teloxide-auth through path
+      # dependencies from outside the workspace (legacy dialogue facade over
+      # SQLite, V2 CAS/leases/transactions, and a full OAuth code flow).
+      - name: Compile and run the storage-v2 downstream fixture
+        run: cargo +stable run --locked
+        working-directory: tests/downstream/storage-v2-consumer
 
       - name: Run legacy reply filter regression
         env:

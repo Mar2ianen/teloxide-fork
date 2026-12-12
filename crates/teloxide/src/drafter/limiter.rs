@@ -346,7 +346,7 @@ impl DrafterRateLimiter for InProcessRateLimiter {
 impl LimiterState {
     fn record_operation(&mut self, now: Instant) {
         self.operation_count = self.operation_count.wrapping_add(1);
-        if self.operation_count % 512 == 0
+        if self.operation_count.is_multiple_of(512)
             || self.chat_next.len() > 4096
             || self.chat_penalty_until.len() > 4096
         {

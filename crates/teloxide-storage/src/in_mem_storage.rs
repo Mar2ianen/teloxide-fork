@@ -192,7 +192,7 @@ mod tests {
     #[cfg(feature = "atomic-dialogue-storage")]
     #[tokio::test]
     async fn rejected_insert_drops_candidate_after_unlock() {
-        use crate::dispatching::dialogue::AtomicStorage;
+        use crate::AtomicStorage;
 
         let storage = InMemStorage::new();
         let chat = ChatId(1);

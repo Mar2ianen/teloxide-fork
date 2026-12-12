@@ -49,9 +49,9 @@ impl<S> PostgresStorage<S> {
     /// - serializer: what [`Serializer`] will be used to encode the dialogue
     ///   data. Available ones are: [`Json`], [`Bincode`], [`Cbor`]
     ///
-    /// [`Json`]: crate::dispatching::dialogue::serializer::Json
-    /// [`Bincode`]: crate::dispatching::dialogue::serializer::Bincode
-    /// [`Cbor`]: crate::dispatching::dialogue::serializer::Cbor
+    /// [`Json`]: crate::serializer::Json
+    /// [`Bincode`]: crate::serializer::Bincode
+    /// [`Cbor`]: crate::serializer::Cbor
     pub async fn open(
         database_url: &str,
         max_connections: u32,

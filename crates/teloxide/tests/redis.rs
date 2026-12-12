@@ -50,13 +50,36 @@ async fn test_redis_cbor() {
 #[cfg(feature = "atomic-dialogue-storage")]
 #[tokio::test]
 #[cfg_attr(not(CI_REDIS), ignore)]
-async fn atomic_initializers_agree_across_redis_pools() {
-    use teloxide::dispatching::dialogue::serializer::Json;
+async fn atomic_across_redis_pools_preserves_undecodable_value() {
+    use deadpool_redis::redis::{AsyncCommands, Client};
+    use teloxide::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
 
-    let first = RedisStorage::open("redis://127.0.0.1:7777", Json).await.unwrap();
-    let second = RedisStorage::open("redis://127.0.0.1:7777", Json).await.unwrap();
-    let chat = ChatId(i64::from(std::process::id()) + 9_001_900);
-    atomic_dialogue::assert_competing_initializers(first, second, chat).await;
+    let url = "redis://127.0.0.1:7777";
+    let first = RedisStorage::open(url, Json).await.unwrap();
+    let second = RedisStorage::open(url, Json).await.unwrap();
+    // Disjoint from the other fixtures and from the two siblings below.
+    let id = i64::from(std::process::id()) * 3 + 9_001_900;
+    let a = Dialogue::new(first.clone(), ChatId(id));
+    let b = Dialogue::new(second.clone(), ChatId(id));
+    atomic_dialogue::assert_competing_insert(&a, &b).await;
+    a.exit().await.unwrap();
+    atomic_dialogue::assert_competing_initializers(first.clone(), second, ChatId(id + 1)).await;
+
+    // Model a value left behind by a different serializer. Seed only if the
+    // test owns this key, and compare stored bytes via a separate connection.
+    let mut raw = Client::open(url).unwrap().get_multiplexed_async_connection().await.unwrap();
+    let corrupt_key = id + 2;
+    let bytes = b"\x00\xffnot-json";
+    assert!(raw.set_nx::<_, _, bool>(corrupt_key, bytes.as_slice()).await.unwrap());
+    let dialogue = Dialogue::<String, _>::new(first, ChatId(corrupt_key));
+    let read = dialogue.get_or_default_atomic().await;
+    let inserted = dialogue.insert_if_absent("replacement".to_owned()).await;
+    let stored: Vec<u8> = raw.get(corrupt_key).await.unwrap();
+    dialogue.exit().await.unwrap();
+
+    assert!(matches!(read, Err(AtomicInitError::Storage(RedisStorageError::SerdeError(_)))));
+    assert!(!inserted.unwrap());
+    assert_eq!(stored, bytes);
 }
 
 type Dialogue = String;

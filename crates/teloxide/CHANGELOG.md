@@ -23,6 +23,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Dialogue::get_or_default_atomic`. Existing `Storage` implementations and
   dialogue handlers retain their existing behavior.
 
+- Dialogue storage backends moved to the new `teloxide-storage` crate (0.1.0);
+  `teloxide::dispatching::dialogue::*` paths and persisted formats are
+  unchanged. The crate also adds Storage V2 contracts
+  (`teloxide_storage::v2`: scoped keys, versioned CAS, leases/fencing) with
+  InMem, SQLite and PostgreSQL implementations.
+
 - The opt-in `typed-reply-filter` feature adds `Message::filter_reply_to_message_typed`.
   It keeps the update's own `Message` and injects the replied-to message as
   `ReplyToMessage`. The legacy `filter_reply_to_message` still injects the
@@ -31,6 +37,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 - `PostgresStorage` dialogue lookup now borrows the pool instead of
   cloning its `Arc` per read (internal only, no behavior change).
+- Refresh storage dependencies: `sqlx` 0.8 → 0.9 and `deadpool-redis` 0.22 → 0.23.
+  Upstream removed the combined `runtime-tokio-native-tls` / `runtime-tokio-rustls`
+  sqlx features; the `sqlite-storage-*` / `postgres-storage-*` teloxide features
+  now forward `runtime-tokio` plus `tls-native-tls` / `tls-rustls`. Public
+  teloxide feature names are unchanged.
+- Raise MSRV from Rust 1.88 to 1.94, as required by sqlx 0.9.
 - `DefaultParseMode` now visits each `InputChecklist` task independently.
   An explicit mode wins, and explicit entities (including an empty list)
   suppress the default. Poll question/description and guest-query results

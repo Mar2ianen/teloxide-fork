@@ -2,7 +2,7 @@
 name = "downstream-get-or-default"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.94"
 publish = false
 
 # Standalone downstream consumer: intentionally outside the workspace, so the

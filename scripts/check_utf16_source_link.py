@@ -54,8 +54,8 @@ EXPECTED_LINKS = {
         "crates/teloxide-core/src/types/message_link_policy.rs",
     ),
     "sqlite_path_policy.rs": (
-        "../../../crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs",
-        "crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs",
+        "../../../crates/teloxide-storage/src/sqlite_path_policy.rs",
+        "crates/teloxide-storage/src/sqlite_path_policy.rs",
     ),
     "utf16_offset.rs": (
         "../../../crates/teloxide-core/src/types/utf16_offset.rs",

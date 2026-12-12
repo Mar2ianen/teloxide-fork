@@ -27,7 +27,7 @@
 ```toml
 teloxide-core = "0.17.0-rc.3"
 ```
-_Compiler support: requires rustc 1.88+_.
+_Compiler support: requires rustc 1.94+_.
 
 The 10.5 delta adds bot settings and the full bot-info response, write-access
 events for owner-invited users and arbitrary blocks in expandable quotations.

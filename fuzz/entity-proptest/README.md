@@ -24,7 +24,7 @@ proptest! {
 From the repository root:
 
 ```sh
-cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
+cargo +1.94.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml
 cargo +nightly-2025-06-12 fmt --manifest-path fuzz/entity-proptest/Cargo.toml -- --check
 ```
 
@@ -44,7 +44,7 @@ CMake, Ninja, gperf, OpenSSL and zlib development headers:
 ```sh
 CXX=g++ bash fuzz/entity-proptest/tdlib-oracle/build.sh /path/to/pinned-tdlib /tmp/tdlib-oracle
 TDLIB_MARKDOWN_ORACLE=/tmp/tdlib-oracle/render-oracle \
-  cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+  cargo +1.94.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tdlib-oracle -- --nocapture
 ```
 
@@ -178,9 +178,9 @@ Build the existing TDLib driver with the original two arguments, then run:
 
 ```sh
 export TDLIB_MARKDOWN_ORACLE=/absolute/path/to/build/render-oracle
-cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.94.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tdlib-oracle --test tdlib_primitives -- --nocapture
-cargo +1.88.0 test --locked --release --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.94.0 test --locked --release --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tdlib-oracle --test tdlib_primitives utf16_benchmark \
     -- --ignored --nocapture --test-threads=1
 ```
@@ -200,7 +200,7 @@ its source directory as the optional third build argument:
 ```sh
 bash fuzz/entity-proptest/tdlib-oracle/build.sh "$TDLIB_SRC" "$BUILD" "$TBA_SRC"
 export TDLIB_MARKDOWN_ORACLE="$BUILD/render-oracle"
-cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.94.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features tba-oracle --test tba_wire -- --nocapture
 ```
 
@@ -223,7 +223,7 @@ upstream commit, with its own Rust 1.96.1 and upstream Cargo.lock:
 ```sh
 bash fuzz/entity-proptest/netsim/build.sh "$MTPROTO_ENGINE_CHECKOUT" "$BUILD/netsim-sidecar"
 export MTPROTO_NETSIM_SIDECAR="$BUILD/netsim-sidecar"
-cargo +1.88.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
+cargo +1.94.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
     --features netsim-oracle --test netsim -- --nocapture
 ```
 

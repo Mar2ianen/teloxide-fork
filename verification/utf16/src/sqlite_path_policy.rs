@@ -1,1 +1,1 @@
-../../../crates/teloxide/src/dispatching/dialogue/storage/sqlite_path_policy.rs
+../../../crates/teloxide-storage/src/sqlite_path_policy.rs

@@ -2,6 +2,7 @@
 name = "teloxide-statistics"
 version = "0.2.0"
 edition = "2024"
+rust-version.workspace = true
 license = "MIT"
 description = "Independent chat statistics core for Telegram community bots: reaction sentiment, engagement math, retention cohorts, shared formatting helpers"
 repository = "https://github.com/Mar2ianen/teloxide-statistics"
@@ -25,7 +26,7 @@ path = "src/lib.rs"
 
 [dependencies]
 # Workspace-internal path dep (monorepo D3 transfer).
-teloxide-storage = { path = "../teloxide-storage", optional = true, default-features = false }
+teloxide-storage = { version = "0.1.0", path = "../teloxide-storage", optional = true, default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 anyhow = { version = "1", optional = true }

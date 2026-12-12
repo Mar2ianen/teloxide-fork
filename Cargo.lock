@@ -3292,7 +3292,7 @@ dependencies = [
  "schemars 1.0.4",
  "serde",
  "serde_json",
- "sha2 0.11.3",
+ "sha2",
  "sse-stream",
  "thiserror",
  "tokio",
@@ -3337,12 +3337,12 @@ dependencies = [
  "crypto-bigint",
  "crypto-common 0.2.2",
  "crypto-primes",
- "digest 0.11.3",
- "hmac 0.13.0",
+ "digest",
+ "hmac",
  "pkcs1",
  "pkcs8",
  "rand_core 0.10.1",
- "sha2 0.11.3",
+ "sha2",
  "signature",
  "spki",
  "zeroize",
@@ -3816,7 +3816,7 @@ version = "3.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "28d567dcbaf0049cb8ac2608a76cd95ff9e4412e1899d389ee400918ca7537f5"
 dependencies = [
- "digest 0.11.3",
+ "digest",
  "rand_core 0.10.1",
 ]
 

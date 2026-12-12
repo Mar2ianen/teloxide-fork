@@ -7,7 +7,7 @@ rust = "crate::model_scope_valid"
 lean = "teloxide_storage_verification.model_scope_valid"
 items = [
   { rust = "crate::model_scope_valid", hash = "sha256:6afa1dbee1f27557f3d06cf3a1844547f73996951499014e398f34f2e740b665" },
-  { rust = "crate::v2::scope_is_valid", hash = "sha256:ac8c620f657ed96bfe748454562ac17dbe56f79697be83e6ea65737b56df5b1a" },
+  { rust = "crate::v2::scope_is_valid", hash = "sha256:191b2db44b065fd5f0c1711e3ee3eb269f6338bbbd5352b51c413626a0bb3f0e" },
   { rust = "crate::v2::scope_punct_byte", hash = "sha256:19f3b12ca213b66a55665c60fe433263d5f59a352119dea498b4c586b990a38e" },
 ]
 

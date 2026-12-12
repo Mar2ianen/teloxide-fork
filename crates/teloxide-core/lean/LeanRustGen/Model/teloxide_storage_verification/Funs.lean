@@ -26,7 +26,7 @@ noncomputable section
 namespace teloxide_storage_verification
 
 /-- [teloxide_storage_verification::v2::scope_punct_byte]:
-    Source: 'src/v2.rs', lines 120:0-122:1 -/
+    Source: 'src/v2.rs', lines 124:0-126:1 -/
 def v2.scope_punct_byte (b : Std.U8) : Result Bool := do
   if b = 95#u8
   then ok true
@@ -38,7 +38,7 @@ def v2.scope_punct_byte (b : Std.U8) : Result Bool := do
          else ok (b = 58#u8)
 
 /-- [teloxide_storage_verification::v2::scope_is_valid]: loop 0:
-    Source: 'src/v2.rs', lines 88:4-102:5 -/
+    Source: 'src/v2.rs', lines 92:4-106:5 -/
 @[rust_loop]
 def v2.scope_is_valid_loop
   (bytes : Slice Std.U8) (i : Std.Usize) : Result Bool := do
@@ -70,7 +70,7 @@ def v2.scope_is_valid_loop
 partial_fixpoint
 
 /-- [teloxide_storage_verification::v2::scope_is_valid]:
-    Source: 'src/v2.rs', lines 78:0-118:1 -/
+    Source: 'src/v2.rs', lines 82:0-122:1 -/
 def v2.scope_is_valid (scope : Str) : Result Bool := do
   let bytes ← core.str.Str.as_bytes scope
   let ri ← core.ops.range.RangeInclusive.new 1#usize 128#usize

@@ -58,6 +58,7 @@ where
     /// `timeout` parameter (`u32::MAX` seconds). The value is rejected here
     /// (and in [`build`](Self::build) for direct field assignment) rather than
     /// in `as_stream` after a dispatcher has started (#539).
+    #[track_caller]
     pub fn timeout(self, timeout: Duration) -> Self {
         validate_polling_timeout(timeout);
         Self { timeout: Some(timeout), ..self }
@@ -134,6 +135,7 @@ where
     ///
     /// If the whole-second part of the configured timeout exceeds
     /// `u32::MAX`, including when the public field was set directly.
+    #[track_caller]
     pub fn build(self) -> Polling<R> {
         let Self { bot, timeout, limit, allowed_updates, drop_pending_updates, backoff_strategy } =
             self;
@@ -176,6 +178,7 @@ where
     assert_update_listener(polling)
 }
 
+#[track_caller]
 fn validate_polling_timeout(timeout: Duration) {
     assert!(
         timeout.as_secs() <= u64::from(u32::MAX),

@@ -64,6 +64,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Added schema-gate fixtures for legacy false negatives to guide the replacement checker (#250).
 
+- Telegram error responses keep their API classification when an unknown
+  parameter cannot be represented as a JSON value. Valid retry and migration
+  parameters are decoded independently of other fields.
+
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies

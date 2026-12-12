@@ -45,7 +45,7 @@ pub enum WidgetQueryType {
 pub struct WidgetQueryTypeData {
     /// TON wallet card of the user who sent the query, if it was sent to the
     /// bot along with the query
-    pub wallet_card: Option<TonWalletCard>,
+    pub wallet_card: Option<Box<TonWalletCard>>,
 }
 
 /// The query contains data signed by a TON wallet of the user who sent the
@@ -104,7 +104,7 @@ pub struct WidgetQuery {
     pub from: User,
     /// Chat with the message containing the widget; omitted if the widget is in
     /// an inline message
-    pub chat: Option<Chat>,
+    pub chat: Option<Box<Chat>>,
     /// Identifier of the message containing the widget; omitted if the widget
     /// is in an inline message
     #[serde(default, with = "crate::types::option_msg_id_as_int")]

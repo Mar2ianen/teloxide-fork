@@ -32,7 +32,7 @@ pub struct UniqueGift {
     pub backdrop: UniqueGiftBackdrop,
 
     /// Information about the chat that published the gift
-    pub publisher_chat: Option<Chat>,
+    pub publisher_chat: Option<Box<Chat>>,
 
     /// `true`, if the original regular gift was exclusively purchaseable by
     /// Telegram Premium subscribers.
@@ -47,7 +47,7 @@ pub struct UniqueGift {
     pub is_from_blockchain: Option<True>,
 
     /// Color scheme that can be used by the gift owner.
-    pub colors: Option<UniqueGiftColors>,
+    pub colors: Option<Box<UniqueGiftColors>>,
 }
 
 /// This object describes the model of a unique gift.

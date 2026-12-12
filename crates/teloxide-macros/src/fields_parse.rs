@@ -55,7 +55,27 @@ pub(crate) fn impl_parse_args(
     bindings: &ParserBindings,
 ) -> proc_macro2::TokenStream {
     match fields {
-        Fields::Unit => self_variant,
+        Fields::Unit => match parser {
+            // No parser configured: unit variants accept any/no
+            // arguments exactly as before.
+            ParserType::Default => self_variant,
+            // A configured parser must be honored (#533): custom
+            // parsers run on the raw argument string and propagate
+            // their error; `split` enforces arity 0 (any trailing
+            // arguments are `TooManyArguments`).
+            _ => {
+                let get_arguments =
+                    create_parser(parser, std::iter::empty::<&Type>(), crate_path, bindings);
+                let arguments = &bindings.arguments;
+                quote! {
+                    {
+                        #get_arguments
+                        let _ = #arguments;
+                        #self_variant
+                    }
+                }
+            }
+        },
         Fields::Unnamed(fields) => {
             impl_parse_args_unnamed(fields, self_variant, parser, crate_path, bindings)
         }

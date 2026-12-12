@@ -3,7 +3,8 @@
 //! This crate stands outside the workspace and consumes `teloxide` through
 //! path dependencies the way an external application would. It checks both
 //! that a non-`Clone` state still compiles and that the released two-default
-//! behavior for a cloneable state remains unchanged.
+//! behavior for a cloneable state remains unchanged, even when the opt-in
+//! atomic API is enabled.
 
 use std::{
     convert::Infallible,
@@ -30,10 +31,7 @@ struct EmptyStorage;
 impl Storage<LegacyState> for EmptyStorage {
     type Error = Infallible;
 
-    fn remove_dialogue(
-        self: Arc<Self>,
-        _chat_id: ChatId,
-    ) -> BoxFut<Result<(), Self::Error>>
+    fn remove_dialogue(self: Arc<Self>, _chat_id: ChatId) -> BoxFut<Result<(), Self::Error>>
     where
         LegacyState: Send + 'static,
     {
@@ -99,4 +97,26 @@ async fn main() {
     let existing = dialogue.get_or_default().await.expect("in-memory storage cannot fail");
     assert_eq!(existing, Visits { count: 7 });
     assert_eq!(DEFAULT_CALLS.load(Ordering::SeqCst), 2);
+
+    #[cfg(feature = "atomic-contract")]
+    check_atomic_contract().await;
+}
+
+#[cfg(feature = "atomic-contract")]
+async fn check_atomic_contract() {
+    use teloxide::dispatching::dialogue::{AtomicStorage, ErasedAtomicStorage, TraceStorage};
+
+    let storage: Arc<ErasedAtomicStorage<Visits>> =
+        TraceStorage::new(InMemStorage::new()).erase_atomic();
+    let dialogue = Dialogue::new(storage, ChatId(3));
+    let before = DEFAULT_CALLS.load(Ordering::SeqCst);
+
+    let initialized = dialogue.get_or_default_atomic().await.unwrap();
+    assert_eq!(initialized, Visits { count: before + 1 });
+    assert_eq!(dialogue.get().await.unwrap(), Some(initialized.clone()));
+    assert_eq!(DEFAULT_CALLS.load(Ordering::SeqCst), before + 1);
+
+    assert!(!dialogue.insert_if_absent(Visits { count: 99 }).await.unwrap());
+    assert_eq!(dialogue.get_or_default_atomic().await.unwrap(), initialized);
+    assert_eq!(DEFAULT_CALLS.load(Ordering::SeqCst), before + 1);
 }

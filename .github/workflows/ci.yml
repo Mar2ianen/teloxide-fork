@@ -297,6 +297,10 @@ jobs:
         run: cargo +stable run --locked
         working-directory: tests/downstream/get-or-default
 
+      - name: Exercise atomic dialogue API from the downstream fixture
+        run: cargo +stable run --locked --features atomic-contract
+        working-directory: tests/downstream/get-or-default
+
       - name: Cache renamed-dependency fixture dependencies
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:

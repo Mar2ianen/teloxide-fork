@@ -79,6 +79,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cargo-renamed dependency and cannot be shadowed by a caller-local
   `teloxide` module.
 
+- [**BC**] `PreCheckoutQuery::order_info` and `SuccessfulPayment::order_info`
+  are now `Option<OrderInfo>`; an absent field no longer normalizes to an
+  empty object on reserialization.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

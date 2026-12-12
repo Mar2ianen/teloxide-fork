@@ -661,7 +661,7 @@ impl Update {
             | BusinessMessage(m)
             | EditedBusinessMessage(m) => &m.chat,
             CallbackQuery(q) => q.message.as_ref()?.chat(),
-            WidgetQuery(q) => return q.chat.as_ref(),
+            WidgetQuery(q) => return q.chat.as_deref(),
             SharedWidgetQuery(_) => return None,
             ChatMember(m) => &m.chat,
             MyChatMember(m) => &m.chat,

@@ -38,7 +38,7 @@ pub struct ChatFullInfo {
     pub kind: ChatFullInfoKind,
 
     /// A chat photo.
-    pub photo: Option<ChatPhoto>,
+    pub photo: Option<Box<ChatPhoto>>,
 
     /// The most recent pinned message (by sending date).
     pub pinned_message: Option<Box<Message>>,
@@ -50,7 +50,7 @@ pub struct ChatFullInfo {
     pub community: Option<Community>,
 
     /// Public TON wallet card of the user.
-    pub ton_wallet_card: Option<crate::types::TonWalletCard>,
+    pub ton_wallet_card: Option<Box<crate::types::TonWalletCard>>,
     /// Theme of the screen for sharing a link to the chat.
     pub share_theme: Option<crate::types::ChatShareTheme>,
 
@@ -86,7 +86,7 @@ pub struct ChatFullInfo {
 
     /// The color scheme based on a unique gift that must be used for the
     /// chat's name, message replies and link previews.
-    pub unique_gift_colors: Option<UniqueGiftColors>,
+    pub unique_gift_colors: Option<Box<UniqueGiftColors>>,
 
     /// Identifier of the accent color for the chat's profile background. See
     /// [profile accent colors] for more details.
@@ -202,16 +202,16 @@ pub struct ChatFullInfoPrivate {
     pub rating: Option<UserRating>,
 
     /// For private chats, the first audio added to the profile of the user.
-    pub first_profile_audio: Option<Audio>,
+    pub first_profile_audio: Option<Box<Audio>>,
 
     /// For private chats, the date of birth of the user.
     pub birthdate: Option<Birthdate>,
 
     /// For private chats with business accounts, the intro of the business.
-    pub business_intro: Option<BusinessIntro>,
+    pub business_intro: Option<Box<BusinessIntro>>,
 
     /// For private chats with business accounts, the location of the business.
-    pub business_location: Option<BusinessLocation>,
+    pub business_location: Option<Box<BusinessLocation>>,
 
     /// For private chats with business accounts, the opening hours of the
     /// business.
@@ -279,7 +279,7 @@ pub struct ChatFullInfoPublicSupergroup {
 
     /// Information about the corresponding channel chat; for direct messages
     /// chats only
-    pub parent_chat: Option<Chat>,
+    pub parent_chat: Option<Box<Chat>>,
 
     /// For supergroups, name of group sticker set.
     pub sticker_set_name: Option<String>,
@@ -309,7 +309,7 @@ pub struct ChatFullInfoPublicSupergroup {
     pub linked_chat_id: Option<i64>,
 
     /// The location to which the supergroup is connected.
-    pub location: Option<ChatLocation>,
+    pub location: Option<Box<ChatLocation>>,
 
     /// `true`, if users need to join the supergroup before they can send
     /// messages.
@@ -536,7 +536,7 @@ impl ChatFullInfo {
     pub fn location(&self) -> Option<&ChatLocation> {
         if let ChatFullInfoKind::Public(this) = &self.kind {
             if let ChatFullInfoPublicKind::Supergroup(this) = &this.kind {
-                return this.location.as_ref();
+                return this.location.as_deref();
             }
         }
 
@@ -734,10 +734,10 @@ mod serde_helper {
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
-                first_profile_audio,
+                first_profile_audio: first_profile_audio.map(Box::new),
                 birthdate,
-                business_intro,
-                business_location,
+                business_intro: business_intro.map(Box::new),
+                business_location: business_location.map(Box::new),
                 business_opening_hours,
             }
         }
@@ -773,10 +773,10 @@ mod serde_helper {
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
-                first_profile_audio,
+                first_profile_audio: first_profile_audio.map(|b| *b),
                 birthdate,
-                business_intro,
-                business_location,
+                business_intro: business_intro.map(|b| *b),
+                business_location: business_location.map(|b| *b),
                 business_opening_hours,
             }
         }

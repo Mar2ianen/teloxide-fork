@@ -15,7 +15,7 @@ pub struct ExternalReplyInfo {
     pub origin: MessageOrigin,
     /// Chat the original message belongs to. Available only if the chat is a
     /// supergroup or a channel.
-    pub chat: Option<Chat>,
+    pub chat: Option<Box<Chat>>,
     /// Unique message identifier inside the original chat. Available only if
     /// the original chat is a supergroup or a channel.
     #[serde(default, with = "crate::types::option_msg_id_as_int")]

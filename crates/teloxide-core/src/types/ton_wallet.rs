@@ -36,7 +36,7 @@ pub struct TonNft {
     /// Attributes of the NFT
     pub attributes: Option<Vec<TonNftAttribute>>,
     /// The unique gift corresponding to the NFT
-    pub gift: Option<UniqueGift>,
+    pub gift: Option<Box<UniqueGift>>,
 }
 
 /// This object represents an attribute of an NFT in the TON blockchain.

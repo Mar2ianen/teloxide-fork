@@ -3,6 +3,7 @@ use crate::{
     command_enum::CommandEnum,
     command_name::registration_name,
     compile_error,
+    error::compile_error_at,
     fields_parse::{impl_parse_args, ParserBindings},
     unzip::Unzip,
     Result,
@@ -70,6 +71,20 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
         .map(|variant| {
             let name = variant.ident.unraw().to_string();
             let command = Command::new(&name, &variant.attrs, &command_enum)?;
+
+            // Field-level `#[command(...)]` has no defined meaning
+            // and was previously ignored silently (#536).
+            for field in variant.fields.iter() {
+                for attr in &field.attrs {
+                    if attr.path().is_ident("command") {
+                        return Err(compile_error_at(
+                            "`#[command(...)]` on fields is not supported: it has no effect and \
+                             is rejected instead of being silently ignored",
+                            syn::spanned::Spanned::span(attr),
+                        ));
+                    }
+                }
+            }
 
             let variant_name = &variant.ident;
             let self_variant = quote! { Self::#variant_name };

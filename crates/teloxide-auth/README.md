@@ -4,7 +4,9 @@ Authentication and OAuth primitives for teloxide applications.
 
 - **Identity providers** produce an `AuthenticatedIdentity` from
   provider-specific proof: Telegram Login widget (legacy), Telegram Mini App
-  `initData`, bot confirmation codes, and generic external identities.
+  `initData`, Telegram OIDC `id_token`s (opt-in `oidc` feature: RS256-only
+  verification against a consumer-supplied JWKS, issuer/audience/expiry/
+  nonce checks), bot confirmation codes, and generic external identities.
   Verification is fail-closed (signature, freshness, audience checks).
 - **Principal** is the authenticated subject (`provider + subject`);
   authorization (scopes/grants) is a consumer-implemented contract on top —
@@ -19,8 +21,17 @@ Authentication and OAuth primitives for teloxide applications.
   never passed through; consumers exchange a validated principal for their
   own per-principal credentials.
 
-The core is transport- and database-independent; optional `axum`/`rmcp`
-adapters are planned follow-ups.
+Optional adapters sit on top of the core:
+
+- `axum-adapter`: discovery + protected-resource metadata endpoints,
+  DCR, authorize (identity via consumer auth middleware extension),
+  token, revocation, bot-confirmation begin/result routes, and a
+  bearer-validation helper for resource servers.
+- `rmcp-adapter`: tower middleware gating an RMCP streamable-HTTP
+  service behind bearer validation, injecting the validated principal
+  into request extensions for the MCP handler.
+
+The core itself remains transport- and database-independent.
 
 ## Consumer security responsibilities
 

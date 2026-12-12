@@ -123,8 +123,8 @@ fn create_parser<'a>(
                 let ty = types.next().unwrap();
                 quote! {
                     (
-                        |#input: ::std::string::String| {
-                            let #result = <#ty>::from_str(&#input)
+                        |#input: &::std::primitive::str| {
+                            let #result = <#ty>::from_str(#input)
                                 .map_err(::std::convert::Into::into)
                                 .map_err(#crate_path::utils::command::ParseError::IncorrectFormat)?;
 
@@ -146,8 +146,14 @@ fn create_parser<'a>(
         ParserType::Custom(path) => quote! { #path },
     };
 
+    // Default/Split parsers borrow the argument slice; only the
+    // documented custom-parser contract `fn(String)` allocates, here.
+    let call_args = match parser_type {
+        ParserType::Custom(_) => quote! { #args.to_owned() },
+        ParserType::Default | ParserType::Split { .. } => quote! { #args },
+    };
     quote! {
-        let #arguments = #function_to_parse(#args)?;
+        let #arguments = #function_to_parse(#call_args)?;
     }
 }
 
@@ -184,7 +190,7 @@ fn parser_with_separator<'a>(
 
     let parse = quote! {
         (
-            |#input: ::std::string::String| {
+            |#input: &::std::primitive::str| {
                 let mut #split = #input.split(#separator);
 
                 let #result = #res;

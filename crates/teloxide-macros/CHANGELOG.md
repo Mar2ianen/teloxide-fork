@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `BotCommands` argument parsing borrows the argument slice for the
+  default and split parsers instead of copying the whole remainder up
+  front; only the documented `fn(String)` custom-parser call allocates.
+
+
 - Non-literal `#[doc = ...]` expressions (`include_str!`, `concat!`, …) on
   `BotCommands` enums/variants are now ignored instead of failing the
   derive; literal doc comments and explicit `#[command(description = ...)]`

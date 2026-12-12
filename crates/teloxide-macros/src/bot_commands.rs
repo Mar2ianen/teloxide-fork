@@ -207,7 +207,7 @@ fn impl_parse(
                     )),
             };
 
-            let #args = #words.next().unwrap_or("").to_owned();
+            let #args = #words.next().unwrap_or("");
             match #command {
                 #(
                     #matching_values => ::std::result::Result::Ok(#variants_initialization),

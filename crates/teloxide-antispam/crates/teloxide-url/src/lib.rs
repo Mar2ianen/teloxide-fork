@@ -1,7 +1,8 @@
 //! Small, deterministic URL and Telegram reference extraction.
 //!
-//! No network calls, persistence, reputation, Telegram API calls, or moderation policy.
-//! The optional `teloxide` feature adapts native Telegram entities and rich messages.
+//! No network calls, persistence, reputation, Telegram API calls, or moderation
+//! policy. The optional `teloxide` feature adapts native Telegram entities and
+//! rich messages.
 
 mod extract;
 mod telegram;

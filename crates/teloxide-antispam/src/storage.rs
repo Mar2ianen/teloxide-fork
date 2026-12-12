@@ -4,32 +4,30 @@
 //! The pure scoring/EWMA/window primitives in `flood` remain the default
 //! surface; this layer only persists them. Semantics are deliberately
 //! fail-closed:
-//! - delivery is **at-least-once**: there is no event-id deduplication in
-//!   this layer, so replaying one delivery double-counts. Dedupe upstream
-//!   by update/message id before calling, and never blindly retry after an
+//! - delivery is **at-least-once**: there is no event-id deduplication in this
+//!   layer, so replaying one delivery double-counts. Dedupe upstream by
+//!   update/message id before calling, and never blindly retry after an
 //!   ambiguous backend error (the write may have applied);
-//! - all timestamps are whole seconds expanded to microseconds; event
-//!   times per subject must be nondecreasing — backwards timestamps error
-//!   and change nothing, and sub-second ordering is collapsed to the
-//!   one-second grid;
-//! - the consumer encodes instance+chat isolation into `Scope` and
-//!   subject uniqueness into `subject`; this layer cannot enforce it.
-//!   Subjects/detectors must fit the V2 key budget (<= 512 bytes, no
-//!   control characters); violations surface as `InvalidKey` per call;
-//! - stored state with an unknown `state_version`, a configuration
-//!   mismatch (tau/minimum weight/window/capacity), or a record that
-//!   fails structural validation is an error, never silently reset;
-//! - EWMA/window ordering violations surface as typed errors and leave
-//!   stored state untouched;
-//! - window capacity overflow surfaces as `Ok(None)` counts (the stored
-//!   window becomes explicitly incomplete per `ExactWindow` semantics),
-//!   never as a fabricated low count.
+//! - all timestamps are whole seconds expanded to microseconds; event times per
+//!   subject must be nondecreasing — backwards timestamps error and change
+//!   nothing, and sub-second ordering is collapsed to the one-second grid;
+//! - the consumer encodes instance+chat isolation into `Scope` and subject
+//!   uniqueness into `subject`; this layer cannot enforce it.
+//!   Subjects/detectors must fit the V2 key budget (<= 512 bytes, no control
+//!   characters); violations surface as `InvalidKey` per call;
+//! - stored state with an unknown `state_version`, a configuration mismatch
+//!   (tau/minimum weight/window/capacity), or a record that fails structural
+//!   validation is an error, never silently reset;
+//! - EWMA/window ordering violations surface as typed errors and leave stored
+//!   state untouched;
+//! - window capacity overflow surfaces as `Ok(None)` counts (the stored window
+//!   becomes explicitly incomplete per `ExactWindow` semantics), never as a
+//!   fabricated low count.
 //!
 //! No sanctions, thresholds-as-policy, or community rules live here:
 //! consumers decide what scores mean.
 
-use std::fmt;
-use std::sync::Arc;
+use std::{fmt, sync::Arc};
 
 use serde::{Deserialize, Serialize};
 use teloxide_storage::v2::{
@@ -171,9 +169,7 @@ where
         config: ReputationConfig,
     ) -> Result<Self, ReputationError> {
         if config.tau_micros == 0 {
-            return Err(ReputationError::InvalidConfig(
-                "tau_micros must be positive",
-            ));
+            return Err(ReputationError::InvalidConfig("tau_micros must be positive"));
         }
         if !config.minimum_effective_weight.is_finite() || config.minimum_effective_weight <= 0.0 {
             return Err(ReputationError::InvalidConfig(
@@ -181,25 +177,17 @@ where
             ));
         }
         if config.window_micros == 0 {
-            return Err(ReputationError::InvalidConfig(
-                "window_micros must be positive",
-            ));
+            return Err(ReputationError::InvalidConfig("window_micros must be positive"));
         }
         if config.window_capacity == 0 {
-            return Err(ReputationError::InvalidConfig(
-                "window_capacity must be positive",
-            ));
+            return Err(ReputationError::InvalidConfig("window_capacity must be positive"));
         }
         if !VersionedStorage::capabilities(&*storage).versioned_cas {
             return Err(ReputationError::Storage(StorageError::Unsupported(
                 "backend does not support versioned CAS",
             )));
         }
-        Ok(Self {
-            storage,
-            scope,
-            config,
-        })
+        Ok(Self { storage, scope, config })
     }
 
     fn key(&self, suffix: String) -> Result<ScopedKey, StorageError> {
@@ -222,17 +210,11 @@ where
     }
 
     fn fresh_mean(&self) -> Result<DecayedMean, ReputationError> {
-        Ok(DecayedMean::new(
-            self.config.tau_micros,
-            self.config.minimum_effective_weight,
-        )?)
+        Ok(DecayedMean::new(self.config.tau_micros, self.config.minimum_effective_weight)?)
     }
 
     fn fresh_window(&self) -> Result<ExactWindow, ReputationError> {
-        Ok(ExactWindow::new(
-            self.config.window_micros,
-            self.config.window_capacity,
-        )?)
+        Ok(ExactWindow::new(self.config.window_micros, self.config.window_capacity)?)
     }
 
     fn check_reputation(
@@ -242,10 +224,7 @@ where
         if stored.state_version != STATE_VERSION {
             return Err(ReputationError::InvalidStateVersion(stored.state_version));
         }
-        stored
-            .mean
-            .validate_state()
-            .map_err(|_| ReputationError::CorruptRecord)?;
+        stored.mean.validate_state().map_err(|_| ReputationError::CorruptRecord)?;
         if stored.mean.tau_micros() != config.tau_micros {
             return Err(ReputationError::IncompatibleState);
         }
@@ -271,10 +250,7 @@ where
         {
             return Err(ReputationError::IncompatibleState);
         }
-        stored
-            .window
-            .validate_state()
-            .map_err(|_| ReputationError::CorruptRecord)?;
+        stored.window.validate_state().map_err(|_| ReputationError::CorruptRecord)?;
         Ok(())
     }
 
@@ -292,23 +268,13 @@ where
         let key = self.reputation_key(subject)?;
         for _ in 0..64 {
             match self.storage.observe(&key).await? {
-                Observed::Present {
-                    value: bytes,
-                    version,
-                } => {
+                Observed::Present { value: bytes, version } => {
                     let mut stored: StoredReputation = decode(&bytes)?;
                     Self::check_reputation(&stored, &self.config)?;
                     stored.mean.observe(at, value, weight)?;
                     let mean_at = stored.mean.mean_at(at)?;
-                    let next = StoredReputation {
-                        state_version: STATE_VERSION,
-                        mean: stored.mean,
-                    };
-                    match self
-                        .storage
-                        .replace_if_version(&key, version, encode(&next)?)
-                        .await?
-                    {
+                    let next = StoredReputation { state_version: STATE_VERSION, mean: stored.mean };
+                    match self.storage.replace_if_version(&key, version, encode(&next)?).await? {
                         ConditionalOutcome::Applied => return Ok(mean_at),
                         ConditionalOutcome::Changed { .. } => continue,
                     }
@@ -317,15 +283,8 @@ where
                     let mut mean = self.fresh_mean()?;
                     mean.observe(at, value, weight)?;
                     let mean_at = mean.mean_at(at)?;
-                    let next = StoredReputation {
-                        state_version: STATE_VERSION,
-                        mean,
-                    };
-                    match self
-                        .storage
-                        .insert_if_absent(key.clone(), encode(&next)?)
-                        .await?
-                    {
+                    let next = StoredReputation { state_version: STATE_VERSION, mean };
+                    match self.storage.insert_if_absent(key.clone(), encode(&next)?).await? {
                         InsertOutcome::Inserted => return Ok(mean_at),
                         InsertOutcome::Existing { .. } => continue,
                     }
@@ -391,10 +350,7 @@ where
         let key = self.window_key(detector, subject)?;
         for _ in 0..64 {
             match self.storage.observe(&key).await? {
-                Observed::Present {
-                    value: bytes,
-                    version,
-                } => {
+                Observed::Present { value: bytes, version } => {
                     let mut stored: StoredWindow = decode(&bytes)?;
                     Self::check_window(&stored, &self.config)?;
                     // CapacityExceeded still mutates (prune + taint) and must
@@ -410,11 +366,7 @@ where
                         capacity: self.config.window_capacity,
                         window: stored.window,
                     };
-                    match self
-                        .storage
-                        .replace_if_version(&key, version, encode(&next)?)
-                        .await?
-                    {
+                    match self.storage.replace_if_version(&key, version, encode(&next)?).await? {
                         ConditionalOutcome::Applied => return Ok(count),
                         ConditionalOutcome::Changed { .. } => continue,
                     }
@@ -432,11 +384,7 @@ where
                         capacity: self.config.window_capacity,
                         window,
                     };
-                    match self
-                        .storage
-                        .insert_if_absent(key.clone(), encode(&next)?)
-                        .await?
-                    {
+                    match self.storage.insert_if_absent(key.clone(), encode(&next)?).await? {
                         InsertOutcome::Inserted => return Ok(count),
                         InsertOutcome::Existing { .. } => continue,
                     }
@@ -482,12 +430,8 @@ mod tests {
     }
 
     fn store() -> ReputationStore<InMemKvStorage> {
-        ReputationStore::new(
-            InMemKvStorage::new(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap()
+        ReputationStore::new(InMemKvStorage::new(), Scope::new("antispam-test").unwrap(), config())
+            .unwrap()
     }
 
     #[tokio::test]
@@ -496,46 +440,23 @@ mod tests {
         let scope = Scope::new("antispam-test").unwrap();
         let store1 = ReputationStore::new(backend.clone(), scope.clone(), config()).unwrap();
         // Warmup: weight 0.4 below minimum effective weight 0.5.
-        assert_eq!(
-            store1
-                .observe_reputation("u1", 0.8, 0.4, 1_700_000_000)
-                .await
-                .unwrap(),
-            None
-        );
+        assert_eq!(store1.observe_reputation("u1", 0.8, 0.4, 1_700_000_000).await.unwrap(), None);
         // Second sample crosses warmup; mean is weighted average.
-        let mean = store1
-            .observe_reputation("u1", 0.4, 0.4, 1_700_000_000)
-            .await
-            .unwrap()
-            .unwrap();
+        let mean = store1.observe_reputation("u1", 0.4, 0.4, 1_700_000_000).await.unwrap().unwrap();
         assert!((mean - 0.6).abs() < 1e-9, "mean={mean}");
 
         // Recovery: a fresh store handle over the same backend reads state.
         let store2 = ReputationStore::new(backend, scope, config()).unwrap();
-        let recovered = store2
-            .reputation("u1", 1_700_000_000)
-            .await
-            .unwrap()
-            .unwrap();
+        let recovered = store2.reputation("u1", 1_700_000_000).await.unwrap().unwrap();
         assert!((recovered - 0.6).abs() < 1e-9, "recovered={recovered}");
     }
 
     #[tokio::test]
     async fn reputation_out_of_order_errors_and_preserves_state() {
         let store = store();
-        store
-            .observe_reputation("u1", 0.5, 1.0, 2_000)
-            .await
-            .unwrap();
-        let err = store
-            .observe_reputation("u1", 0.9, 1.0, 1_000)
-            .await
-            .unwrap_err();
-        assert!(matches!(
-            err,
-            ReputationError::Ewma(EwmaError::OutOfOrder { .. })
-        ));
+        store.observe_reputation("u1", 0.5, 1.0, 2_000).await.unwrap();
+        let err = store.observe_reputation("u1", 0.9, 1.0, 1_000).await.unwrap_err();
+        assert!(matches!(err, ReputationError::Ewma(EwmaError::OutOfOrder { .. })));
         let mean = store.reputation("u1", 2_000).await.unwrap().unwrap();
         assert!((mean - 0.5).abs() < 1e-9);
     }
@@ -543,18 +464,13 @@ mod tests {
     #[tokio::test]
     async fn reputation_unknown_state_version_fails_closed() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
         // Seed a foreign-version record directly through the backend.
         let key = ScopedKey::new(Scope::new("antispam-test").unwrap(), "rep:u9").unwrap();
-        let bogus = StoredReputation {
-            state_version: 999,
-            mean: DecayedMean::new(1, 0.5).unwrap(),
-        };
+        let bogus =
+            StoredReputation { state_version: 999, mean: DecayedMean::new(1, 0.5).unwrap() };
         backend.put(key, encode(&bogus).unwrap()).await.unwrap();
         let err = store.reputation("u9", 1_700_000_000).await.unwrap_err();
         assert!(matches!(err, ReputationError::InvalidStateVersion(999)));
@@ -563,12 +479,9 @@ mod tests {
     #[tokio::test]
     async fn reputation_tau_mismatch_fails_closed() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
         let key = ScopedKey::new(Scope::new("antispam-test").unwrap(), "rep:u9").unwrap();
         let bogus = StoredReputation {
             state_version: STATE_VERSION,
@@ -584,55 +497,32 @@ mod tests {
         let store = store();
         // Capacity 4 within 60s window: 4 events fit.
         for i in 0..4 {
-            let count = store
-                .record_window_event("flood", "u1", 1, 1_700_000_000 + i)
-                .await
-                .unwrap();
+            let count =
+                store.record_window_event("flood", "u1", 1, 1_700_000_000 + i).await.unwrap();
             assert_eq!(count, Some(i as u64 + 1));
         }
         // Fifth event within capacity overflow -> incomplete (None), never a low count.
-        assert_eq!(
-            store
-                .record_window_event("flood", "u1", 1, 1_700_000_004)
-                .await
-                .unwrap(),
-            None
-        );
+        assert_eq!(store.record_window_event("flood", "u1", 1, 1_700_000_004).await.unwrap(), None);
         // After the window slides past all retained events, count is exact again.
-        assert_eq!(
-            store
-                .window_count("flood", "u1", 1_700_000_004 + 61)
-                .await
-                .unwrap(),
-            Some(0)
-        );
+        assert_eq!(store.window_count("flood", "u1", 1_700_000_004 + 61).await.unwrap(), Some(0));
     }
 
     #[tokio::test]
     async fn minimum_weight_mismatch_fails_closed_on_read_and_write() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
         let key = ScopedKey::new(Scope::new("antispam-test").unwrap(), "rep:u9").unwrap();
         // Same tau/version as config, different warmup weight (2.0 vs 0.5).
         let bogus = StoredReputation {
             state_version: STATE_VERSION,
             mean: DecayedMean::new(config().tau_micros, 2.0).unwrap(),
         };
-        backend
-            .put(key.clone(), encode(&bogus).unwrap())
-            .await
-            .unwrap();
+        backend.put(key.clone(), encode(&bogus).unwrap()).await.unwrap();
         let err = store.reputation("u9", 1_700_000_000).await.unwrap_err();
         assert!(matches!(err, ReputationError::IncompatibleState), "{err:?}");
-        let err = store
-            .observe_reputation("u9", 0.9, 1.0, 1_700_000_000)
-            .await
-            .unwrap_err();
+        let err = store.observe_reputation("u9", 0.9, 1.0, 1_700_000_000).await.unwrap_err();
         assert!(matches!(err, ReputationError::IncompatibleState), "{err:?}");
         // Failed checks leave bytes untouched.
         let raw = backend.get(&key).await.unwrap().unwrap();
@@ -642,12 +532,9 @@ mod tests {
     #[tokio::test]
     async fn garbage_record_is_corrupt_not_backend_error() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
         let key = ScopedKey::new(Scope::new("antispam-test").unwrap(), "rep:u9").unwrap();
         backend.put(key, b"not json".to_vec()).await.unwrap();
         let err = store.reputation("u9", 1_700_000_000).await.unwrap_err();
@@ -657,12 +544,9 @@ mod tests {
     #[tokio::test]
     async fn window_internal_dims_mismatch_fails_closed() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
         let key = store.window_key("flood", "u1").unwrap();
         // External dims match config; internal window does not.
         let bogus = StoredWindow {
@@ -672,10 +556,7 @@ mod tests {
             window: ExactWindow::new(123, config().window_capacity).unwrap(),
         };
         backend.put(key, encode(&bogus).unwrap()).await.unwrap();
-        let err = store
-            .window_count("flood", "u1", 1_700_000_000)
-            .await
-            .unwrap_err();
+        let err = store.window_count("flood", "u1", 1_700_000_000).await.unwrap_err();
         assert!(matches!(err, ReputationError::IncompatibleState), "{err:?}");
     }
 
@@ -688,50 +569,32 @@ mod tests {
         let raw = backend.get(&key).await.unwrap().unwrap();
         let mut value: serde_json::Value = serde_json::from_slice(&raw).unwrap();
         mutate(&mut value);
-        backend
-            .put(key, serde_json::to_vec(&value).unwrap())
-            .await
-            .unwrap();
+        backend.put(key, serde_json::to_vec(&value).unwrap()).await.unwrap();
     }
 
     #[tokio::test]
     async fn retained_weight_tamper_is_corrupt_instead_of_panic() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
-        store
-            .record_window_event("flood", "u1", 5, 1_700_000_000)
-            .await
-            .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
+        store.record_window_event("flood", "u1", 5, 1_700_000_000).await.unwrap();
         tamper_window_record(&backend, &store, |value| {
             value["window"]["retained_weight"] = serde_json::json!(0);
         })
         .await;
         // count_at past the window would previously underflow retained−expired.
-        let err = store
-            .window_count("flood", "u1", 1_700_000_000 + 61)
-            .await
-            .unwrap_err();
+        let err = store.window_count("flood", "u1", 1_700_000_000 + 61).await.unwrap_err();
         assert!(matches!(err, ReputationError::CorruptRecord), "{err:?}");
     }
 
     #[tokio::test]
     async fn over_capacity_retained_events_are_corrupt() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
-        store
-            .record_window_event("flood", "u1", 1, 1_700_000_000)
-            .await
-            .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
+        store.record_window_event("flood", "u1", 1, 1_700_000_000).await.unwrap();
         tamper_window_record(&backend, &store, |value| {
             // Capacity is 4: five retained events of weight 1, retained agrees.
             let events = value["window"]["events"].as_array_mut().unwrap();
@@ -741,47 +604,24 @@ mod tests {
             value["window"]["retained_weight"] = serde_json::json!(5);
         })
         .await;
-        let err = store
-            .window_count("flood", "u1", 1_700_000_000)
-            .await
-            .unwrap_err();
+        let err = store.window_count("flood", "u1", 1_700_000_000).await.unwrap_err();
         assert!(matches!(err, ReputationError::CorruptRecord), "{err:?}");
     }
 
     #[tokio::test]
     async fn clear_window_recovers_from_corrupt_record() {
         let backend = InMemKvStorage::new();
-        let store = ReputationStore::new(
-            backend.clone(),
-            Scope::new("antispam-test").unwrap(),
-            config(),
-        )
-        .unwrap();
-        store
-            .record_window_event("flood", "u1", 1, 1_700_000_000)
-            .await
-            .unwrap();
+        let store =
+            ReputationStore::new(backend.clone(), Scope::new("antispam-test").unwrap(), config())
+                .unwrap();
+        store.record_window_event("flood", "u1", 1, 1_700_000_000).await.unwrap();
         let key = store.window_key("flood", "u1").unwrap();
         backend.put(key, b"garbage".to_vec()).await.unwrap();
-        assert!(
-            store
-                .window_count("flood", "u1", 1_700_000_000)
-                .await
-                .is_err()
-        );
+        assert!(store.window_count("flood", "u1", 1_700_000_000).await.is_err());
         store.clear_window("flood", "u1").await.unwrap();
         store.clear_window("flood", "u1").await.unwrap(); // idempotent
-        assert_eq!(
-            store
-                .window_count("flood", "u1", 1_700_000_000)
-                .await
-                .unwrap(),
-            None
-        );
-        let count = store
-            .record_window_event("flood", "u1", 1, 1_700_000_000)
-            .await
-            .unwrap();
+        assert_eq!(store.window_count("flood", "u1", 1_700_000_000).await.unwrap(), None);
+        let count = store.record_window_event("flood", "u1", 1, 1_700_000_000).await.unwrap();
         assert_eq!(count, Some(1));
     }
 
@@ -789,18 +629,9 @@ mod tests {
     async fn empty_subject_and_detector_are_rejected() {
         let store = store();
         let err = store.reputation("", 1_700_000_000).await.unwrap_err();
-        assert!(
-            matches!(err, ReputationError::Storage(StorageError::InvalidKey)),
-            "{err:?}"
-        );
-        let err = store
-            .record_window_event("", "u1", 1, 1_700_000_000)
-            .await
-            .unwrap_err();
-        assert!(
-            matches!(err, ReputationError::Storage(StorageError::InvalidKey)),
-            "{err:?}"
-        );
+        assert!(matches!(err, ReputationError::Storage(StorageError::InvalidKey)), "{err:?}");
+        let err = store.record_window_event("", "u1", 1, 1_700_000_000).await.unwrap_err();
+        assert!(matches!(err, ReputationError::Storage(StorageError::InvalidKey)), "{err:?}");
     }
 
     #[tokio::test]
@@ -812,19 +643,13 @@ mod tests {
             handles.push(tokio::spawn(async move {
                 // Distinct values at equal weight: any lost update moves
                 // the mean off the exact average 7.5.
-                store
-                    .observe_reputation("u1", i as f64, 1.0, 1_700_000_000)
-                    .await
+                store.observe_reputation("u1", i as f64, 1.0, 1_700_000_000).await
             }));
         }
         for handle in handles {
             handle.await.unwrap().unwrap();
         }
-        let mean = store
-            .reputation("u1", 1_700_000_000)
-            .await
-            .unwrap()
-            .unwrap();
+        let mean = store.reputation("u1", 1_700_000_000).await.unwrap().unwrap();
         assert!((mean - 7.5).abs() < 1e-9, "mean={mean} (lost update?)");
     }
 
@@ -834,9 +659,7 @@ mod tests {
         let a = ReputationStore::new(backend.clone(), Scope::new("scope-a").unwrap(), config())
             .unwrap();
         let b = ReputationStore::new(backend, Scope::new("scope-b").unwrap(), config()).unwrap();
-        a.observe_reputation("u1", 0.9, 1.0, 1_700_000_000)
-            .await
-            .unwrap();
+        a.observe_reputation("u1", 0.9, 1.0, 1_700_000_000).await.unwrap();
         assert_eq!(b.reputation("u1", 1_700_000_000).await.unwrap(), None);
     }
 }

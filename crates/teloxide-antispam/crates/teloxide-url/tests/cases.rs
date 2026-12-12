@@ -44,19 +44,13 @@ fn url_parser_cases_from_handoff() {
                 "{id}"
             ),
             "telegram_plus_ambiguous" => assert!(
-                matches!(
-                    parse_telegram_link(text),
-                    Some(TelegramLink::AmbiguousPlus { .. })
-                ),
+                matches!(parse_telegram_link(text), Some(TelegramLink::AmbiguousPlus { .. })),
                 "{id}"
             ),
             "telegram_bot_startapp" | "telegram_bot_directapp" => assert!(
                 matches!(
                     parse_telegram_link(text),
-                    Some(TelegramLink::BotStart {
-                        kind: BotStartKind::StartApp,
-                        ..
-                    })
+                    Some(TelegramLink::BotStart { kind: BotStartKind::StartApp, .. })
                 ),
                 "{id}"
             ),
@@ -64,15 +58,11 @@ fn url_parser_cases_from_handoff() {
                 matches!(parse_telegram_link(text), Some(TelegramLink::Invite { .. })),
                 "{id}"
             ),
-            "tg_user_id" => assert!(
-                matches!(parse_telegram_link(text), Some(TelegramLink::UserId(_))),
-                "{id}"
-            ),
+            "tg_user_id" => {
+                assert!(matches!(parse_telegram_link(text), Some(TelegramLink::UserId(_))), "{id}")
+            }
             "tg_login_secret" | "telegram_reserved" => assert!(
-                matches!(
-                    parse_telegram_link(text),
-                    Some(TelegramLink::Reserved { .. })
-                ),
+                matches!(parse_telegram_link(text), Some(TelegramLink::Reserved { .. })),
                 "{id}"
             ),
             "telegram_share_url" => assert!(
@@ -80,17 +70,11 @@ fn url_parser_cases_from_handoff() {
                 "{id}"
             ),
             "telegram_message_public" | "telegram_subdomain" => assert!(
-                matches!(
-                    parse_telegram_link(text),
-                    Some(TelegramLink::Message { .. })
-                ),
+                matches!(parse_telegram_link(text), Some(TelegramLink::Message { .. })),
                 "{id}"
             ),
             "telegram_user_link" | "telegram_alias" | "tg_resolve" => assert!(
-                matches!(
-                    parse_telegram_link(text),
-                    Some(TelegramLink::Profile { .. })
-                ),
+                matches!(parse_telegram_link(text), Some(TelegramLink::Profile { .. })),
                 "{id}"
             ),
             _ => assert!(!urls.is_empty(), "url missing for {id}"),

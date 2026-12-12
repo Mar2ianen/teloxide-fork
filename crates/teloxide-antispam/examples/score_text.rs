@@ -1,7 +1,8 @@
 //! Local parity harness: JSONL stdin to JSONL stdout; no Telegram or SQL.
 //! No input logging. Without a model argument, outputs preprocessing only.
 //! Optional second argument scores a frozen-embedding head from base64
-//! `embedding` rows: `{"id":…, "text":…, "embedding": "<b64 little-endian f32>"}`.
+//! `embedding` rows: `{"id":…, "text":…, "embedding": "<b64 little-endian
+//! f32>"}`.
 
 use std::io::{self, BufRead, Write};
 
@@ -22,12 +23,7 @@ fn decode_b64_f32(value: &str) -> anyhow::Result<Vec<f32>> {
     if bytes.len() % 4 != 0 {
         anyhow::bail!("embedding bytes are not f32-aligned");
     }
-    Ok(bytes
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|chunk| f32::from_le_bytes(*chunk))
-        .collect())
+    Ok(bytes.as_chunks::<4>().0.iter().map(|chunk| f32::from_le_bytes(*chunk)).collect())
 }
 
 fn main() -> anyhow::Result<()> {
@@ -37,8 +33,7 @@ fn main() -> anyhow::Result<()> {
     while let Some(arg) = args.next() {
         if arg == "--preprocessing" {
             requested_preprocessing = Some(
-                args.next()
-                    .ok_or_else(|| anyhow::anyhow!("--preprocessing requires v2 or v3"))?,
+                args.next().ok_or_else(|| anyhow::anyhow!("--preprocessing requires v2 or v3"))?,
             );
         } else if let Some(value) = arg.strip_prefix("--preprocessing=") {
             requested_preprocessing = Some(value.to_owned());
@@ -93,10 +88,7 @@ fn main() -> anyhow::Result<()> {
     let mut output = io::BufWriter::new(io::stdout().lock());
     for line in stdin.lock().lines() {
         let input: Input = serde_json::from_str(&line?)?;
-        let prepared = match model
-            .as_ref()
-            .and_then(|model| model.prepare_text(&input.text))
-        {
+        let prepared = match model.as_ref().and_then(|model| model.prepare_text(&input.text)) {
             Some(prepared) => Some(prepared),
             None if preprocessing == "v2" || preprocessing == preprocess::PREPROCESSING_VERSION => {
                 Some(preprocess::prepare_text(&input.text))
@@ -117,10 +109,8 @@ fn main() -> anyhow::Result<()> {
         };
         let tokens = model.as_ref().map_or_else(
             || {
-                let prepared_text = prepared
-                    .as_ref()
-                    .map(preprocess::PreparedText::model_text)
-                    .unwrap_or_default();
+                let prepared_text =
+                    prepared.as_ref().map(preprocess::PreparedText::model_text).unwrap_or_default();
                 match preprocessing.as_str() {
                     "v2" | preprocess::PREPROCESSING_VERSION => logreg::ModelTokens {
                         word: preprocess::word_tokens(&prepared_text),
@@ -131,22 +121,16 @@ fn main() -> anyhow::Result<()> {
                         word: preprocess::word_tokens_v3(&prepared_text),
                         character: preprocess::char_tokens_v3(&prepared_text),
                     },
-                    _ => logreg::ModelTokens {
-                        word: Vec::new(),
-                        character: Vec::new(),
-                    },
+                    _ => logreg::ModelTokens { word: Vec::new(), character: Vec::new() },
                 }
             },
             |model| model.tokens(&input.text),
         );
-        let text_probability = model
-            .as_ref()
-            .map(|model| logreg::spam_probability(model, &input.text));
+        let text_probability =
+            model.as_ref().map(|model| logreg::spam_probability(model, &input.text));
         let vector = input.embedding.as_deref().map(decode_b64_f32).transpose()?;
         let embedding_probability = vector.as_deref().and_then(|vector| {
-            embedding_head
-                .as_ref()
-                .and_then(|head| head.spam_probability(vector))
+            embedding_head.as_ref().and_then(|head| head.spam_probability(vector))
         });
         serde_json::to_writer(
             &mut output,

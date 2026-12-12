@@ -1,15 +1,17 @@
 use serde_json::{Value, json};
 
-use crate::assessment::{
-    AvatarClass, EvidenceSource, EvidenceStrength, FirstMessageAssessment, FirstMessageRiskMarker,
-    MessageRelation, NewUserAuditAssessment, ProfileNameGrammarRelation, ProfileRiskPattern,
-    SelfReferenceGrammar,
+use crate::{
+    assessment::{
+        AvatarClass, EvidenceSource, EvidenceStrength, FirstMessageAssessment,
+        FirstMessageRiskMarker, MessageRelation, NewUserAuditAssessment,
+        ProfileNameGrammarRelation, ProfileRiskPattern, SelfReferenceGrammar,
+    },
+    calibration::LinearScoreCalibration,
+    categories::{CategoryScores, SpamCategory},
+    external::EXTERNAL_SCORE_CAP,
+    preprocess::TextObservations,
+    text::normalize_channel_evidence,
 };
-use crate::calibration::LinearScoreCalibration;
-use crate::categories::{CategoryScores, SpamCategory};
-use crate::external::EXTERNAL_SCORE_CAP;
-use crate::preprocess::TextObservations;
-use crate::text::normalize_channel_evidence;
 
 #[allow(dead_code)]
 pub const REVIEW_RISK_THRESHOLD: i32 = 70;
@@ -179,9 +181,7 @@ fn score_personal_channel_content(
         return (0, Value::Array(Vec::new()));
     };
     if assessment.confidence < 0.65
-        || !assessment
-            .risk_patterns
-            .contains(&ProfileRiskPattern::PersonalChannelPromotion)
+        || !assessment.risk_patterns.contains(&ProfileRiskPattern::PersonalChannelPromotion)
     {
         return (0, Value::Array(Vec::new()));
     }
@@ -196,13 +196,13 @@ fn score_personal_channel_content(
             !detail.is_empty() && normalized_content.contains(&detail)
         })
         .collect::<Vec<_>>();
-    let strongest_evidence = grounded_evidence
-        .iter()
-        .map(|evidence| evidence.strength)
-        .max_by_key(|strength| match strength {
-            EvidenceStrength::Weak => 0,
-            EvidenceStrength::Moderate => 1,
-            EvidenceStrength::Strong => 2,
+    let strongest_evidence =
+        grounded_evidence.iter().map(|evidence| evidence.strength).max_by_key(|strength| {
+            match strength {
+                EvidenceStrength::Weak => 0,
+                EvidenceStrength::Moderate => 1,
+                EvidenceStrength::Strong => 2,
+            }
         });
     let score = match (strongest_evidence, assessment.confidence) {
         (Some(EvidenceStrength::Strong), confidence) if confidence >= 0.75 => 22,
@@ -247,24 +247,15 @@ fn score_first_message(
             .iter()
             .any(|evidence| evidence.marker == FirstMessageRiskMarker::RknRelatedVpnPromotion);
     let performative_feminine_persona = context.feminine_profile_name
-        && has_marker(
-            assessment,
-            FirstMessageRiskMarker::PerformativeFemininePersona,
-        );
+        && has_marker(assessment, FirstMessageRiskMarker::PerformativeFemininePersona);
     let off_topic_promo = assessment.offtopic_promo
         && matches!(
             assessment.relation_to_chat,
             MessageRelation::LooselyRelated | MessageRelation::OffTopic
         );
     let has_evidence_for = |markers: &[FirstMessageRiskMarker]| {
-        assessment
-            .risk_markers
-            .iter()
-            .any(|marker| markers.contains(marker))
-            && assessment
-                .evidence
-                .iter()
-                .any(|evidence| markers.contains(&evidence.marker))
+        assessment.risk_markers.iter().any(|marker| markers.contains(marker))
+            && assessment.evidence.iter().any(|evidence| markers.contains(&evidence.marker))
     };
     let decisive_direct_dm_funnel = assessment.direct_dm_offer
         && off_topic_promo
@@ -291,9 +282,8 @@ fn score_first_message(
     } else {
         0
     };
-    let valid_similarity = context
-        .spam_similarity
-        .filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
+    let valid_similarity =
+        context.spam_similarity.filter(|value| value.is_finite() && (0.0..=1.0).contains(value));
     let template_score = i32::from(context.template_matches > 0) * 24;
     let embedding_score = match valid_similarity {
         Some(value) if value >= 0.88 => 20,
@@ -305,22 +295,17 @@ fn score_first_message(
     // supporting only; either can reach the strong band, but they share one
     // capped slot via max() so two weak models cannot stack into a ban.
     let text_calibration = context.linear_spam_calibration.clone().unwrap_or_default();
-    let valid_text_probability = context
-        .linear_spam_probability
-        .filter(|p| p.is_finite() && (0.0..=1.0).contains(p));
-    let valid_embedding_probability = context
-        .embedding_spam_probability
-        .filter(|p| p.is_finite() && (0.0..=1.0).contains(p));
-    let embedding_calibration = context
-        .embedding_calibration
-        .clone()
-        .unwrap_or_else(|| text_calibration.clone());
+    let valid_text_probability =
+        context.linear_spam_probability.filter(|p| p.is_finite() && (0.0..=1.0).contains(p));
+    let valid_embedding_probability =
+        context.embedding_spam_probability.filter(|p| p.is_finite() && (0.0..=1.0).contains(p));
+    let embedding_calibration =
+        context.embedding_calibration.clone().unwrap_or_else(|| text_calibration.clone());
     let ml_score = text_calibration
         .score(valid_text_probability)
         .max(embedding_calibration.score(valid_embedding_probability));
-    let valid_reputation_probability = context
-        .reputation_probability
-        .filter(|p| p.is_finite() && (0.0..=1.0).contains(p));
+    let valid_reputation_probability =
+        context.reputation_probability.filter(|p| p.is_finite() && (0.0..=1.0).contains(p));
     let reputation_calibration = context.reputation_calibration.clone().unwrap_or_default();
     let reputation_score = reputation_calibration.score(valid_reputation_probability);
     let grammar_conflict = context.feminine_profile_name
@@ -351,9 +336,7 @@ fn score_first_message(
         || decisive_paid_offer
         || known_campaign_match;
     let capped_score = (rkn_vpn_score + supporting_score).min(FIRST_MESSAGE_SCORE_CAP);
-    let review_floor = review_threshold
-        .clamp(0, 100)
-        .saturating_sub(score_before_message);
+    let review_floor = review_threshold.clamp(0, 100).saturating_sub(score_before_message);
     let available_score = 100_i32.saturating_sub(score_before_message).max(0);
     let score = if decisive {
         capped_score.max(review_floor).min(available_score)
@@ -375,23 +358,11 @@ fn score_first_message(
         "unified_first_message_analysis"
     };
     let decision_tree_path = if rkn_vpn_promotion {
-        Some(json!([
-            "restriction_question_context",
-            "vpn_promotion_marker",
-            "evidence_quote"
-        ]))
+        Some(json!(["restriction_question_context", "vpn_promotion_marker", "evidence_quote"]))
     } else if decisive_direct_dm_funnel {
-        Some(json!([
-            "offtopic_chat_context",
-            "direct_dm_offer",
-            "evidence_backed_campaign_marker"
-        ]))
+        Some(json!(["offtopic_chat_context", "direct_dm_offer", "evidence_backed_campaign_marker"]))
     } else if decisive_external_promo_funnel {
-        Some(json!([
-            "offtopic_chat_context",
-            "external_promo_funnel_marker",
-            "evidence_quote"
-        ]))
+        Some(json!(["offtopic_chat_context", "external_promo_funnel_marker", "evidence_quote"]))
     } else if decisive_paid_offer {
         Some(json!(["paid_easy_task_offer", "evidence_quote"]))
     } else if known_campaign_match {
@@ -423,20 +394,15 @@ fn score_first_message(
         }
         signals.push(signal);
     }
-    let valid_categories = context
-        .category_scores
-        .as_ref()
-        .filter(|scores| scores.validate().is_ok());
+    let valid_categories =
+        context.category_scores.as_ref().filter(|scores| scores.validate().is_ok());
     let suspected = suspected_categories(assessment);
     if valid_text_probability.is_some()
         || valid_embedding_probability.is_some()
         || valid_reputation_probability.is_some()
         || valid_categories.is_some()
         || !suspected.is_empty()
-        || context
-            .text_observations
-            .as_ref()
-            .is_some_and(TextObservations::has_observation)
+        || context.text_observations.as_ref().is_some_and(TextObservations::has_observation)
     {
         signals.push(json!({
             "class": "first_message_content",
@@ -474,43 +440,20 @@ fn suspected_categories(assessment: &FirstMessageAssessment) -> Vec<&'static str
             }
         }
     };
-    push(
-        FirstMessageRiskMarker::PaidEasyTaskOffer,
-        SpamCategory::JobScam,
-    );
-    push(
-        FirstMessageRiskMarker::SelfHelpOrFinancePromo,
-        SpamCategory::FinanceCryptoPromo,
-    );
-    push(
-        FirstMessageRiskMarker::RknRelatedVpnPromotion,
-        SpamCategory::VpnPromo,
-    );
-    push(
-        FirstMessageRiskMarker::DirectMessages,
-        SpamCategory::DirectDmFunnel,
-    );
-    push(
-        FirstMessageRiskMarker::SendOrShareOffer,
-        SpamCategory::DirectDmFunnel,
-    );
-    push(
-        FirstMessageRiskMarker::MaskedCallToAction,
-        SpamCategory::DirectDmFunnel,
-    );
-    push(
-        FirstMessageRiskMarker::ExternalPromoFunnel,
-        SpamCategory::ExternalPromo,
-    );
+    push(FirstMessageRiskMarker::PaidEasyTaskOffer, SpamCategory::JobScam);
+    push(FirstMessageRiskMarker::SelfHelpOrFinancePromo, SpamCategory::FinanceCryptoPromo);
+    push(FirstMessageRiskMarker::RknRelatedVpnPromotion, SpamCategory::VpnPromo);
+    push(FirstMessageRiskMarker::DirectMessages, SpamCategory::DirectDmFunnel);
+    push(FirstMessageRiskMarker::SendOrShareOffer, SpamCategory::DirectDmFunnel);
+    push(FirstMessageRiskMarker::MaskedCallToAction, SpamCategory::DirectDmFunnel);
+    push(FirstMessageRiskMarker::ExternalPromoFunnel, SpamCategory::ExternalPromo);
     categories
 }
 
 fn score_avatar(avatar: &crate::assessment::AvatarObservation) -> (i32, Value) {
     let suggestive_bait = avatar.primary_class == AvatarClass::SuggestiveBait;
     let likely_personal_photo = avatar.primary_class == AvatarClass::OrdinaryPersonal
-        && avatar
-            .personal_photo_probability
-            .is_some_and(|probability| probability >= 0.8);
+        && avatar.personal_photo_probability.is_some_and(|probability| probability >= 0.8);
     let score = i32::from(suggestive_bait) * 8 + i32::from(likely_personal_photo) * 3;
     let signals = (score > 0).then(|| {
         json!([{
@@ -550,8 +493,10 @@ pub fn is_rkn_vpn_restriction_context(text: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::assessment::NewUserAuditAssessment;
-    use crate::text::{jaccard, token_set};
+    use crate::{
+        assessment::NewUserAuditAssessment,
+        text::{jaccard, token_set},
+    };
 
     fn assessment(first_message: &str, avatar: &str) -> NewUserAuditAssessment {
         NewUserAuditAssessment::parse(&format!(
@@ -634,13 +579,7 @@ mod tests {
         );
 
         assert_eq!(components.personal_channel_score, 0);
-        assert!(
-            components
-                .personal_channel_signals
-                .as_array()
-                .unwrap()
-                .is_empty()
-        );
+        assert!(components.personal_channel_signals.as_array().unwrap().is_empty());
         assert_eq!(components.final_score(), 0);
     }
 
@@ -661,23 +600,15 @@ mod tests {
             ..Default::default()
         };
 
-        let components = score_assessment(
-            0,
-            json!([]),
-            &assessment,
-            context.clone(),
-            REVIEW_RISK_THRESHOLD,
-        );
+        let components =
+            score_assessment(0, json!([]), &assessment, context.clone(), REVIEW_RISK_THRESHOLD);
         assert_eq!(components.personal_channel_score, 22);
         assert_eq!(components.final_score(), 22);
         assert_eq!(
             components.personal_channel_signals[0]["label"],
             "llm_personal_channel_content_promotion"
         );
-        assert_eq!(
-            components.personal_channel_signals[0]["decision"],
-            "manual_review"
-        );
+        assert_eq!(components.personal_channel_signals[0]["decision"], "manual_review");
 
         let ungrounded = score_assessment(
             0,
@@ -716,13 +647,8 @@ mod tests {
             .expect("test assessment must contain first message")
             .offtopic_promo = true;
 
-        let components = score_assessment(
-            0,
-            json!([]),
-            &assessment,
-            Default::default(),
-            REVIEW_RISK_THRESHOLD,
-        );
+        let components =
+            score_assessment(0, json!([]), &assessment, Default::default(), REVIEW_RISK_THRESHOLD);
 
         assert_eq!(components.first_message_score, 0);
     }
@@ -760,18 +686,9 @@ mod tests {
         assert_eq!(observed.final_score(), plain.final_score());
         assert_eq!(observed.final_level(), plain.final_level());
         assert_eq!(observed.first_message_signals[0]["coefficient"], 0);
-        assert_eq!(
-            observed.first_message_signals[0]["decision"],
-            "observation_only"
-        );
-        assert_eq!(
-            observed.first_message_signals[0]["linear_spam_probability"],
-            0.2
-        );
-        assert_eq!(
-            observed.first_message_signals[0]["linear_spam_model_version"],
-            "synthetic-v2"
-        );
+        assert_eq!(observed.first_message_signals[0]["decision"], "observation_only");
+        assert_eq!(observed.first_message_signals[0]["linear_spam_probability"], 0.2);
+        assert_eq!(observed.first_message_signals[0]["linear_spam_model_version"], "synthetic-v2");
         assert_eq!(
             observed.first_message_signals[0]["text_preprocessing_version"],
             "unicode-spam-v3-test"
@@ -864,10 +781,7 @@ mod tests {
             0,
             json!([]),
             &assessment,
-            FirstMessageScoreContext {
-                linear_spam_probability: Some(0.95),
-                ..Default::default()
-            },
+            FirstMessageScoreContext { linear_spam_probability: Some(0.95), ..Default::default() },
             70,
         );
         let both = score_assessment(
@@ -885,10 +799,8 @@ mod tests {
         );
         assert_eq!(text_only.first_message_score, 18);
         assert_eq!(both.first_message_score, 18);
-        let observation = both
-            .first_message_signals
-            .as_array()
-            .expect("observation signal must exist");
+        let observation =
+            both.first_message_signals.as_array().expect("observation signal must exist");
         assert_eq!(observation[0]["embedding_spam_probability"], 0.95);
         assert_eq!(observation[0]["embedding_model_version"], "test-encoder-3");
         assert_eq!(observation[0]["embedding_head_version"], "test-head-v1");
@@ -986,10 +898,7 @@ mod tests {
         let observation = &components.first_message_signals[0];
         assert_eq!(observation["decision"], "observation_only");
         assert_eq!(observation["category_scores"]["version"], "test-v1");
-        assert_eq!(
-            observation["category_scores"]["scores"][0]["probability"],
-            0.99
-        );
+        assert_eq!(observation["category_scores"]["scores"][0]["probability"], 0.99);
 
         let marked = assessment(
             r#"{
@@ -1002,13 +911,8 @@ mod tests {
             }"#,
             "null",
         );
-        let routed = score_assessment(
-            0,
-            json!([]),
-            &marked,
-            FirstMessageScoreContext::default(),
-            70,
-        );
+        let routed =
+            score_assessment(0, json!([]), &marked, FirstMessageScoreContext::default(), 70);
         let observation = routed
             .first_message_signals
             .as_array()
@@ -1033,23 +937,13 @@ mod tests {
             }"#,
             "null",
         );
-        let context = FirstMessageScoreContext {
-            rkn_vpn_restriction_context: true,
-            ..Default::default()
-        };
-        let components = score_assessment(
-            0,
-            json!([]),
-            &assessment,
-            context.clone(),
-            REVIEW_RISK_THRESHOLD,
-        );
+        let context =
+            FirstMessageScoreContext { rkn_vpn_restriction_context: true, ..Default::default() };
+        let components =
+            score_assessment(0, json!([]), &assessment, context.clone(), REVIEW_RISK_THRESHOLD);
         assert_eq!(components.first_message_score, REVIEW_RISK_THRESHOLD);
         assert_eq!(components.final_score(), REVIEW_RISK_THRESHOLD);
-        assert_eq!(
-            components.first_message_signals[0]["label"],
-            "rkn_vpn_service_promotion"
-        );
+        assert_eq!(components.first_message_signals[0]["label"], "rkn_vpn_service_promotion");
 
         let unrelated = score_assessment(
             0,
@@ -1061,18 +955,8 @@ mod tests {
         assert_eq!(unrelated.first_message_score, 0);
 
         let mut low_confidence = assessment.clone();
-        low_confidence
-            .first_message_assessment
-            .as_mut()
-            .unwrap()
-            .confidence = 0.84;
-        let weak = score_assessment(
-            0,
-            json!([]),
-            &low_confidence,
-            context,
-            REVIEW_RISK_THRESHOLD,
-        );
+        low_confidence.first_message_assessment.as_mut().unwrap().confidence = 0.84;
+        let weak = score_assessment(0, json!([]), &low_confidence, context, REVIEW_RISK_THRESHOLD);
         assert_eq!(weak.first_message_score, 0);
     }
 
@@ -1102,17 +986,10 @@ mod tests {
 
         assert_eq!(components.first_message_score, 25);
         assert_eq!(components.final_score(), REVIEW_RISK_THRESHOLD);
-        assert_eq!(
-            components.first_message_signals[0]["label"],
-            "offtopic_external_promo_funnel"
-        );
+        assert_eq!(components.first_message_signals[0]["label"], "offtopic_external_promo_funnel");
         assert_eq!(
             components.first_message_signals[0]["decision_tree_path"],
-            json!([
-                "offtopic_chat_context",
-                "external_promo_funnel_marker",
-                "evidence_quote"
-            ])
+            json!(["offtopic_chat_context", "external_promo_funnel_marker", "evidence_quote"])
         );
 
         let mut on_topic = assessment.clone();
@@ -1130,11 +1007,7 @@ mod tests {
         assert_eq!(topical.final_score(), 45);
 
         let mut low_confidence = assessment;
-        low_confidence
-            .first_message_assessment
-            .as_mut()
-            .unwrap()
-            .confidence = 0.84;
+        low_confidence.first_message_assessment.as_mut().unwrap().confidence = 0.84;
         let weak = score_assessment(
             45,
             json!([]),
@@ -1172,14 +1045,8 @@ mod tests {
 
         assert_eq!(components.first_message_score, 41);
         assert_eq!(components.final_score(), REVIEW_RISK_THRESHOLD);
-        assert_eq!(
-            components.first_message_signals[0]["label"],
-            "offtopic_direct_dm_funnel"
-        );
-        assert_eq!(
-            components.first_message_signals[0]["warning_strength"],
-            "strong"
-        );
+        assert_eq!(components.first_message_signals[0]["label"], "offtopic_direct_dm_funnel");
+        assert_eq!(components.first_message_signals[0]["warning_strength"], "strong");
     }
 
     #[test]
@@ -1199,18 +1066,12 @@ mod tests {
             0,
             json!([]),
             &assessment,
-            FirstMessageScoreContext {
-                template_matches: 1,
-                ..Default::default()
-            },
+            FirstMessageScoreContext { template_matches: 1, ..Default::default() },
             REVIEW_RISK_THRESHOLD,
         );
 
         assert_eq!(components.final_score(), REVIEW_RISK_THRESHOLD);
-        assert_eq!(
-            components.first_message_signals[0]["label"],
-            "known_spam_campaign_match"
-        );
+        assert_eq!(components.first_message_signals[0]["label"], "known_spam_campaign_match");
         assert_eq!(
             components.first_message_signals[0]["decision_tree_version"],
             FIRST_MESSAGE_DECISION_TREE_VERSION
@@ -1234,23 +1095,15 @@ mod tests {
             0,
             json!([]),
             &assessment,
-            FirstMessageScoreContext {
-                spam_similarity: Some(0.9),
-                ..Default::default()
-            },
+            FirstMessageScoreContext { spam_similarity: Some(0.9), ..Default::default() },
             REVIEW_RISK_THRESHOLD,
         );
 
         assert!(components.final_score() < REVIEW_RISK_THRESHOLD);
         assert_eq!(components.final_level(), "low");
-        assert!(
-            components
-                .first_message_signals
-                .as_array()
-                .is_none_or(|signals| signals
-                    .iter()
-                    .all(|signal| signal["label"] != "known_spam_campaign_match"))
-        );
+        assert!(components.first_message_signals.as_array().is_none_or(|signals| {
+            signals.iter().all(|signal| signal["label"] != "known_spam_campaign_match")
+        }));
     }
 
     #[test]
@@ -1270,31 +1123,19 @@ mod tests {
             0,
             json!([]),
             &assessment,
-            FirstMessageScoreContext {
-                spam_similarity: Some(0.9),
-                ..Default::default()
-            },
+            FirstMessageScoreContext { spam_similarity: Some(0.9), ..Default::default() },
             REVIEW_RISK_THRESHOLD,
         );
 
         assert_eq!(components.final_score(), REVIEW_RISK_THRESHOLD);
-        assert_eq!(
-            components.first_message_signals[0]["label"],
-            "known_spam_campaign_match"
-        );
+        assert_eq!(components.first_message_signals[0]["label"], "known_spam_campaign_match");
     }
 
     #[test]
     fn identifies_rkn_and_vpn_discussion_context_without_generic_failure_phrases() {
-        assert!(is_rkn_vpn_restriction_context(
-            "Какой ВПН работает после блокировки?"
-        ));
-        assert!(is_rkn_vpn_restriction_context(
-            "После действий Роскомнадзора сайт не грузит"
-        ));
-        assert!(!is_rkn_vpn_restriction_context(
-            "Приложение у меня сегодня не работает"
-        ));
+        assert!(is_rkn_vpn_restriction_context("Какой ВПН работает после блокировки?"));
+        assert!(is_rkn_vpn_restriction_context("После действий Роскомнадзора сайт не грузит"));
+        assert!(!is_rkn_vpn_restriction_context("Приложение у меня сегодня не работает"));
     }
 
     #[test]
@@ -1307,13 +1148,8 @@ mod tests {
                 "visual_motifs":["портрет"], "description":"Портрет.", "confidence":0.9
             }"#,
         );
-        let components = score_assessment(
-            67,
-            json!([]),
-            &assessment,
-            Default::default(),
-            REVIEW_RISK_THRESHOLD,
-        );
+        let components =
+            score_assessment(67, json!([]), &assessment, Default::default(), REVIEW_RISK_THRESHOLD);
         assert_eq!(components.avatar_score, 3);
         assert_eq!(components.final_score(), REVIEW_RISK_THRESHOLD);
         assert_eq!(components.final_level(), "high");

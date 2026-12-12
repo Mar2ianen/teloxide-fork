@@ -214,14 +214,8 @@ impl NewUserAuditAssessment {
     fn parse_value(value: &str) -> anyhow::Result<Self> {
         let value: Value =
             serde_json::from_str(value).context("LLM audit output is not valid JSON")?;
-        let object = value
-            .as_object()
-            .context("LLM audit output must be a JSON object")?;
-        for field in [
-            "avatar_observation",
-            "first_message_assessment",
-            "profile_assessment",
-        ] {
+        let object = value.as_object().context("LLM audit output must be a JSON object")?;
+        for field in ["avatar_observation", "first_message_assessment", "profile_assessment"] {
             if !object.contains_key(field) {
                 bail!("LLM audit output is missing required field {field}");
             }
@@ -261,10 +255,7 @@ impl NewUserAuditAssessment {
 
 fn validate_avatar(avatar: Option<&AvatarObservation>) -> anyhow::Result<()> {
     let Some(avatar) = avatar else { return Ok(()) };
-    validate_list(
-        "avatar_observation.secondary_classes",
-        &avatar.secondary_classes,
-    )?;
+    validate_list("avatar_observation.secondary_classes", &avatar.secondary_classes)?;
     validate_text_list("avatar_observation.visual_motifs", &avatar.visual_motifs)?;
     validate_text("avatar_observation.description", &avatar.description)?;
     if let Some(probability) = avatar.personal_photo_probability {
@@ -284,13 +275,11 @@ fn validate_first_message(assessment: Option<&FirstMessageAssessment>) -> anyhow
         )
     {
         bail!(
-            "first_message_assessment.offtopic_promo requires loosely_related or off_topic relation"
+            "first_message_assessment.offtopic_promo requires loosely_related or off_topic \
+             relation"
         );
     }
-    validate_list(
-        "first_message_assessment.risk_markers",
-        &assessment.risk_markers,
-    )?;
+    validate_list("first_message_assessment.risk_markers", &assessment.risk_markers)?;
     if assessment.evidence.len() > MAX_EVIDENCE_ITEMS {
         bail!("first_message_assessment.evidence exceeds {MAX_EVIDENCE_ITEMS} items");
     }
@@ -302,20 +291,14 @@ fn validate_first_message(assessment: Option<&FirstMessageAssessment>) -> anyhow
 }
 
 fn validate_profile(assessment: &ProfileAssessment) -> anyhow::Result<()> {
-    validate_list(
-        "profile_assessment.risk_patterns",
-        &assessment.risk_patterns,
-    )?;
+    validate_list("profile_assessment.risk_patterns", &assessment.risk_patterns)?;
     if assessment.evidence.len() > MAX_EVIDENCE_ITEMS {
         bail!("profile_assessment.evidence exceeds {MAX_EVIDENCE_ITEMS} items");
     }
     for evidence in &assessment.evidence {
         validate_text("profile_assessment.evidence.detail", &evidence.detail)?;
     }
-    validate_text_list(
-        "profile_assessment.contradictions",
-        &assessment.contradictions,
-    )?;
+    validate_text_list("profile_assessment.contradictions", &assessment.contradictions)?;
     validate_text("profile_assessment.summary", &assessment.summary)?;
     validate_probability("profile_assessment.confidence", assessment.confidence)
 }
@@ -451,10 +434,8 @@ mod tests {
 
     #[test]
     fn parse_rejects_unknown_fields_and_unknown_enum_values() {
-        let unknown_field = VALID_ASSESSMENT.replace(
-            "\"confidence\": 0.75,",
-            "\"confidence\": 0.75, \"unexpected\": true,",
-        );
+        let unknown_field = VALID_ASSESSMENT
+            .replace("\"confidence\": 0.75,", "\"confidence\": 0.75, \"unexpected\": true,");
         assert!(NewUserAuditAssessment::parse(&unknown_field).is_err());
 
         let unknown_enum = VALID_ASSESSMENT.replace("\"low\"", "\"urgent\"");
@@ -463,10 +444,8 @@ mod tests {
 
     #[test]
     fn parse_rejects_html_and_out_of_range_confidence() {
-        let html = VALID_ASSESSMENT.replace(
-            "Оснований для приоритетной проверки нет.",
-            "<b>Небезопасный вывод</b>",
-        );
+        let html = VALID_ASSESSMENT
+            .replace("Оснований для приоритетной проверки нет.", "<b>Небезопасный вывод</b>");
         assert!(NewUserAuditAssessment::parse(&html).is_err());
 
         let invalid_confidence = VALID_ASSESSMENT.replace("0.75", "1.1");

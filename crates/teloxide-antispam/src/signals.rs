@@ -292,13 +292,10 @@ impl RiskAccumulator {
             .filter(|(_, score)| **score > 0)
             .max_by_key(|(_, score)| *score)
             .map(|(class, _)| class.as_str().to_string());
-        let class_scores = self
-            .class_scores
-            .iter()
-            .fold(Map::new(), |mut acc, (class, score)| {
-                acc.insert(class.as_str().to_string(), json!(score));
-                acc
-            });
+        let class_scores = self.class_scores.iter().fold(Map::new(), |mut acc, (class, score)| {
+            acc.insert(class.as_str().to_string(), json!(score));
+            acc
+        });
 
         self.labels.sort();
         self.labels.dedup();
@@ -391,9 +388,8 @@ fn shared_spam_decision_tree(
 ) -> Option<SharedSpamTreeLeaf> {
     let has_personal_channel = features.personal_channel_chat_id.is_some();
     let only_channel_post_comments = only_channel_post_comments(features);
-    let has_recent_id = features
-        .id_rank_ratio
-        .is_some_and(|ratio| ratio >= config.recent_id_ratio_threshold);
+    let has_recent_id =
+        features.id_rank_ratio.is_some_and(|ratio| ratio >= config.recent_id_ratio_threshold);
     let has_random_username = username_stats(features.username.as_deref()).has_random_suffix;
 
     if has_personal_channel && features.personal_channel_has_adult_links {
@@ -401,10 +397,7 @@ fn shared_spam_decision_tree(
             class: SpamClass::AdultPersonalChannel,
             label: "tree_personal_channel_adult_funnel",
             reason: "Attached personal channel contains adult-promotion links",
-            path: &[
-                "personal_channel_attached",
-                "personal_channel_has_adult_links",
-            ],
+            path: &["personal_channel_attached", "personal_channel_has_adult_links"],
         });
     }
 
@@ -413,10 +406,7 @@ fn shared_spam_decision_tree(
             class: SpamClass::LinkDropper,
             label: "tree_personal_channel_invite_funnel",
             reason: "Attached personal channel contains a Telegram invite funnel",
-            path: &[
-                "personal_channel_attached",
-                "personal_channel_has_invite_link",
-            ],
+            path: &["personal_channel_attached", "personal_channel_has_invite_link"],
         });
     }
 
@@ -425,15 +415,13 @@ fn shared_spam_decision_tree(
         features.chat_age_sec.is_some_and(|age| age < 24 * 60 * 60) && features.message_count <= 3;
     if is_fresh_in_chat
         && features.message_count <= 2
-        && features
-            .first_message_text
-            .as_deref()
-            .is_some_and(is_fresh_contact_send_offer)
+        && features.first_message_text.as_deref().is_some_and(is_fresh_contact_send_offer)
     {
         return Some(SharedSpamTreeLeaf {
             class: SpamClass::PromoDmBait,
             label: "tree_fresh_contact_send_offer",
-            reason: "A just-arrived low-activity user combines a direct-contact call to action with a promise to send something",
+            reason: "A just-arrived low-activity user combines a direct-contact call to action \
+                     with a promise to send something",
             path: &[
                 "chat_age_under_six_hours",
                 "one_or_two_messages",
@@ -451,7 +439,8 @@ fn shared_spam_decision_tree(
         return Some(SharedSpamTreeLeaf {
             class: SpamClass::PromoDmBait,
             label: "tree_fresh_paid_task_offer",
-            reason: "A just-arrived low-activity user names a concrete payment amount for a small or easy task",
+            reason: "A just-arrived low-activity user names a concrete payment amount for a small \
+                     or easy task",
             path: &[
                 "chat_age_under_twenty_four_hours",
                 "up_to_three_messages",
@@ -462,15 +451,13 @@ fn shared_spam_decision_tree(
     }
 
     if is_recent_low_activity
-        && features
-            .first_message_text
-            .as_deref()
-            .is_some_and(is_fresh_money_work_promotion)
+        && features.first_message_text.as_deref().is_some_and(is_fresh_money_work_promotion)
     {
         return Some(SharedSpamTreeLeaf {
             class: SpamClass::PromoDmBait,
             label: "tree_fresh_money_work_contact_funnel",
-            reason: "A just-arrived low-activity user combines a money/work offer with a direct-contact call to action",
+            reason: "A just-arrived low-activity user combines a money/work offer with a \
+                     direct-contact call to action",
             path: &[
                 "chat_age_under_twenty_four_hours",
                 "up_to_three_messages",
@@ -488,7 +475,8 @@ fn shared_spam_decision_tree(
         return Some(SharedSpamTreeLeaf {
             class: SpamClass::FreshAccount,
             label: "tree_fresh_recent_id_repeated_message",
-            reason: "A recent-ID low-activity user repeats a normalized message shortly after joining",
+            reason: "A recent-ID low-activity user repeats a normalized message shortly after \
+                     joining",
             path: &[
                 "chat_age_under_twenty_four_hours",
                 "up_to_three_messages",
@@ -505,7 +493,8 @@ fn shared_spam_decision_tree(
         return Some(SharedSpamTreeLeaf {
             class: SpamClass::LinkDropper,
             label: "tree_fresh_channel_external_link",
-            reason: "A fresh or channel-post-only participant routes traffic through an attached channel link",
+            reason: "A fresh or channel-post-only participant routes traffic through an attached \
+                     channel link",
             path: &[
                 "personal_channel_attached",
                 "personal_channel_has_external_link",
@@ -594,9 +583,8 @@ fn is_fresh_money_work_promotion(message: &str) -> bool {
 }
 fn is_fresh_paid_task_offer(message: &str) -> bool {
     let normalized = normalize_cyrillic_homoglyphs(message).to_lowercase();
-    let has_explicit_amount = ["дам ", "отдам ", "плачу ", "оплата ", "оплачу "]
-        .iter()
-        .any(|marker| {
+    let has_explicit_amount =
+        ["дам ", "отдам ", "плачу ", "оплата ", "оплачу "].iter().any(|marker| {
             normalized.match_indices(marker).any(|(offset, _)| {
                 normalized[offset + marker.len()..]
                     .trim_start()
@@ -604,10 +592,7 @@ fn is_fresh_paid_task_offer(message: &str) -> bool {
                     .take(5)
                     .any(|character| character.is_ascii_digit())
             })
-        })
-        || (normalized
-            .chars()
-            .any(|character| character.is_ascii_digit())
+        }) || (normalized.chars().any(|character| character.is_ascii_digit())
             && ["руб", "₽", "тыс", "к за", "k за", "р в день"]
                 .iter()
                 .any(|marker| normalized.contains(marker)));
@@ -631,27 +616,12 @@ fn is_fresh_paid_task_offer(message: &str) -> bool {
 fn is_fresh_contact_send_offer(message: &str) -> bool {
     let normalized = normalize_cyrillic_homoglyphs(message).to_lowercase();
     has_contact_call_to_action(&normalized)
-        && [
-            "в лс",
-            "лс",
-            "личк",
-            "личные сообщения",
-            "в директ",
-            "директ",
-        ]
-        .iter()
-        .any(|marker| normalized.contains(marker))
-        && [
-            "отправлю",
-            "пришлю",
-            "скину",
-            "перешлю",
-            "сброшу",
-            "поделюсь",
-            "вышлю",
-        ]
-        .iter()
-        .any(|marker| normalized.contains(marker))
+        && ["в лс", "лс", "личк", "личные сообщения", "в директ", "директ"]
+            .iter()
+            .any(|marker| normalized.contains(marker))
+        && ["отправлю", "пришлю", "скину", "перешлю", "сброшу", "поделюсь", "вышлю"]
+            .iter()
+            .any(|marker| normalized.contains(marker))
 }
 fn has_contact_call_to_action(normalized: &str) -> bool {
     [
@@ -789,15 +759,14 @@ fn recent_id_signal(
         });
     }
 
-    features
-        .id_rank_ratio
-        .is_some_and(|ratio| ratio >= config.recent_id_ratio_threshold)
-        .then_some(RiskSignal {
+    features.id_rank_ratio.is_some_and(|ratio| ratio >= config.recent_id_ratio_threshold).then_some(
+        RiskSignal {
             class: SpamClass::FreshAccount,
             coefficient: 15,
             label: "recent_high_telegram_id",
             reason: "Telegram user id is in the recent high-id range observed by the bot",
-        })
+        },
+    )
 }
 const TELEGRAM_ID_PROBABILITY_SIGNAL_FLOOR: f64 = 0.10;
 const TELEGRAM_ID_PROBABILITY_SIGNAL_CEILING: f64 = 0.85;
@@ -899,10 +868,7 @@ fn display_name_signal(features: &NewUserFeatures) -> Option<RiskSignal> {
 /// Identity rotation: repeated name/username changes across observations.
 /// Avatar changes are excluded because ordinary users change photos too.
 fn identity_rotation_signal(features: &NewUserFeatures) -> Option<RiskSignal> {
-    match (
-        features.identity_display_name_count,
-        features.identity_username_count,
-    ) {
+    match (features.identity_display_name_count, features.identity_username_count) {
         (names, _) if names >= 2 => Some(RiskSignal {
             class: SpamClass::LlmProfileBait,
             coefficient: 12,
@@ -931,27 +897,22 @@ fn profile_photo_signal(features: &NewUserFeatures) -> Option<RiskSignal> {
     }
 }
 fn feminine_name_signal(features: &NewUserFeatures) -> Option<RiskSignal> {
-    match (
-        looks_like_feminine_first_name(features.first_name.as_deref()),
-        features.message_count,
-    ) {
+    match (looks_like_feminine_first_name(features.first_name.as_deref()), features.message_count) {
         (true, count) if count <= 5 => Some(RiskSignal {
             class: SpamClass::LlmProfileBait,
             coefficient: 16,
             label: "atypical_feminine_first_name",
-            reason: "New user profile has a feminine first-name pattern atypical for this chat baseline",
+            reason: "New user profile has a feminine first-name pattern atypical for this chat \
+                     baseline",
         }),
         _ => None,
     }
 }
 fn homoglyph_profile_signal(features: &NewUserFeatures) -> Option<RiskSignal> {
-    let has_homoglyphs = [
-        features.first_name.as_deref(),
-        features.last_name.as_deref(),
-    ]
-    .into_iter()
-    .flatten()
-    .any(has_mixed_script_homoglyphs);
+    let has_homoglyphs = [features.first_name.as_deref(), features.last_name.as_deref()]
+        .into_iter()
+        .flatten()
+        .any(has_mixed_script_homoglyphs);
     has_homoglyphs.then_some(RiskSignal {
         class: SpamClass::LlmProfileBait,
         coefficient: 3,
@@ -1073,7 +1034,8 @@ fn message_style_signals(features: &NewUserFeatures) -> Vec<RiskSignal> {
     if style.unmatched_closing_parenthesis_ending_count > 0 {
         signals.push(human_style_signal(
             "russian_unmatched_closing_parenthesis",
-            "New-user message ends with a closing parenthesis without a matching opening parenthesis",
+            "New-user message ends with a closing parenthesis without a matching opening \
+             parenthesis",
             -6,
         ));
     }
@@ -1081,12 +1043,7 @@ fn message_style_signals(features: &NewUserFeatures) -> Vec<RiskSignal> {
     signals
 }
 fn human_style_signal(label: &'static str, reason: &'static str, coefficient: i32) -> RiskSignal {
-    RiskSignal {
-        class: SpamClass::LlmProfileBait,
-        coefficient,
-        label,
-        reason,
-    }
+    RiskSignal { class: SpamClass::LlmProfileBait, coefficient, label, reason }
 }
 fn message_style_coefficient(
     persona: MessageStylePersona,
@@ -1114,14 +1071,8 @@ fn has_success_persona_markers(features: &NewUserFeatures) -> bool {
         "{}\n{}\n{}\n{}",
         features.display_name.as_deref().unwrap_or_default(),
         features.bio.as_deref().unwrap_or_default(),
-        features
-            .personal_channel_title
-            .as_deref()
-            .unwrap_or_default(),
-        features
-            .personal_channel_last_text
-            .as_deref()
-            .unwrap_or_default(),
+        features.personal_channel_title.as_deref().unwrap_or_default(),
+        features.personal_channel_last_text.as_deref().unwrap_or_default(),
     )
     .to_lowercase();
     [
@@ -1254,10 +1205,7 @@ fn personal_channel_title_reuse_signal(
     }
 }
 fn short_bio_signal(features: &NewUserFeatures) -> Option<RiskSignal> {
-    match (
-        features.bio.as_deref().map(str::chars).map(Iterator::count),
-        features.message_count,
-    ) {
+    match (features.bio.as_deref().map(str::chars).map(Iterator::count), features.message_count) {
         (Some(0..=4), count) if count <= 3 => Some(RiskSignal {
             class: SpamClass::FreshAccount,
             coefficient: 4,
@@ -1291,25 +1239,18 @@ fn has_explicit_adult_promo_bio(bio: &str) -> bool {
     let adult_provider = ["onlyfans", "онлифанс", "fansly", "pornhub", "xvideos"]
         .iter()
         .any(|marker| raw.contains(marker) || normalized.contains(marker));
-    let promotional_context = [
-        "t.me/",
-        "telegram.me/",
-        "onlyfans.com",
-        "fansly.com",
-        "слив",
-        "hot",
-    ]
-    .iter()
-    .any(|marker| raw.contains(marker) || normalized.contains(marker));
+    let promotional_context =
+        ["t.me/", "telegram.me/", "onlyfans.com", "fansly.com", "слив", "hot"]
+            .iter()
+            .any(|marker| raw.contains(marker) || normalized.contains(marker));
     adult_provider && promotional_context
 }
 fn has_subscription_offer_bio(bio: &str) -> bool {
     let raw = bio.to_lowercase();
     let normalized = normalize_cyrillic_homoglyphs(bio).to_lowercase();
     let variants = [&raw, &normalized];
-    let has_invite_link = variants
-        .iter()
-        .any(|value| value.contains("t.me/+") || value.contains("telegram.me/+"));
+    let has_invite_link =
+        variants.iter().any(|value| value.contains("t.me/+") || value.contains("telegram.me/+"));
     let has_subscription_product = [
         "gemini",
         "gеmіni",
@@ -1362,9 +1303,7 @@ pub fn username_stats(username: Option<&str>) -> UsernameStats {
     let suffix = parts.last().copied().unwrap_or_default();
     let has_random_suffix = parts.len() >= 2
         && (3..=8).contains(&suffix.len())
-        && suffix
-            .chars()
-            .all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
+        && suffix.chars().all(|ch| ch.is_ascii_lowercase() || ch.is_ascii_digit())
         && (suffix.chars().any(|ch| ch.is_ascii_digit())
             || suffix.chars().filter(|ch| "aeiouy".contains(*ch)).count() <= 1);
     let pattern = if has_random_suffix {
@@ -1375,12 +1314,7 @@ pub fn username_stats(username: Option<&str>) -> UsernameStats {
         "plain"
     };
 
-    UsernameStats {
-        has_digits,
-        digit_count,
-        has_random_suffix,
-        pattern: pattern.to_string(),
-    }
+    UsernameStats { has_digits, digit_count, has_random_suffix, pattern: pattern.to_string() }
 }
 pub fn looks_like_feminine_first_name(first_name: Option<&str>) -> bool {
     let Some(first_name) = first_name.map(str::trim).filter(|value| !value.is_empty()) else {
@@ -1551,48 +1485,46 @@ fn user_message_text_blob(features: &NewUserFeatures) -> String {
     parts.join("\n")
 }
 pub fn message_style(texts: &[String]) -> MessageStyle {
-    texts
-        .iter()
-        .fold(MessageStyle::default(), |mut style, text| {
-            let text = text.trim_end();
-            if text.is_empty() {
-                return style;
-            }
+    texts.iter().fold(MessageStyle::default(), |mut style, text| {
+        let text = text.trim_end();
+        if text.is_empty() {
+            return style;
+        }
 
-            style.text_message_count += 1;
-            let trailing_exclamation_count = trailing_char_count(text, '!');
-            if trailing_exclamation_count == 1 {
-                style.single_exclamation_ending_count += 1;
-            }
-            if trailing_exclamation_count >= 2 {
-                style.repeated_exclamation_ending_count += 1;
-            }
-            if trailing_char_count(text, '.') == 1 {
-                style.period_ending_count += 1;
-            }
-            if text.chars().any(is_emoji) {
-                style.emoji_message_count += 1;
-            }
+        style.text_message_count += 1;
+        let trailing_exclamation_count = trailing_char_count(text, '!');
+        if trailing_exclamation_count == 1 {
+            style.single_exclamation_ending_count += 1;
+        }
+        if trailing_exclamation_count >= 2 {
+            style.repeated_exclamation_ending_count += 1;
+        }
+        if trailing_char_count(text, '.') == 1 {
+            style.period_ending_count += 1;
+        }
+        if text.chars().any(is_emoji) {
+            style.emoji_message_count += 1;
+        }
+        if ends_with_emoji(text) {
+            style.emoji_ending_count += 1;
+        }
+        if emoji_scalar_count(text) == 1 {
+            style.single_emoji_message_count += 1;
             if ends_with_emoji(text) {
-                style.emoji_ending_count += 1;
+                style.single_emoji_ending_count += 1;
             }
-            if emoji_scalar_count(text) == 1 {
-                style.single_emoji_message_count += 1;
-                if ends_with_emoji(text) {
-                    style.single_emoji_ending_count += 1;
-                }
-            }
-            if has_adjacent_emoji_clusters(text) {
-                style.adjacent_emoji_message_count += 1;
-            }
-            if ends_with_other_non_text(text) {
-                style.other_non_text_ending_count += 1;
-            }
-            if ends_with_unmatched_closing_parenthesis(text) {
-                style.unmatched_closing_parenthesis_ending_count += 1;
-            }
-            style
-        })
+        }
+        if has_adjacent_emoji_clusters(text) {
+            style.adjacent_emoji_message_count += 1;
+        }
+        if ends_with_other_non_text(text) {
+            style.other_non_text_ending_count += 1;
+        }
+        if ends_with_unmatched_closing_parenthesis(text) {
+            style.unmatched_closing_parenthesis_ending_count += 1;
+        }
+        style
+    })
 }
 fn trailing_char_count(text: &str, expected: char) -> usize {
     text.chars().rev().take_while(|ch| *ch == expected).count()
@@ -1655,24 +1587,14 @@ fn ends_with_unmatched_closing_parenthesis(text: &str) -> bool {
             > text.chars().filter(|ch| *ch == '(').count()
 }
 fn contains_cjk(text: &str) -> bool {
-    text.chars()
-        .any(|ch| matches!(ch as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF))
+    text.chars().any(|ch| matches!(ch as u32, 0x4E00..=0x9FFF | 0x3400..=0x4DBF | 0x3040..=0x30FF))
 }
 fn personal_channel_text_blob(features: &NewUserFeatures) -> String {
     format!(
         "{}\n{}\n{}",
-        features
-            .personal_channel_title
-            .as_deref()
-            .unwrap_or_default(),
-        features
-            .personal_channel_username
-            .as_deref()
-            .unwrap_or_default(),
-        features
-            .personal_channel_last_text
-            .as_deref()
-            .unwrap_or_default()
+        features.personal_channel_title.as_deref().unwrap_or_default(),
+        features.personal_channel_username.as_deref().unwrap_or_default(),
+        features.personal_channel_last_text.as_deref().unwrap_or_default()
     )
 }
 fn normalize_message_text(text: &str) -> Option<String> {
@@ -1716,12 +1638,8 @@ fn message_similarity(left: &str, right: &str) -> f64 {
     }
 }
 fn token_jaccard(left: &str, right: &str) -> f64 {
-    let left_tokens = left
-        .split_whitespace()
-        .collect::<std::collections::BTreeSet<_>>();
-    let right_tokens = right
-        .split_whitespace()
-        .collect::<std::collections::BTreeSet<_>>();
+    let left_tokens = left.split_whitespace().collect::<std::collections::BTreeSet<_>>();
+    let right_tokens = right.split_whitespace().collect::<std::collections::BTreeSet<_>>();
     jaccard(&left_tokens, &right_tokens)
 }
 fn char_ngram_jaccard(left: &str, right: &str, width: usize) -> f64 {
@@ -1733,10 +1651,7 @@ fn char_ngrams(text: &str, width: usize) -> std::collections::BTreeSet<String> {
     let chars = text.chars().collect::<Vec<_>>();
     match chars.len() < width {
         true => std::iter::once(text.to_string()).collect(),
-        false => chars
-            .windows(width)
-            .map(|window| window.iter().collect::<String>())
-            .collect(),
+        false => chars.windows(width).map(|window| window.iter().collect::<String>()).collect(),
     }
 }
 fn jaccard<T: Ord>(
@@ -1785,11 +1700,8 @@ mod tests {
 
     #[test]
     fn ordinary_comment_thread_participation_is_not_a_spam_signal() {
-        let features = NewUserFeatures {
-            message_count: 2,
-            reply_to_comment_count: 2,
-            ..Default::default()
-        };
+        let features =
+            NewUserFeatures { message_count: 2, reply_to_comment_count: 2, ..Default::default() };
 
         assert!(chat_position_signal(&features).is_none());
     }
@@ -1806,11 +1718,7 @@ mod tests {
         };
 
         let signals = personal_channel_signals(&features);
-        assert!(
-            signals
-                .iter()
-                .all(|signal| signal.label != "personal_channel_attached")
-        );
+        assert!(signals.iter().all(|signal| signal.label != "personal_channel_attached"));
         assert_eq!(
             signals
                 .iter()
@@ -1864,11 +1772,8 @@ mod tests {
             Some("tree_recent_id_random_username")
         );
 
-        let only_a_comment = NewUserFeatures {
-            message_count: 1,
-            reply_to_comment_count: 1,
-            ..Default::default()
-        };
+        let only_a_comment =
+            NewUserFeatures { message_count: 1, reply_to_comment_count: 1, ..Default::default() };
         assert!(
             shared_spam_decision_tree(&only_a_comment, &NewUserAnalysisConfig::default()).is_none()
         );
@@ -1924,7 +1829,9 @@ mod tests {
             message_count: 1,
             chat_age_sec: Some(1),
             first_message_text: Some(
-                "Заработок на крипте на удалёнке. Простые задачи, обучаем с нуля, опыт не нужен. Пиши в лс @contact_name".to_string(),
+                "Заработок на крипте на удалёнке. Простые задачи, обучаем с нуля, опыт не нужен. \
+                 Пиши в лс @contact_name"
+                    .to_string(),
             ),
             ..Default::default()
         };
@@ -2002,16 +1909,16 @@ mod tests {
         );
         assert_eq!(delayed_analysis.score, 70);
         assert!(
-            delayed_analysis
-                .labels
-                .contains(&"tree_fresh_money_work_contact_funnel".to_string())
+            delayed_analysis.labels.contains(&"tree_fresh_money_work_contact_funnel".to_string())
         );
 
         let delayed_phone_work_offer = NewUserFeatures {
             message_count: 2,
             chat_age_sec: Some(8 * 60 * 60),
             first_message_text: Some(
-                "Есть вариант заработать пару тысяч зеленых за месяц, нужно лишь телефон и твое время, пиши @contact".to_string(),
+                "Есть вариант заработать пару тысяч зеленых за месяц, нужно лишь телефон и твое \
+                 время, пиши @contact"
+                    .to_string(),
             ),
             ..Default::default()
         };
@@ -2087,10 +1994,7 @@ mod tests {
             shared_spam_decision_tree(&no_contact_cta, &NewUserAnalysisConfig::default()).is_none()
         );
 
-        let stale_offer = NewUserFeatures {
-            chat_age_sec: Some(7 * 60 * 60),
-            ..audio_book_offer
-        };
+        let stale_offer = NewUserFeatures { chat_age_sec: Some(7 * 60 * 60), ..audio_book_offer };
         assert!(
             shared_spam_decision_tree(&stale_offer, &NewUserAnalysisConfig::default()).is_none()
         );
@@ -2123,10 +2027,8 @@ mod tests {
             ]
         );
 
-        let stale_campaign = NewUserFeatures {
-            chat_age_sec: Some(25 * 60 * 60),
-            ..repeated_campaign
-        };
+        let stale_campaign =
+            NewUserFeatures { chat_age_sec: Some(25 * 60 * 60), ..repeated_campaign };
         assert!(
             shared_spam_decision_tree(&stale_campaign, &NewUserAnalysisConfig::default()).is_none()
         );
@@ -2146,14 +2048,9 @@ mod tests {
 
         assert!(analysis.score < NewUserAnalysisConfig::default().review_threshold);
         assert_eq!(analysis.level, "low");
-        assert!(
-            analysis
-                .signals
-                .as_array()
-                .is_some_and(|signals| signals.iter().all(|signal| {
-                    signal["decision_tree_version"] != SHARED_SPAM_DECISION_TREE_VERSION
-                }))
-        );
+        assert!(analysis.signals.as_array().is_some_and(|signals| signals.iter().all(|signal| {
+            signal["decision_tree_version"] != SHARED_SPAM_DECISION_TREE_VERSION
+        })));
     }
 
     #[test]
@@ -2167,45 +2064,24 @@ mod tests {
 
     #[test]
     fn local_spammer_identity_adds_seventy_points_without_suppressing_analysis() {
-        let features = NewUserFeatures {
-            message_count: 100,
-            link_count: 1,
-            ..Default::default()
-        };
+        let features = NewUserFeatures { message_count: 100, link_count: 1, ..Default::default() };
         let config = NewUserAnalysisConfig::default();
         let clean = analyze_risk(&features, &config, false);
-        let labeled = NewUserFeatures {
-            local_spammer_identity: true,
-            ..features
-        };
+        let labeled = NewUserFeatures { local_spammer_identity: true, ..features };
         let risk = analyze_risk(&labeled, &config, true);
         assert_eq!(risk.score, (clean.score + 70).min(100));
-        assert!(
-            risk.labels
-                .iter()
-                .any(|label| label == "local_spammer_identity")
-        );
-        assert!(
-            risk.labels
-                .iter()
-                .any(|label| label == "chat_message_has_link")
-        );
+        assert!(risk.labels.iter().any(|label| label == "local_spammer_identity"));
+        assert!(risk.labels.iter().any(|label| label == "chat_message_has_link"));
         assert!(!risk.labels.iter().any(|label| label == "old_active_user"));
         assert!(local_spammer_signal(false).is_none());
     }
 
     #[test]
     fn local_and_shared_confirmations_do_not_double_count_identity() {
-        let local = NewUserFeatures {
-            local_spammer_identity: true,
-            ..Default::default()
-        };
+        let local = NewUserFeatures { local_spammer_identity: true, ..Default::default() };
         let config = NewUserAnalysisConfig::default();
         let local_risk = analyze_risk(&local, &config, false);
-        let both = NewUserFeatures {
-            shared_spammer_identity: true,
-            ..local
-        };
+        let both = NewUserFeatures { shared_spammer_identity: true, ..local };
         let both_risk = analyze_risk(&both, &config, false);
         assert_eq!(local_risk.score, both_risk.score);
         assert_eq!(local_risk.signals, both_risk.signals);
@@ -2298,12 +2174,8 @@ mod tests {
         assert!(has_explicit_adult_promo_bio(
             "Канал с горячими сливами OnlyFans моделей 🔥 t.me/example"
         ));
-        assert!(!has_explicit_adult_promo_bio(
-            "OnlyFans is a subscription platform"
-        ));
-        assert!(!has_explicit_adult_promo_bio(
-            "Горячие новости t.me/example"
-        ));
+        assert!(!has_explicit_adult_promo_bio("OnlyFans is a subscription platform"));
+        assert!(!has_explicit_adult_promo_bio("Горячие новости t.me/example"));
     }
 
     #[test]
@@ -2361,18 +2233,9 @@ mod tests {
 
     #[test]
     fn message_style_weights_apply_to_every_persona() {
-        assert_eq!(
-            message_style_coefficient(MessageStylePersona::General, 2, 5, 1),
-            2
-        );
-        assert_eq!(
-            message_style_coefficient(MessageStylePersona::GenericFeminine, 2, 5, 1),
-            5
-        );
-        assert_eq!(
-            message_style_coefficient(MessageStylePersona::SuccessPersona, 1, 3, -1),
-            -1
-        );
+        assert_eq!(message_style_coefficient(MessageStylePersona::General, 2, 5, 1), 2);
+        assert_eq!(message_style_coefficient(MessageStylePersona::GenericFeminine, 2, 5, 1), 5);
+        assert_eq!(message_style_coefficient(MessageStylePersona::SuccessPersona, 1, 3, -1), -1);
     }
 
     #[test]

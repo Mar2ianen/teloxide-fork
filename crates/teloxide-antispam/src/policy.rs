@@ -53,10 +53,7 @@ mod tests {
     use super::*;
 
     fn policy() -> AutoPolicy {
-        AutoPolicy {
-            review_threshold: 70,
-            ban_threshold: 90,
-        }
+        AutoPolicy { review_threshold: 70, ban_threshold: 90 }
     }
 
     #[test]
@@ -66,14 +63,8 @@ mod tests {
 
     #[test]
     fn review_band_deletes_messages() {
-        assert_eq!(
-            decide_auto_action(70, &policy()),
-            AutoAction::DeleteMessages
-        );
-        assert_eq!(
-            decide_auto_action(89, &policy()),
-            AutoAction::DeleteMessages
-        );
+        assert_eq!(decide_auto_action(70, &policy()), AutoAction::DeleteMessages);
+        assert_eq!(decide_auto_action(89, &policy()), AutoAction::DeleteMessages);
     }
 
     #[test]
@@ -84,10 +75,7 @@ mod tests {
 
     #[test]
     fn inverted_policy_never_bans_below_review() {
-        let inverted = AutoPolicy {
-            review_threshold: 90,
-            ban_threshold: 70,
-        };
+        let inverted = AutoPolicy { review_threshold: 90, ban_threshold: 70 };
         assert!(inverted.validate().is_err());
         assert_eq!(decide_auto_action(80, &inverted), AutoAction::None);
         assert_eq!(decide_auto_action(95, &inverted), AutoAction::Ban);

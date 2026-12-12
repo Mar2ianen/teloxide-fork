@@ -11,8 +11,10 @@
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
-use crate::calibration::LinearScoreCalibration;
-use crate::categories::{CategoryScore, CategoryScores, SpamCategory};
+use crate::{
+    calibration::LinearScoreCalibration,
+    categories::{CategoryScore, CategoryScores, SpamCategory},
+};
 
 /// Versioned multitask head over a frozen embedding.
 #[derive(Debug, Clone)]
@@ -87,10 +89,7 @@ impl EmbeddingSpamModel {
             }
             category_heads.insert(
                 category,
-                CategoryHead {
-                    weights: head.weights,
-                    intercept: head.intercept,
-                },
+                CategoryHead { weights: head.weights, intercept: head.intercept },
             );
         }
         Ok(Self {
@@ -136,11 +135,7 @@ impl EmbeddingSpamModel {
     /// Binary spam probability, or `None` for dim mismatch / non-finite input.
     pub fn spam_probability(&self, embedding: &[f32]) -> Option<f64> {
         let vector = self.validated_vector(embedding)?;
-        Some(Self::sigmoid(Self::logit(
-            &self.spam_weights,
-            self.spam_intercept,
-            &vector,
-        )))
+        Some(Self::sigmoid(Self::logit(&self.spam_weights, self.spam_intercept, &vector)))
     }
 
     /// Multilabel category probabilities. `None` when the vector is unusable.

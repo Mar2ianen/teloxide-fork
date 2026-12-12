@@ -93,9 +93,7 @@ impl CategoryScores {
         self.scores
             .iter()
             .max_by(|a, b| {
-                a.probability
-                    .total_cmp(&b.probability)
-                    .then_with(|| a.category.cmp(&b.category))
+                a.probability.total_cmp(&b.probability).then_with(|| a.category.cmp(&b.category))
             })
             .copied()
     }
@@ -105,10 +103,7 @@ impl CategoryScores {
         if self.validate().is_err() {
             return None;
         }
-        self.scores
-            .iter()
-            .find(|score| score.category == category)
-            .map(|score| score.probability)
+        self.scores.iter().find(|score| score.category == category).map(|score| score.probability)
     }
 }
 
@@ -121,25 +116,16 @@ mod tests {
             version: "test-v1".to_owned(),
             scores: pairs
                 .iter()
-                .map(|&(category, probability)| CategoryScore {
-                    category,
-                    probability,
-                })
+                .map(|&(category, probability)| CategoryScore { category, probability })
                 .collect(),
         }
     }
 
     #[test]
     fn top_is_deterministic_and_validated() {
-        let set = scores(&[
-            (SpamCategory::JobScam, 0.7),
-            (SpamCategory::ExternalPromo, 0.7),
-        ]);
+        let set = scores(&[(SpamCategory::JobScam, 0.7), (SpamCategory::ExternalPromo, 0.7)]);
         // Tie: higher enum variant wins deterministically.
-        assert_eq!(
-            set.top().map(|s| s.category),
-            Some(SpamCategory::ExternalPromo)
-        );
+        assert_eq!(set.top().map(|s| s.category), Some(SpamCategory::ExternalPromo));
         assert_eq!(set.probability(SpamCategory::JobScam), Some(0.7));
     }
 
@@ -151,14 +137,8 @@ mod tests {
         let dup = CategoryScores {
             version: "test-v1".to_owned(),
             scores: vec![
-                CategoryScore {
-                    category: SpamCategory::JobScam,
-                    probability: 0.5,
-                },
-                CategoryScore {
-                    category: SpamCategory::JobScam,
-                    probability: 0.6,
-                },
+                CategoryScore { category: SpamCategory::JobScam, probability: 0.5 },
+                CategoryScore { category: SpamCategory::JobScam, probability: 0.6 },
             ],
         };
         assert!(dup.validate().is_err());

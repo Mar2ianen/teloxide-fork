@@ -44,8 +44,7 @@ impl LinearSpamModel {
     /// Exact preprocessing contract used by this model, including legacy
     /// word-only models that predate the versioned Unicode pipelines.
     pub fn inference_preprocessing_version(&self) -> &'static str {
-        self.preprocessing_version()
-            .unwrap_or("legacy-word-12-lower")
+        self.preprocessing_version().unwrap_or("legacy-word-12-lower")
     }
 
     /// Prepare with the exact Unicode pipeline selected by this model.
@@ -63,10 +62,7 @@ impl LinearSpamModel {
     /// Return the exact tokens scored by the model, grouped by feature block.
     pub fn tokens(&self, text: &str) -> ModelTokens {
         match &self.features {
-            FeatureModel::Legacy(_) => ModelTokens {
-                word: tokenize(text),
-                character: Vec::new(),
-            },
+            FeatureModel::Legacy(_) => ModelTokens { word: tokenize(text), character: Vec::new() },
             FeatureModel::UnicodeWordChar { preprocessing, .. } => {
                 let prepared = match preprocessing {
                     UnicodePreprocessing::V2 => prepare_text(text).model_text(),
@@ -169,11 +165,7 @@ fn load_legacy_model(json: &str) -> anyhow::Result<LinearSpamModel> {
     if !export.intercept.is_finite() {
         anyhow::bail!("linear spam intercept must be finite");
     }
-    let vocab = export
-        .vocab
-        .into_iter()
-        .map(|(name, idf)| (name, f64::from(idf)))
-        .collect();
+    let vocab = export.vocab.into_iter().map(|(name, idf)| (name, f64::from(idf))).collect();
     let coef = export.coef.into_iter().map(f64::from).collect();
     Ok(LinearSpamModel {
         version: export.version,
@@ -248,12 +240,7 @@ fn load_block(export: FeatureBlockExport) -> anyhow::Result<FeatureBlock> {
         terms.insert((*name).clone(), idf.len());
         idf.push(weight);
     }
-    Ok(FeatureBlock {
-        terms,
-        idf,
-        coef: export.coef,
-        weight: export.weight,
-    })
+    Ok(FeatureBlock { terms, idf, coef: export.coef, weight: export.weight })
 }
 
 fn tokenize(text: &str) -> Vec<String> {
@@ -276,11 +263,7 @@ fn tokenize(text: &str) -> Vec<String> {
 pub fn spam_probability(model: &LinearSpamModel, text: &str) -> f64 {
     let dot = match &model.features {
         FeatureModel::Legacy(block) => block_dot(block, tokenize(text)),
-        FeatureModel::UnicodeWordChar {
-            word,
-            character,
-            preprocessing,
-        } => {
+        FeatureModel::UnicodeWordChar { word, character, preprocessing } => {
             let text = match preprocessing {
                 UnicodePreprocessing::V2 => prepare_text(text).model_text(),
                 #[cfg(feature = "unicode-v3")]
@@ -420,14 +403,8 @@ mod tests {
     fn v3_export_uses_icu_casefold_and_rejects_cross_version_metadata() {
         let model = load_model(&unicode_v3_export().to_string()).unwrap();
         assert!((spam_probability(&model, "Straße") - sigmoid(2.0)).abs() < 1e-12);
-        assert_eq!(
-            model.preprocessing_version(),
-            Some(PREPROCESSING_VERSION_V3)
-        );
-        assert_eq!(
-            model.inference_preprocessing_version(),
-            PREPROCESSING_VERSION_V3
-        );
+        assert_eq!(model.preprocessing_version(), Some(PREPROCESSING_VERSION_V3));
+        assert_eq!(model.inference_preprocessing_version(), PREPROCESSING_VERSION_V3);
         assert!(model.tokens("Straße").word.contains(&"strasse".to_owned()));
 
         let mut invalid = unicode_v3_export();
@@ -442,10 +419,7 @@ mod tests {
     fn v2_model_metadata_and_tokens_remain_pinned() {
         let model = load_model(&unicode_export().to_string()).unwrap();
         assert_eq!(model.preprocessing_version(), Some(PREPROCESSING_VERSION));
-        assert_eq!(
-            model.inference_preprocessing_version(),
-            PREPROCESSING_VERSION
-        );
+        assert_eq!(model.inference_preprocessing_version(), PREPROCESSING_VERSION);
         assert_eq!(model.prepare_text("Straße").unwrap().canonical, "straße");
         assert!(model.tokens("Straße").word.contains(&"straße".to_owned()));
     }
@@ -477,10 +451,7 @@ mod tests {
     #[test]
     fn legacy_model_keeps_raw_word_view_and_zero_idf_stays_finite() {
         let model = load_model(r#"{"version":"legacy","analyzer":"word_12_lower","vocab":{"доход":1.0},"coef":[1.0],"intercept":0.0}"#).unwrap();
-        assert_eq!(
-            model.inference_preprocessing_version(),
-            "legacy-word-12-lower"
-        );
+        assert_eq!(model.inference_preprocessing_version(), "legacy-word-12-lower");
         assert_eq!(spam_probability(&model, "дoход"), 0.5);
         let zero = load_model(r#"{"version":"zero","analyzer":"word_12_lower","vocab":{"доход":0.0},"coef":[1.0],"intercept":0.0}"#).unwrap();
         assert_eq!(spam_probability(&zero, "доход"), 0.5);

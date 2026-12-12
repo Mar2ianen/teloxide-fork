@@ -29,10 +29,7 @@ pub fn normalize_cyrillic_homoglyphs(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
     let mut token = String::new();
     let flush = |token: &mut String, output: &mut String| {
-        if token
-            .chars()
-            .any(|ch| matches!(ch, '\u{0400}'..='\u{04ff}'))
-        {
+        if token.chars().any(|ch| matches!(ch, '\u{0400}'..='\u{04ff}')) {
             for ch in std::mem::take(token).chars() {
                 output.push(match ch {
                     'A' => 'А',
@@ -114,13 +111,15 @@ pub fn strip_links(text: &str) -> String {
 pub fn normalize_channel_evidence(text: &str) -> String {
     text.to_lowercase()
         .chars()
-        .map(|character| {
-            if character.is_alphanumeric() || character.is_whitespace() {
-                character
-            } else {
-                ' '
-            }
-        })
+        .map(
+            |character| {
+                if character.is_alphanumeric() || character.is_whitespace() {
+                    character
+                } else {
+                    ' '
+                }
+            },
+        )
         .collect::<String>()
         .split_whitespace()
         .collect::<Vec<_>>()
@@ -163,11 +162,7 @@ fn campaign_token(word: &str) -> String {
 /// messages do not match each other.
 pub fn jaccard(left: &BTreeSet<String>, right: &BTreeSet<String>) -> f64 {
     let union = left.union(right).count();
-    if union == 0 {
-        0.0
-    } else {
-        left.intersection(right).count() as f64 / union as f64
-    }
+    if union == 0 { 0.0 } else { left.intersection(right).count() as f64 / union as f64 }
 }
 
 #[cfg(test)]
@@ -195,10 +190,7 @@ mod tests {
 
     #[test]
     fn pure_latin_brand_survives_cyrillic_context() {
-        assert_eq!(
-            normalize_cyrillic_homoglyphs("Привет OpenAI"),
-            "Привет OpenAI"
-        );
+        assert_eq!(normalize_cyrillic_homoglyphs("Привет OpenAI"), "Привет OpenAI");
         assert!(!has_mixed_script_homoglyphs("Привет OpenAI"));
     }
 

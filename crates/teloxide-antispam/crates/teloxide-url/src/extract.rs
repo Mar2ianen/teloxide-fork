@@ -12,7 +12,8 @@ pub const MAX_ITEMS: usize = 64;
 pub enum Kind {
     Url,
     Mention,
-    /// Native Telegram text_mention identifies an actual user (not a guessed ID).
+    /// Native Telegram text_mention identifies an actual user (not a guessed
+    /// ID).
     UserId(u64),
     Hashtag,
     Cashtag,
@@ -29,11 +30,13 @@ pub enum Source {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found {
-    /// URL target or literal mention/tag/command. Never auto-follow or log unredacted.
+    /// URL target or literal mention/tag/command. Never auto-follow or log
+    /// unredacted.
     pub value: String,
     pub kind: Kind,
     pub source: Source,
-    /// Byte range within the original visible text; absent for hidden/Rich targets.
+    /// Byte range within the original visible text; absent for hidden/Rich
+    /// targets.
     pub span: Option<Range<usize>>,
     /// Display text for links whose actual URL differs from what the user sees.
     pub label: Option<String>,
@@ -108,11 +111,8 @@ pub fn find_urls(text: &str) -> Vec<Found> {
     // `http://[2001:db8::1]/`. Scan explicit web schemes as bounded tokens too;
     // `Url` remains the authority on whether the candidate is syntactically valid.
     for (index, _) in text.char_indices().filter(|(i, _)| {
-        text.get(*i..*i + 7)
-            .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
-            || text
-                .get(*i..*i + 8)
-                .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+        text.get(*i..*i + 7).is_some_and(|s| s.eq_ignore_ascii_case("http://"))
+            || text.get(*i..*i + 8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
     }) {
         if result.len() >= MAX_ITEMS {
             break;
@@ -127,12 +127,10 @@ pub fn find_urls(text: &str) -> Vec<Found> {
         let raw = rest[..n].trim_end_matches([',', '.', ')', ']', '!', ';']);
         if parse_url(raw).is_some() {
             let end = index + raw.len();
-            if !result.iter().any(|found| {
-                found
-                    .span
-                    .as_ref()
-                    .is_some_and(|s| s.start == index && s.end >= end)
-            }) {
+            if !result
+                .iter()
+                .any(|found| found.span.as_ref().is_some_and(|s| s.start == index && s.end >= end))
+            {
                 result.push(Found {
                     value: raw.into(),
                     kind: Kind::Url,
@@ -146,10 +144,10 @@ pub fn find_urls(text: &str) -> Vec<Found> {
     }
     // `linkify` has no obligation to understand the custom tg: scheme.
     // Find it explicitly without interpreting an arbitrary URI as an HTTP URL.
-    for (index, _) in text.char_indices().filter(|(i, _)| {
-        text.get(*i..*i + 3)
-            .is_some_and(|s| s.eq_ignore_ascii_case("tg:"))
-    }) {
+    for (index, _) in text
+        .char_indices()
+        .filter(|(i, _)| text.get(*i..*i + 3).is_some_and(|s| s.eq_ignore_ascii_case("tg:")))
+    {
         if result.len() >= MAX_ITEMS {
             break;
         }
@@ -163,12 +161,10 @@ pub fn find_urls(text: &str) -> Vec<Found> {
         let raw = rest[..n].trim_end_matches([',', '.', ')', ']', '!', ';']);
         if parse_url(raw).is_some() {
             let end = index + raw.len();
-            if !result.iter().any(|found| {
-                found
-                    .span
-                    .as_ref()
-                    .is_some_and(|s| s.start <= index && s.end >= end)
-            }) {
+            if !result
+                .iter()
+                .any(|found| found.span.as_ref().is_some_and(|s| s.start <= index && s.end >= end))
+            {
                 result.push(Found {
                     value: raw.into(),
                     kind: Kind::Url,
@@ -186,7 +182,8 @@ pub fn find_urls(text: &str) -> Vec<Found> {
 }
 
 /// Finds URLs, mentions, hashtags, cashtags and bot commands in ordinary text.
-/// Native Telegram entities remain authoritative; this is a fallback for unmarked text / OCR / QR.
+/// Native Telegram entities remain authoritative; this is a fallback for
+/// unmarked text / OCR / QR.
 pub fn find(text: &str) -> Vec<Found> {
     let text = bounded(text);
     let mut found = find_urls(text);
@@ -202,11 +199,8 @@ pub fn find(text: &str) -> Vec<Found> {
             _ => continue,
         };
         // Do not scan tokens inside actual URLs and avoid matching an email address.
-        if found.iter().any(|f| {
-            f.span
-                .as_ref()
-                .is_some_and(|s| s.start <= start && start < s.end)
-        }) {
+        if found.iter().any(|f| f.span.as_ref().is_some_and(|s| s.start <= start && start < s.end))
+        {
             continue;
         }
         if start > 0 {
@@ -229,38 +223,28 @@ pub fn find(text: &str) -> Vec<Found> {
         // Telegram user handles are ASCII with 5..=32 characters.
         if matches!(kind, Kind::Mention)
             && (!(5..=32).contains(&token_len)
-                || !tail[..token_len]
-                    .bytes()
-                    .all(|b| b.is_ascii_alphanumeric() || b == b'_'))
+                || !tail[..token_len].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_'))
         {
             continue;
         }
         // Telegram commands only have ASCII letters, digits, underscore.
         if matches!(kind, Kind::BotCommand)
-            && !tail[..token_len]
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+            && !tail[..token_len].bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         {
             continue;
         }
         let mut value = token.to_owned();
         if matches!(kind, Kind::Hashtag) && text[end..].starts_with('@') {
             let rest = &text[end + 1..];
-            let suffix = rest
-                .bytes()
-                .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-                .count();
+            let suffix =
+                rest.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
             if (5..=32).contains(&suffix) {
                 value.push('@');
                 value.push_str(&rest[..suffix]);
             }
         }
         let end = start + value.len();
-        if found.iter().any(|f| {
-            f.span
-                .as_ref()
-                .is_some_and(|s| s.start < end && start < s.end)
-        }) {
+        if found.iter().any(|f| f.span.as_ref().is_some_and(|s| s.start < end && start < s.end)) {
             continue;
         }
         found.push(Found {
@@ -345,11 +329,7 @@ mod tests {
         let urls = find_urls("IPv6 http://[2001:db8::1]/path.");
         assert_eq!(urls.len(), 1);
         assert_eq!(urls[0].value, "http://[2001:db8::1]/path");
-        assert!(
-            find("Пишите @абвгде")
-                .iter()
-                .all(|v| v.kind != Kind::Mention)
-        );
+        assert!(find("Пишите @абвгде").iter().all(|v| v.kind != Kind::Mention));
         assert!(find_urls("кhttp://example.org").is_empty());
     }
 

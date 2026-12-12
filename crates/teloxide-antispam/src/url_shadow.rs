@@ -63,10 +63,7 @@ pub fn analyze_url_shadow(evidence: UrlShadowEvidence) -> UrlShadowAnalysis {
     // from or increase the shadow score. This avoids treating configuration
     // omissions as proof of malicious intent.
     let suggested_delta = signals.iter().map(|signal| signal.coefficient).sum();
-    UrlShadowAnalysis {
-        suggested_delta,
-        signals,
-    }
+    UrlShadowAnalysis { suggested_delta, signals }
 }
 
 #[cfg(test)]

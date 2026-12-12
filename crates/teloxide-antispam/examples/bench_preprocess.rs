@@ -32,10 +32,7 @@ fn compare(label: &str, text: &str) {
 fn main() {
     compare("ASCII", &"Hello world! Offer details here. ".repeat(248));
     compare("Cyrillic", &"Привет, мир! Есть предложение. ".repeat(520));
-    compare(
-        "Mixed Unicode",
-        &"Ищeшь dоход? Café, ＤＤＲ５. ".repeat(393),
-    );
+    compare("Mixed Unicode", &"Ищeшь dоход? Café, ＤＤＲ５. ".repeat(393));
     compare("Emoji-heavy", &"👩‍💻 ❤️ 🏳️‍🌈 👨‍👩‍👧‍👦 👍🏽 😂 ".repeat(249));
     compare("Indic adversarial", &"क्‍षि".repeat(69_905));
     compare(

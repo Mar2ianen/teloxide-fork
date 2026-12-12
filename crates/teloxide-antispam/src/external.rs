@@ -65,11 +65,8 @@ pub async fn check_cas(user_id: i64, timeout: Duration) -> CasVerdict {
         Ok(client) => client,
         Err(_) => return CasVerdict::Unknown,
     };
-    let response = client
-        .get(CAS_CHECK_URL)
-        .query(&[("user_id", user_id.to_string())])
-        .send()
-        .await;
+    let response =
+        client.get(CAS_CHECK_URL).query(&[("user_id", user_id.to_string())]).send().await;
     let response = match response {
         Ok(response) => response,
         Err(error) => {

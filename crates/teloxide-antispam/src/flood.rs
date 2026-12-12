@@ -23,13 +23,11 @@ pub enum EwmaError {
     ZeroTimeConstant,
     /// An event-rate observation must contain at least one event.
     ZeroEventWeight,
-    /// A weighted-mean observation must have finite value and positive finite weight.
+    /// A weighted-mean observation must have finite value and positive finite
+    /// weight.
     InvalidSample,
     /// Samples were submitted earlier than the last accepted event time.
-    OutOfOrder {
-        last_accepted: EventTimeMicros,
-        received: EventTimeMicros,
-    },
+    OutOfOrder { last_accepted: EventTimeMicros, received: EventTimeMicros },
     /// An update would produce a non-finite internal value.
     ArithmeticOverflow,
 }
@@ -42,13 +40,9 @@ impl fmt::Display for EwmaError {
             Self::InvalidSample => {
                 f.write_str("EWMA sample must be finite and its weight positive and finite")
             }
-            Self::OutOfOrder {
-                last_accepted,
-                received,
-            } => write!(
-                f,
-                "EWMA event time {received} precedes last accepted time {last_accepted}"
-            ),
+            Self::OutOfOrder { last_accepted, received } => {
+                write!(f, "EWMA event time {received} precedes last accepted time {last_accepted}")
+            }
             Self::ArithmeticOverflow => f.write_str("EWMA update produced a non-finite value"),
         }
     }
@@ -76,12 +70,7 @@ impl EwmaRate {
         if tau_micros == 0 {
             return Err(EwmaError::ZeroTimeConstant);
         }
-        Ok(Self {
-            tau_micros,
-            last_at: None,
-            rate_per_second: 0.0,
-            accepted_events: 0,
-        })
+        Ok(Self { tau_micros, last_at: None, rate_per_second: 0.0, accepted_events: 0 })
     }
 
     /// Adds `weight` logical events at `at`.
@@ -115,10 +104,7 @@ impl EwmaRate {
             return Ok(None);
         };
         if at < last_at {
-            return Err(EwmaError::OutOfOrder {
-                last_accepted: last_at,
-                received: at,
-            });
+            return Err(EwmaError::OutOfOrder { last_accepted: last_at, received: at });
         }
         Ok(Some(self.rate_at_unchecked(at)))
     }
@@ -137,10 +123,7 @@ impl EwmaRate {
         if let Some(last_at) = self.last_at
             && at < last_at
         {
-            return Err(EwmaError::OutOfOrder {
-                last_accepted: last_at,
-                received: at,
-            });
+            return Err(EwmaError::OutOfOrder { last_accepted: last_at, received: at });
         }
         Ok(())
     }
@@ -203,15 +186,10 @@ impl DecayedMean {
         if let Some(last_at) = self.last_at
             && at < last_at
         {
-            return Err(EwmaError::OutOfOrder {
-                last_accepted: last_at,
-                received: at,
-            });
+            return Err(EwmaError::OutOfOrder { last_accepted: last_at, received: at });
         }
 
-        let factor = self
-            .last_at
-            .map_or(1.0, |last_at| decay(at - last_at, self.tau_micros));
+        let factor = self.last_at.map_or(1.0, |last_at| decay(at - last_at, self.tau_micros));
         let next_sum = self.weighted_sum * factor + value * weight;
         let next_weight = self.effective_weight * factor + weight;
         if !next_sum.is_finite() || !next_weight.is_finite() {
@@ -231,10 +209,7 @@ impl DecayedMean {
             return Ok(None);
         };
         if at < last_at {
-            return Err(EwmaError::OutOfOrder {
-                last_accepted: last_at,
-                received: at,
-            });
+            return Err(EwmaError::OutOfOrder { last_accepted: last_at, received: at });
         }
 
         let factor = decay(at - last_at, self.tau_micros);
@@ -312,10 +287,7 @@ pub enum WindowError {
     ZeroWindow,
     ZeroCapacity,
     ZeroEventWeight,
-    OutOfOrder {
-        last_accepted: EventTimeMicros,
-        received: EventTimeMicros,
-    },
+    OutOfOrder { last_accepted: EventTimeMicros, received: EventTimeMicros },
     CapacityExceeded,
     CountOverflow,
 }
@@ -326,10 +298,7 @@ impl fmt::Display for WindowError {
             Self::ZeroWindow => f.write_str("sliding-window duration must be positive"),
             Self::ZeroCapacity => f.write_str("sliding-window capacity must be positive"),
             Self::ZeroEventWeight => f.write_str("sliding-window event weight must be positive"),
-            Self::OutOfOrder {
-                last_accepted,
-                received,
-            } => write!(
+            Self::OutOfOrder { last_accepted, received } => write!(
                 f,
                 "window event time {received} precedes last accepted time {last_accepted}"
             ),
@@ -396,10 +365,7 @@ impl ExactWindow {
         if let Some(last_at) = self.last_at
             && at < last_at
         {
-            return Err(WindowError::OutOfOrder {
-                last_accepted: last_at,
-                received: at,
-            });
+            return Err(WindowError::OutOfOrder { last_accepted: last_at, received: at });
         }
 
         let expired_before_or_at = at.checked_sub(self.window_micros);
@@ -421,10 +387,8 @@ impl ExactWindow {
         if remaining_len == self.capacity {
             match at.checked_add(self.window_micros) {
                 Some(expiry) => {
-                    self.incomplete_until = Some(
-                        self.incomplete_until
-                            .map_or(expiry, |previous| previous.max(expiry)),
-                    );
+                    self.incomplete_until =
+                        Some(self.incomplete_until.map_or(expiry, |previous| previous.max(expiry)));
                 }
                 None => self.incomplete_forever = true,
             }
@@ -454,10 +418,7 @@ impl ExactWindow {
         if let Some(last_at) = self.last_at
             && at < last_at
         {
-            return Err(WindowError::OutOfOrder {
-                last_accepted: last_at,
-                received: at,
-            });
+            return Err(WindowError::OutOfOrder { last_accepted: last_at, received: at });
         }
         if self.incomplete_forever || self.incomplete_until.is_some_and(|until| at < until) {
             return Ok(None);
@@ -511,9 +472,8 @@ impl ExactWindow {
                 return Err("retained events must be in nondecreasing time order");
             }
             previous_at = Some(*event_at);
-            retained = retained
-                .checked_add(u64::from(*weight))
-                .ok_or("retained weight overflows u64")?;
+            retained =
+                retained.checked_add(u64::from(*weight)).ok_or("retained weight overflows u64")?;
         }
         if retained != self.retained_weight {
             return Err("retained weight disagrees with retained events");
@@ -643,19 +603,12 @@ pub struct FloodAssessment {
 
 impl FloodAssessment {
     fn push(&mut self, kind: FloodMetricKind, value: Option<f64>) {
-        self.metrics.push(FloodMetric {
-            kind,
-            value,
-            complete: self.complete,
-        });
+        self.metrics.push(FloodMetric { kind, value, complete: self.complete });
     }
 
     /// Finds one metric by its stable typed name.
     pub fn metric(&self, kind: FloodMetricKind) -> Option<FloodMetric> {
-        self.metrics
-            .iter()
-            .copied()
-            .find(|metric| metric.kind == kind)
+        self.metrics.iter().copied().find(|metric| metric.kind == kind)
     }
 }
 
@@ -691,11 +644,7 @@ pub fn analyze_window(
         if total_tokens > MAX_TOTAL_TOKENS {
             return Err(WindowInputError::TooManyTokens);
         }
-        if message
-            .tokens
-            .iter()
-            .any(|token| token.len() > MAX_TOKEN_BYTES)
-        {
+        if message.tokens.iter().any(|token| token.len() > MAX_TOKEN_BYTES) {
             return Err(WindowInputError::TokenTooLong);
         }
     }
@@ -709,10 +658,7 @@ pub fn analyze_window(
         .collect();
     selected.sort_by_key(|message| (message.event_at, message.message_id));
 
-    let mut assessment = FloodAssessment {
-        metrics: Vec::with_capacity(16),
-        complete,
-    };
+    let mut assessment = FloodAssessment { metrics: Vec::with_capacity(16), complete };
     let mut seen_logical = HashSet::with_capacity(selected.len());
     let logical_events: Vec<_> = selected
         .iter()
@@ -721,47 +667,24 @@ pub fn analyze_window(
                 Some(album) => LogicalMessageKey::Album(album),
                 None => LogicalMessageKey::Message(message.message_id),
             };
-            seen_logical
-                .insert((message.actor, key.clone()))
-                .then_some((message.actor, key))
+            seen_logical.insert((message.actor, key.clone())).then_some((message.actor, key))
         })
         .collect();
     let logical_messages = logical_events.len();
     let seconds = duration_micros as f64 / 1_000_000.0;
-    assessment.push(
-        FloodMetricKind::LogicalMessages,
-        Some(logical_messages as f64),
-    );
-    assessment.push(
-        FloodMetricKind::MessagesPerSecond,
-        Some(logical_messages as f64 / seconds),
-    );
+    assessment.push(FloodMetricKind::LogicalMessages, Some(logical_messages as f64));
+    assessment.push(FloodMetricKind::MessagesPerSecond, Some(logical_messages as f64 / seconds));
     assessment.push(
         FloodMetricKind::MediaItems,
-        Some(
-            selected
-                .iter()
-                .map(|message| u64::from(message.media_items))
-                .sum::<u64>() as f64,
-        ),
+        Some(selected.iter().map(|message| u64::from(message.media_items)).sum::<u64>() as f64),
     );
     assessment.push(
         FloodMetricKind::EmojiItems,
-        Some(
-            selected
-                .iter()
-                .map(|message| u64::from(message.emoji_count))
-                .sum::<u64>() as f64,
-        ),
+        Some(selected.iter().map(|message| u64::from(message.emoji_count)).sum::<u64>() as f64),
     );
     assessment.push(
         FloodMetricKind::MentionItems,
-        Some(
-            selected
-                .iter()
-                .map(|message| u64::from(message.mention_count))
-                .sum::<u64>() as f64,
-        ),
+        Some(selected.iter().map(|message| u64::from(message.mention_count)).sum::<u64>() as f64),
     );
     assessment.push(
         FloodMetricKind::ForwardedMessages,
@@ -795,10 +718,8 @@ pub fn analyze_window(
         FloodMetricKind::ConsecutiveActorRun,
         (!selected.is_empty()).then_some(maximum_consecutive as f64),
     );
-    assessment.push(
-        FloodMetricKind::ConversationTurns,
-        (!selected.is_empty()).then_some(turns as f64),
-    );
+    assessment
+        .push(FloodMetricKind::ConversationTurns, (!selected.is_empty()).then_some(turns as f64));
 
     let mut token_counts = HashMap::<&str, usize>::new();
     let mut prior_tokens = HashSet::<&str>::new();
@@ -868,10 +789,8 @@ pub fn analyze_window(
                 .sum::<usize>() as f64,
         ),
     );
-    assessment.push(
-        FloodMetricKind::MaximumTrigramJaccard,
-        maximum_pairwise_jaccard(&message_ngrams),
-    );
+    assessment
+        .push(FloodMetricKind::MaximumTrigramJaccard, maximum_pairwise_jaccard(&message_ngrams));
     assessment.push(
         FloodMetricKind::ContentNovelty,
         (token_occurrences > 0).then(|| fresh_tokens as f64 / token_occurrences as f64),
@@ -964,16 +883,10 @@ mod tests {
         assert!(bad.validate_state().is_err(), "empty mean with sums");
         let mut bad = ok.clone();
         bad.effective_weight = 0.0;
-        assert!(
-            bad.validate_state().is_err(),
-            "sampled mean with zero weight"
-        );
+        assert!(bad.validate_state().is_err(), "sampled mean with zero weight");
         let mut bad = ok.clone();
         bad.last_at = None;
-        assert!(
-            bad.validate_state().is_err(),
-            "sampled mean without timestamp"
-        );
+        assert!(bad.validate_state().is_err(), "sampled mean without timestamp");
         let mut bad = ok.clone();
         bad.effective_weight = -0.5;
         assert!(bad.validate_state().is_err());
@@ -990,17 +903,11 @@ mod tests {
 
         let mut bad = ok.clone();
         bad.retained_weight = 0;
-        assert!(
-            bad.validate_state().is_err(),
-            "retained disagrees with events"
-        );
+        assert!(bad.validate_state().is_err(), "retained disagrees with events");
         let mut bad = ok.clone();
         bad.events.push_back((3_000, 1));
         bad.retained_weight += 1;
-        assert!(
-            bad.validate_state().is_err(),
-            "five events over capacity four"
-        );
+        assert!(bad.validate_state().is_err(), "five events over capacity four");
         let mut bad = ok.clone();
         bad.events[0].1 = 0;
         assert!(bad.validate_state().is_err(), "zero-weight retained event");
@@ -1009,16 +916,10 @@ mod tests {
         assert!(bad.validate_state().is_err(), "events out of order");
         let mut bad = ok.clone();
         bad.last_at = Some(500);
-        assert!(
-            bad.validate_state().is_err(),
-            "events postdate last observation"
-        );
+        assert!(bad.validate_state().is_err(), "events postdate last observation");
         let mut bad = ExactWindow::new(60_000_000, 4).unwrap();
         bad.incomplete_forever = true;
-        assert!(
-            bad.validate_state().is_err(),
-            "fresh window flagged incomplete"
-        );
+        assert!(bad.validate_state().is_err(), "fresh window flagged incomplete");
     }
 
     fn message(
@@ -1071,10 +972,7 @@ mod tests {
         assert_eq!(rate.observe(11, 0), Err(EwmaError::ZeroEventWeight));
         assert_eq!(
             rate.observe(9, 1),
-            Err(EwmaError::OutOfOrder {
-                last_accepted: 10,
-                received: 9,
-            })
+            Err(EwmaError::OutOfOrder { last_accepted: 10, received: 9 })
         );
         assert_eq!(rate, before);
     }
@@ -1140,20 +1038,11 @@ mod tests {
         let mut mean = DecayedMean::new(1_000, 0.1).unwrap();
         mean.observe(100, 3.0, 1.0).unwrap();
         let before = mean.clone();
-        assert_eq!(
-            mean.observe(100, f64::NAN, 1.0),
-            Err(EwmaError::InvalidSample)
-        );
-        assert_eq!(
-            mean.observe(100, 3.0, f64::INFINITY),
-            Err(EwmaError::InvalidSample)
-        );
+        assert_eq!(mean.observe(100, f64::NAN, 1.0), Err(EwmaError::InvalidSample));
+        assert_eq!(mean.observe(100, 3.0, f64::INFINITY), Err(EwmaError::InvalidSample));
         assert_eq!(
             mean.observe(99, 4.0, 1.0),
-            Err(EwmaError::OutOfOrder {
-                last_accepted: 100,
-                received: 99,
-            })
+            Err(EwmaError::OutOfOrder { last_accepted: 100, received: 99 })
         );
         assert_eq!(mean, before);
     }
@@ -1167,9 +1056,7 @@ mod tests {
         let mut seed = 0x1234_5678_u64;
         let mut at = 0_u64;
         for _ in 0..300 {
-            seed = seed
-                .wrapping_mul(2_862_933_555_777_941_757)
-                .wrapping_add(3_037_000_493);
+            seed = seed.wrapping_mul(2_862_933_555_777_941_757).wrapping_add(3_037_000_493);
             at += seed % 900 + 1;
             let value = ((seed >> 18) % 20_000) as f64 / 100.0 - 50.0;
             let weight = ((seed >> 43) % 100 + 1) as f64 / 10.0;
@@ -1226,24 +1113,15 @@ mod tests {
     fn exact_window_invalid_input_does_not_change_state() {
         use super::WindowError;
 
-        assert_eq!(
-            super::ExactWindow::new(0, 1).unwrap_err(),
-            WindowError::ZeroWindow
-        );
-        assert_eq!(
-            super::ExactWindow::new(1, 0).unwrap_err(),
-            WindowError::ZeroCapacity
-        );
+        assert_eq!(super::ExactWindow::new(0, 1).unwrap_err(), WindowError::ZeroWindow);
+        assert_eq!(super::ExactWindow::new(1, 0).unwrap_err(), WindowError::ZeroCapacity);
         let mut window = super::ExactWindow::new(100, 2).unwrap();
         window.observe(10, 2).unwrap();
         let before = window.clone();
         assert_eq!(window.observe(11, 0), Err(WindowError::ZeroEventWeight));
         assert_eq!(
             window.observe(9, 1),
-            Err(WindowError::OutOfOrder {
-                last_accepted: 10,
-                received: 9,
-            })
+            Err(WindowError::OutOfOrder { last_accepted: 10, received: 9 })
         );
         assert_eq!(window, before);
     }
@@ -1255,10 +1133,7 @@ mod tests {
         window.retained_weight = u64::MAX;
         let before = window.clone();
 
-        assert_eq!(
-            window.observe(109, 3),
-            Err(super::WindowError::CountOverflow)
-        );
+        assert_eq!(window.observe(109, 3), Err(super::WindowError::CountOverflow));
         assert_eq!(window, before);
     }
 
@@ -1298,24 +1173,9 @@ mod tests {
         let third = message(3, FloodActor::User(20), &[], None);
 
         let result = analyze_window(&[first, second, third], 10_000_000, 10_000_000, true).unwrap();
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::LogicalMessages)
-                .unwrap()
-                .value,
-            Some(2.0)
-        );
-        assert_eq!(
-            result.metric(FloodMetricKind::MediaItems).unwrap().value,
-            Some(3.0)
-        );
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::LargestActorShare)
-                .unwrap()
-                .value,
-            Some(0.5)
-        );
+        assert_eq!(result.metric(FloodMetricKind::LogicalMessages).unwrap().value, Some(2.0));
+        assert_eq!(result.metric(FloodMetricKind::MediaItems).unwrap().value, Some(3.0));
+        assert_eq!(result.metric(FloodMetricKind::LargestActorShare).unwrap().value, Some(0.5));
     }
 
     #[test]
@@ -1325,27 +1185,9 @@ mod tests {
             message(2, FloodActor::User(10), &["fedora"], Some(200)),
         ];
         let result = analyze_window(&messages, 10_000_000, 10_000_000, true).unwrap();
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::ExactDuplicatePairs)
-                .unwrap()
-                .value,
-            Some(0.0)
-        );
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::MaximumTrigramJaccard)
-                .unwrap()
-                .value,
-            None
-        );
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::ReplyTargetDiversity)
-                .unwrap()
-                .value,
-            Some(1.0)
-        );
+        assert_eq!(result.metric(FloodMetricKind::ExactDuplicatePairs).unwrap().value, Some(0.0));
+        assert_eq!(result.metric(FloodMetricKind::MaximumTrigramJaccard).unwrap().value, None);
+        assert_eq!(result.metric(FloodMetricKind::ReplyTargetDiversity).unwrap().value, Some(1.0));
     }
 
     #[test]
@@ -1357,13 +1199,7 @@ mod tests {
         let result = analyze_window(&messages, 10_000_000, 10_000_000, false).unwrap();
         assert!(!result.complete);
         assert!(result.metrics.iter().all(|metric| !metric.complete));
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::ExactDuplicatePairs)
-                .unwrap()
-                .value,
-            Some(1.0)
-        );
+        assert_eq!(result.metric(FloodMetricKind::ExactDuplicatePairs).unwrap().value, Some(1.0));
     }
 
     #[test]
@@ -1374,60 +1210,18 @@ mod tests {
             message(3, FloodActor::User(10), &["third", "useful", "fact"], None),
         ];
         let result = analyze_window(&messages, 10_000_000, 10_000_000, true).unwrap();
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::LargestActorShare)
-                .unwrap()
-                .value,
-            Some(1.0)
-        );
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::ExactDuplicatePairs)
-                .unwrap()
-                .value,
-            Some(0.0)
-        );
-        assert!(
-            result
-                .metric(FloodMetricKind::TokenEntropyBits)
-                .unwrap()
-                .value
-                .is_some()
-        );
+        assert_eq!(result.metric(FloodMetricKind::LargestActorShare).unwrap().value, Some(1.0));
+        assert_eq!(result.metric(FloodMetricKind::ExactDuplicatePairs).unwrap().value, Some(0.0));
+        assert!(result.metric(FloodMetricKind::TokenEntropyBits).unwrap().value.is_some());
     }
 
     #[test]
     fn empty_snapshot_reports_unknown_context_features_and_zero_counts() {
         let result = analyze_window(&[], 10_000_000, 5_000_000, true).unwrap();
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::LogicalMessages)
-                .unwrap()
-                .value,
-            Some(0.0)
-        );
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::MessagesPerSecond)
-                .unwrap()
-                .value,
-            Some(0.0)
-        );
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::TokenEntropyBits)
-                .unwrap()
-                .value,
-            None
-        );
-        assert_eq!(
-            result
-                .metric(FloodMetricKind::ContentNovelty)
-                .unwrap()
-                .value,
-            None
-        );
+        assert_eq!(result.metric(FloodMetricKind::LogicalMessages).unwrap().value, Some(0.0));
+        assert_eq!(result.metric(FloodMetricKind::MessagesPerSecond).unwrap().value, Some(0.0));
+        assert_eq!(result.metric(FloodMetricKind::TokenEntropyBits).unwrap().value, None);
+        assert_eq!(result.metric(FloodMetricKind::ContentNovelty).unwrap().value, None);
     }
 
     #[test]

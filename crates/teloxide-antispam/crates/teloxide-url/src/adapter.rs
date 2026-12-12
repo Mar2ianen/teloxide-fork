@@ -1,12 +1,15 @@
 //! Adapter for the pinned Mar2ianen teloxide fork's typed entities/RichMessage.
-//! No `Bot` or network calls. All spans are byte ranges, after UTF-16 conversion.
+//! No `Bot` or network calls. All spans are byte ranges, after UTF-16
+//! conversion.
 use teloxide::types::{
     MediaKind, Message, MessageEntity, MessageEntityKind, MessageKind, RichBlock, RichBlockCaption,
     RichBlockKind, RichMessageButton, RichText, RichTextObject,
 };
 
-use crate::extract::MAX_URL_BYTES;
-use crate::{Found, Kind, MAX_ITEMS, Source, find, parse_telegram_link, parse_url, utf16_range};
+use crate::{
+    Found, Kind, MAX_ITEMS, Source, extract::MAX_URL_BYTES, find, parse_telegram_link, parse_url,
+    utf16_range,
+};
 
 fn custom_emoji_candidate_id(value: &str) -> Option<u64> {
     // `TextLink` exposes reqwest::Url, so serde has already normalized the
@@ -21,20 +24,16 @@ fn custom_emoji_candidate_id(value: &str) -> Option<u64> {
 const MAX_RICH_NODES: usize = 1024;
 const MAX_RICH_DEPTH: usize = 24;
 
-/// Extract references from a Telegram message; use one shared parser for OCR and QR strings.
-/// Native entities override fallback visible-text matches on the same span.
+/// Extract references from a Telegram message; use one shared parser for OCR
+/// and QR strings. Native entities override fallback visible-text matches on
+/// the same span.
 pub fn extract_from_message(message: &Message) -> Vec<Found> {
     let mut output = Vec::new();
     if let Some(text) = message.text() {
-        output.extend(extract_text_entities(
-            text,
-            message.entities().unwrap_or_default(),
-        ));
+        output.extend(extract_text_entities(text, message.entities().unwrap_or_default()));
     } else if let Some(caption) = message.caption() {
-        output.extend(extract_text_entities(
-            caption,
-            message.caption_entities().unwrap_or_default(),
-        ));
+        output
+            .extend(extract_text_entities(caption, message.caption_entities().unwrap_or_default()));
     }
     if let MessageKind::Common(common) = &message.kind
         && let MediaKind::RichMessage(media) = &common.media_kind
@@ -123,13 +122,12 @@ pub fn extract_text_entities(text: &str, entities: &[MessageEntity]) -> Vec<Foun
             native.push(item);
         }
     }
-    // Prefer Telegram's typed link target over the same visible text matched by linkify.
+    // Prefer Telegram's typed link target over the same visible text matched by
+    // linkify.
     for n in &native {
         if let Some(span) = &n.span {
             out.retain(|v| {
-                !v.span
-                    .as_ref()
-                    .is_some_and(|s| s.start < span.end && span.start < s.end)
+                !v.span.as_ref().is_some_and(|s| s.start < span.end && span.start < s.end)
             });
         }
     }
@@ -347,7 +345,8 @@ impl RichWalker {
     }
 }
 
-/// Bounded display string for link labels; not an authority for target resolution.
+/// Bounded display string for link labels; not an authority for target
+/// resolution.
 fn label(text: &RichText) -> String {
     fn append(out: &mut String, text: &RichText, depth: usize) {
         if out.len() >= 256 || depth > 12 {
@@ -402,16 +401,8 @@ mod tests {
         assert!(w.results.iter().any(
             |f| f.value == "https://example.org/hidden" && f.label.as_deref() == Some("нажми")
         ));
-        assert!(
-            w.results
-                .iter()
-                .any(|f| f.value == "https://example.org/button")
-        );
-        assert!(
-            !w.results
-                .iter()
-                .any(|f| f.value.contains("private.example"))
-        );
+        assert!(w.results.iter().any(|f| f.value == "https://example.org/button"));
+        assert!(!w.results.iter().any(|f| f.value.contains("private.example")));
     }
     #[test]
     fn rich_expandable_quote_recurses_and_preserves_hidden_links() {
@@ -534,9 +525,7 @@ mod tests {
         .unwrap();
         let values = extract_text_entities("😺смотри", &[e]);
         assert!(
-            values
-                .iter()
-                .any(|v| v.value == "https://example.org/secret" && v.span == Some(4..16))
+            values.iter().any(|v| v.value == "https://example.org/secret" && v.span == Some(4..16))
         );
     }
 

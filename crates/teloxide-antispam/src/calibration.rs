@@ -70,10 +70,7 @@ mod tests {
         for p in [f64::NAN, f64::INFINITY, -0.1, 1.1] {
             assert_eq!(calibration.score(Some(p)), 0);
         }
-        let invalid = LinearScoreCalibration {
-            strong_threshold: 0.5,
-            ..calibration
-        };
+        let invalid = LinearScoreCalibration { strong_threshold: 0.5, ..calibration };
         assert!(invalid.validate().is_err());
         assert_eq!(invalid.score(Some(0.99)), 0);
     }

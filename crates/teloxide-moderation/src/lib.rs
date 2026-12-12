@@ -1906,21 +1906,9 @@ mod tests {
         ];
         let op_kinds = [
             (false, None, None),
-            (
-                true,
-                Some(OperationKind::Undo),
-                Some(OperationStatus::Pending),
-            ),
-            (
-                true,
-                Some(OperationKind::Restore),
-                Some(OperationStatus::Pending),
-            ),
-            (
-                true,
-                Some(OperationKind::Undo),
-                Some(OperationStatus::Processing),
-            ),
+            (true, Some(OperationKind::Undo), Some(OperationStatus::Pending)),
+            (true, Some(OperationKind::Restore), Some(OperationStatus::Pending)),
+            (true, Some(OperationKind::Undo), Some(OperationStatus::Processing)),
             (true, None, None),
         ];
         let mut checked = 0_usize;
@@ -2028,8 +2016,7 @@ mod tests {
                 Ok(true)
             }
             async fn mark_succeeded(&self, _id: i64) -> Result<(), Error> {
-                self.applied
-                    .store(true, std::sync::atomic::Ordering::SeqCst);
+                self.applied.store(true, std::sync::atomic::Ordering::SeqCst);
                 Ok(())
             }
             async fn mark_failed(
@@ -2042,13 +2029,9 @@ mod tests {
             }
         }
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
-        let telegram = FakeTelegram {
-            outcome: EffectOutcome::Applied,
-            calls: telegram_calls.clone(),
-        };
-        let store = SwitchStore {
-            applied: std::sync::atomic::AtomicBool::new(false),
-        };
+        let telegram =
+            FakeTelegram { outcome: EffectOutcome::Applied, calls: telegram_calls.clone() };
+        let store = SwitchStore { applied: std::sync::atomic::AtomicBool::new(false) };
         let preparations = vec![Preparation {
             batch_id: 1,
             chat_id: -100,
@@ -2063,26 +2046,14 @@ mod tests {
             execute_restriction_batch(&store, &telegram, &preparations, &[42], SanctionKind::Mute)
                 .await
                 .unwrap();
-        assert_eq!(
-            first,
-            vec![TargetOutcome::Applied {
-                user_id: 42,
-                expires_at: None
-            }]
-        );
+        assert_eq!(first, vec![TargetOutcome::Applied { user_id: 42, expires_at: None }]);
         // Redelivery of the same batch: store now reports applied,
         // executor must not touch Telegram again.
         let second =
             execute_restriction_batch(&store, &telegram, &preparations, &[42], SanctionKind::Mute)
                 .await
                 .unwrap();
-        assert_eq!(
-            second,
-            vec![TargetOutcome::AlreadyApplied {
-                user_id: 42,
-                expires_at: None
-            }]
-        );
+        assert_eq!(second, vec![TargetOutcome::AlreadyApplied { user_id: 42, expires_at: None }]);
         assert_eq!(telegram_calls.lock().unwrap().len(), 1);
     }
 }

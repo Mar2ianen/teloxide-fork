@@ -9,13 +9,17 @@
 //! against a previous run in the same `target/criterion` dir
 //! (criterion's change detection). Concurrent benches
 //! (`*-concurrent`, 8 workers on a multi-threaded runtime) additionally
-//! print per-operation latency percentiles (`BENCH_PERCENTILES`
-//! p50/p95/p99/max in microseconds), client retry counts
-//! (`BENCH_RETRIES`, 20 attempts with 1ms*attempt backoff — backend
-//! busy/conflict errors are caller-visible by contract), same-key CAS
-//! applied/existing counts (`BENCH_CAS`), and peak-RSS deltas
-//! (`BENCH_MEMORY`, Linux `VmHWM`). A `p > 0.05` criterion result means
-//! "no significant change detected", not proven equivalence.
+//! print per-operation latency percentiles (nearest-rank,
+//! `BENCH_PERCENTILES` p50/p95/p99/max in microseconds), client retry
+//! counts (`BENCH_RETRIES`, 20 attempts with 1ms*attempt backoff; all
+//! errors are retried — the generic Debug-only error bound cannot
+//! distinguish busy/conflict — and backends surface busy/conflict to
+//! the caller only after their internal retries are exhausted),
+//! same-key CAS applied/existing counts (`BENCH_CAS`), and first-batch
+//! process-peak RSS deltas (`BENCH_PEAKRSS_DELTA`, Linux `VmHWM` — a
+//! process-lifetime peak, not a workload footprint). A `p > 0.05`
+//! criterion result means "no significant change detected", not proven
+//! equivalence.
 //!
 //! Run (quick settings are baked in):
 //! `cargo bench -p teloxide-storage --bench v2_ops --features
@@ -40,8 +44,14 @@ fn key(suffix: &str) -> ScopedKey {
 fn scratch_path(name: &str) -> String {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../target/bench-v2-",);
     let path = format!("{path}{name}.db");
-    let _ = std::fs::remove_file(&path);
+    remove_db_files(&path);
     path
+}
+
+fn remove_db_files(path: &str) {
+    let _ = std::fs::remove_file(path);
+    let _ = std::fs::remove_file(format!("{path}-wal"));
+    let _ = std::fs::remove_file(format!("{path}-shm"));
 }
 
 fn bench_inmem(c: &mut Criterion) {
@@ -101,7 +111,7 @@ fn bench_sqlite(c: &mut Criterion) {
     });
     group.finish();
     drop(storage);
-    let _ = std::fs::remove_file(&path);
+    remove_db_files(&path);
 }
 
 #[cfg(not(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls")))]
@@ -137,7 +147,7 @@ fn bench_turso(c: &mut Criterion) {
     });
     group.finish();
     drop(storage);
-    let _ = std::fs::remove_file(&path);
+    remove_db_files(&path);
 }
 
 #[cfg(not(feature = "turso-storage"))]
@@ -214,35 +224,41 @@ where
             let mut first_error: Option<String> = None;
             for _ in 0..ops {
                 let start = std::time::Instant::now();
-                // Client-side bounded retry: SQLite/Turso surface
-                // busy/conflict to the caller under contention; the
-                // retry policy (20 attempts, 1ms*attempt backoff) is
-                // part of the measured workload and retries are
-                // counted in the report.
-                let mut done = false;
+                // Client-side bounded retry (20 attempts, 1ms*attempt
+                // backoff); retries are counted in the report, including
+                // exhausted rounds. A missing value after a successful
+                // put is a correctness error, not a success.
+                let mut last_error: Option<String> = None;
+                let mut succeeded = false;
                 for attempt in 0..20 {
-                    let put_result = storage.put(k.clone(), vec![1u8; 8]).await;
-                    let get_result = match &put_result {
-                        Ok(()) => storage.get(&k).await.map(|_| ()),
-                        Err(_) => Ok(()),
+                    let failure: Option<String> = match storage.put(k.clone(), vec![1u8; 8]).await {
+                        Ok(()) => match storage.get(&k).await {
+                            Ok(Some(_)) => None,
+                            Ok(None) => Some("value missing after put".to_string()),
+                            Err(e) => Some(format!("{e:?}")),
+                        },
+                        Err(e) => Some(format!("{e:?}")),
                     };
-                    match (put_result, get_result) {
-                        (Ok(()), Ok(())) => {
+                    match failure {
+                        None => {
                             retries += attempt;
                             samples.push(start.elapsed());
-                            done = true;
+                            succeeded = true;
                             break;
                         }
-                        (Err(e), _) | (_, Err(e)) => {
-                            if attempt == 19 {
-                                errors += 1;
-                                first_error.get_or_insert_with(|| format!("{e:?}"));
+                        Some(e) => {
+                            last_error = Some(e);
+                            if attempt < 19 {
+                                tokio::time::sleep(Duration::from_millis(1 + attempt)).await;
                             }
-                            tokio::time::sleep(Duration::from_millis(1 + attempt)).await;
                         }
                     }
                 }
-                let _ = done;
+                if !succeeded {
+                    retries += 19;
+                    errors += 1;
+                    first_error.get_or_insert_with(|| last_error.unwrap_or_default());
+                }
             }
             (samples, errors, retries, first_error)
         }));
@@ -305,6 +321,7 @@ where
                                 }
                                 Err(e) => {
                                     if attempt >= 20 {
+                                        retries += (attempt - 1) as u64;
                                         errors += 1;
                                         first_error.get_or_insert_with(|| format!("{e:?}"));
                                         break 'round;
@@ -313,19 +330,21 @@ where
                             }
                         }
                         Ok(Observed::Absent { .. }) => {
+                            retries += (attempt - 1) as u64;
                             errors += 1;
                             first_error.get_or_insert("cas key unexpectedly absent".to_string());
                             break 'round;
                         }
                         Err(e) => {
                             if attempt >= 20 {
+                                retries += (attempt - 1) as u64;
                                 errors += 1;
                                 first_error.get_or_insert_with(|| format!("{e:?}"));
                                 break 'round;
                             }
                         }
                     }
-                    tokio::time::sleep(Duration::from_millis(1 + attempt as u64)).await;
+                    tokio::time::sleep(Duration::from_millis(attempt as u64)).await;
                 }
             }
             (samples, applied, existing, errors, retries, first_error)
@@ -355,7 +374,6 @@ where
     <S as KvStorage>::Error: std::fmt::Debug,
     <S as VersionedStorage>::Error: std::fmt::Debug,
 {
-    let storage = storage;
     let (tasks, ops) = (8usize, 50usize);
     let mut group = c.benchmark_group(format!("{group_name}-concurrent"));
     group.throughput(Throughput::Elements((tasks * ops) as u64));
@@ -378,7 +396,9 @@ where
                     hwm_before = before;
                     if let (Some(b), Some(a)) = (before, vm_hwm_kb()) {
                         eprintln!(
-                            "BENCH_MEMORY {label_disjoint} vm_hwm_before_kb={b}                              vm_hwm_after_kb={a} delta_kb={}",
+                            "BENCH_PEAKRSS_DELTA {label_disjoint} process_peak_before_kb={b} \
+                             process_peak_after_kb={a} delta_kb={} note=first-batch \
+                             process-lifetime VmHWM increase, not workload footprint",
                             a.saturating_sub(b)
                         );
                     }
@@ -427,7 +447,7 @@ fn bench_sqlite_concurrent(c: &mut Criterion) {
     let path = scratch_path("sqlite-concurrent");
     let storage = runtime_mt().block_on(async { SqliteKvStorage::open(&path).await.unwrap() });
     bench_concurrent(c, "sqlite", storage);
-    let _ = std::fs::remove_file(&path);
+    remove_db_files(&path);
 }
 
 #[cfg(not(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls")))]
@@ -439,7 +459,7 @@ fn bench_turso_concurrent(c: &mut Criterion) {
     let path = scratch_path("turso-concurrent");
     let storage = runtime_mt().block_on(async { TursoKvStorage::open(&path).await.unwrap() });
     bench_concurrent(c, "turso-wal", storage);
-    let _ = std::fs::remove_file(&path);
+    remove_db_files(&path);
 }
 
 #[cfg(not(feature = "turso-storage"))]

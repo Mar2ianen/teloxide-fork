@@ -432,6 +432,159 @@ pub trait TelegramEffectPort: Send + Sync {
         target_user_id: i64,
         expires_at: Option<DateTime<Utc>>,
     ) -> EffectOutcome;
+    /// Clear one previously applied restriction (`mute`/`ban` action
+    /// strings as stored). Default: unsupported — adapters that drive
+    /// revokes must override with the real effect (the bot supplies
+    /// chat-default permissions for `mute` through its adapter).
+    async fn clear_restriction(&self, _target_user_id: i64, _action: &str) -> EffectOutcome {
+        EffectOutcome::Rejected
+    }
+}
+
+/// One batch revoke intent: claim all targets first (one store
+/// transaction in host adapters), then start/effect/finish per target.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RevokePreparation {
+    pub batch_id: i64,
+    pub chat_id: i64,
+    pub target_user_ids: Vec<i64>,
+    pub actor_user_id: i64,
+    pub expected_action: String,
+}
+
+/// One claimed revoke operation with its sanction action.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedRevoke {
+    pub operation_id: i64,
+    pub action_id: i64,
+    pub action: String,
+    pub operation_status: String,
+}
+
+/// Durable revoke store port. Claim semantics (existing-operation
+/// reuse, inflight exclusion, active-restriction selection) stay in
+/// the host adapter; this crate only drives the transitions.
+#[async_trait]
+pub trait RevokeStore: Send + Sync {
+    async fn claim_revokes(
+        &self,
+        preparation: &RevokePreparation,
+    ) -> Result<Vec<Option<PreparedRevoke>>, Error>;
+
+    async fn start_revoke(&self, operation_id: i64) -> Result<bool, Error>;
+
+    async fn finish_revoke(
+        &self,
+        batch_id: i64,
+        action_id: i64,
+        actor_user_id: i64,
+        applied: bool,
+        unknown: bool,
+        reason: Option<&str>,
+    ) -> Result<(), Error>;
+}
+
+/// Per-target result of a revoke batch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RevokeOutcome {
+    NoActiveMeasure { user_id: i64 },
+    AlreadyRevoked { user_id: i64 },
+    PreviouslyFailed { user_id: i64 },
+    Uncertain { user_id: i64 },
+    UnsupportedStatus { user_id: i64, status: String },
+    AlreadyRunning { user_id: i64 },
+    Revoked { user_id: i64 },
+    Rejected { user_id: i64 },
+    Unknown { user_id: i64 },
+}
+
+/// Execute one revoke batch: claim all → start → clear effect →
+/// finish, per target. Finish errors propagate (the effect may have
+/// landed; the caller surfaces the batch failure instead of silently
+/// continuing, matching the historical bot behaviour).
+pub async fn execute_revoke_batch<S, T>(
+    store: &S,
+    telegram: &T,
+    preparation: &RevokePreparation,
+    target_user_ids: &[i64],
+    finish_reason: Option<&str>,
+) -> Result<Vec<RevokeOutcome>, Error>
+where
+    S: RevokeStore,
+    T: TelegramEffectPort,
+{
+    if preparation.target_user_ids.len() != target_user_ids.len()
+        || preparation
+            .target_user_ids
+            .iter()
+            .zip(target_user_ids)
+            .any(|(expected, actual)| expected != actual)
+    {
+        return Err(Error::InvalidInput(
+            "revoke preparation and targets must align".to_string(),
+        ));
+    }
+    let claimed = store.claim_revokes(preparation).await?;
+    if claimed.len() != target_user_ids.len() {
+        return Err(Error::InvalidInput(
+            "store returned misaligned revoke claims".to_string(),
+        ));
+    }
+    let mut outcomes = Vec::with_capacity(target_user_ids.len());
+    for (&user_id, prepared) in target_user_ids.iter().zip(claimed) {
+        let Some(prepared) = prepared else {
+            outcomes.push(RevokeOutcome::NoActiveMeasure { user_id });
+            continue;
+        };
+        match prepared.operation_status.as_str() {
+            "succeeded" => {
+                outcomes.push(RevokeOutcome::AlreadyRevoked { user_id });
+                continue;
+            }
+            "failed" => {
+                outcomes.push(RevokeOutcome::PreviouslyFailed { user_id });
+                continue;
+            }
+            "unknown" | "processing" => {
+                outcomes.push(RevokeOutcome::Uncertain { user_id });
+                continue;
+            }
+            "pending" => {}
+            status => {
+                outcomes.push(RevokeOutcome::UnsupportedStatus {
+                    user_id,
+                    status: status.to_string(),
+                });
+                continue;
+            }
+        }
+        if !store.start_revoke(prepared.operation_id).await? {
+            outcomes.push(RevokeOutcome::AlreadyRunning { user_id });
+            continue;
+        }
+        let outcome = telegram.clear_restriction(user_id, &prepared.action).await;
+        let (applied, unknown) = match outcome {
+            EffectOutcome::Applied => (true, false),
+            EffectOutcome::Rejected => (false, false),
+            EffectOutcome::Unknown => (false, true),
+        };
+        store
+            .finish_revoke(
+                preparation.batch_id,
+                prepared.action_id,
+                preparation.actor_user_id,
+                applied,
+                unknown,
+                finish_reason,
+            )
+            .await?;
+        outcomes.push(match outcome {
+            EffectOutcome::Applied => RevokeOutcome::Revoked { user_id },
+            EffectOutcome::Rejected => RevokeOutcome::Rejected { user_id },
+            EffectOutcome::Unknown => RevokeOutcome::Unknown { user_id },
+        });
+    }
+    Ok(outcomes)
 }
 
 /// Per-target result of an executor run. Rendering texts from these
@@ -962,5 +1115,241 @@ mod tests {
         assert_eq!(decoded.target_ref(), TargetRef::User(42));
         assert_eq!(decoded.requested_username(), Some("artem"));
         assert_eq!(BatchTarget::reply(9).requested_username(), None);
+    }
+    #[derive(Default)]
+    struct FakeRevokeStore {
+        claimed: Vec<Option<PreparedRevoke>>,
+        start_result: bool,
+        fail_on_finish: bool,
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    impl FakeRevokeStore {
+        fn record(&self, entry: String) {
+            self.calls.lock().unwrap().push(entry);
+        }
+    }
+
+    #[async_trait]
+    impl RevokeStore for FakeRevokeStore {
+        async fn claim_revokes(
+            &self,
+            prepared: &RevokePreparation,
+        ) -> Result<Vec<Option<PreparedRevoke>>, Error> {
+            self.record(format!("claim:{}", prepared.target_user_ids.len()));
+            Ok(self.claimed.clone())
+        }
+
+        async fn start_revoke(&self, operation_id: i64) -> Result<bool, Error> {
+            self.record(format!("start:{operation_id}"));
+            Ok(self.start_result)
+        }
+
+        async fn finish_revoke(
+            &self,
+            batch_id: i64,
+            action_id: i64,
+            actor_user_id: i64,
+            applied: bool,
+            unknown: bool,
+            reason: Option<&str>,
+        ) -> Result<(), Error> {
+            self.record(format!(
+                "finish:{batch_id}:{action_id}:{actor_user_id}:{applied}:{unknown}:{}",
+                reason.unwrap_or("-")
+            ));
+            if self.fail_on_finish {
+                return Err(Error::Store("store unavailable".to_string()));
+            }
+            Ok(())
+        }
+    }
+
+    struct FakeRevokeTelegram {
+        clear_outcome: EffectOutcome,
+        calls: Arc<Mutex<Vec<String>>>,
+    }
+
+    #[async_trait]
+    impl TelegramEffectPort for FakeRevokeTelegram {
+        async fn apply_mute(
+            &self,
+            _target_user_id: i64,
+            _expires_at: Option<DateTime<Utc>>,
+        ) -> EffectOutcome {
+            EffectOutcome::Rejected
+        }
+
+        async fn apply_ban(
+            &self,
+            _target_user_id: i64,
+            _expires_at: Option<DateTime<Utc>>,
+        ) -> EffectOutcome {
+            EffectOutcome::Rejected
+        }
+
+        async fn clear_restriction(&self, target_user_id: i64, action: &str) -> EffectOutcome {
+            self.calls
+                .lock()
+                .unwrap()
+                .push(format!("clear:{target_user_id}:{action}"));
+            self.clear_outcome
+        }
+    }
+
+    fn revoke_preparation() -> RevokePreparation {
+        RevokePreparation {
+            batch_id: 5,
+            chat_id: -100,
+            target_user_ids: vec![42],
+            actor_user_id: 9,
+            expected_action: "mute".to_string(),
+        }
+    }
+
+    fn prepared_revoke(operation_status: &str) -> Option<PreparedRevoke> {
+        Some(PreparedRevoke {
+            operation_id: 21,
+            action_id: 11,
+            action: "mute".to_string(),
+            operation_status: operation_status.to_string(),
+        })
+    }
+
+    #[tokio::test]
+    async fn revoke_applied_path_starts_clears_and_finishes() {
+        let store_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeRevokeStore {
+            claimed: vec![prepared_revoke("pending")],
+            start_result: true,
+            fail_on_finish: false,
+            calls: store_calls.clone(),
+        };
+        let telegram = FakeRevokeTelegram {
+            clear_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let preparation = revoke_preparation();
+        let outcomes = execute_revoke_batch(&store, &telegram, &preparation, &[42], Some("done"))
+            .await
+            .unwrap();
+        assert_eq!(outcomes, vec![RevokeOutcome::Revoked { user_id: 42 }]);
+        assert_eq!(
+            *store_calls.lock().unwrap(),
+            ["claim:1", "start:21", "finish:5:11:9:true:false:done"]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["clear:42:mute"]);
+    }
+
+    #[tokio::test]
+    async fn revoke_non_pending_statuses_never_reach_telegram() {
+        let store = FakeRevokeStore {
+            claimed: vec![
+                None,
+                prepared_revoke("succeeded"),
+                prepared_revoke("failed"),
+                prepared_revoke("unknown"),
+                prepared_revoke("processing"),
+                prepared_revoke("weird"),
+            ],
+            start_result: true,
+            fail_on_finish: false,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram = FakeRevokeTelegram {
+            clear_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let mut preparation = revoke_preparation();
+        preparation.target_user_ids = vec![1, 2, 3, 4, 5, 6];
+        let outcomes =
+            execute_revoke_batch(&store, &telegram, &preparation, &[1, 2, 3, 4, 5, 6], None)
+                .await
+                .unwrap();
+        assert_eq!(
+            outcomes,
+            vec![
+                RevokeOutcome::NoActiveMeasure { user_id: 1 },
+                RevokeOutcome::AlreadyRevoked { user_id: 2 },
+                RevokeOutcome::PreviouslyFailed { user_id: 3 },
+                RevokeOutcome::Uncertain { user_id: 4 },
+                RevokeOutcome::Uncertain { user_id: 5 },
+                RevokeOutcome::UnsupportedStatus {
+                    user_id: 6,
+                    status: "weird".to_string(),
+                },
+            ]
+        );
+        assert!(telegram_calls.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn revoke_rejected_unknown_and_start_race_map_to_finish_flags() {
+        for (clear_outcome, expected_call, expected) in [
+            (
+                EffectOutcome::Rejected,
+                "finish:5:11:9:false:false:-",
+                RevokeOutcome::Rejected { user_id: 42 },
+            ),
+            (
+                EffectOutcome::Unknown,
+                "finish:5:11:9:false:true:-",
+                RevokeOutcome::Unknown { user_id: 42 },
+            ),
+        ] {
+            let store_calls = Arc::new(Mutex::new(Vec::new()));
+            let store = FakeRevokeStore {
+                claimed: vec![prepared_revoke("pending")],
+                start_result: true,
+                fail_on_finish: false,
+                calls: store_calls.clone(),
+            };
+            let telegram = FakeRevokeTelegram {
+                clear_outcome,
+                calls: Arc::new(Mutex::new(Vec::new())),
+            };
+            let preparation = revoke_preparation();
+            let outcomes = execute_revoke_batch(&store, &telegram, &preparation, &[42], None)
+                .await
+                .unwrap();
+            assert_eq!(outcomes, vec![expected]);
+            assert_eq!(
+                *store_calls.lock().unwrap(),
+                ["claim:1", "start:21", expected_call]
+            );
+        }
+
+        let store = FakeRevokeStore {
+            claimed: vec![prepared_revoke("pending")],
+            start_result: false,
+            fail_on_finish: false,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let telegram = FakeRevokeTelegram {
+            clear_outcome: EffectOutcome::Applied,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let preparation = revoke_preparation();
+        let outcomes = execute_revoke_batch(&store, &telegram, &preparation, &[42], None)
+            .await
+            .unwrap();
+        assert_eq!(
+            outcomes,
+            vec![RevokeOutcome::AlreadyRunning { user_id: 42 }]
+        );
+
+        let store = FakeRevokeStore {
+            claimed: vec![prepared_revoke("pending")],
+            start_result: true,
+            fail_on_finish: true,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let preparation = revoke_preparation();
+        assert!(matches!(
+            execute_revoke_batch(&store, &telegram, &preparation, &[42], None).await,
+            Err(Error::Store(_))
+        ));
     }
 }

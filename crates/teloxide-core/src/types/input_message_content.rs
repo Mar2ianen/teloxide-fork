@@ -533,7 +533,7 @@ pub struct InputMessageContentInvoice {
     /// URL of the product photo for the invoice. Can be a photo of the goods or
     /// a marketing image for a service. People like it better when they see
     /// what they are paying for.
-    pub photo_url: Option<Url>,
+    pub photo_url: Option<Box<Url>>,
 
     /// Photo size
     pub photo_size: Option<u32>,
@@ -687,7 +687,7 @@ impl InputMessageContentInvoice {
 
     #[must_use]
     pub fn photo_url(mut self, val: Url) -> Self {
-        self.photo_url = Some(val);
+        self.photo_url = Some(Box::new(val));
         self
     }
 

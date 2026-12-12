@@ -24,7 +24,7 @@ pub struct Video {
     pub duration: Seconds,
 
     /// Video thumbnail.
-    pub thumbnail: Option<PhotoSize>,
+    pub thumbnail: Option<Box<PhotoSize>>,
 
     /// Available sizes of the cover of the video in the message
     pub cover: Option<Vec<PhotoSize>>,

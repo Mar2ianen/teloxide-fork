@@ -176,7 +176,7 @@ mod tests {
             (r#"{"text":"Future","request_poll":{"type":"future"}}"#, KeyboardButtonPollType::Any),
         ] {
             let button: KeyboardButton = serde_json::from_str(json).unwrap();
-            assert_eq!(button.request, Some(ButtonRequest::Poll(expected)), "{json}");
+            assert_eq!(button.request, Some(Box::new(ButtonRequest::Poll(expected))), "{json}");
         }
     }
 }

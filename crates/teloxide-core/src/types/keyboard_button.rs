@@ -24,7 +24,7 @@ pub struct KeyboardButton {
     /// See [`ButtonRequest`] documentation for options on what can be
     /// requested.
     #[serde(flatten)]
-    pub request: Option<ButtonRequest>,
+    pub request: Option<Box<ButtonRequest>>,
 
     /// Unique identifier of the custom emoji shown before the text of the
     /// button.
@@ -54,7 +54,7 @@ impl KeyboardButton {
     where
         T: Into<ButtonRequest>,
     {
-        self.request = Some(val.into());
+        self.request = Some(Box::new(val.into()));
         self
     }
 }
@@ -159,7 +159,7 @@ struct RawRequest {
     /// If specified, the described Web App will be launched when the button is
     /// pressed. The Web App will be able to send a “web_app_data” service
     /// message. Available in private chats only.
-    web_app: Option<WebAppInfo>,
+    web_app: Option<Box<WebAppInfo>>,
 }
 
 impl<'de> Deserialize<'de> for ButtonRequest {
@@ -192,7 +192,7 @@ impl<'de> Deserialize<'de> for ButtonRequest {
                 Ok(Self::RequestManagedBot(request_managed_bot))
             }
             RawRequest { poll: Some(poll_type), .. } => Ok(Self::Poll(poll_type)),
-            RawRequest { web_app: Some(web_app), .. } => Ok(Self::WebApp(web_app)),
+            RawRequest { web_app: Some(web_app), .. } => Ok(Self::WebApp(*web_app)),
 
             RawRequest {
                 contact: None,
@@ -235,7 +235,7 @@ impl Serialize for ButtonRequest {
                 raw.managed_bot = Some(request_managed_bot.clone());
             }
             Self::Poll(poll_type) => raw.poll = Some(poll_type.clone()),
-            Self::WebApp(web_app) => raw.web_app = Some(web_app.clone()),
+            Self::WebApp(web_app) => raw.web_app = Some(Box::new(web_app.clone())),
         };
 
         raw.serialize(serializer)
@@ -265,7 +265,7 @@ mod tests {
     fn serialize_request_contact() {
         let button = KeyboardButton {
             text: String::from(""),
-            request: Some(ButtonRequest::Contact),
+            request: Some(Box::new(ButtonRequest::Contact)),
             icon_custom_emoji_id: None,
             style: None,
         };
@@ -278,10 +278,10 @@ mod tests {
     fn serialize_chat_request() {
         let button = KeyboardButton {
             text: String::from(""),
-            request: Some(ButtonRequest::RequestChat(KeyboardButtonRequestChat::new(
+            request: Some(Box::new(ButtonRequest::RequestChat(KeyboardButtonRequestChat::new(
                 RequestId(0),
                 false,
-            ))),
+            )))),
             icon_custom_emoji_id: None,
             style: None,
         };
@@ -308,7 +308,7 @@ mod tests {
         let json = r#"{"text":"","request_contact":true}"#;
         let expected = KeyboardButton {
             text: String::from(""),
-            request: Some(ButtonRequest::Contact),
+            request: Some(Box::new(ButtonRequest::Contact)),
             icon_custom_emoji_id: None,
             style: None,
         };

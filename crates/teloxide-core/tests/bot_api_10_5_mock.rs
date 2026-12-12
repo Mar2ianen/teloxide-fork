@@ -190,8 +190,10 @@ async fn delivery_self_check_distinguishes_polling_from_webhook() {
         }),
     );
     let bot = Bot::new("123:offline").set_api_url(url);
-    let expected =
-        ExpectedBotDelivery { mode: Some(BotDeliveryMode::Polling), max_pending_updates: Some(4) };
+    let expected = ExpectedBotDelivery {
+        mode: Some(Box::new(BotDeliveryMode::Polling)),
+        max_pending_updates: Some(4),
+    };
     let report = check_delivery(&bot, &expected).await.unwrap();
     assert_eq!(report.issues.len(), 1);
     assert!(report.info.url.is_none());

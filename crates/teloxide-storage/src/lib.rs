@@ -271,6 +271,10 @@ impl std::fmt::Debug for ObservedVersion {
     }
 }
 
+// All constructors/consumers of the opaque token live behind the
+// `dialogue` feature (trait default impls, erasure wrappers, legacy
+// backends); without it these associated items are dead code (#633).
+#[cfg(feature = "dialogue")]
 impl ObservedVersion {
     pub(crate) fn new<T: Send + Sync + 'static>(version: T) -> Self {
         Self(std::sync::Arc::new(version))

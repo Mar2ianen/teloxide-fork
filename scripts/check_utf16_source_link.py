@@ -22,8 +22,8 @@ EXPECTED_LINKS = {
         "crates/teloxide/src/update_listeners/polling/subscription.rs",
     ),
     "renderer_literal_policy.rs": (
-        "../../../crates/teloxide/src/utils/render/literal_policy.rs",
-        "crates/teloxide/src/utils/render/literal_policy.rs",
+        "../../../crates/teloxide-renderer/src/render/literal_policy.rs",
+        "crates/teloxide-renderer/src/render/literal_policy.rs",
     ),
     "chat_permissions_inheritance.rs": (
         "../../../crates/teloxide-core/src/types/chat_permissions_inheritance.rs",
@@ -34,20 +34,20 @@ EXPECTED_LINKS = {
         "crates/teloxide/src/sugar/bot/star_transactions/offset.rs",
     ),
     "custom_emoji_policy.rs": (
-        "../../../crates/teloxide/src/utils/render/markdown/custom_emoji_policy.rs",
-        "crates/teloxide/src/utils/render/markdown/custom_emoji_policy.rs",
+        "../../../crates/teloxide-renderer/src/render/markdown/custom_emoji_policy.rs",
+        "crates/teloxide-renderer/src/render/markdown/custom_emoji_policy.rs",
     ),
     "markdown_separator_policy.rs": (
-        "../../../crates/teloxide/src/utils/markdown/separator_policy.rs",
-        "crates/teloxide/src/utils/markdown/separator_policy.rs",
+        "../../../crates/teloxide-renderer/src/markdown/separator_policy.rs",
+        "crates/teloxide-renderer/src/markdown/separator_policy.rs",
     ),
     "renderer_tag_order.rs": (
-        "../../../crates/teloxide/src/utils/render/tag_order.rs",
-        "crates/teloxide/src/utils/render/tag_order.rs",
+        "../../../crates/teloxide-renderer/src/render/tag_order.rs",
+        "crates/teloxide-renderer/src/render/tag_order.rs",
     ),
     "pre_fence.rs": (
-        "../../../crates/teloxide/src/utils/render/markdown/pre_fence.rs",
-        "crates/teloxide/src/utils/render/markdown/pre_fence.rs",
+        "../../../crates/teloxide-renderer/src/render/markdown/pre_fence.rs",
+        "crates/teloxide-renderer/src/render/markdown/pre_fence.rs",
     ),
     "message_link_policy.rs": (
         "../../../crates/teloxide-core/src/types/message_link_policy.rs",
@@ -78,8 +78,8 @@ EXPECTED_LINKS = {
         "crates/teloxide-core/src/adaptors/parse_mode_policy.rs",
     ),
     "markdown_link_policy.rs": (
-        "../../../crates/teloxide/src/utils/markdown/link_destination_policy.rs",
-        "crates/teloxide/src/utils/markdown/link_destination_policy.rs",
+        "../../../crates/teloxide-renderer/src/markdown/link_destination_policy.rs",
+        "crates/teloxide-renderer/src/markdown/link_destination_policy.rs",
     ),
     "multipart_policy.rs": (
         "../../../crates/teloxide-core/src/serde_multipart/multipart_policy.rs",

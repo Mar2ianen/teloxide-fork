@@ -1,1 +1,1 @@
-../../../crates/teloxide/src/utils/render/markdown/pre_fence.rs
+../../../crates/teloxide-renderer/src/render/markdown/pre_fence.rs

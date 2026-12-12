@@ -1257,6 +1257,7 @@ dependencies = [
  "serde_json",
  "teloxide-core",
  "teloxide-macros",
+ "teloxide-renderer",
  "teloxide-storage",
  "thiserror",
  "tokio",
@@ -1303,6 +1304,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
+]
+
+[[package]]
+name = "teloxide-renderer"
+version = "0.1.0"
+dependencies = [
+ "teloxide-core",
 ]
 
 [[package]]

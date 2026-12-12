@@ -1,0 +1,37 @@
+version = 1
+
+# Lean kernel axioms used by the pinned Std/Aeneas proofs.
+allowed_standard_axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+# Declared semantic trust boundary of Proofs/Scopes.lean: std behavior
+# of the three external functions the extracted model relies on.
+# Changing this list is a proof trust-boundary change (maintainer
+# approval required).
+allowed_semantic_axioms = [
+  "teloxide_storage_verification.as_bytes_spec",
+  "teloxide_storage_verification.contains_usize_spec",
+  "teloxide_storage_verification.is_ascii_alphanumeric_spec",
+]
+
+# Aeneas external functions filled from FunsExternal_Template.lean.
+# Their names occur in the kernel dependency set only as the subjects
+# of the semantic axioms above.
+generated_external_axioms = [
+  "core.num.U8.is_ascii_alphanumeric",
+  "core.ops.range.RangeInclusive.contains",
+  "core.str.Str.as_bytes",
+]
+
+[[theorem]]
+name = "teloxide_storage_verification.model_scope_valid.proof.refines"
+axioms = [
+  "Classical.choice",
+  "Quot.sound",
+  "core.num.U8.is_ascii_alphanumeric",
+  "core.ops.range.RangeInclusive.contains",
+  "core.str.Str.as_bytes",
+  "propext",
+  "teloxide_storage_verification.as_bytes_spec",
+  "teloxide_storage_verification.contains_usize_spec",
+  "teloxide_storage_verification.is_ascii_alphanumeric_spec",
+]

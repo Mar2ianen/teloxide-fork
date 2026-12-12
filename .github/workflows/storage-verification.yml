@@ -1,0 +1,208 @@
+name: Storage formal verification
+
+on:
+  pull_request:
+    branches: [master, next]
+  push:
+    branches: [next]
+  schedule:
+    - cron: "23 4 * * 0"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: storage-formal-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  storage-formal-and-executable-oracle:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      # Keep the existing check name. Skip work only for known non-input edits
+      # relative to the actual first parent of the tested PR merge commit.
+      - name: Identify changes to Formal inputs
+        id: formal-inputs
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          base, head, checked, ref = (
+              os.environ[key] for key in ("BASE_SHA", "HEAD_SHA", "GITHUB_SHA", "GITHUB_REF")
+          )
+          valid_shas = all(re.fullmatch(r"[0-9a-f]{40}", sha) for sha in (base, head, checked))
+          if not (
+              valid_shas
+              and re.fullmatch(r"refs/pull/[0-9]+/merge", ref)
+              and git("rev-parse", "HEAD").decode().strip() == checked
+              and git("show", "-s", "--format=%P", checked).decode().split() == [base, head]
+          ):
+              print("Full Formal: could not establish the exact PR merge and parents.")
+              raise SystemExit(0)
+
+          # No broad Markdown or docs exemption: some are Rust/package inputs.
+          allowed = {b"AGENTS.md", b".github/copilot-instructions.md"}
+          raw = git("diff", "--raw", "--no-renames", "-z", base, checked, "--")
+          entries = raw.split(b"\0")
+          changes = entries[:-1]
+          excluded = (
+              entries[-1] == b""
+              and bool(changes)
+              and len(changes) % 2 == 0
+              and all(
+                  path in allowed and
+                  re.fullmatch(rb":100644 100644 [0-9a-f]+ [0-9a-f]+ M", meta)
+                  for meta, path in zip(changes[::2], changes[1::2])
+              )
+          )
+          if excluded:
+              print("Skipping heavy Formal: exact PR merge only edits repository agent guidance.")
+              with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+                  out.write("skip=true\n")
+          else:
+              print("Full Formal: changes are not limited to repository agent guidance.")
+          PY
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        if: steps.formal-inputs.outputs.skip != 'true'
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      # Build the pinned lean-rust tooling OUTSIDE `nix develop`: a nested
+      # `nix build` inside the devshell intermittently produced a tool dir
+      # whose binaries failed to spawn (`cargo lean-rust: No such file or
+      # directory`) on cold runners, even though the same commands pass
+      # locally. Preflight-executing both binaries here separates tool
+      # installation failures (this step) from proof failures (later steps).
+      - name: Build pinned lean-rust tooling
+        if: steps.formal-inputs.outputs.skip != 'true'
+        run: |
+          tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          test "$(wc -l <<<"$tool_dir")" -eq 1
+          echo "LEAN_RUST_TOOL_DIR=$tool_dir" >> "$GITHUB_ENV"
+          ls -la "$tool_dir/bin"
+          test -x "$tool_dir/bin/cargo-lean-rust"
+          test -x "$tool_dir/bin/lean-rust"
+          test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
+          "$tool_dir/bin/lean-rust" --version
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        if: steps.formal-inputs.outputs.skip != 'true'
+        with:
+          toolchain: nightly-2025-06-12
+      # Reuse only pinned third-party Lake dependencies. Current project proofs,
+      # generated evidence, Rust targets and the executable oracle are rebuilt.
+      - name: Restore pinned Lake dependencies
+        if: steps.formal-inputs.outputs.skip != 'true'
+        id: lake-dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: formal-lake-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/storage-verification.yml', 'crates/teloxide-core/lean/lean-toolchain', 'crates/teloxide-core/lean/lake-manifest.json', 'crates/teloxide-core/lean/lakefile.toml') }}-exact
+      - name: Require an exact Lake cache hit or use a clean build
+        if: steps.formal-inputs.outputs.skip != 'true' && steps.lake-dependencies.outputs.cache-hit != 'true'
+        run: rm -rf -- crates/teloxide-core/lean/.lake/packages
+
+      # The storage obligation status is "axioms", not "proved": the
+      # refinement depends on the three declared semantic axioms of
+      # Proofs/Scopes.lean, so `LEAN_RUST_REQUIRE=proved` cannot apply.
+      # check_storage_obligations.py + check_storage_lean_axioms.py are
+      # the exact gates instead (fail closed on any axiom drift).
+      # Normalization runs after both extract and check: extraction
+      # overwrites the filled FunsExternal axioms with a stub, and the
+      # shared Csimp.lean is deleted per-harness and restored here.
+      - name: Extract, check and require the pinned Aeneas proof
+        if: steps.formal-inputs.outputs.skip != 'true'
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
+            export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
+            for cmd in cargo-lean-rust lean-rust charon aeneas lean lake cargo rustc; do
+              command -v "$cmd" >/dev/null || { echo "missing tool in devshell: $cmd" >&2; ls -la "$LEAN_RUST_TOOL_DIR/bin" >&2; exit 1; }
+            done
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            lean-rust --version
+            rustc --version
+
+            cd "$GITHUB_WORKSPACE/verification/storage"
+            cargo lean-rust extract
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_storage_lean_generated.py"
+            cargo lean-rust check
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_storage_lean_generated.py"
+            python3 "$GITHUB_WORKSPACE/scripts/check_storage_obligations.py" \
+              "$GITHUB_WORKSPACE/verification/storage/lean-rust.lock"
+            python3 "$GITHUB_WORKSPACE/scripts/check_storage_source_link.py" \
+              "$GITHUB_WORKSPACE"
+            cargo build --locked
+            python3 "$GITHUB_WORKSPACE/scripts/check_storage_lean_axioms.py"
+
+            cd "$GITHUB_WORKSPACE"
+            git checkout -- crates/teloxide-core/lean/LeanRustGen/Csimp.lean
+            if [[ -n "$(git status --porcelain --untracked-files=all)" ]]; then
+              git status --short --untracked-files=all
+              echo "A clean checkout changed during extraction/check/build" >&2
+              exit 1
+            fi
+          '
+      - name: Build the executable Lean oracle
+        if: steps.formal-inputs.outputs.skip != 'true'
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            cd "$GITHUB_WORKSPACE/verification/storage/oracle"
+            lean --version
+            if [[ ! -d "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas/backends/lean" ]]; then
+              mkdir -p "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages"
+              git clone --quiet https://github.com/AeneasVerif/aeneas \
+                "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas"
+              git -C "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas" \
+                checkout --quiet c5eb4a28cef65e0aa27743105308243e535a2a2b
+            fi
+            lake update
+            lake build storageOracle
+          '
+      - name: Differential test against the Lean oracle
+        if: steps.formal-inputs.outputs.skip != 'true'
+        env:
+          TELOXIDE_STORAGE_LEAN_ORACLE: ${{ github.workspace }}/verification/storage/oracle/.lake/build/bin/storageOracle
+        run: |
+          cargo test --locked -p teloxide-storage \
+            --test scope_lean_differential -- --ignored
+      - name: Upload minimized storage differential failures
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: storage-differential-failures
+          path: crates/teloxide-storage/target/test-tmp/scope-differential-failures.txt
+          if-no-files-found: ignore
+          retention-days: 14
+      - name: Verify the checkout remains clean
+        run: test -z "$(git status --porcelain --untracked-files=all)"
+      # Only a green run from a push to next seeds the shared cache. PR and
+      # scheduled jobs never publish cache entries.
+      - name: Save pinned Lake dependencies
+        if: github.event_name == 'push' && github.ref == 'refs/heads/next' && steps.lake-dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: ${{ steps.lake-dependencies.outputs.cache-primary-key }}

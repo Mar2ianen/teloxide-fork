@@ -4,4 +4,3 @@ open Aeneas Aeneas.Std Result
 
 @[extern "rs:crate::model_scope_valid(&)"]
 def teloxide_storage_verification.model_scope_valid.rs : type_of% @teloxide_storage_verification.model_scope_valid := @teloxide_storage_verification.model_scope_valid
-

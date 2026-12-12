@@ -8,4 +8,3 @@ open scope_spec
 /-- `refines` of `crate::model_scope_valid`. -/
 def teloxide_storage_verification.model_scope_valid.obligation.refines : Prop :=
   ∀ s, teloxide_storage_verification.model_scope_valid s = ok (_root_.scope_spec.scope_valid s)
-

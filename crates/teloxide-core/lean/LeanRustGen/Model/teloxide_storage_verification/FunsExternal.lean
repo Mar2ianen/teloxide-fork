@@ -46,4 +46,3 @@ axiom core.ops.range.RangeInclusive.contains
     Visibility: public -/
 @[rust_fun "core::str::{str}::as_bytes"]
 axiom core.str.Str.as_bytes : Str → Result (Slice Std.U8)
-

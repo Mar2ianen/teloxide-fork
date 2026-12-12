@@ -1,0 +1,30 @@
+version = 1
+
+# The single D5 increment-1 obligation. Status is "axioms", not
+# "proved": the refinement depends on the three declared semantic
+# trust-boundary axioms of Proofs/Scopes.lean (Str::as_bytes,
+# RangeInclusive::contains, u8::is_ascii_alphanumeric) in addition to
+# the standard Lean axioms. Any change to this list is a trust-boundary
+# change and requires maintainer approval.
+
+[[obligation]]
+rust_model = "crate::model_scope_valid"
+lean_model = "teloxide_storage_verification.model_scope_valid"
+items = [
+  "crate::model_scope_valid",
+  "crate::v2::scope_is_valid",
+  "crate::v2::scope_punct_byte",
+]
+label = "refines"
+spec = "scope_spec.scope_valid"
+axioms = [
+  "Classical.choice",
+  "Quot.sound",
+  "core.num.U8.is_ascii_alphanumeric",
+  "core.ops.range.RangeInclusive.contains",
+  "core.str.Str.as_bytes",
+  "propext",
+  "teloxide_storage_verification.as_bytes_spec",
+  "teloxide_storage_verification.contains_usize_spec",
+  "teloxide_storage_verification.is_ascii_alphanumeric_spec",
+]

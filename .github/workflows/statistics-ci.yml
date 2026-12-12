@@ -45,7 +45,7 @@ jobs:
         with:
           toolchain: nightly-2026-04-01
           components: rustfmt, clippy
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
       - run: cargo fmt --all -- --check
       - name: Python reputation tool tests
         run: |
@@ -61,9 +61,4 @@ jobs:
             *) args=(--no-default-features --features '${{ matrix.features }}') ;;
           esac
           cargo test --locked -p teloxide-statistics --all-targets "${args[@]}"
-          # -A dead-code: inherited teloxide-storage lint (ObservedVersion
-          # items unused when the storage dep is built with
-          # default-features=false and no backend features, as this crate
-          # consumes it). Scoped to this crate's clippy legs only; tracked
-          # as a follow-up in the teloxide-storage crate itself.
-          cargo clippy --locked -p teloxide-statistics --all-targets "${args[@]}" -- -D warnings -A dead-code
+          cargo clippy --locked -p teloxide-statistics --all-targets "${args[@]}" -- -D warnings

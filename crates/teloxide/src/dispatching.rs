@@ -216,6 +216,7 @@
 
 pub mod dialogue;
 
+mod command_cleanup;
 mod dispatcher;
 mod distribution;
 mod filter_ext;
@@ -228,6 +229,10 @@ mod reply_to_message;
 mod tracing;
 
 pub use crate::utils::shutdown_token::{IdleShutdownError, ShutdownToken};
+pub use command_cleanup::{
+    ChatScopeFilter, CommandCleanupConfig, CommandCleanupPolicy, CommandWordFilter,
+    UpdateHandlerCommandCleanupExt,
+};
 pub use dispatcher::{
     Dispatcher, DispatcherBuilder, UpdateHandler, WorkerError, WorkerTermination,
 };

@@ -6,10 +6,11 @@ license = "MIT"
 description = "Shared moderation sanction executor: detector proposes, policy permits, this crate executes through store/Telegram ports"
 
 [dependencies]
-anyhow = "1"
 async-trait = "0.1"
 chrono = "0.4"
 tracing = "0.1"
+serde = { version = "1", features = ["derive"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt"] }
+serde_json = "1"

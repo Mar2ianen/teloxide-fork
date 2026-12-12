@@ -14,6 +14,135 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 
+/// Typed errors crossing the crate boundary. Store implementations map
+/// their backend errors onto `Store` (message only; no backend types
+/// leak into the contract). `InvalidInput` is a caller contract breach
+/// detected before any effect.
+#[derive(Debug)]
+pub enum Error {
+    Store(String),
+    InvalidInput(String),
+}
+
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Error::Store(message) => write!(f, "moderation store error: {message}"),
+            Error::InvalidInput(message) => write!(f, "invalid moderation input: {message}"),
+        }
+    }
+}
+
+impl std::error::Error for Error {}
+
+/// Typed sanction target. User and sender-chat identities are distinct
+/// even when numeric ids could collide in a host buffer: hosts must not
+/// silently convert between variants.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum TargetRef {
+    User(i64),
+    SenderChat(i64),
+}
+
+impl TargetRef {
+    /// Telegram user ids are positive; channel ids are negative.
+    pub fn user(user_id: i64) -> Result<Self, Error> {
+        if user_id <= 0 {
+            return Err(Error::InvalidInput(
+                "user target id must be positive".to_string(),
+            ));
+        }
+        Ok(Self::User(user_id))
+    }
+
+    pub fn sender_chat(chat_id: i64) -> Result<Self, Error> {
+        if chat_id >= 0 {
+            return Err(Error::InvalidInput(
+                "sender chat id must be negative".to_string(),
+            ));
+        }
+        Ok(Self::SenderChat(chat_id))
+    }
+
+    pub fn user_id(self) -> Option<i64> {
+        match self {
+            TargetRef::User(user_id) => Some(user_id),
+            TargetRef::SenderChat(_) => None,
+        }
+    }
+
+    pub fn sender_chat_id(self) -> Option<i64> {
+        match self {
+            TargetRef::User(_) => None,
+            TargetRef::SenderChat(chat_id) => Some(chat_id),
+        }
+    }
+
+    pub fn is_user(self) -> bool {
+        matches!(self, TargetRef::User(_))
+    }
+
+    pub fn is_sender_chat(self) -> bool {
+        matches!(self, TargetRef::SenderChat(_))
+    }
+}
+
+/// How the numeric target was selected. Only `Username` carries a live
+/// ownership obligation before any Telegram effect.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TargetResolutionSource {
+    Username,
+    UserId,
+    Reply,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct BatchTarget {
+    pub user_id: i64,
+    pub resolution_source: TargetResolutionSource,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub requested_username: Option<String>,
+}
+
+impl BatchTarget {
+    pub fn reply(user_id: i64) -> Self {
+        Self {
+            user_id,
+            resolution_source: TargetResolutionSource::Reply,
+            requested_username: None,
+        }
+    }
+
+    pub fn numeric(user_id: i64) -> Self {
+        Self {
+            user_id,
+            resolution_source: TargetResolutionSource::UserId,
+            requested_username: None,
+        }
+    }
+
+    pub fn username(user_id: i64, requested_username: String) -> Self {
+        Self {
+            user_id,
+            resolution_source: TargetResolutionSource::Username,
+            requested_username: Some(requested_username),
+        }
+    }
+
+    /// Returns the normalized username only for targets whose command text was
+    /// an `@username`; the recipient must re-confirm it against the live API.
+    pub fn requested_username(&self) -> Option<&str> {
+        (self.resolution_source == TargetResolutionSource::Username)
+            .then_some(self.requested_username.as_deref())
+            .flatten()
+    }
+
+    pub fn target_ref(&self) -> TargetRef {
+        TargetRef::User(self.user_id)
+    }
+}
+
 /// Typed sanction kind. Serializes to the exact strings stored in
 /// `manual_moderation_actions.action` since the first migration; those
 /// strings are the compatibility contract this enum pins.
@@ -275,18 +404,18 @@ pub trait ModerationStore: Send + Sync {
     async fn prepare_batch(
         &self,
         preparations: &[Preparation],
-    ) -> anyhow::Result<Vec<Option<PreparedAction>>>;
+    ) -> Result<Vec<Option<PreparedAction>>, Error>;
 
-    async fn start_prepared(&self, action_id: i64) -> anyhow::Result<bool>;
+    async fn start_prepared(&self, action_id: i64) -> Result<bool, Error>;
 
-    async fn mark_succeeded(&self, action_id: i64) -> anyhow::Result<()>;
+    async fn mark_succeeded(&self, action_id: i64) -> Result<(), Error>;
 
     async fn mark_failed(
         &self,
         action_id: i64,
         outcome: EffectOutcome,
         details: &'static str,
-    ) -> anyhow::Result<()>;
+    ) -> Result<(), Error>;
 }
 
 /// Telegram effect port: the only place transport errors are classified.
@@ -350,15 +479,16 @@ pub async fn execute_restriction_batch<S, T>(
     preparations: &[Preparation],
     target_user_ids: &[i64],
     kind: SanctionKind,
-) -> anyhow::Result<Vec<TargetOutcome>>
+) -> Result<Vec<TargetOutcome>, Error>
 where
     S: ModerationStore,
     T: TelegramEffectPort,
 {
-    anyhow::ensure!(
-        preparations.len() == target_user_ids.len(),
-        "preparations and targets must align"
-    );
+    if preparations.len() != target_user_ids.len() {
+        return Err(Error::InvalidInput(
+            "preparations and targets must align".to_string(),
+        ));
+    }
     let prepared = store.prepare_batch(preparations).await?;
     let mut outcomes = Vec::with_capacity(target_user_ids.len());
     for (&user_id, prepared) in target_user_ids.iter().zip(prepared) {
@@ -470,20 +600,20 @@ mod tests {
         async fn prepare_batch(
             &self,
             _preparations: &[Preparation],
-        ) -> anyhow::Result<Vec<Option<PreparedAction>>> {
+        ) -> Result<Vec<Option<PreparedAction>>, Error> {
             self.record("prepare".to_string());
             Ok(self.prepared.clone())
         }
 
-        async fn start_prepared(&self, action_id: i64) -> anyhow::Result<bool> {
+        async fn start_prepared(&self, action_id: i64) -> Result<bool, Error> {
             self.record(format!("start:{action_id}"));
             Ok(self.start_result)
         }
 
-        async fn mark_succeeded(&self, action_id: i64) -> anyhow::Result<()> {
+        async fn mark_succeeded(&self, action_id: i64) -> Result<(), Error> {
             self.record(format!("succeed:{action_id}"));
             if self.fail_on_succeed {
-                anyhow::bail!("store unavailable");
+                return Err(Error::Store("store unavailable".to_string()));
             }
             Ok(())
         }
@@ -493,10 +623,10 @@ mod tests {
             action_id: i64,
             outcome: EffectOutcome,
             details: &'static str,
-        ) -> anyhow::Result<()> {
+        ) -> Result<(), Error> {
             self.record(format!("fail:{action_id}:{outcome:?}:{details}"));
             if self.fail_on_mark_failed {
-                anyhow::bail!("store unavailable");
+                return Err(Error::Store("store unavailable".to_string()));
             }
             Ok(())
         }
@@ -796,5 +926,41 @@ mod tests {
             }]
         );
         assert_eq!(*telegram_calls.lock().unwrap(), ["mute:42:true"]);
+    }
+    #[test]
+    fn target_ref_validates_identities() {
+        assert_eq!(TargetRef::user(42).unwrap().user_id(), Some(42));
+        assert!(TargetRef::user(42).unwrap().is_user());
+        assert!(TargetRef::user(0).is_err());
+        assert!(TargetRef::user(-5).is_err());
+        assert_eq!(
+            TargetRef::sender_chat(-1001).unwrap().sender_chat_id(),
+            Some(-1001)
+        );
+        assert!(TargetRef::sender_chat(-1001).unwrap().is_sender_chat());
+        assert!(TargetRef::sender_chat(42).is_err());
+        assert!(TargetRef::sender_chat(0).is_err());
+        assert_eq!(TargetRef::User(42).sender_chat_id(), None);
+        assert_eq!(TargetRef::SenderChat(-1).user_id(), None);
+    }
+
+    #[test]
+    fn batch_target_wire_format_is_pinned() {
+        let username = BatchTarget::username(42, "artem".to_string());
+        assert_eq!(
+            serde_json::to_string(&username).unwrap(),
+            r#"{"user_id":42,"resolution_source":"username","requested_username":"artem"}"#
+        );
+        let numeric = BatchTarget::numeric(7);
+        assert_eq!(
+            serde_json::to_string(&numeric).unwrap(),
+            r#"{"user_id":7,"resolution_source":"user_id"}"#
+        );
+        let decoded: BatchTarget =
+            serde_json::from_str(&serde_json::to_string(&username).unwrap()).unwrap();
+        assert_eq!(decoded, username);
+        assert_eq!(decoded.target_ref(), TargetRef::User(42));
+        assert_eq!(decoded.requested_username(), Some("artem"));
+        assert_eq!(BatchTarget::reply(9).requested_username(), None);
     }
 }

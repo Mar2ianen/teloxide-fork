@@ -230,3 +230,42 @@ PRs are not merge-ready until Dot reconciles governance state into
   in core rump — accepted shape?
 - **D3:** renderer crate scope: render-only first, time/rich second
   (existing feature split), or both at once?
+
+## 12. Extraction result: teloxide-renderer (measured)
+
+Mechanical extraction on branch `refactor/teloxide-renderer-crate`
+(base `c1bb2d19`): `utils/render`, `utils/html`, `utils/markdown`
+moved by `git mv` (rename history preserved; `git log --follow`
+shows 21 commits for `render.rs`); `teloxide::utils::{html, markdown,
+render}` re-export the new crate, preserving paths and type identity.
+The new crate depends only on `teloxide-core` wire types
+(`default-features = false`) plus `url`/`serde_json` dev-dependencies
+for moved unit tests. Its normal dependency graph contains no
+`teloxide` facade, dptree, sqlx, axum or deadpool crates.
+
+Verification on the extraction head: renderer unit tests 45 passed
+(`cargo test` and `nextest`), facade integration tests incl. the
+Lean literal oracle passed, `teloxide --lib` 68 passed, clippy
+`-D warnings` clean for the new crate, `cargo hack check
+-p teloxide-renderer --feature-powerset` 1/1, downstream minimal
+consumer (renderer + core types only) compiles and runs.
+
+Before/after with the §6 harness (same probes; ±10% cold noise):
+
+| Graph | Before (next) | After extraction |
+| --- | --- | --- |
+| teloxide-default cold | 49.05 s / 141 crates | 51.07 s / 142 crates |
+| teloxide-default incr render leaf | 0.26 s / 1 crate | 0.34 s / 2 crates |
+| renderer graph cold | — (part of teloxide) | 50.50 s / 123 crates |
+| renderer graph incr render leaf | — | 0.17 s / 1 crate |
+| minimal consumer cold check | 57.44 s / 127 (via teloxide facade) | 54.57 s / 124 (renderer only) |
+
+Honest conclusion: no measurable cold/incremental build win from this
+step alone — the `teloxide-core` unit (≈40 s of every cold graph)
+dominates both sides, and the moved code was already a leaf. The
+benefit is dependency independence (renderer consumers no longer
+pull the facade/dispatcher/storage graph) and unblocking the types
+extraction, which is where the critical path actually lives. No
+regression beyond noise was measured; the Lean proof boundary is
+unchanged (pure move; oracle test exercises the same code via the
+facade).

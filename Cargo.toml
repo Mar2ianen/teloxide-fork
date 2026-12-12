@@ -1,0 +1,15 @@
+[package]
+name = "teloxide-moderation"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+description = "Shared moderation sanction executor: detector proposes, policy permits, this crate executes through store/Telegram ports"
+
+[dependencies]
+anyhow = "1"
+async-trait = "0.1"
+chrono = "0.4"
+tracing = "0.1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt"] }

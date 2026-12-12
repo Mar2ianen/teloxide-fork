@@ -238,7 +238,40 @@ mod test {
         let render = Renderer::new(text, &entities);
 
         assert_eq!(render.as_html(), "<b>Bold</b> <i>italic</i> <u>&lt;underline</u>_");
-        assert_eq!(render.as_markdown(), "*Bold* _\ritalic_\r __\r<underline__\r\\_");
+        assert_eq!(render.as_markdown(), "*Bold* _italic_ __<underline__\\_");
+    }
+
+    #[test]
+    fn italic_and_underline_do_not_emit_carriage_returns() {
+        // Regression (#157): the tag writers used to append a literal U+000D
+        // after each italic/underline marker, leaking visible carriage
+        // returns into the output and shifting entity ranges by one unit
+        // per marker when re-parsed.
+        let text = "🦀a aa";
+        for (kind, expected) in [(MEK::Italic, "🦀a _aa_"), (MEK::Underline, "🦀a __aa__")] {
+            let entities = [MessageEntity { kind, offset: 4, length: 2 }];
+            let render = Renderer::new(text, &entities);
+            let markdown = render.as_markdown();
+            assert_eq!(markdown, expected);
+            assert!(!markdown.contains('\r'));
+        }
+
+        // Same-range italic+underline nesting in both declaration orders
+        // renders without separators and without visible characters.
+        for entities in [
+            vec![
+                MessageEntity { kind: MEK::Italic, offset: 0, length: 2 },
+                MessageEntity { kind: MEK::Underline, offset: 0, length: 2 },
+            ],
+            vec![
+                MessageEntity { kind: MEK::Underline, offset: 0, length: 2 },
+                MessageEntity { kind: MEK::Italic, offset: 0, length: 2 },
+            ],
+        ] {
+            let markdown = Renderer::new("aa", &entities).as_markdown();
+            assert!(!markdown.contains('\r'), "{markdown}");
+            assert_eq!(markdown, "___aa___");
+        }
     }
 
     #[test]
@@ -296,7 +329,7 @@ mod test {
         let render = Renderer::new(text, &entities);
 
         assert_eq!(render.as_html(), "Some <b>bold <i>both</b> italics</i>");
-        assert_eq!(render.as_markdown(), "Some *bold _\rboth* italics_\r");
+        assert_eq!(render.as_markdown(), "Some *bold _both* italics_");
     }
 
     #[test]
@@ -344,7 +377,7 @@ mod test {
         );
         assert_eq!(
             render.as_markdown(),
-            "*Hi* _\rhow_\r __\rare__\r ~you~?\n*n**__\r~este~__\rd* [entities](https://t.me/) \
+            "*Hi* _how_ __are__ ~you~?\n*n**__~este~__d* [entities](https://t.me/) \
              [are](tg://user?id=1234567) `cool`\n**>Im in a Blockquote\\!\n**>Im in a multiline \
              Blockquote\\!\n>\n>Im in a multiline Blockquote\\!\n**>Im in an expandable \
              Blockquote\\!||\n**>Im in an expandable multiline Blockquote\\!\n>\n>Im in an \

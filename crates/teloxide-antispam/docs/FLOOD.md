@@ -54,4 +54,5 @@ threshold.
 
 `tests/flood_properties.rs` compares EWMA, decayed means, and exact windows to
 independent full-history formulas. The pull-request feature matrix runs 2,048
-property cases with a fixed seed. `quality-nightly.yml` runs 20,000 cases.
+property cases with a fixed seed. The `flood-properties-nightly` job in
+`.github/workflows/antispam-ci.yml` runs 20,000 cases.

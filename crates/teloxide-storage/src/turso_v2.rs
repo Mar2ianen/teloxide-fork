@@ -991,10 +991,9 @@ mod tests {
             .join(format!("copy-{}.db", std::process::id()))
             .to_string_lossy()
             .into_owned();
-        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/fixtures/turso-0.8.4.db");
-        std::fs::copy(fixture, &path)
-            .unwrap();
+        let fixture =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/turso-0.8.4.db");
+        std::fs::copy(fixture, &path).unwrap();
         let storage = TursoKvStorage::open(&path).await.unwrap();
         let alpha = key("fixture-scope", "alpha");
         let beta = key("fixture-scope", "beta");

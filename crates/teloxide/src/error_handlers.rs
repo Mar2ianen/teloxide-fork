@@ -56,7 +56,7 @@ pub trait OnError<E> {
     fn on_error<'a, Eh>(self, eh: Arc<Eh>) -> BoxFuture<'a, ()>
     where
         Self: 'a,
-        Eh: ErrorHandler<E> + Send + Sync,
+        Eh: ?Sized + ErrorHandler<E> + Send + Sync,
         Arc<Eh>: 'a;
 
     /// A shortcut for `.on_error(LoggingErrorHandler::new())`.
@@ -78,7 +78,7 @@ where
     fn on_error<'a, Eh>(self, eh: Arc<Eh>) -> BoxFuture<'a, ()>
     where
         Self: 'a,
-        Eh: ErrorHandler<E> + Send + Sync,
+        Eh: ?Sized + ErrorHandler<E> + Send + Sync,
         Arc<Eh>: 'a,
     {
         Box::pin(async move {
@@ -210,5 +210,28 @@ where
     fn handle_error(self: Arc<Self>, error: E) -> BoxFuture<'static, ()> {
         log::error!("{text}: {:?}", error, text = self.text);
         Box::pin(async {})
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Mutex;
+
+    #[tokio::test]
+    async fn erased_handler_is_shared_with_on_error() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let recorded = Arc::clone(&seen);
+        let handler: Arc<dyn ErrorHandler<i32> + Send + Sync> = Arc::new(move |error: i32| {
+            let recorded = Arc::clone(&recorded);
+            async move { recorded.lock().unwrap().push(error) }
+        });
+
+        let err: Result<(), i32> = Err(404);
+        err.on_error(Arc::clone(&handler)).await;
+        let ok: Result<(), i32> = Ok(());
+        ok.on_error(Arc::clone(&handler)).await;
+
+        assert_eq!(*seen.lock().unwrap(), vec![404]);
     }
 }

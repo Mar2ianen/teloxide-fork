@@ -484,6 +484,89 @@ pub trait RevokeStore: Send + Sync {
     ) -> Result<(), Error>;
 }
 
+/// Pure undo-claim decision inputs, loaded by the host store inside
+/// its transaction. `expired` is computed by the caller against its
+/// clock; everything else is a snapshot read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UndoClaimSnapshot {
+    pub expired: bool,
+    pub already_undone: bool,
+    pub status: Option<ActionStatus>,
+    pub action_kind: Option<SanctionKind>,
+    pub was_revoked_by_target_batch: bool,
+    pub existing_operation_present: bool,
+    pub existing_operation_kind: Option<OperationKind>,
+    pub existing_operation_status: Option<OperationStatus>,
+    pub inflight: bool,
+    pub active_restriction_exists: bool,
+    pub is_latest_active: bool,
+}
+
+/// Outcome of deciding one undo claim. The host store applies the
+/// corresponding mutation (expiry mark, warn status flip, operation
+/// insert) — this enum only decides.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UndoDecision {
+    Expired,
+    Conflict,
+    WarningRestored,
+    WarningRevoked,
+    RestrictionClaimed,
+    RestrictionReapplyClaimed,
+}
+
+/// Deterministic undo-claim transition table, mirroring the host
+/// store's historical branch order exactly:
+///
+/// expired → already-undone → status gate → warn restore/revoke →
+/// existing-operation reuse → inflight → revoked-restriction
+/// restore gate → latest-active gate → claim.
+pub fn decide_undo_claim(snapshot: &UndoClaimSnapshot) -> UndoDecision {
+    if snapshot.expired {
+        return UndoDecision::Expired;
+    }
+    if snapshot.already_undone {
+        return UndoDecision::Conflict;
+    }
+    let is_applied = snapshot.status == Some(ActionStatus::Applied);
+    let is_revoked = snapshot.status == Some(ActionStatus::Revoked);
+    if !is_applied && !(is_revoked && snapshot.was_revoked_by_target_batch) {
+        return UndoDecision::Conflict;
+    }
+    let is_warn = snapshot.action_kind == Some(SanctionKind::Warn);
+    if is_revoked && is_warn {
+        return UndoDecision::WarningRestored;
+    }
+    if is_warn {
+        return UndoDecision::WarningRevoked;
+    }
+    if snapshot.existing_operation_present {
+        return if snapshot.existing_operation_status == Some(OperationStatus::Pending) {
+            if snapshot.existing_operation_kind == Some(OperationKind::Restore) {
+                UndoDecision::RestrictionReapplyClaimed
+            } else {
+                UndoDecision::RestrictionClaimed
+            }
+        } else {
+            UndoDecision::Conflict
+        };
+    }
+    if snapshot.inflight {
+        return UndoDecision::Conflict;
+    }
+    if is_revoked {
+        return if snapshot.active_restriction_exists {
+            UndoDecision::Conflict
+        } else {
+            UndoDecision::RestrictionReapplyClaimed
+        };
+    }
+    if !snapshot.is_latest_active {
+        return UndoDecision::Conflict;
+    }
+    UndoDecision::RestrictionClaimed
+}
+
 /// One batch warn intent. Escalation policy (threshold) stays with
 /// the host store, which reports `should_escalate` per target; the
 /// executor only aligns results to targets.
@@ -1504,5 +1587,103 @@ mod tests {
             execute_warn_batch(&store, &preparation, &[42]).await,
             Err(Error::InvalidInput(_))
         ));
+    }
+    fn undo_snapshot() -> UndoClaimSnapshot {
+        UndoClaimSnapshot {
+            expired: false,
+            already_undone: false,
+            status: Some(ActionStatus::Applied),
+            action_kind: Some(SanctionKind::Mute),
+            was_revoked_by_target_batch: false,
+            existing_operation_present: false,
+            existing_operation_kind: None,
+            existing_operation_status: None,
+            inflight: false,
+            active_restriction_exists: false,
+            is_latest_active: true,
+        }
+    }
+
+    #[test]
+    fn undo_decision_table_matches_legacy_branch_order() {
+        // Happy path: applied mute, latest active -> claim.
+        assert_eq!(
+            decide_undo_claim(&undo_snapshot()),
+            UndoDecision::RestrictionClaimed
+        );
+
+        // Expiry wins over everything.
+        let mut s = undo_snapshot();
+        s.expired = true;
+        s.already_undone = true;
+        assert_eq!(decide_undo_claim(&s), UndoDecision::Expired);
+
+        // Already undone by this actor -> conflict.
+        let mut s = undo_snapshot();
+        s.already_undone = true;
+        assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
+
+        // Status gate: failed/unknown/pending/missing -> conflict.
+        for status in [
+            Some(ActionStatus::Failed),
+            Some(ActionStatus::Unknown),
+            Some(ActionStatus::Pending),
+            Some(ActionStatus::Processing),
+            None,
+        ] {
+            let mut s = undo_snapshot();
+            s.status = status;
+            assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict, "{status:?}");
+        }
+
+        // Revoked restriction not revoked by the target batch -> conflict.
+        let mut s = undo_snapshot();
+        s.status = Some(ActionStatus::Revoked);
+        assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
+
+        // Warn branches.
+        let mut s = undo_snapshot();
+        s.action_kind = Some(SanctionKind::Warn);
+        assert_eq!(decide_undo_claim(&s), UndoDecision::WarningRevoked);
+        s.status = Some(ActionStatus::Revoked);
+        s.was_revoked_by_target_batch = true;
+        assert_eq!(decide_undo_claim(&s), UndoDecision::WarningRestored);
+
+        // Existing operation reuse precedes inflight.
+        let mut s = undo_snapshot();
+        s.existing_operation_present = true;
+        s.existing_operation_status = Some(OperationStatus::Pending);
+        s.existing_operation_kind = Some(OperationKind::Undo);
+        s.inflight = true;
+        assert_eq!(decide_undo_claim(&s), UndoDecision::RestrictionClaimed);
+        s.existing_operation_kind = Some(OperationKind::Restore);
+        assert_eq!(
+            decide_undo_claim(&s),
+            UndoDecision::RestrictionReapplyClaimed
+        );
+        s.existing_operation_status = Some(OperationStatus::Processing);
+        assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
+
+        // Inflight blocks fresh claims.
+        let mut s = undo_snapshot();
+        s.inflight = true;
+        assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
+
+        // Revoked restriction: active restriction blocks restore.
+        let mut s = undo_snapshot();
+        s.status = Some(ActionStatus::Revoked);
+        s.was_revoked_by_target_batch = true;
+        s.active_restriction_exists = true;
+        assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
+        s.active_restriction_exists = false;
+        assert_eq!(
+            decide_undo_claim(&s),
+            UndoDecision::RestrictionReapplyClaimed
+        );
+
+        // Applied but superseded by a newer active restriction.
+        let mut s = undo_snapshot();
+        s.is_latest_active = false;
+        assert_eq!(decide_undo_claim(&s), UndoDecision::Conflict);
     }
 }

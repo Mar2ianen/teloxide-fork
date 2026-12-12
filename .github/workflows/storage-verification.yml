@@ -178,6 +178,9 @@ jobs:
             # The path-required Aeneas checkout must be exactly the pinned
             # rev recorded in verification/storage/lean-rust.lock, whether
             # it came from the cache restore or a fresh clone.
+            git -C "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas" \
+              checkout -f --quiet c5eb4a28cef65e0aa27743105308243e535a2a2b
+            test -z "$(git -C "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas" status --porcelain)"
             test "$(git -C "$GITHUB_WORKSPACE/crates/teloxide-core/lean/.lake/packages/aeneas" rev-parse HEAD)" = "c5eb4a28cef65e0aa27743105308243e535a2a2b"
             python3 "$GITHUB_WORKSPACE/scripts/check_storage_oracle_manifest.py"
             lake build storageOracle

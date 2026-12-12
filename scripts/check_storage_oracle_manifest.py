@@ -12,6 +12,7 @@ CI against the clone's HEAD; here against the crates manifest rev).
 from __future__ import annotations
 
 import json
+import re
 import sys
 import tomllib
 from pathlib import Path
@@ -40,8 +41,8 @@ def git_revs(manifest: dict, label: str) -> dict[str, str]:
             continue
         name = package.get("name", "")
         rev = package.get("rev", "")
-        if not name or not rev:
-            fail(f"{label} manifest has a git package without name/rev: {package!r}")
+        if not name or not re.fullmatch(r"[0-9a-f]{40}", rev or ""):
+            fail(f"{label} manifest has a git package without a pinned 40-hex rev: {package!r}")
         if name in revs:
             fail(f"{label} manifest duplicates package {name!r}")
         revs[name] = rev

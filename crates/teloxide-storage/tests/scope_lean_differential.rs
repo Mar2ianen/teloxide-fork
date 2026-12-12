@@ -78,7 +78,8 @@ fn fixed_cases() -> Vec<String> {
     cases.push(format!(".{}", "a".repeat(127)));
     cases.push("a".repeat(200));
     // Multibyte byte-length boundaries (bytes != chars): é = 2 bytes,
-    // € = 3 bytes, 😀 = 4 bytes. 127/128/129-byte totals in each width.
+    // € = 3 bytes, 😀 = 4 bytes. 126/127-byte totals per width below,
+    // plus the 128/129-byte totals spelled out per case.
     for (ch, fill) in [('é', 63usize), ('€', 42usize)] {
         cases.push(ch.to_string().repeat(fill)); // 126 bytes
         cases.push(format!("{}a", ch.to_string().repeat(fill))); // 127 bytes
@@ -87,7 +88,7 @@ fn fixed_cases() -> Vec<String> {
     cases.push("é".repeat(64)); // 128 bytes, non-ASCII: invalid either way
     cases.push(format!("{}_", "é".repeat(63))); // 127 bytes, trailing punct
     cases.push(format!("_{}a", "é".repeat(63))); // 128 bytes, leading punct
-    cases.push(format!("{}a", "😀".repeat(31))); // 127 bytes
+    cases.push(format!("{}aaa", "😀".repeat(31))); // 127 bytes
     cases.push("😀".repeat(32)); // 128 bytes
     cases.push(format!("{}:", "😀".repeat(31))); // 125 bytes, trailing punct
     cases

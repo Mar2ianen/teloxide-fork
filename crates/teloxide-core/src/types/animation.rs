@@ -25,7 +25,7 @@ pub struct Animation {
     pub duration: Seconds,
 
     /// An animation thumbnail as defined by a sender.
-    pub thumbnail: Option<PhotoSize>,
+    pub thumbnail: Option<Box<PhotoSize>>,
 
     /// An original animation filename as defined by a sender.
     pub file_name: Option<String>,
@@ -69,7 +69,7 @@ mod tests {
             width: 320,
             height: 320,
             duration: Seconds::from_seconds(59),
-            thumbnail: Some(PhotoSize {
+            thumbnail: Some(Box::new(PhotoSize {
                 file: FileMeta {
                     id: FileId("id".to_owned()),
                     unique_id: FileUniqueId("".to_owned()),
@@ -77,7 +77,7 @@ mod tests {
                 },
                 width: 320,
                 height: 320,
-            }),
+            })),
             file_name: Some("some".to_string()),
             mime_type: Some("video/gif".parse().unwrap()),
         };

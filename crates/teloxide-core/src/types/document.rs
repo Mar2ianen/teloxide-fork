@@ -20,7 +20,7 @@ pub struct Document {
     pub file: FileMeta,
 
     /// A document thumbnail as defined by a sender.
-    pub thumbnail: Option<PhotoSize>,
+    pub thumbnail: Option<Box<PhotoSize>>,
 
     /// An original filename as defined by a sender.
     pub file_name: Option<String>,

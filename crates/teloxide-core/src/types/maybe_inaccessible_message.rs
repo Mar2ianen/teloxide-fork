@@ -149,7 +149,10 @@ mod tests {
         );
 
         let query: crate::types::CallbackQuery = serde_json::from_str(&json).unwrap();
-        assert!(matches!(query.message, Some(MaybeInaccessibleMessage::Inaccessible(_))));
+        assert!(matches!(
+            query.message.as_deref(),
+            Some(MaybeInaccessibleMessage::Inaccessible(_))
+        ));
 
         let encoded = serde_json::to_value(&query).unwrap();
         assert_eq!(encoded["message"]["date"], 0);

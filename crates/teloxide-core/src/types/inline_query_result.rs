@@ -592,7 +592,7 @@ mod tests {
                     show_above_text: false,
                 }),
             })),
-            thumbnail_url: Some(reqwest::Url::parse("http://thumb_url/").unwrap()),
+            thumbnail_url: Some(Box::new(reqwest::Url::parse("http://thumb_url/").unwrap())),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
         });
@@ -1288,9 +1288,9 @@ mod tests {
                 }),
             }),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            url: Some(Url::parse("http://url/").unwrap()),
+            url: Some(Box::new(Url::parse("http://url/").unwrap())),
             description: Some(String::from("description")),
-            thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
+            thumbnail_url: Some(Box::new(Url::parse("http://thumb_url/").unwrap())),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
         });
@@ -1347,7 +1347,7 @@ mod tests {
                     show_above_text: false,
                 }),
             })),
-            thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
+            thumbnail_url: Some(Box::new(Url::parse("http://thumb_url/").unwrap())),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
         });
@@ -1443,7 +1443,7 @@ mod tests {
                     show_above_text: false,
                 }),
             })),
-            thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
+            thumbnail_url: Some(Box::new(Url::parse("http://thumb_url/").unwrap())),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
         });
@@ -1508,7 +1508,7 @@ mod tests {
                     show_above_text: false,
                 }),
             })),
-            thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
+            thumbnail_url: Some(Box::new(Url::parse("http://thumb_url/").unwrap())),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
         });

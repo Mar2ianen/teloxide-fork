@@ -61,7 +61,7 @@ pub struct CallbackQuery {
     ///
     /// Note: if the message is too old, it will be
     /// [`MaybeInaccessibleMessage::Inaccessible`].
-    pub message: Option<MaybeInaccessibleMessage>,
+    pub message: Option<Box<MaybeInaccessibleMessage>>,
 
     /// Identifier of the message sent via the bot in inline mode, that
     /// originated the query. Can also be present for messages sent by
@@ -99,7 +99,7 @@ impl CallbackQuery {
     #[must_use]
     pub fn regular_message(&self) -> Option<&Message> {
         self.message
-            .as_ref()
+            .as_deref()
             // If we can access the message
             .and_then(|maybe| maybe.regular_message())
     }
@@ -189,7 +189,10 @@ mod tests {
     fn inaccessible_message_with_data() {
         // Date 0 marks the inaccessible representation.
         let actual = decode(&query_json(Some(message_json(0)), None, Some("some_data"), None));
-        assert!(matches!(actual.message, Some(MaybeInaccessibleMessage::Inaccessible(_))));
+        assert!(matches!(
+            actual.message.as_deref(),
+            Some(MaybeInaccessibleMessage::Inaccessible(_))
+        ));
         assert_eq!(actual.regular_message(), None);
         assert_eq!(actual.message.as_ref().map(|m| m.id()), Some(MessageId(77)));
         assert_eq!(actual.data.as_deref(), Some("some_data"));

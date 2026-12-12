@@ -24,9 +24,9 @@ name = "teloxide_statistics"
 path = "src/lib.rs"
 
 [dependencies]
-# Draft-branch pin while teloxide-storage is unmerged (teloxide-fork #601);
+# Pinned to the teloxide-fork #601 merge commit on next.
 # update to the merge commit once it lands on `next`.
-teloxide-storage = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "2beeec2087110f6f719824f206bb48edc8ac288d", optional = true, default-features = false }
+teloxide-storage = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "ad10540743e7a218480aa8135f7c63e422354c7c", optional = true, default-features = false }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 anyhow = { version = "1", optional = true }

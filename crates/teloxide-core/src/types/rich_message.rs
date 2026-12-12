@@ -23,8 +23,8 @@ pub struct RichMessageButton {
     pub style: Option<String>,
     pub url: Option<String>,
     pub callback_data: Option<String>,
-    pub web_app: Option<WebAppInfo>,
-    pub login_url: Option<LoginUrl>,
+    pub web_app: Option<Box<WebAppInfo>>,
+    pub login_url: Option<Box<LoginUrl>>,
     pub switch_inline_query: Option<String>,
     pub switch_inline_query_current_chat: Option<String>,
     pub switch_inline_query_chosen_chat: Option<SwitchInlineQueryChosenChat>,
@@ -484,13 +484,13 @@ rich_text_from!(RichTextAnchor, Anchor);
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockCaption {
     pub text: RichText,
-    pub credit: Option<RichText>,
+    pub credit: Option<Box<RichText>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockTableCell {
-    pub text: Option<RichText>,
+    pub text: Option<Box<RichText>>,
     pub is_header: Option<bool>,
     pub colspan: Option<u32>,
     pub rowspan: Option<u32>,
@@ -669,35 +669,35 @@ pub struct RichBlockList {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockBlockQuotation {
     pub blocks: Vec<RichBlock>,
-    pub credit: Option<RichText>,
+    pub credit: Option<Box<RichText>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockExpandableBlockQuotation {
     pub blocks: Vec<RichBlock>,
-    pub credit: Option<RichText>,
+    pub credit: Option<Box<RichText>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockPullQuotation {
     pub text: RichText,
-    pub credit: Option<RichText>,
+    pub credit: Option<Box<RichText>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockCollage {
     pub blocks: Vec<RichBlock>,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockSlideshow {
     pub blocks: Vec<RichBlock>,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -707,7 +707,7 @@ pub struct RichBlockTable {
     pub is_bordered: Option<bool>,
     pub is_striped: Option<bool>,
     pub is_compact: Option<bool>,
-    pub caption: Option<RichText>,
+    pub caption: Option<Box<RichText>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -721,7 +721,7 @@ pub struct RichBlockButtons {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockDocument {
     pub document: Document,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -739,7 +739,7 @@ pub struct RichBlockMap {
     pub zoom: u8,
     pub width: u32,
     pub height: u32,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -747,14 +747,14 @@ pub struct RichBlockMap {
 pub struct RichBlockAnimation {
     pub animation: Animation,
     pub has_spoiler: Option<bool>,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockAudio {
     pub audio: Audio,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -762,7 +762,7 @@ pub struct RichBlockAudio {
 pub struct RichBlockPhoto {
     pub photo: Vec<PhotoSize>,
     pub has_spoiler: Option<bool>,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -770,14 +770,14 @@ pub struct RichBlockPhoto {
 pub struct RichBlockVideo {
     pub video: Video,
     pub has_spoiler: Option<bool>,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct RichBlockVoiceNote {
     pub voice_note: Voice,
-    pub caption: Option<RichBlockCaption>,
+    pub caption: Option<Box<RichBlockCaption>>,
 }
 
 #[cfg(test)]

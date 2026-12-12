@@ -504,7 +504,7 @@ fn validate_block(
                 path.push_index(row_index);
                 for (cell_index, cell) in row.iter().enumerate() {
                     path.push_index(cell_index);
-                    validate_optional_rich_text(cell.text.as_ref(), context, path, "text")?;
+                    validate_optional_rich_text(cell.text.as_deref(), context, path, "text")?;
                     path.pop();
                 }
                 path.pop();
@@ -565,7 +565,7 @@ fn validate_optional_caption(
     let Some(caption) = caption else { return Ok(()) };
     path.push_field("caption");
     validate_rich_text_at(&caption.text, context, &mut path.clone())?;
-    validate_optional_rich_text(caption.credit.as_ref(), context, path, "credit")?;
+    validate_optional_rich_text(caption.credit.as_deref(), context, path, "credit")?;
     path.pop();
     Ok(())
 }
@@ -1558,7 +1558,7 @@ mod tests {
                     url: None,
                     callback_data: None,
                     web_app: None,
-                    login_url: Some(login_url.clone()),
+                    login_url: Some(Box::new(login_url.clone())),
                     switch_inline_query: None,
                     switch_inline_query_current_chat: None,
                     switch_inline_query_chosen_chat: None,
@@ -1582,7 +1582,7 @@ mod tests {
                     url: None,
                     callback_data: None,
                     web_app: None,
-                    login_url: Some(LoginUrl { bot_username: None, ..login_url }),
+                    login_url: Some(Box::new(LoginUrl { bot_username: None, ..login_url })),
                     switch_inline_query: None,
                     switch_inline_query_current_chat: None,
                     switch_inline_query_chosen_chat: None,

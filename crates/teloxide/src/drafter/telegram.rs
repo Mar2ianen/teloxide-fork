@@ -123,6 +123,27 @@ impl TelegramSendOptions {
         })
     }
 
+    /// Rejects a business connection for preview/edit-in-place flows.
+    ///
+    /// A business send returns a message in the business namespace, but the
+    /// status/edit-in-place backends address later edits and deletes by
+    /// `(chat_id, message_id)` alone through the ordinary methods, which
+    /// can fail or target a different ordinary message with the same ID.
+    /// Threading the returned `(chat, message, business_connection)`
+    /// identity through edit and cleanup routing is not implemented yet, so
+    /// configuration fails here — before any transport call — instead of
+    /// silently losing the namespace. Business final sends remain
+    /// available through `final_send_options` on the status backends.
+    fn assert_no_business_connection(&self) {
+        assert!(
+            self.business_connection_id.is_none(),
+            "business_connection_id cannot be used with drafter preview or              \
+             edit-in-place backends: the business identity is not threaded              through \
+             ordinary edit/delete routing; use final_send_options              for a business \
+             final message or the low-level API"
+        );
+    }
+
     fn preview_safe(&self) -> Self {
         let mut options = self.clone();
         // An ephemeral send is not a regular status message: the returned
@@ -700,6 +721,14 @@ impl<R> NativeTextBackend<R> {
         self
     }
 
+    /// Sets options for the initial send.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry a `business_connection_id`: subsequent edits and
+    /// best-effort deletes use the ordinary methods, which cannot address
+    /// the business namespace of the preview message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         self.send_options = options;
@@ -1029,14 +1058,24 @@ impl<R> StatusThenRichBackend<R> {
     /// Sets options for the permanent rich message.
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_no_business_connection();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry a `business_connection_id`: the status preview is
+    /// edited and deleted through the ordinary methods, which cannot
+    /// address the business namespace (see `final_send_options` for a
+    /// business final message).
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_no_business_connection();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -1270,17 +1309,35 @@ impl<R> StatusThenTextBackend<R> {
         self
     }
 
-    /// Sets options for the permanent text message.
+    /// Sets options for the permanent text message and derives the status
+    /// preview options from them.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry a `business_connection_id`: the derived preview
+    /// would lose the business identity on edit/delete routing. Use
+    /// `final_send_options` for a business final message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_no_business_connection();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry a `business_connection_id`: the status preview is
+    /// edited and deleted through the ordinary methods, which cannot
+    /// address the business namespace (see `final_send_options` for a
+    /// business final message).
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_no_business_connection();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -1513,8 +1570,17 @@ impl<R> EditInPlaceBackend<R> {
         self
     }
 
+    /// Sets options for the initial send.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry a `business_connection_id`: subsequent edits and
+    /// best-effort deletes use the ordinary methods, which cannot address
+    /// the business namespace of the preview message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_no_business_connection();
         self.send_options = options;
         self
     }
@@ -1779,8 +1845,17 @@ impl RichEditInPlaceBackend {
         self
     }
 
+    /// Sets options for the initial send.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry a `business_connection_id`: subsequent edits and
+    /// best-effort deletes use the ordinary methods, which cannot address
+    /// the business namespace of the preview message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_no_business_connection();
         self.send_options = options;
         self
     }
@@ -2618,5 +2693,50 @@ mod tests {
             TelegramDrafterPolicy::NativeOnly.try_mode_for(false),
             Err(DraftStartError::UnsupportedTarget(_))
         ));
+    }
+    #[test]
+    #[should_panic(expected = "business_connection_id cannot be used with drafter preview")]
+    fn status_rich_preview_rejects_business_connection() {
+        let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1)).preview_send_options(
+            TelegramSendOptions::default()
+                .business_connection_id(BusinessConnectionId("bc".into())),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "business_connection_id cannot be used with drafter preview")]
+    fn status_text_send_options_reject_business_connection() {
+        let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).send_options(
+            TelegramSendOptions::default()
+                .business_connection_id(BusinessConnectionId("bc".into())),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "business_connection_id cannot be used with drafter preview")]
+    fn edit_in_place_rejects_business_connection() {
+        let _ = EditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(
+            TelegramSendOptions::default()
+                .business_connection_id(BusinessConnectionId("bc".into())),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "business_connection_id cannot be used with drafter preview")]
+    fn rich_edit_in_place_rejects_business_connection() {
+        let _ = RichEditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(
+            TelegramSendOptions::default()
+                .business_connection_id(BusinessConnectionId("bc".into())),
+        );
+    }
+
+    #[test]
+    fn business_final_send_options_remain_accepted() {
+        let backend = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).final_send_options(
+            TelegramSendOptions::default()
+                .business_connection_id(BusinessConnectionId("bc".into())),
+        );
+        assert!(backend.final_send_options.business_connection_id.is_some());
+        assert!(backend.preview_send_options.business_connection_id.is_none());
     }
 }

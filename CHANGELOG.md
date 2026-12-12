@@ -79,6 +79,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cargo-renamed dependency and cannot be shadowed by a caller-local
   `teloxide` module.
 
+- [**BC**] Drafter status/edit-in-place backends now reject
+  `business_connection_id` in preview/send options at configuration time
+  instead of losing the business namespace on edit/delete routing. Use
+  `final_send_options` for a business final message.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.

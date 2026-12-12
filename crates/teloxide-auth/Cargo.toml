@@ -20,6 +20,12 @@ categories = ["asynchronous", "authentication"]
 default = []
 # OAuth authorization-server core over teloxide-storage V2 repositories.
 storage = ["dep:teloxide-storage"]
+# Telegram OIDC id_token verification (RS256 against a consumer-supplied JWKS).
+oidc = ["dep:rsa"]
+# Axum HTTP adapter (routes + bearer helper) over the OAuth core.
+axum-adapter = ["dep:axum", "dep:tower", "storage"]
+# Tower middleware validating bearer tokens before an RMCP service.
+rmcp-adapter = ["dep:rmcp", "dep:axum", "dep:tower", "storage"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
@@ -31,6 +37,10 @@ base64 = "0.23"
 rand = "0.10"
 url = "2"
 teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false, optional = true }
+rsa = { version = "0.10", features = ["pkcs1v15"], optional = true }
+axum = { version = "0.8", features = ["json", "http1", "tokio"], optional = true }
+tower = { version = "0.5", features = ["util"], optional = true }
+rmcp = { version = "3", default-features = false, features = ["server", "transport-streamable-http-server"], optional = true }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

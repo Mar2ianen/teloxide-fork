@@ -484,6 +484,79 @@ pub trait RevokeStore: Send + Sync {
     ) -> Result<(), Error>;
 }
 
+/// One batch warn intent. Escalation policy (threshold) stays with
+/// the host store, which reports `should_escalate` per target; the
+/// executor only aligns results to targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarnPreparation {
+    pub batch_id: i64,
+    pub chat_id: i64,
+    pub target_user_ids: Vec<i64>,
+    pub actor_user_id: i64,
+    pub ttl: std::time::Duration,
+    pub reason: Option<String>,
+}
+
+/// Store-side result of recording one warning.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecordedWarning {
+    pub action_id: i64,
+    pub active_count: i64,
+    pub should_escalate: bool,
+}
+
+/// Durable warn store port (recording only; escalation effects go
+/// through the restriction executor in the host).
+#[async_trait]
+pub trait WarnStore: Send + Sync {
+    async fn add_warnings(
+        &self,
+        preparation: &WarnPreparation,
+    ) -> Result<Vec<RecordedWarning>, Error>;
+}
+
+/// Per-target warn outcome aligned to the requested targets.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WarnOutcome {
+    pub user_id: i64,
+    pub action_id: i64,
+    pub active_count: i64,
+    pub should_escalate: bool,
+}
+
+/// Record one warn batch through the store port and align outcomes
+/// to `target_user_ids` positionally.
+pub async fn execute_warn_batch<S>(
+    store: &S,
+    preparation: &WarnPreparation,
+    target_user_ids: &[i64],
+) -> Result<Vec<WarnOutcome>, Error>
+where
+    S: WarnStore,
+{
+    if preparation.target_user_ids != target_user_ids {
+        return Err(Error::InvalidInput(
+            "warn preparation and targets must align".to_string(),
+        ));
+    }
+    let recorded = store.add_warnings(preparation).await?;
+    if recorded.len() != target_user_ids.len() {
+        return Err(Error::InvalidInput(
+            "store returned misaligned warn results".to_string(),
+        ));
+    }
+    Ok(target_user_ids
+        .iter()
+        .zip(recorded)
+        .map(|(&user_id, warning)| WarnOutcome {
+            user_id,
+            action_id: warning.action_id,
+            active_count: warning.active_count,
+            should_escalate: warning.should_escalate,
+        })
+        .collect())
+}
+
 /// Per-target result of a revoke batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevokeOutcome {
@@ -1350,6 +1423,86 @@ mod tests {
         assert!(matches!(
             execute_revoke_batch(&store, &telegram, &preparation, &[42], None).await,
             Err(Error::Store(_))
+        ));
+    }
+    struct FakeWarnStore {
+        recorded: Vec<RecordedWarning>,
+    }
+
+    #[async_trait]
+    impl WarnStore for FakeWarnStore {
+        async fn add_warnings(
+            &self,
+            _preparation: &WarnPreparation,
+        ) -> Result<Vec<RecordedWarning>, Error> {
+            Ok(self.recorded.clone())
+        }
+    }
+
+    #[tokio::test]
+    async fn warn_batch_aligns_outcomes_and_escalation_flags() {
+        let store = FakeWarnStore {
+            recorded: vec![
+                RecordedWarning {
+                    action_id: 11,
+                    active_count: 1,
+                    should_escalate: false,
+                },
+                RecordedWarning {
+                    action_id: 12,
+                    active_count: 3,
+                    should_escalate: true,
+                },
+            ],
+        };
+        let preparation = WarnPreparation {
+            batch_id: 5,
+            chat_id: -100,
+            target_user_ids: vec![42, 43],
+            actor_user_id: 9,
+            ttl: std::time::Duration::from_secs(60),
+            reason: Some("spam".to_string()),
+        };
+        let outcomes = execute_warn_batch(&store, &preparation, &[42, 43])
+            .await
+            .unwrap();
+        assert_eq!(
+            outcomes,
+            vec![
+                WarnOutcome {
+                    user_id: 42,
+                    action_id: 11,
+                    active_count: 1,
+                    should_escalate: false,
+                },
+                WarnOutcome {
+                    user_id: 43,
+                    action_id: 12,
+                    active_count: 3,
+                    should_escalate: true,
+                },
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn warn_batch_rejects_misaligned_targets() {
+        let store = FakeWarnStore { recorded: vec![] };
+        let preparation = WarnPreparation {
+            batch_id: 5,
+            chat_id: -100,
+            target_user_ids: vec![42],
+            actor_user_id: 9,
+            ttl: std::time::Duration::from_secs(60),
+            reason: None,
+        };
+        assert!(matches!(
+            execute_warn_batch(&store, &preparation, &[43]).await,
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            execute_warn_batch(&store, &preparation, &[42]).await,
+            Err(Error::InvalidInput(_))
         ));
     }
 }

@@ -1,7 +1,8 @@
 [package]
 name = "teloxide-moderation"
 version = "0.1.0"
-edition = "2024"
+edition = "2021"
+rust-version = "1.88"
 license = "MIT"
 description = "Shared moderation sanction executor: detector proposes, policy permits, this crate executes through store/Telegram ports"
 

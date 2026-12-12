@@ -65,26 +65,31 @@ impl<S> PostgresStorage<S> {
 
         Ok(Arc::new(Self { pool, serializer }))
     }
+}
 
-    async fn get_dialogue(
-        self: Arc<Self>,
-        ChatId(chat_id): ChatId,
-    ) -> Result<Option<Vec<u8>>, sqlx::Error> {
-        #[derive(sqlx::FromRow)]
-        struct DialogueDbRow {
-            dialogue: Vec<u8>,
-        }
-
-        let bytes = sqlx::query_as::<_, DialogueDbRow>(include_str!(
-            "postgres_storage/queries/get_dialogue.sql"
-        ))
-        .bind(chat_id)
-        .fetch_optional(&self.pool)
-        .await?
-        .map(|r| r.dialogue);
-
-        Ok(bytes)
+/// Fetches the raw stored bytes for a chat id, borrowing the pool.
+///
+/// Borrowing (like the SQLite storage's helper) avoids cloning the
+/// `Arc<Self>` in `Storage::get_dialogue` only to deserialize with the
+/// still-live original afterwards.
+async fn get_dialogue(
+    pool: &PgPool,
+    ChatId(chat_id): ChatId,
+) -> Result<Option<Vec<u8>>, sqlx::Error> {
+    #[derive(sqlx::FromRow)]
+    struct DialogueDbRow {
+        dialogue: Vec<u8>,
     }
+
+    let bytes = sqlx::query_as::<_, DialogueDbRow>(include_str!(
+        "postgres_storage/queries/get_dialogue.sql"
+    ))
+    .bind(chat_id)
+    .fetch_optional(pool)
+    .await?
+    .map(|r| r.dialogue);
+
+    Ok(bytes)
 }
 
 // FIXME: these methods' bodies are almostly the same as SqliteStorage ones
@@ -146,8 +151,7 @@ where
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
         Box::pin(async move {
-            self.clone()
-                .get_dialogue(chat_id)
+            get_dialogue(&self.pool, chat_id)
                 .await?
                 .map(|d| self.serializer.deserialize(&d).map_err(PostgresStorageError::SerdeError))
                 .transpose()

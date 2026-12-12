@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
-use chrono::{TimeZone, Utc};
-use serde_cbor::Value as CborValue;
+use chrono::{DateTime, TimeZone, Utc};
+use serde_cbor::{from_slice, to_vec, Value as CborValue};
 use teloxide::types::UntilDate;
 
 fn date(timestamp: i64) -> UntilDate {
@@ -50,5 +50,50 @@ fn cbor_never_wraps_unsigned_timestamps_above_i64_max() {
                 "{timestamp}: {error}"
             ),
         }
+    }
+}
+
+#[test]
+fn until_date_cbor_preserves_whole_seconds_and_zero_sentinel() {
+    for seconds in
+        [DateTime::<Utc>::MIN_UTC.timestamp(), -1, 0, 1, DateTime::<Utc>::MAX_UTC.timestamp()]
+    {
+        let wire = to_vec(&seconds).unwrap();
+        let value = if seconds == 0 {
+            UntilDate::Forever
+        } else {
+            UntilDate::Date(DateTime::from_timestamp(seconds, 0).unwrap())
+        };
+        assert_eq!(to_vec(&value).unwrap(), wire);
+        assert_eq!(from_slice::<UntilDate>(&wire).unwrap(), value);
+    }
+}
+
+#[test]
+fn until_date_cbor_normalizes_epoch_and_subseconds() {
+    for (seconds, nanos, expected) in
+        [(0, 0, 0_i64), (0, 500_000_000, 0), (1, 500_000_000, 1), (-1, 500_000_000, -1)]
+    {
+        let date = UntilDate::Date(DateTime::from_timestamp(seconds, nanos).unwrap());
+        let wire = to_vec(&expected).unwrap();
+        assert_eq!(to_vec(&date).unwrap(), wire);
+        let normalized = if expected == 0 {
+            UntilDate::Forever
+        } else {
+            UntilDate::Date(DateTime::from_timestamp(expected, 0).unwrap())
+        };
+        assert_eq!(from_slice::<UntilDate>(&wire).unwrap(), normalized);
+    }
+}
+
+#[test]
+fn until_date_cbor_rejects_out_of_range_integers() {
+    for seconds in [
+        DateTime::<Utc>::MIN_UTC.timestamp() - 1,
+        DateTime::<Utc>::MAX_UTC.timestamp() + 1,
+        i64::MIN,
+        i64::MAX,
+    ] {
+        assert!(from_slice::<UntilDate>(&to_vec(&seconds).unwrap()).is_err());
     }
 }

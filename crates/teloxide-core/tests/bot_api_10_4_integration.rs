@@ -154,6 +154,17 @@ fn callback_only_replies_omit_receiver_and_schedule_without_ignored_chat() {
 // Capture actual requests through Bot and reqwest, with deterministic Telegram
 // errors. No real bot token or Telegram account is required.
 async fn capture<R: Request<Err = RequestError>>(build: impl FnOnce(Bot) -> R) -> Vec<u8> {
+    capture_inner(build, false).await
+}
+
+async fn capture_send_ref<R: Request<Err = RequestError>>(build: impl FnOnce(Bot) -> R) -> Vec<u8> {
+    capture_inner(build, true).await
+}
+
+async fn capture_inner<R: Request<Err = RequestError>>(
+    build: impl FnOnce(Bot) -> R,
+    use_send_ref: bool,
+) -> Vec<u8> {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
     let server = thread::spawn(move || {
@@ -191,7 +202,8 @@ async fn capture<R: Request<Err = RequestError>>(build: impl FnOnce(Bot) -> R) -
         request
     });
     let request = build(Bot::new("123:test").set_api_url(url.parse().unwrap()));
-    assert!(matches!(request.send().await, Err(RequestError::Api(_))));
+    let result = if use_send_ref { request.send_ref().await } else { request.send().await };
+    assert!(matches!(result, Err(RequestError::Api(_))));
     server.join().unwrap()
 }
 
@@ -618,22 +630,56 @@ async fn default_parse_mode_visits_inline_captions_and_override_content_independ
 }
 
 #[tokio::test]
-async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields() {
+async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_question() {
+    // Checklist slice of #390: each task's parse mode is visited
+    // independently, gated on that task's own entities; an explicit
+    // mode wins and explicit entities (including empty) suppress the
+    // default. The title keeps its existing rule, independently.
+    let task = |id, parse_mode, text_entities| InputChecklistTask {
+        id: ChecklistTaskId(id),
+        text: "task".into(),
+        parse_mode,
+        text_entities,
+    };
     let checklist = |title_entities| InputChecklist {
         title: "title".into(),
         title_entities,
         parse_mode: None,
-        tasks: vec![InputChecklistTask {
-            id: ChecklistTaskId(1),
-            text: "task".into(),
-            parse_mode: None,
-            text_entities: None,
-        }],
+        tasks: vec![
+            task(1, None, None),
+            task(2, None, Some(vec![])),
+            task(3, None, Some(vec![MessageEntity::bold(0, 4)])),
+            task(4, Some(ParseMode::MarkdownV2), None),
+        ],
         others_can_add_tasks: false,
         others_can_mark_tasks_as_done: false,
     };
+    let expected_task_modes: [Option<&str>; 4] = [Some("HTML"), None, None, Some("MarkdownV2")];
+    let assert_checklist_wire = |request: &[u8], expected_mode: Option<&str>| {
+        let payload = json_request(request, "sendChecklist");
+        let checklist = &payload["checklist"];
+        assert_eq!(checklist.get("parse_mode").and_then(Value::as_str), expected_mode);
+        let modes: Vec<Option<&str>> = checklist["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|task| task.get("parse_mode").and_then(Value::as_str))
+            .collect();
+        assert_eq!(modes, expected_task_modes);
+    };
     for (title_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
         let request = capture(|bot| {
+            bot.parse_mode(ParseMode::Html).send_checklist(
+                BusinessConnectionId("fixture".into()),
+                ChatId(7),
+                checklist(title_entities.clone()),
+            )
+        })
+        .await;
+        assert_checklist_wire(&request, expected_mode);
+
+        // Same precedence on the send_ref path.
+        let request = capture_send_ref(|bot| {
             bot.parse_mode(ParseMode::Html).send_checklist(
                 BusinessConnectionId("fixture".into()),
                 ChatId(7),
@@ -641,10 +687,7 @@ async fn default_parse_mode_only_visits_the_existing_checklist_and_poll_fields()
             )
         })
         .await;
-        let payload = json_request(&request, "sendChecklist");
-        let checklist = &payload["checklist"];
-        assert_eq!(checklist.get("parse_mode").and_then(Value::as_str), expected_mode);
-        assert!(checklist["tasks"][0].get("parse_mode").is_none());
+        assert_checklist_wire(&request, expected_mode);
     }
     for (explanation_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
         let request = capture(|bot| {

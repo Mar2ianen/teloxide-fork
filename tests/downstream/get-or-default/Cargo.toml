@@ -2,12 +2,15 @@
 name = "downstream-get-or-default"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.94"
 publish = false
 
 # Standalone downstream consumer: intentionally outside the workspace, so the
 # public API is compiled exactly the way an external application sees it.
 [workspace]
+
+[features]
+atomic-contract = ["teloxide/atomic-dialogue-storage"]
 
 [dependencies]
 teloxide = { path = "../../../crates/teloxide", default-features = false, features = ["ctrlc_handler"] }

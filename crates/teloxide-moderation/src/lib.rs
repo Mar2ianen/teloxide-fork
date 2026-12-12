@@ -873,9 +873,14 @@ pub enum TargetOutcome {
 /// Execute one restriction batch through store + Telegram ports.
 ///
 /// The slices must have equal lengths and each preparation's target user
-/// ID must match the ID at the same position. All intents are reserved in
-/// one store transaction before the first Telegram effect. The response
-/// must have the same number of slots in input order (including `None`).
+/// ID must match the ID at the same position. Preparations must belong to
+/// one batch and chat, and their recorded action must match `kind`. The
+/// caller must bind the Telegram port to that chat. Warnings use
+/// [`execute_warn_batch`].
+///
+/// All intents are reserved in one store transaction before the first
+/// Telegram effect. The response must have the same number of slots in
+/// input order (including `None`).
 /// A malformed response prevents starting any action but does not roll
 /// back reservations already made by the store.
 pub async fn execute_restriction_batch<S, T>(
@@ -898,6 +903,27 @@ where
         .any(|(preparation, &user_id)| preparation.target_user_id != user_id)
     {
         return Err(Error::InvalidInput("preparation target IDs must match in order".to_string()));
+    }
+    let apply_ban = match kind {
+        SanctionKind::Ban => true,
+        SanctionKind::Mute | SanctionKind::AutoMute => false,
+        SanctionKind::Warn => {
+            return Err(Error::InvalidInput("warning is not a restriction".to_string()));
+        }
+    };
+    if preparations.iter().any(|preparation| preparation.action != kind.as_str()) {
+        return Err(Error::InvalidInput(
+            "preparation action must match the restriction kind".to_string(),
+        ));
+    }
+    if preparations.first().is_some_and(|first| {
+        preparations.iter().skip(1).any(|preparation| {
+            (preparation.batch_id, preparation.chat_id) != (first.batch_id, first.chat_id)
+        })
+    }) {
+        return Err(Error::InvalidInput(
+            "preparations must belong to the same batch and chat".to_string(),
+        ));
     }
     let prepared = store.prepare_batch(preparations).await?;
     if prepared.len() != preparations.len() {
@@ -937,7 +963,7 @@ where
             outcomes.push(TargetOutcome::AlreadyRunning { user_id });
             continue;
         }
-        let outcome = if kind == SanctionKind::Ban {
+        let outcome = if apply_ban {
             telegram.apply_ban(user_id, expires_at).await
         } else {
             telegram.apply_mute(user_id, expires_at).await
@@ -1110,6 +1136,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn invalid_restriction_inputs_never_reach_ports() {
+        let aligned = preparations(&[41, 42]);
+
+        let mut warn = aligned.clone();
+        for preparation in &mut warn {
+            preparation.action = SanctionKind::Warn.as_str().into();
+        }
+        let mut mixed_batches = aligned.clone();
+        mixed_batches[1].batch_id += 1;
+        let mut mixed_chats = aligned.clone();
+        mixed_chats[1].chat_id -= 1;
+
+        for (case, preparations, kind) in [
+            ("warning", warn, SanctionKind::Warn),
+            ("mismatched action", aligned, SanctionKind::Ban),
+            ("mixed batches", mixed_batches, SanctionKind::Mute),
+            ("mixed chats", mixed_chats, SanctionKind::Mute),
+        ] {
+            let store = FakeStore::default();
+            let telegram = FakeTelegram { outcome: EffectOutcome::Applied, calls: Arc::default() };
+            let result =
+                execute_restriction_batch(&store, &telegram, &preparations, &[41, 42], kind).await;
+
+            assert!(matches!(result, Err(Error::InvalidInput(_))), "{case}: {result:?}");
+            assert!(store.calls.lock().unwrap().is_empty(), "{case}");
+            assert!(telegram.calls.lock().unwrap().is_empty(), "{case}");
+        }
+    }
+
+    #[tokio::test]
+    async fn auto_mute_records_success_and_calls_mute_once() {
+        let store = FakeStore {
+            prepared: vec![prepared(11, "pending")],
+            start_result: true,
+            ..FakeStore::default()
+        };
+        let telegram = FakeTelegram { outcome: EffectOutcome::Applied, calls: Arc::default() };
+        let mut preparations = preparations(&[42]);
+        preparations[0].action = SanctionKind::AutoMute.as_str().into();
+        preparations[0].automatic = true;
+        let outcomes = execute_restriction_batch(
+            &store,
+            &telegram,
+            &preparations,
+            &[42],
+            SanctionKind::AutoMute,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcomes, [TargetOutcome::Applied { user_id: 42, expires_at: None }]);
+        assert_eq!(*store.calls.lock().unwrap(), ["prepare", "start:11", "succeed:11"]);
+        assert_eq!(*telegram.calls.lock().unwrap(), ["mute:42:false"]);
+    }
+
+    #[tokio::test]
     async fn wrong_store_slot_count_does_not_start_or_apply() {
         for slot_count in [1, 3] {
             let store = FakeStore {
@@ -1184,10 +1265,12 @@ mod tests {
                 calls: store_calls.clone(),
             };
             let telegram = FakeTelegram { outcome, calls: telegram_calls.clone() };
+            let mut preparations = preparations(&[42]);
+            preparations[0].action = SanctionKind::Ban.as_str().into();
             let outcomes = execute_restriction_batch(
                 &store,
                 &telegram,
-                &preparations(&[42]),
+                &preparations,
                 &[42],
                 SanctionKind::Ban,
             )

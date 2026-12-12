@@ -123,6 +123,25 @@ impl TelegramSendOptions {
         })
     }
 
+    /// Rejects ephemeral visibility for edit-in-place backends.
+    ///
+    /// Edit-in-place sends once and then edits/deletes that message with
+    /// the ordinary edit/delete methods. An ephemeral send instead returns
+    /// ordinary `message_id = 0` with a separate ephemeral identifier that
+    /// only `editEphemeralMessage*`/`deleteEphemeralMessage` can target, so
+    /// accepting ephemeral options here would lose the receiver/ephemeral
+    /// identity and mutate an invalid ordinary ID. Reject at configuration
+    /// time, before any network effect; a typed ephemeral edit backend is
+    /// future work, not a silent fallback.
+    fn assert_not_ephemeral_for_edit_in_place(&self) {
+        assert!(
+            self.effective_ephemeral_parameters().is_none(),
+            "ephemeral send options cannot be used with edit-in-place drafter backends: ephemeral \
+             messages cannot be edited or deleted with ordinary edit/delete              methods; \
+             use a status backend final send or the low-level API"
+        );
+    }
+
     fn preview_safe(&self) -> Self {
         let mut options = self.clone();
         // An ephemeral send is not a regular status message: the returned
@@ -1513,8 +1532,18 @@ impl<R> EditInPlaceBackend<R> {
         self
     }
 
+    /// Sets options for the initial send.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry ephemeral visibility (explicit parameters or the
+    /// legacy receiver/callback fields): edit-in-place backends edit and
+    /// delete through the ordinary methods, which cannot target an
+    /// ephemeral message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_not_ephemeral_for_edit_in_place();
         self.send_options = options;
         self
     }
@@ -1779,8 +1808,18 @@ impl RichEditInPlaceBackend {
         self
     }
 
+    /// Sets options for the initial send.
+    ///
+    /// ## Panics
+    ///
+    /// If `options` carry ephemeral visibility (explicit parameters or the
+    /// legacy receiver/callback fields): edit-in-place backends edit and
+    /// delete through the ordinary methods, which cannot target an
+    /// ephemeral message.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_not_ephemeral_for_edit_in_place();
         self.send_options = options;
         self
     }
@@ -2618,5 +2657,38 @@ mod tests {
             TelegramDrafterPolicy::NativeOnly.try_mode_for(false),
             Err(DraftStartError::UnsupportedTarget(_))
         ));
+    }
+    #[test]
+    #[should_panic(expected = "ephemeral send options cannot be used with edit-in-place")]
+    fn edit_in_place_rejects_explicit_ephemeral_parameters() {
+        let _ = EditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(
+            TelegramSendOptions::default()
+                .ephemeral_message_parameters(EphemeralMessageParameters::new(UserId(7))),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "ephemeral send options cannot be used with edit-in-place")]
+    fn edit_in_place_rejects_legacy_receiver() {
+        let _ = EditInPlaceBackend::new(Bot::new("token"), ChatId(1))
+            .send_options(TelegramSendOptions::default().receiver_user_id(UserId(7)));
+    }
+
+    #[test]
+    #[should_panic(expected = "ephemeral send options cannot be used with edit-in-place")]
+    fn rich_edit_in_place_rejects_callback_only() {
+        let _ = RichEditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(
+            TelegramSendOptions::default().callback_query_id(CallbackQueryId("q".to_owned())),
+        );
+    }
+
+    #[test]
+    fn edit_in_place_accepts_ordinary_options() {
+        let backend = EditInPlaceBackend::new(Bot::new("token"), ChatId(1))
+            .send_options(TelegramSendOptions::default().disable_notification(true));
+        assert_eq!(backend.send_options.disable_notification, Some(true));
+        let rich = RichEditInPlaceBackend::new(Bot::new("token"), ChatId(1))
+            .send_options(TelegramSendOptions::default());
+        assert!(rich.send_options.ephemeral_message_parameters.is_none());
     }
 }

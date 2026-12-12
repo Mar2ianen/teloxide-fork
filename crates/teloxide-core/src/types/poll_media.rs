@@ -24,16 +24,16 @@ pub struct Link {
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct PollMedia {
-    pub animation: Option<Animation>,
-    pub audio: Option<Audio>,
-    pub document: Option<Document>,
+    pub animation: Option<Box<Animation>>,
+    pub audio: Option<Box<Audio>>,
+    pub document: Option<Box<Document>>,
     pub link: Option<Link>,
-    pub live_photo: Option<LivePhoto>,
+    pub live_photo: Option<Box<LivePhoto>>,
     pub location: Option<Location>,
     pub photo: Option<Vec<PhotoSize>>,
-    pub sticker: Option<Sticker>,
-    pub venue: Option<Venue>,
-    pub video: Option<Video>,
+    pub sticker: Option<Box<Sticker>>,
+    pub venue: Option<Box<Venue>>,
+    pub video: Option<Box<Video>>,
 }
 
 /// Content of a poll description or quiz explanation to be sent.

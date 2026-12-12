@@ -9,6 +9,15 @@ use crate::dispatching::dialogue::Storage;
 /// storage.
 ///
 /// Reports about any dialogue action via [`log::Level::Trace`].
+///
+/// Logging semantics are execution-based, matching the lazy futures of
+/// [`Storage`]: nothing is logged (and no formatting work is done) until
+/// the returned future is first polled, so a dropped unpolled future
+/// leaves no trace. `get_dialogue`/`remove_dialogue` log the *attempt*
+/// when polling starts; `update_dialogue` and atomic insertion log only
+/// after successful completion (with the outcome), so cancellation or
+/// failure never claims success. These outcome differences are
+/// intentional and preserved.
 pub struct TraceStorage<S> {
     inner: Arc<S>,
 }
@@ -39,8 +48,10 @@ where
     where
         D: Send + 'static,
     {
-        log::trace!("Removing dialogue #{chat_id}");
-        <S as Storage<D>>::remove_dialogue(self.inner.clone(), chat_id)
+        Box::pin(async move {
+            log::trace!("Removing dialogue #{chat_id}");
+            <S as Storage<D>>::remove_dialogue(self.inner.clone(), chat_id).await
+        })
     }
 
     fn update_dialogue(
@@ -65,8 +76,10 @@ where
         self: Arc<Self>,
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
-        log::trace!("Requested a dialogue #{chat_id}");
-        <S as Storage<D>>::get_dialogue(self.inner.clone(), chat_id)
+        Box::pin(async move {
+            log::trace!("Requested a dialogue #{chat_id}");
+            <S as Storage<D>>::get_dialogue(self.inner.clone(), chat_id).await
+        })
     }
 
     fn is_decode_error(&self, error: &Self::Error) -> bool {

@@ -765,7 +765,14 @@ impl_api_error! {
         /// 1. [`GetUpdates`]
         ///
         /// [`GetUpdates`]: crate::payloads::GetUpdates
-        CantGetUpdates = "can't use getUpdates method while webhook is active",
+        CantGetUpdates = "can't use getUpdates method while webhook is active" with |text: &str| {
+            // Both the legacy short description and the full Conflict form
+            // emitted by current server code classify as CantGetUpdates;
+            // Display keeps the legacy short form (historical alias).
+            text == "can't use getUpdates method while webhook is active"
+                || text
+                    == "Conflict: can't use getUpdates method while webhook is active; use deleteWebhook to delete the webhook first"
+        },
 
         /// Occurs when bot tries to do some in group where bot was kicked.
         ///
@@ -839,6 +846,15 @@ impl_api_error! {
         /// [`GetUpdates`]: crate::payloads::GetUpdates
         TerminatedByOtherGetUpdates = "Conflict: terminated by other getUpdates request; make sure that only one bot instance \
             is running",
+
+        /// Occurs when a long-polling [`GetUpdates`] request is terminated by
+        /// a concurrent `setWebhook` request.
+        ///
+        /// May happen in methods:
+        /// 1. [`GetUpdates`]
+        ///
+        /// [`GetUpdates`]: crate::payloads::GetUpdates
+        TerminatedBySetWebhook = "Conflict: terminated by setWebhook request",
 
         /// Occurs when bot tries to get file by invalid file id.
         ///
@@ -1156,6 +1172,32 @@ mod tests {
                 "{\"data\": \"can't use getUpdates method while webhook is active\"}",
                 ApiError::CantGetUpdates,
             ),
+            (
+                "{\"data\": \"Conflict: can't use getUpdates method while webhook is active; use \
+                 deleteWebhook to delete the webhook first\"}",
+                ApiError::CantGetUpdates,
+            ),
+            (
+                "{\"data\": \"Conflict: terminated by setWebhook request\"}",
+                ApiError::TerminatedBySetWebhook,
+            ),
+            (
+                "{\"data\": \"Conflict: terminated by setWebhook request; make sure that only one \
+                 bot instance is running\"}",
+                ApiError::Unknown(
+                    "Conflict: terminated by setWebhook request; make sure that only one bot \
+                     instance is running"
+                        .to_owned(),
+                ),
+            ),
+            (
+                "{\"data\": \"Conflict: terminated by other getUpdates request\"}",
+                ApiError::Unknown("Conflict: terminated by other getUpdates request".to_owned()),
+            ),
+            (
+                "{\"data\": \"Conflict: something else\"}",
+                ApiError::Unknown("Conflict: something else".to_owned()),
+            ),
             ("{\"data\": \"Unauthorized: bot was kicked from a chat\"}", ApiError::BotKicked),
             (
                 "{\"data\": \"Forbidden: bot was kicked from the supergroup chat\"}",
@@ -1196,6 +1238,9 @@ mod tests {
                     format!("Unknown error: \"{raw}\"")
                 }
                 ApiError::InvalidToken => "Invalid bot token".to_owned(),
+                ApiError::CantGetUpdates => {
+                    "can't use getUpdates method while webhook is active".to_owned()
+                }
                 _ => raw,
             };
             assert_eq!(parsed.to_string(), expected_error_message);

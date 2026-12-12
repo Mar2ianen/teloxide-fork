@@ -87,3 +87,11 @@ turso = { version = "=0.8.4", default-features = false, optional = true }
 # turso_core allows roaring 0.11.x; 0.11.4+ requires rustc 1.90 (above the
 # workspace MSRV on this branch). Pinned via the turso-storage feature.
 roaring = { version = "=0.11.3", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
+criterion = { version = "0.8", features = ["async_tokio"] }
+
+[[bench]]
+name = "v2_ops"
+harness = false

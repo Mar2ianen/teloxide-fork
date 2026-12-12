@@ -6,7 +6,8 @@
 //! surface (`teloxide_storage::v2`) is not re-exported through teloxide.
 
 pub use teloxide_storage::{
-    serializer, ErasedStorage, InMemStorage, InMemStorageError, Serializer, Storage, TraceStorage,
+    serializer, DialogueRecovery, ErasedStorage, InMemStorage, InMemStorageError, ObservedDialogue,
+    ObservedVersion, Serializer, Storage, TraceStorage,
 };
 
 #[cfg(feature = "atomic-dialogue-storage")]

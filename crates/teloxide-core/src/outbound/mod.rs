@@ -14,6 +14,8 @@ mod outbox;
 mod scheduler;
 mod types;
 
+pub(crate) use scheduler::saturating_add;
+
 pub use actor::{
     OutboundAcquire, OutboundLane, OutboundOrderedStartLane, OutboundPermit, OutboundQueue,
     OutboundQueueHandle,

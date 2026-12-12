@@ -439,18 +439,11 @@ fn freeze_active(state: &CompatState) -> bool {
     state.freeze_until.lock().unwrap().is_some_and(|until| tokio::time::Instant::now() < until)
 }
 
-/// Adds `duration` to a Tokio instant, saturating toward the farthest
-/// representable instant by repeated halving on overflow (#325).
-fn saturating_tokio_add(at: tokio::time::Instant, mut duration: Duration) -> tokio::time::Instant {
-    loop {
-        if let Some(v) = at.checked_add(duration) {
-            return v;
-        }
-        if duration.is_zero() {
-            return at;
-        }
-        duration /= 2;
-    }
+/// Adds `duration` to a Tokio instant, saturating to the farthest
+/// representable instant (#325). Delegates to the scheduler's shared
+/// maximal/monotonic saturation helper.
+fn saturating_tokio_add(at: tokio::time::Instant, duration: Duration) -> tokio::time::Instant {
+    crate::outbound::saturating_add(at, duration, |at, d| at.checked_add(d))
 }
 
 /// Records a GLOBAL freeze deadline, extending an existing one only when

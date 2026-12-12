@@ -1001,17 +1001,12 @@ impl OutboundActor {
     fn to_tokio(&self, at: Instant) -> tokio::time::Instant {
         // Saturating (#325): scheduler deadlines near the representable
         // horizon (e.g. saturated penalties) must not overflow the
-        // Tokio timeline mapping.
-        let mut duration = at.saturating_duration_since(self.base);
-        loop {
-            if let Some(v) = self.started_at.checked_add(duration) {
-                return v;
-            }
-            if duration.is_zero() {
-                return self.started_at;
-            }
-            duration /= 2;
-        }
+        // Tokio timeline mapping. Note `at < base` clamps to
+        // `started_at` via saturating_duration_since (previously this
+        // mapping could panic on overflow instead; clamping is the
+        // documented saturating behaviour).
+        let duration = at.saturating_duration_since(self.base);
+        super::scheduler::saturating_add(self.started_at, duration, |at, d| at.checked_add(d))
     }
 
     /// Converts a caller-observed Tokio timestamp into the scheduler's

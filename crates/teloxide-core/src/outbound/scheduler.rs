@@ -359,21 +359,41 @@ enum Admission {
 }
 
 /// Adds `duration` to `at`, saturating to the largest representable
-/// instant reachable by repeated halving when the exact sum overflows
-/// (#325). Used for penalty deadlines: an absurd `RetryAfter` duration
-/// must neither panic nor silently become an immediate deadline — the
-/// saturated result is the farthest representable deadline, so the
-/// penalty effectively never expires within any realistic horizon.
-pub(crate) fn saturating_add_instant(at: Instant, mut duration: Duration) -> Instant {
-    loop {
-        if let Some(v) = at.checked_add(duration) {
-            return v;
-        }
-        if duration.is_zero() {
-            return at;
-        }
-        duration /= 2;
+/// instant when the exact sum overflows (#325). Used for penalty
+/// deadlines: an absurd `RetryAfter` duration must neither panic nor
+/// silently become an immediate deadline — the saturated result is the
+/// farthest representable deadline, so the penalty effectively never
+/// expires within any realistic horizon. The result is maximal and
+/// monotonic in `duration`: binary search narrows to the largest
+/// representable offset ≤ `duration` (repeated halving is neither,
+/// and could penalize a larger RetryAfter for less time than a
+/// smaller one).
+pub(crate) fn saturating_add_instant(at: Instant, duration: Duration) -> Instant {
+    saturating_add(at, duration, |at, d| at.checked_add(d))
+}
+
+/// Generic saturating addition over an instant type with checked
+/// addition. Binary-searches the largest representable offset not
+/// exceeding `duration`.
+pub(crate) fn saturating_add<T: Copy>(
+    at: T,
+    duration: Duration,
+    checked_add: impl Fn(T, Duration) -> Option<T>,
+) -> T {
+    if let Some(v) = checked_add(at, duration) {
+        return v;
     }
+    // Invariant: `lo` is representable, `hi` is not, `lo < hi`.
+    let (mut lo, mut hi) = (Duration::ZERO, duration);
+    while hi > lo + Duration::from_nanos(1) {
+        let mid = lo + (hi - lo) / 2;
+        if checked_add(at, mid).is_some() {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    checked_add(at, lo).expect("lo is representable by construction")
 }
 
 /// Validates rolling-window durations against the representability

@@ -157,9 +157,11 @@ fn bench_turso(_c: &mut Criterion) {}
 // Concurrent workloads (multi-threaded runtime; per-operation latency
 // samples are aggregated here into p50/p95/p99 and printed as
 // `BENCH_PERCENTILES` lines, because criterion's own estimates cover
-// mean/median of per-iteration time only). Backend-internal conflict
-// retries (SQLite busy timeout, Turso MVCC retry) are part of the
-// measured latency; errors surfaced to the caller fail the bench.
+// mean/median of per-iteration time only). Backend-internal busy/
+// conflict retries (SQLite busy timeout; Turso WAL busy timeout +
+// `with_conn` retries — this bench uses WAL `open`, not MVCC) are
+// part of the measured latency; errors surfaced to the caller after
+// retries are exhausted fail the bench.
 // ---------------------------------------------------------------------------
 
 fn runtime_mt() -> &'static tokio::runtime::Runtime {

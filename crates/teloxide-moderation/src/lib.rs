@@ -1883,8 +1883,9 @@ mod tests {
     #[test]
     fn undo_decision_invariants_over_full_snapshot_space() {
         // Exhaustive enumeration: every snapshot combination must
-        // satisfy the legacy branch-order invariants (independent
-        // oracle = the precedence rules, not a re-derived table).
+        // satisfy necessary-condition invariants derived from the
+        // legacy branch precedence (exact characterization lives in
+        // undo_decision_table_matches_legacy_branch_order).
         let statuses = [
             None,
             Some(ActionStatus::Pending),

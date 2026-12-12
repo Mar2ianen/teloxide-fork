@@ -140,56 +140,56 @@ mod raw {
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum AudioKind {
-        Cached(InlineQueryResultCachedAudio),
-        NonCached(InlineQueryResultAudio),
+        Cached(Box<InlineQueryResultCachedAudio>),
+        NonCached(Box<InlineQueryResultAudio>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum DocumentKind {
-        Cached(InlineQueryResultCachedDocument),
-        NonCached(InlineQueryResultDocument),
+        Cached(Box<InlineQueryResultCachedDocument>),
+        NonCached(Box<InlineQueryResultDocument>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum GifKind {
-        Cached(InlineQueryResultCachedGif),
-        NonCached(InlineQueryResultGif),
+        Cached(Box<InlineQueryResultCachedGif>),
+        NonCached(Box<InlineQueryResultGif>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum Mpeg4GifKind {
-        Cached(InlineQueryResultCachedMpeg4Gif),
-        NonCached(InlineQueryResultMpeg4Gif),
+        Cached(Box<InlineQueryResultCachedMpeg4Gif>),
+        NonCached(Box<InlineQueryResultMpeg4Gif>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum PhotoKind {
-        Cached(InlineQueryResultCachedPhoto),
-        NonCached(InlineQueryResultPhoto),
+        Cached(Box<InlineQueryResultCachedPhoto>),
+        NonCached(Box<InlineQueryResultPhoto>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum VideoKind {
-        Cached(InlineQueryResultCachedVideo),
-        NonCached(InlineQueryResultVideo),
+        Cached(Box<InlineQueryResultCachedVideo>),
+        NonCached(Box<InlineQueryResultVideo>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum VoiceKind {
-        Cached(InlineQueryResultCachedVoice),
-        NonCached(InlineQueryResultVoice),
+        Cached(Box<InlineQueryResultCachedVoice>),
+        NonCached(Box<InlineQueryResultVoice>),
     }
 
     #[derive(Serialize, Deserialize)]
@@ -223,46 +223,46 @@ mod raw {
         fn from(raw: InlineQueryResult) -> Self {
             match raw {
                 InlineQueryResult::Audio(AudioKind::Cached(audio)) => {
-                    super::InlineQueryResult::CachedAudio(audio)
+                    super::InlineQueryResult::CachedAudio(*audio)
                 }
                 InlineQueryResult::Audio(AudioKind::NonCached(audio)) => {
-                    super::InlineQueryResult::Audio(audio)
+                    super::InlineQueryResult::Audio(*audio)
                 }
                 InlineQueryResult::Document(DocumentKind::Cached(document)) => {
-                    super::InlineQueryResult::CachedDocument(document)
+                    super::InlineQueryResult::CachedDocument(*document)
                 }
                 InlineQueryResult::Document(DocumentKind::NonCached(document)) => {
-                    super::InlineQueryResult::Document(document)
+                    super::InlineQueryResult::Document(*document)
                 }
                 InlineQueryResult::Gif(GifKind::Cached(gif)) => {
-                    super::InlineQueryResult::CachedGif(gif)
+                    super::InlineQueryResult::CachedGif(*gif)
                 }
                 InlineQueryResult::Gif(GifKind::NonCached(gif)) => {
-                    super::InlineQueryResult::Gif(gif)
+                    super::InlineQueryResult::Gif(*gif)
                 }
                 InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::Cached(gif)) => {
-                    super::InlineQueryResult::CachedMpeg4Gif(gif)
+                    super::InlineQueryResult::CachedMpeg4Gif(*gif)
                 }
                 InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::NonCached(gif)) => {
-                    super::InlineQueryResult::Mpeg4Gif(gif)
+                    super::InlineQueryResult::Mpeg4Gif(*gif)
                 }
                 InlineQueryResult::Photo(PhotoKind::Cached(photo)) => {
-                    super::InlineQueryResult::CachedPhoto(photo)
+                    super::InlineQueryResult::CachedPhoto(*photo)
                 }
                 InlineQueryResult::Photo(PhotoKind::NonCached(photo)) => {
-                    super::InlineQueryResult::Photo(photo)
+                    super::InlineQueryResult::Photo(*photo)
                 }
                 InlineQueryResult::Video(VideoKind::Cached(video)) => {
-                    super::InlineQueryResult::CachedVideo(video)
+                    super::InlineQueryResult::CachedVideo(*video)
                 }
                 InlineQueryResult::Video(VideoKind::NonCached(video)) => {
-                    super::InlineQueryResult::Video(video)
+                    super::InlineQueryResult::Video(*video)
                 }
                 InlineQueryResult::Voice(VoiceKind::Cached(voice)) => {
-                    super::InlineQueryResult::CachedVoice(voice)
+                    super::InlineQueryResult::CachedVoice(*voice)
                 }
                 InlineQueryResult::Voice(VoiceKind::NonCached(voice)) => {
-                    super::InlineQueryResult::Voice(voice)
+                    super::InlineQueryResult::Voice(*voice)
                 }
 
                 InlineQueryResult::CachedSticker(sticker) => {
@@ -284,46 +284,46 @@ mod raw {
         fn from(raw: super::InlineQueryResult) -> Self {
             match raw {
                 super::InlineQueryResult::CachedAudio(audio) => {
-                    InlineQueryResult::Audio(AudioKind::Cached(audio))
+                    InlineQueryResult::Audio(AudioKind::Cached(Box::new(audio)))
                 }
                 super::InlineQueryResult::Audio(audio) => {
-                    InlineQueryResult::Audio(AudioKind::NonCached(audio))
+                    InlineQueryResult::Audio(AudioKind::NonCached(Box::new(audio)))
                 }
                 super::InlineQueryResult::CachedDocument(document) => {
-                    InlineQueryResult::Document(DocumentKind::Cached(document))
+                    InlineQueryResult::Document(DocumentKind::Cached(Box::new(document)))
                 }
                 super::InlineQueryResult::Document(document) => {
-                    InlineQueryResult::Document(DocumentKind::NonCached(document))
+                    InlineQueryResult::Document(DocumentKind::NonCached(Box::new(document)))
                 }
                 super::InlineQueryResult::CachedGif(gif) => {
-                    InlineQueryResult::Gif(GifKind::Cached(gif))
+                    InlineQueryResult::Gif(GifKind::Cached(Box::new(gif)))
                 }
                 super::InlineQueryResult::Gif(gif) => {
-                    InlineQueryResult::Gif(GifKind::NonCached(gif))
+                    InlineQueryResult::Gif(GifKind::NonCached(Box::new(gif)))
                 }
                 super::InlineQueryResult::CachedMpeg4Gif(gif) => {
-                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::Cached(gif))
+                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::Cached(Box::new(gif)))
                 }
                 super::InlineQueryResult::Mpeg4Gif(gif) => {
-                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::NonCached(gif))
+                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::NonCached(Box::new(gif)))
                 }
                 super::InlineQueryResult::CachedPhoto(photo) => {
-                    InlineQueryResult::Photo(PhotoKind::Cached(photo))
+                    InlineQueryResult::Photo(PhotoKind::Cached(Box::new(photo)))
                 }
                 super::InlineQueryResult::Photo(photo) => {
-                    InlineQueryResult::Photo(PhotoKind::NonCached(photo))
+                    InlineQueryResult::Photo(PhotoKind::NonCached(Box::new(photo)))
                 }
                 super::InlineQueryResult::CachedVideo(video) => {
-                    InlineQueryResult::Video(VideoKind::Cached(video))
+                    InlineQueryResult::Video(VideoKind::Cached(Box::new(video)))
                 }
                 super::InlineQueryResult::Video(video) => {
-                    InlineQueryResult::Video(VideoKind::NonCached(video))
+                    InlineQueryResult::Video(VideoKind::NonCached(Box::new(video)))
                 }
                 super::InlineQueryResult::CachedVoice(voice) => {
-                    InlineQueryResult::Voice(VoiceKind::Cached(voice))
+                    InlineQueryResult::Voice(VoiceKind::Cached(Box::new(voice)))
                 }
                 super::InlineQueryResult::Voice(voice) => {
-                    InlineQueryResult::Voice(VoiceKind::NonCached(voice))
+                    InlineQueryResult::Voice(VoiceKind::NonCached(Box::new(voice)))
                 }
 
                 super::InlineQueryResult::CachedSticker(sticker) => {

@@ -42,7 +42,7 @@ enum InnerFile {
     Read(Read),
     File(PathBuf),
     Bytes(bytes::Bytes),
-    Url(url::Url),
+    Url(Box<url::Url>),
     FileId(types::FileId),
 }
 
@@ -134,7 +134,7 @@ impl InputFile {
     /// [`SendVoice`]: crate::payloads::SendVoice
     #[must_use]
     pub fn url(url: url::Url) -> Self {
-        Self::new(Url(url))
+        Self::new(Url(Box::new(url)))
     }
 
     /// Creates an `InputFile` from a file id.

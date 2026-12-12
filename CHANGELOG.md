@@ -29,6 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- `PostgresStorage` dialogue lookup now borrows the pool instead of
+  cloning its `Arc` per read (internal only, no behavior change).
 - `DefaultParseMode` now visits each `InputChecklist` task independently.
   An explicit mode wins, and explicit entities (including an empty list)
   suppress the default. Poll question/description and guest-query results

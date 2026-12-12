@@ -29,7 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
-- Telegram error responses with unknown or malformed `parameters`\n  now retain the classified `ApiError` instead of failing JSON\n  decoding; known retry/migrate parameters keep their semantics.\n
+- Telegram error responses with unknown or malformed `parameters`
+  now retain the classified `ApiError` instead of failing JSON
+  decoding; known retry/migrate parameters keep their semantics.
+
 - The axum webhook handler no longer acknowledges updates it cannot decode:
   a malformed update with exactly one trustworthy `update_id` is delivered
   as `UpdateKind::Malformed` (mirroring polling quarantine), and bodies

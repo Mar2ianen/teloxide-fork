@@ -138,7 +138,7 @@ pub struct RegisterClientRequest {
     pub confidential: bool,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize)]
 pub struct RegisteredClient {
     pub client_id: String,
     /// Plaintext secret, returned exactly once (confidential clients only).

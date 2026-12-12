@@ -404,26 +404,43 @@ async fn forgetting_unpolled_stream_keeps_the_initial_drop_and_allows_recreation
 }
 
 #[tokio::test]
-async fn max_whole_seconds_is_sent_on_the_wire() {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let addr = listener.local_addr().unwrap();
-    let timeout = Duration::new(u64::from(u32::MAX), 999_999_999);
-    let mut polling = Polling::builder(
-        Bot::new("123:offline").set_api_url(format!("http://{addr}").parse().unwrap()),
-    )
-    .timeout(timeout)
-    .build();
-    let max = Exchange { expected_timeout: Some(u32::MAX), ..Exchange::new(0, &[71]) };
+async fn configured_timeout_uses_whole_seconds_on_the_wire() {
+    // The limit here is local representation, not a Telegram server limit.
+    let cases = [
+        ("zero", Duration::ZERO, 0),
+        ("subsecond", Duration::from_millis(999), 0),
+        ("fractional", Duration::new(1, 999_999_999), 1),
+        ("maximum with nanos", Duration::new(u64::from(u32::MAX), 999_999_999), u32::MAX),
+    ];
+    for (name, timeout, expected) in cases {
+        for direct_assignment in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let addr = listener.local_addr().unwrap();
+            let builder = Polling::builder(
+                Bot::new("123:offline").set_api_url(format!("http://{addr}").parse().unwrap()),
+            );
+            let mut polling = if direct_assignment {
+                let mut builder = builder;
+                builder.timeout = Some(timeout);
+                builder.build()
+            } else {
+                builder.timeout(timeout).build()
+            };
+            let request = Exchange { expected_timeout: Some(expected), ..Exchange::new(0, &[71]) };
 
-    tokio::time::timeout(Duration::from_secs(10), async {
-        tokio::join!(serve(listener, vec![max, Exchange::graceful(72, &[])]), async {
-            let stop = polling.stop_token();
-            let mut stream = Box::pin(polling.as_stream());
-            assert_eq!(stream.next().await.unwrap().unwrap().id.0, 71);
-            stop.stop();
-            assert!(stream.next().await.is_none());
-        });
-    })
-    .await
-    .expect("scripted request sequence completes");
+            tokio::time::timeout(Duration::from_secs(10), async {
+                tokio::join!(serve(listener, vec![request, Exchange::graceful(72, &[])]), async {
+                    let stop = polling.stop_token();
+                    let mut stream = Box::pin(polling.as_stream());
+                    assert_eq!(stream.next().await.unwrap().unwrap().id.0, 71);
+                    stop.stop();
+                    assert!(stream.next().await.is_none());
+                });
+            })
+            .await
+            .unwrap_or_else(|_| {
+                panic!("timeout case {name}, direct assignment: {direct_assignment}")
+            });
+        }
+    }
 }

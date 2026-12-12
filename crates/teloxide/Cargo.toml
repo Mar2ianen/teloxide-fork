@@ -150,7 +150,7 @@ jiff = { version = "0.2", optional = true }
 [dev-dependencies]
 # Serializer/sqlx crates moved to teloxide-storage; tests still use them directly.
 serde_cbor = "0.11"
-sqlx = { version = "0.8.1", default-features = false, features = ["sqlite", "postgres", "runtime-tokio-native-tls"] }
+sqlx = { version = "0.9", default-features = false, features = ["sqlite", "postgres", "runtime-tokio", "tls-native-tls"] }
 rand = { version = "0.9.2", default-features = false, features = [
     "thread_rng",
 ] }

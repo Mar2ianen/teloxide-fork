@@ -57,26 +57,26 @@ pub enum InlineQueryResult {
 impl InlineQueryResult {
     pub(crate) fn input_message_content_ref(&self) -> Option<&InputMessageContent> {
         match self {
-            Self::CachedAudio(value) => value.input_message_content.as_ref(),
-            Self::CachedDocument(value) => value.input_message_content.as_ref(),
-            Self::CachedGif(value) => value.input_message_content.as_ref(),
-            Self::CachedMpeg4Gif(value) => value.input_message_content.as_ref(),
-            Self::CachedPhoto(value) => value.input_message_content.as_ref(),
-            Self::CachedSticker(value) => value.input_message_content.as_ref(),
-            Self::CachedVideo(value) => value.input_message_content.as_ref(),
-            Self::CachedVoice(value) => value.input_message_content.as_ref(),
+            Self::CachedAudio(value) => value.input_message_content.as_deref(),
+            Self::CachedDocument(value) => value.input_message_content.as_deref(),
+            Self::CachedGif(value) => value.input_message_content.as_deref(),
+            Self::CachedMpeg4Gif(value) => value.input_message_content.as_deref(),
+            Self::CachedPhoto(value) => value.input_message_content.as_deref(),
+            Self::CachedSticker(value) => value.input_message_content.as_deref(),
+            Self::CachedVideo(value) => value.input_message_content.as_deref(),
+            Self::CachedVoice(value) => value.input_message_content.as_deref(),
             Self::Article(value) => Some(&value.input_message_content),
-            Self::Audio(value) => value.input_message_content.as_ref(),
-            Self::Contact(value) => value.input_message_content.as_ref(),
+            Self::Audio(value) => value.input_message_content.as_deref(),
+            Self::Contact(value) => value.input_message_content.as_deref(),
             Self::Game(_) => None,
-            Self::Document(value) => value.input_message_content.as_ref(),
-            Self::Gif(value) => value.input_message_content.as_ref(),
-            Self::Location(value) => value.input_message_content.as_ref(),
-            Self::Mpeg4Gif(value) => value.input_message_content.as_ref(),
-            Self::Photo(value) => value.input_message_content.as_ref(),
-            Self::Venue(value) => value.input_message_content.as_ref(),
-            Self::Video(value) => value.input_message_content.as_ref(),
-            Self::Voice(value) => value.input_message_content.as_ref(),
+            Self::Document(value) => value.input_message_content.as_deref(),
+            Self::Gif(value) => value.input_message_content.as_deref(),
+            Self::Location(value) => value.input_message_content.as_deref(),
+            Self::Mpeg4Gif(value) => value.input_message_content.as_deref(),
+            Self::Photo(value) => value.input_message_content.as_deref(),
+            Self::Venue(value) => value.input_message_content.as_deref(),
+            Self::Video(value) => value.input_message_content.as_deref(),
+            Self::Voice(value) => value.input_message_content.as_deref(),
         }
     }
 }
@@ -84,50 +84,194 @@ impl InlineQueryResult {
 impl InputFileLike for InlineQueryResult {
     fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::CachedAudio(v) => v.input_message_content.copy_into(into),
-            Self::CachedDocument(v) => v.input_message_content.copy_into(into),
-            Self::CachedGif(v) => v.input_message_content.copy_into(into),
-            Self::CachedMpeg4Gif(v) => v.input_message_content.copy_into(into),
-            Self::CachedPhoto(v) => v.input_message_content.copy_into(into),
-            Self::CachedSticker(v) => v.input_message_content.copy_into(into),
-            Self::CachedVideo(v) => v.input_message_content.copy_into(into),
-            Self::CachedVoice(v) => v.input_message_content.copy_into(into),
+            Self::CachedAudio(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::CachedDocument(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::CachedGif(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::CachedMpeg4Gif(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::CachedPhoto(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::CachedSticker(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::CachedVideo(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::CachedVoice(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
             Self::Article(v) => v.input_message_content.copy_into(into),
-            Self::Audio(v) => v.input_message_content.copy_into(into),
-            Self::Contact(v) => v.input_message_content.copy_into(into),
-            Self::Document(v) => v.input_message_content.copy_into(into),
-            Self::Gif(v) => v.input_message_content.copy_into(into),
-            Self::Location(v) => v.input_message_content.copy_into(into),
-            Self::Mpeg4Gif(v) => v.input_message_content.copy_into(into),
-            Self::Photo(v) => v.input_message_content.copy_into(into),
-            Self::Venue(v) => v.input_message_content.copy_into(into),
-            Self::Video(v) => v.input_message_content.copy_into(into),
-            Self::Voice(v) => v.input_message_content.copy_into(into),
+            Self::Audio(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Contact(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Document(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Gif(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Location(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Mpeg4Gif(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Photo(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Venue(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Video(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
+            Self::Voice(v) => {
+                if let Some(c) = &v.input_message_content {
+                    c.copy_into(into)
+                }
+            }
             Self::Game(_) => {}
         }
     }
 
     fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::CachedAudio(v) => v.input_message_content.move_into(into),
-            Self::CachedDocument(v) => v.input_message_content.move_into(into),
-            Self::CachedGif(v) => v.input_message_content.move_into(into),
-            Self::CachedMpeg4Gif(v) => v.input_message_content.move_into(into),
-            Self::CachedPhoto(v) => v.input_message_content.move_into(into),
-            Self::CachedSticker(v) => v.input_message_content.move_into(into),
-            Self::CachedVideo(v) => v.input_message_content.move_into(into),
-            Self::CachedVoice(v) => v.input_message_content.move_into(into),
+            Self::CachedAudio(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::CachedDocument(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::CachedGif(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::CachedMpeg4Gif(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::CachedPhoto(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::CachedSticker(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::CachedVideo(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::CachedVoice(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
             Self::Article(v) => v.input_message_content.move_into(into),
-            Self::Audio(v) => v.input_message_content.move_into(into),
-            Self::Contact(v) => v.input_message_content.move_into(into),
-            Self::Document(v) => v.input_message_content.move_into(into),
-            Self::Gif(v) => v.input_message_content.move_into(into),
-            Self::Location(v) => v.input_message_content.move_into(into),
-            Self::Mpeg4Gif(v) => v.input_message_content.move_into(into),
-            Self::Photo(v) => v.input_message_content.move_into(into),
-            Self::Venue(v) => v.input_message_content.move_into(into),
-            Self::Video(v) => v.input_message_content.move_into(into),
-            Self::Voice(v) => v.input_message_content.move_into(into),
+            Self::Audio(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Contact(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Document(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Gif(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Location(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Mpeg4Gif(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Photo(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Venue(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Video(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
+            Self::Voice(v) => {
+                if let Some(c) = &mut v.input_message_content {
+                    c.move_into(into)
+                }
+            }
             Self::Game(_) => {}
         }
     }
@@ -406,18 +550,20 @@ mod tests {
             caption: Some(String::from("caption")),
             parse_mode: Some(ParseMode::Html),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
             caption_entities: None,
         });
 
@@ -462,18 +608,20 @@ mod tests {
             caption: Some(String::from("caption")),
             parse_mode: Some(ParseMode::Html),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
             caption_entities: None,
             performer: Some(String::from("performer")),
             audio_duration: Some(Seconds::from_seconds(1)),
@@ -519,18 +667,20 @@ mod tests {
             caption: Some(String::from("caption")),
             parse_mode: Some(ParseMode::Html),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
             caption_entities: None,
         });
 
@@ -580,18 +730,20 @@ mod tests {
             mime_type: Mime::from_str("application/pdf").unwrap(),
             description: Some(String::from("description")),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
             thumbnail_url: Some(reqwest::Url::parse("http://thumb_url/").unwrap()),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
@@ -638,18 +790,20 @@ mod tests {
             caption_entities: None,
             show_caption_above_media: false,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
         });
 
         let expected_json = r#"{"type":"gif","id":"id","gif_file_id":"gif_file_id","title":"title","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","parse_mode":"MarkdownV2","link_preview_options":{"is_disabled":true}}}"#;
@@ -703,18 +857,20 @@ mod tests {
             caption_entities: None,
             show_caption_above_media: false,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
         });
 
         let expected_json = r#"{"type":"gif","id":"id","gif_url":"http://gif_url/","gif_width":1,"gif_height":1,"gif_duration":1,"thumbnail_url":"http://thumb_url/","title":"title","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","parse_mode":"MarkdownV2","link_preview_options":{"is_disabled":true}}}"#;
@@ -758,18 +914,20 @@ mod tests {
             caption_entities: None,
             show_caption_above_media: false,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
         });
 
         let expected_json = r#"{"type":"mpeg4_gif","id":"id","mpeg4_file_id":"mpeg4_file_id","title":"title","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","parse_mode":"MarkdownV2","link_preview_options":{"is_disabled":true}}}"#;
@@ -823,18 +981,20 @@ mod tests {
             caption_entities: None,
             show_caption_above_media: false,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
         });
 
         let expected_json = r#"{"type":"mpeg4_gif","id":"id","mpeg4_url":"http://mpeg4_url/","mpeg4_width":1,"mpeg4_height":1,"mpeg4_duration":1,"thumbnail_url":"http://thumb_url/","title":"title","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","parse_mode":"MarkdownV2","link_preview_options":{"is_disabled":true}}}"#;
@@ -880,18 +1040,20 @@ mod tests {
             caption_entities: None,
             show_caption_above_media: false,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
         });
 
         let expected_json = r#"{"type":"photo","id":"id","photo_file_id":"photo_file_id","title":"title","description":"description","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","parse_mode":"MarkdownV2","link_preview_options":{"is_disabled":true}}}"#;
@@ -943,18 +1105,20 @@ mod tests {
             caption_entities: None,
             show_caption_above_media: false,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                parse_mode: Some(ParseMode::MarkdownV2),
-                entities: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    entities: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
         });
 
         let expected_json = r#"{"type":"photo","id":"id","photo_url":"http://photo_url/","thumbnail_url":"http://thumb_url/","photo_width":1,"photo_height":1,"title":"title","description":"description","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","parse_mode":"MarkdownV2","link_preview_options":{"is_disabled":true}}}"#;
@@ -988,18 +1152,20 @@ mod tests {
             id: String::from("id"),
             sticker_file_id: "sticker_file_id".into(),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                entities: None,
-                parse_mode: Some(ParseMode::MarkdownV2),
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    entities: None,
+                    parse_mode: Some(ParseMode::MarkdownV2),
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
         });
 
         let expected_json = r#"{"type":"sticker","id":"id","sticker_file_id":"sticker_file_id","reply_markup":{"inline_keyboard":[]},"input_message_content":{"message_text":"message_text","parse_mode":"MarkdownV2","link_preview_options":{"is_disabled":true}}}"#;
@@ -1046,7 +1212,7 @@ mod tests {
             caption_entities: None,
             show_caption_above_media: false,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Location(
+            input_message_content: Some(Box::new(InputMessageContent::Location(
                 InputMessageContentLocation {
                     latitude: 1.0,
                     longitude: 1.0,
@@ -1055,7 +1221,7 @@ mod tests {
                     heading: None,
                     proximity_alert_radius: None,
                 },
-            )),
+            ))),
         });
 
         let expected_json = r#"{"type":"video","id":"id","video_file_id":"video_file_id","title":"title","description":"description","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"latitude":1.0,"longitude":1.0}}"#;
@@ -1111,7 +1277,7 @@ mod tests {
             video_duration: Some(Seconds::from_seconds(1)),
             description: Some(String::from("description")),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Location(
+            input_message_content: Some(Box::new(InputMessageContent::Location(
                 InputMessageContentLocation {
                     latitude: 1.0,
                     longitude: 1.0,
@@ -1120,7 +1286,7 @@ mod tests {
                     heading: None,
                     proximity_alert_radius: None,
                 },
-            )),
+            ))),
         });
 
         let expected_json = r#"{"type":"video","id":"id","video_url":"http://video_url/","mime_type":"video/mp4","thumbnail_url":"http://thumb_url/","title":"title","caption":"caption","parse_mode":"HTML","video_width":1,"video_height":1,"video_duration":1,"description":"description","reply_markup":{"inline_keyboard":[]},"input_message_content":{"latitude":1.0,"longitude":1.0}}"#;
@@ -1163,7 +1329,7 @@ mod tests {
             parse_mode: Some(ParseMode::Html),
             caption_entities: None,
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Location(
+            input_message_content: Some(Box::new(InputMessageContent::Location(
                 InputMessageContentLocation {
                     latitude: 1.0,
                     longitude: 1.0,
@@ -1172,7 +1338,7 @@ mod tests {
                     heading: None,
                     proximity_alert_radius: None,
                 },
-            )),
+            ))),
         });
 
         let expected_json = r#"{"type":"voice","id":"id","voice_file_id":"voice_file_id","title":"title","caption":"caption","parse_mode":"HTML","reply_markup":{"inline_keyboard":[]},"input_message_content":{"latitude":1.0,"longitude":1.0}}"#;
@@ -1217,7 +1383,7 @@ mod tests {
             caption_entities: None,
             voice_duration: Some(Seconds::from_seconds(1)),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Location(
+            input_message_content: Some(Box::new(InputMessageContent::Location(
                 InputMessageContentLocation {
                     latitude: 1.0,
                     longitude: 1.0,
@@ -1226,7 +1392,7 @@ mod tests {
                     heading: None,
                     proximity_alert_radius: None,
                 },
-            )),
+            ))),
         });
 
         let expected_json = r#"{"type":"voice","id":"id","voice_url":"http://voice_url/","title":"title","caption":"caption","parse_mode":"HTML","voice_duration":1,"reply_markup":{"inline_keyboard":[]},"input_message_content":{"latitude":1.0,"longitude":1.0}}"#;
@@ -1335,18 +1501,20 @@ mod tests {
             last_name: Some(String::from("last_name")),
             vcard: Some(String::from("vcard")),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                entities: None,
-                parse_mode: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    entities: None,
+                    parse_mode: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
             thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
@@ -1431,18 +1599,20 @@ mod tests {
             heading: Some(1),
             proximity_alert_radius: Some(1),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                entities: None,
-                parse_mode: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    entities: None,
+                    parse_mode: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
             thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),
@@ -1496,18 +1666,20 @@ mod tests {
             google_place_id: Some(String::from("google_place_id")),
             google_place_type: Some(String::from("google_place_type")),
             reply_markup: Some(InlineKeyboardMarkup::default()),
-            input_message_content: Some(InputMessageContent::Text(InputMessageContentText {
-                message_text: String::from("message_text"),
-                entities: None,
-                parse_mode: None,
-                link_preview_options: Some(LinkPreviewOptions {
-                    is_disabled: true,
-                    url: None,
-                    prefer_small_media: false,
-                    prefer_large_media: false,
-                    show_above_text: false,
-                }),
-            })),
+            input_message_content: Some(Box::new(InputMessageContent::Text(
+                InputMessageContentText {
+                    message_text: String::from("message_text"),
+                    entities: None,
+                    parse_mode: None,
+                    link_preview_options: Some(LinkPreviewOptions {
+                        is_disabled: true,
+                        url: None,
+                        prefer_small_media: false,
+                        prefer_large_media: false,
+                        show_above_text: false,
+                    }),
+                },
+            ))),
             thumbnail_url: Some(Url::parse("http://thumb_url/").unwrap()),
             thumbnail_width: Some(1),
             thumbnail_height: Some(1),

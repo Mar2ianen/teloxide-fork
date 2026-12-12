@@ -137,7 +137,7 @@ futures = "0.3.15"
 pin-project = "1.0"
 either = "1.9.0"
 
-teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false }
+teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false, features = ["dialogue"] }
 axum = { version = "0.8.0", optional = true }
 tower = { version = "0.5.0", optional = true }
 tower-http = { version = "0.6.2", features = ["trace"], optional = true }

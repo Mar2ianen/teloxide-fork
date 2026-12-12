@@ -51,7 +51,11 @@ postgres-storage-rustls = ["dep:sqlx", "sqlx?/postgres", "sqlx?/runtime-tokio",
     "sqlx?/tls-rustls"]
 redis-storage = ["deadpool-redis"]
 # Opt-in atomic conditional dialogue initialization.
-atomic-dialogue-storage = []
+# Legacy dialogue API (Storage/AtomicStorage traits + legacy backends).
+# Optional so V2-only consumers do not pull teloxide-core; the teloxide
+# facade enables it unconditionally to preserve its public dialogue API.
+dialogue = ["dep:teloxide-core"]
+atomic-dialogue-storage = ["dialogue"]
 turso-storage = ["dep:turso", "dep:roaring"]
 
 cbor-serializer = ["serde_cbor"]
@@ -59,6 +63,7 @@ bincode-serializer = ["bincode"]
 
 # All optional backends (mirrors the storage subset of teloxide's `full`).
 full = [
+    "dialogue",
     "sqlite-storage-nativetls",
     "postgres-storage-nativetls",
     "redis-storage",
@@ -68,7 +73,7 @@ full = [
 ]
 
 [dependencies]
-teloxide-core = { path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+teloxide-core = { path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false, optional = true }
 
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"

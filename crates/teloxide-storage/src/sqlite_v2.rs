@@ -20,7 +20,7 @@ use sqlx::{
 };
 
 use crate::{
-    sqlite_storage::sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
+    sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
         add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
         InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,

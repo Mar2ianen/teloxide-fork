@@ -15,9 +15,7 @@ use std::{
 use teloxide_core::types::ChatId;
 use thiserror::Error;
 
-#[path = "sqlite_path_policy.rs"]
-pub(crate) mod sqlite_path_policy;
-use sqlite_path_policy::{classify_sqlite_path, SqlitePathKind};
+use crate::sqlite_path_policy::{classify_sqlite_path, SqlitePathKind};
 
 /// A persistent dialogue storage based on [SQLite](https://www.sqlite.org/).
 pub struct SqliteStorage<S> {

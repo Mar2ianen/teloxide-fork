@@ -1,6 +1,7 @@
 //! Storage backends and contracts for teloxide dialogues and applications.
 //!
-//! This crate owns the dialogue [`Storage`]/[`AtomicStorage`] traits and
+//! With the `dialogue` feature this crate owns the dialogue
+//! `Storage`/`AtomicStorage` traits and
 //! their InMem/SQLite/PostgreSQL/Redis implementations, extracted
 //! mechanically from `teloxide::dispatching::dialogue` — the `teloxide`
 //! crate re-exports these types so existing paths and persisted formats
@@ -10,14 +11,22 @@
 pub mod serializer;
 pub mod v2;
 
+#[cfg(feature = "dialogue")]
 mod in_mem_storage;
+#[cfg(feature = "dialogue")]
 mod trace_storage;
 
-#[cfg(feature = "redis-storage")]
+#[cfg(all(feature = "redis-storage", feature = "dialogue"))]
 mod redis_storage;
 
-#[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
+#[cfg(all(
+    any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"),
+    feature = "dialogue"
+))]
 mod sqlite_storage;
+
+#[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
+mod sqlite_path_policy;
 
 #[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
 mod sqlite_v2;
@@ -37,7 +46,10 @@ mod redis_v2;
 #[cfg(feature = "redis-storage")]
 pub use redis_v2::RedisKvStorage;
 
-#[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
+#[cfg(all(
+    any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"),
+    feature = "dialogue"
+))]
 mod postgres_storage;
 
 #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
@@ -46,26 +58,37 @@ mod postgres_v2;
 #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
 pub use postgres_v2::PostgresKvStorage;
 
+#[cfg(feature = "dialogue")]
 use futures::future::BoxFuture;
+#[cfg(feature = "dialogue")]
 use teloxide_core::types::ChatId;
 
+#[cfg(feature = "dialogue")]
 pub use self::{
     in_mem_storage::{InMemStorage, InMemStorageError},
     trace_storage::TraceStorage,
 };
 
-#[cfg(feature = "redis-storage")]
+#[cfg(all(feature = "redis-storage", feature = "dialogue"))]
 pub use redis_storage::{RedisStorage, RedisStorageError};
 pub use serializer::Serializer;
+#[cfg(feature = "dialogue")]
 use std::sync::Arc;
 
-#[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
+#[cfg(all(
+    any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"),
+    feature = "dialogue"
+))]
 pub use sqlite_storage::{SqliteStorage, SqliteStorageError};
 
-#[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
+#[cfg(all(
+    any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"),
+    feature = "dialogue"
+))]
 pub use postgres_storage::{PostgresStorage, PostgresStorageError};
 
 /// A storage with an erased error type.
+#[cfg(feature = "dialogue")]
 pub type ErasedStorage<D> =
     dyn Storage<D, Error = Box<dyn std::error::Error + Send + Sync>> + Send + Sync;
 
@@ -86,6 +109,7 @@ pub type ErasedStorage<D> =
 /// [`InMemStorage`]: crate::InMemStorage
 /// [`RedisStorage`]: crate::RedisStorage
 /// [`SqliteStorage`]: crate::SqliteStorage
+#[cfg(feature = "dialogue")]
 pub trait Storage<D> {
     type Error;
 
@@ -286,7 +310,7 @@ pub enum DialogueRecovery<D> {
 /// indivisible operation on the storage key, including across independent
 /// connections to the same backend. A default read-then-write implementation
 /// would violate this contract and is deliberately not provided.
-#[cfg(feature = "atomic-dialogue-storage")]
+#[cfg(all(feature = "dialogue", feature = "atomic-dialogue-storage"))]
 pub trait AtomicStorage<D>: Storage<D> {
     /// Inserts `dialogue` only if no value is stored for `chat_id`.
     ///
@@ -317,12 +341,14 @@ pub trait AtomicStorage<D>: Storage<D> {
 }
 
 /// A storage with an erased error type and atomic conditional insertion.
-#[cfg(feature = "atomic-dialogue-storage")]
+#[cfg(all(feature = "dialogue", feature = "atomic-dialogue-storage"))]
 pub type ErasedAtomicStorage<D> =
     dyn AtomicStorage<D, Error = Box<dyn std::error::Error + Send + Sync>> + Send + Sync;
 
+#[cfg(feature = "dialogue")]
 struct Eraser<S>(Arc<S>);
 
+#[cfg(feature = "dialogue")]
 impl<D, S> Storage<D> for Eraser<S>
 where
     S: Storage<D> + Send + Sync + 'static,
@@ -425,7 +451,7 @@ where
     }
 }
 
-#[cfg(feature = "atomic-dialogue-storage")]
+#[cfg(all(feature = "dialogue", feature = "atomic-dialogue-storage"))]
 impl<D, S> AtomicStorage<D> for Eraser<S>
 where
     S: AtomicStorage<D> + Send + Sync + 'static,
@@ -448,7 +474,7 @@ where
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "dialogue"))]
 mod tests {
     use super::*;
 

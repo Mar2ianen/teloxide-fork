@@ -29,7 +29,7 @@ fn remote(name: &str) -> InputFile {
 }
 
 fn caption() -> RichBlockCaption {
-    RichBlockCaption { text: text("cap"), credit: Some(text("me")) }
+    RichBlockCaption { text: text("cap"), credit: Some(Box::new(text("me"))) }
 }
 
 fn paragraph(value: &str) -> InputRichBlock {
@@ -88,7 +88,7 @@ fn all_blocks() -> Vec<InputRichBlock> {
         }),
         InputRichBlock::Table(InputRichBlockTable {
             cells: vec![vec![RichBlockTableCell {
-                text: Some(text("cell")),
+                text: Some(Box::new(text("cell"))),
                 is_header: Some(true),
                 colspan: Some(2),
                 rowspan: None,

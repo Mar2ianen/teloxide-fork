@@ -90,9 +90,10 @@ the candidate from the immutable Git tag and document its exact revision.
 Publish only from the tagged release commit, in dependency order. The
 `cargo publish --dry-run` checks validate packages without uploading them.
 Once the release tags are in place, publish `teloxide-core`, then
-`teloxide-macros`, waiting for each dependency to become available on crates.io.
+`teloxide-macros`, then `teloxide-storage`, waiting for each dependency to
+become available on crates.io.
 Then dry-run and publish `teloxide`. Its manifest must contain versioned
-dependencies for the candidate core and macros packages.
+dependencies for the candidate core, macros and storage packages.
 
 Publish the GitHub release as a prerelease with the changelog entry for each
 package in that release and links to matching crates.io versions when

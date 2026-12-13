@@ -13,7 +13,7 @@ use serde::{de::DeserializeOwned, Deserialize};
 use crate::{
     net::TelegramResponse,
     requests::ResponseResult,
-    types::{False, QuarantinedUpdate, ResponseParameters, True},
+    types::{ChatId, False, QuarantinedUpdate, ResponseParameters, Seconds, True},
     ApiError, RequestError,
 };
 
@@ -200,10 +200,7 @@ fn deserialize_update_response(
             ));
         };
         let error = serde_json::from_str::<ApiError>(description.get())?;
-        let parameters = response
-            .parameters
-            .map(|raw| serde_json::from_str::<ResponseParameters>(raw.get()))
-            .transpose()?;
+        let parameters = project_error_parameters(response.parameters);
         return Ok(TelegramResponse::Err { ok: False, error, response_parameters: parameters });
     }
 
@@ -235,7 +232,55 @@ fn deserialize_telegram_response<T>(text: &str) -> serde_json::Result<TelegramRe
 where
     T: DeserializeOwned,
 {
-    serde_json::from_str::<TelegramResponse<T>>(text)
+    // Preserve the existing success path and all previously decoded error
+    // cases. Only a failed ordinary decode can enter the tolerant error path.
+    serde_json::from_str::<TelegramResponse<T>>(text).or_else(|original_error| {
+        #[derive(Deserialize)]
+        struct RawError<'a> {
+            ok: False,
+            description: ApiError,
+            #[serde(borrow)]
+            parameters: Option<&'a serde_json::value::RawValue>,
+        }
+
+        let raw = serde_json::from_str::<RawError<'_>>(text).map_err(|_| original_error)?;
+        Ok(TelegramResponse::Err {
+            ok: raw.ok,
+            error: raw.description,
+            response_parameters: project_error_parameters(raw.parameters),
+        })
+    })
+}
+
+fn project_error_parameters(
+    raw: Option<&serde_json::value::RawValue>,
+) -> Option<ResponseParameters> {
+    #[derive(Deserialize)]
+    struct Known<'a> {
+        #[serde(borrow)]
+        retry_after: Option<&'a serde_json::value::RawValue>,
+        #[serde(borrow)]
+        migrate_to_chat_id: Option<&'a serde_json::value::RawValue>,
+    }
+
+    // Keep the original strict shape first. On future/malformed shapes,
+    // borrow known fields separately, so a valid fallback parameter survives
+    // even when an unknown field is outside serde_json::Value's number range.
+    let raw = raw?.get();
+    if let Ok(known) = serde_json::from_str::<ResponseParameters>(raw) {
+        return Some(known);
+    }
+    let known = serde_json::from_str::<Known<'_>>(raw).ok()?;
+    known
+        .retry_after
+        .and_then(|seconds| serde_json::from_str::<Seconds>(seconds.get()).ok())
+        .map(ResponseParameters::RetryAfter)
+        .or_else(|| {
+            known
+                .migrate_to_chat_id
+                .and_then(|chat| serde_json::from_str::<ChatId>(chat.get()).ok())
+                .map(ResponseParameters::MigrateToChatId)
+        })
 }
 
 #[cfg(test)]
@@ -651,5 +696,95 @@ mod tests {
         }
 
         json
+    }
+
+    /// Unknown/malformed `parameters` must never reject an otherwise
+    /// valid Telegram error envelope, on either decode path (#223).
+    /// The same matrix runs through ordinary (`True`) and `getUpdates`
+    /// (`Vec<Update>`) responses and must classify identically.
+    #[test]
+    fn unknown_and_malformed_parameters_keep_api_error_on_both_paths() {
+        let api = || RequestError::Api(ApiError::Unknown("api error".to_owned()));
+        let cases: Vec<(&str, RequestError)> = vec![
+            // Unknown-only and empty parameters retain the ApiError.
+            (r#"{"some_future_param":123}"#, api()),
+            (r#"{"some_future_param":1e1000}"#, api()),
+            (r#"{"retry_after":1,"retry_after":2}"#, api()),
+            (r#"{"retry_after":1e1000}"#, api()),
+            (r#"{}"#, api()),
+            (r#"null"#, api()),
+            // Non-object parameters are ignored, not a decode failure.
+            (r#"false"#, api()),
+            (r#""retry_after""#, api()),
+            (r#"[1,2]"#, api()),
+            // Malformed known values are ignored independently.
+            (r#"{"retry_after":"abc"}"#, api()),
+            (r#"{"retry_after":-5}"#, api()),
+            (r#"{"migrate_to_chat_id":{"nested":1}}"#, api()),
+            // Unknown keys alongside known ones do not disturb them.
+            (
+                r#"{"retry_after":30,"future":1e1000}"#,
+                RequestError::RetryAfter(Seconds::from_seconds(30)),
+            ),
+            (
+                r#"{"migrate_to_chat_id":777,"future":true}"#,
+                RequestError::MigrateToChatId(ChatId(777)),
+            ),
+            // Malformed retry_after falls through to a valid migrate.
+            (
+                r#"{"retry_after":1e1000,"migrate_to_chat_id":777}"#,
+                RequestError::MigrateToChatId(ChatId(777)),
+            ),
+            // Both known and valid: documented precedence is RetryAfter.
+            (
+                r#"{"migrate_to_chat_id":777,"retry_after":30}"#,
+                RequestError::RetryAfter(Seconds::from_seconds(30)),
+            ),
+            // Zero retry_after is a valid known parameter.
+            (r#"{"retry_after":0}"#, RequestError::RetryAfter(Seconds::from_seconds(0))),
+        ];
+        fn assert_same_error<T: std::fmt::Debug>(
+            actual: Result<T, RequestError>,
+            expected: &RequestError,
+            label: &str,
+        ) {
+            match (&actual, expected) {
+                (Err(RequestError::Api(a)), RequestError::Api(e)) => assert_eq!(a, e, "{label}"),
+                (Err(RequestError::RetryAfter(a)), RequestError::RetryAfter(e)) => {
+                    assert_eq!(a, e, "{label}")
+                }
+                (Err(RequestError::MigrateToChatId(a)), RequestError::MigrateToChatId(e)) => {
+                    assert_eq!(a, e, "{label}")
+                }
+                _ => panic!("{label}: unexpected result {actual:?}"),
+            }
+        }
+        for (parameters, expected) in cases {
+            let json =
+                format!(r#"{{"ok":false,"description":"api error","parameters":{parameters}}}"#);
+            assert_same_error(
+                deserialize_response::<True>(json.clone()),
+                &expected,
+                &format!("ordinary path: {json}"),
+            );
+            assert_same_error(
+                deserialize_response::<Vec<Update>>(json.clone()),
+                &expected,
+                &format!("getUpdates path: {json}"),
+            );
+        }
+        // Absent parameters entirely (both paths).
+        let json = r#"{"ok":false,"description":"api error"}"#.to_owned();
+        let api = api();
+        assert_same_error(
+            deserialize_response::<True>(json.clone()),
+            &api,
+            "ordinary path: absent parameters",
+        );
+        assert_same_error(
+            deserialize_response::<Vec<Update>>(json),
+            &api,
+            "getUpdates path: absent parameters",
+        );
     }
 }

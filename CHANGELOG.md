@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Traverse multipart media files without allocating a temporary collection;
+  the order and identity of attachment fields are unchanged.
+
 - Bound the renderer's shared blockquote newline index to the last quote.
 - Format DateTime tags without temporary timestamp strings.
 - `PostgresStorage` dialogue lookup now borrows the pool instead of
@@ -133,6 +136,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- Keep Telegram API errors with unknown response parameters on both response paths.
+- Release the throttle queue-full timestamp lock before invoking the callback factory.
 
 - Do not panic on an overflowing renderer entity range or a zero mention ID.
 - LLM time-marker recovery preserves UTF-8 boundaries and makes progress.

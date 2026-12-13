@@ -243,6 +243,11 @@ where
             parameters: Option<&'a serde_json::value::RawValue>,
         }
 
+        // Serde structs also accept positional sequences. Do not invent a
+        // new Telegram response envelope from an array.
+        if !text.trim_start().starts_with('{') {
+            return Err(original_error);
+        }
         let raw = serde_json::from_str::<RawError<'_>>(text).map_err(|_| original_error)?;
         Ok(TelegramResponse::Err {
             ok: raw.ok,
@@ -269,6 +274,10 @@ fn project_error_parameters(
     let raw = raw?.get();
     if let Ok(known) = serde_json::from_str::<ResponseParameters>(raw) {
         return Some(known);
+    }
+    // The fallback recognizes only named fields, not positional sequences.
+    if !raw.starts_with('{') {
+        return None;
     }
     let known = serde_json::from_str::<Known<'_>>(raw).ok()?;
     known

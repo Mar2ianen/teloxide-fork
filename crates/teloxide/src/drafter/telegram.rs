@@ -2577,11 +2577,13 @@ mod tests {
         assert_eq!(backend.pending_cleanup_message_ids.front(), Some(&MessageId(7)));
     }
 
+    type PreviewSetterCase<Options> = (&'static str, fn(Options));
+
     #[test]
     fn ordinary_preview_edit_setters_reject_business_options() {
         let options = TelegramEditOptions::default()
             .business_connection_id(BusinessConnectionId("fixture".to_owned()));
-        let constructors: [(&str, fn(TelegramEditOptions)); 4] = [
+        let constructors: [PreviewSetterCase<TelegramEditOptions>; 4] = [
             ("status then text", |opts| {
                 let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
             }),
@@ -2609,7 +2611,7 @@ mod tests {
 
     #[test]
     fn ordinary_preview_send_setters_reject_nonordinary_options() {
-        let constructors: [(&str, fn(TelegramSendOptions)); 6] = [
+        let constructors: [PreviewSetterCase<TelegramSendOptions>; 6] = [
             ("text shared options", |opts| {
                 let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
             }),

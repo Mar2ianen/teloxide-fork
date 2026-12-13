@@ -2751,3 +2751,34 @@ async fn compat_full_backlog_cancelled_during_freeze_still_reports_after_thaw() 
     assert_eq!(fires[0].1, 2, "pending = capacity: {fires:?}");
     assert!(fires[0].0 >= freeze, "callback только после thaw: {fires:?}");
 }
+
+#[tokio::test]
+async fn queue_full_factory_observes_timestamp_lock_released() {
+    use std::sync::{OnceLock, Weak};
+
+    let state = Arc::<OnceLock<Weak<super::CompatState>>>::default();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let settings = Settings {
+        limits: default_limits(),
+        on_queue_full: {
+            let state = Arc::clone(&state);
+            let calls = Arc::clone(&calls);
+            Box::new(move |_| {
+                // Check in the synchronous factory, not in the future:
+                // the old implementation had already unlocked by poll.
+                let state = state.get().unwrap().upgrade().unwrap();
+                assert!(state.last_queue_full.try_lock().is_ok());
+                calls.fetch_add(1, Ordering::SeqCst);
+                Box::pin(async {})
+            })
+        },
+        retry: true,
+        check_slow_mode: false,
+    };
+    let compat = ThrottleCompat::spawn_with_settings(FakeBot::ok(), settings);
+    assert!(state.set(Arc::downgrade(&compat.state)).is_ok());
+
+    super::notify_queue_full(&compat.state);
+    super::notify_queue_full(&compat.state);
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

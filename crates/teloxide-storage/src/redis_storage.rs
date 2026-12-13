@@ -65,23 +65,14 @@ where
         ChatId(chat_id): ChatId,
     ) -> BoxFuture<'static, Result<(), Self::Error>> {
         Box::pin(async move {
+            // DEL is a single atomic command returning the number of keys
+            // removed: no MULTI/EXEC pipeline or raw reply decoding.
             let mut conn = self.pool.get().await?;
-
-            let deleted_rows_count =
-                redis::pipe().atomic().del(chat_id).query_async(&mut conn).await?;
-
-            if let redis::Value::Array(values) = deleted_rows_count {
-                // False positive
-                #[allow(clippy::collapsible_match)]
-                if let redis::Value::Int(deleted_rows_count) = values[0] {
-                    match deleted_rows_count {
-                        0 => return Err(RedisStorageError::DialogueNotFound),
-                        _ => return Ok(()),
-                    }
-                }
+            let deleted: usize = conn.del(chat_id).await?;
+            if deleted == 0 {
+                return Err(RedisStorageError::DialogueNotFound);
             }
-
-            unreachable!("Must return redis::Value::Bulk(redis::Value::Int(_))");
+            Ok(())
         })
     }
 

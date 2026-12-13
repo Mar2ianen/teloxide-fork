@@ -8,7 +8,10 @@ use crate::Storage;
 /// A dialogue storage wrapper which logs all actions performed on an underlying
 /// storage.
 ///
-/// Reports about any dialogue action via [`log::Level::Trace`].
+/// Reports dialogue actions via [`log::Level::Trace`]. Dropping an unpolled
+/// read, removal, update or conditional insertion does not log the operation.
+/// Reads and removals log attempts when polled; updates and conditional
+/// insertions log outcomes only after successful storage calls.
 pub struct TraceStorage<S> {
     inner: Arc<S>,
 }
@@ -39,8 +42,10 @@ where
     where
         D: Send + 'static,
     {
-        log::trace!("Removing dialogue #{chat_id}");
-        <S as Storage<D>>::remove_dialogue(self.inner.clone(), chat_id)
+        Box::pin(async move {
+            log::trace!("Removing dialogue #{chat_id}");
+            <S as Storage<D>>::remove_dialogue(self.inner.clone(), chat_id).await
+        })
     }
 
     fn update_dialogue(
@@ -65,8 +70,10 @@ where
         self: Arc<Self>,
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
-        log::trace!("Requested a dialogue #{chat_id}");
-        <S as Storage<D>>::get_dialogue(self.inner.clone(), chat_id)
+        Box::pin(async move {
+            log::trace!("Requested a dialogue #{chat_id}");
+            <S as Storage<D>>::get_dialogue(self.inner.clone(), chat_id).await
+        })
     }
 
     fn is_decode_error(&self, error: &Self::Error) -> bool {

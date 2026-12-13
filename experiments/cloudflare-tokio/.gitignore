@@ -7,3 +7,4 @@
 /plain/target/
 /evidence.json
 /sqlite-evidence.json
+/durable-storage-evidence.json

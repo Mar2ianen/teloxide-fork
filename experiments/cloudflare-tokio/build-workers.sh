@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
-bash prepare-teloxide.sh
 tooling=$(cd ../.cloudflare-tooling && pwd)
 export RUSTUP_TOOLCHAIN="${TELORITE_RUST_TOOLCHAIN:-beta-2026-12-05}"
 export WASM_BINDGEN_BIN="${WASM_BINDGEN_BIN:-$tooling/host-target/debug/wasm-bindgen}"

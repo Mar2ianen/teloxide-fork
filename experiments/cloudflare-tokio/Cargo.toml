@@ -10,7 +10,8 @@ resolver = "2"
 
 [dependencies]
 futures-util = { version = "0.3", default-features = false }
-teloxide = { path = "../.cloudflare-tooling/teloxide-overlay/crates/teloxide", default-features = false, features = ["macros"] }
+teloxide = { path = "../../crates/teloxide", default-features = false, features = ["macros", "workers"] }
+teloxide-storage = { path = "../../crates/teloxide-storage", default-features = false, features = ["cloudflare-sqlite-storage"] }
 wasm-bindgen = "=0.2.130"
 dptree = "=0.5.1"
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "multipart"] }
@@ -24,6 +25,7 @@ opt-level = "s"
 
 # Cloudflare's experimental runtime. Do not copy these patches into the root Cargo.toml.
 [patch.crates-io]
+worker = { path = "../.cloudflare-tooling/workers-rs/worker" }
 reqwest = { path = "../.cloudflare-tooling/reqwest-0.13.5" }
 tokio = { git = "https://github.com/guybedford/tokio", rev = "139555e3a8802bd35203a839bfc00898dc9a6118" }
 tokio-macros = { git = "https://github.com/guybedford/tokio", rev = "139555e3a8802bd35203a839bfc00898dc9a6118" }

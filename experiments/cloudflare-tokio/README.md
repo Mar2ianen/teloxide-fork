@@ -2,8 +2,9 @@
 
 This is a non-production Worker using the actual Teloxide facade, Bot,
 Telegram update types, command macro, Rich renderer and dptree. It builds
-against an isolated source overlay, so the root workspace, default native
-TLS and production manifests remain unchanged. The Worker runs single-threaded;
+the workspace crates directly with their opt-in `workers` feature.
+Cloudflare dependency patches stay in this example. Native defaults
+and the root Tokio/Reqwest dependency sources remain unchanged. The Worker runs single-threaded;
 the native runtime control uses unpatched registry Tokio, with explicit
 `multi-thread` opt-in. No Rayon dependency in the Worker.
 
@@ -18,6 +19,7 @@ bash build-workers.sh
 npm ci --ignore-scripts --no-audit --no-fund
 node probe-workerd.cjs
 node probe-sqlite.cjs
+node probe-durable-storage.cjs build/index.js
 # Separate, optional external network checks against example.com:
 node probe-workerd.cjs build/index.js --live-network
 ```
@@ -26,7 +28,7 @@ The default run executes the WASM in real local workerd (Miniflare); its
 outbound Fetch barrier and Bot API wire recorder are fixtures, not a live
 Telegram bot. The SQLite test uses an actual SQLite-backed Durable Object
 and restarts workerd against the same local state. The experimental CI
-publishes the generated Worker bundle and the two evidence JSON files. `--live-network` replaces that barrier with a real, fixed public
+publishes the generated Worker bundle and its evidence JSON files. `--live-network` replaces that barrier with a real, fixed public
 HTTPS destination and also runs the raw Tokio TCP probe. It does not need
 or send a bot token. The live checks exercise host TLS, not Rustls or
 Reqwest TLS. Do not deploy the fixture entrypoint to a production account;
@@ -70,8 +72,8 @@ generation, real OAuth, or support for the whole Teloxide workspace.
 | Native baseline / opt-in multi-thread | Same runtime probe with upstream Tokio: spawn, local `Rc` future, bounded channels, timer, abort and timeout. |
 | Plain WASM | Execute portable Teloxide auth scope logic in Node; not Workers/Tokio networking. |
 | Emscripten + local workerd | Hosted Tokio event loop, cancellable tasks, local futures, timers and channels. |
-| Actual Teloxide | The fixture calls real `Bot::get_me`, processes typed message and callback updates via Teloxide filters and dptree, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
-| SQLite | The Bot fixture persists a success receipt in DO SQLite. Separate probes test exact signed text IDs beyond JS Number precision, BLOB bytes, concurrent revisions and persistence across workerd restarts. Not D1, SQLx or a general-purpose Teloxide dialogue store. |
+| Actual Teloxide | The fixture calls real `Bot::get_me`, exercises a bounded webhook batch through the existing Dispatcher, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
+| SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations and versioned CAS in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes and persistence after restart. No D1, SQLx, public RPC, leases or caller transactions. |
 | Concurrent network I/O | Controlled Fetch response barrier plus three actual parallel Tokio TCP connections to a loopback HTTP server. |
 | Live network | Optional external TCP and HTTPS checks. No deployed Worker, real bot token or live Telegram calls are part of the test. |
 
@@ -83,17 +85,22 @@ not isolate memory. Neither figure is a production Cloudflare benchmark.
 
 ## Experimental boundaries
 
-- `prepare-teloxide.sh` materializes the checked-out source in a separate
-  workspace and applies `teloxide-workers.patch`. The real repo sources are
-  not edited. The patch removes only the Emscripten-incompatible Tokio
-  multi-thread requirement and adapts the Fetch transport. Native still
-  uses its existing Tokio and TLS defaults.
+- The Worker depends on the checked-out workspace crates directly. Select
+  `workers` with native defaults disabled. Emscripten uses host Fetch and
+  does not request Tokio's multi-thread runtime. The external runtime and
+  Fetch patches are still required; an unpatched Emscripten build is not
+  supported by this experiment.
 - On Emscripten poll Bot sends inside a Tokio `LocalSet` (see
   `src/bot_probe.rs`). The bridge creates and polls JS Fetch values only in
   an owned local task, returns Rust data to the existing `Send` request
   future, and aborts the local task on drop. This does not claim parity with
-  the long-lived Dispatcher worker queue. The example resolves `Me` before
-  routing, not per update inside the handler.
+  a long-lived Dispatcher across Worker requests. The Dispatcher fixture
+  owns one `LocalSet` per request; keyed order is per Dispatcher instance,
+  default and error handlers are exercised. Dropping the dispatch scope aborts
+  both owned worker handles, even if hosted Tokio schedules them outside the
+  `LocalSet`. The fixture waits for actual handler drops on cancellation. This does not claim global ordering,
+  a production long-poll or webhook server, client-disconnect propagation, or
+  native panic-unwind parity.
 - Workers Fetch owns the HTTPS connection. The adapter retains the native
   default 17 s request timeout, preserves the timeout signal and drops
   arbitrary host exception text rather than exposing sensitive URL data.
@@ -110,7 +117,7 @@ not isolate memory. Neither figure is a production Cloudflare benchmark.
   informed the target boundaries. This experiment does not copy its
   Dispatcher or make the native Teloxide API Cloudflare-specific.
 
-## Local combined release evidence
+## Previous isolated build evidence (#759)
 
 With the pinned stack, the Bot wire fixture and SQLite restart probe both
 passed in the same Worker bundle. The fixture used a single-update Telegram

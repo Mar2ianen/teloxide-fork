@@ -242,30 +242,64 @@ async function procMemory() {
       const [https] = await request("/probe/https");
       assert.deepEqual(https.statuses, [200, 200]);
       assert.equal(arrivals, 2, "both Fetch requests hit the controlled outbound service");
-      const updates = JSON.stringify([
-        { update_id: 1, message: { ...fixtureMessage, text: "/ping@fixture_bot", from } },
-        { update_id: 2, callback_query: {
-          id: "fixture-callback", from, inline_message_id: "fixture-inline", chat_instance: "fixture-chat", data: "fixture",
-        } },
-      ]);
-      const dispatchFixture = (body) => mf.dispatchFetch("http://localhost/probe/teloxide-fixture", {
+      const command = {
+        update_id: 1, message: { ...fixtureMessage, text: "/ping@fixture_bot", from },
+      };
+      const chatCallback = { update_id: 2, callback_query: {
+        id: "fixture-callback", from, message: fixtureMessage, chat_instance: "fixture-chat", data: "fixture",
+      } };
+      const inlineCallback = { update_id: 5, callback_query: {
+        id: "fixture-callback", from, inline_message_id: "fixture-inline", chat_instance: "fixture-chat", data: "fixture",
+      } };
+      const dispatchFixture = (body, extraHeaders = {}) => mf.dispatchFetch("http://localhost/probe/teloxide-fixture", {
         method: "POST",
-        headers: { "content-type": "application/json", "content-length": String(Buffer.byteLength(body)) },
+        headers: {
+          "content-type": "application/json",
+          "content-length": String(Buffer.byteLength(body)),
+          ...extraHeaders,
+        },
         body,
         signal: AbortSignal.timeout(15000),
       });
-      const bot = await dispatchFixture(updates);
+      const bot = await dispatchFixture(JSON.stringify([command, chatCallback]));
       const result = await bot.text();
       assert.equal(bot.status, 200, result);
-      assert.deepEqual(JSON.parse(result), { bot_id: 7, dispatched: 2, sqlite_revision: 1 });
+      assert.deepEqual(JSON.parse(result), {
+        bot_id: 7, dispatched: 2, sqlite_revision: 1, events: [["command", 1], ["callback", 2]],
+      });
       assert.deepEqual(botMethods, ["GetMe", "SendMessage", "EditMessageText", "SendDocument", "SendPhoto", "AnswerCallbackQuery"]);
-      const one = await dispatchFixture(JSON.stringify(JSON.parse(updates)[1]));
+      const one = await dispatchFixture(JSON.stringify(inlineCallback));
       const oneBody = await one.text();
       assert.equal(one.status, 200, oneBody);
-      assert.deepEqual(JSON.parse(oneBody), { bot_id: 7, dispatched: 1, sqlite_revision: 2 });
-      assert.deepEqual(botMethods.slice(6), ["GetMe", "AnswerCallbackQuery"]);
+      assert.deepEqual(JSON.parse(oneBody), {
+        bot_id: 7, dispatched: 1, sqlite_revision: 2, events: [["callback", 5]],
+      });
+      const policy = await dispatchFixture(JSON.stringify([
+        { update_id: 3, message: { ...fixtureMessage, text: "not a command", from } },
+        { update_id: 4, message: { ...fixtureMessage, text: "/fail@fixture_bot", from } },
+      ]));
+      const policyBody = await policy.text();
+      assert.equal(policy.status, 200, policyBody);
+      assert.deepEqual(JSON.parse(policyBody), {
+        bot_id: 7, dispatched: 2, sqlite_revision: 3, events: [["default", 3], ["error", 4]],
+      });
+      const cancel = await dispatchFixture(JSON.stringify([command, inlineCallback]), {
+        "x-fixture-dispatch-cancel": "1",
+      });
+      const cancelBody = await cancel.text();
+      assert.equal(cancel.status, 200, cancelBody);
+      const cancellation = JSON.parse(cancelBody);
+      assert.deepEqual(cancellation.started.sort((a, b) => a - b), [1, 5]);
+      assert.equal(cancellation.cancelled, 2);
+      const blocked = await dispatchFixture(JSON.stringify([
+        command, inlineCallback, { ...command, update_id: 6 }, { ...command, update_id: 7 },
+      ]), { "x-fixture-dispatch-cancel": "2" });
+      const blockedBody = await blocked.text();
+      assert.equal(blocked.status, 200, blockedBody);
+      assert.deepEqual(JSON.parse(blockedBody), { started: [1, 5], cancelled: 2 });
+      assert.deepEqual(botMethods.slice(6), ["GetMe", "AnswerCallbackQuery", "GetMe", "GetMe", "GetMe"]);
       assert.equal((await dispatchFixture("x".repeat(8193))).status, 413);
-      assert.equal(botMethods.length, 8);
+      assert.equal(botMethods.length, 11);
       const [transport] = await request("/probe/fetch-fixture");
       assert.deepEqual(transport, ["json", "document", "photo"]);
       assert.deepEqual(transportReceipts, transport);

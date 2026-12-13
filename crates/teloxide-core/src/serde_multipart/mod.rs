@@ -32,7 +32,7 @@ where
 {
     let form = val.serialize(MultipartSerializer::new())?;
     let attachments = collect_attachments(|visit| val.move_files(visit));
-    Ok(append_attachments(form, attachments))
+    finish_form(form, attachments)
 }
 
 /// Serializes given value into [`Form`].
@@ -44,7 +44,7 @@ where
 {
     let form = val.serialize(MultipartSerializer::new())?;
     let attachments = collect_attachments(|visit| val.copy_files(visit));
-    Ok(append_attachments(form, attachments))
+    finish_form(form, attachments)
 }
 
 fn collect_attachments<F>(traverse: F) -> Vec<InputFile>
@@ -64,6 +64,47 @@ where
     attachments
 }
 
+fn finish_form(
+    form: Form,
+    attachments: Vec<InputFile>,
+) -> Result<impl Future<Output = Form>, Error> {
+    #[cfg(all(
+        target_arch = "wasm32",
+        any(
+            target_os = "unknown",
+            target_os = "none",
+            all(target_os = "emscripten", feature = "workers")
+        )
+    ))]
+    {
+        let mut form = form;
+        for file in attachments {
+            let id = file.id().to_owned();
+            if let Some(part) = file.into_fetch_part()? {
+                form = form.part(id, part);
+            }
+        }
+        Ok(std::future::ready(form))
+    }
+    #[cfg(not(all(
+        target_arch = "wasm32",
+        any(
+            target_os = "unknown",
+            target_os = "none",
+            all(target_os = "emscripten", feature = "workers")
+        )
+    )))]
+    Ok(append_attachments(form, attachments))
+}
+
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 async fn append_attachments(mut form: Form, attachments: Vec<InputFile>) -> Form {
     for file in attachments {
         let id = file.id().to_owned();

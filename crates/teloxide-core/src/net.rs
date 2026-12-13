@@ -1,5 +1,6 @@
 //! Network-specific API.
 
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 use std::time::Duration;
 
 pub use self::download::{download_file, download_file_stream, Download};
@@ -34,6 +35,7 @@ pub const TELEGRAM_API_URL: &str = "https://api.telegram.org";
 /// ## Panics
 ///
 /// If `TELOXIDE_PROXY` exists, but isn't correct url.
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 #[must_use]
 pub fn client_from_env() -> reqwest::Client {
     use reqwest::Proxy;
@@ -48,6 +50,14 @@ pub fn client_from_env() -> reqwest::Client {
     }
     .build()
     .expect("creating reqwest::Client")
+}
+
+/// Constructs a host-Fetch client on Emscripten. Proxy behavior is provided by
+/// the Worker host, not TELOXIDE_PROXY.
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+#[must_use]
+pub fn client_from_env() -> reqwest::Client {
+    default_reqwest_settings().build().expect("creating reqwest::Client")
 }
 
 /// Returns a reqwest client builder with default settings.
@@ -69,11 +79,25 @@ pub fn client_from_env() -> reqwest::Client {
 ///    guaranteed to work over long time durations.
 ///
 /// [issue 223]: https://github.com/teloxide/teloxide/issues/223
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(17))
         .tcp_nodelay(true)
+}
+
+/// Creates a host-Fetch client builder. The timeout is set on each request.
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+}
+
+/// Use the same timeout as the native default for Emscripten Fetch requests.
+fn with_default_timeout(builder: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    let builder = builder.timeout(std::time::Duration::from_secs(17));
+    builder
 }
 
 /// Creates URL for making HTTPS requests. See the [Telegram documentation].

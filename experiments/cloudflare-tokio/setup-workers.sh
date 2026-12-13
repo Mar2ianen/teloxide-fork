@@ -37,7 +37,6 @@ if [[ ! -f "$reqwest/.patch-stamp" ]] || [[ "$(cat "$reqwest/.patch-stamp")" != 
     fi
     mv "$download/reqwest-0.13.5" "$reqwest"
 fi
-bash "$probe/prepare-teloxide.sh"
 rustup toolchain install "$rust" --profile minimal --target wasm32-unknown-emscripten
 rustc "+$rust" -vV | grep -Fx "commit-hash: a9eafdc7106a5e2d17095497c92f01f0de02a1d9"
 cargo "+$rust" build --locked --manifest-path "$workers/Cargo.toml" --target-dir "$tooling/host-target" --package worker-build

@@ -11,6 +11,11 @@
 pub mod serializer;
 pub mod v2;
 
+#[cfg(all(feature = "cloudflare-sqlite-storage", target_os = "emscripten"))]
+mod cloudflare_sqlite_v2;
+#[cfg(all(feature = "cloudflare-sqlite-storage", target_os = "emscripten"))]
+pub use cloudflare_sqlite_v2::DurableObjectSqliteStorage;
+
 #[cfg(feature = "dialogue")]
 mod in_mem_storage;
 #[cfg(feature = "dialogue")]

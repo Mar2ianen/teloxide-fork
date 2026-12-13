@@ -22,6 +22,9 @@ categories = ["api-bindings", "asynchronous"]
 
 default = ["native-tls"]
 
+# Experimental opt-in; Emscripten needs the external Fetch-capable dependencies.
+workers = ["tokio/rt"]
+
 rustls = ["reqwest/rustls"]
 # Compatibility alias: this reqwest 0.13 feature already verifies against
 # platform native roots via rustls-platform-verifier.

@@ -45,10 +45,9 @@ where
     // [#460]: https://github.com/teloxide/teloxide/issues/460
     let method_name = method_name.trim_end_matches("Inline");
 
-    let request = client
-        .post(crate::net::method_url(api_url, token, method_name))
-        .multipart(params)
-        .build()?;
+    let builder =
+        client.post(crate::net::method_url(api_url, token, method_name)).multipart(params);
+    let request = super::with_default_timeout(builder).build()?;
 
     // The payload timeout hint is intentionally not applied here: the
     // client's configured timeout governs (see `Payload::timeout_hint`
@@ -56,9 +55,8 @@ where
     // per-request-deadline policy can be implemented without plumbing
     // changes through `Bot::execute_*`.
 
-    let response = client.execute(request).await?;
-
-    process_response(response).await
+    let text = execute_for_text(client, request).await?;
+    deserialize_response(text)
 }
 
 pub async fn request_json<T>(
@@ -85,11 +83,11 @@ where
     // [#460]: https://github.com/teloxide/teloxide/issues/460
     let method_name = method_name.trim_end_matches("Inline");
 
-    let request = client
+    let builder = client
         .post(crate::net::method_url(api_url, token, method_name))
         .header(CONTENT_TYPE, HeaderValue::from_static("application/json"))
-        .body(params)
-        .build()?;
+        .body(params);
+    let request = super::with_default_timeout(builder).build()?;
 
     // The payload timeout hint is intentionally not applied here: the
     // client's configured timeout governs (see `Payload::timeout_hint`
@@ -97,22 +95,48 @@ where
     // per-request-deadline policy can be implemented without plumbing
     // changes through `Bot::execute_*`.
 
-    let response = client.execute(request).await?;
-
-    process_response(response).await
+    let text = execute_for_text(client, request).await?;
+    deserialize_response(text)
 }
 
-async fn process_response<T>(response: Response) -> ResponseResult<T>
-where
-    T: DeserializeOwned + 'static,
-{
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+async fn execute_for_text(client: &Client, request: reqwest::Request) -> ResponseResult<String> {
+    response_text(client.execute(request).await?).await
+}
+
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+async fn execute_for_text(client: &Client, request: reqwest::Request) -> ResponseResult<String> {
+    // All JS values are created and polled in the Worker LocalSet. Only pure
+    // Rust request data crosses into the task, and only a String/error comes out.
+    // Request/Requester keep their existing Send-future contracts.
+    struct CancelOnDrop(tokio::task::AbortHandle);
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            self.0.abort();
+        }
+    }
+
+    let timeout = request.timeout().copied().unwrap_or(Duration::from_secs(17));
+    let client = client.clone();
+    let task = tokio::task::spawn_local(async move {
+        tokio::time::timeout(timeout, async { response_text(client.execute(request).await?).await })
+            .await
+            .map_err(|_| RequestError::from(reqwest::workers_timeout()))?
+    });
+    let _cancel = CancelOnDrop(task.abort_handle());
+    task.await.map_err(|_| {
+        RequestError::Io(Arc::new(std::io::Error::new(
+            std::io::ErrorKind::Interrupted,
+            "Worker Fetch task interrupted",
+        )))
+    })?
+}
+
+async fn response_text(response: Response) -> ResponseResult<String> {
     if response.status().is_server_error() {
         tokio::time::sleep(DELAY_ON_SERVER_ERROR).await;
     }
-
-    let text = response.text().await?;
-
-    deserialize_response(text)
+    Ok(response.text().await?)
 }
 
 fn deserialize_response<T>(text: String) -> Result<T, RequestError>

@@ -436,7 +436,7 @@ struct UpdateWithPermit {
 
 struct Worker {
     tx: tokio::sync::mpsc::Sender<UpdateWithPermit>,
-    handle: tokio::task::JoinHandle<()>,
+    handle: WorkerHandle,
     is_waiting: Arc<AtomicBool>,
 }
 
@@ -537,6 +537,13 @@ where
     /// `update_listener_error_handler`.
     ///
     /// This method adds the same dependencies as [`Dispatcher::dispatch`].
+    ///
+    /// With the `workers` feature on Emscripten, run this future on a
+    /// Tokio `LocalRuntime` or inside a Tokio
+    /// [`LocalSet`](tokio::task::LocalSet). Own the Dispatcher in the request
+    /// and drop it on cancellation. Dispatcher workers normally drain before
+    /// return; dropping their owning handles on cancellation schedules an
+    /// abort for any outstanding Dispatcher tasks.
     pub async fn try_dispatch_with_listener<'a, UListener, Eh>(
         &'a mut self,
         mut update_listener: UListener,
@@ -979,6 +986,55 @@ struct WorkerDeps<Err> {
     worker_error_handler: Arc<dyn ErrorHandler<WorkerError> + Send + Sync>,
 }
 
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+type WorkerHandle = tokio::task::JoinHandle<()>;
+
+// spawn_local can target the host LocalRuntime even inside a LocalSet.
+// Keep the abort guard with the handle as ownership passes from the worker
+// map to a pending send or the shutdown drain; dropping a plain JoinHandle
+// in any of those locations would detach the task into the host runtime.
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+struct WorkerHandle(tokio::task::JoinHandle<()>);
+
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+impl Future for WorkerHandle {
+    type Output = Result<(), tokio::task::JoinError>;
+
+    fn poll(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Self::Output> {
+        std::pin::Pin::new(&mut self.0).poll(cx)
+    }
+}
+
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+impl Drop for WorkerHandle {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[cfg(all(test, target_os = "emscripten", feature = "workers"))]
+impl Deref for WorkerHandle {
+    type Target = tokio::task::JoinHandle<()>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> WorkerHandle {
+    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    {
+        WorkerHandle(tokio::task::spawn_local(future))
+    }
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    {
+        tokio::spawn(future)
+    }
+}
+
 fn spawn_worker<Err>(
     deps: WorkerDeps<Err>,
     current_number_of_active_workers: Arc<AtomicU32>,
@@ -994,7 +1050,7 @@ where
 
     let deps = Arc::new(deps);
 
-    let handle = tokio::spawn(async move {
+    let handle = spawn_task(async move {
         while let Some(item) = rx.recv().await {
             is_waiting_local.store(false, Ordering::Relaxed);
             let _active_worker = ActiveWorkerGuard::new(
@@ -1044,7 +1100,7 @@ where
 
     let deps = Arc::new(deps);
 
-    let handle = tokio::spawn(ReceiverStream::new(rx).for_each_concurrent(None, move |item| {
+    let handle = spawn_task(ReceiverStream::new(rx).for_each_concurrent(None, move |item| {
         let deps = Arc::clone(&deps);
         let handler = Arc::clone(&deps.handler);
         let default_handler = Arc::clone(&deps.default_handler);
@@ -1276,7 +1332,9 @@ impl std::fmt::Display for WorkerError {
 impl std::error::Error for WorkerError {}
 
 /// Awaits a terminated worker task and returns the reason it stopped.
-async fn await_worker_termination(handle: tokio::task::JoinHandle<()>) -> WorkerTermination {
+async fn await_worker_termination(
+    handle: impl Future<Output = Result<(), tokio::task::JoinError>>,
+) -> WorkerTermination {
     worker_termination_from_result(handle.await)
 }
 
@@ -1863,7 +1921,7 @@ mod tests {
     fn dead_worker_factory(_deps: WorkerDeps<Infallible>) -> Worker {
         let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
         drop(rx);
-        let handle = tokio::spawn(async {});
+        let handle = spawn_task(async {});
         Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
     }
 

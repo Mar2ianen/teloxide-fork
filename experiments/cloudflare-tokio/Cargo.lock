@@ -1311,6 +1311,7 @@ dependencies = [
  "serde",
  "serde_json",
  "teloxide",
+ "teloxide-storage",
  "tokio",
  "wasm-bindgen",
  "worker",
@@ -1396,6 +1397,7 @@ dependencies = [
  "teloxide-core",
  "thiserror",
  "tokio",
+ "worker",
 ]
 
 [[package]]

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add borrowed `TransactionPartnerUserKind` accessors alongside the existing
+  owned getters; the owned getters still clone their payloads.
+
 - Expose `VideoChatEnded::duration`, returning the video chat duration as
   `Seconds`; the field itself stays private.
 - `AffiliateInfo` fields are public, so downstream crates can inspect the
@@ -51,6 +54,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] Add `completed_by_chat` to `ChecklistTask`; direct struct literals
   must initialize the new field (use `None` when the task was not completed
   by a chat).
+
+- Recognize all three known getUpdates conflict descriptions:
+  `Conflict: terminated by setWebhook request` gains the additive
+  `ApiError::TerminatedBySetWebhook` variant, and the full
+  webhook-active Conflict form classifies as the existing
+  `ApiError::CantGetUpdates` (legacy short form kept as its Display).
 
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.

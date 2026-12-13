@@ -24,6 +24,31 @@ use crate::{
 
 mod subscription;
 
+/// Invalid long polling configuration.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum PollingConfigError {
+    /// The request limit cannot be zero.
+    #[error("limit can't be 0")]
+    ZeroLimit,
+    /// The request limit exceeds Telegram's maximum of 100.
+    #[error("maximum limit is 100, can't set limit to `{limit}`")]
+    LimitTooLarge {
+        /// The supplied limit.
+        limit: u8,
+    },
+    /// The whole-second value exceeds the Bot API request field.
+    #[error(
+        "polling timeout is too big: {timeout:?} exceeds the maximum representable polling \
+         timeout of {} seconds",
+        u32::MAX
+    )]
+    TimeoutTooLarge {
+        /// The supplied timeout.
+        timeout: Duration,
+    },
+}
+
 /// Builder for polling update listener.
 ///
 /// Can be created by [`Polling::builder`].
@@ -60,7 +85,9 @@ where
     /// in `as_stream` after a dispatcher has started (#539).
     #[track_caller]
     pub fn timeout(self, timeout: Duration) -> Self {
-        validate_polling_timeout(timeout);
+        if let Err(error) = validate_polling_timeout(timeout) {
+            panic!("{error}");
+        }
         Self { timeout: Some(timeout), ..self }
     }
 
@@ -72,9 +99,9 @@ where
     /// If `limit` is 0 or greater than 100.
     #[track_caller]
     pub fn limit(self, limit: u8) -> Self {
-        assert_ne!(limit, 0, "limit can't be 0");
-        assert!(limit <= 100, "maximum limit is 100, can't set limit to `{limit}`");
-
+        if let Err(error) = validate_polling_limit(limit) {
+            panic!("{error}");
+        }
         Self { limit: Some(limit), ..self }
     }
 
@@ -133,15 +160,42 @@ where
     ///
     /// # Panics
     ///
-    /// If the whole-second part of the configured timeout exceeds
-    /// `u32::MAX`, including when the public field was set directly.
+    /// If the limit is outside `1..=100` or the whole-second part of the
+    /// timeout exceeds `u32::MAX`, including direct assignments to the
+    /// public fields.
     #[track_caller]
     pub fn build(self) -> Polling<R> {
+        match self.try_build() {
+            Ok(polling) => polling,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Validates the current configuration, including directly assigned fields.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error for a limit outside `1..=100` or a timeout whose
+    /// whole-second value exceeds `u32::MAX`.
+    pub fn validate(&self) -> Result<(), PollingConfigError> {
+        if let Some(limit) = self.limit {
+            validate_polling_limit(limit)?;
+        }
+        if let Some(timeout) = self.timeout {
+            validate_polling_timeout(timeout)?;
+        }
+        Ok(())
+    }
+
+    /// Builds the polling listener without panicking on invalid configuration.
+    ///
+    /// # Errors
+    ///
+    /// Returns the same configuration error as [`Self::validate`].
+    pub fn try_build(self) -> Result<Polling<R>, PollingConfigError> {
+        self.validate()?;
         let Self { bot, timeout, limit, allowed_updates, drop_pending_updates, backoff_strategy } =
             self;
-        if let Some(timeout) = timeout {
-            validate_polling_timeout(timeout);
-        }
         let (token, flag) = mk_stop_token();
         let polling = Polling {
             bot,
@@ -156,7 +210,7 @@ where
             backoff_strategy,
         };
 
-        assert_update_listener(polling)
+        Ok(assert_update_listener(polling))
     }
 }
 
@@ -178,14 +232,22 @@ where
     assert_update_listener(polling)
 }
 
-#[track_caller]
-fn validate_polling_timeout(timeout: Duration) {
-    assert!(
-        timeout.as_secs() <= u64::from(u32::MAX),
-        "polling timeout is too big: {timeout:?} exceeds the maximum representable polling \
-         timeout of {} seconds",
-        u32::MAX
-    );
+fn validate_polling_limit(limit: u8) -> Result<(), PollingConfigError> {
+    if crate::config_limits::polling_limit_valid(limit) {
+        Ok(())
+    } else if limit == 0 {
+        Err(PollingConfigError::ZeroLimit)
+    } else {
+        Err(PollingConfigError::LimitTooLarge { limit })
+    }
+}
+
+fn validate_polling_timeout(timeout: Duration) -> Result<(), PollingConfigError> {
+    if crate::config_limits::polling_timeout_valid(timeout.as_secs()) {
+        Ok(())
+    } else {
+        Err(PollingConfigError::TimeoutTooLarge { timeout })
+    }
 }
 
 async fn delete_webhook_if_setup<R>(requester: &R)
@@ -618,4 +680,37 @@ fn polling_is_send() {
     assert_send(&polling.stop_token());
 
     fn assert_send(_: &impl Send) {}
+}
+
+#[test]
+#[should_panic(expected = "limit can't be 0")]
+fn builder_build_rejects_directly_assigned_zero_limit() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(0);
+    let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "maximum limit is 100")]
+fn builder_build_rejects_directly_assigned_limit_above_100() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(101);
+    let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "timeout is too big")]
+fn builder_build_rejects_directly_assigned_oversized_timeout() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.timeout = Some(Duration::from_secs(u32::MAX as u64 + 1));
+    let _ = builder.build();
+}
+
+#[test]
+fn builder_build_accepts_boundary_values() {
+    let _ = Polling::builder(crate::Bot::new("TOKEN"))
+        .limit(1)
+        .timeout(Duration::from_secs(u32::MAX as u64))
+        .build();
+    let _ = Polling::builder(crate::Bot::new("TOKEN")).limit(100).build();
 }

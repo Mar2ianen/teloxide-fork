@@ -141,6 +141,7 @@ extern crate self as teloxide;
 pub use repls::{repl, repl_with_listener};
 
 pub mod backoff;
+mod config_limits;
 pub mod dispatching;
 #[cfg(feature = "drafter")]
 pub mod drafter;

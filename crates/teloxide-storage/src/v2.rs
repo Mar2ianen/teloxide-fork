@@ -593,7 +593,11 @@ fn mem_release(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease) -> bo
 // Bare Wasm's std has no monotonic clock. Emscripten and WASI have
 // host-backed std clocks; enabling an unrelated Cargo feature (e.g. wasm-js
 // entropy in a downstream crate) does not give bare Wasm a std clock.
-const IN_MEM_LEASES: bool = !cfg!(all(target_family = "wasm", target_os = "unknown"));
+#[path = "inmem_lease_policy.rs"]
+mod inmem_lease_policy;
+
+const IN_MEM_LEASES: bool =
+    inmem_lease_policy::admits_leases(cfg!(target_family = "wasm"), cfg!(target_os = "unknown"));
 
 fn in_mem_lease_operation<T>(
     operation: impl FnOnce() -> Result<T, StorageError> + Send + 'static,

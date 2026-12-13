@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "inmem_lease_policy.rs": (
+        "../../../crates/teloxide-storage/src/inmem_lease_policy.rs",
+        "crates/teloxide-storage/src/inmem_lease_policy.rs",
+    ),
     "cache_policy.rs": (
         "../../../crates/teloxide-core/src/adaptors/cache_me/policy.rs",
         "crates/teloxide-core/src/adaptors/cache_me/policy.rs",

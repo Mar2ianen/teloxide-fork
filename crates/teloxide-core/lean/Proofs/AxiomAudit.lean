@@ -22,6 +22,7 @@ import Proofs.RendererLiteralPolicy
 import Proofs.Percentage
 import Proofs.InaccessibleMessage
 import Proofs.CacheInvalidation
+import Proofs.InMemLeaseAdmission
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -35,7 +36,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
     `Spec.PollingSubscription, `Proofs.PollingSubscription,
     `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage,
-    `Spec.CacheInvalidation, `Proofs.CacheInvalidation]
+    `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -206,3 +207,5 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_inaccessible_message.proof.refines
 #print axioms teloxide_utf16_verification.model_invalidates_cache.proof.refines
 #print axioms teloxide_utf16_verification.model_drop_disposition.proof.refines
+
+#print axioms teloxide_utf16_verification.model_inmem_lease_admission.proof.refines

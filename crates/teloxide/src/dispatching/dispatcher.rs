@@ -37,6 +37,18 @@ use std::{
     },
 };
 
+/// A per-worker queue size outside Tokio's supported capacity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum WorkerQueueSizeError {
+    /// A channel requires at least one slot.
+    #[error("worker queue size must be at least 1")]
+    Zero,
+    /// The requested size exceeds Tokio's semaphore capacity.
+    #[error("worker queue size exceeds the Tokio channel capacity limit")]
+    TooLarge,
+}
+
 /// The builder for [`Dispatcher`].
 ///
 /// See also: ["Dispatching or
@@ -143,13 +155,27 @@ where
     #[track_caller]
     #[must_use]
     pub fn worker_queue_size(self, size: usize) -> Self {
-        assert!(size > 0, "worker queue size must be at least 1");
-        assert!(
-            size <= tokio::sync::Semaphore::MAX_PERMITS,
-            "worker queue size exceeds the Tokio channel capacity limit"
-        );
+        match self.try_worker_queue_size(size) {
+            Ok(builder) => builder,
+            Err(error) => panic!("{error}"),
+        }
+    }
 
-        Self { worker_queue_size: size, ..self }
+    /// Sets the per-worker queue size without panicking on invalid input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `size` is zero or exceeds
+    /// [`tokio::sync::Semaphore::MAX_PERMITS`].
+    pub fn try_worker_queue_size(self, size: usize) -> Result<Self, WorkerQueueSizeError> {
+        if crate::config_limits::worker_queue_size_valid(size, tokio::sync::Semaphore::MAX_PERMITS)
+        {
+            Ok(Self { worker_queue_size: size, ..self })
+        } else if size == 0 {
+            Err(WorkerQueueSizeError::Zero)
+        } else {
+            Err(WorkerQueueSizeError::TooLarge)
+        }
     }
 
     /// Specifies a global limit on the number of updates that are queued in

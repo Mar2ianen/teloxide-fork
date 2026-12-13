@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `DispatcherBuilder::try_worker_queue_size` and `PollingBuilder::validate` /
+  `try_build` reject invalid configuration with typed errors instead of a panic.
+  The existing setters and `build` retain their signatures and panic APIs.
+
 - The opt-in `command-cleanup` feature adds `cleanup_command_on_success`
   for terminal command handlers. It attempts to delete the original message
   only when the handler reports `CommandCompletion::Applied`, leaving

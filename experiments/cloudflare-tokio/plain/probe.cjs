@@ -14,6 +14,13 @@ for (const { module, name, kind } of WebAssembly.Module.imports(moduleObject)) {
   };
 }
 const instance = new WebAssembly.Instance(moduleObject, imports);
-assert.equal(instance.exports.auth_scopes_probe(), 1);
 assert.equal(instance.exports.storage_v2_probe(), 1);
-console.log(`plain WASM Storage V2 and auth/storage probes passed (${bytes.length} raw bytes)`);
+assert.equal(instance.exports.storage_lease_probe(), 1);
+const auth = process.argv[3] === "--auth";
+if (auth) {
+  assert.equal(instance.exports.auth_scopes_probe(), 1);
+  assert.equal(instance.exports.auth_storage_probe(), 1);
+} else {
+  assert.equal(instance.exports.auth_storage_probe, undefined);
+}
+console.log(`plain WASM Storage V2 leases unsupported, KV/CAS/tx passed${auth ? "; auth/storage passed" : ""} (${bytes.length} raw bytes)`);

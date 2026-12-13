@@ -12,14 +12,17 @@ this crate directly.
 
 ## Portable Storage V2
 
-With default features disabled, the V2 contracts and in-memory byte/CAS
-operations build on `wasm32-unknown-unknown` without Tokio or native drivers.
-Enable only the storage features your target can run; native SQLite,
-PostgreSQL, Redis and Turso are opt-in. The plain-WASM control does not
-exercise in-memory leases (which use the native monotonic clock), SQL
-drivers, or a Cloudflare-specific storage backend.
+With default features disabled, the V2 contracts and in-memory byte KV, CAS
+and transactions also run on `wasm32-unknown-unknown`. Bare Wasm has no std
+monotonic clock: `InMemKvStorage` and its transactions report `leases: false`,
+and lease operations return `StorageError::Unsupported`. On native and
+Emscripten, leases retain expiry and fencing through `std::time::Instant`.
+SQLite, PostgreSQL, Redis and Turso remain opt-in native backends.
 
 ## Cloudflare Workers
+
+The primary Teloxide Wasm target is `wasm32-unknown-emscripten` with
+Cloudflare Tokio. Bare Wasm is an additional portability profile.
 
 The [Teloxide Workers experiment](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio) uses SQLite-backed Durable
 Objects through the Workers SDK and checks persistence after a local

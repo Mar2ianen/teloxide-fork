@@ -220,6 +220,11 @@ async function procMemory() {
     assert.deepEqual(runtime.runtime, {
       spawned: 16, local: 23, received: [7, 9], cancelled: true, timed_out: true,
     });
+    const [leaseEvidence] = await request("/probe/leases");
+    assert.deepEqual(leaseEvidence, {
+      std_monotonic_clock: true, inmem_backend: true, inmem_transaction: true,
+      acquire_renew_expiry_fencing_release: true,
+    });
     const samples = [];
     for (let i = 0; i < 50; i++) {
       const [dispatch, ms] = await request("/probe/dispatch");
@@ -284,6 +289,7 @@ async function procMemory() {
     console.log(JSON.stringify({
       launch_to_first_response_ms: coldToFirstResponseMs,
       dispatch_fixture_round_trip_ms: { samples: samples.length, p50: percentile(samples, 0.50), p95: percentile(samples, 0.95) },
+      in_memory_leases: leaseEvidence,
       workerd_process_memory: await procMemory(),
       worker_wasm_sizes: sizes,
       network,

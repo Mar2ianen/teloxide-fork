@@ -590,8 +590,25 @@ fn mem_release(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease) -> bo
     }
 }
 
-/// In-memory V2 storage (std only): full KV + versioned CAS + leases,
-/// no transactions (reported honestly via capabilities).
+// Bare Wasm's std has no monotonic clock. Emscripten and WASI have
+// host-backed std clocks; enabling an unrelated Cargo feature (e.g. wasm-js
+// entropy in a downstream crate) does not give bare Wasm a std clock.
+const IN_MEM_LEASES: bool = !cfg!(all(target_family = "wasm", target_os = "unknown"));
+
+fn in_mem_lease_operation<T>(
+    operation: impl FnOnce() -> Result<T, StorageError> + Send + 'static,
+) -> BoxFuture<'static, Result<T, StorageError>> {
+    Box::pin(async move {
+        if IN_MEM_LEASES {
+            operation()
+        } else {
+            Err(StorageError::Unsupported("in-memory leases require a monotonic clock"))
+        }
+    })
+}
+
+/// In-memory V2 storage (std only): byte KV, versioned CAS and snapshot
+/// transactions. Leases require a monotonic std clock (not bare Wasm).
 ///
 /// Work is deferred to first poll like remote backends: dropping the
 /// returned future performs no mutation.
@@ -632,7 +649,7 @@ impl KvStorage for InMemKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: IN_MEM_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -741,13 +758,17 @@ impl VersionedStorage for InMemKvStorage {
 impl LeaseStorage for InMemKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { leases: IN_MEM_LEASES, ..Default::default() }
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let inner = Arc::clone(&self.inner);
-        Box::pin(async move {
+        in_mem_lease_operation(move || {
             let mut state = inner.state.lock().unwrap();
             let lease = mem_acquire(&mut state.leases, &inner.next_fencing, key, ttl);
             if lease.is_some() {
@@ -764,7 +785,7 @@ impl LeaseStorage for InMemKvStorage {
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
         let inner = Arc::clone(&self.inner);
         let lease = lease.clone();
-        Box::pin(async move {
+        in_mem_lease_operation(move || {
             let mut state = inner.state.lock().unwrap();
             let renewed = mem_renew(&mut state.leases, &lease, ttl);
             if renewed {
@@ -777,7 +798,7 @@ impl LeaseStorage for InMemKvStorage {
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
         let inner = Arc::clone(&self.inner);
         let lease = lease.clone();
-        Box::pin(async move {
+        in_mem_lease_operation(move || {
             let mut state = inner.state.lock().unwrap();
             let released = mem_release(&mut state.leases, &lease);
             if released {
@@ -844,7 +865,7 @@ impl KvStorage for InMemTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: IN_MEM_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -935,6 +956,10 @@ impl VersionedStorage for InMemTx {
 impl LeaseStorage for InMemTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { leases: IN_MEM_LEASES, ..Default::default() }
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -942,7 +967,7 @@ impl LeaseStorage for InMemTx {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
         let next_fencing = Arc::clone(&self.inner.next_fencing);
-        Box::pin(async move {
+        in_mem_lease_operation(move || {
             let mut state = snapshot.lock().unwrap();
             Ok(mem_acquire(&mut state.leases, &next_fencing, key, ttl))
         })
@@ -955,7 +980,7 @@ impl LeaseStorage for InMemTx {
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
         let lease = lease.clone();
-        Box::pin(async move {
+        in_mem_lease_operation(move || {
             let mut state = snapshot.lock().unwrap();
             Ok(mem_renew(&mut state.leases, &lease, ttl))
         })
@@ -964,7 +989,7 @@ impl LeaseStorage for InMemTx {
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
         let lease = lease.clone();
-        Box::pin(async move {
+        in_mem_lease_operation(move || {
             let mut state = snapshot.lock().unwrap();
             Ok(mem_release(&mut state.leases, &lease))
         })
@@ -1156,6 +1181,25 @@ mod tests {
     fn inmem_capabilities_are_honest() {
         let caps = KvStorage::capabilities(&*InMemKvStorage::new());
         assert!(caps.versioned_cas && caps.leases && caps.transactions);
+    }
+
+    #[tokio::test]
+    async fn tx_lease_capabilities_match_expiry_and_fencing() {
+        let storage = InMemKvStorage::new();
+        let k = key("jobs", "tx-lease");
+        let ttl = Duration::from_secs(5);
+        let tx = storage.begin().await.unwrap();
+        assert!(LeaseStorage::capabilities(&*storage).leases);
+        assert!(KvStorage::capabilities(&tx).leases && LeaseStorage::capabilities(&tx).leases);
+        let expired = tx.acquire(k.clone(), Duration::ZERO).await.unwrap().unwrap();
+        assert!(!tx.renew(&expired, ttl).await.unwrap());
+        let next = tx.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        assert!(next.fencing_token() > expired.fencing_token());
+        assert!(!tx.release(&expired).await.unwrap());
+        assert!(tx.renew(&next, ttl).await.unwrap());
+        tx.commit().await.unwrap();
+        assert!(storage.acquire(k, ttl).await.unwrap().is_none());
+        assert!(storage.release(&next).await.unwrap());
     }
 
     #[tokio::test]

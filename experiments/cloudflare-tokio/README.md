@@ -40,13 +40,18 @@ cargo +beta-2026-12-05 run --locked --manifest-path native/Cargo.toml
 cargo +beta-2026-12-05 run --locked --manifest-path native/Cargo.toml --features multi-thread
 cargo +beta-2026-12-05 build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release
 node plain/probe.cjs plain/target/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm
+cargo +beta-2026-12-05 build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release --features auth
+node plain/probe.cjs plain/target/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm --auth
 ```
 
-The plain binary runs real `teloxide-auth` scope checks and a storage-backed
-OAuth access-token lookup, and checks runtime-independent Storage V2
-byte storage and compare-and-swap. The loader traps on any host call.
+The standalone plain-Wasm control runs Storage V2 KV/CAS/transactions and
+checks that lease acquisition returns `Unsupported` for both the backend and
+its transactions. A separate build with auth repeats those checks and exercises
+scope processing and a storage-backed OAuth lookup. The loader traps on any host call.
 This does not test random-token generation, full OAuth, the native drivers,
-or support for the whole Teloxide workspace.
+or support for the whole Teloxide workspace. The Emscripten workerd probe uses
+the actual std clock and checks lease expiry, renewal, fencing and release
+on both the in-memory backend and its transactions.
 
 ## Exact dependency set
 

@@ -58,11 +58,17 @@ jobs:
               exit 1
             fi
           done
-      - name: Execute combined plain-WASM storage and auth fixture
+      - name: Run isolated native Storage V2 tests
+        working-directory: .
+        run: cargo "+$CI_RUST" test --locked -p teloxide-storage --lib --no-default-features v2::tests
+      - name: Execute isolated plain-WASM Storage V2 and auth fixture
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/plain-target"
-          cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release
-          node plain/probe.cjs "$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm"
+          probe="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm"
+          cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release --no-default-features
+          node plain/probe.cjs "$probe"
+          cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release --no-default-features --features auth
+          node plain/probe.cjs "$probe" --auth
 
   workerd-emscripten:
     name: Emscripten on workerd (runtime and fixture)
@@ -76,6 +82,11 @@ jobs:
         with:
           node-version: '24.24.0'
       - run: bash setup-workers.sh
+      - name: Check isolated Storage V2 on Emscripten
+        working-directory: .
+        run: |
+          cargo "+$CI_RUST" check --locked --target wasm32-unknown-emscripten \
+            -p teloxide-storage --lib --no-default-features
       - run: bash build-workers.sh
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run real workerd with a controlled Bot API fixture

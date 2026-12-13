@@ -111,6 +111,11 @@ jobs:
         if: steps.formal-inputs.outputs.skip != 'true'
         with:
           toolchain: nightly-2025-06-12
+      - name: Provision pinned Rust for configuration proofs
+        if: steps.formal-inputs.outputs.skip != 'true'
+        run: |
+          rustup toolchain install nightly-2026-04-01 --profile minimal
+          rustup target add --toolchain nightly-2026-04-01 i686-unknown-linux-gnu wasm32-unknown-emscripten
       # Reuse only pinned third-party Lake dependencies. Current project proofs,
       # generated evidence, Rust targets and the executable oracle are rebuilt.
       - name: Restore pinned Lake dependencies
@@ -155,6 +160,13 @@ jobs:
               echo "A clean checkout changed during extraction/check/build" >&2
               exit 1
             fi
+          '
+      - name: Prove the compiled configuration admission rules
+        if: steps.formal-inputs.outputs.skip != 'true'
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            cd "$GITHUB_WORKSPACE"
+            python3 verification/config-limits/check.py --rustc "$HOME/.cargo/bin/rustc"
           '
       - name: Build the executable Lean oracle
         if: steps.formal-inputs.outputs.skip != 'true'

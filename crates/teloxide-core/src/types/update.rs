@@ -689,6 +689,24 @@ impl Update {
 
         Some(chat)
     }
+
+    /// Returns the chat ID, including the private user-chat ID of a business
+    /// connection.
+    ///
+    /// For other updates this is the ID from [`Update::chat`], if present. A
+    /// business user-chat ID that cannot be represented as a
+    /// [`crate::types::ChatId`] returns `None`. This accessor does not
+    /// change default dispatch or dialogue keys: the private chat ID is not
+    /// a business connection ID.
+    #[must_use]
+    pub fn chat_id_with_business(&self) -> Option<crate::types::ChatId> {
+        match &self.kind {
+            UpdateKind::BusinessConnection(connection) => {
+                i64::try_from(connection.user_chat_id.0).ok().map(crate::types::ChatId)
+            }
+            _ => self.chat().map(|chat| chat.id),
+        }
+    }
 }
 
 impl UpdateId {

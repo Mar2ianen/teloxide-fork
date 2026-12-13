@@ -156,6 +156,44 @@ jobs:
               exit 1
             fi
           '
+      # Temporary diagnostic for #763: only generated, repository-owned proof inputs.
+      # The primary job is still required to fail on a stale generated tree.
+      - name: Export regenerated formal inputs for review
+        if: failure() && github.event.pull_request.number == 763
+        run: |
+          python3 scripts/normalize_utf16_lean_generated.py
+          python3 - <<'PY_PROOF_INPUTS'
+          import base64
+          import gzip
+          import hashlib
+          import json
+          import subprocess
+          from pathlib import Path
+
+          allow = ["verification/utf16/lean-rust.lock",
+                   "crates/teloxide-core/lean/LeanRustGen",
+                   "crates/teloxide-core/lean/External.lean",
+                   "crates/teloxide-core/lean/ExternalTypes.lean"]
+          changed = subprocess.check_output(
+              ["git", "ls-files", "-m", "-o", "--exclude-standard", "-z", "--", *allow]
+          ).decode().split("\0")
+          files = {}
+          for name in sorted(set(changed) - {""}):
+              path = Path(name)
+              assert not path.is_symlink()
+              files[name] = (
+                  base64.b64encode(path.read_bytes()).decode() if path.is_file() else None
+              )
+          payload = gzip.compress(json.dumps({
+              "checkout": subprocess.check_output(["git", "rev-parse", "HEAD"]).decode().strip(),
+              "files": files,
+          }, sort_keys=True).encode(), mtime=0)
+          assert len(payload) < 128 * 1024, "unexpectedly broad generated change"
+          print("WORKERS_FORMAL_SHA256", hashlib.sha256(payload).hexdigest())
+          encoded = base64.b64encode(payload).decode()
+          for offset in range(0, len(encoded), 1200):
+              print("WORKERS_FORMAL_CHUNK", offset, encoded[offset:offset+1200])
+          PY_PROOF_INPUTS
       - name: Build the executable Lean oracle
         if: steps.formal-inputs.outputs.skip != 'true'
         run: |

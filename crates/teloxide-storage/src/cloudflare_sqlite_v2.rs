@@ -5,9 +5,12 @@ use std::{io, sync::Arc};
 use futures::future::BoxFuture;
 use worker::{SqlStorage, SqlStorageValue};
 
-use crate::v2::{
-    Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Observed, ScopedKey, StorageError,
-    Version, VersionedStorage,
+use crate::{
+    cloudflare_sqlite_cas_policy::admitted_revision,
+    v2::{
+        Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Observed, ScopedKey,
+        StorageError, Version, VersionedStorage,
+    },
 };
 
 const CREATE: &str = "
@@ -136,15 +139,20 @@ impl DurableObjectSqliteStorage {
         expected: &Version,
         value: Option<Vec<u8>>,
     ) -> Result<ConditionalOutcome, StorageError> {
-        if let Some(token) = expected
-            .downcast_ref::<DurableVersion>()
-            .filter(|token| Arc::ptr_eq(&token.identity, &self.identity) && token.key == key)
-        {
+        let revision = expected.downcast_ref::<DurableVersion>().and_then(|token| {
+            admitted_revision(
+                Arc::ptr_eq(&token.identity, &self.identity),
+                token.key.scope() == key.scope(),
+                token.key.key() == key.key(),
+                token.revision,
+            )
+        });
+        if let Some(revision) = revision {
             // The SQL integer is exact up to i64::MAX. Binding the token
             // as decimal text avoids rounding in the JS Number FFI.
             let mut bindings = vec![value.into()];
             bindings.extend(key_bindings(&key));
-            bindings.push(token.revision.to_string().into());
+            bindings.push(revision.to_string().into());
             if self.query(REPLACE_IF_VERSION, bindings)?.is_some() {
                 return Ok(ConditionalOutcome::Applied);
             }

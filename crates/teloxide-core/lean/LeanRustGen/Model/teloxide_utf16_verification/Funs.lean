@@ -121,6 +121,15 @@ def inaccessible_message_policy.is_inaccessible
   (timestamp : Std.I64) : Result Bool := do
   ok (timestamp = inaccessible_message_policy.INACCESSIBLE_DATE)
 
+/-- [teloxide_utf16_verification::inmem_lease_policy::admits_leases]:
+    Source: 'src/inmem_lease_policy.rs', lines 3:0-5:1 -/
+def inmem_lease_policy.admits_leases
+  (wasm_family : Bool) (unknown_os : Bool) : Result Bool := do
+  let unknown_os1 ← if wasm_family
+                      then ok unknown_os
+                      else ok false
+  ok (¬ unknown_os1)
+
 /-- [teloxide_utf16_verification::utf16_offset::byte_offset_in]: loop 0:
     Source: 'src/utf16_offset.rs', lines 7:4-19:1 -/
 @[rust_loop]
@@ -1685,5 +1694,12 @@ def model_drop_disposition
   | cache_policy.MutationDisposition.Applied => ok 0#u8
   | cache_policy.MutationDisposition.NotApplied => ok 1#u8
   | cache_policy.MutationDisposition.Indeterminate => ok 2#u8
+
+/-- [teloxide_utf16_verification::model_inmem_lease_admission]:
+    Source: 'src/lib.rs', lines 788:0-790:1
+    Visibility: public -/
+def model_inmem_lease_admission
+  (wasm_family : Bool) (unknown_os : Bool) : Result Bool := do
+  inmem_lease_policy.admits_leases wasm_family unknown_os
 
 end teloxide_utf16_verification

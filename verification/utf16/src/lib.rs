@@ -769,3 +769,78 @@ pub fn model_drop_disposition(started: bool, resolved: bool) -> u8 {
         cache_policy::MutationDisposition::Indeterminate => 2,
     }
 }
+
+#[path = "inmem_lease_policy.rs"]
+mod inmem_lease_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod inmem_lease_spec;
+    r#"
+    -- Admission matrix: only a bare Wasm target lacks the std clock.
+    def admits : Bool → Bool → Bool
+      | true, true => false
+      | _, _ => true
+    "#
+}
+
+#[lean_rust::model(refines = inmem_lease_spec::admits)]
+pub fn model_inmem_lease_admission(wasm_family: bool, unknown_os: bool) -> bool {
+    inmem_lease_policy::admits_leases(wasm_family, unknown_os)
+}
+
+#[path = "dispatcher_worker_owner.rs"]
+mod dispatcher_worker_owner;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DispatcherWorker"])]
+    pub mod dispatcher_worker_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def releaseWorker (owned : Option U64) (joined : Bool) : Option U64 × Option U64 :=
+      Teloxide.DispatcherWorker.release owned joined
+    "#
+}
+
+#[lean_rust::model(refines = dispatcher_worker_spec::release_worker)]
+pub fn model_dispatcher_worker_release(
+    owned: Option<u64>,
+    joined: bool,
+) -> (Option<u64>, Option<u64>) {
+    let mut slot = owned;
+    let end = if joined {
+        dispatcher_worker_owner::WorkerEnd::Joined
+    } else {
+        dispatcher_worker_owner::WorkerEnd::Abandoned
+    };
+    let grant = dispatcher_worker_owner::release_worker(&mut slot, end);
+    (slot, grant)
+}
+
+#[path = "cloudflare_sqlite_cas_policy.rs"]
+mod cloudflare_sqlite_cas_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Spec.DurableObjectCas"])]
+    pub mod durable_object_cas_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def admitted_revision
+        (same_handle same_scope same_key : Bool) (revision : I64) : Option I64 :=
+      if (Teloxide.DurableObjectCas.admit same_handle same_scope same_key revision.val).isSome
+      then some revision
+      else none
+    "#
+}
+
+#[lean_rust::model(refines = durable_object_cas_spec::admitted_revision)]
+pub fn model_durable_object_admitted_revision(
+    same_handle: bool,
+    same_scope: bool,
+    same_key: bool,
+    revision: i64,
+) -> Option<i64> {
+    cloudflare_sqlite_cas_policy::admitted_revision(same_handle, same_scope, same_key, revision)
+}

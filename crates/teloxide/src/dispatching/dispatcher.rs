@@ -986,6 +986,10 @@ struct WorkerDeps<Err> {
     worker_error_handler: Arc<dyn ErrorHandler<WorkerError> + Send + Sync>,
 }
 
+#[cfg(any(test, all(target_os = "emscripten", feature = "workers")))]
+#[path = "workers_owner.rs"]
+mod workers_owner;
+
 #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 type WorkerHandle = tokio::task::JoinHandle<()>;
 
@@ -994,7 +998,16 @@ type WorkerHandle = tokio::task::JoinHandle<()>;
 // map to a pending send or the shutdown drain; dropping a plain JoinHandle
 // in any of those locations would detach the task into the host runtime.
 #[cfg(all(target_os = "emscripten", feature = "workers"))]
-struct WorkerHandle(tokio::task::JoinHandle<()>);
+struct WorkerHandle(Option<tokio::task::JoinHandle<()>>);
+
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+impl WorkerHandle {
+    fn release(&mut self, end: workers_owner::WorkerEnd) {
+        if let Some(handle) = workers_owner::release_worker(&mut self.0, end) {
+            handle.abort();
+        }
+    }
+}
 
 #[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl Future for WorkerHandle {
@@ -1004,14 +1017,19 @@ impl Future for WorkerHandle {
         mut self: std::pin::Pin<&mut Self>,
         cx: &mut std::task::Context<'_>,
     ) -> std::task::Poll<Self::Output> {
-        std::pin::Pin::new(&mut self.0).poll(cx)
+        let handle = self.0.as_mut().expect("completed worker handle must not be polled again");
+        let result = std::pin::Pin::new(handle).poll(cx);
+        if result.is_ready() {
+            self.release(workers_owner::WorkerEnd::Joined);
+        }
+        result
     }
 }
 
 #[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl Drop for WorkerHandle {
     fn drop(&mut self) {
-        self.0.abort();
+        self.release(workers_owner::WorkerEnd::Abandoned);
     }
 }
 
@@ -1020,14 +1038,14 @@ impl Deref for WorkerHandle {
     type Target = tokio::task::JoinHandle<()>;
 
     fn deref(&self) -> &Self::Target {
-        &self.0
+        self.0.as_ref().expect("worker handle is still owned")
     }
 }
 
 fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> WorkerHandle {
     #[cfg(all(target_os = "emscripten", feature = "workers"))]
     {
-        WorkerHandle(tokio::task::spawn_local(future))
+        WorkerHandle(Some(tokio::task::spawn_local(future)))
     }
     #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
     {

@@ -22,6 +22,9 @@ import Proofs.RendererLiteralPolicy
 import Proofs.Percentage
 import Proofs.InaccessibleMessage
 import Proofs.CacheInvalidation
+import Proofs.InMemLeaseAdmission
+import Proofs.DispatcherWorker
+import Proofs.DurableObjectCas
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -35,7 +38,9 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.GetOrDefault, `Proofs.GetOrDefault, `Proofs.HelpUsername,
     `Spec.PollingSubscription, `Proofs.PollingSubscription,
     `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage,
-    `Spec.CacheInvalidation, `Proofs.CacheInvalidation]
+    `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission,
+    `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
+    `Spec.DurableObjectCas, `Proofs.DurableObjectCas]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -206,3 +211,20 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_inaccessible_message.proof.refines
 #print axioms teloxide_utf16_verification.model_invalidates_cache.proof.refines
 #print axioms teloxide_utf16_verification.model_drop_disposition.proof.refines
+
+#print axioms teloxide_utf16_verification.model_inmem_lease_admission.proof.refines
+
+#print axioms Teloxide.DispatcherWorker.release_clears_slot
+#print axioms Teloxide.DispatcherWorker.observed_join_does_not_abort
+#print axioms Teloxide.DispatcherWorker.abandonment_preserves_capability
+#print axioms Teloxide.DispatcherWorker.repeated_release_does_not_abort
+#print axioms Teloxide.DispatcherWorker.release_after_handoff
+#print axioms teloxide_utf16_verification.model_dispatcher_worker_release.proof.refines
+
+#print axioms Teloxide.DurableObjectCas.admit_preserves_exact_revision
+#print axioms Teloxide.DurableObjectCas.admit_rejects_foreign_or_nonpositive
+#print axioms Teloxide.DurableObjectCas.conditional_write_applied_iff
+#print axioms Teloxide.DurableObjectCas.conditional_write_rejects_missing_tombstone_and_stale
+#print axioms Teloxide.DurableObjectCas.conditional_write_exhausted_does_not_wrap
+#print axioms Teloxide.DurableObjectCas.delete_recreate_does_not_revalidate
+#print axioms teloxide_utf16_verification.model_durable_object_admitted_revision.proof.refines

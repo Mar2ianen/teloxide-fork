@@ -11,6 +11,9 @@
 pub mod serializer;
 pub mod v2;
 
+#[cfg(any(test, all(feature = "cloudflare-sqlite-storage", target_os = "emscripten")))]
+mod cloudflare_sqlite_cas_policy;
+
 #[cfg(all(feature = "cloudflare-sqlite-storage", target_os = "emscripten"))]
 mod cloudflare_sqlite_v2;
 #[cfg(all(feature = "cloudflare-sqlite-storage", target_os = "emscripten"))]

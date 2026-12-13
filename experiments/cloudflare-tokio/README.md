@@ -42,11 +42,18 @@ cargo +beta-2026-12-05 run --locked --manifest-path native/Cargo.toml
 cargo +beta-2026-12-05 run --locked --manifest-path native/Cargo.toml --features multi-thread
 cargo +beta-2026-12-05 build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release
 node plain/probe.cjs plain/target/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm
+cargo +beta-2026-12-05 build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release --features auth
+node plain/probe.cjs plain/target/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm --auth
 ```
 
-The plain binary executes a real `teloxide-auth` normalization and scope
-check. The loader traps on any host call; this does not test random-token
-generation, real OAuth, or support for the whole Teloxide workspace.
+The standalone plain-Wasm control runs Storage V2 KV/CAS/transactions and
+checks that lease acquisition returns `Unsupported` for both the backend and
+its transactions. A separate build with auth repeats those checks and exercises
+scope processing and a storage-backed OAuth lookup. The loader traps on any host call.
+This does not test random-token generation, full OAuth, the native drivers,
+or support for the whole Teloxide workspace. The Emscripten workerd probe uses
+the actual std clock and checks lease expiry, renewal, fencing and release
+on both the in-memory backend and its transactions.
 
 ## Exact dependency set
 
@@ -70,7 +77,7 @@ generation, real OAuth, or support for the whole Teloxide workspace.
 | Lane | Assertion and limit |
 |---|---|
 | Native baseline / opt-in multi-thread | Same runtime probe with upstream Tokio: spawn, local `Rc` future, bounded channels, timer, abort and timeout. |
-| Plain WASM | Execute portable Teloxide auth scope logic in Node; not Workers/Tokio networking. |
+| Plain WASM | Execute Storage V2 and auth/storage logic in Node; not Workers/Tokio networking. |
 | Emscripten + local workerd | Hosted Tokio event loop, cancellable tasks, local futures, timers and channels. |
 | Actual Teloxide | The fixture calls real `Bot::get_me`, exercises a bounded webhook batch through the existing Dispatcher, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
 | SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations and versioned CAS in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes and persistence after restart. No D1, SQLx, public RPC, leases or caller transactions. |

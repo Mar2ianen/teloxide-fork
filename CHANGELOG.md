@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `DispatcherBuilder::try_worker_queue_size` and `PollingBuilder::validate` /
+  `try_build` reject invalid configuration with typed errors instead of a panic.
+  The existing setters and `build` retain their signatures and panic APIs.
+
 - The opt-in `command-cleanup` feature adds `cleanup_command_on_success`
   for terminal command handlers. It attempts to delete the original message
   only when the handler reports `CommandCompletion::Applied`, leaving
@@ -89,6 +93,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   expansion time (via `proc-macro-crate`), so the derive works under a
   Cargo-renamed dependency and cannot be shadowed by a caller-local
   `teloxide` module.
+
+- `DispatcherBuilder::worker_queue_size` now panics on 0 or a size above
+  `tokio::sync::Semaphore::MAX_PERMITS` at configuration time, instead of
+  inside `mpsc::channel` when the first worker spawns.
+
+- `PollingBuilder::build` checks directly assigned `limit` values against
+  the same 1–100 range as the setter, before starting the polling stream.
 
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.

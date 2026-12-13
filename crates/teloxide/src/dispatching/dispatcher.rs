@@ -37,6 +37,18 @@ use std::{
     },
 };
 
+/// A per-worker queue size outside Tokio's supported capacity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum WorkerQueueSizeError {
+    /// A channel requires at least one slot.
+    #[error("worker queue size must be at least 1")]
+    Zero,
+    /// The requested size exceeds Tokio's semaphore capacity.
+    #[error("worker queue size exceeds the Tokio channel capacity limit")]
+    TooLarge,
+}
+
 /// The builder for [`Dispatcher`].
 ///
 /// See also: ["Dispatching or
@@ -133,9 +145,37 @@ where
     /// Specifies size of the queue for workers.
     ///
     /// By default it's 64.
+    ///
+    /// ## Panics
+    ///
+    /// If `size` is 0 or exceeds the Tokio semaphore capacity limit
+    /// ([`tokio::sync::Semaphore::MAX_PERMITS`]); checked here, at the
+    /// configuration site, instead of inside `tokio::sync::mpsc::channel`
+    /// when the first worker spawns.
+    #[track_caller]
     #[must_use]
     pub fn worker_queue_size(self, size: usize) -> Self {
-        Self { worker_queue_size: size, ..self }
+        match self.try_worker_queue_size(size) {
+            Ok(builder) => builder,
+            Err(error) => panic!("{error}"),
+        }
+    }
+
+    /// Sets the per-worker queue size without panicking on invalid input.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `size` is zero or exceeds
+    /// [`tokio::sync::Semaphore::MAX_PERMITS`].
+    pub fn try_worker_queue_size(self, size: usize) -> Result<Self, WorkerQueueSizeError> {
+        if crate::config_limits::worker_queue_size_valid(size, tokio::sync::Semaphore::MAX_PERMITS)
+        {
+            Ok(Self { worker_queue_size: size, ..self })
+        } else if size == 0 {
+            Err(WorkerQueueSizeError::Zero)
+        } else {
+            Err(WorkerQueueSizeError::TooLarge)
+        }
     }
 
     /// Specifies a global limit on the number of updates that are queued in
@@ -3057,5 +3097,28 @@ mod tests {
         assert_eq!(handler_state.running, 0);
 
         server.stop();
+    }
+    #[test]
+    fn worker_queue_size_accepts_boundaries_without_allocating() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let builder = Dispatcher::builder(Bot::new("test"), panicking_handler(Arc::clone(&seen)));
+        let _ = builder.worker_queue_size(1);
+        let builder = Dispatcher::builder(Bot::new("test"), panicking_handler(Arc::clone(&seen)));
+        let _ = builder.worker_queue_size(tokio::sync::Semaphore::MAX_PERMITS);
+    }
+
+    #[test]
+    #[should_panic(expected = "worker queue size must be at least 1")]
+    fn worker_queue_size_rejects_zero() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _ = Dispatcher::builder(Bot::new("test"), panicking_handler(seen)).worker_queue_size(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "exceeds the Tokio channel capacity limit")]
+    fn worker_queue_size_rejects_above_tokio_limit() {
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let _ = Dispatcher::builder(Bot::new("test"), panicking_handler(seen))
+            .worker_queue_size(tokio::sync::Semaphore::MAX_PERMITS + 1);
     }
 }

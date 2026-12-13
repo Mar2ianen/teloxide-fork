@@ -33,6 +33,13 @@ Optional adapters sit on top of the core:
 
 The core itself remains transport- and database-independent.
 
+## WebAssembly
+
+The [plain-WASM control](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio#reproduce) runs scope normalization and
+authorization checks from this crate on `wasm32-unknown-unknown` in Node.
+It does not exercise random-token generation, a complete OAuth flow,
+persistent storage, or the Axum and RMCP adapters.
+
 ## Consumer security responsibilities
 
 The core enforces protocol invariants (single-use codes, PKCE S256,

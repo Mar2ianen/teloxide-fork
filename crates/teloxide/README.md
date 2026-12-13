@@ -47,6 +47,22 @@ layers remain opt-in features documented below.
 [`structopt`]: https://github.com/TeXitoi/structopt
 [`serde-json`]: https://github.com/serde-rs/json
 
+## WebAssembly and Cloudflare Workers
+
+The `next` branch has an [experimental Cloudflare Workers build](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio).
+It uses a separate, single-threaded Emscripten/Tokio workspace. CI runs
+the compiled Worker in local workerd: real Teloxide Bot requests go to
+a Bot API fixture, and typed webhook updates are routed via dptree.
+The probes cover `getMe`, text and Rich/HTML, callbacks, edits, memory
+uploads, and persistence across a restart with a SQLite-backed Durable
+Object.
+
+This does not change native defaults or claim production Workers support.
+There is no live Telegram test or full Dispatcher parity. Path/reader
+uploads are not supported by this adapter. Durable Object SQLite is not
+D1 or the native dialogue store. The separate `wasm32-unknown-unknown`
+probe executes portable `teloxide-auth` logic only.
+
 ## Optional runtime features
 
 This fork includes opt-in application layers that stay outside the default Telegram transport:

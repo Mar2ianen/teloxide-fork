@@ -9,3 +9,10 @@ versioned CAS, leases/fencing) which needs no `teloxide-core`.
 The `teloxide` crate re-exports these types from
 `teloxide::dispatching::dialogue` for compatibility; new code may depend on
 this crate directly.
+
+## Cloudflare Workers
+
+The [Teloxide Workers experiment](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio) uses SQLite-backed Durable
+Objects through the Workers SDK and checks persistence after a local
+workerd restart. It does not expose a `teloxide-storage` backend or test
+native SQLite/SQLx dialogue storage on Workers. It is not D1 support.

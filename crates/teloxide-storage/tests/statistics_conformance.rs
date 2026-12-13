@@ -243,3 +243,48 @@ async fn turso_mvcc() {
     conformance(|| async { teloxide_storage::TursoKvStorage::open_mvcc(path).await.unwrap() })
         .await;
 }
+
+fn single_author_value_bytes(n: u64) -> u64 {
+    // All IDs are 11 ASCII bytes. Each JSON element is 13 bytes plus one
+    // separator (except the last). Count the remaining fields independently.
+    let overhead = format!(r#"{{"days":[0],"messages":{n},"applied":[]}}"#).len() as u64;
+    overhead + n * 14 - 1
+}
+
+#[tokio::test]
+#[ignore = "opt-in single-author serialized write amplification measurement"]
+async fn statistics_single_author_amplification() {
+    let backend = InMemKvStorage::new();
+    let scope = Scope::new("perf-hot-author").unwrap();
+    let store = StatsStore::new(
+        backend.clone(),
+        scope.clone(),
+        DayBoundary { utc_offset_seconds: 0, day_start_seconds: 0 },
+    );
+    let key = teloxide_storage::v2::ScopedKey::new(scope, "author:1").unwrap();
+    let start = std::time::Instant::now();
+    for i in 1..=10_000_u64 {
+        store
+            .ingest_message(&MessageEvent {
+                source_id: format!("m{i:010}"),
+                author_id: 1,
+                unix_seconds: 0,
+                eligible: true,
+            })
+            .await
+            .unwrap();
+        if [1, 10, 100, 1000, 10_000].contains(&i) {
+            let actual = KvStorage::get(&*backend, &key).await.unwrap().unwrap().len() as u64;
+            assert_eq!(actual, single_author_value_bytes(i));
+            println!("measured n={i} bytes={actual} elapsed_ms={}", start.elapsed().as_millis());
+        }
+    }
+    for n in [10_000, 100_000, 1_000_000] {
+        let amount: u64 = (1..=n).map(single_author_value_bytes).sum();
+        println!(
+            "single-author projection model n={n} last_record_bytes={} \
+             cumulative_value_bytes={amount}",
+            single_author_value_bytes(n)
+        );
+    }
+}

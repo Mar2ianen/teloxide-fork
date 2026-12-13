@@ -1,9 +1,11 @@
 use std::{future::Future, sync::Arc};
 
 use bytes::Bytes;
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+use futures::stream::unfold;
 use futures::{
     future::{ready, Either},
-    stream::{once, unfold},
+    stream::once,
     FutureExt, Stream, StreamExt,
 };
 use reqwest::{Client, Response, Url};
@@ -11,13 +13,25 @@ use tokio::io::{AsyncWrite, AsyncWriteExt};
 
 use crate::{errors::DownloadError, net::file_url};
 
+/// A native download is Send. A Workers Fetch download is tied to its Worker.
+#[doc(hidden)]
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+pub trait DownloadSend: Send {}
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+impl<T: Send + ?Sized> DownloadSend for T {}
+#[doc(hidden)]
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+pub trait DownloadSend {}
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+impl<T: ?Sized> DownloadSend for T {}
+
 /// A trait for downloading files from Telegram.
 pub trait Download {
     /// An error returned from [`download_file`](Self::download_file).
     type Err<'dst>;
 
     /// A future returned from [`download_file`](Self::download_file).
-    type Fut<'dst>: Future<Output = Result<(), Self::Err<'dst>>> + Send;
+    type Fut<'dst>: Future<Output = Result<(), Self::Err<'dst>>> + DownloadSend;
 
     // NOTE: We currently only allow borrowing `dst` in the future,
     //       however we could also allow borrowing `self` or `path`.
@@ -68,7 +82,7 @@ pub trait Download {
     /// A stream returned from [`download_file_stream`].
     ///
     ///[`download_file_stream`]: (Self::download_file_stream)
-    type Stream: Stream<Item = Result<Bytes, Self::StreamErr>> + Send;
+    type Stream: Stream<Item = Result<Bytes, Self::StreamErr>> + DownloadSend;
 
     /// Download a file from Telegram as [`Stream`].
     ///
@@ -99,6 +113,19 @@ pub fn download_file<'o, D>(
 where
     D: ?Sized + AsyncWrite + Unpin,
 {
+    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    {
+        let chunks = download_file_stream(client, api_url, token, path);
+        return async move {
+            let mut chunks = std::pin::pin!(chunks);
+            while let Some(chunk) = chunks.next().await {
+                dst.write_all(&chunk?).await.map_err(Arc::new)?;
+            }
+            Ok(())
+        };
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
     client.get(file_url(api_url, token, path)).send().then(move |r| async move {
         let mut res = r?.error_for_status()?;
 
@@ -121,16 +148,18 @@ pub fn download_file_stream(
     token: &str,
     path: &str,
 ) -> impl Stream<Item = reqwest::Result<Bytes>> + 'static {
-    client.get(file_url(api_url, token, path)).send().into_stream().flat_map(|res| {
-        match res.and_then(Response::error_for_status) {
-            Ok(res) => Either::Left(unfold(res, |mut res| async {
-                match res.chunk().await {
-                    Err(err) => Some((Err(err), res)),
-                    Ok(Some(c)) => Some((Ok(c), res)),
-                    Ok(None) => None,
-                }
-            })),
-            Err(err) => Either::Right(once(ready(Err(err)))),
-        }
+    let request = super::with_default_timeout(client.get(file_url(api_url, token, path)));
+    request.send().into_stream().flat_map(|res| match res.and_then(Response::error_for_status) {
+        #[cfg(all(target_os = "emscripten", feature = "workers"))]
+        Ok(res) => Either::Left(res.bytes_stream()),
+        #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+        Ok(res) => Either::Left(unfold(res, |mut res| async {
+            match res.chunk().await {
+                Err(err) => Some((Err(err), res)),
+                Ok(Some(c)) => Some((Ok(c), res)),
+                Ok(None) => None,
+            }
+        })),
+        Err(err) => Either::Right(once(ready(Err(err)))),
     })
 }

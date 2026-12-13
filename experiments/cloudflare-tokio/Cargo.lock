@@ -1397,6 +1397,7 @@ dependencies = [
  "teloxide-core",
  "thiserror",
  "tokio",
+ "worker",
 ]
 
 [[package]]

@@ -63,6 +63,25 @@ def chat_permissions_inheritance.inherit_permissions
   let b2 ← chat_permissions_inheritance.inherit edit_tag pin
   ok (b, b1, b2)
 
+/-- [teloxide_utf16_verification::cloudflare_sqlite_cas_policy::admitted_revision]:
+    Source: 'src/cloudflare_sqlite_cas_policy.rs', lines 5:0-16:1 -/
+def cloudflare_sqlite_cas_policy.admitted_revision
+  (same_handle : Bool) (same_scope : Bool) (same_key : Bool)
+  (revision : Std.I64) :
+  Result (Option Std.I64)
+  := do
+  if same_handle
+  then
+    if same_scope
+    then
+      if same_key
+      then if revision > 0#i64
+           then ok (some revision)
+           else ok none
+      else ok none
+    else ok none
+  else ok none
+
 /-- [teloxide_utf16_verification::command_name::registration_name]:
     Source: 'src/command_name.rs', lines 6:0-8:1 -/
 def command_name.registration_name
@@ -74,6 +93,19 @@ def command_name.registration_name
 @[global_simps, irreducible]
 def custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES : Array Std.U8 2#usize :=
   Array.make 2#usize [ 33#u8, 91#u8 ]
+
+/-- [teloxide_utf16_verification::dispatcher_worker_owner::release_worker]:
+    Source: 'src/dispatcher_worker_owner.rs', lines 14:0-20:1 -/
+def dispatcher_worker_owner.release_worker
+  {T : Type _} (slot : Option T) («end» : dispatcher_worker_owner.WorkerEnd)
+  :
+  Result ((Option T) × (Option T))
+  := do
+  let (_, slot1) := core.option.Option.take slot
+  match «end» with
+  | dispatcher_worker_owner.WorkerEnd.Joined => ok (none, slot1)
+  | dispatcher_worker_owner.WorkerEnd.Abandoned =>
+    ok (core.option.Option.take slot)
 
 /-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
     Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
@@ -1701,5 +1733,30 @@ def model_drop_disposition
 def model_inmem_lease_admission
   (wasm_family : Bool) (unknown_os : Bool) : Result Bool := do
   inmem_lease_policy.admits_leases wasm_family unknown_os
+
+/-- [teloxide_utf16_verification::model_dispatcher_worker_release]:
+    Source: 'src/lib.rs', lines 807:0-819:1
+    Visibility: public -/
+def model_dispatcher_worker_release
+  (owned : Option Std.U64) (joined : Bool) :
+  Result ((Option Std.U64) × (Option Std.U64))
+  := do
+  let «end» ←
+    if joined
+    then ok dispatcher_worker_owner.WorkerEnd.Joined
+    else ok dispatcher_worker_owner.WorkerEnd.Abandoned
+  let (grant, owned1) ← dispatcher_worker_owner.release_worker owned «end»
+  ok (owned1, grant)
+
+/-- [teloxide_utf16_verification::model_durable_object_admitted_revision]:
+    Source: 'src/lib.rs', lines 839:0-846:1
+    Visibility: public -/
+def model_durable_object_admitted_revision
+  (same_handle : Bool) (same_scope : Bool) (same_key : Bool)
+  (revision : Std.I64) :
+  Result (Option Std.I64)
+  := do
+  cloudflare_sqlite_cas_policy.admitted_revision same_handle same_scope
+    same_key revision
 
 end teloxide_utf16_verification

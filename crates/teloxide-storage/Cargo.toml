@@ -27,6 +27,9 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 ] }
 
 [features]
+# Experimental SQLite-backed Durable Object storage (Emscripten only).
+cloudflare-sqlite-storage = ["dep:worker"]
+
 default = []
 
 # Preserve the old implicit `sqlx` feature and its two-driver graph for
@@ -110,6 +113,9 @@ turso = { version = "=0.8.4", default-features = false, optional = true }
 # turso_core allows roaring 0.11.x; 0.11.4+ requires rustc 1.90 (above the
 # workspace MSRV on this branch). Pinned via the turso-storage feature.
 roaring = { version = "=0.11.3", optional = true }
+
+[target.'cfg(target_os = "emscripten")'.dependencies]
+worker = { version = "=0.9.0", optional = true }
 
 # Runtime and benchmark drivers are not part of the portable library graph.
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]

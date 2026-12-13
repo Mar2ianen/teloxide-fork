@@ -4,10 +4,20 @@ on:
   pull_request:
     branches: [next]
     paths:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/teloxide/Cargo.toml
+      - crates/teloxide/src/dispatching/**
+      - crates/teloxide-core/Cargo.toml
+      - crates/teloxide-core/src/net.rs
+      - crates/teloxide-core/src/net/**
+      - crates/teloxide-core/src/bot/download.rs
+      - crates/teloxide-core/src/types/input_file.rs
+      - crates/teloxide-core/src/serde_multipart/**
+      - crates/teloxide-macros/src/**
+      - crates/teloxide-renderer/src/**
       - crates/teloxide-storage/**
       - crates/teloxide-auth/**
-      - Cargo.lock
-      - Cargo.toml
       - experiments/.gitignore
       - experiments/cloudflare-tokio/**
       - .github/workflows/experimental-cloudflare-tokio.yml
@@ -93,12 +103,16 @@ jobs:
         run: node probe-workerd.cjs | tee evidence.json
       - name: Verify SQLite-backed Durable Object persistence
         run: node probe-sqlite.cjs | tee sqlite-evidence.json
+      - name: Test Durable Object storage contracts
+        working-directory: experiments/cloudflare-tokio
+        run: node probe-durable-storage.cjs build/index.js | tee durable-storage-evidence.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: experimental-workerd-evidence
           path: |
             experiments/cloudflare-tokio/evidence.json
             experiments/cloudflare-tokio/sqlite-evidence.json
+            experiments/cloudflare-tokio/durable-storage-evidence.json
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

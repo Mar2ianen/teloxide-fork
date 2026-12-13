@@ -186,7 +186,12 @@ impl Version {
             .map(|d| d.counter)
     }
 
-    fn downcast_ref<T: 'static>(&self) -> Option<&T> {
+    #[cfg(all(feature = "cloudflare-sqlite-storage", target_arch = "wasm32"))]
+    pub(crate) fn from_backend<T: Send + Sync + 'static>(token: T) -> Self {
+        Self(Arc::new(token))
+    }
+
+    pub(crate) fn downcast_ref<T: 'static>(&self) -> Option<&T> {
         (*self.0).downcast_ref::<T>()
     }
 }

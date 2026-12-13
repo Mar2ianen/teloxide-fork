@@ -1,7 +1,11 @@
 use std::path::Path;
 
 use bytes::Bytes;
-use futures::{future::BoxFuture, stream::BoxStream, FutureExt, StreamExt};
+use futures::StreamExt;
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+use futures::{future::BoxFuture, stream::BoxStream};
+#[cfg(all(target_os = "emscripten", feature = "workers"))]
+use futures::{future::LocalBoxFuture as BoxFuture, stream::LocalBoxStream as BoxStream};
 
 use tokio::{
     fs::File,
@@ -27,17 +31,16 @@ impl Download for Bot {
         destination: &'dst mut (dyn AsyncWrite + Unpin + Send),
     ) -> Self::Fut<'dst> {
         if is_local_download(&self.api_url, Path::new(path)) {
-            return copy_file(path, destination).boxed();
+            return Box::pin(copy_file(path, destination));
         }
 
-        net::download_file(
+        Box::pin(net::download_file(
             &self.client,
             reqwest::Url::clone(&*self.api_url),
             &self.token,
             path,
             destination,
-        )
-        .boxed()
+        ))
     }
 
     type StreamErr = reqwest::Error;
@@ -45,14 +48,15 @@ impl Download for Bot {
     type Stream = BoxStream<'static, Result<Bytes, Self::StreamErr>>;
 
     fn download_file_stream(&self, path: &str) -> Self::Stream {
-        net::download_file_stream(
-            &self.client,
-            reqwest::Url::clone(&*self.api_url),
-            &self.token,
-            path,
+        Box::pin(
+            net::download_file_stream(
+                &self.client,
+                reqwest::Url::clone(&*self.api_url),
+                &self.token,
+                path,
+            )
+            .map(|res| res.map_err(crate::errors::hide_token)),
         )
-        .map(|res| res.map_err(crate::errors::hide_token))
-        .boxed()
     }
 }
 

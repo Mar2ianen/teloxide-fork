@@ -398,3 +398,19 @@ items = ["crate::inmem_lease_policy::admits_leases", "crate::model_inmem_lease_a
 label = "refines"
 spec = "inmem_lease_spec.admits"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_dispatcher_worker_release"
+lean_model = "teloxide_utf16_verification.model_dispatcher_worker_release"
+items = ["crate::dispatcher_worker_owner::WorkerEnd", "crate::dispatcher_worker_owner::release_worker", "crate::model_dispatcher_worker_release"]
+label = "refines"
+spec = "dispatcher_worker_spec.releaseWorker"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_durable_object_admitted_revision"
+lean_model = "teloxide_utf16_verification.model_durable_object_admitted_revision"
+items = ["crate::cloudflare_sqlite_cas_policy::admitted_revision", "crate::model_durable_object_admitted_revision"]
+label = "refines"
+spec = "durable_object_cas_spec.admitted_revision"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

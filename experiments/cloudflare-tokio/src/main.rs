@@ -1,9 +1,10 @@
 //! Runtime and routing control, not a Telegram SDK or a production webhook.
-mod fetch_probe;
 mod lease_probe;
 mod bot_probe;
-mod sqlite_probe;
+mod durable_storage_contract;
+mod fetch_probe;
 mod runtime;
+mod sqlite_probe;
 
 use std::{net::Ipv4Addr, ops::ControlFlow, time::Duration};
 
@@ -21,9 +22,8 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
     match (req.method(), req.path().as_str()) {
         (Method::Get, "/probe/runtime") => {
             let started = worker::js_sys::Date::now();
-            let evidence = runtime::exercise()
-                .await
-                .map_err(|error| Error::RustError(error.to_string()))?;
+            let evidence =
+                runtime::exercise().await.map_err(|error| Error::RustError(error.to_string()))?;
             Response::from_json(&serde_json::json!({
                 "runtime": evidence,
                 "handler_ms": worker::js_sys::Date::now() - started,
@@ -34,6 +34,9 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         (Method::Get, "/probe/fetch-fixture") => fetch_probe::exercise().await,
         (Method::Post, "/probe/teloxide-fixture") => bot_probe::exercise(req, env).await,
         (Method::Get | Method::Post, "/probe/sqlite") => sqlite_probe::exercise(req, env).await,
+        (Method::Get | Method::Post, path) if path.starts_with("/probe/durable-storage/") => {
+            durable_storage_contract::exercise(req, &env).await
+        }
         (Method::Get, "/probe/tcp") => tcp_probe(env).await,
         (Method::Get, "/probe/https") => https_probe().await,
         _ => Response::error("Unknown probe", 404),
@@ -58,7 +61,9 @@ async fn dispatch_probe() -> Result<Response> {
 async fn tcp_probe(env: Env) -> Result<Response> {
     // A harness-owned binding opts into a fixed loopback address. The caller
     // cannot select an arbitrary address or port in the URL or body.
-    let loopback = env.var("PROBE_LOOPBACK_PORT").ok()
+    let loopback = env
+        .var("PROBE_LOOPBACK_PORT")
+        .ok()
         .map(|value| value.to_string().parse::<u16>())
         .transpose()
         .map_err(|error| Error::RustError(error.to_string()))?;
@@ -97,9 +102,10 @@ async fn https_probe() -> Result<Response> {
         let response = Fetch::Url(url).send().await?;
         Ok::<_, Error>(response.status_code())
     };
-    let (left, right) = timeout(Duration::from_secs(8), async { tokio::join!(request(), request()) })
-        .await
-        .map_err(|_| Error::RustError("HTTPS timed out".into()))?;
+    let (left, right) =
+        timeout(Duration::from_secs(8), async { tokio::join!(request(), request()) })
+            .await
+            .map_err(|_| Error::RustError("HTTPS timed out".into()))?;
     let statuses = [left?, right?];
     if !statuses.iter().all(|status| (200..300).contains(status)) {
         return Response::error("HTTPS probe did not receive successful responses", 502);

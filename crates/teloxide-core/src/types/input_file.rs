@@ -1,22 +1,34 @@
-use bytes::{Bytes, BytesMut};
-use futures::{
-    future::{ready, Either},
-    stream,
-};
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+use bytes::Bytes;
 use once_cell::sync::OnceCell;
-use rc_box::ArcBox;
-use reqwest::{multipart::Part, Body};
+use reqwest::multipart::Part;
 use serde::{de, Deserialize, Deserializer, Serialize};
+use std::{borrow::Cow, fmt, io, mem, path::PathBuf, sync::Arc};
 use takecell::TakeCell;
-use tokio::{
-    io::{AsyncRead, AsyncReadExt, ReadBuf},
-    sync::watch,
-};
-use tokio_util::codec::{Decoder, FramedRead};
+use tokio::io::AsyncRead;
 
-use std::{
-    borrow::Cow, convert::Infallible, fmt, future::Future, io, iter, mem, path::PathBuf, pin::Pin,
-    sync::Arc, task,
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
+use {
+    bytes::BytesMut,
+    futures::{
+        future::{ready, Either},
+        stream,
+    },
+    rc_box::ArcBox,
+    reqwest::Body,
+    std::{convert::Infallible, future::Future, iter, pin::Pin, task},
+    tokio::{
+        io::{AsyncReadExt, ReadBuf},
+        sync::watch,
+    },
+    tokio_util::codec::{Decoder, FramedRead},
 };
 
 use crate::types::{self, InputSticker};
@@ -158,6 +170,9 @@ impl InputFile {
     }
 
     /// Creates an `InputFile` from a file path.
+    ///
+    /// The WebAssembly Fetch transport does not support path uploads. Sending
+    /// one fails before issuing an HTTP request; use [`Self::memory`] instead.
     pub fn file(path: impl Into<PathBuf>) -> Self {
         Self::new(File(path.into()))
     }
@@ -177,6 +192,9 @@ impl InputFile {
     ///
     /// Note: in some cases (e.g. sending the same `InputFile` multiple times)
     /// this may read the whole `impl AsyncRead` into memory.
+    ///
+    /// The WebAssembly Fetch transport does not support reader uploads. Sending
+    /// one fails without polling the reader; use [`Self::memory`] instead.
     pub fn read(it: impl AsyncRead + Send + Unpin + 'static) -> Self {
         Self::new(Read(Read::new(Arc::new(TakeCell::new(it)))))
     }
@@ -328,6 +346,14 @@ mod serialization_tests {
 
 // internal api
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 impl InputFile {
     pub(crate) fn into_part(mut self) -> Option<impl Future<Output = Part>> {
         let filename = self.take_or_guess_filename();
@@ -365,14 +391,53 @@ impl InputFile {
     }
 }
 
+#[cfg(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+))]
+impl InputFile {
+    pub(crate) fn into_fetch_part(mut self) -> io::Result<Option<Part>> {
+        let filename = self.take_or_guess_filename();
+        match self.inner {
+            // These sources were serialized as direct values, not attach references.
+            Url(_) | FileId(_) => Ok(None),
+            Bytes(data) => Ok(Some(Part::stream(data).file_name(filename))),
+            File(_) | Read(_) => Err(io::Error::new(
+                io::ErrorKind::Unsupported,
+                "the WebAssembly Fetch transport requires InputFile::memory for uploads",
+            )),
+        }
+    }
+}
+
 /// Adaptor for `AsyncRead` that allows cloning and converting to
 /// `multipart/form-data`.
 #[derive(Clone)]
 struct Read {
     inner: Arc<TakeCell<dyn AsyncRead + Send + Unpin>>,
+    #[cfg(not(all(
+        target_arch = "wasm32",
+        any(
+            target_os = "unknown",
+            target_os = "none",
+            all(target_os = "emscripten", feature = "workers")
+        )
+    )))]
     outcome: Arc<watch::Sender<Option<SharedReadOutcome>>>,
 }
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 #[derive(Clone)]
 enum SharedReadOutcome {
     Ready(Arc<Vec<Bytes>>),
@@ -382,8 +447,24 @@ enum SharedReadOutcome {
 
 /// The sole owner of the reader must publish an outcome even if dropped
 /// mid-read.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 struct PublishReadOutcome<'a>(Option<&'a watch::Sender<Option<SharedReadOutcome>>>);
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 impl PublishReadOutcome<'_> {
     fn finish(mut self, outcome: SharedReadOutcome) {
         if let Some(sender) = self.0.take() {
@@ -392,6 +473,14 @@ impl PublishReadOutcome<'_> {
     }
 }
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 impl Drop for PublishReadOutcome<'_> {
     fn drop(&mut self) {
         if let Some(sender) = self.0 {
@@ -402,11 +491,40 @@ impl Drop for PublishReadOutcome<'_> {
 
 impl Read {
     fn new(it: Arc<TakeCell<dyn AsyncRead + Send + Unpin>>) -> Self {
+        #[cfg(not(all(
+            target_arch = "wasm32",
+            any(
+                target_os = "unknown",
+                target_os = "none",
+                all(target_os = "emscripten", feature = "workers")
+            )
+        )))]
         let (tx, _) = watch::channel(None);
 
-        Self { inner: it, outcome: Arc::new(tx) }
+        Self {
+            inner: it,
+            #[cfg(not(all(
+                target_arch = "wasm32",
+                any(
+                    target_os = "unknown",
+                    target_os = "none",
+                    all(target_os = "emscripten", feature = "workers")
+                )
+            )))]
+            outcome: Arc::new(tx),
+        }
     }
+}
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
+impl Read {
     pub(crate) async fn into_part(mut self, filename: Cow<'static, str>) -> Part {
         let exclusive = ArcBox::<TakeCell<dyn AsyncRead + Send + Unpin>>::try_from(self.inner);
         self.inner = match exclusive {
@@ -486,8 +604,24 @@ impl Read {
 }
 
 /// Wrapper over an `ArcBox` that implements `AsyncRead`.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 struct ExclusiveArcAsyncRead(ArcBox<TakeCell<dyn AsyncRead + Send + Unpin>>);
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 impl AsyncRead for ExclusiveArcAsyncRead {
     fn poll_read(
         self: Pin<&mut Self>,
@@ -500,8 +634,24 @@ impl AsyncRead for ExclusiveArcAsyncRead {
     }
 }
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 struct BytesDecoder;
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 impl Decoder for BytesDecoder {
     type Item = Bytes;
     type Error = io::Error;
@@ -577,6 +727,14 @@ impl InputFileLike for InputSticker {
     }
 }
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 #[cfg(test)]
 mod tests {
     use super::*;

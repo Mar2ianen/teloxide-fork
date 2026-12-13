@@ -483,6 +483,26 @@ name = "teloxide_utf16_verification.model_polling_drop_attempt.proof.refines"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.DispatcherWorker.release_clears_slot"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.observed_join_does_not_abort"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.abandonment_preserves_capability"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.repeated_release_does_not_abort"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DispatcherWorker.release_after_handoff"
+axioms = []
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_renderer_markdown_reserved.proof.refines"
 axioms = ["propext", "Classical.choice", "Quot.sound"]
 
@@ -524,4 +544,36 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 
 [[theorem]]
 name = "teloxide_utf16_verification.model_inmem_lease_admission.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.admit_preserves_exact_revision"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.admit_rejects_foreign_or_nonpositive"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.conditional_write_applied_iff"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.conditional_write_rejects_missing_tombstone_and_stale"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.conditional_write_exhausted_does_not_wrap"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DurableObjectCas.delete_recreate_does_not_revalidate"
+axioms = ["propext", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_dispatcher_worker_release.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_durable_object_admitted_revision.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]

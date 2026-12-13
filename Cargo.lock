@@ -4406,6 +4406,7 @@ dependencies = [
  "serde_json",
  "sqlx",
  "teloxide-core",
+ "teloxide-statistics",
  "thiserror",
  "tokio",
  "turso",

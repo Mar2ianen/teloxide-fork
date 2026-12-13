@@ -78,8 +78,9 @@ fn write_tag(tag: &Tag, buf: &mut String) {
         },
         Kind::DateTime { unix_time, date_time_format } => match tag.place {
             Place::Start => {
+                use std::fmt::Write as _;
                 buf.push_str("<tg-time unix=\"");
-                buf.push_str(&unix_time.to_string());
+                let _ = write!(buf, "{unix_time}");
                 buf.push('"');
                 if let Some(format) = date_time_format {
                     buf.push_str(" format=\"");

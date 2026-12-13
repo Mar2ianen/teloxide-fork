@@ -8,6 +8,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.inaccessible_message_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.inmem_lease_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
@@ -234,3 +235,9 @@ def teloxide_utf16_verification.model_inaccessible_message.impl : type_of% @inac
 def teloxide_utf16_verification.model_drop_disposition.impl : type_of% @cache_invalidation_spec.drop_disposition := @cache_invalidation_spec.drop_disposition
 
 @[csimp] theorem teloxide_utf16_verification.model_drop_disposition.csimp : @cache_invalidation_spec.drop_disposition = @teloxide_utf16_verification.model_drop_disposition.impl := rfl
+
+/-- `inmem_lease_spec.admits` runs the Rust function `crate::model_inmem_lease_admission`: `teloxide_utf16_verification.model_inmem_lease_admission.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_inmem_lease_admission(_,_)"]
+def teloxide_utf16_verification.model_inmem_lease_admission.impl : type_of% @inmem_lease_spec.admits := @inmem_lease_spec.admits
+
+@[csimp] theorem teloxide_utf16_verification.model_inmem_lease_admission.csimp : @inmem_lease_spec.admits = @teloxide_utf16_verification.model_inmem_lease_admission.impl := rfl

@@ -706,3 +706,21 @@ hash = "sha256:e4fe4ccbdd2e796afd0aba7dde1c154e7c66c97c5185244ce8df4e7604a2b33b"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/CacheInvalidation.lean:25"
+
+[[model]]
+rust = "crate::model_inmem_lease_admission"
+lean = "teloxide_utf16_verification.model_inmem_lease_admission"
+items = [
+  { rust = "crate::inmem_lease_policy::admits_leases", hash = "sha256:0e0d14e2c4848f24ef51303417104fd57f097c708cdb1b050e7fa875362c75ea" },
+  { rust = "crate::model_inmem_lease_admission", hash = "sha256:3123e54017dec2b752588cfa62ea87614f9525e9cca151f4b9ce3e9af7fca72f" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "inmem_lease_spec.admits"
+spec_block = "crate::inmem_lease_spec"
+spec_hash = "sha256:27552d1b0b9e4bd824d499cf928fb127e2f996a0a7fe69b3197636cd4ddb53fa"
+hash = "sha256:0bb3933e094c31f85caafdb366e9b87304ccc9d6074153f863a90e5d57dbdbdd"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/InMemLeaseAdmission.lean:8"

@@ -194,6 +194,10 @@ jobs:
           for offset in range(0, len(encoded), 1200):
               print("WORKERS_FORMAL_CHUNK", offset, encoded[offset:offset+1200])
           PY_PROOF_INPUTS
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            cd "$GITHUB_WORKSPACE/crates/teloxide-core/lean"
+            lake build Proofs.DurableObjectCas
+          '
       - name: Build the executable Lean oracle
         if: steps.formal-inputs.outputs.skip != 'true'
         run: |

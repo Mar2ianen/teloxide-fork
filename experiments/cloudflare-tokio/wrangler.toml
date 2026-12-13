@@ -1,0 +1,11 @@
+name = "telorite-cloudflare-tokio-probe"
+main = "build/index.js"
+compatibility_date = "2026-09-02"
+compatibility_flags = ["new_module_registry"]
+
+[durable_objects]
+bindings = [{ name = "PROBE_SQLITE", class_name = "SqliteProbe" }]
+
+[[migrations]]
+tag = "sqlite-probe-v1"
+new_sqlite_classes = ["SqliteProbe"]

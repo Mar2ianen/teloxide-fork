@@ -1,0 +1,15 @@
+[package]
+name = "telorite-native-tokio-control"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[workspace]
+resolver = "2"
+
+[features]
+multi-thread = ["tokio/rt-multi-thread"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "macros", "sync", "time"] }

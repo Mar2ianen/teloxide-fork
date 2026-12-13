@@ -150,6 +150,27 @@ pub struct TagWriter {
     pub escape_text_fn: fn(&str) -> String,
 }
 
+/// Decimal digit count used only as a capacity hint.
+/// Must not panic for any representable id: `ilog10` is undefined at 0,
+/// which is expressible in a local `UserId` even though Telegram never
+/// assigns it.
+fn decimal_len(id: u64) -> usize {
+    if id == 0 {
+        return 1;
+    }
+    id.ilog10() as usize + 1
+}
+
+/// Decimal length (including sign) of an `i64`, allocation-free.
+/// Used only for capacity estimation; `unsigned_abs` keeps `i64::MIN`
+/// on the non-panicking path.
+fn decimal_len_i64(value: i64) -> usize {
+    if value == 0 {
+        return 1;
+    }
+    usize::from(value < 0) + value.unsigned_abs().ilog10() as usize + 1
+}
+
 impl TagWriter {
     pub fn get_extra_size_for_tags(&self, tags: &[Tag]) -> usize {
         tags.iter()
@@ -184,7 +205,7 @@ impl TagWriter {
                     Place::End => self.text_link.middle.len() + self.text_link.end.len(),
                 },
                 Kind::TextMention(id) => match tag.place {
-                    Place::Start => self.text_mention.start.len() + id.ilog10() as usize + 1,
+                    Place::Start => self.text_mention.start.len() + decimal_len(id),
                     Place::MidNewLine => unreachable!(),
                     Place::End => self.text_mention.middle.len() + self.text_mention.end.len(),
                 },
@@ -194,9 +215,25 @@ impl TagWriter {
                     Place::End => self.custom_emoji.middle.len() + self.custom_emoji.end.len(),
                 },
                 Kind::DateTime { unix_time, date_time_format } => {
-                    64 + unix_time.to_string().len() + date_time_format.map_or(0, str::len)
+                    64 + decimal_len_i64(unix_time) + date_time_format.map_or(0, str::len)
                 }
             })
             .sum()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decimal_len_i64;
+
+    #[test]
+    fn decimal_len_matches_formatted_length_at_all_sign_and_digit_boundaries() {
+        let edges = [i64::MIN, i64::MIN + 1, -1, 0, 1, i64::MAX - 1, i64::MAX];
+        for value in edges.into_iter().chain((0..=18).flat_map(|exponent| {
+            let power = 10_i64.pow(exponent);
+            [power - 1, power, power + 1, 1 - power, -power, -power - 1]
+        })) {
+            assert_eq!(decimal_len_i64(value), value.to_string().len(), "{value}");
+        }
     }
 }

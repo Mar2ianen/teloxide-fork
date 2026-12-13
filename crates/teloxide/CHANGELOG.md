@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add `Renderer::try_new` and `InvalidEntityRange` for checked UTF-16
+  entity endpoints and zero text-mention IDs; existing valid rendering is unchanged.
+
 - `DispatcherBuilder::try_worker_queue_size` and `PollingBuilder::validate` /
   `try_build` reject invalid configuration with typed errors instead of a panic.
   The existing setters and `build` retain their signatures and panic APIs.
@@ -48,6 +51,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+
+- Bound the renderer's shared blockquote newline index to the last quote.
+- Format DateTime tags without temporary timestamp strings.
 - `PostgresStorage` dialogue lookup now borrows the pool instead of
   cloning its `Arc` per read (internal only, no behavior change).
 - Refresh storage dependencies: `sqlx` 0.8 → 0.9 and `deadpool-redis` 0.22 → 0.23.
@@ -127,6 +133,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- Do not panic on an overflowing renderer entity range or a zero mention ID.
+- LLM time-marker recovery preserves UTF-8 boundaries and makes progress.
 
 - The `chat_member_updates` and `middlewares_fallible` examples declare the
   `ctrlc_handler` feature they use, allowing minimal builds to skip them.

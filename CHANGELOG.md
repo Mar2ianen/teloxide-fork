@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- `OnError::on_error_dyn` accepts a shared erased error handler without changing
+  the existing `OnError::on_error` signature.
+- `Update::chat_id_with_business` exposes business user-chat IDs without changing
+  default dispatcher distribution or dialogue keys.
+
 - The opt-in `command-cleanup` feature adds `cleanup_command_on_success`
   for terminal command handlers. It attempts to delete the original message
   only when the handler reports `CommandCompletion::Applied`, leaving

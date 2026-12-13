@@ -115,3 +115,6 @@ def teloxide_utf16_verification.model_invalidates_cache.rs : type_of% @teloxide_
 
 @[extern "rs:crate::model_drop_disposition(_,_)"]
 def teloxide_utf16_verification.model_drop_disposition.rs : type_of% @teloxide_utf16_verification.model_drop_disposition := @teloxide_utf16_verification.model_drop_disposition
+
+@[extern "rs:crate::model_inmem_lease_admission(_,_)"]
+def teloxide_utf16_verification.model_inmem_lease_admission.rs : type_of% @teloxide_utf16_verification.model_inmem_lease_admission := @teloxide_utf16_verification.model_inmem_lease_admission

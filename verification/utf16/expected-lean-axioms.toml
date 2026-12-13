@@ -521,3 +521,7 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_drop_disposition.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_inmem_lease_admission.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

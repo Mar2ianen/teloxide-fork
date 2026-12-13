@@ -769,3 +769,22 @@ pub fn model_drop_disposition(started: bool, resolved: bool) -> u8 {
         cache_policy::MutationDisposition::Indeterminate => 2,
     }
 }
+
+#[path = "inmem_lease_policy.rs"]
+mod inmem_lease_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod inmem_lease_spec;
+    r#"
+    -- Admission matrix: only a bare Wasm target lacks the std clock.
+    def admits : Bool → Bool → Bool
+      | true, true => false
+      | _, _ => true
+    "#
+}
+
+#[lean_rust::model(refines = inmem_lease_spec::admits)]
+pub fn model_inmem_lease_admission(wasm_family: bool, unknown_os: bool) -> bool {
+    inmem_lease_policy::admits_leases(wasm_family, unknown_os)
+}

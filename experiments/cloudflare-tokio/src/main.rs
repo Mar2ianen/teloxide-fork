@@ -1,5 +1,6 @@
 //! Runtime and routing control, not a Telegram SDK or a production webhook.
 mod fetch_probe;
+mod lease_probe;
 mod bot_probe;
 mod sqlite_probe;
 mod runtime;
@@ -28,6 +29,7 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
                 "handler_ms": worker::js_sys::Date::now() - started,
             }))
         }
+        (Method::Get, "/probe/leases") => lease_probe::exercise().await,
         (Method::Get, "/probe/dispatch") => dispatch_probe().await,
         (Method::Get, "/probe/fetch-fixture") => fetch_probe::exercise().await,
         (Method::Post, "/probe/teloxide-fixture") => bot_probe::exercise(req, env).await,

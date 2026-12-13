@@ -390,3 +390,11 @@ items = [
 label = "refines"
 spec = "cache_invalidation_spec.drop_disposition"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_inmem_lease_admission"
+lean_model = "teloxide_utf16_verification.model_inmem_lease_admission"
+items = ["crate::inmem_lease_policy::admits_leases", "crate::model_inmem_lease_admission"]
+label = "refines"
+spec = "inmem_lease_spec.admits"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

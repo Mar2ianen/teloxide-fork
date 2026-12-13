@@ -20,6 +20,8 @@ categories = ["asynchronous", "authentication"]
 default = []
 # OAuth authorization-server core over teloxide-storage V2 repositories.
 storage = ["dep:teloxide-storage"]
+# Explicit Web Crypto entropy selection for JavaScript-hosted bare WASM.
+wasm-js = ["dep:getrandom"]
 # Telegram OIDC id_token verification (RS256 against a consumer-supplied JWKS).
 oidc = ["dep:rsa"]
 # Axum HTTP adapter (routes + bearer helper) over the OAuth core.
@@ -42,6 +44,11 @@ axum = { version = "0.8", features = ["json", "http1", "tokio"], optional = true
 tower = { version = "0.5", features = ["util"], optional = true }
 rmcp = { version = "3", default-features = false, features = ["server", "transport-streamable-http-server"], optional = true }
 
-[dev-dependencies]
+# The bare WASM target has no OS randomness. Use the JS host's Web Crypto;
+# native and Emscripten retain rand's existing platform backends.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"], optional = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false }

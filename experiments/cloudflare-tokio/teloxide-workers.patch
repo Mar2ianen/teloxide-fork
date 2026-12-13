@@ -546,26 +546,3 @@
  #[cfg(test)]
  mod tests {
      use super::*;
---- a/crates/teloxide-storage/Cargo.toml
-+++ b/crates/teloxide-storage/Cargo.toml
-@@ -79,7 +79,6 @@
- serde_json = "1.0"
- futures = "0.3.15"
- thiserror = "2.0.11"
--tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
- log = "0.4"
-
- sqlx = { version = "0.9", optional = true, default-features = false, features = ["macros"] }
-@@ -93,6 +92,12 @@
- # workspace MSRV on this branch). Pinned via the turso-storage feature.
- roaring = { version = "=0.11.3", optional = true }
-
-+[target.'cfg(not(target_os = "emscripten"))'.dependencies]
-+tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
-+
-+[target.'cfg(target_os = "emscripten")'.dependencies]
-+tokio = { version = "1.39", features = ["sync", "rt", "macros", "time"] }
-+
- [dev-dependencies]
- tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
- criterion = { version = "0.8", features = ["async_tokio"] }

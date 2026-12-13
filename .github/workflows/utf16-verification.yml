@@ -165,8 +165,12 @@ jobs:
         if: steps.formal-inputs.outputs.skip != 'true'
         run: |
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            # Resolve the pinned Lean from its toolchain directory. The checker
+            # invokes Lean from the repository root and fresh temporary directories.
+            lean_bin="$(cd "$GITHUB_WORKSPACE/crates/teloxide-core/lean" && elan which lean)"
+            test -x "$lean_bin"
             cd "$GITHUB_WORKSPACE"
-            python3 verification/config-limits/check.py --rustc "$HOME/.cargo/bin/rustc"
+            python3 verification/config-limits/check.py --lean "$lean_bin" --rustc "$HOME/.cargo/bin/rustc"
           '
       - name: Build the executable Lean oracle
         if: steps.formal-inputs.outputs.skip != 'true'

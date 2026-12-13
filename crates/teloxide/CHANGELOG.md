@@ -52,6 +52,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Redis dialogue deletion uses one typed `DEL` instead of wrapping it in
+  a transaction; deleting a missing dialogue still returns `DialogueNotFound`.
+- `TraceStorage` logs read and removal attempts when their futures are
+  polled, not when created; unpolled futures emit no trace.
+
 - Traverse multipart media files without allocating a temporary collection;
   the order and identity of attachment fields are unchanged.
 

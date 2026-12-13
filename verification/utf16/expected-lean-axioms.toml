@@ -569,3 +569,11 @@ axioms = ["propext"]
 [[theorem]]
 name = "Teloxide.DurableObjectCas.delete_recreate_does_not_revalidate"
 axioms = ["propext", "Quot.sound"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_dispatcher_worker_release.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_durable_object_admitted_revision.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

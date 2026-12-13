@@ -118,3 +118,9 @@ def teloxide_utf16_verification.model_drop_disposition.rs : type_of% @teloxide_u
 
 @[extern "rs:crate::model_inmem_lease_admission(_,_)"]
 def teloxide_utf16_verification.model_inmem_lease_admission.rs : type_of% @teloxide_utf16_verification.model_inmem_lease_admission := @teloxide_utf16_verification.model_inmem_lease_admission
+
+@[extern "rs:crate::model_dispatcher_worker_release(_,_)"]
+def teloxide_utf16_verification.model_dispatcher_worker_release.rs : type_of% @teloxide_utf16_verification.model_dispatcher_worker_release := @teloxide_utf16_verification.model_dispatcher_worker_release
+
+@[extern "rs:crate::model_durable_object_admitted_revision(_,_,_,_)"]
+def teloxide_utf16_verification.model_durable_object_admitted_revision.rs : type_of% @teloxide_utf16_verification.model_durable_object_admitted_revision := @teloxide_utf16_verification.model_durable_object_admitted_revision

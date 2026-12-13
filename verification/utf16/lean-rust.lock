@@ -724,3 +724,40 @@ hash = "sha256:0bb3933e094c31f85caafdb366e9b87304ccc9d6074153f863a90e5d57dbdbdd"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/InMemLeaseAdmission.lean:8"
+
+[[model]]
+rust = "crate::model_dispatcher_worker_release"
+lean = "teloxide_utf16_verification.model_dispatcher_worker_release"
+items = [
+  { rust = "crate::dispatcher_worker_owner::WorkerEnd", hash = "sha256:1cdf1c97a5e0afcf7c0a7494ea55904de9f1562e05c6c4017228b931143f5d69" },
+  { rust = "crate::dispatcher_worker_owner::release_worker", hash = "sha256:bc96d9da1ecc353c8e150029ccb34051f3e6f577891f21b803a4417b3bd3bc3e" },
+  { rust = "crate::model_dispatcher_worker_release", hash = "sha256:1454791e1864cd175371896d6d940cca209bb7b343bacebf00e1e91f25bbc45e" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "dispatcher_worker_spec.releaseWorker"
+spec_block = "crate::dispatcher_worker_spec"
+spec_hash = "sha256:c356efb86da7799251f119240198d4dcb943defbb285498b3a96281f872e7cac"
+hash = "sha256:9d48af7bd47ac4108091d9382ec1ed7d961193b110bc4affc7e21ef117b261e4"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/DispatcherWorker.lean:12"
+
+[[model]]
+rust = "crate::model_durable_object_admitted_revision"
+lean = "teloxide_utf16_verification.model_durable_object_admitted_revision"
+items = [
+  { rust = "crate::cloudflare_sqlite_cas_policy::admitted_revision", hash = "sha256:7be597f16360a8c44bf102398b6fe268957659b558f1de687c9ce20aae7907aa" },
+  { rust = "crate::model_durable_object_admitted_revision", hash = "sha256:d6ca58ecad3ae6860f8a9f6b53f9b3be5043f428b0e91f2bee84f2460ab462b1" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "durable_object_cas_spec.admitted_revision"
+spec_block = "crate::durable_object_cas_spec"
+spec_hash = "sha256:b2b3b7b6cede7c9e4c69db2764403ed7ff578e9ef9fd881c4cdf0287e3e6922f"
+hash = "sha256:3142d50f872323fd5f37927caaa3ceaf81d747bad6d38f233500acd70a30aefb"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/DurableObjectCas.lean:8"

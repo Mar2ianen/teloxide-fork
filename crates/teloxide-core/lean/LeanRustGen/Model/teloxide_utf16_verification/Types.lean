@@ -28,6 +28,13 @@ inductive cache_policy.MutationDisposition where
 | NotApplied : cache_policy.MutationDisposition
 | Indeterminate : cache_policy.MutationDisposition
 
+/-- [teloxide_utf16_verification::dispatcher_worker_owner::WorkerEnd]
+    Source: 'src/dispatcher_worker_owner.rs', lines 6:0-9:1 -/
+@[discriminant isize]
+inductive dispatcher_worker_owner.WorkerEnd where
+| Joined : dispatcher_worker_owner.WorkerEnd
+| Abandoned : dispatcher_worker_owner.WorkerEnd
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode]
     Source: 'src/ephemeral_address_policy.rs', lines 2:0-7:1 -/
 @[discriminant isize]

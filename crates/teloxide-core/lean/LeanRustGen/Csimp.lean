@@ -4,6 +4,8 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.cache_inv
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.chat_permissions_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_name_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatcher_worker_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
@@ -241,3 +243,15 @@ def teloxide_utf16_verification.model_drop_disposition.impl : type_of% @cache_in
 def teloxide_utf16_verification.model_inmem_lease_admission.impl : type_of% @inmem_lease_spec.admits := @inmem_lease_spec.admits
 
 @[csimp] theorem teloxide_utf16_verification.model_inmem_lease_admission.csimp : @inmem_lease_spec.admits = @teloxide_utf16_verification.model_inmem_lease_admission.impl := rfl
+
+/-- `dispatcher_worker_spec.releaseWorker` runs the Rust function `crate::model_dispatcher_worker_release`: `teloxide_utf16_verification.model_dispatcher_worker_release.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_dispatcher_worker_release(_,_)"]
+def teloxide_utf16_verification.model_dispatcher_worker_release.impl : type_of% @dispatcher_worker_spec.releaseWorker := @dispatcher_worker_spec.releaseWorker
+
+@[csimp] theorem teloxide_utf16_verification.model_dispatcher_worker_release.csimp : @dispatcher_worker_spec.releaseWorker = @teloxide_utf16_verification.model_dispatcher_worker_release.impl := rfl
+
+/-- `durable_object_cas_spec.admitted_revision` runs the Rust function `crate::model_durable_object_admitted_revision`: `teloxide_utf16_verification.model_durable_object_admitted_revision.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_durable_object_admitted_revision(_,_,_,_)"]
+def teloxide_utf16_verification.model_durable_object_admitted_revision.impl : type_of% @durable_object_cas_spec.admitted_revision := @durable_object_cas_spec.admitted_revision
+
+@[csimp] theorem teloxide_utf16_verification.model_durable_object_admitted_revision.csimp : @durable_object_cas_spec.admitted_revision = @teloxide_utf16_verification.model_durable_object_admitted_revision.impl := rfl

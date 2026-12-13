@@ -822,7 +822,7 @@ pub fn model_dispatcher_worker_release(
 mod cloudflare_sqlite_cas_policy;
 
 lean_rust::lean! {
-    #[lean(imports = ["Spec.DurableObjectCas"])]
+    #[lean(imports = ["Aeneas", "Spec.DurableObjectCas"])]
     pub mod durable_object_cas_spec;
     r#"
     open Aeneas Aeneas.Std

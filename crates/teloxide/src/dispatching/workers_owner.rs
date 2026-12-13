@@ -33,17 +33,10 @@ mod tests {
                 let mut slot = Some(Handle(id));
                 let action = release_worker(
                     &mut slot,
-                    if joined {
-                        WorkerEnd::Joined
-                    } else {
-                        WorkerEnd::Abandoned
-                    },
+                    if joined { WorkerEnd::Joined } else { WorkerEnd::Abandoned },
                 );
                 assert!(slot.is_none());
-                assert_eq!(
-                    action.map(|handle| handle.0),
-                    if joined { None } else { Some(id) }
-                );
+                assert_eq!(action.map(|handle| handle.0), if joined { None } else { Some(id) });
                 assert!(release_worker(&mut slot, WorkerEnd::Abandoned).is_none());
                 assert!(release_worker(&mut slot, WorkerEnd::Joined).is_none());
             }

@@ -49,6 +49,16 @@ macro_rules! impl_request_link_preview_ext {
 }
 
 /// `.reply_to(msg)` syntax sugar for requests.
+///
+/// Only payloads whose generated setters expose `reply_parameters`
+/// implement this trait; payloads without that field (e.g.
+/// `SendChatAction`) intentionally do not:
+///
+/// ```compile_fail
+/// # use teloxide::{prelude::*, types::ChatAction};
+/// # let bot = teloxide::Bot::new("TOKEN");
+/// let _ = bot.send_chat_action(teloxide::types::ChatId(1), ChatAction::Typing).reply_to(1);
+/// ```
 pub trait RequestReplyExt<P> {
     /// Replaces `.reply_parameters(ReplyParameters::new(msg.id))`
     /// with `.reply_to(msg.id)` or `.reply_to(msg)`
@@ -100,12 +110,20 @@ impl_request_reply_ext! {
     (SendDocument, SendDocumentSetters),
     (SendAudio, SendAudioSetters),
     (SendVoice, SendVoiceSetters),
-    (SendPhoto, SendPhotoSetters)
+    (SendPhoto, SendPhotoSetters),
+    (SendChecklist, SendChecklistSetters),
+    (SendLivePhoto, SendLivePhotoSetters),
+    (SendPaidMedia, SendPaidMediaSetters),
+    (SendRichMessage, SendRichMessageSetters),
+    (SendSharedWidget, SendSharedWidgetSetters),
+    (SendWidget, SendWidgetSetters)
 }
 
 impl_request_link_preview_ext! {
     (SendMessage, SendMessageSetters),
-    (EditMessageText, EditMessageTextSetters)
+    (EditMessageText, EditMessageTextSetters),
+    (EditEphemeralMessageText, EditEphemeralMessageTextSetters),
+    (EditMessageTextInline, EditMessageTextInlineSetters)
 }
 
 #[cfg(test)]
@@ -239,5 +257,125 @@ mod tests {
                 assert_eq!(wire["link_preview_options"], expected, "case {case}: {wire}");
             }
         }
+    }
+    #[test]
+    fn test_reply_to_rich_checklist_live_photo_paid_and_widget_families() {
+        let bot = Bot::new("TOKEN");
+        let reply = ReplyParameters::new(MessageId(1));
+
+        let rich = || InputRichMessage::html("<p>x</p>");
+        assert_eq!(
+            bot.send_rich_message(rich())
+                .chat_id(ChatId(1))
+                .reply_parameters(reply.clone())
+                .deref()
+                .reply_parameters,
+            bot.send_rich_message(rich())
+                .chat_id(ChatId(1))
+                .reply_to(MessageId(1))
+                .deref()
+                .reply_parameters
+        );
+
+        let checklist = || InputChecklist {
+            title: "t".into(),
+            title_entities: None,
+            parse_mode: None,
+            tasks: vec![InputChecklistTask {
+                id: ChecklistTaskId(1),
+                text: "task".into(),
+                parse_mode: None,
+                text_entities: None,
+            }],
+            others_can_add_tasks: false,
+            others_can_mark_tasks_as_done: false,
+        };
+        let business = BusinessConnectionId("bc".into());
+        assert_eq!(
+            bot.send_checklist(business.clone(), ChatId(1), checklist())
+                .reply_parameters(reply.clone())
+                .deref()
+                .reply_parameters,
+            bot.send_checklist(business, ChatId(1), checklist())
+                .reply_to(MessageId(1))
+                .deref()
+                .reply_parameters
+        );
+
+        let live_photo = || {
+            bot.send_live_photo(InputFile::memory(&b"video"[..]), InputFile::memory(&b"photo"[..]))
+                .chat_id(ChatId(1))
+        };
+        assert_eq!(
+            live_photo().reply_parameters(reply.clone()).deref().reply_parameters,
+            live_photo().reply_to(MessageId(1)).deref().reply_parameters
+        );
+
+        let paid = || {
+            bot.send_paid_media(
+                ChatId(1),
+                5,
+                [InputPaidMedia::Photo(InputPaidMediaPhoto::new(InputFile::file_id("fid".into())))],
+            )
+        };
+        assert_eq!(
+            paid().reply_parameters(reply.clone()).deref().reply_parameters,
+            paid().reply_to(MessageId(1)).deref().reply_parameters
+        );
+
+        assert_eq!(
+            bot.send_widget(ChatId(1), "<p>w</p>")
+                .reply_parameters(reply.clone())
+                .deref()
+                .reply_parameters,
+            bot.send_widget(ChatId(1), "<p>w</p>").reply_to(MessageId(1)).deref().reply_parameters
+        );
+
+        assert_eq!(
+            bot.send_shared_widget(ChatId(1), "widget-id")
+                .reply_parameters(reply)
+                .deref()
+                .reply_parameters,
+            bot.send_shared_widget(ChatId(1), "widget-id")
+                .reply_to(MessageId(1))
+                .deref()
+                .reply_parameters
+        );
+    }
+
+    #[test]
+    fn test_disable_link_preview_edit_families() {
+        let bot = Bot::new("TOKEN");
+        let options = LinkPreviewOptions {
+            is_disabled: true,
+            url: None,
+            prefer_small_media: false,
+            prefer_large_media: false,
+            show_above_text: false,
+        };
+
+        assert_eq!(
+            bot.edit_message_text_inline("inline-id", "text")
+                .link_preview_options(options.clone())
+                .deref()
+                .link_preview_options,
+            bot.edit_message_text_inline("inline-id", "text")
+                .disable_link_preview(true)
+                .deref()
+                .link_preview_options
+        );
+
+        assert_eq!(
+            bot.edit_ephemeral_message_text(ChatId(1), UserId(7), 42)
+                .text("hi")
+                .link_preview_options(options)
+                .deref()
+                .link_preview_options,
+            bot.edit_ephemeral_message_text(ChatId(1), UserId(7), 42)
+                .text("hi")
+                .disable_link_preview(true)
+                .deref()
+                .link_preview_options
+        );
     }
 }

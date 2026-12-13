@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add borrowed `TransactionPartnerUserKind` accessors alongside the existing
+  owned getters; the owned getters still clone their payloads.
+
 - Expose `VideoChatEnded::duration`, returning the video chat duration as
   `Seconds`; the field itself stays private.
 - `AffiliateInfo` fields are public, so downstream crates can inspect the

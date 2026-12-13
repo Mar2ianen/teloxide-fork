@@ -112,6 +112,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- The `chat_member_updates` and `middlewares_fallible` examples declare the
+  `ctrlc_handler` feature they use, allowing minimal builds to skip them.
 - Drafter segment rotation no longer reopens a stopped preview source.
   Stop wins over an in-flight segment rotation in both preview modes (#352).
 - Redis dialogue reads release the pool connection before deserializing

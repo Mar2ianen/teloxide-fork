@@ -135,6 +135,42 @@ impl Deref for TransactionPartnerUser {
 }
 
 impl TransactionPartnerUserKind {
+    /// Borrowed getter for [`TransactionPartnerUserGiftPurchase`]; see
+    /// [`gift_purchase`](Self::gift_purchase) for the owned variant.
+    pub fn gift_purchase_ref(&self) -> Option<&TransactionPartnerUserGiftPurchase> {
+        match self {
+            TransactionPartnerUserKind::GiftPurchase(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Borrowed getter for [`TransactionPartnerUserInvoicePayment`]; see
+    /// [`invoice_payment`](Self::invoice_payment) for the owned variant.
+    pub fn invoice_payment_ref(&self) -> Option<&TransactionPartnerUserInvoicePayment> {
+        match self {
+            TransactionPartnerUserKind::InvoicePayment(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Borrowed getter for [`TransactionPartnerUserPaidMediaPayment`]; see
+    /// [`paid_media_payment`](Self::paid_media_payment) for the owned variant.
+    pub fn paid_media_payment_ref(&self) -> Option<&TransactionPartnerUserPaidMediaPayment> {
+        match self {
+            TransactionPartnerUserKind::PaidMediaPayment(t) => Some(t),
+            _ => None,
+        }
+    }
+
+    /// Borrowed getter for [`TransactionPartnerUserPremiumPurchase`]; see
+    /// [`premium_purchase`](Self::premium_purchase) for the owned variant.
+    pub fn premium_purchase_ref(&self) -> Option<&TransactionPartnerUserPremiumPurchase> {
+        match self {
+            TransactionPartnerUserKind::PremiumPurchase(t) => Some(t),
+            _ => None,
+        }
+    }
+
     /// Getter for [`TransactionPartnerUserGiftPurchase`]
     pub fn gift_purchase(&self) -> Option<TransactionPartnerUserGiftPurchase> {
         match self {
@@ -275,5 +311,37 @@ mod tests {
         let json_transaction: TransactionPartnerUser = serde_json::from_str(json).unwrap();
 
         assert_eq!(json_transaction, transaction);
+    }
+
+    #[test]
+    fn borrowed_accessors_point_into_the_kind() {
+        use crate::types::TransactionPartnerUserKind as Kind;
+
+        let transaction = TransactionPartnerUser {
+            user: User {
+                id: UserId(109_998_024),
+                is_bot: false,
+                first_name: String::from("Laster"),
+                last_name: None,
+                username: Some(String::from("laster_alex")),
+                language_code: Some(String::from("en")),
+                is_premium: false,
+                added_to_attachment_menu: false,
+            },
+            kind: Kind::PremiumPurchase(TransactionPartnerUserPremiumPurchase {
+                premium_subscription_duration: Some(12),
+            }),
+        };
+
+        let borrowed = transaction.premium_purchase_ref().expect("premium purchase kind");
+        let Kind::PremiumPurchase(stored) = &transaction.kind else {
+            panic!("expected premium purchase kind");
+        };
+        assert!(std::ptr::eq(borrowed, stored));
+        assert_eq!(borrowed.premium_subscription_duration, Some(12));
+        assert_eq!(transaction.premium_purchase().as_ref(), Some(borrowed));
+        assert!(transaction.invoice_payment_ref().is_none());
+        assert!(transaction.paid_media_payment_ref().is_none());
+        assert!(transaction.gift_purchase_ref().is_none());
     }
 }

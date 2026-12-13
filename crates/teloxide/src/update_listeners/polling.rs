@@ -72,9 +72,7 @@ where
     /// If `limit` is 0 or greater than 100.
     #[track_caller]
     pub fn limit(self, limit: u8) -> Self {
-        assert_ne!(limit, 0, "limit can't be 0");
-        assert!(limit <= 100, "maximum limit is 100, can't set limit to `{limit}`");
-
+        validate_polling_limit(limit);
         Self { limit: Some(limit), ..self }
     }
 
@@ -133,12 +131,16 @@ where
     ///
     /// # Panics
     ///
-    /// If the whole-second part of the configured timeout exceeds
-    /// `u32::MAX`, including when the public field was set directly.
+    /// If the limit is outside `1..=100` or the whole-second part of the
+    /// timeout exceeds `u32::MAX`, including direct assignments to the
+    /// public fields.
     #[track_caller]
     pub fn build(self) -> Polling<R> {
         let Self { bot, timeout, limit, allowed_updates, drop_pending_updates, backoff_strategy } =
             self;
+        if let Some(limit) = limit {
+            validate_polling_limit(limit);
+        }
         if let Some(timeout) = timeout {
             validate_polling_timeout(timeout);
         }
@@ -176,6 +178,12 @@ where
         Polling::builder(bot).timeout(Duration::from_secs(10)).delete_webhook().await.build();
 
     assert_update_listener(polling)
+}
+
+#[track_caller]
+fn validate_polling_limit(limit: u8) {
+    assert_ne!(limit, 0, "limit can't be 0");
+    assert!(limit <= 100, "maximum limit is 100, can't set limit to `{limit}`");
 }
 
 #[track_caller]
@@ -618,4 +626,37 @@ fn polling_is_send() {
     assert_send(&polling.stop_token());
 
     fn assert_send(_: &impl Send) {}
+}
+
+#[test]
+#[should_panic(expected = "limit can't be 0")]
+fn builder_build_rejects_directly_assigned_zero_limit() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(0);
+    let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "maximum limit is 100")]
+fn builder_build_rejects_directly_assigned_limit_above_100() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(101);
+    let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "timeout is too big")]
+fn builder_build_rejects_directly_assigned_oversized_timeout() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.timeout = Some(Duration::from_secs(u32::MAX as u64 + 1));
+    let _ = builder.build();
+}
+
+#[test]
+fn builder_build_accepts_boundary_values() {
+    let _ = Polling::builder(crate::Bot::new("TOKEN"))
+        .limit(1)
+        .timeout(Duration::from_secs(u32::MAX as u64))
+        .build();
+    let _ = Polling::builder(crate::Bot::new("TOKEN")).limit(100).build();
 }

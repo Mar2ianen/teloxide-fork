@@ -4254,6 +4254,7 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "getrandom 0.4.4",
  "hmac",
  "rand 0.10.5",
  "rmcp",
@@ -4321,6 +4322,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "teloxide-moderation"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
 name = "teloxide-renderer"
 version = "0.1.0"
 dependencies = [
@@ -4358,18 +4371,6 @@ dependencies = [
  "thiserror",
  "tokio",
  "turso",
-]
-
-[[package]]
-name = "teloxide-moderation"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "serde",
- "serde_json",
- "tokio",
- "tracing",
 ]
 
 [[package]]

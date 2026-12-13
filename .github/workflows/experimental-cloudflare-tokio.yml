@@ -4,6 +4,10 @@ on:
   pull_request:
     branches: [next]
     paths:
+      - crates/teloxide-storage/**
+      - crates/teloxide-auth/**
+      - Cargo.lock
+      - Cargo.toml
       - experiments/.gitignore
       - experiments/cloudflare-tokio/**
       - .github/workflows/experimental-cloudflare-tokio.yml
@@ -36,7 +40,25 @@ jobs:
         run: |
           cargo "+$CI_RUST" run --locked --manifest-path native/Cargo.toml
           cargo "+$CI_RUST" run --locked --manifest-path native/Cargo.toml --features multi-thread
-      - name: Compile and execute portable Teloxide auth function
+      - name: Check portable storage and auth/storage feature graph
+        working-directory: .
+        run: |
+          cargo "+$CI_RUST" check --locked --target wasm32-unknown-unknown \
+            -p teloxide-storage --lib --no-default-features
+          cargo "+$CI_RUST" check --locked --target wasm32-unknown-unknown \
+            -p teloxide-auth --lib --no-default-features --features storage,wasm-js
+          for package in teloxide-storage teloxide-auth; do
+            features=()
+            if [[ "$package" == teloxide-auth ]]; then features=(--features storage,wasm-js); fi
+            graph="$RUNNER_TEMP/portable-$package.txt"
+            cargo "+$CI_RUST" tree --locked --target wasm32-unknown-unknown \
+              -p "$package" --no-default-features "${features[@]}" -e normal --prefix none --format '{p}' > "$graph"
+            if grep -E '^(tokio|sqlx[^ ]*|turso[^ ]*|redis|deadpool-redis|teloxide-core) v' "$graph"; then
+              echo "Portable $package resolved a native backend/runtime dependency" >&2
+              exit 1
+            fi
+          done
+      - name: Execute combined plain-WASM storage and auth fixture
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/plain-target"
           cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release

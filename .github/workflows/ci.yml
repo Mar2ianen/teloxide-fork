@@ -229,6 +229,12 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked --tests --verbose ${{ matrix.features }}
 
+      - name: Native Storage V2 conformance
+        if: ${{ matrix.rust == 'stable' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide-storage --lib \
+            --no-default-features --features full,turso-storage v2
+
       - name: Test opt-in Star transaction pagination at MSRV
         if: ${{ matrix.rust == 'msrv' }}
         run: |

@@ -35,10 +35,14 @@ The core itself remains transport- and database-independent.
 
 ## WebAssembly
 
-The [plain-WASM control](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio#reproduce) runs scope normalization and
-authorization checks from this crate on `wasm32-unknown-unknown` in Node.
-It does not exercise random-token generation, a complete OAuth flow,
-persistent storage, or the Axum and RMCP adapters.
+On `wasm32-unknown-unknown`, the core builds with the `storage` feature
+without Tokio or native drivers. Applications choose an entropy backend:
+enable `wasm-js` for Web Crypto or configure their own `getrandom` backend.
+The [plain-WASM control](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio#reproduce)
+runs scope checks, an OAuth access-token lookup and Storage V2 byte/CAS
+operations in Node. The control selects `wasm-js` but does not call Web
+Crypto or exercise a complete OAuth flow, persistent
+storage, or the Axum and RMCP adapters.
 
 ## Consumer security responsibilities
 

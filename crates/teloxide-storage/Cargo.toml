@@ -35,28 +35,46 @@ default = []
 sqlx = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/postgres"]
 sqlite-storage-nativetls = [
     "dep:sqlx",
+    "dep:tokio",
+    "tokio/sync",
+    "tokio/time",
     "sqlx?/sqlite",
     "sqlx?/runtime-tokio",
     "sqlx?/tls-native-tls",
 ]
-sqlite-storage-rustls = ["dep:sqlx", "sqlx?/sqlite", "sqlx?/runtime-tokio",
-    "sqlx?/tls-rustls"]
+sqlite-storage-rustls = [
+    "dep:sqlx",
+    "dep:tokio",
+    "tokio/sync",
+    "tokio/time",
+    "sqlx?/sqlite",
+    "sqlx?/runtime-tokio",
+    "sqlx?/tls-rustls",
+]
 postgres-storage-nativetls = [
     "dep:sqlx",
+    "dep:tokio",
+    "tokio/sync",
     "sqlx?/postgres",
     "sqlx?/runtime-tokio",
     "sqlx?/tls-native-tls",
 ]
-postgres-storage-rustls = ["dep:sqlx", "sqlx?/postgres", "sqlx?/runtime-tokio",
-    "sqlx?/tls-rustls"]
+postgres-storage-rustls = [
+    "dep:sqlx",
+    "dep:tokio",
+    "tokio/sync",
+    "sqlx?/postgres",
+    "sqlx?/runtime-tokio",
+    "sqlx?/tls-rustls",
+]
 redis-storage = ["deadpool-redis"]
 # Opt-in atomic conditional dialogue initialization.
 # Legacy dialogue API (Storage/AtomicStorage traits + legacy backends).
 # Optional so V2-only consumers do not pull teloxide-core; the teloxide
 # facade enables it unconditionally to preserve its public dialogue API.
-dialogue = ["dep:teloxide-core"]
+dialogue = ["dep:teloxide-core", "dep:tokio", "tokio/sync"]
 atomic-dialogue-storage = ["dialogue"]
-turso-storage = ["dep:turso", "dep:roaring"]
+turso-storage = ["dep:turso", "dep:roaring", "dep:tokio", "tokio/rt", "tokio/time"]
 
 cbor-serializer = ["serde_cbor"]
 bincode-serializer = ["bincode"]
@@ -79,7 +97,7 @@ serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 futures = "0.3.15"
 thiserror = "2.0.11"
-tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
+tokio = { version = "1.39", optional = true, default-features = false }
 log = "0.4"
 
 sqlx = { version = "0.9", optional = true, default-features = false, features = ["macros"] }
@@ -93,7 +111,8 @@ turso = { version = "=0.8.4", default-features = false, optional = true }
 # workspace MSRV on this branch). Pinned via the turso-storage feature.
 roaring = { version = "=0.11.3", optional = true }
 
-[dev-dependencies]
+# Runtime and benchmark drivers are not part of the portable library graph.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1.39", features = ["sync", "rt-multi-thread", "macros", "time"] }
 criterion = { version = "0.8", features = ["async_tokio"] }
 

@@ -61,7 +61,8 @@ This does not change native defaults or claim production Workers support.
 There is no live Telegram test or full Dispatcher parity. Path/reader
 uploads are not supported by this adapter. Durable Object SQLite is not
 D1 or the native dialogue store. The separate `wasm32-unknown-unknown`
-probe executes portable `teloxide-auth` logic only.
+probe executes Storage V2 byte/CAS operations and portable auth with
+`storage` enabled, without the native drivers.
 
 ## Optional runtime features
 

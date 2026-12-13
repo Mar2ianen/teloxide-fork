@@ -11,5 +11,5 @@ resolver = "2"
 crate-type = ["cdylib"]
 
 [dependencies]
-getrandom = { version = "0.4.4", features = ["wasm_js"] }
-teloxide-auth = { path = "../../../crates/teloxide-auth", default-features = false }
+teloxide-auth = { path = "../../../crates/teloxide-auth", default-features = false, features = ["storage", "wasm-js"] }
+teloxide-storage = { path = "../../../crates/teloxide-storage", default-features = false }

@@ -42,9 +42,11 @@ cargo +beta-2026-12-05 build --locked --manifest-path plain/Cargo.toml --target 
 node plain/probe.cjs plain/target/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm
 ```
 
-The plain binary executes a real `teloxide-auth` normalization and scope
-check. The loader traps on any host call; this does not test random-token
-generation, real OAuth, or support for the whole Teloxide workspace.
+The plain binary runs real `teloxide-auth` scope checks and a storage-backed
+OAuth access-token lookup, and checks runtime-independent Storage V2
+byte storage and compare-and-swap. The loader traps on any host call.
+This does not test random-token generation, full OAuth, the native drivers,
+or support for the whole Teloxide workspace.
 
 ## Exact dependency set
 
@@ -68,7 +70,7 @@ generation, real OAuth, or support for the whole Teloxide workspace.
 | Lane | Assertion and limit |
 |---|---|
 | Native baseline / opt-in multi-thread | Same runtime probe with upstream Tokio: spawn, local `Rc` future, bounded channels, timer, abort and timeout. |
-| Plain WASM | Execute portable Teloxide auth scope logic in Node; not Workers/Tokio networking. |
+| Plain WASM | Execute Storage V2 and auth/storage logic in Node; not Workers/Tokio networking. |
 | Emscripten + local workerd | Hosted Tokio event loop, cancellable tasks, local futures, timers and channels. |
 | Actual Teloxide | The fixture calls real `Bot::get_me`, processes typed message and callback updates via Teloxide filters and dptree, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
 | SQLite | The Bot fixture persists a success receipt in DO SQLite. Separate probes test exact signed text IDs beyond JS Number precision, BLOB bytes, concurrent revisions and persistence across workerd restarts. Not D1, SQLx or a general-purpose Teloxide dialogue store. |

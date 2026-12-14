@@ -1,7 +1,6 @@
 use std::path::Path;
 
 use bytes::Bytes;
-use futures::StreamExt;
 #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 use futures::{future::BoxFuture, stream::BoxStream};
 #[cfg(all(target_os = "emscripten", feature = "workers"))]
@@ -48,15 +47,15 @@ impl Download for Bot {
     type Stream = BoxStream<'static, Result<Bytes, Self::StreamErr>>;
 
     fn download_file_stream(&self, path: &str) -> Self::Stream {
-        Box::pin(
-            net::download_file_stream(
-                &self.client,
-                reqwest::Url::clone(&*self.api_url),
-                &self.token,
-                path,
-            )
-            .map(|res| res.map_err(crate::errors::hide_token)),
-        )
+        // net::download_file_stream already redacts every item's token
+        // (audit B3-D11); a second hide_token pass here would drop the
+        // redacted URL entirely via without_url() (B3D11 review N2).
+        Box::pin(net::download_file_stream(
+            &self.client,
+            reqwest::Url::clone(&*self.api_url),
+            &self.token,
+            path,
+        ))
     }
 }
 

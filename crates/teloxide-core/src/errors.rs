@@ -937,6 +937,14 @@ pub(crate) fn hide_token(mut error: reqwest::Error) -> reqwest::Error {
         None => return error,
     };
 
+    // A token shape hiding in the query/fragment (set_path cannot reach
+    // it) drops the whole URL (B3D11 review hardening N1).
+    let query_or_fragment_has_token = url.query().is_some_and(contains_bot_token)
+        || url.fragment().is_some_and(contains_bot_token);
+    if query_or_fragment_has_token {
+        return error.without_url();
+    }
+
     if let Some(redacted) = redact_bot_token_in_path(url.path()) {
         url.set_path(&redacted);
         return error;
@@ -944,6 +952,25 @@ pub(crate) fn hide_token(mut error: reqwest::Error) -> reqwest::Error {
 
     // couldn't find token in the url, hide the whole url
     error.without_url()
+}
+
+/// Whether `s` contains a `bot<id>:<secret>` token-shaped substring
+/// (used for query/fragment scans where path-segment logic does not
+/// apply).
+fn contains_bot_token(s: &str) -> bool {
+    let mut from = 0;
+    while let Some(pos) = s[from..].find("bot") {
+        let start = from + pos + "bot".len();
+        let end = s[start..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == ':'))
+            .map(|i| start + i)
+            .unwrap_or(s.len());
+        if is_bot_token_shape(&s[start..end]) {
+            return true;
+        }
+        from = start;
+    }
+    false
 }
 
 /// Finds a `bot<token>` path segment anywhere in `path` (standard
@@ -954,6 +981,19 @@ pub(crate) fn hide_token(mut error: reqwest::Error) -> reqwest::Error {
 /// of at least 35 `[0-9A-Za-z_-]` characters — the shape of real bot
 /// tokens; shorter/nonstandard secrets fall back to hiding the URL).
 fn redact_bot_token_in_path(path: &str) -> Option<String> {
+    // Redact every token-shaped segment, not just the first (B3D11
+    // review hardening N1): each pass replaces one segment with
+    // `token:redacted`, which no longer matches, so this terminates.
+    let mut current = path.to_owned();
+    let mut changed = false;
+    while let Some(redacted) = redact_first_bot_token(&current) {
+        changed = true;
+        current = redacted;
+    }
+    changed.then_some(current)
+}
+
+fn redact_first_bot_token(path: &str) -> Option<String> {
     let mut search_from = 0;
     while let Some(pos) = path[search_from..].find("/bot") {
         let token_start = search_from + pos + "/bot".len();
@@ -1284,6 +1324,27 @@ mod tests {
         let url = redacted_url(&super::hide_token(err));
         assert!(url.contains("/telegram/file/token:redacted/photos/x.jpg"), "{url}");
         assert!(!url.contains(SECRET), "{url}");
+
+        // Second token-shaped segment in the remainder is redacted too
+        // (B3D11 review N1 hardening).
+        let err = client
+            .get(format!("http://127.0.0.1:1/file/bot{TOKEN}/bot{TOKEN}/x.jpg"))
+            .send()
+            .await
+            .unwrap_err();
+        let url = redacted_url(&super::hide_token(err));
+        assert!(!url.contains(SECRET), "{url}");
+        assert_eq!(url.matches("token:redacted").count(), 2, "{url}");
+
+        // Token shape in the query: whole URL is dropped (fail-safe).
+        let err = client
+            .get(format!("http://127.0.0.1:1/file/bot{TOKEN}/x.jpg?next=/bot{TOKEN}"))
+            .send()
+            .await
+            .unwrap_err();
+        let err = super::hide_token(err);
+        assert!(err.url().is_none(), "query token must hide the whole URL");
+        assert!(!format!("{err:?}").contains(SECRET), "{err:?}");
 
         // Short/nonstandard secret: whole URL is dropped (fail-safe).
         let err = client.get("http://127.0.0.1:1/bot123:test/getMe").send().await.unwrap_err();

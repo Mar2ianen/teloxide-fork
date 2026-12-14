@@ -535,7 +535,11 @@ impl TursoKvStorage {
 /// finishing rolls back via connection drop in the core engine — callers
 /// should still finish explicitly.
 pub struct TursoTx {
-    conn: turso::Connection,
+    // Mutex-held across each op's await (audit B7-D03 residual): an op
+    // that started before commit/rollback either completes inside the
+    // transaction or observes `finished` under the lock — it can never
+    // interleave after COMMIT in autocommit mode.
+    conn: Arc<tokio::sync::Mutex<turso::Connection>>,
     finished: Arc<AtomicBool>,
 }
 
@@ -548,7 +552,10 @@ impl TursoKvStorage {
             let _ = conn.busy_timeout(BUSY_TIMEOUT);
             match conn.execute(begin_sql, ()).await {
                 Ok(_) => {
-                    return Ok(TursoTx { conn, finished: Arc::new(AtomicBool::new(false)) });
+                    return Ok(TursoTx {
+                        conn: Arc::new(tokio::sync::Mutex::new(conn)),
+                        finished: Arc::new(AtomicBool::new(false)),
+                    });
                 }
                 Err(err) => {
                     let retryable = is_conflict(&err);
@@ -579,19 +586,21 @@ impl crate::v2::Transaction for TursoTx {
 
     fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
         Box::pin(async move {
+            let conn = self.conn.lock().await;
             self.finished.store(true, Ordering::SeqCst);
-            self.conn.execute("COMMIT", ()).await.map_err(backend_err)?;
+            conn.execute("COMMIT", ()).await.map_err(backend_err)?;
             Ok(())
         })
     }
 
     fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
         Box::pin(async move {
+            let conn = self.conn.lock().await;
             self.finished.store(true, Ordering::SeqCst);
             // Idempotent: a conflict may already have auto-rolled-back the
             // transaction (MVCC), in which case ROLLBACK reports no active
             // transaction — that is a successful rollback.
-            match self.conn.execute("ROLLBACK", ()).await {
+            match conn.execute("ROLLBACK", ()).await {
                 Ok(_) => Ok(()),
                 Err(err) if err.to_string().contains("no transaction is active") => Ok(()),
                 Err(err) => Err(backend_err(err)),
@@ -613,6 +622,7 @@ impl KvStorage for TursoTx {
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -637,6 +647,7 @@ impl KvStorage for TursoTx {
         let conn = self.conn.clone();
         let finished = Arc::clone(&self.finished);
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -658,6 +669,7 @@ impl KvStorage for TursoTx {
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -683,11 +695,13 @@ impl VersionedStorage for TursoTx {
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
-            let current =
-                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
+            let current = TursoKvStorage::read_current(&conn, &scope, &raw_key)
+                .await
+                .map_err(backend_err)?;
             let observed = match current {
                 Some((Some(value), version)) => Observed::Present {
                     value,
@@ -710,6 +724,7 @@ impl VersionedStorage for TursoTx {
         let conn = self.conn.clone();
         let finished = Arc::clone(&self.finished);
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -754,6 +769,7 @@ impl VersionedStorage for TursoTx {
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -773,8 +789,9 @@ impl VersionedStorage for TursoTx {
             if updated == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            let current =
-                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
+            let current = TursoKvStorage::read_current(&conn, &scope, &raw_key)
+                .await
+                .map_err(backend_err)?;
             Ok(TursoKvStorage::current_outcome(&key_owned, current))
         })
     }
@@ -790,6 +807,7 @@ impl VersionedStorage for TursoTx {
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -809,8 +827,9 @@ impl VersionedStorage for TursoTx {
             if updated == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            let current =
-                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
+            let current = TursoKvStorage::read_current(&conn, &scope, &raw_key)
+                .await
+                .map_err(backend_err)?;
             Ok(TursoKvStorage::current_outcome(&key_owned, current))
         })
     }
@@ -827,6 +846,7 @@ impl LeaseStorage for TursoTx {
         let conn = self.conn.clone();
         let finished = Arc::clone(&self.finished);
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -864,6 +884,7 @@ impl LeaseStorage for TursoTx {
         let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
@@ -891,6 +912,7 @@ impl LeaseStorage for TursoTx {
         let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         Box::pin(async move {
+            let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }

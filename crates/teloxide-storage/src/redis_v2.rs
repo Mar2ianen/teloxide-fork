@@ -240,12 +240,19 @@ impl VersionedStorage for RedisKvStorage {
             let mut conn = pool.get().await.map_err(|e| StorageError::Backend(Box::new(e)))?;
             let fields: Vec<Option<Vec<u8>>> =
                 conn.hmget(&encoded, vec!["v", "ver"]).await.map_err(backend_err)?;
-            let version_counter = fields
-                .get(1)
-                .and_then(|f| f.as_deref())
-                .and_then(|s| std::str::from_utf8(s).ok())
-                .and_then(|s| s.parse::<i64>().ok())
-                .unwrap_or(0);
+            // A present value without a parseable version is malformed
+            // (audit B7-D08 follow-up), never a silent version 0.
+            let version_counter = match (
+                fields.first().and_then(|f| f.as_deref()),
+                fields.get(1).and_then(|f| f.as_deref()),
+            ) {
+                (_, Some(raw)) => std::str::from_utf8(raw)
+                    .ok()
+                    .and_then(|s| s.parse::<i64>().ok())
+                    .ok_or_else(malformed_reply)?,
+                (Some(_), None) => return Err(malformed_reply()),
+                (None, None) => 0,
+            };
             let observed = match fields.into_iter().next().flatten() {
                 Some(value) => Observed::Present {
                     value,
@@ -308,7 +315,11 @@ impl VersionedStorage for RedisKvStorage {
             if outcome_int(&outcome, 0)? == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2))
+            // Mismatch replies are always {0, current|false, ver} per the
+            // Lua scripts; anything shorter is malformed, not Changed{None}.
+            let current = outcome.get(1).ok_or_else(malformed_reply)?;
+            let version = outcome.get(2).ok_or_else(malformed_reply)?;
+            Self::changed_outcome(&key_owned, Some(current), Some(version))
         })
     }
 
@@ -338,7 +349,11 @@ impl VersionedStorage for RedisKvStorage {
             if outcome_int(&outcome, 0)? == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2))
+            // Mismatch replies are always {0, current|false, ver} per the
+            // Lua scripts; anything shorter is malformed, not Changed{None}.
+            let current = outcome.get(1).ok_or_else(malformed_reply)?;
+            let version = outcome.get(2).ok_or_else(malformed_reply)?;
+            Self::changed_outcome(&key_owned, Some(current), Some(version))
         })
     }
 }

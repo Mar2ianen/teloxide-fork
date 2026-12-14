@@ -1401,12 +1401,21 @@ mod tests {
         storage.put(k.clone(), b"base".to_vec()).await.unwrap();
 
         let tx = storage.begin().await.unwrap();
-        // Future created before rollback must not execute against the
+        // Futures created before rollback must not execute against the
         // detached snapshot after the transaction finished (audit
-        // B7-D03/F7, InMem variant).
-        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        // B7-D03/F7, InMem variant; both write and read paths pinned —
+        // a put-only test lets a get-only mutant survive, review note).
+        let pending_put = tx.put(k.clone(), b"escaped".to_vec());
+        let pending_get = tx.get(&k);
         tx.rollback().await.unwrap();
-        assert!(pending.await.is_err(), "op future created before rollback must fail after it");
+        assert!(
+            pending_put.await.is_err(),
+            "put future created before rollback must fail after it"
+        );
+        assert!(
+            pending_get.await.is_err(),
+            "get future created before rollback must fail after it"
+        );
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
     }
 

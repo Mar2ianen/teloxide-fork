@@ -41,7 +41,10 @@ B1–B9 is in progress.
 | B3-D03 | medium | B3 | outbound actor | Actor panics swallowed silently; extreme durations can overflow `Instant` | open |
 | B3-D04 | medium | B3 | net/request.rs response read | HTTP responses materialized unbounded into memory | open |
 | B3-D05 | medium | B3 | net/request.rs:20,135-140 | Any 5xx sleeps 10 s before body read; HTTP status/`error_code` otherwise discarded | open |
-| B3-D06 | medium | B3 | net.rs:83-88; timeout_hint plumbing | 17 s default total timeout governs downloads/uploads/long-polls; per-payload `timeout_hint` plumbed then discarded | open |
+| B3-D06 | low (corrected by B3 review from medium: documented, test-pinned contract #404 at payload.rs:33-40 — dead plumbing, not a Medium defect) | B3 | net.rs:83-88; timeout_hint plumbing | 17 s default total timeout governs downloads/uploads/long-polls; per-payload `timeout_hint` plumbed then discarded | open |
+| B3R-01 | medium | B3-review | outbound RetryAfter handling (Seconds(u32), ~136 years) | Unclamped server RetryAfter freezes scope for ~136 years | open |
+| B3R-02 | medium | B3-review | crates/teloxide-core/src/bot/download.rs:63-78 | Loopback download copies any absolute path from server without containment | open |
+| B3R-03 | medium | B3-review | crates/teloxide-core/src/outbound/outbox.rs:389 | Unchecked `Instant + renew_period` in outbox heartbeat | open |
 | B3-D07 | medium | B3 | OutboundRequestError (errors.rs) | Loses error source chain and `is_api_error` safety classification | open |
 | B3-D08 | low | B3 | outbound actor backpressure | Bound weaker than documented: unbounded lifecycle channel, up to 2× capacity pending | open |
 | B3-D09 | low | B3 | InMemoryOutboxStore | Retains every record forever; scans/sorts all records per claim | open |

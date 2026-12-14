@@ -41,7 +41,10 @@ Severity присваивает обнаруживший батч и подтв�
 | B3-D03 | medium | B3 | outbound actor | Паники актора молча глотаются; экстремальные длительности переполняют `Instant` | open |
 | B3-D04 | medium | B3 | net/request.rs чтение ответа | HTTP-ответы материализуются в память без лимита | open |
 | B3-D05 | medium | B3 | net/request.rs:20,135-140 | Любой 5xx спит 10 c перед чтением тела; HTTP-статус/`error_code` в остальном отбрасываются | open |
-| B3-D06 | medium | B3 | net.rs:83-88; timeout_hint | Общий дефолтный таймаут 17 c управляет download/upload/long-poll; `timeout_hint` прокинут и отброшен | open |
+| B3-D06 | low (скорректировано ревью B3 с medium: задокументированный, запинненный тестами контракт #404 в payload.rs:33-40 — мёртвая сантехника, не Medium-дефект) | B3 | net.rs:83-88; timeout_hint | Общий дефолтный таймаут 17 c управляет download/upload/long-poll; `timeout_hint` прокинут и отброшен | open |
+| B3R-01 | medium | B3-review | обработка RetryAfter в outbound (Seconds(u32), ~136 лет) | Неклампнутый серверный RetryAfter морозит scope на ~136 лет | open |
+| B3R-02 | medium | B3-review | crates/teloxide-core/src/bot/download.rs:63-78 | Loopback download копирует любой абсолютный путь от сервера без containment | open |
+| B3R-03 | medium | B3-review | crates/teloxide-core/src/outbound/outbox.rs:389 | Непроверенный `Instant + renew_period` в heartbeat outbox | open |
 | B3-D07 | medium | B3 | OutboundRequestError (errors.rs) | Теряются цепочка source() и классификация `is_api_error` | open |
 | B3-D08 | low | B3 | outbound actor backpressure | Граница слабее заявленной: unbounded lifecycle channel, до 2× capacity pending | open |
 | B3-D09 | low | B3 | InMemoryOutboxStore | Хранит все записи навсегда; сканирует/сортирует все записи на каждый claim | open |

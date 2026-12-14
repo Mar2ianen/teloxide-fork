@@ -100,7 +100,7 @@ pub struct FileMeta {
 /// ```rust
 /// use teloxide_core::types::{File, FileId, FileUniqueId};
 /// #
-/// # let get_file = || File { meta: teloxide_core::types::FileMeta { id: FileId(String::new()), unique_id: FileUniqueId(String::new()), size: 0 }, path: String::new() };
+/// # let get_file = || File { meta: teloxide_core::types::FileMeta { id: FileId(String::new()), unique_id: FileUniqueId(String::new()), size: Some(0) }, path: String::new() };
 /// let file: File = get_file();
 ///
 /// let file_id: &FileId = &file.id;

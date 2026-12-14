@@ -956,14 +956,22 @@ where
                 None => self.default_worker.take().expect("worker is registered"),
             };
             let Worker { tx, rx, handle, .. } = dead;
-            let termination = await_worker_termination(handle).await;
+            // Register the successor (inheriting the channel and its
+            // buffered updates) BEFORE awaiting the dead handle: the
+            // await is a cancellation point, and a cancelled dispatch
+            // must not drop the frame-local dead worker — with it the
+            // shared receiver and every buffered update — leaving the
+            // key unregistered. The dead future is in teardown (its
+            // finished guard dropped) and never polls recv again; the
+            // shared receiver lock serializes any residual holder.
             let successor = self.respawn_worker(tx, rx, key.is_some());
-            match key {
+            match &key {
                 Some(key) => {
-                    self.workers.insert(key, successor);
+                    self.workers.insert(key.clone(), successor);
                 }
                 None => self.default_worker = Some(successor),
             }
+            let termination = await_worker_termination(handle).await;
             return Err(Box::new((item, termination)));
         }
 
@@ -984,14 +992,18 @@ where
                     None => self.default_worker.take().expect("worker is registered"),
                 };
                 let Worker { tx, rx, handle, .. } = dead;
-                let termination = await_worker_termination(handle).await;
+                // Successor registered before the termination await,
+                // exactly as in the finished-flag pre-check above: a
+                // cancellation at this await must not strand the key
+                // without a worker or drop the buffered channel.
                 let successor = self.respawn_worker(tx, rx, key.is_some());
-                match key {
+                match &key {
                     Some(key) => {
-                        self.workers.insert(key, successor);
+                        self.workers.insert(key.clone(), successor);
                     }
                     None => self.default_worker = Some(successor),
                 }
+                let termination = await_worker_termination(handle).await;
                 Err(Box::new((item, termination)))
             }
             permit = tx.reserve() => match permit {
@@ -1000,8 +1012,8 @@ where
                     Ok(())
                 }
                 Err(_closed) => {
-                    let worker = match key {
-                        Some(key) => self.workers.remove(&key).expect("worker is registered"),
+                    let worker = match &key {
+                        Some(key) => self.workers.remove(key).expect("worker is registered"),
                         None => self.default_worker.take().expect("worker is registered"),
                     };
                     // The channel is closed, which means the worker task has
@@ -1009,8 +1021,18 @@ where
                     // spawn a fresh worker and retry the dispatch. The item's
                     // permit is kept for the retry, so the update stays counted
                     // against the global limit until it is delivered or reported
-                    // undeliverable.
-                    let termination = await_worker_termination(worker.handle).await;
+                    // undeliverable. As in the branches above, the successor
+                    // is registered before the termination await so a
+                    // cancellation there cannot strand the key workerless.
+                    let Worker { tx, rx, handle, .. } = worker;
+                    let successor = self.respawn_worker(tx, rx, key.is_some());
+                    match &key {
+                        Some(key) => {
+                            self.workers.insert(key.clone(), successor);
+                        }
+                        None => self.default_worker = Some(successor),
+                    }
+                    let termination = await_worker_termination(handle).await;
                     Err(Box::new((item, termination)))
                 }
             },
@@ -1934,6 +1956,74 @@ mod tests {
             assert_eq!(rx_shared.lock().await.recv().await.unwrap().update.id, UpdateId(3));
             #[cfg(feature = "update-queue-limit")]
             assert_eq!(permits.available_permits(), 2);
+            abort.abort();
+        }
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn cancelled_termination_await_retains_successor_and_buffer() {
+        // Hunt (dispatcher cancellation candidate 1): the dead-worker
+        // branches remove the worker, then await its termination
+        // before respawning. Cancelling the dispatch future at that
+        // await dropped the frame-local dead Worker — and with it the
+        // shared receiver and its buffered, already-acknowledged
+        // updates — leaving no registry entry for the key. The
+        // successor must be registered before the termination await.
+        #[cfg(feature = "update-queue-limit")]
+        let permits = Arc::new(Semaphore::new(4));
+        let item = |id| UpdateWithPermit {
+            update: update(id),
+            #[cfg(feature = "update-queue-limit")]
+            permit: Some(Arc::clone(&permits).try_acquire_owned().unwrap()),
+        };
+        for keyed in [true, false] {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut dispatcher =
+                Dispatcher::builder(Bot::new("test"), recording_handler(Arc::clone(&seen)))
+                    .worker_queue_size(4)
+                    .build();
+            let key = if keyed {
+                Some((dispatcher.distribution_f)(&update(1)).expect("the fixture has a chat"))
+            } else {
+                None
+            };
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            // Buffered update 2 sits in the dead worker's channel.
+            tx.try_send(item(2)).unwrap();
+            let worker = Worker {
+                tx,
+                rx: Arc::new(tokio::sync::Mutex::new(rx)),
+                handle: tokio::spawn(std::future::pending()),
+                is_waiting: Arc::new(AtomicBool::new(false)),
+                // Guard already dropped during teardown; handle not ready.
+                finished_flag: Arc::new(AtomicBool::new(true)),
+                finished_notify: Arc::new(tokio::sync::Notify::new()),
+            };
+            let abort = worker.handle.abort_handle();
+            match key.as_ref() {
+                Some(key) => {
+                    dispatcher.workers.insert(key.clone(), worker);
+                }
+                None => dispatcher.default_worker = Some(worker),
+            }
+            {
+                let pending = dispatcher.try_dispatch_update(key.clone(), item(3));
+                tokio::pin!(pending);
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+            } // pinned future dropped here, mid-termination-await
+            let retained = match key.as_ref() {
+                Some(key) => dispatcher.workers.contains_key(key),
+                None => dispatcher.default_worker.is_some(),
+            };
+            assert!(retained, "cancellation during termination await must retain the successor");
+            assert!(dispatcher.try_dispatch_update(key.clone(), item(3)).await.is_ok());
+            wait_until(|| seen.lock().expect("test mutex is not poisoned").len() == 2).await;
+            assert_eq!(
+                *seen.lock().expect("test mutex is not poisoned"),
+                vec![UpdateId(2), UpdateId(3)],
+                "buffered update must survive dead-worker respawn in order"
+            );
             abort.abort();
         }
     }
@@ -3151,8 +3241,12 @@ mod tests {
         assert_eq!(semaphore.available_permits(), 0, "queued + running hold all permits");
 
         // Cancelling the worker task mid-processing must release the running
-        // update's permit and drop the queued one with its own permit;
-        // otherwise the global limit would leak a slot per cancel.
+        // update's permit; otherwise the global limit would leak a slot per
+        // cancel. The queued update's permit is released when its item is
+        // finally dropped: since B5-D02 the receiver is shared, so the
+        // buffered item survives the task abort (a successor worker would
+        // drain it in order) and is only dropped once the retaining
+        // `Worker` (channel sender + shared receiver) is gone.
         worker.handle.abort();
 
         let error = tokio::time::timeout(Duration::from_secs(5), worker.handle)
@@ -3160,7 +3254,18 @@ mod tests {
             .expect("the aborted worker must terminate")
             .expect_err("the blocked worker cannot finish before cancellation");
         assert!(error.is_cancelled());
-        assert_eq!(semaphore.available_permits(), 2, "cancellation releases both permits");
+        assert_eq!(
+            semaphore.available_permits(),
+            1,
+            "running permit released on abort; queued item preserved with the shared receiver"
+        );
+        drop(worker.tx);
+        drop(worker.rx);
+        assert_eq!(
+            semaphore.available_permits(),
+            2,
+            "dropping the retained channel owners releases the queued permit (no leak)"
+        );
     }
 
     #[cfg(feature = "update-queue-limit")]

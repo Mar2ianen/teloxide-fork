@@ -94,9 +94,9 @@ B1–B9 is in progress.
 | B7R-01 | medium | B7-review | sqlite_v2/postgres_v2 Tx drop paths | D01 trigger wider: failed/cancelled commit, rollback, begin also poison pool — **FIXED in 08a37a21 + begin-path completion 83976e57 (guard before BEGIN; cancelled-begin test); independent review accept-with-notes, re-review pending** | fixed (re-review pending) |
 | B7R-02 | low | B7-review | TursoTx docs | Drop-rollback documentation unsubstantiated for raw BEGIN | open |
 | B7R-03 | low | B7-review | trace_storage.rs | observe/recover not logged; update formats before write | open |
-| B7R-04 | low | B7-review | legacy PG open | Legacy PG `open` races itself (race V2 already fixed) | open |
-| B7R-05 | low | B7-review | legacy SQLite recovery | Recovery can panic on stateful Serializer | open |
-| B7R-06 | low | B7-review | Turso reads | Silently reads non-BLOB values as absent | open |
+| B7R-04 | low | B7-review | legacy PG open | Legacy PG `open` races itself (race V2 already fixed) | fixed (review pending) |
+| B7R-05 | low | B7-review | legacy SQLite recovery | Recovery can panic on stateful Serializer | fixed (review pending) |
+| B7R-06 | low | B7-review | Turso reads | Silently reads non-BLOB values as absent — **FIXED in 2a00f9eb (ConversionFailure on non-BLOB/non-NULL); review pending** | fixed (review pending) |
 | B7-D05 | medium | B7 | sqlite path handling | `file:` prefix silently becomes literal filename; URI params ignored (probe created file `file:probe3?mode=memory`) | open |
 | B7-D06 | medium | B7 | V2 versioned store | Unbounded tombstone/generation retention; no GC/compaction | open |
 | B7-D07 | medium | B7 | StorageError variants | Dead `NotFound`/`LeaseLost`; server detail leaked in `Backend` inconsistently | open |

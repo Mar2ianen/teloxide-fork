@@ -144,7 +144,10 @@ pub(super) fn write_escaped_text_char(ch: char, buf: &mut String) {
               without using its output does nothing useful"]
 pub fn user_mention_or_link(user: &User) -> String {
     match user.mention() {
-        Some(mention) => mention,
+        // Audit hunt R05: wire usernames are untrusted; the mention
+        // form must be HTML-escaped like the link text path (and like
+        // the Markdown twin already does).
+        Some(mention) => escape(&mention),
         None => link(user.url().as_str(), &user.full_name()),
     }
 }
@@ -278,6 +281,18 @@ mod tests {
         assert_eq!(
             user_mention_or_link(&user_without_username),
             r#"<a href="tg://user/?id=123456789">Name</a>"#
-        )
+        );
+
+        // Audit hunt R05: a hostile wire username in mention form must
+        // be HTML-escaped, not interpolated verbatim (markdown twin
+        // already escapes).
+        let hostile = User {
+            username: Some("x</b><script>alert(1)</script>".to_string()),
+            ..user_with_username.clone()
+        };
+        assert_eq!(
+            user_mention_or_link(&hostile),
+            "@x&lt;/b&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+        );
     }
 }

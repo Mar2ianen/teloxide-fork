@@ -117,7 +117,12 @@ pub fn code_block(code: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn code_block_with_lang(code: &str, lang: &str) -> String {
-    format!("```{}\n{}\n```", escape(lang), escape_code(code))
+    // Audit hunt R03: align with the IR pre-language policy — CR/LF in
+    // the language tag are stripped (they would split the fenced block
+    // header) and only `` ` `` and `\` are escaped, matching
+    // `render::markdown::write_pre_language`.
+    let lang: String = lang.chars().filter(|c| !matches!(c, '\r' | '\n')).collect();
+    format!("```{}\n{}\n```", escape_code(&lang), escape_code(code))
 }
 
 /// Formats the string as an inline code.
@@ -285,10 +290,15 @@ mod tests {
 
     #[test]
     fn test_code_block_with_lang() {
+        // Audit hunt R03: lang follows the IR pre-language policy —
+        // only `` ` `` and `\` escaped, CR/LF stripped (no fence split),
+        // other reserved chars verbatim.
         assert_eq!(
             code_block_with_lang("pre-'formatted'\nfixed-width \\code `block`", "[python]"),
-            "```\\[python\\]\npre-'formatted'\nfixed-width \\\\code \\`block\\`\n```"
+            "```[python]\npre-'formatted'\nfixed-width \\\\code \\`block\\`\n```"
         );
+        assert_eq!(code_block_with_lang("x", "ru\nst\r"), "```rust\nx\n```");
+        assert_eq!(code_block_with_lang("x", "c++"), "```c++\nx\n```");
     }
 
     #[test]

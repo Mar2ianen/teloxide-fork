@@ -103,7 +103,8 @@ fn write_tag(tag: &Tag, buf: &mut String) {
 /// Escapes a value placed inside a `tg://` query destination
 /// (`tg://emoji?id=...`, `tg://time?...&format=...`): Markdown
 /// destination escapes for `\` and `)`, plus percent-encoding of the
-/// URI query delimiters `&` and `#` so a hostile id/format cannot forge
+/// URI query delimiters `&` and `#` (and `%` itself, for injectivity)
+/// so a hostile id/format cannot forge
 /// extra query parameters (duplicate `unix=`) or a fragment and cannot
 /// close the destination early (audit B8-D34). Ordinary link URLs keep
 /// using [`write_link_destination`] so legitimate `&` query separators
@@ -117,6 +118,10 @@ fn write_tg_query_destination(value: &str, buf: &mut String) {
             }
             '&' => buf.push_str("%26"),
             '#' => buf.push_str("%23"),
+            // Hunt R04: encode `%` itself so the encoding is injective
+            // (a literal `%26` in the value cannot collide with an
+            // encoded `&`).
+            '%' => buf.push_str("%25"),
             ch => buf.push(ch),
         }
     }
@@ -179,6 +184,15 @@ mod tests {
             &mut output,
         );
         assert_eq!(output, "](tg://time?unix=123&format=x%26unix=999)");
+
+        // Hunt R04: encoding is injective — a literal `%26` in the
+        // format must not collide with an encoded `&`.
+        let mut output = String::new();
+        write_tag(
+            &Tag::end(Kind::DateTime { unix_time: 123, date_time_format: Some("a%26b&c") }, 0, 0),
+            &mut output,
+        );
+        assert_eq!(output, "](tg://time?unix=123&format=a%2526b%26c)");
     }
 
     #[test]

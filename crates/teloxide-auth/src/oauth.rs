@@ -843,20 +843,7 @@ where
             },
         )
         .await?;
-        for hash in hashes {
-            let key = self.key(format!("tok:{hash}"))?;
-            let _ = self
-                .cas_loop(&key, TokenRecord::placeholder(), |tok| {
-                    if tok.revoked {
-                        false
-                    } else {
-                        tok.revoked = true;
-                        true
-                    }
-                })
-                .await;
-        }
-        Ok(())
+        self.revoke_token_records(&hashes, false).await
     }
 
     async fn mint_token_pair(
@@ -1034,10 +1021,16 @@ where
             rotated.revoked = true;
             rotated.replaced_by = Some(new_refresh_hash.clone());
             rotated.rotated_at_unix = Some(now_unix);
+            // Rotation kills the superseded access tokens too
+            // (documented semantics). Kill BEFORE the rotation CAS
+            // (audit B8-D06): if a kill fails, the error propagates
+            // and the rotation is aborted with the refresh token
+            // still usable for retry, instead of silently leaving
+            // superseded access tokens valid until expiry. The kill
+            // is idempotent, so CAS retries re-running it are no-ops.
+            self.revoke_family_access_tokens(&family.token_hashes).await?;
             match self.storage.replace_if_version(&key, version, encode(&rotated)?).await? {
                 ConditionalOutcome::Applied => {
-                    // Rotation kills the superseded access token too.
-                    self.revoke_family_access_tokens(&family.token_hashes).await;
                     let identity = AuthenticatedIdentity {
                         provider: record.provider.clone(),
                         subject: record.subject.clone(),
@@ -1064,19 +1057,47 @@ where
         Err(OAuthError::Storage(StorageError::VersionConflict))
     }
 
-    async fn revoke_family_access_tokens(&self, hashes: &[String]) {
+    /// Revokes superseded access tokens after rotation. Errors are
+    /// propagated (first error wins) after attempting every hash —
+    /// never swallowed (audit B8-D06).
+    async fn revoke_family_access_tokens(&self, hashes: &[String]) -> Result<(), OAuthError> {
+        self.revoke_token_records(hashes, true).await
+    }
+
+    /// Marks every listed token record revoked, attempting all hashes
+    /// even when some fail and returning the first error afterwards.
+    /// With `access_only`, non-access records are left untouched.
+    async fn revoke_token_records(
+        &self,
+        hashes: &[String],
+        access_only: bool,
+    ) -> Result<(), OAuthError> {
+        let mut first_error: Option<OAuthError> = None;
         for hash in hashes {
-            let Ok(key) = self.key(format!("tok:{hash}")) else { continue };
-            let _ = self
+            let key = match self.key(format!("tok:{hash}")) {
+                Ok(key) => key,
+                Err(e) => {
+                    first_error.get_or_insert(e);
+                    continue;
+                }
+            };
+            let res = self
                 .cas_loop(&key, TokenRecord::placeholder(), |tok| {
-                    if tok.kind == TokenKind::Access && !tok.revoked {
+                    if tok.revoked || (access_only && tok.kind != TokenKind::Access) {
+                        false
+                    } else {
                         tok.revoked = true;
                         true
-                    } else {
-                        false
                     }
                 })
                 .await;
+            if let Err(e) = res {
+                first_error.get_or_insert(e);
+            }
+        }
+        match first_error {
+            Some(e) => Err(e),
+            None => Ok(()),
         }
     }
 
@@ -1471,7 +1492,7 @@ impl TokenRecord {
 mod tests {
     use super::*;
     use crate::identity::AuthenticatedIdentity;
-    use teloxide_storage::v2::{InMemKvStorage, Scope};
+    use teloxide_storage::v2::{Capabilities, InMemKvStorage, Scope, Version};
 
     fn server() -> OAuthServer<InMemKvStorage> {
         OAuthServer::new(
@@ -2612,5 +2633,172 @@ mod tests {
         let prm = srv.protected_resource_metadata("mcp");
         assert_eq!(prm["resource"], "mcp");
         assert_eq!(prm["authorization_servers"][0], "https://auth.example.com");
+    }
+
+    /// Delegating storage whose `replace_if_version` fails for
+    /// access-token record writes while the flag is set (audit B8-D06
+    /// failing-backend test): the encoded `TokenRecord` value carries
+    /// `"kind":"Access"`, which distinguishes superseded-access kills
+    /// from the refresh-token rotation CAS (`"kind":"Refresh"`).
+    struct FailTokReplaceStorage {
+        inner: Arc<InMemKvStorage>,
+        fail_tok_replace: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    type BoxFut<T> = std::pin::Pin<Box<dyn std::future::Future<Output = T> + Send + 'static>>;
+
+    impl KvStorage for FailTokReplaceStorage {
+        type Error = StorageError;
+
+        fn capabilities(&self) -> Capabilities {
+            KvStorage::capabilities(&*self.inner)
+        }
+        fn get(&self, key: &ScopedKey) -> BoxFut<Result<Option<Vec<u8>>, StorageError>> {
+            self.inner.get(key)
+        }
+        fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFut<Result<(), StorageError>> {
+            self.inner.put(key, value)
+        }
+        fn remove(&self, key: &ScopedKey) -> BoxFut<Result<(), StorageError>> {
+            self.inner.remove(key)
+        }
+    }
+
+    impl VersionedStorage for FailTokReplaceStorage {
+        type Error = StorageError;
+
+        fn capabilities(&self) -> Capabilities {
+            VersionedStorage::capabilities(&*self.inner)
+        }
+        fn observe(&self, key: &ScopedKey) -> BoxFut<Result<Observed, StorageError>> {
+            self.inner.observe(key)
+        }
+        fn insert_if_absent(
+            &self,
+            key: ScopedKey,
+            value: Vec<u8>,
+        ) -> BoxFut<Result<InsertOutcome, StorageError>> {
+            self.inner.insert_if_absent(key, value)
+        }
+        fn replace_if_version(
+            &self,
+            key: &ScopedKey,
+            expected: Version,
+            value: Vec<u8>,
+        ) -> BoxFut<Result<ConditionalOutcome, StorageError>> {
+            let fail = self.fail_tok_replace.load(std::sync::atomic::Ordering::Relaxed)
+                && key.key().starts_with("tok:")
+                && value.windows(15).any(|w| w == br#""kind":"Access""#);
+            if fail {
+                Box::pin(async move {
+                    Err(StorageError::Backend(Box::new(std::io::Error::other(
+                        "injected tok replace failure",
+                    ))))
+                })
+            } else {
+                self.inner.replace_if_version(key, expected, value)
+            }
+        }
+        fn remove_if_version(
+            &self,
+            key: &ScopedKey,
+            expected: Version,
+        ) -> BoxFut<Result<ConditionalOutcome, StorageError>> {
+            self.inner.remove_if_version(key, expected)
+        }
+    }
+
+    #[tokio::test]
+    async fn rotation_aborts_when_superseded_access_kill_fails() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let fail = Arc::new(AtomicBool::new(false));
+        let storage = Arc::new(FailTokReplaceStorage {
+            inner: InMemKvStorage::new(),
+            fail_tok_replace: Arc::clone(&fail),
+        });
+        let srv = OAuthServer::new(
+            storage,
+            Scope::new("oauth-test").unwrap(),
+            OAuthConfig {
+                issuer: "https://auth.example.com".to_owned(),
+                supported_scopes: vec!["read".to_owned(), "write".to_owned()],
+                ..Default::default()
+            },
+        );
+        let client = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["https://app.example.com/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned(), "refresh_token".to_owned()],
+                    scopes: "read write".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                AuthorizeRequest {
+                    client_id: client.client_id.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    scope: "read".to_owned(),
+                    state: Some("xyz".to_owned()),
+                    code_challenge: pkce(verifier),
+                    code_challenge_method: "S256".to_owned(),
+                    resource: Some("mcp".to_owned()),
+                },
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_100,
+            )
+            .await
+            .unwrap();
+        let refresh_req = || RefreshRequest {
+            refresh_token: pair.refresh_token.clone().unwrap(),
+            client_id: client.client_id.clone(),
+            client_secret: Some(secret.clone()),
+        };
+
+        // Audit B8-D06 reproducer: kills of superseded access tokens
+        // fail in the backend. Before the fix the error was swallowed
+        // (`let _ =`), rotation proceeded, and the superseded access
+        // token stayed valid — contradicting the documented
+        // "rotation also revokes the superseded access token".
+        fail.store(true, Ordering::Relaxed);
+        let res = srv.refresh(refresh_req(), 1_700_000_300).await;
+        assert!(matches!(res, Err(OAuthError::Storage(_))), "{res:?}");
+
+        // The rotation was aborted before its CAS, so the same refresh
+        // token remains usable; the retry kills the superseded access
+        // token as documented.
+        fail.store(false, Ordering::Relaxed);
+        let pair2 = srv
+            .refresh(refresh_req(), 1_700_000_300)
+            .await
+            .expect("refresh still usable after aborted rotation");
+        assert!(matches!(
+            srv.validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_310).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+        assert!(srv
+            .validate_access(&pair2.access_token, Some("read"), Some("mcp"), 1_700_000_310)
+            .await
+            .is_ok());
     }
 }

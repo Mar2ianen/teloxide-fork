@@ -162,7 +162,7 @@ B1–B9 is in progress.
 | B8-D03 | low | B8 | oidc.rs:274-283 | OIDC trait verify silently accepts `expected_nonce = None` | open |
 | B8-D04 | low | B8 | identity.rs:105-116 | `random_token(0)` returns empty; per-byte RNG draws + per-byte hex Strings | open |
 | B8-D05 | medium | B8 | oauth.rs:836,1040,1067-1081,1147-1150 | Token-family hashes append-only forever; rotation revocation O(n) per rotation, O(n²) lifetime | open |
-| B8-D06 | medium | B8 | oauth.rs:846-858,976-978,1067-1081 | Revocation side-effects swallow errors (`let _ =`); superseded access token stays valid | open |
+| B8-D06 | medium | B8 | oauth.rs:846-858,976-978,1067-1081 | Revocation side-effects swallow errors (`let _ =`); superseded access token stays valid  — **FIXED (superseded-access kills propagate first error after attempting all hashes; rotation kills BEFORE its CAS so failure aborts rotation with refresh still usable; failing-backend reproducer pinned, swallow mutant killed)** | fixed (review pending) |
 | B8-D07 | low | B8 | oauth.rs:806-818 | Auth code minted before take-once CAS → orphan CodeRecords under poll bursts | open |
 | B8-D08 | low | B8 | oauth.rs:676-705,778-799,1321-1325 | Three records written non-atomically; pending record has no expiry → Pending forever | open |
 | B8-D09 | low | B8 | oauth.rs:1135-1180 | Hashes appended before token insert → dangling hashes / half-pairs on failure | open |

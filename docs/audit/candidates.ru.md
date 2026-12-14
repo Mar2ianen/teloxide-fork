@@ -768,6 +768,76 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B3-D17 — ARCHITECTURE · low
 - Штрафы RetryAfter всегда следуют scope запроса (задокументированная временная политика). TG: retry_after — только секунды, без scope (получено ResponseParameters). Фикс: решение мейнтейнера по семантике scope + кламп (ср. B3R-01). Ревью: confirmed (батч).
 
+## B6 — listeners / utils / drafter (13) — backfill досье
+
+> Ревью завершено (B6-review.md, на `60ef6e74`): D05 **опровергнут** (полностью исправлен #766); D01 confirmed-наследован; D08 confirmed+расширен; D04/D10/D11/D12 corrected; **новый high B6R-01** опровергает «No High» у B6.
+
+### B6-D01 — SECURITY · medium
+- Локация: `axum.rs:325-328` (идентично на `60ef6e74` и upstream master:174 — **унаследован**).
+- Repro: `axum_no_setup` без `secret_token` принимает любые POST (`None == None` проходит); пример в доке сам с `None`.
+- TG: `setWebhook` — секрет опционален, header только «if specified» (получено). Поведение согласовано с TG при незаданном секрете; дефект — молчаливо небезопасный дефолт teloxide.
+- Фикс: требовать секрет для internet-facing хелпера (или громкий warning + переименование), constant-time сравнение (с D02). Ревью: **confirmed (унаследован)**.
+
+### B6-D02 — SECURITY · low
+- Локация: сравнение секрета в axum.rs (FIXME в исходниках, присутствует на новой базе). Timing side-channel. Фикс: constant-time (subtle уже в графе). Ревью: **confirmed**.
+
+### B6-D03 — BUG · low
+- Лимит тела webhook — только неявный дефолт axum (2 MiB), не документирован и не тестирован. Фикс: явный `DefaultBodyLimit` + документированный лимит + тест на oversized. Ревью: **confirmed**.
+
+### B6-D04 — BUG · low
+- Detached spawned server с `expect` при serve-ошибке. Ревью: **corrected** — механизм да, impact нет: диспетчер завершается с Ok молча, а не висит; остаток — потеря delete-on-stop на serve-error пути.
+
+### B6-D05 — FALSE_POSITIVE (исправлено) · low
+- Ревью: **опровергнут** — merged #766 закрыл полностью: `validate`/`try_build` (polling.rs:180-214), билдер `#[non_exhaustive]`, тест на все 256 значений limit проходит. Исключён.
+
+### B6-D06 — SPEC_VIOLATION · low
+- Публичные поля `webhooks::Options` обходят валидацию секрета/диапазона/пути (тот же класс, что закрытый D05). Фикс: валидированное конструирование по образцу polling. Ревью: **confirmed**.
+
+### B6-D07 — BUG · low
+- `hint_allowed_updates`: polling молча перезаписывает, webhooks игнорируют полностью. TG документирует allowed_updates для обоих методов; расхождение hint-API — внутреннее дело teloxide. Фикс: единая семантика или документированное расхождение. Ревью: **confirmed**.
+
+### B6-D08 — BUG · low
+- Локация: `utils/shutdown_token.rs:138-163` (текст паники на :140 и на новой базе); корень общий с B5-D04.
+- Repro: отмена dispatch-future → токен не-Idle → повторный dispatch паникует; ревьюер расширяет: `shutdown()`-futures могут клинить навсегда. Фикс: reset-on-drop (общая единица с B5-D04). Ревью: **confirmed+расширен**.
+
+### B6-D09 — CODE_SMELL · low
+- Дублирование commit/finish в терминальной машине drafter (~375 строк каждая + 3 cleanup-варианта). Фикс: одна параметризованная терминальная рутина. Ревью: **confirmed**.
+
+### B6-D10 — BUG · low
+- Mutex-poison каскад при панике в пользовательских колбэках drafter; контракты паники не задокументированы. Ревью: **corrected** (ядро стоит, отдельные фасеты пофикшены после B6).
+
+### B6-D11 — PERFORMANCE · low
+- Snapshot превью берётся (и клонируется) дважды за попытку; пользовательский `snapshot()` может выполняться дважды с разными результатами. Ревью: **corrected** (ядро стоит, фасеты частично исправлены).
+
+### B6-D12 — ARCHITECTURE · low
+- `InProcessRateLimiter`: unbounded waiters, O(n) пересканирования, yield-spin, тихий permit fallback. Ревью: **corrected** (ядро стоит, фасеты частично исправлены).
+
+### B6-D13 — CODE_SMELL · info
+- Дубли хелперов (`has_uri_scheme`, `escape_html`, три `Parsed*`); мёртвая поверхность фичи `webhooks` без axum. Ревью: **confirmed**.
+
+## B6R — пропущенное B6, найдено ревью (6)
+
+### B6R-01 — BUG · high
+- Локация: `polling.rs:564-567` → fallthrough `:611-648`.
+- Repro (временный тест ревьюера, создан/прогнан/удалён): следующий запрос создаётся в том же `poll_next`, что принял обычный батч, с offset, замороженным до выдачи буфера → запрос №2 с `offset=0`, потребитель получает `[10, 11, 10]` — каждый дренированный батч доставляется дважды, watermark идёт назад. Все 16 существующих polling-тестов проходят (stop/drop до опроса префетча маскируют баг).
+- Контракт: семантика offset getUpdates (TG: «recalculate offset after each server response», offset = высший полученный id + 1 — получено).
+- Фикс: пересчитывать offset в момент префетча из выданного watermark; регрессионный тест на скриптованном HTTP-транспорте (≥3 poll). Ревью: **найден ревьюером, воспроизведён пробой**.
+
+### B6R-02 — BUG · medium
+- One-shot webhook listener: повторный dispatch молча Ok без обработки (listener потреблён). Фикс: ошибка или документированная переиспользуемость. Ревью: найден ревьюером.
+
+### B6R-03 — BUG · medium
+- Проглоченный фейл `delete_webhook` в `polling_default` → вечный конфликт-луп с TG (webhook ещё установлен на сервере). Фикс: surfacing/retry с backoff + лог. Ревью: найден ревьюером.
+
+### B6R-04 — BUG · low
+- Паника `backoff_strategy` в `poll_next` без контракта (паника сквозь poll стрима). Фикс: документирование или containment. Ревью: найден ревьюером.
+
+### B6R-05 — BUG · low
+- Poison-unwrap в `ClosableSender`. Фикс: poison recovery. Ревью: найден ревьюером.
+
+### B6R-06 — CODE_SMELL · low
+- `ParseError` (rich-text time utils) без `#[non_exhaustive]` — добавление вариантов ломает downstream exhaustive matches. Фикс: аннотация (breaking один раз). Ревью: найден ревьюером.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

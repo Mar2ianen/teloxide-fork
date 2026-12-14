@@ -282,6 +282,30 @@ where
     }
 }
 
+/// A preview retry gate expressed as elapsed time rather than an absolute
+/// Instant: even a server delay beyond the clock horizon is never shortened.
+#[derive(Clone, Copy)]
+struct PreviewRetryDelay {
+    started: Instant,
+    delay: Duration,
+}
+
+impl PreviewRetryDelay {
+    fn new(delay: Duration) -> Self {
+        Self { started: Instant::now(), delay }
+    }
+
+    fn remaining(self, now: Instant) -> Duration {
+        self.delay.saturating_sub(now.saturating_duration_since(self.started))
+    }
+
+    fn recheck_at(self, now: Instant) -> Instant {
+        // This is a timer checkpoint, not a deadline that admits work.
+        let interval = self.remaining(now).min(Duration::from_secs(24 * 60 * 60));
+        now + interval
+    }
+}
+
 struct Worker<S, B, L>
 where
     S: PreviewSource,
@@ -298,7 +322,7 @@ where
     last_delivered: DraftRevision,
     last_attempt: Option<Instant>,
     next_watchdog: Option<Instant>,
-    retry_not_before: Option<Instant>,
+    retry_not_before: Option<PreviewRetryDelay>,
     retry_delay: Duration,
     consecutive_preview_failures: u32,
     preview_disabled: bool,
@@ -533,7 +557,7 @@ where
                 deadline = deadline.max(last_attempt + self.config.min_update_interval);
             }
             if let Some(retry_not_before) = self.retry_not_before {
-                deadline = deadline.max(retry_not_before);
+                deadline = deadline.max(retry_not_before.recheck_at(Instant::now()));
             }
             return Some(deadline);
         }
@@ -544,7 +568,7 @@ where
                 deadline = deadline.max(last_attempt + self.config.min_update_interval);
             }
             if let Some(retry_not_before) = self.retry_not_before {
-                deadline = deadline.max(retry_not_before);
+                deadline = deadline.max(retry_not_before.recheck_at(Instant::now()));
             }
             deadline
         })
@@ -574,14 +598,14 @@ where
             && self
                 .last_attempt
                 .is_none_or(|last_attempt| now >= last_attempt + self.config.min_update_interval)
-            && self.retry_not_before.is_none_or(|deadline| now >= deadline);
+            && self.retry_not_before.is_none_or(|retry| retry.remaining(now).is_zero());
         let refresh_due = !changed
             && self.capabilities.expires_without_refresh
             && self.next_watchdog.is_some_and(|deadline| now >= deadline)
             && self
                 .last_attempt
                 .is_none_or(|last_attempt| now >= last_attempt + self.config.min_update_interval)
-            && self.retry_not_before.is_none_or(|deadline| now >= deadline);
+            && self.retry_not_before.is_none_or(|retry| retry.remaining(now).is_zero());
         if !changed_due && !refresh_due {
             self.complete_flushes();
             return PreviewRunResult::Idle;
@@ -621,7 +645,7 @@ where
             permit = self.limiter.acquire(key, priority, request_class) => match permit {
                 Ok(permit) => permit,
                 Err(error) => {
-                    self.retry_not_before = Some(Instant::now() + self.retry_delay);
+                    self.retry_not_before = Some(PreviewRetryDelay::new(self.retry_delay));
                     self.fail_flushes(error);
                     return PreviewRunResult::Continue;
                 }
@@ -701,7 +725,7 @@ where
                 self.next_watchdog = self
                     .capabilities
                     .expires_without_refresh
-                    .then_some(Instant::now() + self.config.refresh_interval);
+                    .then(|| Instant::now() + self.config.refresh_interval);
                 self.record(
                     DrafterEventKind::PreviewSuccess,
                     Some(snapshot.revision),
@@ -801,7 +825,7 @@ where
         match class {
             DrafterErrorClass::RetryAfter { delay, scope: _scope } => {
                 self.record(DrafterEventKind::RetryAfter, None, Some(operation));
-                self.retry_not_before = Some(Instant::now() + delay);
+                self.retry_not_before = Some(PreviewRetryDelay::new(delay));
             }
             DrafterErrorClass::Transient { retry_safe: true }
                 if self
@@ -810,8 +834,8 @@ where
                     .is_none_or(|max| self.consecutive_preview_failures < max) =>
             {
                 self.record(DrafterEventKind::TransientRetry, None, Some(operation));
-                self.retry_not_before = Some(Instant::now() + self.retry_delay);
-                self.retry_delay = (self.retry_delay * 2).min(self.config.retry_max);
+                self.retry_not_before = Some(PreviewRetryDelay::new(self.retry_delay));
+                self.retry_delay = self.retry_delay.saturating_mul(2).min(self.config.retry_max);
             }
             DrafterErrorClass::Transient { retry_safe: false }
             | DrafterErrorClass::InvalidPayload
@@ -2046,6 +2070,7 @@ mod tests {
 
     struct AlwaysRetryAfterBackend {
         retry_after: Duration,
+        preview_attempts: Option<Arc<Mutex<usize>>>,
         commit_attempts: Arc<Mutex<usize>>,
         finish_attempts: Arc<Mutex<usize>>,
         abort_calls: Arc<Mutex<usize>>,
@@ -2068,6 +2093,10 @@ mod tests {
         }
 
         async fn update(&mut self, _preview: String) -> Result<PreviewAck, Self::Error> {
+            if let Some(attempts) = &self.preview_attempts {
+                *attempts.lock().unwrap() += 1;
+                return Err(TestError::RetryAfter);
+            }
             Ok(PreviewAck)
         }
 
@@ -2478,6 +2507,23 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn non_expiring_preview_does_not_evaluate_unused_refresh_interval() {
+        let backend = FakeBackend::default();
+        let previews = Arc::clone(&backend.previews);
+        let (drafter, sink) = Drafter::snapshots(
+            backend,
+            NoopLimiter,
+            DraftConfig { refresh_interval: Duration::MAX, ..DraftConfig::default() },
+        )
+        .unwrap();
+        sink.push("state".to_owned()).unwrap();
+        drafter.flush().await.unwrap();
+        tokio::time::advance(Duration::from_secs(60)).await;
+        assert_eq!(&*previews.lock().unwrap(), &["state"]);
+        drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn expiring_backend_is_refreshed_without_new_updates() {
         let previews = Arc::new(Mutex::new(Vec::new()));
         let backend =
@@ -2652,12 +2698,41 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn overflowing_preview_retry_stays_pending_and_can_be_aborted() {
+        let attempts = Arc::new(Mutex::new(0));
+        let abort_calls = Arc::new(Mutex::new(0));
+        let backend = AlwaysRetryAfterBackend {
+            retry_after: Duration::MAX,
+            preview_attempts: Some(Arc::clone(&attempts)),
+            commit_attempts: Arc::new(Mutex::new(0)),
+            finish_attempts: Arc::new(Mutex::new(0)),
+            abort_calls: Arc::clone(&abort_calls),
+        };
+        let (drafter, sink) =
+            Drafter::snapshots(backend, NoopLimiter, DraftConfig::default()).unwrap();
+        sink.push("preview".to_owned()).unwrap();
+        tokio::time::advance(Duration::from_millis(100)).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        tokio::time::advance(Duration::from_secs(2 * 24 * 60 * 60)).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        tokio::time::timeout(Duration::from_secs(1), drafter.abort()).await.unwrap().unwrap();
+        assert_eq!(*abort_calls.lock().unwrap(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn final_retry_after_budget_is_bounded() {
         let finish_attempts = Arc::new(Mutex::new(0));
         let observer = RecordingObserver::default();
         let observer_ref = Arc::new(observer.clone());
         let backend = AlwaysRetryAfterBackend {
             retry_after: Duration::from_millis(20),
+            preview_attempts: None,
             commit_attempts: Arc::new(Mutex::new(0)),
             finish_attempts: Arc::clone(&finish_attempts),
             abort_calls: Arc::new(Mutex::new(0)),
@@ -2759,6 +2834,7 @@ mod tests {
             let abort_calls = Arc::new(Mutex::new(0));
             let backend = AlwaysRetryAfterBackend {
                 retry_after,
+                preview_attempts: None,
                 commit_attempts: Arc::new(Mutex::new(0)),
                 finish_attempts: Arc::new(Mutex::new(0)),
                 abort_calls: Arc::clone(&abort_calls),
@@ -2795,6 +2871,7 @@ mod tests {
             let abort_calls = Arc::new(Mutex::new(0));
             let backend = AlwaysRetryAfterBackend {
                 retry_after,
+                preview_attempts: None,
                 commit_attempts: Arc::new(Mutex::new(0)),
                 finish_attempts: Arc::new(Mutex::new(0)),
                 abort_calls: Arc::clone(&abort_calls),
@@ -2831,6 +2908,7 @@ mod tests {
         let commit_attempts = Arc::new(Mutex::new(0));
         let backend = AlwaysRetryAfterBackend {
             retry_after: Duration::from_millis(20),
+            preview_attempts: None,
             commit_attempts: Arc::clone(&commit_attempts),
             finish_attempts: Arc::new(Mutex::new(0)),
             abort_calls: Arc::new(Mutex::new(0)),
@@ -2878,6 +2956,7 @@ mod tests {
         let finish_attempts = Arc::new(Mutex::new(0));
         let backend = AlwaysRetryAfterBackend {
             retry_after: Duration::from_millis(20),
+            preview_attempts: None,
             commit_attempts: Arc::new(Mutex::new(0)),
             finish_attempts: Arc::clone(&finish_attempts),
             abort_calls: Arc::new(Mutex::new(0)),

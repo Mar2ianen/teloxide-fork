@@ -960,6 +960,18 @@ async fn user_text_containing_attach_like_string_is_not_a_reference() {
         "attach://0123456789abcdef0123456789abcdef00 and attach://ABCDEF0123456789ABCDEF0123456789",
     );
     assert!(super::to_form_ref(&payload).is_ok());
+
+    // Nested JSON path (media-group caption inside the media array):
+    // typed recording must not misclassify nested user text either.
+    use crate::types::{InputMedia, InputMediaPhoto};
+    let file = InputFile::memory(&b"image"[..]).file_name("a.bin");
+    let payload = crate::payloads::SendMediaGroup::new(
+        ChatId(1),
+        [InputMedia::Photo(
+            InputMediaPhoto::new(file).caption("attach://0123456789abcdef0123456789abcdef"),
+        )],
+    );
+    assert!(super::to_form_ref(&payload).is_ok());
 }
 
 #[tokio::test]

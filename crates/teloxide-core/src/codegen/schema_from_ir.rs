@@ -65,6 +65,7 @@ fn dom_base(ty: &Value) -> Result<Type, String> {
         Some("reference") => ty
             .get("name")
             .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
             .map(|name| Type::RawTy(name.to_owned()))
             .ok_or_else(|| "IR reference type without a name".to_owned()),
         Some("array") => {
@@ -226,7 +227,7 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
                         .iter()
                         .map(|p| {
                             (
-                                p["name"].as_str().unwrap_or("?").to_string(),
+                                p["name"].as_str().unwrap_or_default().to_string(),
                                 doc2(
                                     p["descr"]["md"].as_str().unwrap_or("").to_string(),
                                     p["descr"]["md_links"]
@@ -294,7 +295,12 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
 
     let mut methods = Vec::new();
     for method in ir["methods"].as_array().cloned().unwrap_or_default() {
-        let name = method["name"].as_str().unwrap_or("?").to_string();
+        let name = method
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|n| !n.is_empty())
+            .ok_or_else(|| "IR method without a name".to_owned())?
+            .to_owned();
         let ov = ov_methods.get(&name).cloned().unwrap_or(Value::Null);
 
         let return_ty = match ov.get("return_ty").map(decode_override_type).transpose()? {

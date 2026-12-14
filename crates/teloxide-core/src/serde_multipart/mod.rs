@@ -10,7 +10,7 @@
 //! This whole module is an awful hack and we'll probably stop using it in next
 //! versions (in favor of something less automatic, but more simple).
 
-mod error;
+pub(crate) mod error;
 mod multipart_policy;
 mod serializers;
 

@@ -1,12 +1,15 @@
-# Bot API DOM lane (parallel, not a cutover)
+# Bot API DOM lane
 
 Frozen HTML → DOM → provider facts → neutral IR JSON → semantic checker →
 golden comparison → scoped Rust-lowering spot-checks.
 
-This lane runs **alongside** the legacy inputs (`custom_v2.json`,
-`schema.ron`, the Python audit in `docs/bot-api-10.5/audit.py`). Nothing
-legacy is removed or weakened by this directory. The legacy reader audit
-still reports 196 pre-existing discrepancies against the same frozen HTML;
+This lane is the canonical codegen input: `expected-ir.json` here is
+byte-identical to `crates/teloxide-core/src/codegen/bot_api_ir.json`, the
+`schema::get()` input consumed by the Rust generators. The legacy
+`schema.ron` input was deleted; `custom_v2.json` (under `legacy/`) and the
+Python audit in `docs/bot-api-10.5/audit.py` survive only as historical
+snapshots for pinned drift comparisons. The legacy reader audit still
+reports 196 pre-existing discrepancies against the same frozen HTML;
 those are teloxide-mirror debt, listed in
 `docs/bot-api-10.5/legacy-object-field-debt.json`, not parser findings.
 

@@ -198,6 +198,9 @@ mod min_prefix_tests {
         // (review note N1 — `&l[..=i]` panicked on char boundaries).
         assert_eq!(min_prefix("aéx", "aéy"), "aéx");
         assert_eq!(min_prefix("école", "écolex"), "école");
+        // Differing chars are themselves multibyte: old code sliced at
+        // byte 0..=0 (inside `é`) and panicked; new code returns "é".
+        assert_eq!(min_prefix("éx", "èy"), "é");
     }
 
     #[test]

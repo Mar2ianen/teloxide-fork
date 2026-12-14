@@ -474,11 +474,13 @@ impl InputFile {
             Bytes(data) => Ok(Some(Part::stream(data).file_name(filename))),
             // Typed multipart error (audit B4-D13): a bare Io(Unsupported)
             // mapped to RequestError::Io and misclassified by
-            // `is_multipart_serialization_error`; the typed variant is
-            // wrapped as InvalidData with this error as source.
-            File(_) | Read(_) => Err(crate::serde_multipart::error::Error::Custom(
-                "the WebAssembly Fetch transport requires InputFile::memory for uploads".to_owned(),
-            )),
+            // `is_multipart_serialization_error`. The dedicated variant
+            // keeps ErrorKind::Unsupported at the RequestError surface
+            // (workerd fixture contract) while remaining classified as
+            // a multipart serialization error.
+            File(_) | Read(_) => {
+                Err(crate::serde_multipart::error::Error::UnsupportedAttachmentSource)
+            }
         }
     }
 }

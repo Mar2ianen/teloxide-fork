@@ -8209,6 +8209,19 @@ mod tests {
                         pending_ids.retain(|p| *p != g.job);
                         in_flight.push(g.job);
                     }
+                    // Per-tick check (H12 review caveat): invariants
+                    // must also hold at every grant_ready pass boundary
+                    // inside the loop, not only at loop settle — a
+                    // transient violation repaired by the next tick is
+                    // still a divergence observable between actor ops.
+                    {
+                        let from = history.len().saturating_sub(25);
+                        let tick_ctx = format!(
+                            "seed={seed} step={step} tick={ticks} recent={:?}",
+                            &history[from.min(history.len())..]
+                        );
+                        check(&s, &tick_ctx);
+                    }
                     if s.next_deadline(now) == SchedulerWakeup::Immediate {
                         ticks += 1;
                         assert!(ticks < 32, "immediate_terminates violated (seed {seed})");

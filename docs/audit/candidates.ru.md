@@ -437,6 +437,96 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B5R-05 — ARCHITECTURE · low
 - Безлимитный `mem::forget` неизвестных panic payload'ов (`dispatcher.rs:1320-1322`) без метрики. Фикс: ограниченный forget со счётчиком.
 
+## B4 — codegen / serde_multipart (15)
+
+> Ревью завершено (B4-review.md, на `60ef6e74`): **0 опровергнутых**.
+> Confirmed: D01–D04, D06–D08, D13, D15; extended: D05, D09, D12, D14.
+> **Corrected: D10** (фолбэки реальны, но в основном fail-loud через другие
+> гейты; по-настоящему тихи только tg_category/версия) и **D11** (подтеза о
+> BCI неверна: workaround только в `local_macros.rs`-копии и недостижим;
+> `is_multipart_param` вообще никогда не вызывается). Новые B4R-01…06.
+> Тесты ревьюера PASS (serde_multipart теперь 33).
+
+### B4-D01 — CODE_SMELL · medium
+- Локация: `serde_multipart/mod.rs:13-15`; `unserializers.rs:1-3`; `unserializers/input_file.rs:107`.
+- Repro: модуль `unserializers` не объявлен; `bytes.rs`/`string.rs` отсутствуют; макрос `forward_to_unsuported_ty!` не определён нигде; тест мёртв. Ревью усилило: тест скомпилирован против старого enum-shape `InputFile`, текущий — struct с приватным `InnerFile` → «восстановить» нельзя, только удалить (deletion only sane option).
+- origin/next: перепроверено — не объявлен, файлы на диске (осиротевший).
+- Фикс: удалить оба файла или восстановить полностью с тестами. Ревью: **confirmed**.
+
+### B4-D02 — BUG · medium
+- Локация: `serde_multipart/mod.rs:50-65`; `serializers.rs:310-493`; `types/input_file.rs:575-593`.
+- Repro: shared-reader `InputFile` над медленным/бесконечным ридером материализует весь стрим в RAM при конструировании формы — до любого транспорта и его таймаутов.
+- Тот же корень, что B1-D09 (одна единица фикса). Ревью: **confirmed** (severity держится на shared-reader пути).
+- Фикс: явные лимиты до аллокации с типизированной ошибкой.
+
+### B4-D03 — SPEC_VIOLATION · medium
+- Локация: `serde_multipart/mod.rs:108-115`; запинено `integration_tests.rs:928-951` (на новой базе).
+- Repro: один post-init клон дважды в payload → две части с одним именем `attach://` в одной форме; оракулы тестов противоречат друг другу (одни запрещают дубли, другой благословляет).
+- Контракт: wire-runbook «exactly one intended multipart part named `<id>`» (`docs/development/wire.md:15`). TG о дублях молчит (TG-SILENT по деталям) — нарушен собственный инвариант репо. Ревью: **confirmed** (server semantics неизвестна — блокер выбора dedup vs документирование).
+
+### B4-D04 — ARCHITECTURE · medium
+- Локация: `serde_multipart/mod.rs:33-47`.
+- Repro: ручная траверсаль пропускает поле → `attach://` без части (или orphan part); ловится только per-payload тестами, не кодом. Ревью: **confirmed** (живого расхождения в текущих траверсалях не нашёл; риск — новое поле на существующей структуре).
+- Фикс: runtime/debug-сверка multiset(idval) == multiset(attach ids).
+
+### B4-D05 — SPEC_VIOLATION · medium
+- Локация: `ron_check.rs:414-440,722-739`; `rust_types_check_codegen.rs:1559-1669`.
+- Repro: потеря string-enum метода / integer-диапазонов объекта / bool requiredness / union membership в IR → проверки зелёны (запинено тестами «KNOWN GAP #250»). Ревью: **confirmed + extended** (B1 недоучел подпробелы).
+- Фикс: трекать каждый pin против DOM-checker'а; до тех пор — заявлять непроверяемые измерения в доках `schema_check.rs`.
+
+### B4-D06 — CODE_SMELL · low
+- Локация: `schema_overrides.json` patch_ty (11) vs хардкод `patch.rs:264-320`; JSON не применяется (`schema_from_ir.rs:306-311`), теста эквивалентности нет. Ревью: **confirmed**. Фикс: один авторитетный источник или тест эквивалентности.
+
+### B4-D07 — CODE_SMELL · low
+- Локация: `payloads/codegen.rs:1519-1545` (HashSet joins); `rustfmt.toml` без `reorder_imports`. Детерминизм держится на rustfmt-маскировке случайного порядка HashSet. Ревью: **confirmed**. Фикс: BTreeSet + явный `reorder_imports=true`.
+
+### B4-D08 — BUG · low
+- Локация: `codegen.rs:72` (presence-check env). Repro: `TELOXIDE_CODEGEN_WRITE=0` тоже включает запись исходников (доки предписывают `=1`). origin/next: присутствует (перепроверено). Ревью: **confirmed**. Фикс: требовать точное значение `"1"`.
+
+### B4-D09 — BUG · low
+- Локация: `codegen.rs:146-166` (`min_prefix` паника на префиксных парах; `to_uppercase` на пустой). Repro латентен: пара `chat`+`chat_id` с Into-конверсией заронит генератор. Ревью: **confirmed + extended**. Фикс: возвращать короткую строку при префиксе; юнит-тесты.
+
+### B4-D10 — BUG · low (скорректировано)
+- Локация: `schema_from_ir.rs:49-71,280-282,297-298,373,440`. Ревью: **corrected** — фолбэки реальны, но end-to-end в основном fail-loud через другие гейты (паника `api_schema.rs:62`, mismatch в ron_check, непарсящийся rustfmt); по-настоящему тихи только `tg_category` и дефолт версии API.
+- Фикс: Err из `generate` для unknown kinds/отсутствующих имён (сигнатура поддерживает).
+
+### B4-D11 — CODE_SMELL · low (скорректировано)
+- Локация: мёртвый/дублированный код генератора. Ревью: **corrected** — тезис про BCI неверен (workaround только в `local_macros.rs:2186-2188`, недостижим; в `requester.rs` его нет — см. B4R-03); `is_multipart_param` вообще никогда не вызывается; дубли `to_uppercase`, ~100-строчный алгоритм дважды, расхождение копий уже произошло.
+- Фикс: удалить мёртвое (с байт-идентичностью выхода по check-only тестам), вынести хелперы.
+
+### B4-D12 — DOC · low
+- Локация: `patch.rs:190-204`; `codegen.rs:123-135`. Doc-патчи молча ломаются при drift; паника `replace_block` пуста (+опечатка «Coulnd't»). Ревью: **confirmed + strengthened** — оба Replace-патча уже мертвы сегодня (B4R-01).
+- Фикс: ассерт ровно-одного совпадения; fold-in B4R-01 (кейс цели + эскейпинг).
+
+### B4-D13 — BUG · low
+- Локация: `types/input_file.rs:367-377,409-412,561-566`; `errors.rs:47-71`. Ошибки открытия файлов становятся in-stream upload ошибками (ambiguous outcome для ретраев); wasm unsupported-source мисклассифицирован как голый Io → `is_multipart_serialization_error()` врёт. Ревью: **confirmed**. Фикс: eager open при конструировании частей; корректный wrapping wasm-ошибки.
+
+### B4-D14 — CODE_SMELL · low
+- Локация: шаблон тестов `rust_types_check_codegen.rs:1025-1162`; `../../rustfmt.toml`. Тесты на упакованном крейте паникуют (нет `tools/`/`docs/` по относительным путям). Ревью: **confirmed + extended**. Фикс: embed через include_str!; поиск workspace root.
+
+### B4-D15 — DOC · low
+- Локация: `docs/development/bot-api.md:7-8`; `tools/bot-api-dom/README.md`. Runbook называет удалённые `schema.ron`/`custom_v2.json` источниками истины вопреки AGENTS.md крейта. Ревью: **confirmed**. Фикс: обновить на post-cutover реальность.
+
+## B4R — пропущенное B4, найдено ревью (6)
+
+### B4R-01 — BUG · medium
+- Оба `Patch::Replace` уже мертвы: цель `GetFile` vs IR-имя `getFile` (`bot_api_ir.json:7952`); `<token>` в тексте патча уже заэскейплен в `&lt;`; текст `addStickerToSet` в IR отсутствует. Live-инстанс B4-D12. Фикс вместе с D12.
+
+### B4R-02 — SPEC_VIOLATION · medium
+- Оба schema-гейта однонаправлены: лишние params/fields и stale override-ключи невидимы. Фикс: двусторонние проверки.
+
+### B4R-03 — CODE_SMELL · low
+- Workaround «BCI» мёртв и недостижим; две копии генератора уже разошлись (разные шаблоны + мелкие расхождения типов). Фикс: одна копия алгоритма.
+
+### B4R-04 — BUG · medium
+- Checker-side lowering (`api_schema`) имеет собственные тихие фолбэки: malformed object kind молча стирает объект. Фикс: Err вместо фолбэков.
+
+### B4R-05 — SECURITY · medium
+- Имена `InputFile` от пользователя попадают в multipart-заголовок `Content-Disposition` с целым CR/LF (probe подтверждён ревьюером, проба удалена) — header injection. Фикс: санитизация/отклонение CR/LF в именах файлов при конструировании частей.
+
+### B4R-06 — CODE_SMELL · low
+- `replace_block` не находит маркеры в CRLF-чекауте; нет EOL-пина (`.gitattributes` отсутствует) для сгенерированных файлов. Фикс: EOL-независимый поиск + `.gitattributes`.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

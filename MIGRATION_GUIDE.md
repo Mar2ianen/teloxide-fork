@@ -5,6 +5,19 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 [Release 0.21 migration tracker](https://github.com/Mar2ianen/teloxide-fork/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
 
+For the approved 0.21 contracts not yet integrated, see the
+[API decision record](docs/releases/0.21-api-decisions.md) and its
+[machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
+An approval is not evidence that the implementation is merged or verified.
+
+### teloxide — cancelling a Dispatcher task
+
+Dropping an active dispatch future releases already admitted shutdown waiters.
+In this case a resolved waiter records the end of the dispatch cycle, not a
+graceful drain. Drop the cancelled dispatcher to abort any outstanding workers
+and construct a new one; a completed graceful cycle can still be restarted.
+See [#781](https://github.com/Mar2ianen/teloxide-fork/pull/781).
+
 ### teloxide-core — replacing a sticker
 
 `Bot::replace_sticker_in_set` now uses multipart even when the file is remote.

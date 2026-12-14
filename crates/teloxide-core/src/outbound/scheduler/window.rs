@@ -9,6 +9,14 @@ use super::{JobId, OutboundClassWindowLimit, WindowChatKind, WindowLimit};
 
 pub(super) type WindowEvent = (Instant, u32, Option<JobId>);
 
+/// Canonical chat-window applicability (#353): a chat window applies
+/// to a chat when it is kind-agnostic or targets the chat's kind.
+/// Used by window-set construction and by weight-fit validation so
+/// the runtime debit selection and the preflight policy cannot drift.
+pub(super) fn chat_window_applies(limit_kind: WindowChatKind, chat_kind: WindowChatKind) -> bool {
+    limit_kind == WindowChatKind::Any || limit_kind == chat_kind
+}
+
 /// Sliding window with weighted entries. The budget is debited at grant time
 /// and refunded only for an explicitly confirmed local no-op.
 struct RollingWindow {
@@ -107,7 +115,7 @@ impl WindowSet {
         Self {
             windows: limits
                 .iter()
-                .filter(|limit| limit.kind == WindowChatKind::Any || limit.kind == kind)
+                .filter(|limit| chat_window_applies(limit.kind, kind))
                 .copied()
                 .map(RollingWindow::new)
                 .collect(),

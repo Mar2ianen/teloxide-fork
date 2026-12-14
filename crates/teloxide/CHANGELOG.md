@@ -52,6 +52,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- Outbound enqueue and settings updates share the same window applicability and weight checks.
+- Text and rich Drafter backends share status-preview cleanup without changing their API or behavior.
+- Outbound candidate-heap compaction ignores cancelled jobs without a candidate entry and resets its trigger on rebuild.
 - Drafter terminal outcomes carry their failure disposition in the outcome type; behavior is unchanged.
 - Outbound aging preserves the complete quantum and checks promotion wake-up arithmetic instead of truncating large durations.
 
@@ -144,6 +147,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- Release admitted shutdown waiters if the dispatch future is cancelled,
+  without reporting that the workers drained (#208).
+- Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
+- Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
+- Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.
 - Coalesce concurrent cold `getMe` calls per cache generation; an error or cancellation releases the slot without populating the cache.
 - Keep Drafter limiter deadlines usable after an unrepresentable delay, using a one-day overflow fallback without a partial admission.
 - Avoid the global in-memory dialogue lock while cloning snapshots; remove keys without leaving empty slots.

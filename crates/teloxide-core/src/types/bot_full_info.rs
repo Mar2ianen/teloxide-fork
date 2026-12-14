@@ -65,6 +65,12 @@ pub struct BotFullInfo {
 
 impl BotFullInfo {
     /// Returns the username of the bot.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self.user.username` is `None`. Prefer
+    /// [`username_opt`](Self::username_opt) when the presence of a
+    /// username is not guaranteed by the caller (audit B1-D05).
     #[must_use]
     pub fn username(&self) -> &str {
         self.user.username.as_deref().expect("Bots must have usernames")
@@ -89,15 +95,26 @@ impl BotFullInfo {
     }
 
     /// Returns a username mention of this bot.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self.user.username` is `None` (see
+    /// [`username`](Self::username)).
     #[must_use]
     pub fn mention(&self) -> String {
         format!("@{}", self.username())
     }
 
     /// Returns an URL that links to this bot in the form of `t.me/<...>`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `self.user.username` is `None` (see
+    /// [`username`](Self::username));
+    /// prefer [`tme_url_opt`](Self::tme_url_opt) when absence is possible.
     #[must_use]
     pub fn tme_url(&self) -> reqwest::Url {
-        format!("https://t.me/{}", self.username()).parse().unwrap()
+        self.tme_url_opt().expect("Bots must have usernames")
     }
 }
 

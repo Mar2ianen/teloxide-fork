@@ -156,6 +156,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Default` the returned value changes to match storage. The
   `D: Default`-only bound (non-`Clone` states) is unchanged (audit
   B5-D10; downstream fixture updated).
+- `t.me`/`tg://resolve` URL helpers (`User::tme_url`, `Story::url`,
+  `Message::url_of` and dependents) now percent-encode wire-supplied
+  usernames as single path segments/query values instead of string
+  formatting, so hostile usernames cannot inject path/query structure;
+  `BotFullInfo::username`/`mention`/`tme_url` panics are documented
+  (prefer the `_opt` variants) (audit B1-D05).
 - [**BC**] `FileMeta.size` is now `Option<u32>`: a missing `file_size`
   (documented optional, occasionally absent in practice) deserializes
   to `None` instead of the fabricated `u32::MAX` placeholder, and is

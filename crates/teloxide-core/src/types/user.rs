@@ -65,9 +65,15 @@ impl User {
 
     /// Returns an URL that links to this user in the form of `t.me/<...>`.
     /// Returns `None` if `self.username.is_none()`.
+    ///
+    /// The username is added as a single path segment (percent-encoded
+    /// when needed; audit B1-D05): wire-supplied usernames are
+    /// untrusted and must not inject path/query/fragment structure.
     #[must_use]
     pub fn tme_url(&self) -> Option<reqwest::Url> {
-        Some(format!("https://t.me/{}", self.username.as_ref()?).parse().unwrap())
+        let mut url = reqwest::Url::parse("https://t.me").ok()?;
+        url.path_segments_mut().ok()?.push(self.username.as_ref()?);
+        Some(url)
     }
 
     /// Returns an URL that links to this user in the form of `t.me/<...>` or
@@ -171,6 +177,21 @@ mod tests {
 
         assert_eq!(user_a.preferably_tme_url(), "https://t.me/aaaaaaaaaaaaaaaa".parse().unwrap());
         assert_eq!(user_b.preferably_tme_url(), "tg://user/?id=44".parse().unwrap());
+    }
+
+    #[test]
+    fn tme_url_encodes_hostile_username_as_single_segment() {
+        // Audit B1-D05: wire-supplied usernames are untrusted; `/`, `?`,
+        // `#` must not change the URL structure (path/query/fragment
+        // injection), and building the URL must not panic.
+        let mut hostile = user(45, false, "F", None, Some("a/b?x=1#frag"));
+        let url = hostile.tme_url().expect("username present");
+        assert_eq!(url.path(), "/a%2Fb%3Fx=1%23frag");
+        assert_eq!(url.query(), None);
+        assert_eq!(url.fragment(), None);
+
+        hostile.username = Some("normal_name-1".to_owned());
+        assert_eq!(hostile.tme_url().unwrap(), "https://t.me/normal_name-1".parse().unwrap());
     }
 
     fn user(

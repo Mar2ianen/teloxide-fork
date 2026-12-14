@@ -3424,20 +3424,29 @@ impl Message {
             Channel(id) => id,
         };
 
-        let url = match chat_username {
-            // If it's public group (i.e. not DM, not private group), we can
-            // produce "normal" t.me link (accessible to everyone).
-            Some(username) => format!("https://t.me/{0}/{1}", username, message_id.0),
-            // For private supergroups and channels we produce "private" t.me/c
-            // links. These are only accessible to the group members.
-            None => format!("https://t.me/c/{0}/{1}", chat_id, message_id.0),
-        };
-
-        // UNWRAP:
-        //
-        // The `url` produced by formatting is correct since username is
-        // /[a-zA-Z0-9_]{5,32}/ and chat/message ids are integers.
-        Some(reqwest::Url::parse(&url).unwrap())
+        // Build via path segments (audit B1-D05): wire-supplied chat
+        // usernames are untrusted and must not inject path/query
+        // structure; the former format+parse relied on the username
+        // regex holding for deserialized values, which it need not.
+        let mut url = reqwest::Url::parse("https://t.me").ok()?;
+        {
+            let mut segments = url.path_segments_mut().ok()?;
+            match chat_username {
+                // If it's public group (i.e. not DM, not private group), we can
+                // produce "normal" t.me link (accessible to everyone).
+                Some(username) => {
+                    segments.push(username);
+                }
+                // For private supergroups and channels we produce "private" t.me/c
+                // links. These are only accessible to the group members.
+                None => {
+                    segments.push("c");
+                    segments.push(&chat_id.to_string());
+                }
+            }
+            segments.push(&message_id.0.to_string());
+        }
+        Some(url)
     }
 
     /// Produces a direct link to a comment on this post.
@@ -3786,6 +3795,21 @@ impl From<&Message> for MessageId {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn url_of_encodes_hostile_chat_username_as_single_segment() {
+        // Audit B1-D05: wire-supplied chat usernames must not inject
+        // path/query structure into t.me links (and must not panic).
+        let url = Message::url_of(ChatId(-1001234567890), Some("a/b?x=1#frag"), MessageId(5))
+            .expect("channel message link");
+        assert_eq!(url.path(), "/a%2Fb%3Fx=1%23frag/5");
+        assert_eq!(url.query(), None);
+        assert_eq!(url.fragment(), None);
+
+        let normal = Message::url_of(ChatId(-1001234567890), Some("some_channel"), MessageId(5))
+            .expect("channel message link");
+        assert_eq!(normal, "https://t.me/some_channel/5".parse().unwrap());
+    }
+
     use std::collections::HashSet;
 
     use chrono::DateTime;

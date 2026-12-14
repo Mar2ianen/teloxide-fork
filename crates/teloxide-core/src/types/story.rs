@@ -26,9 +26,15 @@ impl Story {
             },
             ChatKind::Private(c) => c.username.as_ref(),
         };
-        username.map(|username| {
-            reqwest::Url::parse(&format!("tg://resolve?domain={username}&story={}", self.id))
-                .unwrap()
+        // Query pairs are percent-encoded by the URL builder (audit
+        // B1-D05): a wire username containing `&` must not forge
+        // additional query parameters.
+        username.and_then(|username| {
+            let mut url = reqwest::Url::parse("tg://resolve").ok()?;
+            url.query_pairs_mut()
+                .append_pair("domain", username)
+                .append_pair("story", &self.id.0.to_string());
+            Some(url)
         })
     }
 }
@@ -57,5 +63,35 @@ mod tests {
         };
 
         assert_eq!(story.url().unwrap(), "tg://resolve?domain=gnome_ru&story=420".parse().unwrap());
+    }
+
+    #[test]
+    fn url_encodes_hostile_username() {
+        // Audit B1-D05: `&` in a wire username must not forge a second
+        // story= query parameter.
+        let story = Story {
+            chat: Chat {
+                id: ChatId(-1001389841361),
+                kind: ChatKind::Public(ChatPublic {
+                    title: Some("GNOME".to_owned()),
+                    kind: PublicChatKind::Supergroup(PublicChatSupergroup {
+                        username: Some("gnome&story=999".to_owned()),
+                        is_forum: false,
+                        is_direct_messages: false,
+                    }),
+                }),
+            },
+            id: StoryId(420),
+        };
+        let url = story.url().unwrap();
+        let pairs: Vec<(String, String)> =
+            url.query_pairs().map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("domain".to_owned(), "gnome&story=999".to_owned()),
+                ("story".to_owned(), "420".to_owned()),
+            ]
+        );
     }
 }

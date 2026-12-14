@@ -30,9 +30,9 @@
         "cbor": "preserve_existing_values_and_omit_none",
         "persistence": "keep_ambiguous_historical_payload_values_literal"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/file.rs"
@@ -47,7 +47,8 @@
           "crates/teloxide/tests/file_path_cbor.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-02",
@@ -74,9 +75,9 @@
         "cbor": "preserve_existing_values_and_omit_none",
         "persistence": "keep_ambiguous_historical_payload_values_literal"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/file.rs"
@@ -94,7 +95,8 @@
           "crates/teloxide/tests/file_path_cbor.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-03",
@@ -240,9 +242,9 @@
         "cbor": "unchanged_fields_no_canonicalization",
         "persistence": "unchanged_fields_no_canonicalization"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
@@ -254,7 +256,8 @@
           "crates/teloxide/tests/bc_021_stars_cbor.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-07",
@@ -279,9 +282,9 @@
         "cbor": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts",
         "persistence": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
@@ -292,7 +295,8 @@
           "crates/teloxide/tests/suggested_post_paid_cbor.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-08",
@@ -385,9 +389,9 @@
         "cbor": "keeps_old_integers_and_omission_new_wide_values_require_new_reader",
         "persistence": "keeps_old_integers_and_omission_new_wide_values_require_new_reader"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/managed_bot.rs"
@@ -402,7 +406,8 @@
           "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-11",
@@ -462,9 +467,9 @@
         "cbor": "story_fields_required_direct_messages_optional",
         "persistence": "do_not_infer_old_absent_story_rights_without_an_explicit_policy"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/chat_administrator_rights.rs"
@@ -479,7 +484,8 @@
           "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-13",
@@ -504,9 +510,9 @@
         "cbor": "preserve_tag_on_omission",
         "persistence": "old_readers_may_reject_known_variants_with_missing_data"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/sticker.rs"
@@ -521,7 +527,8 @@
           "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-14",
@@ -616,9 +623,9 @@
         "cbor": "same_string_wire_for_known_tags_preserve_unknown",
         "persistence": "keep_tags_in_reports_without_automatically_reusing_as_subscriptions"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/webhook_info.rs"
@@ -634,7 +641,8 @@
           "crates/teloxide/tests/bc_021_reported_tags.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 784
     },
     {
       "id": "BC-021-17",

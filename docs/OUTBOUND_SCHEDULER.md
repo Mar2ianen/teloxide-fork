@@ -222,7 +222,9 @@ a waiting job consumes nothing.
 blocked and aging-event heaps plus the active window holds (stale heads are
 dropped first). `At(Instant)` is the earliest moment at which something may
 become grantable; `ExternalEvent` means nothing time-based will change.
-After a `grant_ready` pass `Immediate` never occurs.
+After a `grant_ready` pass, `Immediate` occurs only when a reservation
+rearmed for an already-fitting queued job expires at `now` — the next
+promotion tick is due immediately (audit B3-D01).
 
 ## Latest-wins (KeepLatest)
 
@@ -344,10 +346,11 @@ state. The actor clock derives `now` from the Tokio clock, so
 ### Wake-up
 
 After every command batch and every timer tick the actor runs one admission
-pass and resets its timer to `next_deadline`. `Immediate` (an invariant
-breach: `grant_ready` left an admissible candidate behind) maps to an
-immediate wake-up — a visible busy loop, not a silent year-long deadlock;
-`ExternalEvent` parks the timer until a command arrives.
+pass and resets its timer to `next_deadline`. `Immediate` maps to an
+immediate wake-up: it is returned when an expired reservation still holds
+queued jobs after a grant pass rearmed it (one productive promotion per
+such tick, never a busy loop); `ExternalEvent` parks the timer until a
+command arrives.
 
 ### `set_limits`
 

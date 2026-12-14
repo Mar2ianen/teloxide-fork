@@ -3671,6 +3671,50 @@ mod tests {
     }
 
     #[test]
+    fn expired_reservation_rearm_wakes_immediately_for_fitting_queued_job() {
+        // Natural-transition companion to the surgical contract test
+        // above (audit B3-D01, independent review): a heavy head is
+        // granted at reservation expiry and the reservation rearms for
+        // the next queued job with `until == now` while capacity is
+        // free — the actor must wake immediately, not sleep.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(10, Duration::from_secs(10))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let weighted = |weight: u32| OutboundMeta {
+            weight: NonZeroU32::new(weight).unwrap(),
+            ..meta(OutboundScope::Global, None, OutboundPriority::NORMAL)
+        };
+        let filler = fifo(&mut s, weighted(10), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![filler]);
+        let heavy = fifo(&mut s, weighted(6), t0);
+        let p1 = fifo(&mut s, weighted(2), t0);
+        let p2 = fifo(&mut s, weighted(2), t0);
+        assert!(s.grant_ready(t0).is_empty()); // heavy reserves, p1/p2 park behind it
+
+        let t1 = t0 + Duration::from_secs(10);
+        let grants = jobs(&s.grant_ready(t1));
+        assert!(grants.contains(&heavy), "heavy head must grant at expiry, got {grants:?}");
+        match s.next_deadline(t1) {
+            SchedulerWakeup::Immediate => {}
+            other => panic!(
+                "expected Immediate after rearm with fitting queued jobs, got {other:?} \
+                 (grants={grants:?}, reservations={:?})",
+                s.reservations.values().map(|r| (r.until, r.queue.len())).collect::<Vec<_>>()
+            ),
+        }
+        let rest = jobs(&s.grant_ready(t1));
+        assert!(
+            rest.contains(&p1) || rest.contains(&p2),
+            "queued jobs must grant on the immediate tick, got {rest:?}"
+        );
+    }
+
+    #[test]
     fn set_limits_rejects_kind_specific_global_windows() {
         let mut s = scheduler(limits(100), aging());
         let t0 = base();

@@ -678,9 +678,11 @@ pub struct OutboundSnapshot {
 /// What the actor should do after a failed `grant_ready`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SchedulerWakeup {
-    /// `grant_ready` should be called again right away. A normal result
-    /// right after `grant_ready` is never `Immediate`: that would mean the
-    /// grant loop left an admissible job behind.
+    /// `grant_ready` should be called again right away. This occurs
+    /// when a grant pass rearms a reservation for an already-fitting
+    /// queued job (`until <= now`): the next promotion tick is due
+    /// immediately, so the wakeup is `Immediate` rather than a future
+    /// deadline (audit B3-D01).
     Immediate,
     /// The earliest moment at which something may become grantable.
     At(Instant),

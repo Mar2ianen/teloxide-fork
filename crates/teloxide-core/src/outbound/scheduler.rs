@@ -3892,6 +3892,31 @@ mod tests {
     }
 
     #[test]
+    fn retry_after_penalty_blocks_scope_until_expiry() {
+        // Deterministic penalty guard (safety-replay rotation reaches
+        // RetryAfter too rarely at depth 6 to pin this alone): a
+        // RetryAfter completion blocks its scope until expiry even
+        // though window capacity is free.
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        let a = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        s.complete(
+            a,
+            OutboundCompletion::RetryAfter {
+                scope: OutboundScope::Global,
+                duration: Duration::from_secs(5),
+            },
+            t0,
+            t0,
+        );
+        let b = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty(), "penalized scope must not grant before expiry");
+        assert!(s.grant_ready(t0 + Duration::from_secs(4)).is_empty());
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(5))), vec![b]);
+    }
+
+    #[test]
     fn set_limits_rejects_kind_specific_global_windows() {
         let mut s = scheduler(limits(100), aging());
         let t0 = base();
@@ -6200,81 +6225,199 @@ mod tests {
         }
     }
 
-    /// Safety/liveness oracle (maintainer split-oracle requirement):
-    /// full alphabet including Complete(NoRequest), but NO exact grant
-    ///order comparison — scheduling policy (FIFO vs priority, audit
-    /// B3-D02) is the policy oracle's business, pinned separately by
-    /// `bounded_model_enumerates_depth6_traces` and the characterization
-    /// test below. Safety = window capacities never exceeded (checked
-    /// against prod ledgers), pending conservation vs model, liveness
-    /// (Immediate terminates with progress, no lost wakeup, eventual
-    /// grant, stale reservation cleanup).
+    /// Safety/liveness oracle (maintainer split-oracle requirement),
+    /// fully independent of the scheduling-policy model: operation
+    /// targets (cancel/complete) are selected from the OBSERVED
+    /// production lifecycle journal (enqueued/granted JobIds), debit
+    /// accounting is maintained by the test itself from observed
+    /// grants and NoRequest refunds, and conservation is by job
+    /// identity. The reference model is not consulted here at all;
+    /// exact grant-order policy remains the policy oracle's job
+    /// (`bounded_model_enumerates_depth6_traces`).
     #[test]
     fn bounded_safety_liveness_full_alphabet() {
-        fn capacity_ok(d: &ModelCompare, now: Instant) -> bool {
-            let sum = |events: Vec<WindowEvent>| events.iter().map(|(_, w, _)| *w).sum::<u32>();
-            sum(d.prod.global_windows.read_current_events(now)) <= 1
-                && d.prod
-                    .chat_window_sets
-                    .values()
-                    .all(|set| sum(set.read_current_events(now)) <= 1)
+        use std::collections::{HashMap, HashSet};
+
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        enum ScopeKey {
+            Global,
+            Chat(i64),
         }
 
         fn replay(ops: &[BoundedOp]) -> Result<(), String> {
             let win = Duration::from_secs(10);
-            let (g, c) = model_limits(1, Some(1), win);
-            let mut d = ModelCompare::new(g, c);
-            let t0 = base();
-            let mut now = t0;
+            let mut prod = SchedulerState::new(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(1, win)],
+                    chat: vec![WindowLimit::new(1, win)],
+                },
+                AgingPolicy { quantum: Duration::from_secs(3600), max_boost: u8::MAX },
+            )
+            .unwrap();
+            let mut now = base();
+            // Journal: seq -> (JobId, ScopeKey, weight)
+            let mut journal: HashMap<usize, (JobId, ScopeKey)> = HashMap::new();
+            let mut pending: HashSet<usize> = HashSet::new();
+            let mut granted_uncompleted: Vec<usize> = Vec::new();
+            // Independent debit ledger: (grant instant, ScopeKey, weight, seq)
+            let mut debits: Vec<(Instant, ScopeKey, usize)> = Vec::new();
+            let mut penalized_until: HashMap<ScopeKey, Instant> = HashMap::new();
+            let mut complete_count = 0usize;
+            let mut next_seq = 0usize;
+
+            // All weights are 1 in this subspace, so a debit count per
+            // window is the exact capacity accounting.
+            let capacity_ok = |now: Instant, debits: &Vec<(Instant, ScopeKey, usize)>| -> bool {
+                let count = |key: ScopeKey| -> usize {
+                    debits.iter().filter(|(ts, k, _)| *k == key && *ts + win > now).count()
+                };
+                count(ScopeKey::Global) <= 1
+                    && count(ScopeKey::Chat(1)) <= 1
+                    && count(ScopeKey::Chat(2)) <= 1
+            };
+
             for (i, op) in ops.iter().enumerate() {
                 let step = format!("op#{i} {op:?} in {ops:?}");
-                let pending =
-                    d.model.jobs.iter().filter(|job| job.state == ModelJobState::Pending).count();
                 match op {
                     BoundedOp::EnqueueNormalChat1 => {
-                        if pending >= 3 {
+                        if pending.len() >= 3 {
                             return Ok(());
                         }
-                        d.enqueue(Some(1), OutboundPriority::NORMAL, 1, now);
+                        let job = fifo(
+                            &mut prod,
+                            meta(
+                                OutboundScope::Chat(OutboundChatKey::id(1)),
+                                None,
+                                OutboundPriority::NORMAL,
+                            ),
+                            now,
+                        );
+                        journal.insert(next_seq, (job, ScopeKey::Chat(1)));
+                        pending.insert(next_seq);
+                        next_seq += 1;
                     }
                     BoundedOp::EnqueueCriticalChat2 => {
-                        if pending >= 3 {
+                        if pending.len() >= 3 {
                             return Ok(());
                         }
-                        d.enqueue(Some(2), OutboundPriority::CRITICAL, 1, now);
+                        let job = fifo(
+                            &mut prod,
+                            meta(
+                                OutboundScope::Chat(OutboundChatKey::id(2)),
+                                None,
+                                OutboundPriority::CRITICAL,
+                            ),
+                            now,
+                        );
+                        journal.insert(next_seq, (job, ScopeKey::Chat(2)));
+                        pending.insert(next_seq);
+                        next_seq += 1;
                     }
                     BoundedOp::Tick10 => {
                         now += win;
                     }
                     BoundedOp::CancelOldestPending => {
-                        if let Some(seq) = d.model.oldest_pending() {
-                            d.cancel(seq, now);
+                        if let Some(&seq) = pending.iter().min() {
+                            let (job, _) = journal[&seq];
+                            prod.cancel(job, now);
+                            pending.remove(&seq);
                         }
                     }
                     BoundedOp::CompleteOldestGrantedNoRequest => {
-                        if let Some(seq) =
-                            d.model.jobs.iter().position(|job| job.state == ModelJobState::InFlight)
-                        {
-                            d.complete(seq, true, now);
+                        // Oldest OBSERVED production grant (journal FIFO).
+                        if let Some(&seq) = granted_uncompleted.first() {
+                            let (job, scope) = journal[&seq];
+                            // Rotate completion variants deterministically.
+                            match complete_count % 5 {
+                                0 => {
+                                    prod.complete(job, OutboundCompletion::NoRequest, now, now);
+                                    debits.retain(|(_, _, s)| *s != seq);
+                                }
+                                1 => {
+                                    prod.complete(job, OutboundCompletion::Success, now, now);
+                                }
+                                2 => {
+                                    prod.complete(job, OutboundCompletion::Failed, now, now);
+                                }
+                                3 => {
+                                    let until = now + Duration::from_secs(5);
+                                    penalized_until.insert(ScopeKey::Global, until);
+                                    prod.complete(
+                                        job,
+                                        OutboundCompletion::RetryAfter {
+                                            scope: OutboundScope::Global,
+                                            duration: Duration::from_secs(5),
+                                        },
+                                        now,
+                                        now,
+                                    );
+                                }
+                                _ => {
+                                    let until = now + Duration::from_secs(5);
+                                    penalized_until.insert(scope, until);
+                                    prod.complete(
+                                        job,
+                                        OutboundCompletion::RetryAfter {
+                                            scope: match scope {
+                                                ScopeKey::Chat(id) => {
+                                                    OutboundScope::Chat(OutboundChatKey::id(id))
+                                                }
+                                                ScopeKey::Global => OutboundScope::Global,
+                                            },
+                                            duration: Duration::from_secs(5),
+                                        },
+                                        now,
+                                        now,
+                                    );
+                                }
+                            }
+                            complete_count += 1;
+                            granted_uncompleted.remove(0);
                         }
                     }
                 }
-                let _ = d.prod.grant_ready(now);
-                let _ = d.model.grant_ready(now);
-                if !capacity_ok(&d, now) {
-                    return Err(format!("{step}: window capacity exceeded"));
+                // Observed grants this step (journal transition).
+                let grants = prod.grant_ready(now);
+                for g in &grants {
+                    let seq = journal
+                        .iter()
+                        .find(|(_, (job, _))| *job == g.job)
+                        .map(|(seq, _)| *seq)
+                        .ok_or_else(|| format!("{step}: grant for unknown job {:?}", g.job))?;
+                    let (_, scope) = journal[&seq];
+                    // Penalty safety: no grants into a penalized scope.
+                    for (pscope, until) in &penalized_until {
+                        if now < *until && (*pscope == ScopeKey::Global || *pscope == scope) {
+                            return Err(format!(
+                                "{step}: grant to penalized scope {scope:?} at {now:?} before \
+                                 {until:?}"
+                            ));
+                        }
+                    }
+                    pending.remove(&seq);
+                    granted_uncompleted.push(seq);
+                    debits.push((now, ScopeKey::Global, seq));
+                    if let ScopeKey::Chat(id) = scope {
+                        debits.push((now, ScopeKey::Chat(id), seq));
+                    }
                 }
-                let model_pending =
-                    d.model.jobs.iter().filter(|j| j.state == ModelJobState::Pending).count();
-                if d.prod.jobs.len() != model_pending {
+                if !capacity_ok(now, &debits) {
+                    return Err(format!("{step}: window capacity exceeded (independent ledger)"));
+                }
+                // Identity conservation: prod pending set == journal pending set.
+                let prod_pending: HashSet<usize> = prod
+                    .jobs
+                    .keys()
+                    .filter_map(|job| journal.iter().find(|(_, (j, _))| j == job).map(|(s, _)| *s))
+                    .collect();
+                if prod_pending != pending {
                     return Err(format!(
-                        "{step}: pending conservation violated prod={} model={model_pending}",
-                        d.prod.jobs.len()
+                        "{step}: pending identity diverged prod={prod_pending:?} \
+                         journal={pending:?}"
                     ));
                 }
-                // Liveness: Immediate ticks must terminate with progress;
-                // settled wakeup must not leave grantable work behind.
-                let mut wakeup = d.prod.next_deadline(now);
+                // Liveness loop (unchanged semantics, prod-only).
+                let mut wakeup = prod.next_deadline(now);
                 let mut ticks = 0usize;
                 while wakeup == SchedulerWakeup::Immediate {
                     ticks += 1;
@@ -6282,21 +6425,30 @@ mod tests {
                         return Err(format!("{step}: Immediate does not terminate"));
                     }
                     let queued_before: usize =
-                        d.prod.reservations.values().map(|r| r.queue.len()).sum();
-                    let grants = d.prod.grant_ready(now);
-                    let _ = d.model.grant_ready(now);
-                    if !capacity_ok(&d, now) {
+                        prod.reservations.values().map(|r| r.queue.len()).sum();
+                    let tick_grants = prod.grant_ready(now);
+                    for g in &tick_grants {
+                        let seq = journal
+                            .iter()
+                            .find(|(_, (job, _))| *job == g.job)
+                            .map(|(s, _)| *s)
+                            .unwrap();
+                        let (_, scope) = journal[&seq];
+                        pending.remove(&seq);
+                        granted_uncompleted.push(seq);
+                        debits.push((now, ScopeKey::Global, seq));
+                        if let ScopeKey::Chat(id) = scope {
+                            debits.push((now, ScopeKey::Chat(id), seq));
+                        }
+                    }
+                    if !capacity_ok(now, &debits) {
                         return Err(format!("{step}: window capacity exceeded on Immediate tick"));
                     }
-                    wakeup = d.prod.next_deadline(now);
-                    // Progress is required only when another Immediate
-                    // tick is demanded: a tick that merely re-evaluates
-                    // a delayed/blocked candidate into a future wakeup
-                    // legitimately grants nothing and queues nothing new.
+                    wakeup = prod.next_deadline(now);
                     let queued_after: usize =
-                        d.prod.reservations.values().map(|r| r.queue.len()).sum();
+                        prod.reservations.values().map(|r| r.queue.len()).sum();
                     if wakeup == SchedulerWakeup::Immediate
-                        && grants.is_empty()
+                        && tick_grants.is_empty()
                         && queued_after >= queued_before
                     {
                         return Err(format!(
@@ -6305,36 +6457,40 @@ mod tests {
                         ));
                     }
                 }
-                let extra = d.prod.grant_ready(now);
-                let _ = d.model.grant_ready(now);
+                let extra = prod.grant_ready(now);
                 if wakeup != SchedulerWakeup::Immediate && !extra.is_empty() {
-                    // Only a violation if those grants were already
-                    // grantable before this extra tick — they were not
-                    // (grant_ready just ran), so any extra grant here
-                    // proves a lost wakeup by definition.
+                    // Register observed grants before reporting so the
+                    // failure message shows what was actually grantable.
                     return Err(format!(
                         "{step}: lost wakeup — extra grants {:?} while wakeup={wakeup:?}",
                         extra.iter().map(|g| g.job).collect::<Vec<_>>()
                     ));
                 }
             }
-            // Eventual grant + stale cleanup after time drain.
-            let mut now = base();
+            // Eventual grant: continue the SAME simulated clock (never
+            // reset to base() — rolling windows depend on it).
             for _ in 0..12 {
-                now += win;
-                let _ = d.prod.grant_ready(now);
-                let _ = d.model.grant_ready(now);
-                if d.model.jobs.iter().all(|j| j.state != ModelJobState::Pending) {
+                if pending.is_empty() {
                     break;
                 }
+                now += win;
+                for g in prod.grant_ready(now) {
+                    if let Some(seq) =
+                        journal.iter().find(|(_, (job, _))| *job == g.job).map(|(s, _)| *s)
+                    {
+                        pending.remove(&seq);
+                    }
+                }
             }
-            if d.model.jobs.iter().any(|j| j.state == ModelJobState::Pending) {
-                return Err("eventual_grant violated: pending remains after drain".to_string());
+            if !pending.is_empty() {
+                return Err(
+                    "eventual_grant violated: journal pending remains after drain".to_string()
+                );
             }
-            if !d.prod.jobs.is_empty() {
+            if !prod.jobs.is_empty() {
                 return Err("eventual_grant violated: prod pending remains after drain".to_string());
             }
-            let stale_refs: usize = d.prod.reservations.values().map(|r| r.queue.len()).sum();
+            let stale_refs: usize = prod.reservations.values().map(|r| r.queue.len()).sum();
             if stale_refs != 0 {
                 return Err(format!("stale reservation refs remain after drain: {stale_refs}"));
             }

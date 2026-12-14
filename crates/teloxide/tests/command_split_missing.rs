@@ -188,3 +188,26 @@ fn split_differential_trace() {
         }
     }
 }
+
+#[test]
+fn split_whitespace_only_failed_parse_counts_zero_arguments() {
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(rename_rule = "lowercase", parse_with = "split")]
+    enum Command {
+        Number(u8),
+        Text(String),
+        Unit,
+    }
+
+    for input in ["/number", "/number  ", "/number \t"] {
+        assert!(
+            matches!(
+                Command::parse(input, ""),
+                Err(ParseError::TooFewArguments { expected: 1, found: 0, .. })
+            ),
+            "{input:?}"
+        );
+    }
+    assert_eq!(Command::parse("/text", "").unwrap(), Command::Text(String::new()));
+    assert_eq!(Command::parse("/unit   ", "").unwrap(), Command::Unit);
+}

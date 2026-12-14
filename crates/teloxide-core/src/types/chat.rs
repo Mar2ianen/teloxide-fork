@@ -182,6 +182,7 @@ mod serde_helper {
         private,
     }
 
+    #[serde_with::skip_serializing_none]
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     pub(super) struct ChatPrivate {
@@ -280,5 +281,51 @@ mod tests {
     #[test]
     fn private_chat_de_wrong_type_field() {
         assert!(from_str::<Chat>(r#"{"id":0,"type":"WRONG"}"#).is_err());
+    }
+
+    /// Optional-field emission policy (#260): absent `None` fields are
+    /// omitted entirely (never explicit null), present fields are
+    /// emitted, and an explicit-null input deserializes to `None` and
+    /// re-serializes in the same canonical omitted form. These shapes
+    /// are fixtures for the codegen tooling; none of these fields is
+    /// intentionally nullable (there is no null-vs-missing distinction
+    /// in the Bot API for them).
+    #[test]
+    fn private_absent_optionals_are_omitted_not_null() {
+        let all_absent = ChatPrivate { username: None, first_name: None, last_name: None };
+        assert_eq!(to_string(&all_absent).unwrap(), r#"{"type":"private"}"#);
+
+        let chat = Chat { id: ChatId(0), kind: ChatKind::Private(all_absent) };
+        assert_eq!(to_string(&chat).unwrap(), r#"{"id":0,"type":"private"}"#);
+
+        let partial = ChatPrivate {
+            username: Some("username".into()),
+            first_name: Some("Anon".into()),
+            last_name: None,
+        };
+        assert_eq!(
+            to_string(&partial).unwrap(),
+            r#"{"type":"private","username":"username","first_name":"Anon"}"#
+        );
+    }
+
+    #[test]
+    fn private_explicit_nulls_canonicalize_to_omitted() {
+        let chat: Chat = from_str(
+            r#"{"id":0,"type":"private","username":null,"first_name":"Anon","last_name":null}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            chat,
+            Chat {
+                id: ChatId(0),
+                kind: ChatKind::Private(ChatPrivate {
+                    username: None,
+                    first_name: Some("Anon".into()),
+                    last_name: None,
+                }),
+            }
+        );
+        assert_eq!(to_string(&chat).unwrap(), r#"{"id":0,"type":"private","first_name":"Anon"}"#);
     }
 }

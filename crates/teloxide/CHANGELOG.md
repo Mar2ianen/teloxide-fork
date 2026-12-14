@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Expose active usernames in private and channel `ChatFullInfo`, alongside supergroups.
 
 - Add `Renderer::try_new` and `InvalidEntityRange` for checked UTF-16
   entity endpoints and zero text-mention IDs; existing valid rendering is unchanged.
@@ -141,6 +142,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Match ordinary inline keyboard styles to the Bot API server, including ASCII case and the default style; leave Rich styles unchanged.
+- Validate reply-keyboard `request_users.max_quantity` (1–10) before sending.
+- Require the Bot API `date` field on every `MessageOrigin` variant; the explicit Unix epoch remains valid.
+- Canonicalize absent optional fields in `ChatPrivate`, `ChatShared` and `SharedUser` by omitting them on output.
+- Drop replaced or cleared Drafter previews outside the source mutex, preserving the rule that a closed source cannot reopen.
 - Keep dispatcher workers registered across a cancelled queue send.
 - Stop the optional Ctrl+C listener when its dispatcher is dropped.
 - Wake every independently polled `StopFlag` clone when its token stops, without retaining dropped waiters.

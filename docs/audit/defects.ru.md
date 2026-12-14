@@ -82,7 +82,13 @@ Severity присваивает обнаруживший батч и подтв�
 | B7-D01 | **high** | B7 | crates/teloxide-storage/src/sqlite_v2.rs, postgres_v2.rs (сырой `BEGIN`) | `SqliteTx`/`PgTx` используют сырой BEGIN вместо sqlx::Transaction: дропнутая транзакция возвращает соединение в пул с открытой транзакцией (воспроизведено пробой) | open |
 | B7-D02 | medium | B7 | sqlite_v2.rs, postgres_v2.rs autocommit acquire | `Instant::now() + ttl` паникует на Duration::MAX *после* записи lease-строки (проба: panic + fencing=2) | open |
 | B7-D03 | medium | B7 | V2 transaction backends | Контракт транзакций расходится по бэкендам; in-flight ops могут выполниться после commit | open |
-| B7-D04 | medium | B7 | legacy redis_storage remove_dialogue | `unreachable!` + непроверенная индексация → panic-путь | open |
+| B7-D04 | medium | B7 | legacy redis_storage remove_dialogue | `unreachable!` + непроверенная индексация → panic-путь — **ОПРОВЕРГНУТ на текущей базе ревью B7** (недостижимо на 60ef6e74) | false_positive (fixed) |
+| B7R-01 | medium | B7-review | Tx drop-пути sqlite_v2/postgres_v2 | Триггер D01 шире: failed/cancelled commit, rollback, begin тоже отравляют пул | open |
+| B7R-02 | low | B7-review | документация TursoTx | Утверждение о drop-rollback не обосновано для raw BEGIN | open |
+| B7R-03 | low | B7-review | trace_storage.rs | observe/recover не логируются; update форматирует до записи | open |
+| B7R-04 | low | B7-review | legacy PG open | Legacy PG `open` гоняется сам с собой (гонку V2 уже починил) | open |
+| B7R-05 | low | B7-review | recovery legacy SQLite | Recovery может паниковать на stateful Serializer | open |
+| B7R-06 | low | B7-review | чтения Turso | Молча читает non-BLOB значения как отсутствующие | open |
 | B7-D05 | medium | B7 | обработка путей SQLite | Префикс `file:` молча становится буквальным именем файла; URI-параметры игнорируются (проба создала файл `file:probe3?mode=memory`) | open |
 | B7-D06 | medium | B7 | V2 versioned store | Неограниченное удержание tombstones/поколений; GC/compaction нет | open |
 | B7-D07 | medium | B7 | варианты StorageError | Мёртвые `NotFound`/`LeaseLost`; server detail течёт в `Backend` несогласованно | open |

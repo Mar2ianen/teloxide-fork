@@ -141,6 +141,14 @@ Batch executed `cargo test -p teloxide-core --lib -- types::` → 405 passed.
 
 ## B7 — teloxide-storage (15) — individual dossiers, added 2026-12-14
 
+> Independent review complete (B7-review.md, on `60ef6e74`): 7 confirmed
+> (+2 confirmed-extended: D14 Turso busy_timeout discarded at two sites; D15
+> unconditional lease-capability asserts), 3 corrected, D05
+> mechanism-corrected, **D04 refuted on current base** (excluded as fixed).
+> D01 confirmed against sqlx-core 0.9.1 pool-return source (no rollback on
+> return; SqliteTx has no Drop impl). New: B7R-01…06 (see defects registry).
+> Priority per reviewer: D01 incl. B7R-01 paths first.
+
 Format per candidate: class · severity · SHA · location · repro · violated
 contract · TG section · upstream · origin/next+PR status · proposed fix +
 alternatives · impact · adversarial review. Base SHA for all: `00e24f93`.
@@ -362,6 +370,17 @@ lib tests 40/40 PASS and reproduced D01/D02/D05 with out-of-tree probes
 - Review: found by reviewer.
 
 ## B2 — payloads / requests / adaptors (14)
+
+> Independent review complete (B2-review.md, on `60ef6e74`): **8 confirmed**
+> (D02, D05, D06, D07, D08, D09, D11, D14), **6 corrected** (D01 split
+> confirmed; D03 → low; D04 second empty-edit sibling; D05 depth-cap
+> insufficient — Drop/Clone recursive too, plus missed
+> `validate_rich_button_label`; D10 mechanism corrected — `last_queue_full`
+> not held during callback, `on_queue_full` is; D12/D13 confirmed-as-notes),
+> 0 refuted. Per-card "Review: running" lines below are superseded by this
+> summary and B2-review.md. Reviewer tests PASS (validation/multipart/
+> cache_me 39, replace_sticker_wire 3, codegen drift 2); deep-recursion and
+> !Send compile probes NOT RUN.
 
 Common: base `00e24f93`, re-verified on `60ef6e74` where noted. Upstream:
 Requester/adaptors/Bot mapping descend from upstream teloxide; fork additions
@@ -883,7 +902,7 @@ initData path noted in D01). Upstream: auth crate is fork-new.
 - Location: `bot_commands.rs:210`; `fields_parse.rs:126,150,187`.
 - Repro: every parsed command message pays `args.to_owned()` + owned String parsers, even unit variants/unknown commands.
 - Proposed fix (API-breaking tradeoff): borrow &str through parsers or defer arg materialization into matched arm. Note merged #732 borrowed command args until custom parser needs ownership — overlap to assess in review. Impact: parser signature break if borrowing chosen.
-- Review: running.
+- Review: **corrected** — largely fixed by rebase (#732 borrowing landed).
 
 ### B8-D19 — CODE_SMELL · info
 - Location: `attr.rs:26-34,120-161,208-234,257-273`.

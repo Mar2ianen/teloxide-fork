@@ -334,6 +334,29 @@ impl Default for OutboxWorkerSettings {
 /// Error returned by the worker. Store errors are passed through unchanged;
 /// queue admission failures are rescheduled and therefore do not make the
 /// worker lose the durable record.
+///
+/// Exhaustive matches must handle [`Self::InvalidRetryDelay`].
+///
+/// ```compile_fail,E0004
+/// use teloxide_core::outbound::OutboxWorkerError;
+/// fn is_timing_error<E>(error: &OutboxWorkerError<E>) -> bool {
+///     match error {
+///         OutboxWorkerError::Store(_) => false,
+///         OutboxWorkerError::InvalidLeaseDuration => true,
+///     }
+/// }
+/// ```
+///
+/// ```
+/// use teloxide_core::outbound::OutboxWorkerError;
+/// fn is_timing_error<E>(error: &OutboxWorkerError<E>) -> bool {
+///     match error {
+///         OutboxWorkerError::Store(_) => false,
+///         OutboxWorkerError::InvalidLeaseDuration | OutboxWorkerError::InvalidRetryDelay => true,
+///     }
+/// }
+/// assert!(is_timing_error(&OutboxWorkerError::<()>::InvalidRetryDelay));
+/// ```
 #[derive(Debug)]
 pub enum OutboxWorkerError<E> {
     Store(E),
@@ -758,6 +781,35 @@ enum InMemoryStatus {
     Failed(OutboxFailureKind),
 }
 
+/// Exhaustive matches must handle [`Self::InvalidLeaseDuration`].
+///
+/// ```compile_fail,E0004
+/// use teloxide_core::outbound::InMemoryOutboxError;
+/// fn label(error: &InMemoryOutboxError) -> &'static str {
+///     match error {
+///         InMemoryOutboxError::Conflict { .. } => "conflict",
+///         InMemoryOutboxError::NotFound { .. } => "not found",
+///         InMemoryOutboxError::LeaseMismatch { .. } => "lease mismatch",
+///         InMemoryOutboxError::Poisoned => "poisoned",
+///         InMemoryOutboxError::InjectedFailure => "injected failure",
+///     }
+/// }
+/// ```
+///
+/// ```
+/// use teloxide_core::outbound::InMemoryOutboxError;
+/// fn label(error: &InMemoryOutboxError) -> &'static str {
+///     match error {
+///         InMemoryOutboxError::InvalidLeaseDuration => "invalid lease duration",
+///         InMemoryOutboxError::Conflict { .. } => "conflict",
+///         InMemoryOutboxError::NotFound { .. } => "not found",
+///         InMemoryOutboxError::LeaseMismatch { .. } => "lease mismatch",
+///         InMemoryOutboxError::Poisoned => "poisoned",
+///         InMemoryOutboxError::InjectedFailure => "injected failure",
+///     }
+/// }
+/// assert_eq!(label(&InMemoryOutboxError::InvalidLeaseDuration), "invalid lease duration");
+/// ```
 #[derive(Debug)]
 pub enum InMemoryOutboxError {
     /// `lease_for` is zero or its expiry is not

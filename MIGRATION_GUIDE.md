@@ -379,6 +379,28 @@ The existing `MessageEntityRef::parse` remains best-effort: it skips ranges
 that cannot be mapped and retains its historical empty-entity behavior. Use
 `parse_checked` when malformed input must be reported rather than ignored.
 
+#### Outbox timing errors
+
+Handle `OutboxWorkerError::InvalidRetryDelay` and
+`InMemoryOutboxError::InvalidLeaseDuration` when matching all variants.
+A lease must be positive and its expiry must be representable. Positive
+sub-millisecond leases are still accepted where representable; timer
+scheduling does not guarantee a wake before every such expiry. An overflowing
+retry delay is no longer shortened to an immediate retry.
+
+```rust
+use teloxide_core::outbound::{InMemoryOutboxError, OutboxWorkerError};
+
+fn invalid_timing(error: &OutboxWorkerError<InMemoryOutboxError>) -> bool {
+    match error {
+        OutboxWorkerError::InvalidLeaseDuration | OutboxWorkerError::InvalidRetryDelay => true,
+        OutboxWorkerError::Store(error) => {
+            matches!(error, InMemoryOutboxError::InvalidLeaseDuration)
+        }
+    }
+}
+```
+
 ## 0.21.0-rc.2 - 2026-11-23
 
 ### Bot API 10.5

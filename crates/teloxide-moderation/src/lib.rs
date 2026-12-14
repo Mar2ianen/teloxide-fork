@@ -476,6 +476,10 @@ pub struct PreparedRevoke {
 /// [`RevokeOutcome::Uncertain`] and never re-apply the effect.
 #[async_trait]
 pub trait RevokeStore: Send + Sync {
+    /// Claim all targets in one store transaction. Return exactly one
+    /// slot per target, in input order (`None` for an unclaimed
+    /// target); never omit or reorder slots — the executor drives and
+    /// finishes each target with the slot at its position.
     async fn claim_revokes(
         &self,
         preparation: &RevokePreparation,
@@ -600,6 +604,15 @@ pub struct RecordedWarning {
 
 /// Durable warn store port (recording only; escalation effects go
 /// through the restriction executor in the host).
+///
+/// Contract (hunt hardening): `add_warnings` MUST record atomically
+/// exactly one warning per target and return exactly one result per
+/// target, in input order. It MUST be idempotent per `batch_id`:
+/// redelivery of the same [`WarnPreparation`] — e.g. the executor
+/// future was cancelled, or this call committed but its response was
+/// lost — MUST return the already-recorded results without recording
+/// duplicates. A store that appends on every call would inflate
+/// `active_count` and trip escalation early on any retry.
 #[async_trait]
 pub trait WarnStore: Send + Sync {
     async fn add_warnings(
@@ -667,6 +680,17 @@ pub struct ClaimedUndo {
 
 /// Durable undo store port: previous-action lookup, start, finish.
 ///
+/// Claim contract (hunt hardening): `start_undo` MUST atomically
+/// revalidate the claim under the store transaction — the action is
+/// still the latest active sanction for its user (no newer sanction
+/// was applied since the claim was made) and no other undo/restore
+/// is in flight on the same sanction chain — returning `false`
+/// otherwise. From a successful `start_undo` until `finish_undo`
+/// the host MUST exclude chain mutations (new sanctions, competing
+/// undos) for that user; the executor re-reads `previous_action`
+/// under the started claim and relies on this exclusion for the
+/// snapshot the restore effect consumes.
+///
 /// Reconciliation contract (audit B8-D23): if an executor future is
 /// dropped after `start_undo` succeeded but before `finish_undo`, the
 /// operation stays `processing`. The host MUST reconcile stranded
@@ -725,8 +749,10 @@ pub enum UndoExecutionOutcome {
     },
 }
 
-/// Execute claimed undos sequentially: previous lookup (restore
-/// path only) → start → effect → finish. Per-target store failures
+/// Execute claimed undos sequentially: previous probe (restore
+/// path only) → start → previous re-fetch under the claim (restore
+/// path only; the effect consumes this snapshot) → effect → finish.
+/// Per-target store failures
 /// do not abort the batch (audit B8-D22, uniform with the restriction
 /// executor): a failed lookup/start yields
 /// [`UndoExecutionOutcome::NotStarted`], a failed finish after an
@@ -776,6 +802,52 @@ where
                 );
                 outcomes.push(UndoExecutionOutcome::NotStarted { user_id: claim.user_id });
                 continue;
+            }
+        }
+        // Hunt (moderation contract candidate 3): re-fetch the
+        // previous-action snapshot under the started claim. The
+        // pre-start fetch above is only a fail-fast probe; the
+        // snapshot the restore effect consumes must be the one read
+        // after `start_undo` claimed the chain, so a sanction applied
+        // between the probe and the claim cannot make the executor
+        // restore a predecessor that is no longer under the claim.
+        // A failed re-fetch leaves the operation claimed (`processing`):
+        // finish it as unknown (never silently retryable) and surface
+        // Unknown without attempting any Telegram effect.
+        let mut previous = previous;
+        if !claim.reapply {
+            match store.previous_action(claim.action_id).await {
+                Ok(fresh) => previous = fresh,
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        target_user_id = claim.user_id,
+                        "failed to load previous action under undo claim; \
+                         finishing as unknown without attempting the effect"
+                    );
+                    if let Err(finish_error) = store
+                        .finish_undo(
+                            undo_batch_id,
+                            claim.action_id,
+                            actor_user_id,
+                            false,
+                            true,
+                            false,
+                        )
+                        .await
+                    {
+                        tracing::error!(
+                            %finish_error,
+                            target_user_id = claim.user_id,
+                            "undo unknown finish could not be recorded; continuing batch"
+                        );
+                    }
+                    outcomes.push(UndoExecutionOutcome::Unknown {
+                        user_id: claim.user_id,
+                        reapply: false,
+                    });
+                    continue;
+                }
             }
         }
         let outcome = if claim.reapply {
@@ -2033,15 +2105,28 @@ mod tests {
         fail_finish_ids: Vec<i64>,
         fail_start_ids: Vec<i64>,
         fail_previous: bool,
+        previous_after_start: Option<PreviousAction>,
+        use_previous_after_start: bool,
+        fail_previous_after_start: bool,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
     #[async_trait]
     impl UndoStore for FakeUndoStore {
         async fn previous_action(&self, action_id: i64) -> Result<Option<PreviousAction>, Error> {
-            self.calls.lock().unwrap().push(format!("previous:{action_id}"));
+            let previous_count = {
+                let mut calls = self.calls.lock().unwrap();
+                calls.push(format!("previous:{action_id}"));
+                calls.iter().filter(|call| call.starts_with("previous:")).count()
+            };
             if self.fail_previous {
                 return Err(Error::Store("store unavailable".to_string()));
+            }
+            if previous_count > 1 && self.fail_previous_after_start {
+                return Err(Error::Store("store unavailable".to_string()));
+            }
+            if previous_count > 1 && self.use_previous_after_start {
+                return Ok(self.previous_after_start.clone());
             }
             Ok(self.previous.clone())
         }
@@ -2146,6 +2231,9 @@ mod tests {
             fail_finish_ids: vec![],
             fail_start_ids: vec![],
             fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: store_calls.clone(),
         };
         let telegram = FakeUndoTelegram {
@@ -2164,7 +2252,7 @@ mod tests {
         );
         assert_eq!(
             *store_calls.lock().unwrap(),
-            ["previous:11", "start:5:11", "finish:5:11:9:true:false:false"]
+            ["previous:11", "start:5:11", "previous:11", "finish:5:11:9:true:false:false"]
         );
         assert_eq!(*telegram_calls.lock().unwrap(), ["restore:42:mute:ban"]);
     }
@@ -2179,6 +2267,9 @@ mod tests {
             fail_finish_ids: vec![],
             fail_start_ids: vec![],
             fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: store_calls.clone(),
         };
         let telegram = FakeUndoTelegram {
@@ -2209,6 +2300,9 @@ mod tests {
             fail_finish_ids: vec![],
             fail_start_ids: vec![],
             fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let outcomes =
@@ -2223,6 +2317,9 @@ mod tests {
             fail_finish_ids: vec![],
             fail_start_ids: vec![],
             fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: store_calls.clone(),
         };
         let outcomes =
@@ -2230,7 +2327,7 @@ mod tests {
         assert_eq!(outcomes, vec![UndoExecutionOutcome::Unknown { user_id: 42, reapply: false }]);
         assert_eq!(
             *store_calls.lock().unwrap(),
-            ["previous:11", "start:5:11", "finish:5:11:9:false:true:false"]
+            ["previous:11", "start:5:11", "previous:11", "finish:5:11:9:false:true:false"]
         );
 
         let store = FakeUndoStore {
@@ -2240,6 +2337,9 @@ mod tests {
             fail_finish_ids: vec![],
             fail_start_ids: vec![],
             fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         // B8-D22: finish failure records the classified outcome
@@ -2511,6 +2611,9 @@ mod tests {
             fail_finish_ids: vec![11],
             fail_start_ids: vec![],
             fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram = FakeUndoTelegram {
@@ -2667,6 +2770,9 @@ mod tests {
             fail_finish_ids: vec![],
             fail_start_ids: vec![],
             fail_previous: true,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram = FakeUndoTelegram {
@@ -2703,6 +2809,9 @@ mod tests {
             fail_finish_ids: vec![],
             fail_start_ids: vec![11],
             fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram = FakeUndoTelegram {
@@ -2725,5 +2834,159 @@ mod tests {
             ]
         );
         assert_eq!(*telegram_calls.lock().unwrap(), ["restore:43:mute:-"]);
+    }
+
+    #[tokio::test]
+    async fn undo_restore_uses_snapshot_refetched_under_claim() {
+        // Hunt (moderation contract candidate 3): the pre-start probe
+        // snapshot must not be the one the effect consumes. The store
+        // flips the predecessor between probe and claim; the restore
+        // must use the snapshot re-fetched under the started claim.
+        let store_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeUndoStore {
+            previous: Some(PreviousAction { action: "warn".to_string(), expires_at: None }),
+            start_result: true,
+            fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_start_ids: vec![],
+            fail_previous: false,
+            previous_after_start: Some(PreviousAction {
+                action: "ban".to_string(),
+                expires_at: None,
+            }),
+            use_previous_after_start: true,
+            fail_previous_after_start: false,
+            calls: store_calls.clone(),
+        };
+        let telegram = FakeUndoTelegram {
+            restore_outcome: EffectOutcome::Applied,
+            reapply_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)]).await.unwrap();
+        assert_eq!(
+            outcomes,
+            vec![UndoExecutionOutcome::Restored {
+                user_id: 42,
+                previous_action: Some("ban".to_string()),
+            }]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["restore:42:mute:ban"]);
+        assert_eq!(
+            *store_calls.lock().unwrap(),
+            ["previous:11", "start:5:11", "previous:11", "finish:5:11:9:true:false:false"]
+        );
+    }
+
+    #[tokio::test]
+    async fn undo_refetch_failure_finishes_unknown_without_effect() {
+        // The under-claim re-fetch fails after start succeeded: no
+        // Telegram effect may be attempted with the stale probe
+        // snapshot; the claimed operation is finished as unknown.
+        let store_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeUndoStore {
+            previous: Some(PreviousAction { action: "warn".to_string(), expires_at: None }),
+            start_result: true,
+            fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_start_ids: vec![],
+            fail_previous: false,
+            previous_after_start: None,
+            use_previous_after_start: false,
+            fail_previous_after_start: true,
+            calls: store_calls.clone(),
+        };
+        let telegram = FakeUndoTelegram {
+            restore_outcome: EffectOutcome::Applied,
+            reapply_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)]).await.unwrap();
+        assert_eq!(outcomes, vec![UndoExecutionOutcome::Unknown { user_id: 42, reapply: false }]);
+        assert!(
+            telegram_calls.lock().unwrap().is_empty(),
+            "no effect may run on the stale probe snapshot"
+        );
+        assert_eq!(
+            *store_calls.lock().unwrap(),
+            ["previous:11", "start:5:11", "previous:11", "finish:5:11:9:false:true:false"]
+        );
+    }
+
+    /// Idempotent-by-batch-id warn store (the documented contract):
+    /// first call commits and loses the response; redelivery of the
+    /// same preparation returns the recorded results without
+    /// recording again.
+    type CommittedWarnBatch = Option<(i64, Vec<RecordedWarning>)>;
+
+    struct DedupWarnStore {
+        committed: Arc<Mutex<CommittedWarnBatch>>,
+        commits: Arc<Mutex<usize>>,
+        lose_first_response: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    #[async_trait]
+    impl WarnStore for DedupWarnStore {
+        async fn add_warnings(
+            &self,
+            preparation: &WarnPreparation,
+        ) -> Result<Vec<RecordedWarning>, Error> {
+            let mut guard = self.committed.lock().unwrap();
+            if let Some((batch_id, recorded)) = guard.as_ref() {
+                assert_eq!(*batch_id, preparation.batch_id);
+                return Ok(recorded.clone());
+            }
+            let recorded: Vec<RecordedWarning> = preparation
+                .target_user_ids
+                .iter()
+                .enumerate()
+                .map(|(index, _)| RecordedWarning {
+                    action_id: 11 + index as i64,
+                    active_count: 1,
+                    should_escalate: false,
+                })
+                .collect();
+            *self.commits.lock().unwrap() += 1;
+            *guard = Some((preparation.batch_id, recorded.clone()));
+            drop(guard);
+            if self.lose_first_response.swap(false, std::sync::atomic::Ordering::Relaxed) {
+                return Err(Error::Store("response lost after commit".to_string()));
+            }
+            Ok(recorded)
+        }
+    }
+
+    #[tokio::test]
+    async fn warn_batch_redelivery_after_lost_response_records_once() {
+        let store = DedupWarnStore {
+            committed: Arc::new(Mutex::new(None)),
+            commits: Arc::new(Mutex::new(0)),
+            lose_first_response: Arc::new(std::sync::atomic::AtomicBool::new(true)),
+        };
+        let preparation = WarnPreparation {
+            batch_id: 7,
+            chat_id: -100,
+            target_user_ids: vec![42, 43],
+            actor_user_id: 9,
+            ttl: std::time::Duration::from_secs(60),
+            reason: None,
+        };
+        // First delivery commits but the response is lost.
+        assert!(execute_warn_batch(&store, &preparation, &[42, 43]).await.is_err());
+        // Redelivery of the same preparation returns the same recorded
+        // warnings; nothing is recorded twice.
+        let outcomes = execute_warn_batch(&store, &preparation, &[42, 43]).await.unwrap();
+        assert_eq!(
+            outcomes,
+            vec![
+                WarnOutcome { user_id: 42, action_id: 11, active_count: 1, should_escalate: false },
+                WarnOutcome { user_id: 43, action_id: 12, active_count: 1, should_escalate: false },
+            ]
+        );
+        assert_eq!(*store.commits.lock().unwrap(), 1);
     }
 }

@@ -932,6 +932,68 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B1R-04 — DOC · low
 - Две пропущенные опечатки: «choro» (`types.rs:482`), self-ref (`sticker.rs:98`). Исправить opportunistic.
 
+## B9 — formal / CI / тесты (13) — backfill досье
+
+> Ревью завершено (B9-review.md): 11 confirmed, 2 corrected (D04: подтеза про floating stable в async опровергнута — там pinned nightly-2025-06-12, но B9 пропустил floating stable/beta в ci.yml:154,157; D05 severity → low), 0 refuted, +8 пропущенных (B9R-01…08 — досье выше). Все кандидаты B9 — класс процесса/CI, если не указано иное; TG: нет.
+
+### B9-D01 — ARCHITECTURE · high
+- Локация: `utf16-verification.yml:141-150`; `check_utf16_obligations.py:45-55,103-104` (evidence ревьюера).
+- Repro: новая семантика в production без Lean-обязательства → формальный гейт зелён (сверяет манифесты сами с собой; diff против базы и проверки полноты нет).
+- Нарушенный контракт: правило AGENTS.md «Lean evidence на каждое agent-изменение production» не enforced механически; гейт ловит drift моделированного, не отсутствие модели.
+- Фикс: proof-impact декларация в CI (изменённые production-файлы vs 27 симлинкнутых: пересечение или записанная диспозиция). Ревью: **confirmed**.
+
+### B9-D02 — ARCHITECTURE · medium
+- Локация: `ci.yml:49-52` — `ci-pass` нужны только fmt+test+check-examples; formal/deep/async — отдельные чеки.
+- Repro: падение формального гейта не роняет агрегатный сигнал «CI succeeded» (зависимость от branch protection извне репо не видна).
+- Фикс: включить formal job в aggregate needs или документировать required-check set в репо. Ревью: **confirmed**.
+
+### B9-D03 — BUG · medium
+- Локация: path-фильтры entity-tdlib-oracle.yml (пропускает `teloxide-renderer/**`, который сам дифференциально тестирует), experimental-cloudflare-tokio.yml:5-6 (только PR→next, ручной список), statistics-ci.yml (пропускает teloxide-storage), mutation-gamma.yml (PR только при изменении своего workflow).
+- Repro: renderer-only изменение → tdlib oracle job молча пропущен. Фикс: расширить списки до компилируемых крейтов или убрать фильтры для PR. Ревью: **confirmed**.
+
+### B9-D04 — ARCHITECTURE · medium (скорректировано)
+- Локация: deep-testing.yml установки без `--version`, floating nightly, untagged образы, четыре разных nightly.
+- Ревью: **corrected** — async-нога запинена (nightly-2025-06-12); B9 пропустил floating stable/beta в `ci.yml:154,157`. Ядро претензии стоит.
+
+### B9-D05 — ARCHITECTURE · low (скорректировано с medium)
+- Все раннеры ubuntu-*; wasm/emscripten/workerd — только experimental job (PR→next, path-filtered, beta toolchain).
+- Ревью: факты точны, severity → low (обещания поддержки Windows/macOS/wasip в репо нет; Workers прямо дисклеймнут в README). Ревью: **corrected**.
+
+### B9-D06 — ARCHITECTURE · medium
+- Локация: deep-testing.yml:88,127,160 (mutants пропускают PR в `next` — дефолтный интеграционный таргет), :209-232 (fuzz бюджеты 20–60 c; weekly повторяет те же бюджеты), coverage без порога.
+- Фикс: mutant job хотя бы для offset-хелперов на PR в next; отдельный long-budget scheduled fuzz. Ревью: **confirmed**.
+
+### B9-D07 — CODE_SMELL · low
+- Локация: `ci.yml:202-205` — шаг «Downgrade deps for MSRV» дословно `exit 0` (верифицировано дословно координатором и ревьюером) при комментарии, обещающем даунгрейды, которых нет.
+- Фикс: реализовать или удалить шаг + исправить комментарий. Ревью: **confirmed дословно**.
+
+### B9-D08 — ARCHITECTURE · medium
+- Локация: `AxiomAudit.lean:31-45` (ручной список модулей); `check_utf16_formal_gate.sh` мутирует только 5 из 27 хелперов.
+- Repro: новый Spec/Proofs модуль вне хардкод-списка ускользает от untagged-theorem скана; 22 хелпера без semantic-drift сценариев.
+- Фикс: выводить множество аудита из файлов на диске; расширить drift-сценарии минимум на хелпер от каждого крейта. Ревью: **confirmed**.
+
+### B9-D09 — DOC · low
+- Локация: `docs/testing.md:171` («six reviewed refinements»), `:286-291` (58 теорем / «all six») при фактах 45 обязательств (60ef6e74) / 134+ теорем; строка :171 проверена координатором.
+- Фикс: регенерация чисел из манифестов + CI grep-check. Ревью: **confirmed**.
+
+### B9-D10 — DOC · low
+- Локация: `Justfile:23` («Run all checks we do in CI» — фактически только fmt+clippy/test/docs, без formal gate и --locked); скрипты без CI-вызывающего (`benchmark_utf16_lookup.rs` — 0 ссылок, modular-baseline.py и др.).
+- Фикс: исправить комментарий или добавить ноги; пометить manual-only скрипты. Ревью: **confirmed**.
+
+### B9-D11 — BUG · low
+- Локация: `crates/teloxide/tests/postgres.rs:25-31` и сервисные тесты (`#[cfg_attr(not(CI_POSTGRES), ignore)]`): локальный `cargo test` сообщает успех, молча пропуская их; фикс. имена БД/порты 7777–7779.
+- Фикс: видимый notice при выкомпиляции; эфемерные БД/порты в CI. Ревью: **confirmed**.
+
+### B9-D12 — ARCHITECTURE · low
+- Локация: `utf16-verification.yml:66,83` — guidance-only PR (M-mode правки AGENTS.md при верифицированном merge-commit) пропускают формальный гейт целиком и зелёны.
+- Слабость: AGENTS.md *есть* вход proof-политики — его ослабление смержится с зелёным «formal» чеком (механизм скипа сам по себе хорошо защищён: аномалия ⇒ полный прогон).
+- Фикс: дешёвые manifest/source-link проверки даже на skip-пути или нейминг чека под скип. Ревью: **confirmed**.
+
+### B9-D13 — DOC · low
+- Локация: тривиальные constant-equality обязательства (pre_close 3 байта, custom_emoji_open 2 байта, empty_json_object) — каждое ~15 строк с `rfl`; 13/27 доменов на inline-spec в lib.rs вместо независимых Spec-файлов.
+- Нарушение (честность отчётности): «41 proved» (теперь 45) читается как 41 содержательное доказательство.
+- Фикс: помечать constant-only обязательства в манифесте/доках. Ревью: **confirmed**.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

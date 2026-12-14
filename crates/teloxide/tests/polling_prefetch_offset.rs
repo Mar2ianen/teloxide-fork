@@ -40,12 +40,16 @@ async fn serve(listener: TcpListener, exchanges: Vec<Exchange>) {
             if exchange.graceful {
                 assert_eq!(body.get("limit"), Some(&json!(1)), "request {}", index + 1);
             }
-            let updates: Vec<Value> =
-                exchange.ids.iter().map(|id| json!({"update_id": id, "future_update": {}})).collect();
+            let updates: Vec<Value> = exchange
+                .ids
+                .iter()
+                .map(|id| json!({"update_id": id, "future_update": {}}))
+                .collect();
             let response = json!({"ok": true, "result": updates}).to_string();
             write!(
                 socket,
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                 {}\r\nConnection: close\r\n\r\n{response}",
                 response.len()
             )
             .unwrap();
@@ -86,4 +90,168 @@ async fn drained_batch_is_delivered_once_and_next_request_uses_delivered_waterma
     })
     .await
     .expect("scripted request sequence completes");
+}
+
+/// Randomized state-machine test (audit B6R-01 protocol): a fake Telegram
+/// server with real `getUpdates` offset semantics (returns updates with
+/// id >= offset) and a scripted fault schedule (empty batches, a 429, a
+/// dropped connection), driven against a consumer that randomly drains,
+/// recreates the stream mid-buffer, or stops. Invariants: delivery is
+/// strictly increasing and duplicate-free, request offsets never regress,
+/// and no offset ever acknowledges an undelivered update.
+#[tokio::test]
+async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
+    use std::sync::{Arc, Mutex};
+
+    // Update ids with gaps, generated deterministically.
+    let mut ids = Vec::new();
+    let mut next_id = 100u32;
+    let mut seed = 0x1234_5678u64;
+    let mut rand = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        seed
+    };
+    while ids.len() < 30 {
+        ids.push(next_id);
+        next_id += 1 + (rand() % 3) as u32;
+    }
+    let total = ids.len();
+
+    let offsets_seen: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
+    let server_offsets = offsets_seen.clone();
+    let server_ids = ids.clone();
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+
+    // Fake server: request script by index (0-based, graceful ack last):
+    // batch sizes [3, empty, 2, 429, 4, drop, rest, ...].
+    let server = async move {
+        let mut step = 0usize;
+        loop {
+            let (socket, _) = listener.accept().await.unwrap();
+            let mut socket = socket.into_std().unwrap();
+            socket.set_nonblocking(false).unwrap();
+            let step_now = step;
+            step += 1;
+            let seen = server_offsets.clone();
+            let all = server_ids.clone();
+            let graceful = tokio::task::spawn_blocking(move || {
+                socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+                let raw = read_http_request(&mut socket);
+                let (head, body) =
+                    std::str::from_utf8(&raw).unwrap().split_once("\r\n\r\n").unwrap();
+                assert!(head.starts_with("POST /bot123:offline/GetUpdates "), "{head}");
+                let body: Value = serde_json::from_str(body).unwrap();
+                let offset = body["offset"].as_i64().unwrap();
+                seen.lock().unwrap().push(offset);
+                let limit = body.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+                let batch = |n: usize| -> Vec<Value> {
+                    all.iter()
+                        .filter(|id| i64::from(**id) >= offset)
+                        .take(n.min(limit))
+                        .map(|id| json!({"update_id": id, "future_update": {}}))
+                        .collect()
+                };
+                let mut respond = |status: &str, payload: Value| {
+                    let response = payload.to_string();
+                    write!(
+                        socket,
+                        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: \
+                         {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    )
+                    .unwrap();
+                };
+                match step_now {
+                    0 => respond("200 OK", json!({"ok": true, "result": batch(3)})),
+                    1 => respond("200 OK", json!({"ok": true, "result": []})),
+                    2 => respond("200 OK", json!({"ok": true, "result": batch(2)})),
+                    3 => respond(
+                        "429 Too Many Requests",
+                        json!({"ok": false, "error_code": 429, "description": "Too Many Requests: offline fixture", "parameters": {"retry_after": 0}}),
+                    ),
+                    4 => respond("200 OK", json!({"ok": true, "result": batch(4)})),
+                    5 => {} // dropped connection (ambiguous transport outcome)
+                    _ => respond("200 OK", json!({"ok": true, "result": batch(100)})),
+                }
+            });
+            let _ = graceful.await;
+        }
+    };
+
+    let url = format!("http://{addr}").parse().unwrap();
+    let mut polling = Polling::builder(Bot::new("123:offline").set_api_url(url))
+        .backoff_strategy(|_| Duration::ZERO)
+        .build();
+
+    let client = async {
+        let mut delivered: Vec<u32> = Vec::new();
+        let mut token = polling.stop_token();
+        let mut stream = Box::pin(polling.as_stream());
+        let mut guard = 0usize;
+        while delivered.len() < total {
+            guard += 1;
+            assert!(guard < 500, "client loop must make progress");
+            match rand() % 10 {
+                // Occasionally recreate the stream mid-buffer: buffered
+                // but undelivered updates must be redelivered exactly
+                // once via the watermark, never acked early.
+                0 => {
+                    drop(stream);
+                    drop(token);
+                    token = polling.stop_token();
+                    stream = Box::pin(polling.as_stream());
+                }
+                _ => match tokio::time::timeout(Duration::from_secs(5), stream.next()).await {
+                    Ok(Some(Ok(upd))) => {
+                        assert!(
+                            delivered.last().is_none_or(|last| upd.id.0 > *last),
+                            "delivery must be strictly increasing, got {} after {:?}",
+                            upd.id.0,
+                            delivered.last()
+                        );
+                        delivered.push(upd.id.0);
+                    }
+                    Ok(Some(Err(err))) => {
+                        // Scripted transport faults (429 / drop) surface
+                        // as poll errors; the stream must recover.
+                        let _ = err;
+                    }
+                    Ok(None) => break,
+                    Err(_) => panic!("polling stream stalled"),
+                },
+            }
+        }
+        token.stop();
+        while let Some(item) = stream.next().await {
+            if let Ok(upd) = item {
+                assert!(
+                    delivered.last().is_none_or(|last| upd.id.0 > *last),
+                    "post-stop delivery must stay increasing"
+                );
+                delivered.push(upd.id.0);
+            }
+        }
+        assert_eq!(delivered, ids, "every update delivered exactly once, in order");
+    };
+
+    let server_handle = tokio::spawn(server);
+    let outcome = tokio::time::timeout(Duration::from_secs(30), client).await;
+    server_handle.abort();
+    outcome.expect("randomized polling scenario completes");
+
+    let seen = offsets_seen.lock().unwrap();
+    assert!(!seen.is_empty(), "server must have seen requests");
+    assert_eq!(seen[0], 0, "first request starts at offset 0");
+    for pair in seen.windows(2) {
+        assert!(pair[1] >= pair[0], "offsets never regress: {seen:?}");
+        assert!(
+            pair[1] == 0 || ids.contains(&((pair[1] - 1) as u32)),
+            "offset {} must acknowledge exactly a delivered update: {seen:?}",
+            pair[1]
+        );
+    }
 }

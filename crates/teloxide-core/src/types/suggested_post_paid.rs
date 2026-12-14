@@ -26,11 +26,8 @@ pub struct SuggestedPostPaid {
     /// nanotoncoin prices up to 10^13, so the value is stored in a 64-bit
     /// integer.
     ///
-    /// The public field can hold a negative value, but that is not a valid
-    /// Telegram amount. Serialization does not validate manually constructed
-    /// values; deserialization rejects negative amounts. For round-tripping,
-    /// construct `None` (omit the field) or a non-negative `Some` amount.
-    /// `Some(0)` is distinct from omission.
+    /// A negative value can be expressed in Rust, but cannot be serialized
+    /// or deserialized. `None` and `Some(0)` remain distinct.
     ///
     /// Migrating from the former `Option<u32>` field requires widening
     /// existing values before assignment:
@@ -58,12 +55,26 @@ pub struct SuggestedPostPaid {
     /// ```
     ///
     /// [`SuggestedPostPrice`]: crate::types::SuggestedPostPrice
-    #[serde(default, deserialize_with = "deserialize_paid_amount")]
+    #[serde(
+        default,
+        serialize_with = "serialize_paid_amount",
+        deserialize_with = "deserialize_paid_amount"
+    )]
     pub amount: Option<i64>,
 
     /// The amount of Telegram Stars that was received by the channel; for
     /// payments in Telegram Stars only
     pub star_amount: Option<StarAmount>,
+}
+
+fn serialize_paid_amount<S>(amount: &Option<i64>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    if amount.is_some_and(|amount| amount < 0) {
+        return Err(serde::ser::Error::custom("paid amount cannot be negative"));
+    }
+    amount.serialize(serializer)
 }
 
 fn deserialize_paid_amount<'de, D>(deserializer: D) -> Result<Option<i64>, D::Error>
@@ -113,17 +124,32 @@ mod tests {
     }
 
     #[test]
-    fn manual_negative_amount_encodes_but_does_not_decode() {
+    fn manual_negative_amount_fails_json_and_ron_serialization() {
         let paid = SuggestedPostPaid {
             suggested_post_message: None,
             currency: "TON".to_owned(),
             amount: Some(-1),
             star_amount: None,
         };
-        let wire = serde_json::to_string(&paid).unwrap();
-        assert_eq!(wire, r#"{"currency":"TON","amount":-1}"#);
-        let error = serde_json::from_str::<SuggestedPostPaid>(&wire).unwrap_err();
+        let error = serde_json::to_string(&paid).unwrap_err();
         assert!(error.to_string().contains("paid amount cannot be negative"), "{error}");
+        let error = ron::to_string(&paid).unwrap_err();
+        assert!(error.to_string().contains("paid amount cannot be negative"), "{error}");
+    }
+
+    #[test]
+    fn ron_distinguishes_omission_zero_and_positive_wide_value() {
+        for amount in [None, Some(0), Some(i64::from(u32::MAX) + 1)] {
+            let paid = SuggestedPostPaid {
+                suggested_post_message: None,
+                currency: "TON".to_owned(),
+                amount,
+                star_amount: None,
+            };
+            let encoded = ron::to_string(&paid).unwrap();
+            assert_eq!(encoded.contains("amount:"), amount.is_some());
+            assert_eq!(ron::from_str::<SuggestedPostPaid>(&encoded).unwrap().amount, amount);
+        }
     }
 
     #[test]

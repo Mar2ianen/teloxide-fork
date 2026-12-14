@@ -1,6 +1,19 @@
 use serde::{Deserialize, Serialize};
 
 /// Represents the rights of an administrator in a chat.
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::types::ChatAdministratorRights;
+/// fn old(r: &ChatAdministratorRights) -> (Option<bool>, bool) {
+///     (r.can_post_stories, r.can_manage_direct_messages)
+/// }
+/// ```
+/// ```
+/// use teloxide_core::types::ChatAdministratorRights;
+/// fn migrated(r: &ChatAdministratorRights) -> (bool, Option<bool>) {
+///     (r.can_post_stories, r.can_manage_direct_messages)
+/// }
+/// ```
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -49,13 +62,13 @@ pub struct ChatAdministratorRights {
     pub can_pin_messages: Option<bool>,
 
     /// `true`, if the administrator can post stories to the chat
-    pub can_post_stories: Option<bool>,
+    pub can_post_stories: bool,
 
     /// `true`, if the administrator can edit stories posted by other users
-    pub can_edit_stories: Option<bool>,
+    pub can_edit_stories: bool,
 
     /// `true`, if the administrator can delete stories posted by other users
-    pub can_delete_stories: Option<bool>,
+    pub can_delete_stories: bool,
 
     /// `true`, if the user is allowed to create, rename, close, and reopen
     /// forum topics; supergroups only
@@ -67,10 +80,87 @@ pub struct ChatAdministratorRights {
 
     /// `true`, if the administrator can manage direct messages of the channel
     /// and decline suggested posts; for channels only
-    pub can_manage_direct_messages: bool,
+    pub can_manage_direct_messages: Option<bool>,
 
     /// `true`, if the administrator can send welcome messages; groups and
     /// supergroups only.
     #[serde(default)]
     pub can_send_welcome_messages: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn ir_required_only_json() -> String {
+        // Exactly the IR-required fields (Bot API 10.5 IR): the
+        // channel-only optional `can_manage_direct_messages` is absent.
+        r#"{
+            "is_anonymous": false, "can_manage_chat": true,
+            "can_delete_messages": false, "can_manage_video_chats": false,
+            "can_restrict_members": false, "can_promote_members": false,
+            "can_change_info": false, "can_invite_users": false,
+            "can_post_stories": false, "can_edit_stories": false,
+            "can_delete_stories": false, "can_send_welcome_messages": false
+        }"#
+        .to_owned()
+    }
+
+    #[test]
+    fn decode_ir_required_only_payload() {
+        let rights: ChatAdministratorRights =
+            serde_json::from_str(&ir_required_only_json()).unwrap();
+        assert_eq!(rights.can_manage_direct_messages, None);
+        assert!(!rights.can_post_stories);
+        assert!(!rights.can_send_welcome_messages);
+    }
+
+    #[test]
+    fn serialize_omits_no_required_field() {
+        let rights = ChatAdministratorRights {
+            is_anonymous: false,
+            can_manage_chat: true,
+            can_delete_messages: false,
+            can_manage_video_chats: false,
+            can_restrict_members: false,
+            can_promote_members: false,
+            can_change_info: false,
+            can_invite_users: false,
+            can_post_messages: None,
+            can_edit_messages: None,
+            can_pin_messages: None,
+            can_post_stories: false,
+            can_edit_stories: true,
+            can_delete_stories: false,
+            can_manage_topics: None,
+            can_manage_tags: Some(true),
+            can_manage_direct_messages: None,
+            can_send_welcome_messages: true,
+        };
+        let value = serde_json::to_value(&rights).unwrap();
+        for field in [
+            "can_post_stories",
+            "can_edit_stories",
+            "can_delete_stories",
+            "can_send_welcome_messages",
+        ] {
+            assert!(value.get(field).is_some(), "required field {field} omitted: {value}");
+        }
+        assert!(value.get("can_manage_direct_messages").is_none(), "{value}");
+        assert!(value.get("can_post_messages").is_none(), "{value}");
+
+        let with_direct =
+            ChatAdministratorRights { can_manage_direct_messages: Some(true), ..rights };
+        let value = serde_json::to_value(&with_direct).unwrap();
+        assert_eq!(value["can_manage_direct_messages"], json!(true));
+    }
+
+    #[test]
+    fn missing_story_right_is_not_inferred() {
+        let missing_story = ir_required_only_json().replace(r#""can_post_stories": false, "#, "");
+        assert!(!missing_story.contains("can_post_stories"));
+        assert!(serde_json::from_str::<ChatAdministratorRights>(&missing_story).is_err());
+    }
 }

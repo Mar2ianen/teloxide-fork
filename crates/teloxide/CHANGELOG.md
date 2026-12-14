@@ -144,6 +144,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.
 - Coalesce concurrent cold `getMe` calls per cache generation; an error or cancellation releases the slot without populating the cache.
 - Keep Drafter limiter deadlines usable after an unrepresentable delay, using a one-day overflow fallback without a partial admission.
 - Avoid the global in-memory dialogue lock while cloning snapshots; remove keys without leaving empty slots.

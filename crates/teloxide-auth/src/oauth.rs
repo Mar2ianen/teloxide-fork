@@ -2905,7 +2905,7 @@ mod tests {
     }
 
     async fn mint_fault_rig() -> MintFaultRig {
-        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::atomic::AtomicBool;
         let flags = (
             Arc::new(AtomicBool::new(false)),
             Arc::new(AtomicBool::new(false)),
@@ -2969,7 +2969,6 @@ mod tests {
             )
             .await
             .unwrap();
-        let _ = Ordering::Relaxed;
         MintFaultRig {
             srv,
             fail_fam_replace: flags.0,
@@ -3037,6 +3036,15 @@ mod tests {
                 "within-grace retry must not revoke the family"
             );
 
+            // Boundary: exactly at the grace limit (+30s with the
+            // default config) is still inside the window (`<=`).
+            let boundary = self.srv.refresh(self.refresh_req(), now + 30).await;
+            assert!(
+                matches!(boundary, Err(OAuthError::InvalidGrant)),
+                "at-grace-boundary retry: {boundary:?}"
+            );
+            assert!(!self.family(&family_id).await.revoked);
+
             let after = self.srv.refresh(self.refresh_req(), now + 31).await;
             assert!(
                 matches!(after, Err(OAuthError::RefreshTokenReuse)),
@@ -3084,6 +3092,13 @@ mod tests {
         for hash in &family.token_hashes[hashes_before..] {
             assert!(rig.record_by_hash(hash).await.is_none(), "phantom hash {hash}");
         }
+        // The phantom refresh hash is exactly the successor the
+        // rotation CAS named in replaced_by.
+        let rotated = rig.tok_record(&rig.refresh_plain).await.unwrap();
+        assert_eq!(
+            rotated.replaced_by.as_deref(),
+            Some(family.token_hashes[hashes_before + 1].as_str())
+        );
         rig.assert_failed_mint_state(now).await;
     }
 
@@ -3107,6 +3122,8 @@ mod tests {
         assert_eq!(orphan.kind, TokenKind::Access);
         assert!(!orphan.revoked);
         assert!(rig.record_by_hash(&refresh_hash).await.is_none());
+        let rotated = rig.tok_record(&rig.refresh_plain).await.unwrap();
+        assert_eq!(rotated.replaced_by.as_deref(), Some(refresh_hash.as_str()));
         rig.assert_failed_mint_state(now).await;
     }
 }

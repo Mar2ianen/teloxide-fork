@@ -3620,12 +3620,14 @@ mod tests {
 
     #[test]
     fn next_deadline_wakes_immediately_for_expired_reservation_with_parked_jobs() {
-        // Audit B3-D01 reproducer (current mechanism): at the expiry
-        // instant, before any grant pass, a reservation with a queued
-        // parked job has `until <= now`. `next_deadline` must report
-        // Immediate so the actor runs the promotion tick now instead
-        // of sleeping until the next aging quantum (or, without aging
-        // events, an external event).
+        // Audit B3-D01 contract test: at the expiry instant, before any
+        // grant pass, a reservation with a queued parked job has
+        // `until <= now`. `next_deadline` must report Immediate so the
+        // actor runs the promotion tick now instead of sleeping until
+        // the next aging quantum (or, without aging events, an
+        // external event). The surgical state below isolates the
+        // reservation as the only wakeup source; the natural-rearm
+        // regression next to it covers the production transition.
         let mut s = scheduler(
             OutboundLimits {
                 global: vec![WindowLimit::new(100, Duration::from_secs(1))],

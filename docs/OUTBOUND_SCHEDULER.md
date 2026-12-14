@@ -222,9 +222,10 @@ a waiting job consumes nothing.
 blocked and aging-event heaps plus the active window holds (stale heads are
 dropped first). `At(Instant)` is the earliest moment at which something may
 become grantable; `ExternalEvent` means nothing time-based will change.
-After a `grant_ready` pass, `Immediate` occurs only when a reservation
-rearmed for an already-fitting queued job expires at `now` — the next
-promotion tick is due immediately (audit B3-D01).
+After a `grant_ready` pass, `Immediate` occurs when a reservation
+rearmed for an already-fitting queued job expires at `now`, or when an
+expired reservation still awaits its cleanup tick — the next promotion
+tick is due immediately (audit B3-D01).
 
 ## Latest-wins (KeepLatest)
 

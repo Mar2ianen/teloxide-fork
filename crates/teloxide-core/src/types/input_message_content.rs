@@ -152,10 +152,15 @@ impl InputMessageContent {
         // picks the first matching legacy shape and ignores the rest.
         // `rich_message` cannot occur here (handled by the caller).
         let has = |key: &str| value.get(key).is_some();
+        // Venue is the complete shape (latitude+longitude+address are
+        // all mandatory there), so address presence selects Venue and
+        // Location means lat/long WITHOUT address — otherwise every
+        // legitimate Venue payload counts as two shapes (B1F review).
+        let venue = has("address");
         let shapes = [
             has("message_text"),
-            has("latitude") || has("longitude"),
-            has("address"),
+            (has("latitude") || has("longitude")) && !venue,
+            venue,
             has("phone_number") || has("first_name"),
             ["prices", "payload", "currency", "provider_token"].into_iter().any(has),
             has("html"),
@@ -166,15 +171,33 @@ impl InputMessageContent {
         if selected == super::message_policy::CONFLICTING_DISCRIMINATORS {
             return Err(E::custom("input message content has conflicting shapes"));
         }
-        if selected == 6 {
-            return serde_json::from_value(value).map(Self::Widget).map_err(E::custom);
+        // Dispatch explicitly by the selected shape: untagged fallback
+        // would re-introduce first-match-wins for complete shapes
+        // (e.g. an incomplete Venue payload decoding as Location and
+        // silently dropping `address`). No discriminator falls through
+        // to the legacy untagged decoder for its error.
+        match selected {
+            1 => serde_json::from_value::<InputMessageContentText>(value)
+                .map(Self::Text)
+                .map_err(E::custom),
+            2 => serde_json::from_value::<InputMessageContentLocation>(value)
+                .map(Self::Location)
+                .map_err(E::custom),
+            3 => serde_json::from_value::<InputMessageContentVenue>(value)
+                .map(Self::Venue)
+                .map_err(E::custom),
+            4 => serde_json::from_value::<InputMessageContentContact>(value)
+                .map(Self::Contact)
+                .map_err(E::custom),
+            5 => serde_json::from_value::<InputMessageContentInvoice>(value)
+                .map(Self::Invoice)
+                .map_err(E::custom),
+            6 => serde_json::from_value(value).map(Self::Widget).map_err(E::custom),
+            7 => serde_json::from_value(value).map(Self::SharedWidget).map_err(E::custom),
+            _ => serde_json::from_value::<LegacyInputMessageContent>(value)
+                .map(Into::into)
+                .map_err(E::custom),
         }
-        if selected == 7 {
-            return serde_json::from_value(value).map(Self::SharedWidget).map_err(E::custom);
-        }
-        serde_json::from_value::<LegacyInputMessageContent>(value)
-            .map(Into::into)
-            .map_err(E::custom)
     }
 }
 
@@ -793,8 +816,6 @@ mod tests {
             r#"{"message_text":"hi","latitude":1.0,"longitude":2.0}"#,
             // text + contact
             r#"{"message_text":"hi","phone_number":"+123","first_name":"n"}"#,
-            // location + venue (address)
-            r#"{"latitude":1.0,"longitude":2.0,"address":"somewhere"}"#,
             // contact + invoice
             r#"{"phone_number":"+123","prices":[{"label":"x","amount":1}],"payload":"p","currency":"XTR"}"#,
             // text + invoice
@@ -831,6 +852,27 @@ mod tests {
                 .unwrap(),
             InputMessageContent::Location(_)
         ));
+        // Venue is the complete shape: lat/long + address + title must
+        // select Venue, not a location/venue "conflict" (B1F review).
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(
+                r#"{"latitude":1.0,"longitude":2.0,"title":"t","address":"a"}"#
+            )
+            .unwrap(),
+            InputMessageContent::Venue(_)
+        ));
+        // Incomplete Venue (address but no title) must not silently
+        // decode as Location dropping the address.
+        assert!(serde_json::from_str::<InputMessageContent>(
+            r#"{"latitude":1.0,"longitude":2.0,"address":"somewhere"}"#
+        )
+        .is_err());
+        // Address combined with another shape still conflicts.
+        let err = serde_json::from_str::<InputMessageContent>(
+            r#"{"latitude":1.0,"longitude":2.0,"title":"t","address":"a","message_text":"hi"}"#,
+        )
+        .expect_err("venue+text must fail");
+        assert!(err.to_string().contains("conflicting shapes"), "{err}");
     }
 
     #[test]

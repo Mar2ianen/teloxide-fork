@@ -283,6 +283,331 @@ lib tests 40/40 PASS and reproduced D01/D02/D05 with out-of-tree probes
 - Proposed fix: cfg-gate the assertion to non-wasm or assert the wasm-truth. Impact: test-only.
 - Review: pending.
 
+## B3R — missed by B3, found by independent review (3)
+
+### B3R-01 — BUG · medium
+- Location: outbound RetryAfter handling, `Seconds(u32)` (~136 years max).
+- Repro: server returns `RetryAfter` near u32 max → scope frozen ~136 years; no clamp.
+- Contract violated: penalties must be bounded/sane (resource-limit invariant); TG `retry_after` is advisory seconds, client must still sanity-bound.
+- TG: ResponseParameters.retry_after (fetched) — no upper bound promised server-side; clamping is client policy. Upstream: fork outbound, no counterpart.
+- origin/next: not re-probed. Proposed fix: clamp penalty to a documented max (e.g. hours) with metric. Alternatives: treat absurd values as errors. Impact: behavior change for absurd server values only; API unchanged.
+- Review: **found by reviewer** (B3-review.md).
+
+### B3R-02 — SECURITY · medium
+- Location: `crates/teloxide-core/src/bot/download.rs:63-78`.
+- Repro: local Bot API server mode; server returns absolute file path outside intended dirs → client copies arbitrary absolute path.
+- Contract violated: containment — server-supplied paths must be confined to the file-download root.
+- TG: Local Bot API Server section (fetched main page) documents absolute `file_path` returns — hence client must contain. Upstream: fork local-download logic.
+- origin/next: not re-probed. Proposed fix: canonicalize + prefix-check against allowed roots, reject traversal. Alternatives: document unsafe-trust requirement loudly. Impact: rejects previously-copied exotic paths (security fix).
+- Review: found by reviewer.
+
+### B3R-03 — BUG · medium
+- Location: `crates/teloxide-core/src/outbound/outbox.rs:389` heartbeat.
+- Repro: `Instant + renew_period` overflow with extreme period → panic in heartbeat task.
+- Contract violated: no panic on configuration extremes (same class as B7-D02, different site).
+- TG: none. Upstream: fork outbox.
+- origin/next: not re-probed. Proposed fix: `checked_add` + clamp renew period. Alternative: validate at construction. Impact: none breaking.
+- Review: found by reviewer.
+
+## B9R — missed by B9, found by independent review (8)
+
+### B9R-01 — ARCHITECTURE · medium
+- Location: `.github/workflows/downstream-compat.yml:22` (`continue-on-error: true`).
+- Repro: downstream fixture breaks against checkout → job red but non-blocking and invisible in aggregate.
+- Contract violated: downstream-compat signal must be observable; mutable `ref = "main"` makes the check non-reproducible.
+- TG: none. Upstream: fork CI.
+- origin/next: present at B9 audit (`60ef6e74` re-check owed). Proposed fix: pin ref to tested SHA, drop continue-on-error or surface as required informational check. Impact: CI-only.
+- Review: found by reviewer; coordinator confirmed `:22` line.
+
+### B9R-02 — ARCHITECTURE · medium
+- Location: `release-package-preflight.yml`. Only 4/8 crates get `cargo package --list`; archive never built.
+- Repro: packaging breakage in auth/moderation/renderer/statistics packages passes preflight.
+- Proposed fix: enumerate all publishable crates from workspace metadata; build at least one archive. Impact: CI-only.
+- Review: found by reviewer.
+
+### B9R-03 — SECURITY · medium
+- Location: Rust cache (`Swatinem/rust-cache`) save policy across workflows, vs guarded Lake cache.
+- Repro: PR-code-seeded cache restored on later runs — poisoning path unassessed in B9.
+- Contract violated: cache trust symmetry (Lake guarded: save only on green push to next; Rust cache relies on GitHub scoping).
+- Proposed fix: audit + document, or restrict save to non-PR events like Lake. Impact: CI build times.
+- Review: found by reviewer; coordinator noted Lake guard from B9.
+
+### B9R-04 — CODE_SMELL · low
+- Location: repo root — no `CODEOWNERS` (coordinator-verified absent); gate scripts executable from PRs.
+- Contract violated: review ownership for gate/workflow changes is implicit.
+- Proposed fix: add CODEOWNERS for workflows/scripts/verification paths. Impact: process-only.
+- Review: found by reviewer.
+
+### B9R-05 — CODE_SMELL · low
+- Location: `.github/workflows/ci.yml` — no `timeout-minutes` (coordinator grep: 0 hits).
+- Repro: hung job burns runner until platform default kill.
+- Proposed fix: set explicit timeouts per job. Impact: CI-only.
+- Review: found by reviewer.
+
+### B9R-06 — ARCHITECTURE · low
+- Location: fuzz corpus handling in deep-testing (corpus copied to target/, tracked seeds not mutated, but grown corpus not persisted back).
+- Contract violated: fuzz findings accumulation across runs.
+- Proposed fix: persist corpus artifacts per target on schedule. Impact: CI-only.
+- Review: found by reviewer.
+
+### B9R-07 — ARCHITECTURE · low
+- Location: `merge_group` and master-push legs coverage gaps.
+- Proposed fix: document intended coverage or add legs. Impact: CI-only.
+- Review: found by reviewer.
+
+### B9R-08 — ARCHITECTURE · low
+- Location: `--each-feature` cargo-hack depth exists only for teloxide-core (check-only).
+- Contract violated: feature-matrix claims for teloxide/storage/renderer rest on full-feature builds only.
+- Proposed fix: extend each-feature checks or narrow documented claims. Impact: CI time.
+- Review: found by reviewer.
+
+## B2 — payloads / requests / adaptors (14)
+
+Common: base `00e24f93`, re-verified on `60ef6e74` where noted. Upstream:
+Requester/adaptors/Bot mapping descend from upstream teloxide; fork additions
+noted per candidate.
+
+### B2-D01 — SPEC_VIOLATION · high
+- Location: `crates/teloxide-core/src/payloads/replace_sticker_in_set.rs:9`, `payloads/edit_ephemeral_message_media.rs:8`, `bot/api.rs:1357,2209` (base).
+- Repro: `bot.replace_sticker_in_set(...).sticker(InputSticker::new(...file...)).send()` with a new file → JSON body contains dangling `attach://` id, no multipart part → Telegram cannot receive bytes.
+- Contract violated: every `MultipartPayload` payload must be reachable as `MultipartRequest` through `Bot`; TG file-sending rules (fetched): `application/json` "(except for uploading files)".
+- TG: `replaceStickerInSet` — `sticker: InputSticker` (JSON-serialized object; new-file variant requires multipart upload). Upstream: Bot Requester mapping exists upstream; these two payloads are fork-era (ephemeral) / upstream sticker — parity assessed at base.
+- origin/next: **ReplaceStickerInSet FIXED** (`MultipartRequest`, bot/api.rs:1357); **EditEphemeralMessageMedia STILL JsonRequest** (bot/api.rs:2209) → candidate narrowed to the ephemeral half. Open PRs: none found for the remainder.
+- Proposed fix: map `EditEphemeralMessageMedia` to `MultipartRequest` if ephemeral media uploads are API-legal; else add validation rejecting direct uploads. Plus enumeration test: all `MultipartPayload` types ⊆ Bot multipart mapping. Alternatives: compile-time assertion via trait specialization-style check in tests. Impact: wire behavior change for ephemeral media (currently broken); API assoc-type change is breaking for exhaustive matches downstream.
+- Review: B2 reviewer running.
+
+### B2-D02 — BUG · medium
+- Location: `adaptors/parse_mode.rs:64-82,139-177`; contract `requests/request.rs:67-76`.
+- Repro: `bot.erase().parse_mode(...).send_ref()` → recipient gets clone; `.erase().parse_mode()` may not even compile (`ErasedRequest: !Clone`).
+- Contract violated: `send_ref` documented to avoid copying the request.
+- TG: none (client adaptor). Upstream: DefaultParseMode adaptor is fork-era; send_ref contract shared.
+- origin/next: `self.clone().send()` still present (reverified).
+- Proposed fix: apply default at construction in macro forwarding; or shared-interior send_ref. At minimum document clone cost + stacking order. Impact: removing Clone bounds is additive; changing construction-time application alters explicit-entity semantics (decision needed).
+- Review: running.
+
+### B2-D03 — BUG · medium
+- Location: `adaptors/cache_me.rs:31-37,102-116`.
+- Repro: `CacheMe` bot → `log_out().await` → `get_me().await` returns cached `Me` with no network call (revoked credential masked).
+- Contract violated: struct doc promises self-mutating methods invalidate cache; only 2 wired.
+- TG: `logOut`/`close` invalidate bot token server-side (method semantics). Upstream: CacheMe adaptor exists upstream; invalidation wiring incomplete in fork.
+- origin/next: not re-probed. Proposed fix: wire `InvalidateMeRequest` for log_out/close; audit all self-mutating methods; document list. Impact: extra invalidation traffic (correctness-positive).
+- Review: running.
+
+### B2-D04 — SPEC_VIOLATION · medium
+- Location: `requests/validation.rs:849-855,935-953`; hooks `payloads/codegen.rs:59-63` (24/205 payloads).
+- Repro: `send_message` with 5000-char text passes local validation, fails only at Telegram; empty `EditMessageText` without rich_message returns Ok locally.
+- Contract violated: locally-determinable constraints documented on payloads should be checked pre-flight (validation trait purpose).
+- TG: `sendMessage.text` "1-4096 characters after entities parsing" (fetched sendmessage.md); analogous caption/poll limits in respective method pages. Upstream: validation framework fork-added.
+- origin/next: not re-probed. Proposed fix: declarative constraint table in IR for length/range/count; start with text/caption + empty-edit. Impact: previously-server-rejected requests now rejected locally with typed error (behavior-improving, error-kind change).
+- Review: running.
+
+### B2-D05 — BUG · medium
+- Location: `requests/validation.rs:360-530,573-681,1090-1118`.
+- Repro: iteratively wrap `RichText::List` 10k deep → `validate()` stack-overflows (abort) during dispatch; serialization later is stacker-guarded, validation is not.
+- Contract violated: validation must return `RequestValidationError`, never crash the process.
+- TG: none (client robustness). Upstream: rich validation fork-new.
+- origin/next: no `depth` token in validation.rs (reverified absent).
+- Proposed fix: depth budget through recursive validators returning structured error; or run validation under `stacker::maybe_grow`. Impact: deep-but-valid payloads near limit could newly error (choose generous bound); perf negligible.
+- Review: running.
+
+### B2-D06 — ARCHITECTURE · medium
+- Location: `adaptors/erased.rs` (2,995 lines; trait 190-397, impl 401-2995).
+- Repro: `ErasedRequester::new(bot)` moved across tokio tasks → compile error (!Send/!Sync) even if inner bot is Send+Sync; file has zero unit tests.
+- Contract violated: erased adaptor should preserve auto-traits of inner; single enumeration source (codegen) violated 3×.
+- TG: none. Upstream: ErasedRequester exists upstream (smaller surface); fork expanded to 205 methods by triple enumeration.
+- origin/next: not re-probed. Proposed fix: generate trait+impl from schema like Requester; add Send+Sync bounds (breaking) or document restriction; auto-trait tests. Impact: Send/Sync bounds = breaking for !Send inners.
+- Review: running.
+
+### B2-D07 — BUG · low
+- Location: `adaptors/parse_mode.rs:349` (identity list), `:461-479`.
+- Repro: parse_mode default silently not applied to `AnswerGuestQuery` while sibling inline-result methods are visited; no test pins the exclusion.
+- Contract violated: uniform DefaultParseMode coverage (or documented exception).
+- TG: answerGuestQuery carries InlineQueryResult (fetched method list). Upstream: fork adaptor.
+- Proposed fix: wrap with VisitParseModes like siblings, or document+test exclusion. Impact: guest answers would gain default parse mode (visible text-rendering change — needs decision).
+- Review: running.
+
+### B2-D08 — BUG · low
+- Location: `adaptors/cache_me.rs:99,328,359-368`; contract `requests/has_payload.rs:26-30`.
+- Repro: `payload_mut()` on CachedMeRequest mutates dummy `GetMe::new()`; wire uses inner payload. Dead today (GetMe fieldless) — latent.
+- Contract violated: HasPayload must expose the underlying payload.
+- Proposed fix: delegate to inner request like InvalidateMeRequest (`cache_me.rs:423-433`), drop dummy. Impact: API-correctness, no behavior change today.
+- Review: running.
+
+### B2-D09 — BUG · low
+- Location: `adaptors/throttle_compat/request.rs:246-307`; default `settings.rs:94`.
+- Repro: endpoint permanently 429 + `retry=true` (default) → infinite loop; actor death → direct unthrottled send.
+- Contract violated: bounded retries/backpressure expectations (documented legacy-compat, still a hazard).
+- TG: flood control / retry_after semantics (ResponseParameters). Upstream: Throttle adaptor legacy upstream; compat layer fork.
+- Proposed fix: document unbounded loop on `Settings::retry`; opt-in max attempts/backoff; error-level metric for fallback. Impact: default change = behavior break; opt-in = additive.
+- Review: running.
+
+### B2-D10 — BUG · low
+- Location: `adaptors/cache_me.rs:71,341,350,497`; `throttle_compat.rs:322-483`.
+- Repro: user `on_queue_full` callback panics while mutex held → both mutexes poisoned → cascade panics in later `lock().unwrap()`.
+- Contract violated: user callbacks must not run under locks; poison recovery expected.
+- Proposed fix: invoke callback after dropping guards; `unwrap_or_else(into_inner)` recovery or lock-free state. Impact: panic-behavior change (improvement).
+- Review: running.
+
+### B2-D11 — DOC · low
+- Location: `requests/request.rs:105-131` (commented Either), `Cargo.toml:43` (vecrem), `throttle_compat.rs:9-12` ("25 methods" vs 27).
+- Repro: N/A (dead surface + stale docs). `HasPayload for Either` live while Request impls commented — asymmetry.
+- Proposed fix: delete commented blocks (VCS history), remove/deprecate vecrem, fix counts/docs. Impact: vecrem removal is feature-surface break (deprecate first).
+- Review: running.
+
+### B2-D12 — ARCHITECTURE · info
+- Location: alias payload pairs (`get_chat_member_count(s)`, kick/ban) across all adaptors + erased enumeration.
+- Repro: N/A — mirrors TG API itself (distinct method names).
+- Contract violated: none; maintenance cost only. Classification FEATURE_REQUEST-adjacent note, kept info.
+- TG: both method names exist in TG API. Upstream: same duplication upstream.
+- Proposed fix: none recommended. Impact: n/a.
+- Review: running.
+
+### B2-D13 — SECURITY · low
+- Location: `adaptors/trace.rs:25,343-352`; `payloads/set_webhook.rs:37-38`.
+- Repro: `TRACE_REQUESTS_VERBOSE=1` + `set_webhook(secret)` → secret_token printed in full payload Debug.
+- Contract violated: secrets must not reach logs (root AGENTS.md).
+- TG: setWebhook secret_token is a credential (fetched setwebhook.md: 1-256 chars header). Upstream: Trace adaptor upstream; verbose mode fork.
+- Proposed fix: redact secret fields in verbose formatter or document prohibition. Impact: log-format change only.
+- Review: running.
+
+### B2-D14 — BUG · low
+- Location: `requests/multipart.rs:84-106` vs `requests/json.rs:83-95`.
+- Repro: direct field assignment via DerefMut on MultipartRequest requires extra `'static + Output: DeserializeOwned` bounds vs JSON twin.
+- Contract violated: symmetric request API surface.
+- Proposed fix: align Deref bounds with HasPayload or document. Impact: bound relaxation additive; tightening breaking — align downward.
+- Review: running.
+
+## B5 — dispatching (18)
+
+Common: base `00e24f93`; dispatcher/dialogue are teloxide-original (upstream),
+update-queue-limit/atomic features fork added. TG: none directly (internal
+runtime), except where noted via Update ordering.
+
+### B5-D01 — ARCHITECTURE · high
+- Location: `crates/teloxide/src/dispatching/dispatcher.rs` (`for_each_concurrent(None, …)` at :1176 on `60ef6e74`).
+- Repro: burst of 10k updates → unbounded concurrent handler tasks (one FuturesUnordered slot each); global bound exists only under opt-in `update-queue-limit` feature, absent from `full`.
+- Contract violated: bounded concurrency/backpressure (root AGENTS.md); per-key parallelism alone does not bound total load.
+- TG: none. Upstream: dispatcher concurrent-by-default upstream; queue-limit is fork mitigation not enabled by default.
+- origin/next: **still present** (multiline call re-verified at :1176); `update_queue_limit` builder remains feature-gated (dispatcher.rs:185,238-244).
+- Proposed fix: finite default concurrency (e.g. derived from queue size) or include `update-queue-limit` in `full` + document. Alternatives: document unbounded default as accepted (weak). Impact: throughput/latency tradeoff; enabling limit by default changes scheduling observable behavior.
+- Review: running.
+
+### B5-D02 — BUG · medium
+- Location: dispatcher worker distribution/channel lifecycle.
+- Repro: worker task dies (panic/abort) with buffered updates in its channel → those updates silently lost; later updates for same key can overtake (ordering break).
+- Contract violated: per-key FIFO + at-most-one-in-flight per admission without silent loss.
+- TG: none. Upstream: worker model fork-evolved from upstream dispatcher.
+- Proposed fix: worker-death detection with channel drain/requeue to successor worker. Impact: recovery-path complexity; ordering restored.
+- Review: running.
+
+### B5-D03 — BUG · medium
+- Location: handler execution in dispatcher loop.
+- Repro: one handler awaits forever → its key stalls, then shutdown waits forever (no timeout/grace bound anywhere).
+- Contract violated: graceful shutdown must terminate.
+- Proposed fix: per-handler timeout option + shutdown grace deadline after which tasks are aborted. Impact: new builder options (additive); default grace changes shutdown latency.
+- Review: running.
+
+### B5-D04 — BUG · medium
+- Location: dispatch future + `ShutdownToken` (`utils/shutdown_token.rs:138-163`); dedupe with B6-D08.
+- Repro: drop/cancel the `dispatch()` future mid-run → token left non-Idle → second `dispatch()` panics; worker tasks detached/leaked.
+- Contract violated: Dispatcher must be reusable or fail cleanly; cancellation must not brick.
+- Proposed fix: Drop/reset guard returning token to Idle; own worker tasks in a JoinSet aborted on drop. Impact: panic→error/ok transition (improvement).
+- Review: running.
+
+### B5-D05 — SECURITY · medium
+- Location: default logging error handlers in dispatcher (`error_handlers.rs` consumers).
+- Repro: default handler prints full `Update` Debug incl. message text/chat/user data into logs.
+- Contract violated: no private payloads in logs by default (root AGENTS.md).
+- Proposed fix: summarized default logging (ids/kinds/counts), opt-in verbose. Impact: log-format break for scrapers (note in changelog).
+- Review: running.
+
+### B5-D06 — BUG · medium
+- Location: dispatcher drop paths (distribution panic, malformed quarantine, dialogue storage errors).
+- Repro: malformed update quarantined / storage fails → update dropped without reaching configured error handler (masked as "unhandled"/silent).
+- Contract violated: all drop paths must route through error policies.
+- Proposed fix: funnel every drop through on_error with typed reason. Impact: handler-visible error volume increases (correctness-positive).
+- Review: running.
+
+### B5-D07 — SPEC_VIOLATION · medium
+- Location: distribution key function vs dialogue key derivation.
+- Repro: custom `distribution_function` whose key ≠ dialogue key → same dialogue processed concurrently by two workers → state races, despite ordering promises.
+- Contract violated: per-dialogue ordering guarantee (documented) silently conditional on key equality.
+- Proposed fix: derive/select keys from one source, or document + debug-assert equality when both custom. Impact: API clarification; possible breaking if keys unified.
+- Review: running.
+
+### B5-D08 — BUG · low
+- Location: `worker_queue_size` builder.
+- Repro: `.worker_queue_size(0)` (or huge) accepted at build → panic inside dispatch loop at runtime.
+- Contract violated: invalid config must fail at build time (validated-config pattern from #766).
+- Proposed fix: validate in builder (return error via try_build-style API or debug_assert + clamp). Impact: API addition for fallible build.
+- Review: running.
+
+### B5-D09 — ARCHITECTURE · low
+- Location: idle-worker retention/eviction in dispatcher.
+- Repro: one burst raises historical peak → workers retained forever at peak; cleanup uses stale-prone heuristics + sequential awaits in loop.
+- Contract violated: resource retention should track current load, not monotonic history.
+- Proposed fix: decaying retention metric; concurrent cleanup outside loop. Impact: churn vs memory tradeoff.
+- Review: running.
+
+### B5-D10 — BUG · low
+- Location: `dispatching/dialogue.rs` `get_or_default` (B9: Lean-proved at u64 instance only).
+- Repro: `get_or_default` returns value X but stored value differs (generic D, Clone/default edge paths outside Lean boundary).
+- Contract violated: get_or_default postcondition (returned == stored).
+- TG: none. Upstream: dialogue fork/upstream-shared.
+- Proposed fix: store-then-return-readback or prove generic instance; integration test with non-u64 D. Impact: possible extra storage round-trip.
+- Review: running.
+
+### B5-D11 — SPEC_VIOLATION · medium
+- Location: dialogue `enter` across backends (`atomic-dialogue-storage` feature does not include all backends).
+- Repro: backend without atomic enter → `Unsupported` fallback: non-atomic check-then-act on miss; undecodable stored data → stuck forever.
+- Contract violated: atomic enter invariant must hold uniformly or fail loudly at startup.
+- Proposed fix: startup capability check per backend; error on undecodable instead of stuck. Impact: some backend/feature combos become startup errors (breaking, document).
+- Review: running. (Cross-check merged #774 dialogue snapshots pending reviewer.)
+
+### B5-D12 — BUG · low
+- Location: panic classification in dispatcher loop.
+- Repro: error_handler itself panics → reported as handler panic; default_handler panic similarly misattributed.
+- Contract violated: panic source attribution in error policies.
+- Proposed fix: catch_unwind boundaries per phase with tagged panic origin. Impact: error-kind changes.
+- Review: running.
+
+### B5-D13 — BUG · low
+- Location: ctrl-c handler spawn in dispatcher builder.
+- Repro: build N dispatchers → N leaked ctrl-c tasks; task can die silently (second ctrl-c unhandled).
+- Proposed fix: tie task lifetime to dispatch run; surface death via log/result. Impact: lifecycle tightening.
+- Review: running.
+
+### B5-D14 — BUG · low
+- Location: `dispatch_with_listener` bootstrap.
+- Repro: bootstrap `expect` panics on listener setup failure; user-supplied Me/Bot dependencies silently overwritten by bootstrap injection.
+- Proposed fix: fallible bootstrap returning error; dependency injection precedence documented + non-overwriting. Impact: signature change (breaking) or additive fallible variant.
+- Review: running.
+
+### B5-D15 — PERFORMANCE · low
+- Location: per-update handling (`DependencyMap` clone, watch subscription per iteration, filter clones).
+- Repro: benchmark per-update handling → allocations scale with dependency count per update.
+- Contract violated: no needless per-item cloning (root AGENTS.md perf rules); needs measurement before/after per policy.
+- Proposed fix: Arc-share DependencyMap; hoist subscription. Impact: perf-only; verify with bench.
+- Review: running.
+
+### B5-D16 — DOC · low
+- Location: dispatching docs/surface (`stack_size` dead, TODOs, opaque `DefaultKey`, cloudflare/turso storage not re-exported despite features).
+- Proposed fix: remove/document dead surface; align re-exports with feature claims. Impact: minor API additions; removals breaking (deprecate first).
+- Review: running.
+
+### B5-D17 — BUG · low
+- Location: `crates/teloxide/src/backoff.rs` (no jitter; reverified absent on `60ef6e74`).
+- Repro: N pollers hit 429 simultaneously → synchronized retries thundering-herd Telegram.
+- TG: flood-control retry_after (ResponseParameters) — jitter is standard client practice, docs silent on client policy.
+- Proposed fix: full-jitter backoff. Impact: retry timing distribution changes (improvement).
+- Review: running.
+
+### B5-D18 — BUG · low
+- Location: `LoggingErrorHandler` (`error_handlers.rs`).
+- Repro: log line emitted eagerly at handler construction, before its future is polled → logs for errors never awaited / duplicated under cancellation.
+- Proposed fix: log inside the future's poll. Impact: log timing semantics.
+- Review: running.
+
 ## Pending (not yet candidates)
 
 Batches B1 (types — the most TG-heavy), B2, B4, B5, B7, B8 still running;

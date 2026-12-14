@@ -141,6 +141,125 @@ types::` → 405 passed.
 | B1-D22 | low | TG-SILENT | `ChatId::to_bare` угадывает типы вне диапазонов | PR не найден | ожидает |
 | B1-D23 | low | N-A | Таблица rich-text на 28 вариантов в 4 ручных списках | PR не найден | ожидает |
 
+## B7 — teloxide-storage (15) — индивидуальные досье
+
+Формат: класс · severity · база `00e24f93` · локация · repro · нарушенный
+контракт · TG-раздел (dialogue storage внутренний — раздела Bot API нет) ·
+upstream (V2 — fork-new) · статус origin/next+PR · фикс+альтернативы ·
+влияние · ревью. Батч прогнал lib-тесты 40/40 PASS, воспроизвёл D01/D02/D05
+пробами (удалены).
+
+### B7-D01 — BUG · high
+- Локация: `sqlite_v2.rs`, `postgres_v2.rs` (сырой `BEGIN` в Tx).
+- Repro: begin → drop без commit/rollback → второй `begin()` падает, write-lock удерживается (проба батча).
+- Контракт: дропнутая транзакция обязана вернуть соединение в пул чистым.
+- origin/next: **присутствует** — `BEGIN IMMEDIATE` на `60ef6e74` в `sqlite_v2.rs:429`.
+- Фикс: `sqlx::Transaction` (drop = rollback в пул). Альтернатива: guard с rollback-on-drop. Влияние: API без изменений.
+- Ревью: запущено (B7-reviewer).
+
+### B7-D02 — BUG · medium
+- Локация: autocommit lease acquire SQLite/PG.
+- Repro: `ttl=Duration::MAX` → паника `Instant::now()+ttl` *после* записи lease; следующий acquire видит fencing=2 (проба).
+- Контракт: acquire атомарен (all-or-nothing).
+- origin/next: **присутствует** (`sqlite_v2.rs:367`).
+- Фикс: `checked_add` до записи или saturating expiry. Влияние: только абсурдные TTL.
+- Ревью: запущено.
+
+### B7-D03 — SPEC_VIOLATION · medium
+- Локация: V2 transactional backends.
+- Repro: op через stale handle после commit ведёт себя по-разному на бэкендах; in-flight ops могут выполниться после commit.
+- Контракт: единый V2 transaction contract.
+- Фикс: общий conformance-набор на все Tx-бэкенды. Альтернатива: задокументировать расхождения.
+- Ревью: запущено.
+
+### B7-D04 — BUG · medium
+- Локация: legacy `redis_storage.rs` remove_dialogue — `unreachable!` + индексация без проверки → паника вместо StorageError.
+- Фикс: checked parsing с `StorageError`. Ревью: запущено.
+
+### B7-D05 — BUG · medium
+- Локация: обработка путей SQLite.
+- Repro: `file:probe3?mode=memory` молча создаёт буквальный файл (проба); URI-параметры игнорируются.
+- origin/next: grep не нашёл `file:` — **неопределённо, нужна перепроверка** (ревьюер B7 разберётся по коду).
+- Фикс: проксировать `file:` в sqlx URI или громко отклонять. Влияние: ломает буквальные `file:` имена файлов (маловероятно).
+- Ревью: запущено.
+
+### B7-D06 — ARCHITECTURE · medium
+- Локация: V2 versioned store. Tombstones/поколения растут без GC/compaction — контракта жизненного цикла retention нет.
+- Фикс: ограниченное удержание + `compact()` API (additive). Альтернатива: задокументировать как принятую цену.
+- Ревью: запущено.
+
+### B7-D07 — SECURITY · medium
+- Локация: `StorageError`. Мёртвые `NotFound`/`LeaseLost`; server-detail течёт в `Backend` несогласованно.
+- Фикс: подключить или удалить варианты (удаление = breaking); единая санитизация. Ревью: запущено.
+
+### B7-D08 — BUG · low
+- Локация: `redis_v2.rs` парсинг ответов — паники на коротких массивах, тихие дефолты при ошибках чисел. Фикс: checked conversions. Ревью: запущено.
+
+### B7-D09 — ARCHITECTURE · low
+- Локация: lease expiry распределённых бэкендов — сравнение клиентских часов при skew.
+- Фикс: серверное время (`now()` БД / Redis TIME) или документирование single-clock допущения. Цена: лишний round-trip vs бесплатно.
+- Ревью: запущено.
+
+### B7-D10 — CODE_SMELL · low
+- Локация: дубли autocommit/Tx по бэкендам уже расходятся (нарушение one-owner invariant). Фикс: общий скелет поверх backend-ops трейта или conformance-набор (B7-D03). Ревью: запущено.
+
+### B7-D11 — SECURITY · low
+- Локация: InMem tokens/leases — подделываемые строковые токены, fencing с 0, семантика по бэкендам несогласована.
+- Фикс: непрозрачный тип токена, единая генерация; задокументировать границу доверия. Влияние: формат токенов может ломать сохранённые lease.
+- Ревью: запущено.
+
+### B7-D12 — CODE_SMELL · low
+- Локация: features крейта. Мёртвая legacy `sqlx`; cloudflare-фича молча no-op вне emscripten.
+- Фикс: cfg-guard/`compile_error!` вне цели; deprecate-or-remove `sqlx` алиас (удаление — breaking). Пересечение с merged #764 не оценено. Ревью: запущено.
+
+### B7-D13 — ARCHITECTURE · low
+- Локация: V2 put/serializer входы без лимитов размеров на всех бэкендах.
+- Фикс: документированный cap до записи. Влияние: ранее пропускавшиеся huge-значения начнут отклоняться.
+- Ревью: запущено.
+
+### B7-D14 — ARCHITECTURE · low
+- Локация: pool/timeout конфигурация по бэкендам неявна и расходится молча. Фикс: builder-опции с задокументированными дефолтами (additive). Ревью: запущено.
+
+### B7-D15 — BUG · low
+- Локация: тест `inmem_capabilities_are_honest` падает на bare wasm32. Фикс: cfg-gate или ассерт wasm-истины. Ревью: запущено.
+
+## B3R — пропущенное B3, найдено ревью (3)
+
+### B3R-01 — BUG · medium
+- Локация: outbound RetryAfter (`Seconds(u32)`, ~136 лет). Repro: серверный RetryAfter около u32 max морозит scope на ~136 лет без клампа. TG: `retry_after` — advisory, верхнего обещания нет; кламп — политика клиента. Фикс: документированный максимум штрафа + метрика. Ревью: найден ревьюером.
+
+### B3R-02 — SECURITY · medium
+- Локация: `bot/download.rs:63-78`. Repro: local Bot API возвращает абсолютный путь вне разрешённых корней → клиент копирует любой путь. TG: Local Bot API документирует absolute `file_path` — containment обязанность клиента. Фикс: canonicalize + prefix-check корней. Ревью: найден ревьюером.
+
+### B3R-03 — BUG · medium
+- Локация: `outbox.rs:389` heartbeat — непроверенный `Instant + renew_period`, overflow-паника. Фикс: `checked_add`/кламп периода. Ревью: найден ревьюером.
+
+## B9R — пропущенное B9, найдено ревью (8)
+
+### B9R-01 — ARCHITECTURE · medium
+- Локация: `downstream-compat.yml:22` — мутабельный `ref=main`, compile-only, `continue-on-error` прячет падения. Фикс: запинить SHA, убрать continue-on-error или сделать видимым. CI-only. Ревью: найден ревьюером; координатор подтвердил строку :22.
+
+### B9R-02 — ARCHITECTURE · medium
+- Локация: `release-package-preflight.yml` — `--list` только для 4/8 крейтов, архив не строится. Фикс: все publishable крейты из метаданных workspace + сборка архива. Ревью: найден ревьюером.
+
+### B9R-03 — SECURITY · medium
+- Локация: сохранение Rust-cache из PR без guard'а (Lake-кэш защищён: только зелёный push в `next`). Путь отравления не оценён. Фикс: аудит или ограничение save не-PR событиями. Ревью: найден ревьюером.
+
+### B9R-04 — CODE_SMELL · low
+- Нет CODEOWNERS (координатор подтвердил отсутствие); gate-скрипты исполнимы из PR. Фикс: CODEOWNERS для workflows/scripts/verification. Ревью: найден ревьюером.
+
+### B9R-05 — CODE_SMELL · low
+- Нет `timeout-minutes` в `ci.yml` (grep координатора: 0). Фикс: явные таймауты по джобам. Ревью: найден ревьюером.
+
+### B9R-06 — ARCHITECTURE · low
+- Fuzz corpus не персистится между CI-запусками. Фикс: persisted corpus artifacts по расписанию. Ревью: найден ревьюером.
+
+### B9R-07 — ARCHITECTURE · low
+- Пробелы `merge_group`/master-push покрытия. Фикс: задокументировать или добавить ноги. Ревью: найден ревьюером.
+
+### B9R-08 — ARCHITECTURE · low
+- `--each-feature` только для teloxide-core (check-only). Фикс: расширить или сузить заявленную матрицу. Ревью: найден ревьюером.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

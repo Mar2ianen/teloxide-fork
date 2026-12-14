@@ -27,7 +27,10 @@
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::{Duration, Instant},
 };
 
@@ -939,6 +942,7 @@ pub struct InMemTx {
     inner: Arc<InMemInner>,
     snapshot: Arc<Mutex<InMemSnapshot>>,
     base_generation: u64,
+    finished: Arc<AtomicBool>,
 }
 
 impl TransactionalStorage for InMemKvStorage {
@@ -956,6 +960,7 @@ impl TransactionalStorage for InMemKvStorage {
                     leases: state.leases.clone(),
                 })),
                 base_generation: state.generation,
+                finished: Arc::new(AtomicBool::new(false)),
             })
         })
     }
@@ -966,6 +971,7 @@ impl Transaction for InMemTx {
 
     fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
         Box::pin(async move {
+            self.finished.store(true, Ordering::SeqCst);
             let mut snapshot = self.snapshot.lock().unwrap();
             let mut state = self.inner.state.lock().unwrap();
             if state.generation != self.base_generation {
@@ -979,7 +985,10 @@ impl Transaction for InMemTx {
     }
 
     fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
-        Box::pin(async move { Ok(()) })
+        Box::pin(async move {
+            self.finished.store(true, Ordering::SeqCst);
+            Ok(())
+        })
     }
 }
 
@@ -992,17 +1001,25 @@ impl KvStorage for InMemTx {
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let key = key.clone();
         Box::pin(async move {
             let state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(state.entries.get(&key).and_then(|e| e.value.clone()))
         })
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         Box::pin(async move {
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             mem_put(&mut state.entries, key, value);
             Ok(())
         })
@@ -1010,9 +1027,13 @@ impl KvStorage for InMemTx {
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let key = key.clone();
         Box::pin(async move {
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             mem_remove_present(&mut state.entries, &key);
             Ok(())
         })
@@ -1024,10 +1045,14 @@ impl VersionedStorage for InMemTx {
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
             let state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(mem_observe(&state.entries, instance_id, &key))
         })
     }
@@ -1038,9 +1063,13 @@ impl VersionedStorage for InMemTx {
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         Box::pin(async move {
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(mem_insert_if_absent(&mut state.entries, instance_id, key, value))
         })
     }
@@ -1052,10 +1081,14 @@ impl VersionedStorage for InMemTx {
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(mem_replace_if_version(&mut state.entries, instance_id, &key, &expected, value))
         })
     }
@@ -1066,10 +1099,14 @@ impl VersionedStorage for InMemTx {
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(mem_remove_if_version(&mut state.entries, instance_id, &key, &expected))
         })
     }
@@ -1088,10 +1125,14 @@ impl LeaseStorage for InMemTx {
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let next_fencing = Arc::clone(&self.inner.next_fencing);
         in_mem_lease_operation(move || {
             let _ = validate_instant_ttl(ttl)?;
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(mem_acquire(&mut state.leases, &next_fencing, key, ttl))
         })
     }
@@ -1102,19 +1143,27 @@ impl LeaseStorage for InMemTx {
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
             let _ = validate_instant_ttl(ttl)?;
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(mem_renew(&mut state.leases, &lease, ttl))
         })
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
+        let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
             let mut state = snapshot.lock().unwrap();
+            if finished.load(Ordering::SeqCst) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
             Ok(mem_release(&mut state.leases, &lease))
         })
     }
@@ -1343,6 +1392,22 @@ mod tests {
         tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn tx_op_created_before_rollback_fails_after_rollback() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        // Future created before rollback must not execute against the
+        // detached snapshot after the transaction finished (audit
+        // B7-D03/F7, InMem variant).
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        tx.rollback().await.unwrap();
+        assert!(pending.await.is_err(), "op future created before rollback must fail after it");
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
     }
 
     #[tokio::test]

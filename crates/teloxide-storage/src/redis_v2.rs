@@ -122,6 +122,24 @@ fn lua_bytes(value: &redis::Value) -> Option<Vec<u8>> {
     }
 }
 
+/// Malformed Lua replies are backend errors, never panics or silent
+/// defaults (audit B7-D08): a short array or unparseable field must not
+/// be read as a version/fencing of 0.
+fn malformed_reply() -> StorageError {
+    StorageError::Backend(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "malformed Redis Lua reply",
+    )))
+}
+
+fn outcome_int(outcome: &[redis::Value], idx: usize) -> Result<i64, StorageError> {
+    outcome.get(idx).and_then(lua_int).ok_or_else(malformed_reply)
+}
+
+fn outcome_bytes(outcome: &[redis::Value], idx: usize) -> Result<Vec<u8>, StorageError> {
+    outcome.get(idx).and_then(lua_bytes).ok_or_else(malformed_reply)
+}
+
 impl RedisKvStorage {
     /// Connects to Redis at `url` (single node; cluster is not supported).
     /// The pool is created lazily by deadpool; connectivity is proven on
@@ -164,13 +182,15 @@ impl RedisKvStorage {
         key: &ScopedKey,
         current: Option<&redis::Value>,
         version: Option<&redis::Value>,
-    ) -> ConditionalOutcome {
+    ) -> Result<ConditionalOutcome, StorageError> {
         let current = match (current, version) {
-            (Some(value), Some(version)) => lua_bytes(value)
-                .map(|value| (value, Self::version_for(key, lua_int(version).unwrap_or(0)))),
+            (Some(value), Some(version)) => {
+                let version = Self::version_for(key, lua_int(version).ok_or_else(malformed_reply)?);
+                lua_bytes(value).map(|value| (value, version))
+            }
             _ => None,
         };
-        ConditionalOutcome::Changed { current }
+        Ok(ConditionalOutcome::Changed { current })
     }
 }
 
@@ -247,12 +267,12 @@ impl VersionedStorage for RedisKvStorage {
         let this = self.clone_handle();
         Box::pin(async move {
             let outcome = this.eval(LUA_INSERT_IF_ABSENT, encode("v", &key), &[value]).await?;
-            let inserted = lua_int(&outcome[0]).unwrap_or(0);
+            let inserted = outcome_int(&outcome, 0)?;
             if inserted == 1 {
                 return Ok(InsertOutcome::Inserted);
             }
-            let existing = lua_bytes(&outcome[1]).unwrap_or_default();
-            let version = lua_int(&outcome[2]).unwrap_or(0);
+            let existing = outcome_bytes(&outcome, 1)?;
+            let version = outcome_int(&outcome, 2)?;
             Ok(InsertOutcome::Existing {
                 value: existing,
                 version: Self::version_for(&key, version),
@@ -285,10 +305,10 @@ impl VersionedStorage for RedisKvStorage {
                     &[expected_counter.to_string().into_bytes(), value],
                 )
                 .await?;
-            if lua_int(&outcome[0]) == Some(1) {
+            if outcome_int(&outcome, 0)? == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            Ok(Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2)))
+            Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2))
         })
     }
 
@@ -315,10 +335,10 @@ impl VersionedStorage for RedisKvStorage {
                     &[expected_counter.to_string().into_bytes()],
                 )
                 .await?;
-            if lua_int(&outcome[0]) == Some(1) {
+            if outcome_int(&outcome, 0)? == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            Ok(Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2)))
+            Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2))
         })
     }
 }
@@ -343,7 +363,7 @@ impl LeaseStorage for RedisKvStorage {
                     &[now.to_string().into_bytes(), deadline.to_string().into_bytes()],
                 )
                 .await?;
-            let fencing = lua_int(&outcome[0]).unwrap_or(0);
+            let fencing = outcome_int(&outcome, 0)?;
             let lease = (fencing > 0)
                 .then(|| Lease::from_parts(key.clone(), fencing as u64, instant_deadline));
             Ok(lease)
@@ -370,7 +390,7 @@ impl LeaseStorage for RedisKvStorage {
                     ],
                 )
                 .await?;
-            Ok(lua_int(&outcome[0]) == Some(1))
+            Ok(outcome_int(&outcome, 0)? == 1)
         })
     }
 
@@ -385,7 +405,7 @@ impl LeaseStorage for RedisKvStorage {
                     &[lease.fencing_token().to_string().into_bytes()],
                 )
                 .await?;
-            Ok(lua_int(&outcome[0]) == Some(1))
+            Ok(outcome_int(&outcome, 0)? == 1)
         })
     }
 }

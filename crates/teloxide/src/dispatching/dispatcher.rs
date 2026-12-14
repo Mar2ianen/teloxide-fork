@@ -109,8 +109,11 @@ where
     /// termination of a worker task; an update that could not be delivered
     /// to any worker; a malformed or unparsable update dropped before
     /// routing; and a distribution-function panic that made an update
-    /// unroutable (audit B5-D06). Dropped-update events carry only the
-    /// update id and size/field counts, never the payload. Abnormal
+    /// unroutable (audit B5-D06). Malformed/error drop events carry only
+    /// the update id and size/field counts, never the payload; note the
+    /// undeliverable-update event carries the full `Update` (for handler
+    /// inspection/recovery), so a logging handler must not dump it
+    /// verbatim (audit B5-D05 residual). Abnormal
     /// worker terminations observed during shutdown are only logged.
     ///
     /// The handler itself is invoked from a panic-safe boundary: a panic

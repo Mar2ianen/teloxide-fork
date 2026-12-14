@@ -46,27 +46,43 @@ fn decode_override_type(value: &Value) -> Result<Type, String> {
     serde_json::from_value(value.clone()).map_err(|error| error.to_string())
 }
 
-fn dom_base(ty: &Value) -> Type {
+/// Lowers one IR type descriptor. Unknown kinds, missing reference
+/// names and missing array items are hard errors (audit B4-D10):
+/// silently defaulting to `String`/`RawTy("?")` hid malformed IR
+/// behind later, weaker gates.
+fn dom_base(ty: &Value) -> Result<Type, String> {
     match ty.get("kind").and_then(Value::as_str) {
-        Some("integer") => Type::i64,
-        Some("string") => Type::String,
-        Some("float") => Type::f64,
+        Some("integer") => Ok(Type::i64),
+        Some("string") => Ok(Type::String),
+        Some("float") => Ok(Type::f64),
         Some("bool") => {
             if ty.get("const") == Some(&Value::Bool(true)) {
-                Type::True
+                Ok(Type::True)
             } else {
-                Type::bool
+                Ok(Type::bool)
             }
         }
-        Some("reference") => Type::RawTy(ty["name"].as_str().unwrap_or("?").to_string()),
-        Some("array") => Type::ArrayOf(Box::new(dom_base(&ty["items"]))),
+        Some("reference") => ty
+            .get("name")
+            .and_then(Value::as_str)
+            .map(|name| Type::RawTy(name.to_owned()))
+            .ok_or_else(|| "IR reference type without a name".to_owned()),
+        Some("array") => {
+            let items = ty.get("items").ok_or_else(|| "IR array type without items".to_owned())?;
+            Ok(Type::ArrayOf(Box::new(dom_base(items)?)))
+        }
         // Unions need an override (Recipient/ReplyMarkup/UserId…);
         // without one, fall back to the first alternative and let the
         // pinned diff surface it.
         Some("or") => {
-            ty["items"].as_array().and_then(|a| a.first()).map(dom_base).unwrap_or(Type::String)
+            let first = ty
+                .get("items")
+                .and_then(Value::as_array)
+                .and_then(|a| a.first())
+                .ok_or_else(|| "IR union type without alternatives".to_owned())?;
+            dom_base(first)
         }
-        _ => Type::String,
+        other => Err(format!("unknown IR type kind {other:?}")),
     }
 }
 
@@ -281,11 +297,10 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
         let name = method["name"].as_str().unwrap_or("?").to_string();
         let ov = ov_methods.get(&name).cloned().unwrap_or(Value::Null);
 
-        let return_ty = ov
-            .get("return_ty")
-            .map(decode_override_type)
-            .transpose()?
-            .unwrap_or_else(|| dom_base(&method["return_type"]));
+        let return_ty = match ov.get("return_ty").map(decode_override_type).transpose()? {
+            Some(return_ty) => return_ty,
+            None => dom_base(&method["return_type"])?,
+        };
 
         let dest_ov = overrides["destination_overrides"].get(&name).cloned().unwrap_or(Value::Null);
         let drop_params: std::collections::BTreeSet<String> = dest_ov["drop"]
@@ -309,14 +324,17 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
             // time. Applying it here would double-apply (Url/DateTime
             // assertion in patch_types). The patch_ty table stays in
             // schema_overrides.json as provenance for the 11 entries.
-            let ty = ty.unwrap_or_else(|| {
-                let base = dom_base(&arg["type"]);
-                if required {
-                    base
-                } else {
-                    Type::Option(Box::new(base))
+            let ty = match ty {
+                Some(ty) => ty,
+                None => {
+                    let base = dom_base(&arg["type"])?;
+                    if required {
+                        base
+                    } else {
+                        Type::Option(Box::new(base))
+                    }
                 }
-            });
+            };
             let descr = ov["sibling"]
                 .as_str()
                 .and_then(|sib| sibling_descr.get(sib))

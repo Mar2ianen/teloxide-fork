@@ -171,7 +171,7 @@ pub fn min_prefix<'a>(l: &'a str, r: &str) -> &'a str {
     l.char_indices()
         .zip(r.chars())
         .find(|((_, l), r)| l != r)
-        .map(|((i, _), _)| &l[..=i])
+        .map(|((i, c), _)| &l[..i + c.len_utf8()])
         .unwrap_or_else(|| if l.len() > r.len() { &l[..r.len()] } else { l })
 }
 
@@ -190,6 +190,14 @@ mod min_prefix_tests {
     fn differing_names_include_first_difference() {
         assert_eq!(min_prefix("abc", "abd"), "abc");
         assert_eq!(min_prefix("business_connection_id", "business_id"), "business_c");
+    }
+
+    #[test]
+    fn multibyte_differing_char() {
+        // Differing multibyte char: slice must include the full char
+        // (review note N1 — `&l[..=i]` panicked on char boundaries).
+        assert_eq!(min_prefix("aéx", "aéy"), "aéx");
+        assert_eq!(min_prefix("école", "écolex"), "école");
     }
 
     #[test]

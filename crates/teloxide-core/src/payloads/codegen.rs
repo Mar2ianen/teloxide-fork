@@ -1,7 +1,7 @@
 // waffle: efficiency is not important here, and I don't want to rewrite this
 #![allow(clippy::format_collect)]
 
-use std::{borrow::Borrow, collections::HashSet, ops::Deref};
+use std::{borrow::Borrow, collections::BTreeSet, ops::Deref};
 
 use itertools::Itertools;
 
@@ -1516,8 +1516,10 @@ fn uses(method: &Method) -> String {
         }
     }
 
-    let mut crate_uses = HashSet::new();
-    let mut external_uses = HashSet::new();
+    // BTreeSet: pre-format output is already canonical, so generation
+    // determinism does not ride on rustfmt import reordering (B4-D07).
+    let mut crate_uses = BTreeSet::new();
+    let mut external_uses = BTreeSet::new();
 
     external_uses.insert(String::from("use serde::Serialize;"));
 

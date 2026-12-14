@@ -4,9 +4,8 @@
 
 1. Official [Bot API documentation](https://core.telegram.org/bots/api) and [changelog](https://core.telegram.org/bots/api-changelog), using a frozen snapshot for the exact target version.
 2. Archived documentation snapshot for that version.
-3. `crates/teloxide-core/schema.ron` (method codegen source).
-4. `crates/teloxide-core/custom_v2.json` (local consistency mirror).
-5. Generated Rust files.
+3. Canonical JSON IR `crates/teloxide-core/src/codegen/bot_api_ir.json`, reproduced byte-for-byte by the DOM lane in `tools/bot-api-dom/` from the frozen HTML snapshot, plus `crates/teloxide-core/src/codegen/schema_overrides.json`. (The legacy `schema.ron` input no longer exists; `custom_v2.json` survives only as a historical snapshot under `tools/bot-api-dom/legacy/` for pinned drift comparisons.)
+4. Generated Rust files (produced by the `#[cfg(test)]` generators in `crates/teloxide-core/src/codegen/`; check-only by default).
 
 The local mirrors may agree and both be wrong. Do not claim full API coverage without independent external audit. Do not use a newer live schema as the sole authority for an older target. Current API and package versions come from actual release tags/manifests, not stale prose.
 

@@ -1546,7 +1546,7 @@ impl SchedulerState {
             .collect();
         for window in expired {
             let mut remove = false;
-            let head = {
+            let (head, expired_owner) = {
                 let Some(reservation) = self.reservations.get_mut(&window) else { continue };
                 // drop parked references that no longer point at a live
                 // job; a lane reference stays valid as long as the lane
@@ -1558,7 +1558,7 @@ impl SchedulerState {
                     reservation.queue.pop_front();
                     reservation.stale = reservation.stale.saturating_sub(1);
                 }
-                match reservation.queue.pop_front() {
+                let popped = match reservation.queue.pop_front() {
                     Some(reference) => {
                         if let CandidateRef::Job(job_id) = reference {
                             if let Some(job) = self.jobs.get_mut(&job_id) {
@@ -1571,10 +1571,33 @@ impl SchedulerState {
                         remove = true;
                         None
                     }
-                }
+                };
+                (popped, reservation.owner)
             };
             if remove {
                 self.reservations.remove(&window);
+                // Hunt invariant (wide-alphabet driver): dropping the
+                // forward reservation must clear the owner's backlink.
+                // Otherwise the dangling backlink outlives the FWD
+                // entry and diverges as soon as another candidate
+                // legitimately becomes the window's owner.
+                let owner_job = match expired_owner {
+                    Some(CandidateRef::Job(id)) => Some(id),
+                    Some(CandidateRef::Lane(lane)) => self.lanes.get(&lane).and_then(|state| {
+                        state
+                            .pending
+                            .iter()
+                            .find_map(|&(_, id)| self.jobs.contains_key(&id).then_some(id))
+                    }),
+                    None => None,
+                };
+                if let Some(job_id) = owner_job {
+                    if let Some(job) = self.jobs.get_mut(&job_id) {
+                        if job.reservation_owner.as_ref() == Some(&window) {
+                            job.reservation_owner = None;
+                        }
+                    }
+                }
             } else if let Some(reference) = head {
                 let job = match reference {
                     CandidateRef::Job(job) => Some(job),
@@ -2196,16 +2219,29 @@ impl SchedulerState {
             // successor's reservation_owner is None and the hold
             // strands until expiry.
             if let Some(owned_window) = &job.reservation_owner {
-                // Resolve the first LIVE pending successor (cancelled
-                // entries drain lazily and must not absorb the transfer).
-                let successor = lane_state
-                    .pending
-                    .iter()
-                    .find_map(|&(_, succ)| self.jobs.contains_key(&succ).then_some(succ));
-                if let Some(successor) = successor {
-                    if successor != candidate.job {
-                        if let Some(succ) = self.jobs.get_mut(&successor) {
-                            succ.reservation_owner = Some(owned_window.clone());
+                // Transfer only while the forward reservation still
+                // exists and names this lane as owner. Promotion may
+                // already have dropped an expired empty-queue entry
+                // (clearing this job's backlink there); transferring a
+                // dangling backlink to the successor would diverge
+                // from the FWD owner once another candidate takes the
+                // window (wide-alphabet invariant driver).
+                let fwd_matches = self
+                    .reservations
+                    .get(owned_window)
+                    .is_some_and(|reservation| reservation.owner == Some(CandidateRef::Lane(lane)));
+                if fwd_matches {
+                    // Resolve the first LIVE pending successor (cancelled
+                    // entries drain lazily and must not absorb the transfer).
+                    let successor = lane_state
+                        .pending
+                        .iter()
+                        .find_map(|&(_, succ)| self.jobs.contains_key(&succ).then_some(succ));
+                    if let Some(successor) = successor {
+                        if successor != candidate.job {
+                            if let Some(succ) = self.jobs.get_mut(&successor) {
+                                succ.reservation_owner = Some(owned_window.clone());
+                            }
                         }
                     }
                 }
@@ -7169,7 +7205,6 @@ mod tests {
             aging(),
         );
         let t0 = base();
-        let t1 = t0 + Duration::from_secs(61);
         let lane_key = OutboundLaneKey(7);
         let lane_meta = || meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL);
 
@@ -7186,17 +7221,115 @@ mod tests {
         // its pending entry is drained lazily.
         s.cancel(b, t0);
 
-        assert_eq!(jobs(&s.grant_ready(t1)), vec![a]);
-        s.complete(a, OutboundCompletion::Success, t1, t1);
+        // Grant A via a refund of X while the Global reservation is
+        // still active (an expiry-time grant would first drop the
+        // empty-queue FWD entry and correctly skip the transfer).
+        s.complete(x, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        assert_eq!(
+            s.reservations[&window].owner,
+            Some(CandidateRef::Lane(lane_key)),
+            "reservation must still be live at transfer time"
+        );
 
         // C is the live successor: grant-time transfer must have
         // skipped dead B and landed on C, so cancelling C before
         // re-block releases the reservation.
         assert_eq!(s.jobs[&c].reservation_owner.as_ref(), Some(&window));
-        s.cancel(c, t1);
+        s.cancel(c, t0);
         assert!(
             !s.reservations.contains_key(&window),
             "cancelled live successor must release the reservation"
+        );
+    }
+
+    #[test]
+    fn expired_reservation_promotion_clears_lane_successor_backlink() {
+        // Wide-alphabet hunt (seed 42 minimized): a lane successor
+        // inherits the Global backlink at head-grant time while the
+        // FWD reservation is active; when that reservation later
+        // expires with an empty queue, promotion drops the FWD entry
+        // and must clear the successor's backlink. Pre-fix it dangled
+        // and diverged as soon as another candidate became owner.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(10))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let t1 = t0 + Duration::from_secs(11);
+        let lane_key = OutboundLaneKey(7);
+        let lane_meta = || meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL);
+        let window = WindowRef::Global;
+
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let p = ordered_fifo(&mut s, lane_meta(), t0);
+        let succ = ordered_fifo(&mut s, lane_meta(), t0);
+        assert!(s.grant_ready(t0).is_empty()); // P(lane) reserves Global
+        assert_eq!(s.jobs[&p].reservation_owner.as_ref(), Some(&window));
+
+        // Refund grants P while the reservation is active: the live
+        // successor inherits the backlink (FWD owner stays Lane).
+        s.complete(x, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![p]);
+        assert_eq!(s.jobs[&succ].reservation_owner.as_ref(), Some(&window));
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Lane(lane_key)));
+
+        // Reservation expires with an empty queue and is dropped by
+        // promotion; the successor's backlink must be cleared with it.
+        assert!(s.grant_ready(t1).is_empty());
+        assert!(!s.reservations.contains_key(&window));
+        assert_eq!(
+            s.jobs[&succ].reservation_owner, None,
+            "expired FWD entry must not leave a dangling successor backlink"
+        );
+
+        // A later owner of the same window must not resurrect the
+        // stale backlink: Y consumes the freed window, B reserves it.
+        let y = fifo(&mut s, global(OutboundPriority::NORMAL), t1);
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![y]);
+        let b = fifo(&mut s, global(OutboundPriority::NORMAL), t1);
+        assert!(s.grant_ready(t1).is_empty());
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Job(b)));
+        assert_eq!(s.jobs[&succ].reservation_owner, None);
+    }
+
+    #[test]
+    fn grant_transfer_skips_successor_when_forward_reservation_gone() {
+        // Guard pin: grant-time lane transfer must not resurrect a
+        // backlink when the FWD reservation no longer exists/names
+        // this lane (white-box removal simulates a promotion drop
+        // that did not clear the granted head's backlink).
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let lane_meta = || meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL);
+        let window = WindowRef::Global;
+
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let p = ordered_fifo(&mut s, lane_meta(), t0);
+        let succ = ordered_fifo(&mut s, lane_meta(), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(s.jobs[&p].reservation_owner.as_ref(), Some(&window));
+
+        s.reservations.remove(&window);
+        let _ = x;
+        // At expiry P is promoted from the blocked heap and grants;
+        // the missing FWD entry must suppress the transfer.
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(61))), vec![p]);
+        assert_eq!(
+            s.jobs[&succ].reservation_owner, None,
+            "transfer must not resurrect a dangling backlink without a FWD entry"
         );
     }
 
@@ -7508,6 +7641,256 @@ mod tests {
             assert!(pending_ids.is_empty(), "eventual_grant violated (seed {seed})");
         }
         for seed in [1u64, 7, 42, 0x5eed, 0xdead_beef] {
+            drive(seed);
+        }
+    }
+
+    /// Randomized ownership-invariant driver (hunt expansion of the
+    /// wide liveness driver): seeded alphabet including lane
+    /// enqueues (Ordered/Bounded), coalesce supersede
+    /// (ReplacePending), all completion kinds, cancels of random
+    /// pending jobs, and set_limits toggles. After every op the
+    /// FWD/BACK reservation-owner pairing, parked_in membership,
+    /// queue dedup, and dead-entry stale accounting invariants are
+    /// asserted. Deterministic seeds; failures panic with the seed,
+    /// step, and recent op history for minimization.
+    #[test]
+    fn randomized_ownership_invariants_wide_alphabet() {
+        fn check(s: &SchedulerState, ctx: &str) {
+            // I1 BACK->FWD: a job's reservation_owner backlink must
+            // match the reservation's forward owner reference, and the
+            // reservation must exist: promotion clears the backlink when
+            // it drops an expired entry, and grant-time lane transfer
+            // only lands while the FWD entry still names the lane.
+            for (job_id, job) in &s.jobs {
+                if let Some(window) = &job.reservation_owner {
+                    let expected = match job.meta.lane {
+                        Some(lane) => CandidateRef::Lane(lane),
+                        None => CandidateRef::Job(*job_id),
+                    };
+                    assert_eq!(
+                        s.reservations.get(window).and_then(|r| r.owner),
+                        Some(expected),
+                        "I1 BACK->FWD violated for {job_id:?} at {window:?}: {ctx}"
+                    );
+                }
+                // I2 PARKED: parked_in implies queue membership.
+                if let Some(window) = &job.parked_in {
+                    assert!(
+                        s.reservations
+                            .get(window)
+                            .is_some_and(|r| { r.queue.contains(&CandidateRef::Job(*job_id)) }),
+                        "I2 PARKED violated for {job_id:?} at {window:?}: {ctx}"
+                    );
+                }
+            }
+            // I3 dedup + I4 dead Job entries accounted by stale.
+            for (window, reservation) in &s.reservations {
+                let mut seen: Vec<CandidateRef> = Vec::new();
+                let mut dead = 0usize;
+                for reference in &reservation.queue {
+                    assert!(
+                        !seen.contains(reference),
+                        "I3 duplicate queue entry {reference:?} at {window:?}: {ctx}"
+                    );
+                    seen.push(*reference);
+                    if let CandidateRef::Job(id) = reference {
+                        if !s.jobs.contains_key(id) {
+                            dead += 1;
+                        }
+                    }
+                }
+                assert!(
+                    dead <= reservation.stale,
+                    "I4 dead Job entries {dead} exceed stale {} at {window:?}: {ctx}",
+                    reservation.stale
+                );
+                // I1 FWD->BACK: a live reservation owner must be
+                // reachable via its head job's backlink, otherwise
+                // cancelling that head cannot release the hold.
+                // Dead/granted owners are exempt: their entries are
+                // reclaimed lazily at promotion/rearm.
+                match reservation.owner {
+                    Some(CandidateRef::Job(id)) => {
+                        if let Some(job) = s.jobs.get(&id) {
+                            assert_eq!(
+                                job.reservation_owner.as_ref(),
+                                Some(window),
+                                "I1 FWD->BACK violated for job owner {id:?} at {window:?}: {ctx}"
+                            );
+                        }
+                    }
+                    Some(CandidateRef::Lane(lane)) => {
+                        let head = s.lanes.get(&lane).and_then(|state| {
+                            state
+                                .pending
+                                .iter()
+                                .find_map(|&(_, id)| s.jobs.get(&id).map(|job| (id, job)))
+                        });
+                        if let Some((id, job)) = head {
+                            assert_eq!(
+                                job.reservation_owner.as_ref(),
+                                Some(window),
+                                "I1 FWD->BACK violated for lane owner {lane:?} head {id:?} at \
+                                 {window:?}: {ctx}"
+                            );
+                        }
+                    }
+                    None => {}
+                }
+            }
+        }
+
+        fn drive(seed: u64) {
+            let limits_a = OutboundLimits {
+                global: vec![WindowLimit::new(2, Duration::from_secs(10))],
+                chat: vec![WindowLimit::new(2, Duration::from_secs(10))],
+            };
+            let limits_b = OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(10))],
+                chat: vec![WindowLimit::new(1, Duration::from_secs(5))],
+            };
+            let mut s = scheduler(limits_a.clone(), aging());
+            let mut state = seed | 1;
+            let mut rand = move || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            };
+            let mut now = base();
+            let mut pending_ids: Vec<JobId> = Vec::new();
+            let mut in_flight: Vec<JobId> = Vec::new();
+            let mut history: Vec<String> = Vec::new();
+            let mut limits_b_active = false;
+
+            for step in 0..300u64 {
+                let op = rand() % 100;
+                let desc = match op {
+                    0..=44 if pending_ids.len() < 48 => {
+                        let scope = match rand() % 3 {
+                            0 => OutboundScope::Global,
+                            1 => OutboundScope::Chat(OutboundChatKey::id(1)),
+                            _ => OutboundScope::Chat(OutboundChatKey::id(2)),
+                        };
+                        let lane = match rand() % 4 {
+                            0 => None,
+                            1 => Some(OutboundLaneKey(7)),
+                            2 => Some(OutboundLaneKey(9)),
+                            _ => None,
+                        };
+                        let priority = if rand() % 4 == 0 {
+                            OutboundPriority::CRITICAL
+                        } else {
+                            OutboundPriority::NORMAL
+                        };
+                        let mut m = meta(scope, lane, priority);
+                        m.weight = NonZeroU32::new(1 + (rand() % 2) as u32).unwrap();
+                        let is_replace = rand() % 5 == 0;
+                        let result = if let Some(lane_key) = lane {
+                            let mode = if lane_key == OutboundLaneKey(9) {
+                                OutboundLaneMode::BoundedOrderedStart(
+                                    std::num::NonZeroUsize::new(2).unwrap(),
+                                )
+                            } else {
+                                OutboundLaneMode::OrderedStart
+                            };
+                            let emode = if is_replace {
+                                OutboundEnqueueMode::ReplacePending { user_key: rand() % 3 }
+                            } else {
+                                OutboundEnqueueMode::Fifo
+                            };
+                            s.enqueue_with_lane_mode(m, mode, emode, usize::MAX, None, now)
+                        } else if is_replace {
+                            s.enqueue(
+                                m,
+                                OutboundEnqueueMode::ReplacePending { user_key: rand() % 3 },
+                                usize::MAX,
+                                None,
+                                now,
+                            )
+                        } else {
+                            s.enqueue(m, OutboundEnqueueMode::Fifo, usize::MAX, None, now)
+                        };
+                        match result {
+                            Ok(outcome) => {
+                                if let Some(old) = outcome.superseded {
+                                    pending_ids.retain(|p| *p != old);
+                                }
+                                pending_ids.push(outcome.job);
+                                format!(
+                                    "enqueue job={:?} lane={lane:?} replace={is_replace}",
+                                    outcome.job
+                                )
+                            }
+                            Err(e) => format!("enqueue rejected {e:?}"),
+                        }
+                    }
+                    45..=59 if !in_flight.is_empty() => {
+                        let idx = (rand() as usize) % in_flight.len();
+                        let job = in_flight.swap_remove(idx);
+                        let (label, completion) = match rand() % 4 {
+                            0 => ("Success", OutboundCompletion::Success),
+                            1 => ("NoRequest", OutboundCompletion::NoRequest),
+                            2 => ("Failed", OutboundCompletion::Failed),
+                            _ => (
+                                "RetryAfter",
+                                OutboundCompletion::RetryAfter {
+                                    scope: OutboundScope::Global,
+                                    duration: Duration::from_secs(5),
+                                },
+                            ),
+                        };
+                        s.complete(job, completion, now, now);
+                        format!("complete {label} job={job:?}")
+                    }
+                    60..=74 if !pending_ids.is_empty() => {
+                        let idx = (rand() as usize) % pending_ids.len();
+                        let job = pending_ids.swap_remove(idx);
+                        s.cancel(job, now);
+                        format!("cancel job={job:?}")
+                    }
+                    75..=79 => {
+                        let next = if limits_b_active { &limits_a } else { &limits_b };
+                        match s.set_limits(next.clone(), now) {
+                            Ok(()) => {
+                                limits_b_active = !limits_b_active;
+                                format!("set_limits b={limits_b_active}")
+                            }
+                            Err(e) => format!("set_limits rejected {e:?}"),
+                        }
+                    }
+                    _ => {
+                        let secs = 1 + (rand() % 15);
+                        now += Duration::from_secs(secs);
+                        format!("advance +{secs}s")
+                    }
+                };
+                history.push(format!("step{step}: {desc}"));
+                // Actor-shaped grant loop.
+                let mut ticks = 0usize;
+                loop {
+                    let grants = s.grant_ready(now);
+                    for g in &grants {
+                        pending_ids.retain(|p| *p != g.job);
+                        in_flight.push(g.job);
+                    }
+                    if s.next_deadline(now) == SchedulerWakeup::Immediate {
+                        ticks += 1;
+                        assert!(ticks < 32, "immediate_terminates violated (seed {seed})");
+                    } else {
+                        break;
+                    }
+                }
+                let from = history.len().saturating_sub(25);
+                let ctx = format!(
+                    "seed={seed} step={step} recent={:?}",
+                    &history[from.min(history.len())..]
+                );
+                check(&s, &ctx);
+            }
+        }
+        for seed in [1u64, 7, 42, 0x5eed, 0xdead_beef, 0xc0ffee] {
             drive(seed);
         }
     }

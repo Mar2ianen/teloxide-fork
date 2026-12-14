@@ -378,13 +378,13 @@ impl OutboundQueueHandle {
         correlation_id: Option<OutboundCorrelationId>,
     ) -> OutboundAcquire {
         OutboundAcquire {
-            inner: AcquireInner::Enqueuing(self.enqueue_inner(
+            inner: AcquireInner::Enqueuing(Box::new(self.enqueue_inner(
                 metadata,
                 lane,
                 lane_mode,
                 mode,
                 correlation_id,
-            )),
+            ))),
         }
     }
 
@@ -786,8 +786,8 @@ pub struct OutboundAcquire {
 }
 
 enum AcquireInner {
-    Enqueuing(OutboundEnqueue),
-    Waiting(OutboundGrant),
+    Enqueuing(Box<OutboundEnqueue>),
+    Waiting(Box<OutboundGrant>),
     Done,
 }
 
@@ -801,14 +801,20 @@ impl Future for OutboundAcquire {
         let inner = std::mem::replace(&mut this.inner, AcquireInner::Done);
         match inner {
             AcquireInner::Enqueuing(mut enqueue) => match enqueue.poll_unpin(cx) {
-                Poll::Ready(Ok(grant)) => poll_grant(cx, &mut this.inner, grant),
+                Poll::Ready(Ok(grant)) => poll_new_grant(cx, &mut this.inner, grant),
                 Poll::Ready(Err(error)) => Poll::Ready(Err(error)),
                 Poll::Pending => {
                     this.inner = AcquireInner::Enqueuing(enqueue);
                     Poll::Pending
                 }
             },
-            AcquireInner::Waiting(grant) => poll_grant(cx, &mut this.inner, grant),
+            AcquireInner::Waiting(mut grant) => {
+                let result = grant.poll_unpin(cx);
+                if result.is_pending() {
+                    this.inner = AcquireInner::Waiting(grant);
+                }
+                result
+            }
             AcquireInner::Done => panic!("polled an outbound acquire after completion"),
         }
     }
@@ -817,8 +823,9 @@ impl Future for OutboundAcquire {
 /// Polls a grant that may have been delivered in the SAME poll as the
 /// acceptance (the actor runs enqueue and admission in one loop
 /// iteration): the combined acquire resolves without an extra caller
-/// poll. A pending grant is parked back in the acquire state.
-fn poll_grant(
+/// poll. Allocate a waiting box only if this first poll is pending;
+/// later polls reuse that box.
+fn poll_new_grant(
     cx: &mut Context<'_>,
     inner: &mut AcquireInner,
     mut grant: OutboundGrant,
@@ -826,7 +833,7 @@ fn poll_grant(
     match grant.poll_unpin(cx) {
         Poll::Ready(result) => Poll::Ready(result),
         Poll::Pending => {
-            *inner = AcquireInner::Waiting(grant);
+            *inner = AcquireInner::Waiting(Box::new(grant));
             Poll::Pending
         }
     }
@@ -1635,6 +1642,40 @@ mod tests {
         let permit = handle.acquire(metadata(OutboundPriority::NORMAL));
         let permit = tokio::time::timeout(Duration::from_secs(1), permit).await.unwrap().unwrap();
         permit.complete(OutboundCompletion::Success);
+    }
+
+    #[test]
+    fn pending_acquire_reuses_its_grant_box_until_completion() {
+        let (queue, _actor) = OutboundQueue::new(settings()).unwrap();
+        let (result, granted) = oneshot::channel();
+        let mut acquire = OutboundAcquire {
+            inner: AcquireInner::Waiting(Box::new(OutboundGrant {
+                handle: queue.into_handle(),
+                token: 0,
+                token_state: Arc::new(AtomicU8::new(TOKEN_ACCEPTED)),
+                granted,
+                resolved: false,
+            })),
+        };
+        let address = match &acquire.inner {
+            AcquireInner::Waiting(grant) => std::ptr::from_ref(&**grant),
+            _ => unreachable!(),
+        };
+        let mut context = Context::from_waker(std::task::Waker::noop());
+        for _ in 0..64 {
+            assert!(Pin::new(&mut acquire).poll(&mut context).is_pending());
+            let AcquireInner::Waiting(grant) = &acquire.inner else {
+                panic!("pending acquire lost its waiting state");
+            };
+            assert_eq!(std::ptr::from_ref(&**grant), address);
+        }
+
+        assert!(result.send(AcquireResult::Closed).is_ok());
+        assert!(matches!(
+            Pin::new(&mut acquire).poll(&mut context),
+            Poll::Ready(Err(OutboundAcquireError::Closed))
+        ));
+        assert!(matches!(acquire.inner, AcquireInner::Done));
     }
 
     #[tokio::test(start_paused = true)]

@@ -10,6 +10,9 @@ on:
       - "crates/teloxide/Cargo.toml"
       - "crates/teloxide-core/Cargo.toml"
       - "crates/teloxide-core/src/types/**"
+      # Audit B9-D03: the job differentially tests Renderer output;
+      # renderer-only changes must not skip it.
+      - "crates/teloxide-renderer/**"
       - "Cargo.lock"
       - "Cargo.toml"
   push:
@@ -21,6 +24,7 @@ on:
       - "crates/teloxide/Cargo.toml"
       - "crates/teloxide-core/Cargo.toml"
       - "crates/teloxide-core/src/types/**"
+      - "crates/teloxide-renderer/**"
       - "Cargo.lock"
       - "Cargo.toml"
   workflow_dispatch:

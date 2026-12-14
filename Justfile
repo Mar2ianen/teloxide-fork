@@ -19,7 +19,8 @@ test:
 docs:
     cargo docs
 
-# Run all checks we do in CI (lint + test + docs)
+# Run local lint + test + docs (subset of CI: no formal gate, no
+# --locked feature-matrix legs, no service-backed tests)
 ci:
     just lint
     just test

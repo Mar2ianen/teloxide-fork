@@ -168,9 +168,15 @@ standalone input object. Lossless Rich decoding through serde-buffered
 The Aeneas extraction harness is an isolated Cargo workspace. It imports the
 production UTF-16 lookup, actor-wire, and message-dispatch policy helpers
 through source symlinks and keeps Lean/Charon/Aeneas dependencies out of normal
-Teloxide builds. Its six reviewed refinements cover UTF-16 offset/range lookup,
-actor-shape and wire-key selection, discriminator classification, and message
-field ownership. The Serde/parser boundary itself remains outside the proof:
+Teloxide builds. Its reviewed refinements — enumerated, with their source
+items and proof statuses, in `verification/utf16/expected-obligations.toml`
+(counts there are the source of truth and are checked against the lock by
+`check_utf16_obligations.py`; audit B9-D09) — cover UTF-16 offset/range
+lookup, actor-shape and wire-key selection, discriminator classification,
+and message field ownership. The obligation list includes a few
+constant-equality obligations (e.g. the `pre_close` and
+`custom_emoji_open` byte-string identities), which are proved by
+definition unfolding; read total proved counts accordingly (audit B9-D13). The Serde/parser boundary itself remains outside the proof:
 the source-linked C04 proof covers the pure message-policy helpers (including
 discriminator selection and variant field ownership), but not `Update`/`Message`
 deserialization, `UpdateId`, duplicate-key rejection, or quarantine persistence.
@@ -283,12 +289,16 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The kernel audit covers 58 public UTF-16, actor-wire,
-  and message-policy declarations plus 14 private helpers used transitively
-  by the refinements. The UTF-16 subset includes 34 public theorems and four of
-  those private helpers. The reviewed standard-kernel axiom set is exactly
-  `Classical.choice`, `Quot.sound`, and `propext`. The extraction lock records
-  all six Aeneas refinement theorem dependencies.
+  specification level. The kernel audit covers the public UTF-16, actor-wire,
+  and message-policy declarations plus the private helpers used transitively
+  by the refinements; exact counts are recorded in
+  `verification/utf16/lean-rust.lock`,
+  `verification/utf16/expected-obligations.toml`, and
+  `verification/utf16/expected-lean-axioms.toml` and are cross-checked by
+  `check_utf16_obligations.py` / `check_utf16_lean_axioms.py` in the formal
+  gate, so this document does not restate numbers that drift (audit
+  B9-D09). The reviewed standard-kernel axiom set is exactly
+  `Classical.choice`, `Quot.sound`, and `propext`.
 - **TESTED:** the Rust offset map and both entity parsers are compared with an
   independent scalar-encoding oracle and the compiled Lean oracle. The pinned
   Unicode 17 corpus contains 5,968 unique source sequences and 31 separate

@@ -148,7 +148,14 @@ impl TursoKvStorage {
                 let value = match row.get_value(0)? {
                     turso::Value::Blob(bytes) => Some(bytes),
                     turso::Value::Null => None,
-                    _ => None,
+                    // A non-BLOB value (written out-of-band) is corrupt
+                    // for this schema, never silently absent (audit
+                    // B7R-06).
+                    other => {
+                        return Err(turso::Error::ConversionFailure(format!(
+                            "teloxide_storage_v2.value must be BLOB or NULL, got {other:?}"
+                        )))
+                    }
                 };
                 Ok(Some((value, row.get::<i64>(1)?)))
             }
@@ -190,7 +197,10 @@ impl KvStorage for TursoKvStorage {
                     match rows.next().await? {
                         Some(row) => match row.get_value(0)? {
                             turso::Value::Blob(bytes) => Ok(Some(bytes)),
-                            _ => Ok(None),
+                            turso::Value::Null => Ok(None),
+                            other => Err(turso::Error::ConversionFailure(format!(
+                                "teloxide_storage_v2.value must be BLOB or NULL, got {other:?}"
+                            ))),
                         },
                         None => Ok(None),
                     }

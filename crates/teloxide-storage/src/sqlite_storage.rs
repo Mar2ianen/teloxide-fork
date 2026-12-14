@@ -326,28 +326,37 @@ where
                 return Err(SqliteStorageError::DialogueNotFound);
             };
 
-            // Reduce to a discriminant first so the serializer error type
-            // is never held across an await (it need not be Send).
-            match self.serializer.deserialize(&current.dialogue).ok() {
+            // Capture the first decode result (audit B7R-05): never
+            // deserialize twice and expect the same failure — a stateful
+            // Serializer may legitimately answer Err then Ok for the
+            // same bytes, which must be a reported decode outcome, not
+            // a panic. The error is dropped before any await in the
+            // repair branch below, so it is never held across one.
+            // Decode in its own block so the (possibly !Send) error and
+            // the Result temporary die before the repair branch awaits.
+            let decoded_existing = {
+                match self.serializer.deserialize(&current.dialogue) {
+                    Ok(existing) => Some(existing),
+                    Err(decode_err) => {
+                        let current_version = RowVersion {
+                            rowid: current.rowid,
+                            generation: current.generation,
+                            dialogue: current.dialogue.clone(),
+                        };
+                        if current_version != expected {
+                            // Changed underneath us (repair attempt with new
+                            // bytes, delete+recreate, ...): never overwrite a
+                            // version we did not observe. Report the current
+                            // decode failure without writing.
+                            return Err(SqliteStorageError::SerdeError(decode_err));
+                        }
+                        None
+                    }
+                }
+            };
+            match decoded_existing {
                 Some(existing) => Ok(super::DialogueRecovery::Existing(existing)),
                 None => {
-                    let current_version = RowVersion {
-                        rowid: current.rowid,
-                        generation: current.generation,
-                        dialogue: current.dialogue.clone(),
-                    };
-                    if current_version != expected {
-                        // Changed underneath us (repair attempt with new
-                        // bytes, delete+recreate, ...): never overwrite a
-                        // version we did not observe. Report the current
-                        // decode failure without writing.
-                        let decode_err = self
-                            .serializer
-                            .deserialize(&current.dialogue)
-                            .err()
-                            .expect("current row was just observed undecodable");
-                        return Err(SqliteStorageError::SerdeError(decode_err));
-                    }
                     let replaced = sqlx::query(
                         "UPDATE teloxide_dialogues SET dialogue = ? WHERE chat_id = ? AND rowid = \
                          ? AND dialogue = ? AND COALESCE((SELECT generation FROM \

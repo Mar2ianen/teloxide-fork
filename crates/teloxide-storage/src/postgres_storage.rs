@@ -59,9 +59,22 @@ impl<S> PostgresStorage<S> {
     ) -> Result<Arc<Self>, PostgresStorageError<Infallible>> {
         let pool =
             PgPoolOptions::new().max_connections(max_connections).connect(database_url).await?;
+        // Serialize schema installation across concurrent open() calls
+        // (audit B7R-04): two transactions racing CREATE TABLE IF NOT
+        // EXISTS can both pass the existence check and one dies on
+        // pg_type_typname_nsp_index (23505). Transaction-scoped advisory
+        // lock makes the second migrator wait, then observe the finished
+        // schema (same mechanism as the V2 backend).
+        let mut migration = pool.begin().await?;
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtext('teloxide-storage-legacy-schema-v1')::bigint)",
+        )
+        .execute(&mut *migration)
+        .await?;
         sqlx::query(include_str!("postgres_storage/queries/create_teloxide_dialogues.sql"))
-            .execute(&pool)
+            .execute(&mut *migration)
             .await?;
+        migration.commit().await?;
 
         Ok(Arc::new(Self { pool, serializer }))
     }

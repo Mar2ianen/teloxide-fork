@@ -1647,6 +1647,7 @@ mod tests {
         start_result: bool,
         fail_on_finish: bool,
         fail_finish_ids: Vec<i64>,
+        fail_start_ids: Vec<i64>,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
@@ -1668,6 +1669,9 @@ mod tests {
 
         async fn start_revoke(&self, operation_id: i64) -> Result<bool, Error> {
             self.record(format!("start:{operation_id}"));
+            if self.fail_start_ids.contains(&operation_id) {
+                return Err(Error::Store("store unavailable".to_string()));
+            }
             Ok(self.start_result)
         }
 
@@ -1748,6 +1752,7 @@ mod tests {
             start_result: true,
             fail_on_finish: false,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             calls: store_calls.clone(),
         };
         let telegram = FakeRevokeTelegram {
@@ -1780,6 +1785,7 @@ mod tests {
             start_result: true,
             fail_on_finish: false,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
@@ -1827,6 +1833,7 @@ mod tests {
                 start_result: true,
                 fail_on_finish: false,
                 fail_finish_ids: vec![],
+                fail_start_ids: vec![],
                 calls: store_calls.clone(),
             };
             let telegram =
@@ -1843,6 +1850,7 @@ mod tests {
             start_result: false,
             fail_on_finish: false,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram = FakeRevokeTelegram {
@@ -1859,6 +1867,7 @@ mod tests {
             start_result: true,
             fail_on_finish: true,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let preparation = revoke_preparation();
@@ -2022,6 +2031,7 @@ mod tests {
         start_result: bool,
         fail_on_finish: bool,
         fail_finish_ids: Vec<i64>,
+        fail_start_ids: Vec<i64>,
         fail_previous: bool,
         calls: Arc<Mutex<Vec<String>>>,
     }
@@ -2038,6 +2048,9 @@ mod tests {
 
         async fn start_undo(&self, undo_batch_id: i64, action_id: i64) -> Result<bool, Error> {
             self.calls.lock().unwrap().push(format!("start:{undo_batch_id}:{action_id}"));
+            if self.fail_start_ids.contains(&action_id) {
+                return Err(Error::Store("store unavailable".to_string()));
+            }
             Ok(self.start_result)
         }
 
@@ -2131,6 +2144,7 @@ mod tests {
             start_result: true,
             fail_on_finish: false,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             fail_previous: false,
             calls: store_calls.clone(),
         };
@@ -2163,6 +2177,7 @@ mod tests {
             start_result: true,
             fail_on_finish: false,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             fail_previous: false,
             calls: store_calls.clone(),
         };
@@ -2192,6 +2207,7 @@ mod tests {
             start_result: false,
             fail_on_finish: false,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             fail_previous: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
@@ -2205,6 +2221,7 @@ mod tests {
             start_result: true,
             fail_on_finish: false,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             fail_previous: false,
             calls: store_calls.clone(),
         };
@@ -2221,6 +2238,7 @@ mod tests {
             start_result: true,
             fail_on_finish: true,
             fail_finish_ids: vec![],
+            fail_start_ids: vec![],
             fail_previous: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
@@ -2426,6 +2444,7 @@ mod tests {
             start_result: true,
             fail_on_finish: false,
             fail_finish_ids: vec![11],
+            fail_start_ids: vec![],
             calls: store_calls.clone(),
         };
         let telegram = FakeRevokeTelegram {
@@ -2490,6 +2509,7 @@ mod tests {
             start_result: true,
             fail_on_finish: false,
             fail_finish_ids: vec![11],
+            fail_start_ids: vec![],
             fail_previous: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
@@ -2599,5 +2619,111 @@ mod tests {
         .unwrap();
         assert_eq!(outcomes, vec![TargetOutcome::Uncertain { user_id: 42 }]);
         assert!(telegram_calls.lock().unwrap().is_empty());
+    }
+
+    // ---- B8-D22 branch coverage for start/previous store errors ----
+
+    #[tokio::test]
+    async fn revoke_start_error_records_not_started_and_continues() {
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeRevokeStore {
+            claimed: vec![
+                prepared_revoke("pending"),
+                Some(PreparedRevoke {
+                    operation_id: 22,
+                    action_id: 12,
+                    action: "mute".to_string(),
+                    operation_status: "pending".to_string(),
+                }),
+            ],
+            start_result: true,
+            fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_start_ids: vec![21],
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let telegram = FakeRevokeTelegram {
+            clear_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let mut preparation = revoke_preparation();
+        preparation.target_user_ids = vec![42, 43];
+        let outcomes =
+            execute_revoke_batch(&store, &telegram, &preparation, &[42, 43], None).await.unwrap();
+        assert_eq!(
+            outcomes,
+            vec![RevokeOutcome::NotStarted { user_id: 42 }, RevokeOutcome::Revoked { user_id: 43 }]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["clear:43:mute"]);
+    }
+
+    #[tokio::test]
+    async fn undo_previous_error_records_not_started_and_continues() {
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeUndoStore {
+            previous: None,
+            start_result: true,
+            fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_start_ids: vec![],
+            fail_previous: true,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let telegram = FakeUndoTelegram {
+            restore_outcome: EffectOutcome::Applied,
+            reapply_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        // Claim 42 (restore) fails the previous-action lookup; claim 43
+        // (reapply) skips the lookup and still runs.
+        let mut second = claimed_undo(true);
+        second.action_id = 12;
+        second.user_id = 43;
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false), second])
+                .await
+                .unwrap();
+        assert_eq!(
+            outcomes,
+            vec![
+                UndoExecutionOutcome::NotStarted { user_id: 42 },
+                UndoExecutionOutcome::Reapplied { user_id: 43, action: "mute".to_string() },
+            ]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["reapply:43:mute:false"]);
+    }
+
+    #[tokio::test]
+    async fn undo_start_error_records_not_started_and_continues() {
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeUndoStore {
+            previous: None,
+            start_result: true,
+            fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_start_ids: vec![11],
+            fail_previous: false,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let telegram = FakeUndoTelegram {
+            restore_outcome: EffectOutcome::Applied,
+            reapply_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let mut second = claimed_undo(false);
+        second.action_id = 12;
+        second.user_id = 43;
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false), second])
+                .await
+                .unwrap();
+        assert_eq!(
+            outcomes,
+            vec![
+                UndoExecutionOutcome::NotStarted { user_id: 42 },
+                UndoExecutionOutcome::Restored { user_id: 43, previous_action: None },
+            ]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["restore:43:mute:-"]);
     }
 }

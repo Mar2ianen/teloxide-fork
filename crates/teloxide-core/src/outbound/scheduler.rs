@@ -1265,10 +1265,10 @@ impl SchedulerState {
     /// reservation and its parked FIFO remain intact, so newer consumers
     /// cannot overtake a heavy owner merely because one debit disappeared.
     fn rearm_reservation_owner(&mut self, window: &WindowRef, now: Instant) {
-        let Some(owner) = self.reservations.get(window).and_then(|reservation| reservation.owner)
-        else {
-            return;
-        };
+        // Owner may be `None` (ownerless reservation) — the recompute
+        // below still applies via the queued FIFO head (audit B3R-08
+        // review note); only the wake step is owner-shaped.
+        let owner = self.reservations.get(window).and_then(|reservation| reservation.owner);
         // Refund invalidates deadlines derived from the refunded debit
         // (audit B3R-08), without disturbing owner protection:
         // - owner alive and still not fitting: shrink `until` to the recomputed
@@ -1281,18 +1281,21 @@ impl SchedulerState {
         //   window set means full capacity, i.e. fits now.
         // FIFO order and priority policy are unchanged.
         let owner_live = match owner {
-            CandidateRef::Job(job_id) => self.jobs.contains_key(&job_id),
-            CandidateRef::Lane(lane) => self.lanes.contains_key(&lane),
+            Some(CandidateRef::Job(job_id)) => self.jobs.contains_key(&job_id),
+            Some(CandidateRef::Lane(lane)) => self.lanes.contains_key(&lane),
+            None => false,
         };
         let weight = if owner_live {
-            reference_weight(owner, &self.jobs, &self.lanes)
+            owner.and_then(|o| reference_weight(o, &self.jobs, &self.lanes))
         } else {
+            // First LIVE queued ref (stale cancelled/granted fronts are
+            // skipped; promotion drops them later).
             self.reservations.get(window).and_then(|reservation| {
                 reservation
                     .queue
-                    .front()
+                    .iter()
                     .copied()
-                    .and_then(|head| reference_weight(head, &self.jobs, &self.lanes))
+                    .find_map(|head| reference_weight(head, &self.jobs, &self.lanes))
             })
         };
         if let Some(weight) = weight {
@@ -1326,7 +1329,8 @@ impl SchedulerState {
             }
         }
         match owner {
-            CandidateRef::Job(job_id) => {
+            None => {}
+            Some(CandidateRef::Job(job_id)) => {
                 let rearm = self.jobs.get_mut(&job_id).is_some_and(|job| {
                     if job.in_blocked_heap {
                         job.in_blocked_heap = false;
@@ -1340,7 +1344,7 @@ impl SchedulerState {
                     self.push_job_candidate(job_id, now);
                 }
             }
-            CandidateRef::Lane(lane) => {
+            Some(CandidateRef::Lane(lane)) => {
                 let rearm = self.lanes.get_mut(&lane).is_some_and(|lane_state| {
                     if lane_state.in_blocked_heap {
                         lane_state.in_blocked_heap = false;
@@ -3804,6 +3808,42 @@ mod tests {
             other => panic!("expected Immediate after refund releases queued head, got {other:?}"),
         }
         assert_eq!(jobs(&s.grant_ready(t0)), vec![c]);
+    }
+
+    #[test]
+    fn refund_recomputes_ownerless_reservation_from_live_queue_head() {
+        // Audit B3R-08 review residuals: `owner == None` reservations
+        // and stale (cancelled) FIFO heads must still get their
+        // deadline recomputed on refund, from the first LIVE queued ref.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(100, Duration::from_secs(1))],
+                chat: vec![WindowLimit::new(1, Duration::from_secs(10))],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let a = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        let b = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        let c = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        let d = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty()); // b reserves, c+d park
+        let window = WindowRef::Chat(OutboundChatKey::id(1));
+        // Ownerless reservation with a stale (cancelled) queue front.
+        s.cancel(c, t0);
+        s.reservations.get_mut(&window).unwrap().owner = None;
+        assert!(s.reservations[&window].until > t0);
+
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+
+        assert_eq!(
+            s.reservations[&window].until, t0,
+            "ownerless reservation must recompute from live head d after refund"
+        );
+        assert_eq!(s.next_deadline(t0), SchedulerWakeup::Immediate);
+        let _ = (b, d);
     }
 
     #[test]

@@ -1166,6 +1166,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_suspended_op_fails_typed_after_owner_drop() {
+        use std::future::Future as _;
+
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-suspended-op");
+        let storage = open_pool1(&path).await;
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        // Hold the TxState mutex externally so the op upgrades its Weak
+        // handle and then suspends on the state lock (already-polled,
+        // pre-admission suspension — maintainer edge case).
+        let inner = tx.state.inner_for_test();
+        let holder_guard = inner.lock().await;
+        let mut pending = Box::pin(tx.put(k.clone(), b"escaped".to_vec()));
+        let waker = futures::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(
+            matches!(pending.as_mut().poll(&mut cx), std::task::Poll::Pending),
+            "op must suspend on the held mutex after upgrading"
+        );
+        drop(tx); // owner gone while op is suspended mid-admission
+        drop(holder_guard);
+        drop(inner);
+
+        // Awaiting consumes the future, releasing its upgraded handle.
+        assert!(pending.await.is_err(), "suspended op must fail typed after owner drop");
+        let tx2 = tokio::time::timeout(Duration::from_secs(2), storage.begin())
+            .await
+            .expect("begin must succeed after suspended op resolved")
+            .unwrap();
+        tx2.rollback().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
     async fn sqlite_cancelled_begin_does_not_poison_pool() {
         use crate::v2::{Transaction, TransactionalStorage};
         let path = temp_db_path("tx-cancel-begin");

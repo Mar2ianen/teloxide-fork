@@ -63,7 +63,7 @@ pub trait Download {
     ///
     /// let file = bot.get_file(FileId("*file_id*".to_string())).await?;
     /// let mut dst = fs::File::create("/tmp/test.png").await?;
-    /// bot.download_file(&file.path, &mut dst).await?;
+    /// bot.download_file(file.download_path()?, &mut dst).await?;
     /// # Ok(()) }
     /// ```
     ///

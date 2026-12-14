@@ -52,6 +52,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+
+- [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
+  Outgoing AllowedUpdate remains strict and Copy.
+
+- [**BC**] FileMeta preserves missing size and uses an unsigned 64-bit size
+  when supplied, without normalizing an old explicit sentinel.
+- [**BC**] File paths preserve absence. Resolve a usable download path with
+  File::download_path before invoking the transport.
+
+- [**BC**] Widen all three UserRating values to signed 64-bit integers.
+- [**BC**] ChatAdministratorRights requires story booleans and makes the
+  channel direct-message right optional.
+- [**BC**] StickerKind preserves Mask and CustomEmoji tags even when
+  their variant-specific fields are absent.
+
+- [**BC**] Serializing a negative suggested-post TON payout now fails, as
+  decoding one already did. The amount field stays `Option<i64>`.
+
+- [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
+  fraction equals explicit zero as a collection key; wire fields are unchanged.
+
+- [**BC**] Labeled price components now use signed 64-bit amounts. Discount
+  components can be negative; invoice totals and tip rules are unchanged.
+- [**BC**] Order details in pre-checkout and successful-payment objects now
+  use an option; absent details are no longer serialized as an empty object.
+- [**BC**] Remove unused generic parameters from the inline photo thumbnail
+  and location accuracy setters; drop any explicit type argument.
 - Outbound enqueue and settings updates share the same window applicability and weight checks.
 - Text and rich Drafter backends share status-preview cleanup without changing their API or behavior.
 - Outbound candidate-heap compaction ignores cancelled jobs without a candidate entry and resets its trigger on rebuild.
@@ -162,10 +189,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   formatting, so hostile usernames cannot inject path/query structure;
   `BotFullInfo::username`/`mention`/`tme_url` panics are documented
   (prefer the `_opt` variants) (audit B1-D05).
-- [**BC**] `FileMeta.size` is now `Option<u32>`: a missing `file_size`
-  (documented optional, occasionally absent in practice) deserializes
-  to `None` instead of the fabricated `u32::MAX` placeholder, and is
-  omitted on serialization (audit B1R-02).
 - Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
 - Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
 - Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.

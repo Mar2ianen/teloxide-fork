@@ -10,6 +10,135 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — webhook update tags are response-specific
+
+`WebhookInfo.allowed_updates` now holds `Option<Vec<ReportedUpdate>>`.
+A report keeps unfamiliar tags verbatim for storage. `AllowedUpdate` is
+still the strict, `Copy` type for outgoing requests. Before reusing a report
+as a subscription, explicitly convert every tag, for example with
+`tags.iter().map(ReportedUpdate::known).collect::<Option<Vec<_>>>()`.
+Handle a failed conversion rather than dropping tags and inadvertently
+sending an empty allowlist with a wider meaning.
+
+Known JSON and CBOR tags keep their string representation. In saved RON
+webhook **responses**, convert bare unit tags such as `[message]` to
+quoted strings such as `["message"]`. When importing the full RON response,
+use `ron::extensions::Extensions::IMPLICIT_SOME` for the pre-existing
+bare URL representation. RON representations of outgoing
+`AllowedUpdate` values are unchanged. See [#666](https://github.com/Mar2ianen/teloxide-fork/pull/666).
+
+### teloxide-core — optional file size and path
+
+`FileMeta.size` is now `Option<u64>`. Replace a typed assignment such as
+`let size: u32 = file.size;` with `let size: Option<u64> = file.size;`
+and distinguish `None` from `Some(0)`. Treat an old explicitly stored
+`u32::MAX` as a number; an archive cannot tell whether it was a fallback
+or a real size. `PassportFile` also preserves absence because the
+[pinned Passport serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L450-L457)
+delegates to the [shared file serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L18746-L18758),
+which omits a zero backing size.
+
+`File.path` is now `Option<String>`. Instead of
+`bot.download_file(&file.path, &mut dst).await?`, use
+`bot.download_file(file.download_path()?, &mut dst).await?`. The path
+accessor reports missing or empty data before the transport is called.
+The stream interface can use the same accessor and retains its previous
+error type. The accessor does not select or enable a local filesystem backend.
+
+JSON and CBOR preserve existing populated values. On JSON input, null
+and absent fields both become `None`; output omits `None`. An explicit
+empty path remains `Some("")`, not a missing path.
+The old flattened `File` RON serializer wrote string map keys that its
+derived reader could not read. The new reader accepts that map. For old bare
+optional values in saved RON, wrap them with `Some(...)` or use RON's
+`Extensions::IMPLICIT_SOME` explicitly when importing that archive.
+See [#94](https://github.com/Mar2ianen/teloxide-fork/pull/94)
+and [#98](https://github.com/Mar2ianen/teloxide-fork/pull/98).
+
+### teloxide-core — ratings, administrator rights and sticker variants
+
+- **UserRating (#688):** the three numeric rating fields now use `i64` or
+  `Option<i64>`. Replace `rating: old_u32` with `rating: i64::from(old_u32)`,
+  and convert an optional threshold with `next.map(i64::from)`. At max level
+  the next threshold still stays absent. See the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl#L3078-L3084)
+  and [Bot API serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L1473-L1480).
+- **ChatAdministratorRights (#655):** the story fields now require `bool`;
+  use `can_post_stories: false` instead of `Some(false)`. Use
+  `can_manage_direct_messages: Some(value)` for a known right or `None`
+  for one not supplied. Migrate missing story rights to false only if a
+  restrictive default is appropriate for the old data, not as history
+  recovery. The separate `ChatMember` compatibility policy is unchanged.
+  See the [pinned Bot API serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L18826-L18831).
+- **StickerKind (#669):** constructing a Mask or CustomEmoji with data
+  now requires wrapping the data in `Some(...)`; a missing field is
+  `None` with the original tag. Accessors keep their previous signatures.
+  For example, use `StickerKind::CustomEmoji { custom_emoji_id: Some(id) }`
+  instead of `StickerKind::CustomEmoji { custom_emoji_id: id }`.
+
+Older RON with explicit `Some(...)` must unwrap the story booleans and
+wrap the fields that became optional (channel direct-message right, mask
+position and custom emoji ID). JSON and CBOR keep the same scalar/object
+shape for populated fields; the presence rules above still apply.
+
+### teloxide-core — suggested-post TON payout validation
+
+Serializing `SuggestedPostPaid { amount: Some(negative), .. }` now returns
+an error rather than emitting data that the decoder rejects. There is no
+Rust type change and therefore no compiler signal. Validate manually
+constructed amounts before storing or emitting them. Do not silently clamp
+a negative amount to zero: omitted and zero remain distinct.
+
+Pinned TDLib constructs a payout with
+[`allow_negative = false`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L11973-L11982);
+[`TonAmount`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/TonAmount.cpp#L23-L29)
+does not represent a negative payout on that path. This patch does not change
+currency rules or introduce a new maximum. See [#648](https://github.com/Mar2ianen/teloxide-fork/pull/648).
+
+### teloxide-core — StarAmount collection keys
+
+`StarAmount` equality, ordering and hashing now compare exact nanostars.
+An absent fraction and an explicit zero identify the same numeric key in
+`HashMap`, `HashSet`, `BTreeMap` and `BTreeSet`. A negative fraction under
+zero sorts below zero. This change cannot naturally produce a compiler
+diagnostic because the standard trait signatures are unchanged.
+
+If a key needs to distinguish representation, use the stored tuple
+`(amount.amount, amount.nanostar_amount)` instead of `amount`. JSON, RON and
+CBOR still preserve the fields as stored. The change does not widen or validate
+the serialized fields. See [#699](https://github.com/Mar2ianen/teloxide-fork/pull/699).
+
+### teloxide-core — signed price components
+
+Before: `LabeledPrice::new("Product", cents)` for `cents: u32`.
+After: `LabeledPrice::new("Product", i64::from(cents))`. The amount field
+and setter also use `i64`. Negative components represent discounts; the
+Bot API still validates invoice totals independently. Existing nonnegative wire
+integers remain valid. See the [pinned Bot API converter](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L11198-L11212)
+and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl#L5491-L5494).
+The Rust representation does not expand the server's amount limits.
+See [#698](https://github.com/Mar2ianen/teloxide-fork/pull/698).
+
+### teloxide-core — optional order details
+
+Before: `let info: OrderInfo = payment.order_info;`
+After: `let info: Option<OrderInfo> = payment.order_info;` or borrow with
+`payment.order_info.as_ref()`. Construct with `Some(info)` when present.
+This applies to both `SuccessfulPayment` and `PreCheckoutQuery`.
+Omitted and JSON null decode as `None`; an empty object remains present.
+JSON and CBOR use the same object when present. New RON writes use explicit
+`Some(...)`. For persisted old RON, migrate the bare `order_info: (...)`
+to `order_info: Some((...))`; omission still represents lack of details.
+A historical empty object written by the old default cannot identify whether
+Telegram originally sent it. Preserve it as present rather than guessing.
+See [#710](https://github.com/Mar2ianen/teloxide-fork/pull/710).
+
+### teloxide-core — inline result setters
+
+Use `result.horizontal_accuracy(10.5)` instead of
+`result.horizontal_accuracy::<()>(10.5)`. Remove the explicit type argument
+from `thumbnail_url` the same way. The call now infers normally and the wire
+format is unchanged. See [#712](https://github.com/Mar2ianen/teloxide-fork/pull/712).
+
 ### teloxide — cancelling a Dispatcher task
 
 Dropping an active dispatch future releases already admitted shutdown waiters.

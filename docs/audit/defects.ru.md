@@ -115,7 +115,7 @@ Severity присваивает обнаруживший батч и подтв�
 | B5-D05 | medium | B5 | дефолтные logging handlers | Дефолтное логирование печатает полные payload апдейтов | open |
 | B5-D06 | medium | B5 | пути дропа в dispatcher | Часть путей дропа обходит error policies (panic дистрибуции, карантин malformed, ошибки dialogue storage) | open |
 | B5-D07 | medium | B5 | distribution key vs dialogue key | Порядок молча зависит от совпадения кастомного distribution key с dialogue key | open |
-| B5-D08 | low | B5 | builder worker_queue_size | `worker_queue_size(0)`/huge принимается, паникует в dispatch loop | open |
+| B5-D08 | low | B5 | builder worker_queue_size | `worker_queue_size(0)`/huge принимается, паникует в dispatch loop — **ОПРОВЕРГНУТ ревью B5: исправлено (`config_limits.rs:3-5`, `try_worker_queue_size` dispatcher.rs:170-179, тесты проходят)** | false_positive (fixed) |
 | B5-D09 | low | B5 | удержание idle-воркеров | Retention по монотонному историческому пику; stale-пригодный cleanup; последовательные await в loop | open |
 | B5-D10 | low | B5 | dialogue get_or_default | Публичный `get_or_default` может вернуть иное значение, чем сохранил (Lean доказан только на u64 instance, B9) | open |
 | B5-D11 | medium | B5 | атомарность `enter` в dialogue | Зависит от бэкенда; `Unsupported` fallback неатомарен на miss, зависает на undecodable | open |
@@ -134,6 +134,11 @@ Severity присваивает обнаруживший батч и подтв�
 | B9R-06 | low | B9-review | fuzz/ corpus | Corpus не персистится между CI-запусками | open |
 | B9R-07 | low | B9-review | merge_group / master-push ноги | Пробелы покрытия merge queue и master-push | open |
 | B9R-08 | low | B9-review | глубина feature-matrix | Глубина `--each-feature` check-only — только для teloxide-core | open |
+| B5R-01 | low | B5-review | пути отмены воркеров после #771/#774 | Path-dependent семантика отмены (idle-cleanup абортит, shutdown-drain на хосте detach'ит, Emscripten абортит везде); abort busy-воркера в receive-window без репорта | open |
+| B5R-02 | low | B5-review | dispatcher.rs:408-410,1019 | Ctrl-C спавнится в `build()`; паникует вне рантайма | open |
+| B5R-03 | low | B5-review | distribution.rs:34-36; get_chat_id.rs:23-27 | Апдейты `business_connection` вне ordering и dialogue, недокументировано | open |
+| B5R-04 | low | B5-review | stop.rs:62-71; dispatcher.rs:641 | Паникующий waker теряет wakeup'ы, может убить dispatch loop | open |
+| B5R-05 | low | B5-review | dispatcher.rs:1320-1322 | Безлимитный `mem::forget` неизвестных panic payload'ов без метрики | open |
 | B8-D01 | medium | B8 | crates/teloxide-auth/src/oidc.rs:132-222 | Входы OIDC token/JWKS без лимитов до аллокации (полный parse+decode раньше caps) | open |
 | B8-D02 | low | B8 | oidc.rs:162-175 | Нет минимума RSA-модуля/exponent sanity в OIDC loader | open |
 | B8-D03 | low | B8 | oidc.rs:274-283 | Trait verify для OIDC молча принимает `expected_nonce = None` | open |

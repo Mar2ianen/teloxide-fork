@@ -490,7 +490,7 @@ runtime), except where noted via Update ordering.
 - TG: none. Upstream: dispatcher concurrent-by-default upstream; queue-limit is fork mitigation not enabled by default.
 - origin/next: **still present** (multiline call re-verified at :1176); `update_queue_limit` builder remains feature-gated (dispatcher.rs:185,238-244).
 - Proposed fix: finite default concurrency (e.g. derived from queue size) or include `update-queue-limit` in `full` + document. Alternatives: document unbounded default as accepted (weak). Impact: throughput/latency tradeoff; enabling limit by default changes scheduling observable behavior.
-- Review: running.
+- Review: **confirmed** (B5-review.md) — plus: feature enabled without configured limit also does not bound.
 
 ### B5-D02 — BUG · medium
 - Location: dispatcher worker distribution/channel lifecycle.
@@ -498,7 +498,7 @@ runtime), except where noted via Update ordering.
 - Contract violated: per-key FIFO + at-most-one-in-flight per admission without silent loss.
 - TG: none. Upstream: worker model fork-evolved from upstream dispatcher.
 - Proposed fix: worker-death detection with channel drain/requeue to successor worker. Impact: recovery-path complexity; ordering restored.
-- Review: running.
+- Review: **corrected** — trigger narrower than reported (contained-panic path now almost unreachable from outside).
 
 ### B5-D03 — BUG · medium
 - Location: handler execution in dispatcher loop.
@@ -512,7 +512,7 @@ runtime), except where noted via Update ordering.
 - Repro: drop/cancel the `dispatch()` future mid-run → token left non-Idle → second `dispatch()` panics; worker tasks detached/leaked.
 - Contract violated: Dispatcher must be reusable or fail cleanly; cancellation must not brick.
 - Proposed fix: Drop/reset guard returning token to Idle; own worker tasks in a JoinSet aborted on drop. Impact: panic→error/ok transition (improvement).
-- Review: running.
+- Review: **corrected** — bricking confirmed (no `Drop` impl, dispatcher.rs:431-463), but detach windows for send/ctrlc/idle-cleanup were closed by #771/#774; residual is core task ownership.
 
 ### B5-D05 — SECURITY · medium
 - Location: default logging error handlers in dispatcher (`error_handlers.rs` consumers).
@@ -535,12 +535,11 @@ runtime), except where noted via Update ordering.
 - Proposed fix: derive/select keys from one source, or document + debug-assert equality when both custom. Impact: API clarification; possible breaking if keys unified.
 - Review: running.
 
-### B5-D08 — BUG · low
+### B5-D08 — FALSE_POSITIVE (fixed) · low
 - Location: `worker_queue_size` builder.
-- Repro: `.worker_queue_size(0)` (or huge) accepted at build → panic inside dispatch loop at runtime.
-- Contract violated: invalid config must fail at build time (validated-config pattern from #766).
-- Proposed fix: validate in builder (return error via try_build-style API or debug_assert + clamp). Impact: API addition for fallible build.
-- Review: running.
+- Originally: `.worker_queue_size(0)` accepted → panic in dispatch loop.
+- Review verdict: **REFUTED — fixed**: `config_limits.rs:3-5`, `try_worker_queue_size` (`dispatcher.rs:170-179`), tests pass on `60ef6e74` (B5-review.md). Excluded from fix queue per re-verification policy.
+- Impact: none (already fixed upstream of base).
 
 ### B5-D09 — ARCHITECTURE · low
 - Location: idle-worker retention/eviction in dispatcher.
@@ -562,7 +561,7 @@ runtime), except where noted via Update ordering.
 - Repro: backend without atomic enter → `Unsupported` fallback: non-atomic check-then-act on miss; undecodable stored data → stuck forever.
 - Contract violated: atomic enter invariant must hold uniformly or fail loudly at startup.
 - Proposed fix: startup capability check per backend; error on undecodable instead of stuck. Impact: some backend/feature combos become startup errors (breaking, document).
-- Review: running. (Cross-check merged #774 dialogue snapshots pending reviewer.)
+- Review: **confirmed with backend matrix** — conditional recovery exists only for SQLite (`sqlite_storage.rs:198-383`); Redis/Postgres never classify decode errors (recovery unreachable); InMem legacy upsert. Merged #774 snapshots (`in_mem_storage.rs:76-87`) do not change `enter` (read-path of one backend). `dialogue.rs` byte-identical post-B5.
 
 ### B5-D12 — BUG · low
 - Location: panic classification in dispatcher loop.
@@ -607,6 +606,40 @@ runtime), except where noted via Update ordering.
 - Repro: log line emitted eagerly at handler construction, before its future is polled → logs for errors never awaited / duplicated under cancellation.
 - Proposed fix: log inside the future's poll. Impact: log timing semantics.
 - Review: running.
+
+## B5R — missed by B5, found by independent review (5, all low)
+
+### B5R-01 — ARCHITECTURE · low
+- Location: worker cancellation paths after #771/#774.
+- Repro: idle-cleanup aborts workers; shutdown-drain on host detaches them; Emscripten aborts everywhere; aborting a busy worker in its receive-window goes unreported. Path-dependent semantics for the same logical operation.
+- Contract violated: uniform cancellation semantics.
+- Proposed fix: one documented cancellation policy per phase + reporting. Impact: semantics unification.
+- Review: found by reviewer.
+
+### B5R-02 — BUG · low
+- Location: `dispatcher.rs:408-410,1019` — Ctrl-C spawned in `build()`.
+- Repro: build dispatcher outside a tokio runtime → panic at build time.
+- Proposed fix: spawn ctrl-c handling at dispatch start (or fallible build). Impact: build-time behavior.
+- Review: found by reviewer.
+
+### B5R-03 — BUG · low
+- Location: `distribution.rs:34-36`; `get_chat_id.rs:23-27`.
+- Repro: `business_connection` updates match neither ordering key extraction nor dialogue chat-id → fall outside ordered/dialogue processing, undocumented.
+- TG: Update kind `business_connection` exists in API; client routing is teloxide policy.
+- Proposed fix: route explicitly or document exclusion. Impact: routing completeness.
+- Review: found by reviewer.
+
+### B5R-04 — BUG · low
+- Location: `stop.rs:62-71` waker handling; `dispatcher.rs:641`.
+- Repro: user waker panics during wake → wakeups lost, dispatch loop can die silently.
+- Proposed fix: catch_unwind around waker invocation. Impact: robustness.
+- Review: found by reviewer.
+
+### B5R-05 — ARCHITECTURE · low
+- Location: `dispatcher.rs:1320-1322` — unknown panic payloads `mem::forget`-ed without bound or metric.
+- Repro: repeated unknown panics leak payloads unbounded, invisible operationally.
+- Proposed fix: bounded forget with counter metric. Impact: memory/observability.
+- Review: found by reviewer.
 
 ## Pending (not yet candidates)
 

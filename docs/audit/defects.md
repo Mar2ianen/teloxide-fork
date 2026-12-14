@@ -115,7 +115,7 @@ B1–B9 is in progress.
 | B5-D05 | medium | B5 | default logging handlers | Default logging emits full update payloads | open |
 | B5-D06 | medium | B5 | dispatcher drop paths | Several drop paths bypass error policies (distribution panic, malformed quarantine, dialogue storage errors) | open |
 | B5-D07 | medium | B5 | distribution key vs dialogue key | Ordering silently depends on custom distribution key matching dialogue key | open |
-| B5-D08 | low | B5 | worker_queue_size builder | `worker_queue_size(0)`/huge accepted, panics inside dispatch loop | open |
+| B5-D08 | low | B5 | worker_queue_size builder | `worker_queue_size(0)`/huge accepted, panics inside dispatch loop — **REFUTED by B5 review: fixed before audit base was re-verified (`config_limits.rs:3-5`, `try_worker_queue_size` dispatcher.rs:170-179, tests pass)** | false_positive (fixed) |
 | B5-D09 | low | B5 | idle worker retention | Retention by monotonic historical peak; stale-prone cleanup; sequential awaits in loop | open |
 | B5-D10 | low | B5 | dispatching/dialogue get_or_default | Public `get_or_default` can return different value than stored (Lean-proved only at u64 instance, B9) | open |
 | B5-D11 | medium | B5 | dialogue `enter` atomicity | Backend-dependent; `Unsupported` fallback non-atomic on miss, stuck on undecodable | open |
@@ -134,6 +134,11 @@ B1–B9 is in progress.
 | B9R-06 | low | B9-review | fuzz/ corpus handling | Corpus non-persistent across CI runs | open |
 | B9R-07 | low | B9-review | merge_group / master-push legs | Gaps in merge-queue and master-push coverage | open |
 | B9R-08 | low | B9-review | feature-matrix depth | `--each-feature` check-only depth exists only for teloxide-core | open |
+| B5R-01 | low | B5-review | worker cancellation paths post-#771/#774 | Path-dependent cancellation semantics (idle-cleanup aborts, shutdown-drain detaches on host, Emscripten aborts everywhere); busy-worker abort in receive-window unreported | open |
+| B5R-02 | low | B5-review | dispatcher.rs:408-410,1019 | Ctrl-C spawned in `build()`; panics outside runtime | open |
+| B5R-03 | low | B5-review | distribution.rs:34-36; get_chat_id.rs:23-27 | `business_connection` updates fall outside both ordering and dialogue, undocumented | open |
+| B5R-04 | low | B5-review | stop.rs:62-71; dispatcher.rs:641 | Panicking waker loses wakeups, can kill dispatch loop | open |
+| B5R-05 | low | B5-review | dispatcher.rs:1320-1322 | Unbounded `mem::forget` of unknown panic payloads without metric | open |
 | B8-D01 | medium | B8 | crates/teloxide-auth/src/oidc.rs:132-222 | OIDC token/JWKS inputs unbounded before allocation (full parse+decode before caps) | open |
 | B8-D02 | low | B8 | oidc.rs:162-175 | No minimum RSA modulus/exponent sanity in OIDC loader | open |
 | B8-D03 | low | B8 | oidc.rs:274-283 | OIDC trait verify silently accepts `expected_nonce = None` | open |

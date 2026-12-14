@@ -713,6 +713,16 @@ where
                     upd.id,
                     raw.raw_len_bytes(),
                 );
+                // Audit B5-D06: quarantined drops are reported through
+                // the error policy (id + size only, never the payload).
+                report_worker_error(
+                    &self.worker_error_handler,
+                    WorkerError::MalformedUpdate {
+                        update_id: upd.id,
+                        raw_len_bytes: raw.raw_len_bytes(),
+                    },
+                )
+                .await;
                 return;
             }
             UpdateKind::Error(raw) => {
@@ -724,6 +734,11 @@ where
                     upd.id,
                     raw_fields,
                 );
+                report_worker_error(
+                    &self.worker_error_handler,
+                    WorkerError::ErrorUpdate { update_id: upd.id, raw_field_count: raw_fields },
+                )
+                .await;
                 return;
             }
             _ => {}
@@ -741,6 +756,12 @@ where
                     upd.id,
                     message.as_deref().unwrap_or("unknown panic payload"),
                 );
+                // Audit B5-D06: unroutable drops reach the error policy.
+                report_worker_error(
+                    &self.worker_error_handler,
+                    WorkerError::DistributionPanicked { update_id: upd.id, message },
+                )
+                .await;
                 return;
             }
         };
@@ -1244,7 +1265,13 @@ where
         }
         ControlFlow::Continue(deps) => {
             let update = deps.get();
-            match AssertUnwindSafe((default_handler)(update)).catch_unwind().await {
+            // The handler call itself is inside the async block so a
+            // synchronous panic in the handler prologue (before the
+            // future is returned) is phase-tagged too (B5-D12 review).
+            match AssertUnwindSafe(async move { (default_handler)(update).await })
+                .catch_unwind()
+                .await
+            {
                 Ok(()) => Ok(()),
                 Err(payload) => Err((PanicPhase::DefaultHandler, panic_message(payload))),
             }
@@ -1411,6 +1438,34 @@ pub enum WorkerError {
         /// The panic message, if it could be extracted from the payload.
         message: Option<String>,
     },
+    /// An update arrived quarantined (malformed) and was dropped without
+    /// reaching a handler. Only the id and raw size are reported; the
+    /// payload is never included (audit B5-D06).
+    MalformedUpdate {
+        /// The quarantined update's id.
+        update_id: UpdateId,
+        /// Size of the retained raw payload in bytes.
+        raw_len_bytes: usize,
+    },
+    /// An update arrived in the error-preserving fallback form and was
+    /// dropped without reaching a handler. Only the id and the
+    /// top-level field count are reported, never the payload
+    /// (audit B5-D06).
+    ErrorUpdate {
+        /// The dropped update's id.
+        update_id: UpdateId,
+        /// Number of top-level fields in the retained raw value
+        /// (0 when it is not a JSON object).
+        raw_field_count: usize,
+    },
+    /// The distribution function panicked while routing an update; the
+    /// unroutable update was dropped (audit B5-D06).
+    DistributionPanicked {
+        /// The update that could not be routed.
+        update_id: UpdateId,
+        /// The panic message, if it could be extracted from the payload.
+        message: Option<String>,
+    },
     /// A worker task terminated abnormally; the dispatcher keeps dispatching
     /// with a fresh worker.
     WorkerTerminated {
@@ -1448,6 +1503,22 @@ impl std::fmt::Display for WorkerError {
             Self::DefaultHandlerPanicked { update_id, message } => write!(
                 f,
                 "the default handler panicked while processing update {update_id:?}: {}",
+                message.as_deref().unwrap_or("unknown panic payload")
+            ),
+            Self::MalformedUpdate { update_id, raw_len_bytes } => write!(
+                f,
+                "malformed update {update_id:?} quarantined and dropped ({raw_len_bytes} raw \
+                 bytes; payload omitted)"
+            ),
+            Self::ErrorUpdate { update_id, raw_field_count } => write!(
+                f,
+                "unparsable update {update_id:?} dropped ({raw_field_count} raw fields retained; \
+                 payload omitted)"
+            ),
+            Self::DistributionPanicked { update_id, message } => write!(
+                f,
+                "the distribution function panicked while routing update {update_id:?}: {}; the \
+                 update was dropped",
                 message.as_deref().unwrap_or("unknown panic payload")
             ),
             Self::WorkerTerminated { termination } => {
@@ -1909,6 +1980,124 @@ mod tests {
             policy_errors.lock().expect("test mutex is not poisoned")[0],
             WorkerError::DefaultHandlerPanicked { .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn default_handler_sync_panic_is_tagged_as_default_handler_panic() {
+        // B5-D12 review note: a default handler that panics synchronously
+        // in its prologue (before returning a future) must still be
+        // tagged DefaultHandlerPanicked, not HandlerPanicked.
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let handler: UpdateHandler<Infallible> = dptree::entry();
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler)
+            .default_handler(|_upd: Arc<Update>| -> std::future::Ready<()> {
+                panic!("test: sync default handler panic")
+            })
+            .worker_error_handler(test_policy(&policy_errors))
+            .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+
+        wait_until(|| policy_errors.lock().expect("test mutex is not poisoned").len() == 1).await;
+        assert!(matches!(
+            policy_errors.lock().expect("test mutex is not poisoned")[0],
+            WorkerError::DefaultHandlerPanicked { .. }
+        ));
+    }
+
+    // ---- Audit B5-D06 regression tests (drops reach the error policy) ----
+
+    #[tokio::test]
+    async fn malformed_update_drop_reaches_error_policy() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), recording_handler(Arc::clone(&seen_updates)))
+                .worker_error_handler(test_policy(&policy_errors))
+                .build();
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let raw: Box<serde_json::value::RawValue> =
+            serde_json::from_str(r#"{"update_id":7,"message":{"message_id":"not-a-number"}}"#)
+                .expect("raw fixture must parse as RawValue");
+        let upd = Update {
+            id: UpdateId(7),
+            kind: UpdateKind::Malformed(
+                teloxide_core::types::QuarantinedUpdate::new(raw)
+                    .expect("fixture carries a trustworthy update_id"),
+            ),
+        };
+
+        dispatcher.process_update::<Infallible, _>(Ok(upd), &listener_error_handler).await;
+
+        // B5-D06 fixed: quarantined drop is reported through the policy
+        // (id + raw size only) and still never reaches a handler.
+        let errors = policy_errors.lock().expect("test mutex is not poisoned");
+        assert_eq!(errors.len(), 1);
+        match &errors[0] {
+            WorkerError::MalformedUpdate { update_id, raw_len_bytes } => {
+                assert_eq!(*update_id, UpdateId(7));
+                assert!(*raw_len_bytes > 0);
+            }
+            other => panic!("expected MalformedUpdate, got {other:?}"),
+        }
+        drop(errors);
+        assert!(seen_updates.lock().expect("test mutex is not poisoned").is_empty());
+    }
+
+    #[tokio::test]
+    async fn error_update_drop_reaches_error_policy() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), recording_handler(Arc::clone(&seen_updates)))
+                .worker_error_handler(test_policy(&policy_errors))
+                .build();
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        let upd = Update {
+            id: UpdateId(8),
+            kind: UpdateKind::Error(serde_json::json!({"code": 1, "message": "x"})),
+        };
+        dispatcher.process_update::<Infallible, _>(Ok(upd), &listener_error_handler).await;
+
+        // B5-D06 fixed: error-kind drop reaches the policy with field
+        // count only, never the payload.
+        assert_eq!(
+            *policy_errors.lock().expect("test mutex is not poisoned"),
+            vec![WorkerError::ErrorUpdate { update_id: UpdateId(8), raw_field_count: 2 }]
+        );
+        assert!(seen_updates.lock().expect("test mutex is not poisoned").is_empty());
+    }
+
+    #[tokio::test]
+    async fn distribution_panic_drop_reaches_error_policy() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), recording_handler(Arc::clone(&seen_updates)))
+                .distribution_function(|_upd: &Update| -> Option<u32> {
+                    panic!("test: distribution panic")
+                })
+                .worker_error_handler(test_policy(&policy_errors))
+                .build();
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        dispatcher.process_update::<Infallible, _>(Ok(update(9)), &listener_error_handler).await;
+
+        // B5-D06 fixed: distribution panic drop reaches the policy.
+        let errors = policy_errors.lock().expect("test mutex is not poisoned");
+        assert_eq!(errors.len(), 1);
+        match &errors[0] {
+            WorkerError::DistributionPanicked { update_id, message } => {
+                assert_eq!(*update_id, UpdateId(9));
+                assert!(message.as_deref().is_some_and(|m| m.contains("distribution panic")));
+            }
+            other => panic!("expected DistributionPanicked, got {other:?}"),
+        }
+        drop(errors);
+        assert!(seen_updates.lock().expect("test mutex is not poisoned").is_empty());
     }
 
     #[tokio::test]

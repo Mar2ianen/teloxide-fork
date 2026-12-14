@@ -24,7 +24,7 @@ B1–B9 is in progress.
 | B9-D13 | low | B9 | Proofs/MarkdownPreFence.lean etc. | Trivial constant-equality "proofs" inflate "41 proved" count | open |
 | DOC-01 | low | coord | crates/teloxide-core/src/lib.rs:80 | `missing_docs` deny commented out in teloxide-core | open |
 | B6-D01 | medium | B6 | crates/teloxide/src/update_listeners/webhooks/axum.rs:325-328 | `axum_no_setup` without `secret_token` accepts any POST (both `None` → pass); doc example itself uses `None` | open |
-| B6-D02 | low | B6 | axum.rs (FIXME in source) | Secret comparison is not constant-time | open |
+| B6-D02 | low | B6 | axum.rs (FIXME in source) | Secret comparison is not constant-time  — **FIXED (axum webhook secret compared with subtle::ConstantTimeEq; semantics unit-tested, router accept/reject integration green; subtle 2.6.1 already in lock graph, one lock edge added)** | fixed (review pending) |
 | B6-D03 | low | B6 | axum webhook path | Body-size limit only implicit axum default (2 MiB), undocumented/untested | open |
 | B6-D04 | low | B6 | axum() setup | Detached spawned server panics on serve error; delete-on-stop may be lost | open |
 | B6-D05 | low | B6 | PollingBuilder::limit | Validation bypassable via public fields — **REFUTED by B6 review: fully fixed by merged #766** (`validate`/`try_build` polling.rs:180-214, builder `#[non_exhaustive]`, test over all 256 limit values passes) | false_positive (fixed) |
@@ -131,7 +131,7 @@ B1–B9 is in progress.
 | B5-D03 | medium | B5 | dispatcher handler execution | No handler timeout/shutdown grace: one stuck handler stalls key → loop → shutdown | open |
 | B5-D04 | medium | B5 | dispatcher dispatch future + ShutdownToken | Cancelling dispatch future bricks Dispatcher, leaks detached workers (cf. B6-D08)  — **PARTIALLY FIXED on origin/next 5b7553e2 by ac939902 (#781): waiter release + terminal Cancelled phase + no lock poisoning; residual worker ownership on cancel-drop open (see B5-reverify-next.md)** | partial (next) | open residual |
 | B5-D05 | medium | B5 | default logging handlers | Default logging emits full update payloads | open |
-| B5-D06 | medium | B5 | dispatcher drop paths | Several drop paths bypass error policies (distribution panic, malformed quarantine, dialogue storage errors) | open |
+| B5-D06 | medium | B5 | dispatcher drop paths | Several drop paths bypass error policies (distribution panic, malformed quarantine, dialogue storage errors)  — **FIXED for dispatcher-loop drop paths (MalformedUpdate/ErrorUpdate/DistributionPanicked reach worker_error_handler with id+size/count/message only, never payload; tests pinned, mutant killed). Residual: dialogue `enter` storage-failure drops remain log-and-skip by the staged #188 env behaviour (no policy access inside filter_map) — deferred design item** | fixed (partially) |
 | B5-D07 | medium | B5 | distribution key vs dialogue key | Ordering silently depends on custom distribution key matching dialogue key | open |
 | B5-D08 | low | B5 | worker_queue_size builder | `worker_queue_size(0)`/huge accepted, panics inside dispatch loop — **REFUTED by B5 review: fixed before audit base was re-verified (`config_limits.rs:3-5`, `try_worker_queue_size` dispatcher.rs:170-179, tests pass)** | false_positive (fixed) |
 | B5-D09 | low | B5 | idle worker retention | Retention by monotonic historical peak; stale-prone cleanup; sequential awaits in loop | open |

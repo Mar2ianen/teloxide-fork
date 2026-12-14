@@ -17,6 +17,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_l
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbound_scheduler_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
@@ -255,3 +256,21 @@ def teloxide_utf16_verification.model_dispatcher_worker_release.impl : type_of% 
 def teloxide_utf16_verification.model_durable_object_admitted_revision.impl : type_of% @durable_object_cas_spec.admitted_revision := @durable_object_cas_spec.admitted_revision
 
 @[csimp] theorem teloxide_utf16_verification.model_durable_object_admitted_revision.csimp : @durable_object_cas_spec.admitted_revision = @teloxide_utf16_verification.model_durable_object_admitted_revision.impl := rfl
+
+/-- `outbound_scheduler_spec.shiftedSequence` runs the Rust function `crate::model_outbound_shifted_sequence`: `teloxide_utf16_verification.model_outbound_shifted_sequence.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_shifted_sequence(_,_)"]
+def teloxide_utf16_verification.model_outbound_shifted_sequence.impl : type_of% @outbound_scheduler_spec.shiftedSequence := @outbound_scheduler_spec.shiftedSequence
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_shifted_sequence.csimp : @outbound_scheduler_spec.shiftedSequence = @teloxide_utf16_verification.model_outbound_shifted_sequence.impl := rfl
+
+/-- `outbound_scheduler_spec.retireLane` runs the Rust function `crate::model_outbound_retire_lane`: `teloxide_utf16_verification.model_outbound_retire_lane.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_retire_lane(_,_)"]
+def teloxide_utf16_verification.model_outbound_retire_lane.impl : type_of% @outbound_scheduler_spec.retireLane := @outbound_scheduler_spec.retireLane
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_retire_lane.csimp : @outbound_scheduler_spec.retireLane = @teloxide_utf16_verification.model_outbound_retire_lane.impl := rfl
+
+/-- `outbound_scheduler_spec.retireWindow` runs the Rust function `crate::model_outbound_retire_window`: `teloxide_utf16_verification.model_outbound_retire_window.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbound_retire_window(_)"]
+def teloxide_utf16_verification.model_outbound_retire_window.impl : type_of% @outbound_scheduler_spec.retireWindow := @outbound_scheduler_spec.retireWindow
+
+@[csimp] theorem teloxide_utf16_verification.model_outbound_retire_window.csimp : @outbound_scheduler_spec.retireWindow = @teloxide_utf16_verification.model_outbound_retire_window.impl := rfl

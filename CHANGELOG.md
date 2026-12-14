@@ -141,6 +141,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Fix Outbound sequence rebasing when the candidate heap still contains stale entries.
+- Reclaim idle per-chat per-class Outbound rate windows.
+- Preserve bounded Outbound lane state until the last active permit completes.
 
 - Keep Telegram API errors with unknown response parameters on both response paths.
 - Release the throttle queue-full timestamp lock before invoking the callback factory.

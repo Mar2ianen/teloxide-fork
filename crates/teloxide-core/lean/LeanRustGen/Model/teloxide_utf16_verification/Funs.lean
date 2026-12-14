@@ -1759,4 +1759,45 @@ def model_durable_object_admitted_revision
   cloudflare_sqlite_cas_policy.admitted_revision same_handle same_scope
     same_key revision
 
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::shifted_sequence]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 6:0-8:1 -/
+def outbound_scheduler_policy.shifted_sequence
+  (sequence : Std.U64) (minimum : Std.U64) : Result (Option Std.U64) := do
+  ok (U64.checked_sub sequence minimum)
+
+/-- [teloxide_utf16_verification::model_outbound_shifted_sequence]:
+    Source: 'src/lib.rs', lines 873:0-875:1
+    Visibility: public -/
+def model_outbound_shifted_sequence
+  (sequence : Std.U64) (minimum : Std.U64) : Result (Option Std.U64) := do
+  outbound_scheduler_policy.shifted_sequence sequence minimum
+
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::retire_lane]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 10:0-12:1 -/
+def outbound_scheduler_policy.retire_lane
+  (pending_empty : Bool) (active_permits : Std.Usize) : Result Bool := do
+  if pending_empty
+  then ok (active_permits = 0#usize)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_outbound_retire_lane]:
+    Source: 'src/lib.rs', lines 878:0-880:1
+    Visibility: public -/
+def model_outbound_retire_lane
+  (pending_empty : Bool) (active_permits : Std.Usize) : Result Bool := do
+  outbound_scheduler_policy.retire_lane pending_empty active_permits
+
+/-- [teloxide_utf16_verification::outbound_scheduler_policy::retire_window]:
+    Source: 'src/outbound_scheduler_policy.rs', lines 14:0-16:1 -/
+def outbound_scheduler_policy.retire_window
+  (remaining_debits : Std.Usize) : Result Bool := do
+  ok (remaining_debits = 0#usize)
+
+/-- [teloxide_utf16_verification::model_outbound_retire_window]:
+    Source: 'src/lib.rs', lines 883:0-885:1
+    Visibility: public -/
+def model_outbound_retire_window
+  (remaining_debits : Std.Usize) : Result Bool := do
+  outbound_scheduler_policy.retire_window remaining_debits
+
 end teloxide_utf16_verification

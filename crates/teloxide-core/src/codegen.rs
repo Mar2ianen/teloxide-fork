@@ -69,7 +69,10 @@ pub fn ensure_file_contents(file: &Path, contents: &str) {
 pub fn ensure_files_contents<'a>(
     files_and_contents: impl IntoIterator<Item = (&'a Path, &'a str)>,
 ) {
-    let write = std::env::var_os("TELOXIDE_CODEGEN_WRITE").is_some();
+    // Write mode requires the exact value "1" (audit B4-D08): a stray
+    // `TELOXIDE_CODEGEN_WRITE=0` in a developer shell must stay
+    // check-only instead of silently rewriting sources.
+    let write = std::env::var_os("TELOXIDE_CODEGEN_WRITE").is_some_and(|v| v == "1");
     let mut changed = 0usize;
 
     for (path, contents) in files_and_contents {
@@ -145,7 +148,10 @@ fn normalize_newlines(s: &str) -> String {
 /// Changes the first character in a string to uppercase.
 pub fn to_uppercase(s: &str) -> String {
     let mut chars = s.chars();
-    format!("{}{}", chars.next().unwrap().to_uppercase(), chars.as_str())
+    match chars.next() {
+        Some(first) => format!("{}{}", first.to_uppercase(), chars.as_str()),
+        None => String::new(),
+    }
 }
 
 pub fn project_root() -> PathBuf {
@@ -156,11 +162,41 @@ pub fn project_root() -> PathBuf {
 }
 
 /// Returns minimal prefix of `l` such that `r` doesn't start with the prefix.
+///
+/// When one string is a prefix of the other (`chat`/`chat_id`), the
+/// whole shorter string already distinguishes them, so it is returned
+/// instead of panicking (audit B4-D09).
 #[track_caller]
 pub fn min_prefix<'a>(l: &'a str, r: &str) -> &'a str {
     l.char_indices()
         .zip(r.chars())
         .find(|((_, l), r)| l != r)
         .map(|((i, _), _)| &l[..=i])
-        .unwrap_or_else(|| panic!("there is no different prefix for {l} and {r}"))
+        .unwrap_or_else(|| if l.len() > r.len() { &l[..r.len()] } else { l })
+}
+
+#[cfg(test)]
+mod min_prefix_tests {
+    use super::{min_prefix, to_uppercase};
+
+    #[test]
+    fn prefix_related_names() {
+        assert_eq!(min_prefix("chat", "chat_id"), "chat");
+        assert_eq!(min_prefix("message", "message_id"), "message");
+        assert_eq!(min_prefix("chat_id", "chat"), "chat");
+    }
+
+    #[test]
+    fn differing_names_include_first_difference() {
+        assert_eq!(min_prefix("abc", "abd"), "abc");
+        assert_eq!(min_prefix("business_connection_id", "business_id"), "business_c");
+    }
+
+    #[test]
+    fn equal_and_empty_names() {
+        assert_eq!(min_prefix("abc", "abc"), "abc");
+        assert_eq!(min_prefix("", "a"), "");
+        assert_eq!(to_uppercase(""), "");
+        assert_eq!(to_uppercase("a"), "A");
+    }
 }

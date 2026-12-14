@@ -129,21 +129,18 @@ static DOC_PATCHES: &[(Target, Patch)] = &[
         Patch::Custom(intra_links),
     ),
     (
-        Target::Method(Some("addStickerToSet")),
+        Target::Method(Some("getFile")),
         Patch::Replace {
-            text: "You **must** use exactly one of the fields _png\\_sticker_ or _tgs\\_sticker_. ",
-            with: "",
+            // Text is matched against the post-escape markdown
+            // (`doc_from` escapes `<`/`>`), hence `&lt;`/`&gt;` here
+            // and no backticks around the URL (audit B4R-01: the two
+            // previous patches never matched and were silently dead).
+            text: "The file can then be downloaded via the link https://api.telegram.org/file/bot&lt;token>/&lt;file_path>, where &lt;file_path> is taken from the response. It is guaranteed that the link will be valid for at least 1 hour. When the link expires, a new one can be requested by calling [`GetFile`] again.",
+            with: "The file can then be downloaded via the method [`Bot::download_file(file_path, dst)`], where `file_path` is taken from the response. It is guaranteed that the path from [`GetFile`] will be valid for at least 1 hour. When the path expires, a new one can be requested by calling [`GetFile`] again.",
         },
     ),
     (
-        Target::Method(Some("GetFile")),
-        Patch::Replace {
-            text: "The file can then be downloaded via the link `https://api.telegram.org/file/bot<token>/<file_path>`, where `<file_path>` is taken from the response. It is guaranteed that the link will be valid for at least 1 hour. When the link expires, a new one can be requested by calling [`GetFile`] again.",
-            with: "The file can then be downloaded via the method [`Bot::download_file(file_path, dst)`], where `file_path` is taken from the response. It is guaranteed that the path from [`GetFile`] will be valid for at least 1 hour. When the path expires, a new one can be requested by calling [`GetFile`].",
-        },
-    ),
-    (
-        Target::Method(Some("GetFile")),
+        Target::Method(Some("getFile")),
         Patch::AddLink {
             name: "`Bot::download_file(file_path, dst)`",
             value: "crate::net::Download::download_file",
@@ -201,7 +198,18 @@ impl Doc {
             //     self.md.clear();
             //     self.md += with;
             // }
-            Patch::Replace { text, with } => self.md = self.md.replace(*text, with),
+            Patch::Replace { text, with } => {
+                // Exact targets must match exactly once (audit
+                // B4-D12): silent no-ops hid two dead patches (B4R-01).
+                if key.is_exact() {
+                    assert_eq!(
+                        self.md.matches(*text).count(),
+                        1,
+                        "Patch error: {key:?} replace text must occur exactly once"
+                    );
+                }
+                self.md = self.md.replace(*text, with);
+            }
             Patch::Custom(f) => f(self),
         }
     }

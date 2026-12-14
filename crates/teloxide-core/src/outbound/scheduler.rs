@@ -1389,6 +1389,25 @@ impl SchedulerState {
             reservation.until = until.max(now);
             reservation.owner = Some(head_ref);
         }
+        // Keep the owner back-pointer consistent with the forward
+        // pointer (mirroring the grant-pass assignment): without it,
+        // cancelling the successor before the next grant pass would
+        // not release the hold via `remove_waiting`, stranding a
+        // phantom reservation with a dead owner.
+        let head_job = match head_ref {
+            CandidateRef::Job(job_id) => Some(job_id),
+            CandidateRef::Lane(lane) => self.lanes.get(&lane).and_then(|state| {
+                state
+                    .pending
+                    .iter()
+                    .find_map(|&(_, job)| self.jobs.contains_key(&job).then_some(job))
+            }),
+        };
+        if let Some(job_id) = head_job {
+            if let Some(job) = self.jobs.get_mut(&job_id) {
+                job.reservation_owner = Some(window.clone());
+            }
+        }
     }
 
     /// Rebuilds the blocked heap when stale entries dominate, so that a
@@ -6939,6 +6958,36 @@ mod tests {
         );
         assert_eq!(s.next_deadline(t0), SchedulerWakeup::Immediate);
         let _ = c;
+    }
+
+    #[test]
+    fn refund_successor_owner_backlink_releases_on_cancel() {
+        // Maintainer scenario: refund assigns the live queued head as
+        // the new reservation owner; cancelling that successor before
+        // the next grant pass must release the hold via its
+        // reservation_owner back-pointer (remove_waiting), not strand
+        // a phantom reservation with a dead owner.
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let a = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        let _b = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        let c = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty()); // b reserves global, c parks
+        let window = WindowRef::Global;
+        s.reservations.get_mut(&window).unwrap().owner = None;
+
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+        // Recompute assigned c as owner with until pulled to now.
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Job(c)));
+        assert_eq!(s.reservations[&window].until, t0);
+
+        s.cancel(c, t0);
+        assert!(
+            !s.reservations.contains_key(&window),
+            "cancelled successor must release the reservation via its back-pointer"
+        );
+        assert!(s.grant_ready(t0).is_empty());
     }
 
     #[test]

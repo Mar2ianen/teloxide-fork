@@ -17,11 +17,6 @@ use futures::{
     stream::FuturesUnordered,
     FutureExt as _, StreamExt as _,
 };
-use tokio::sync::mpsc::error::SendError;
-#[cfg(feature = "update-queue-limit")]
-use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio_stream::wrappers::ReceiverStream;
-
 use std::{
     any::Any,
     collections::HashMap,
@@ -36,6 +31,9 @@ use std::{
         Arc,
     },
 };
+use tokio::sync::mpsc::error::SendError;
+#[cfg(feature = "update-queue-limit")]
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 /// A per-worker queue size outside Tokio's supported capacity.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
@@ -486,8 +484,15 @@ struct UpdateWithPermit {
     permit: Option<OwnedSemaphorePermit>,
 }
 
+/// Receiver shared between a worker task and its successor: when a
+/// worker task dies (abort/panic), the buffered updates in the channel
+/// must survive for the respawned successor instead of being dropped
+/// with the receiver (audit B5-D02).
+type SharedReceiver = Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<UpdateWithPermit>>>;
+
 struct Worker {
     tx: tokio::sync::mpsc::Sender<UpdateWithPermit>,
+    rx: SharedReceiver,
     handle: WorkerHandle,
     is_waiting: Arc<AtomicBool>,
 }
@@ -873,22 +878,53 @@ where
     ) -> Result<(), Box<(UpdateWithPermit, WorkerTermination)>> {
         // A pending send can be cancelled. Keep ownership of the worker in
         // the dispatcher until a closed channel is actually observed.
-        let worker = match key.as_ref() {
+        // Only the sender clone is kept across the death check below so
+        // the registry can be mutated for a respawn without a borrow
+        // conflict.
+        let tx = match key.as_ref() {
             Some(key) => {
                 if !self.workers.contains_key(key) {
                     self.workers.insert(key.clone(), self.new_worker());
                 }
-                self.workers.get(key).expect("worker was inserted just above")
+                self.workers.get(key).expect("worker was inserted just above").tx.clone()
             }
             None => {
                 if self.default_worker.is_none() {
                     self.default_worker = Some(self.new_default_worker());
                 }
-                self.default_worker.as_ref().expect("worker was inserted just above")
+                self.default_worker.as_ref().expect("worker was inserted just above").tx.clone()
             }
         };
 
-        match worker.tx.send(item).await {
+        // Audit B5-D02: with the receiver shared into the dispatcher,
+        // the channel no longer closes when the worker task dies, so
+        // death is detected via the handle before sending. The
+        // successor inherits the same channel (buffered updates are
+        // preserved in order); the caller retries the current item
+        // and reports the termination exactly as on the send-error
+        // path below.
+        let finished = match key.as_ref() {
+            Some(key) => self.workers.get(key).is_some_and(|worker| worker.handle.is_finished()),
+            None => self.default_worker.as_ref().is_some_and(|worker| worker.handle.is_finished()),
+        };
+        if finished {
+            let dead = match &key {
+                Some(key) => self.workers.remove(key).expect("worker is registered"),
+                None => self.default_worker.take().expect("worker is registered"),
+            };
+            let Worker { tx, rx, handle, .. } = dead;
+            let termination = await_worker_termination(handle).await;
+            let successor = self.respawn_worker(tx, rx, key.is_some());
+            match key {
+                Some(key) => {
+                    self.workers.insert(key, successor);
+                }
+                None => self.default_worker = Some(successor),
+            }
+            return Err(Box::new((item, termination)));
+        }
+
+        match tx.send(item).await {
             Ok(()) => Ok(()),
             Err(SendError(item)) => {
                 let worker = match key {
@@ -918,6 +954,7 @@ where
             Arc::clone(&self.current_number_of_active_workers),
             Arc::clone(&self.max_number_of_active_workers),
             self.worker_queue_size,
+            None,
         )
     }
 
@@ -927,7 +964,34 @@ where
             return factory(self.worker_deps());
         }
 
-        spawn_default_worker(self.worker_deps(), self.worker_queue_size)
+        spawn_default_worker(self.worker_deps(), self.worker_queue_size, None)
+    }
+
+    /// Spawns a successor for a dead worker, inheriting its channel
+    /// (sender + shared receiver) so buffered updates survive the
+    /// respawn in order (audit B5-D02). The test factory, when
+    /// installed, keeps its fresh-channel simulation semantics.
+    fn respawn_worker(
+        &self,
+        tx: tokio::sync::mpsc::Sender<UpdateWithPermit>,
+        rx: SharedReceiver,
+        keyed: bool,
+    ) -> Worker {
+        #[cfg(test)]
+        if let Some(factory) = self.worker_factory {
+            return factory(self.worker_deps());
+        }
+        if keyed {
+            spawn_worker(
+                self.worker_deps(),
+                Arc::clone(&self.current_number_of_active_workers),
+                Arc::clone(&self.max_number_of_active_workers),
+                self.worker_queue_size,
+                Some((tx, rx)),
+            )
+        } else {
+            spawn_default_worker(self.worker_deps(), self.worker_queue_size, Some((tx, rx)))
+        }
     }
 
     fn worker_deps(&self) -> WorkerDeps<Err> {
@@ -1097,6 +1161,10 @@ struct WorkerHandle(Option<tokio::task::JoinHandle<()>>);
 
 #[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl WorkerHandle {
+    fn is_finished(&self) -> bool {
+        self.0.as_ref().is_some_and(|handle| handle.is_finished())
+    }
+
     fn release(&mut self, end: workers_owner::WorkerEnd) {
         if let Some(handle) = workers_owner::release_worker(&mut self.0, end) {
             handle.abort();
@@ -1153,18 +1221,31 @@ fn spawn_worker<Err>(
     current_number_of_active_workers: Arc<AtomicU32>,
     max_number_of_active_workers: Arc<AtomicU32>,
     queue_size: usize,
+    channel: Option<(tokio::sync::mpsc::Sender<UpdateWithPermit>, SharedReceiver)>,
 ) -> Worker
 where
     Err: Send + Sync + 'static,
 {
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
+    // Audit B5-D02: the receiver is shared with the dispatcher so a
+    // successor worker inherits buffered updates after this task dies.
+    let (tx, rx_shared) = match channel {
+        Some(pair) => pair,
+        None => {
+            let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
+            (tx, Arc::new(tokio::sync::Mutex::new(rx)))
+        }
+    };
     let is_waiting = Arc::new(AtomicBool::new(true));
     let is_waiting_local = Arc::clone(&is_waiting);
 
     let deps = Arc::new(deps);
 
+    let rx_task = Arc::clone(&rx_shared);
     let handle = spawn_task(async move {
-        while let Some(item) = rx.recv().await {
+        while let Some(item) = {
+            let mut rx = rx_task.lock().await;
+            rx.recv().await
+        } {
             is_waiting_local.store(false, Ordering::Relaxed);
             let _active_worker = ActiveWorkerGuard::new(
                 &current_number_of_active_workers,
@@ -1202,18 +1283,37 @@ where
         }
     });
 
-    Worker { tx, handle, is_waiting }
+    Worker { tx, rx: rx_shared, handle, is_waiting }
 }
 
-fn spawn_default_worker<Err>(deps: WorkerDeps<Err>, queue_size: usize) -> Worker
+fn spawn_default_worker<Err>(
+    deps: WorkerDeps<Err>,
+    queue_size: usize,
+    channel: Option<(tokio::sync::mpsc::Sender<UpdateWithPermit>, SharedReceiver)>,
+) -> Worker
 where
     Err: Send + Sync + 'static,
 {
-    let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
+    // Audit B5-D02: see `spawn_worker` — shared receiver survives the
+    // task so a successor drains buffered updates in order.
+    let (tx, rx_shared) = match channel {
+        Some(pair) => pair,
+        None => {
+            let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
+            (tx, Arc::new(tokio::sync::Mutex::new(rx)))
+        }
+    };
 
     let deps = Arc::new(deps);
 
-    let handle = spawn_task(ReceiverStream::new(rx).for_each_concurrent(None, move |item| {
+    let stream = futures::stream::unfold(rx_shared.clone(), |rx| async move {
+        let item = {
+            let mut guard = rx.lock().await;
+            guard.recv().await
+        };
+        item.map(|item| (item, rx))
+    });
+    let handle = spawn_task(stream.for_each_concurrent(None, move |item| {
         let deps = Arc::clone(&deps);
         let handler = Arc::clone(&deps.handler);
         let default_handler = Arc::clone(&deps.default_handler);
@@ -1243,7 +1343,7 @@ where
         }
     }));
 
-    Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) }
+    Worker { tx, rx: rx_shared, handle, is_waiting: Arc::new(AtomicBool::new(true)) }
 }
 
 /// Which phase of [`handle_update`] panicked (audit B5-D12): panics are
@@ -1705,9 +1805,11 @@ mod tests {
             Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
         let keyed = (dispatcher.distribution_f)(&update(1)).expect("the fixture has a chat");
         for key in [Some(keyed), None] {
-            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            let rx_shared = Arc::new(tokio::sync::Mutex::new(rx));
             let worker = Worker {
                 tx,
+                rx: Arc::clone(&rx_shared),
                 handle: tokio::spawn(std::future::pending()),
                 is_waiting: Arc::new(AtomicBool::new(false)),
             };
@@ -1734,9 +1836,9 @@ mod tests {
             }
             .expect("cancellation must not detach the worker");
             assert_eq!(retained.handle.id(), abort.id());
-            assert_eq!(rx.recv().await.unwrap().update.id, UpdateId(1));
+            assert_eq!(rx_shared.lock().await.recv().await.unwrap().update.id, UpdateId(1));
             assert!(dispatcher.try_dispatch_update(key.clone(), item(3)).await.is_ok());
-            assert_eq!(rx.recv().await.unwrap().update.id, UpdateId(3));
+            assert_eq!(rx_shared.lock().await.recv().await.unwrap().update.id, UpdateId(3));
             #[cfg(feature = "update-queue-limit")]
             assert_eq!(permits.available_permits(), 2);
             abort.abort();
@@ -2175,6 +2277,71 @@ mod tests {
         assert_eq!(summarize_unhandled_update(&error_upd), "Unhandled update 8 (error_update)");
     }
 
+    /// Handler that records every update and blocks forever on the
+    /// first one (later calls complete immediately).
+    fn first_call_blocks_handler(
+        seen_updates: Arc<Mutex<Vec<UpdateId>>>,
+    ) -> UpdateHandler<Infallible> {
+        let entered = Arc::new(AtomicBool::new(false));
+        dptree::entry().endpoint(move |update: Update| {
+            let seen_updates = Arc::clone(&seen_updates);
+            let entered = Arc::clone(&entered);
+            async move {
+                seen_updates.lock().expect("test mutex is not poisoned").push(update.id);
+                if !entered.swap(true, Ordering::Relaxed) {
+                    std::future::pending::<()>().await;
+                }
+                Ok(())
+            }
+        })
+    }
+
+    #[tokio::test]
+    async fn dead_worker_buffered_updates_survive_respawn() {
+        // Audit B5-D02: updates buffered in a dead worker's channel
+        // must not be silently lost (and later updates must not
+        // overtake them). u1 blocks the worker; u2/u3 sit buffered;
+        // the worker is aborted; u4 triggers the respawn — the
+        // successor must drain the inherited channel in order.
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+
+        let mut dispatcher = Dispatcher::builder(
+            Bot::new("test"),
+            first_call_blocks_handler(Arc::clone(&seen_updates)),
+        )
+        .worker_error_handler(test_policy(&policy_errors))
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+        let update_1 = update(1);
+        let key = default_distribution_function(&update_1).expect("the fixture has a chat");
+
+        dispatcher.process_update::<Infallible, _>(Ok(update_1), &listener_error_handler).await;
+        wait_until(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 1).await;
+
+        // u2/u3 are accepted into the worker channel while u1 blocks.
+        dispatcher.process_update::<Infallible, _>(Ok(update(2)), &listener_error_handler).await;
+        dispatcher.process_update::<Infallible, _>(Ok(update(3)), &listener_error_handler).await;
+        assert_eq!(seen_updates.lock().expect("test mutex is not poisoned").len(), 1);
+
+        dispatcher.workers.get(&key).expect("worker exists").handle.abort();
+        wait_until(|| dispatcher.workers.get(&key).expect("worker exists").handle.is_finished())
+            .await;
+
+        dispatcher.process_update::<Infallible, _>(Ok(update(4)), &listener_error_handler).await;
+        wait_until(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 4).await;
+
+        assert_eq!(
+            *seen_updates.lock().expect("test mutex is not poisoned"),
+            vec![UpdateId(1), UpdateId(2), UpdateId(3), UpdateId(4)]
+        );
+        assert_eq!(
+            *policy_errors.lock().expect("test mutex is not poisoned"),
+            vec![WorkerError::WorkerTerminated { termination: WorkerTermination::Cancelled }]
+        );
+    }
+
     #[tokio::test]
     async fn dead_worker_is_respawned_and_dispatch_is_retried() {
         let seen_updates = Arc::new(Mutex::new(Vec::new()));
@@ -2229,16 +2396,19 @@ mod tests {
             .build();
         let all_closed = Arc::new(tokio::sync::Barrier::new(2));
         for key in [1, 2] {
-            let (tx, mut rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
+            let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
+            let rx_shared = Arc::new(tokio::sync::Mutex::new(rx));
             let all_closed = Arc::clone(&all_closed);
+            let rx_task = Arc::clone(&rx_shared);
             let handle = spawn_task(async move {
-                assert!(rx.recv().await.is_none());
+                assert!(rx_task.lock().await.recv().await.is_none());
                 // No worker exits until both senders have been closed.
                 all_closed.wait().await;
             });
-            dispatcher
-                .workers
-                .insert(key, Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) });
+            dispatcher.workers.insert(
+                key,
+                Worker { tx, rx: rx_shared, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+            );
         }
         tokio::time::timeout(Duration::from_secs(2), dispatcher.remove_inactive_workers())
             .await
@@ -2258,12 +2428,14 @@ mod tests {
         let mut receivers = Vec::new();
         for key in [1, 2] {
             let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
-            receivers.push(rx);
+            let rx_shared = Arc::new(tokio::sync::Mutex::new(rx));
+            receivers.push(Arc::clone(&rx_shared));
             let handle = spawn_task(std::future::pending());
             aborted.push(handle.abort_handle());
-            dispatcher
-                .workers
-                .insert(key, Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) });
+            dispatcher.workers.insert(
+                key,
+                Worker { tx, rx: rx_shared, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+            );
         }
         {
             let cleanup = dispatcher.remove_inactive_workers();
@@ -2271,7 +2443,9 @@ mod tests {
             assert!(futures::poll!(cleanup.as_mut()).is_pending());
         }
         assert!(dispatcher.workers.is_empty());
-        assert!(receivers.iter().all(tokio::sync::mpsc::Receiver::is_closed));
+        for receiver in &receivers {
+            assert!(receiver.lock().await.is_closed());
+        }
         wait_until(|| aborted.iter().all(tokio::task::AbortHandle::is_finished)).await;
     }
 
@@ -2540,12 +2714,22 @@ mod tests {
     }
 
     /// A worker factory that produces workers with an already-closed channel,
-    /// simulating a worker task that died right after being spawned.
+    /// simulating a worker task that died right after being spawned. The
+    /// real receiver is dropped (closed channel); the shared-receiver
+    /// field holds a dummy receiver so the Worker can be assembled —
+    /// dispatch detects the dead worker via the closed channel (and,
+    /// once scheduled, via the finished handle).
     fn dead_worker_factory(_deps: WorkerDeps<Infallible>) -> Worker {
         let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
         drop(rx);
+        let (_dummy_tx, dummy_rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
         let handle = spawn_task(async {});
-        Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
+        Worker {
+            tx,
+            rx: Arc::new(tokio::sync::Mutex::new(dummy_rx)),
+            handle,
+            is_waiting: Arc::new(AtomicBool::new(false)),
+        }
     }
 
     /// Shared state of the gated handler used by the concurrency tests:
@@ -2775,7 +2959,7 @@ mod tests {
 
         let semaphore = Arc::new(Semaphore::new(2));
         let worker =
-            spawn_worker(deps, Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)), 1);
+            spawn_worker(deps, Arc::new(AtomicU32::new(0)), Arc::new(AtomicU32::new(0)), 1, None);
 
         // Update 1 is picked up by the worker and blocks in its handler;
         // update 2 stays queued in the worker channel behind it. Both hold

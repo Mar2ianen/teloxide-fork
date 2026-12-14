@@ -2520,6 +2520,14 @@ impl SchedulerState {
     /// heap. Called when the limits change: the old `until` deadlines were
     /// computed from the previous windows and are meaningless now.
     fn rearm_blocked_and_parked(&mut self, now: Instant) {
+        // Hunt H11: reservations are dropped wholesale below, so every
+        // reservation_owner backlink dies with them — including the
+        // refund-recompute successor-owner, which waits as a bare
+        // candidate (no blocked/queued entry for the rearm loops to
+        // visit) and would otherwise dangle without a FWD entry.
+        for job in self.jobs.values_mut() {
+            job.reservation_owner = None;
+        }
         let blocked = std::mem::take(&mut self.blocked);
         self.stale_blocked = 0;
         for entry in blocked {
@@ -7138,6 +7146,39 @@ mod tests {
             "cancelled successor must release the reservation via its back-pointer"
         );
         assert!(s.grant_ready(t0).is_empty());
+    }
+
+    #[test]
+    fn set_limits_clears_recompute_candidate_owner_backlink() {
+        // Hunt H11 (review residual of H10): a refund-recompute
+        // successor-owner waits as a *candidate* (no blocked/queued
+        // entry) carrying reservation_owner. A set_limits before the
+        // next grant pass drops all reservations wholesale; the
+        // rearm must clear that candidate's backlink too, or it
+        // dangles with no FWD entry.
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let a = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        let b = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        let c = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty()); // b reserves global, c parks
+        let window = WindowRef::Global;
+        s.reservations.get_mut(&window).unwrap().owner = None;
+
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+        // Recompute made c the owner candidate before any grant pass.
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Job(c)));
+        assert_eq!(s.jobs[&c].reservation_owner.as_ref(), Some(&window));
+
+        s.set_limits(limits(1), t0).unwrap();
+        assert!(!s.reservations.contains_key(&window));
+        assert_eq!(
+            s.jobs[&c].reservation_owner, None,
+            "set_limits must clear the recompute candidate-owner backlink"
+        );
+        assert_eq!(s.jobs[&b].reservation_owner, None);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![b]);
     }
 
     #[test]

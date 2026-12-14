@@ -79,8 +79,10 @@ itself.
 
 ## Not in scope here
 
-- Replacing `test_rust_objects` (`custom_v2.json`) or the `schema.ron`
-  method-generation input. Readers are inventoried in `COMPLETENESS.md`.
+- The legacy `schema.ron` method-generation input and
+  `test_rust_objects` (`custom_v2.json`) have already been replaced by
+  this lane (see the intro above); their readers, inventoried in
+  `COMPLETENESS.md`, survive only as historical snapshots.
 - Full Rust lowering parity: only the three-fact slice above is checked.
 - MSRV/toolchain changes, mass type edits, releases.
 - #238 / #250 are not closed by this lane; see `COMPLETENESS.md`.

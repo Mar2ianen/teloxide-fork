@@ -316,7 +316,14 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
         let has_sibling = ov["sibling"].as_str().is_some();
         let mut params = Vec::new();
         for arg in method["args"].as_array().cloned().unwrap_or_default() {
-            let pname = arg["name"].as_str().unwrap_or("?").to_string();
+            // Nameless IR args are hard errors (audit B4-D10 residual):
+            // a "?" name used to reach generated code silently.
+            let pname = arg
+                .get("name")
+                .and_then(Value::as_str)
+                .filter(|n| !n.is_empty())
+                .ok_or_else(|| format!("IR argument of method {name} without a name"))?
+                .to_string();
             // Sibling encoding: base methods carry the chat destination,
             // the synthetic *Inline sibling carries inline_message_id.
             if drop_params.contains(&pname) || (has_sibling && pname == "inline_message_id") {
@@ -356,7 +363,14 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
         if let Some(adds) = dest_ov["add"].as_array() {
             for add in adds {
                 params.push(Param {
-                    name: add["name"].as_str().unwrap_or("?").to_string(),
+                    name: add
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|n| !n.is_empty())
+                        .ok_or_else(|| {
+                            format!("destination override for {name} adds a param without a name")
+                        })?
+                        .to_string(),
                     ty: decode_override_type(&add["ty"])?,
                     descr: Doc {
                         md: add["descr"]["md"].as_str().unwrap_or("").to_string(),
@@ -429,8 +443,16 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
                 .unwrap_or_default()
                 .iter()
                 .map(|p| {
+                    let pname = p
+                        .get("name")
+                        .and_then(Value::as_str)
+                        .filter(|n| !n.is_empty())
+                        .ok_or_else(|| {
+                            format!("synthetic method {name} has a param without a name")
+                        })?
+                        .to_string();
                     Ok(Param {
-                        name: p["name"].as_str().unwrap_or("?").to_string(),
+                        name: pname,
                         ty: decode_override_type(&p["ty"])?,
                         descr: doc_of(&p["descr"]),
                     })
@@ -478,4 +500,49 @@ fn type_overrides_require_structured_json_for_non_scalar_types() {
     let legacy = serde_json::json!(r#"Option(RawTy("TargetMessage"))"#);
     assert!(decode_override_type(&legacy).is_err());
     assert!(decode_override_type(&Value::Null).is_err());
+}
+
+#[test]
+fn nameless_params_are_hard_errors() {
+    // Audit B4-D10 residual (B4C3 review round 2): IR args, destination
+    // additions and synthetic params without a name must be hard errors,
+    // not a literal "?" name flowing into generated code.
+    let ir = serde_json::json!({
+        "methods": [{
+            "name": "getMe",
+            "return_type": {"kind": "string"},
+            "args": [{"type": {"kind": "string"}, "required": true}],
+        }],
+    });
+    let err = generate(&ir, &serde_json::json!({})).unwrap_err();
+    assert!(err.contains("without a name"), "{err}");
+
+    let overrides_add = serde_json::json!({
+        "destination_overrides": {
+            "getMe": {"add": [{"ty": "String", "descr": {"md": "", "md_links": {}}}]},
+        },
+    });
+    let ir_ok = serde_json::json!({
+        "methods": [{
+            "name": "getMe",
+            "return_type": {"kind": "string"},
+            "args": [],
+        }],
+    });
+    let err = generate(&ir_ok, &overrides_add).unwrap_err();
+    assert!(err.contains("without a name"), "{err}");
+
+    let overrides_synthetic = serde_json::json!({
+        "synthetic_methods": {
+            "getMeInline": {
+                "names": ["getMe", "GetMe", "get_me"],
+                "params": [{"ty": "String", "descr": {"md": "", "md_links": {}}}],
+                "return_ty": "String",
+                "doc": {"md": "", "md_links": {}},
+            },
+        },
+    });
+    let ir_empty = serde_json::json!({"methods": []});
+    let err = generate(&ir_empty, &overrides_synthetic).unwrap_err();
+    assert!(err.contains("without a name"), "{err}");
 }

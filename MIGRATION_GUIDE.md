@@ -10,6 +10,34 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — optional file size and path
+
+`FileMeta.size` is now `Option<u64>`. Replace a typed assignment such as
+`let size: u32 = file.size;` with `let size: Option<u64> = file.size;`
+and distinguish `None` from `Some(0)`. Treat an old explicitly stored
+`u32::MAX` as a number; an archive cannot tell whether it was a fallback
+or a real size. `PassportFile` also preserves absence because the
+[pinned Passport serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L450-L457)
+delegates to the [shared file serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L18746-L18758),
+which omits a zero backing size.
+
+`File.path` is now `Option<String>`. Instead of
+`bot.download_file(&file.path, &mut dst).await?`, use
+`bot.download_file(file.download_path()?, &mut dst).await?`. The path
+accessor reports missing or empty data before the transport is called.
+The stream interface can use the same accessor and retains its previous
+error type. The accessor does not select or enable a local filesystem backend.
+
+JSON and CBOR preserve existing populated values. On JSON input, null
+and absent fields both become `None`; output omits `None`. An explicit
+empty path remains `Some("")`, not a missing path.
+The old flattened `File` RON serializer wrote string map keys that its
+derived reader could not read. The new reader accepts that map. For old bare
+optional values in saved RON, wrap them with `Some(...)` or use RON's
+`Extensions::IMPLICIT_SOME` explicitly when importing that archive.
+See [#94](https://github.com/Mar2ianen/teloxide-fork/pull/94)
+and [#98](https://github.com/Mar2ianen/teloxide-fork/pull/98).
+
 ### teloxide-core — ratings, administrator rights and sticker variants
 
 - **UserRating (#688):** the three numeric rating fields now use `i64` or

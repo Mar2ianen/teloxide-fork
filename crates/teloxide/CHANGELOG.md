@@ -53,6 +53,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] FileMeta preserves missing size and uses an unsigned 64-bit size
+  when supplied, without normalizing an old explicit sentinel.
+- [**BC**] File paths preserve absence. Resolve a usable download path with
+  File::download_path before invoking the transport.
+
 - [**BC**] Widen all three UserRating values to signed 64-bit integers.
 - [**BC**] ChatAdministratorRights requires story booleans and makes the
   channel direct-message right optional.

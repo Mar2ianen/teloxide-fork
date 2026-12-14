@@ -3,18 +3,27 @@ use std::ops::Deref;
 use derive_more::derive::From;
 use serde::{Deserialize, Serialize};
 
-/// This object represents a file ready to be downloaded.
+/// Represents file metadata returned by Telegram.
 ///
-/// The file can be downloaded via the [`Bot::download_file(file_path, dst)`]
-/// method. It is guaranteed that the path from [`GetFile`] will be valid for at
-/// least 1 hour. When the path expires, a new one can be requested by calling
-/// [`GetFile`].
+/// When a download path is provided, obtain it with [`File::download_path`].
+/// A path returned by [`GetFile`] is guaranteed to remain valid for at least
+/// one hour. Call [`GetFile`] again when it expires.
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::types::File;
+/// fn old(file: &File) -> &str { &file.path }
+/// ```
+/// ```
+/// use teloxide_core::types::{File, FileDownloadPathError};
+/// fn migrated(file: &File) -> Result<&str, FileDownloadPathError> {
+///     file.download_path()
+/// }
+/// ```
 ///
 /// [The official docs](https://core.telegram.org/bots/api#file).
 ///
 /// [`GetFile`]: crate::payloads::GetFile
-/// [`Bot::download_file(file_path, dst)`]: crate::net::Download::download_file
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct File {
     /// Metadata of the file.
@@ -24,11 +33,89 @@ pub struct File {
     #[serde(flatten)]
     pub meta: FileMeta,
 
-    /// File path. Use [`Bot::download_file(file_path, dst)`] to get the file.
-    ///
-    /// [`Bot::download_file(file_path, dst)`]: crate::net::Download::download_file
-    #[serde(default, rename = "file_path")]
-    pub path: String,
+    /// An absent or null path decodes as `None`. An explicit empty string is
+    /// preserved but cannot be used to download this file.
+    #[serde(default, rename = "file_path", skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for File {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::{Error as _, IgnoredAny, MapAccess, Visitor};
+
+        struct WireFile;
+
+        impl<'de> Visitor<'de> for WireFile {
+            type Value = File;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a map of Telegram file metadata")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<File, A::Error> {
+                let (mut id, mut unique_id, mut size, mut path) = (None, None, None, None);
+                while let Some(key) = map.next_key::<std::borrow::Cow<'de, str>>()? {
+                    // The flattened serializer writes string map keys. RON
+                    // distinguishes those from bare struct identifiers, so
+                    // deriving Deserialize for the flattened struct cannot
+                    // read its own output. Read each wire value directly.
+                    macro_rules! read_once {
+                        ($slot:ident, $name:literal) => {{
+                            if $slot.is_some() {
+                                return Err(A::Error::duplicate_field($name));
+                            }
+                            $slot = Some(map.next_value()?);
+                        }};
+                    }
+                    match key.as_ref() {
+                        "file_id" => read_once!(id, "file_id"),
+                        "file_unique_id" => read_once!(unique_id, "file_unique_id"),
+                        "file_size" => read_once!(size, "file_size"),
+                        "file_path" => read_once!(path, "file_path"),
+                        _ => {
+                            map.next_value::<IgnoredAny>()?;
+                        }
+                    }
+                }
+                Ok(File {
+                    meta: FileMeta {
+                        id: id.ok_or_else(|| A::Error::missing_field("file_id"))?,
+                        unique_id: unique_id
+                            .ok_or_else(|| A::Error::missing_field("file_unique_id"))?,
+                        size: size.flatten(),
+                    },
+                    path: path.flatten(),
+                })
+            }
+        }
+
+        deserializer.deserialize_map(WireFile)
+    }
+}
+
+/// Why a Telegram file cannot be downloaded by its recorded path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+#[non_exhaustive]
+pub enum FileDownloadPathError {
+    /// Telegram did not supply a file path.
+    #[error("Telegram did not provide a file path")]
+    Missing,
+    /// Telegram supplied an empty file path.
+    #[error("Telegram provided an empty file path")]
+    Empty,
+}
+
+impl File {
+    /// Returns the recorded path or a typed error before invoking a transport.
+    /// This does not open a file, check its existence, or choose a download
+    /// backend.
+    pub fn download_path(&self) -> Result<&str, FileDownloadPathError> {
+        match self.path.as_deref() {
+            None => Err(FileDownloadPathError::Missing),
+            Some("") => Err(FileDownloadPathError::Empty),
+            Some(path) => Ok(path),
+        }
+    }
 }
 
 /// Identifier for a file
@@ -85,6 +172,17 @@ pub struct FileMeta {
 
     /// File size in bytes, if provided by Telegram.
     ///
+    /// ```compile_fail,E0308
+    /// use teloxide_core::types::FileMeta;
+    /// fn old(meta: FileMeta) -> u32 { meta.size }
+    /// ```
+    /// ```
+    /// use teloxide_core::types::FileMeta;
+    /// fn migrated(meta: FileMeta) -> Option<u64> {
+    ///     meta.size
+    /// }
+    /// ```
+    ///
     /// The Bot API documents sizes with up to 52 significant bits for several
     /// file objects. An explicit size of zero is distinct from an absent size.
     /// Decoding also tolerates JSON `null` as absent; it is not a documented
@@ -100,7 +198,7 @@ pub struct FileMeta {
 /// ```rust
 /// use teloxide_core::types::{File, FileId, FileUniqueId};
 /// #
-/// # let get_file = || File { meta: teloxide_core::types::FileMeta { id: FileId(String::new()), unique_id: FileUniqueId(String::new()), size: Some(0) }, path: String::new() };
+/// # let get_file = || File { meta: teloxide_core::types::FileMeta { id: FileId(String::new()), unique_id: FileUniqueId(String::new()), size: Some(0) }, path: None };
 /// let file: File = get_file();
 ///
 /// let file_id: &FileId = &file.id;
@@ -135,7 +233,7 @@ mod tests {
                     unique_id: FileUniqueId("FILE_UNIQUE_ID".to_owned()),
                     size: None,
                 },
-                path: "FILE_PATH".to_owned(),
+                path: Some("FILE_PATH".to_owned()),
             }
         );
         assert_eq!(
@@ -174,7 +272,7 @@ mod tests {
                     unique_id: FileUniqueId("FILE_UNIQUE_ID".to_owned()),
                     size: Some(42),
                 },
-                path: "FILE_PATH".to_owned(),
+                path: Some("FILE_PATH".to_owned()),
             }
         );
     }

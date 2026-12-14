@@ -23,21 +23,29 @@
       "compile_detection": "yes",
       "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
       "migration": "size: old_u32 → size: Some(u64::from(old_u32)); handle None separately",
-      "constraints": "Check PassportFile against the pinned server serializer, all three formats and archived values; no duplicate port.",
+      "constraints": "Check PassportFile against the pinned server serializer, all three formats and archived values; no duplicate port. Current schema gate remains untouched and retains its pre-existing size exemption; narrowing it requires separate approval.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "preserve_existing_values_and_omit_none",
+        "ron": "flat_map_round_trip_restored_legacy_bare_values_use_some_or_explicit_implicit_some_import",
+        "cbor": "preserve_existing_values_and_omit_none",
+        "persistence": "keep_ambiguous_historical_payload_values_literal"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/src/types/file.rs",
+          "crates/teloxide-core/tests/file_path_wire.rs",
+          "crates/teloxide/tests/file_path_cbor.rs"
+        ],
         "formal": []
       }
     },
@@ -58,22 +66,33 @@
       ],
       "compile_detection": "partial",
       "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
-      "migration": "Use file.path.as_deref() and handle None rather than passing an assumed path.",
+      "migration": "Use file.download_path()? instead of &file.path at transport call sites; FileDownloadPathError distinguishes absent and empty.",
       "constraints": "Exercise all download methods and adaptors. Schema changes require separate approval.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "preserve_existing_values_and_omit_none",
+        "ron": "flat_map_round_trip_restored_legacy_bare_values_use_some_or_explicit_implicit_some_import",
+        "cbor": "preserve_existing_values_and_omit_none",
+        "persistence": "keep_ambiguous_historical_payload_values_literal"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
-        "behavioral": [],
-        "wire": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/tests/bot_api_10_5_mock.rs",
+          "crates/teloxide-core/tests/file_path_wire.rs"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/file.rs",
+          "crates/teloxide-core/tests/file_path_wire.rs",
+          "crates/teloxide/tests/file_path_cbor.rs"
+        ],
         "formal": []
       }
     },

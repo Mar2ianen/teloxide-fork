@@ -36,6 +36,23 @@ Severity присваивает обнаруживший батч и подтв�
 | B6-D11 | low | B6 | drafter preview | Snapshot берётся (и клонируется) дважды за попытку; пользовательский `snapshot()` может дать разные результаты | open |
 | B6-D12 | low | B6 | InProcessRateLimiter | Неограниченные waiters, O(n) пересканирования, yield-spin, тихий fallback permit | open |
 | B6-D13 | info | B6 | utils/time, sugar, webhooks feature | Дубли хелперов (`has_uri_scheme`, `escape_html`); мёртвая поверхность фичи `webhooks` без axum | open |
+| B3-D01 | **high** | B3 | crates/teloxide-core/src/outbound/scheduler.rs:1362-1366,41; actor.rs:1269 | Припаркованные (reserved) задачи могут бессрочно зависать в пустой очереди: promote — одна голова за тик, re-armed `until == now` игнорируется `next_deadline`, актор спит ~365 дней | open |
+| B3-D02 | medium | B3 | scheduler reservation succession (тест пинит `[0,1,3,2]`) | Нарушение FIFO внутри effective priority при succession резерваций | open |
+| B3-D03 | medium | B3 | outbound actor | Паники актора молча глотаются; экстремальные длительности переполняют `Instant` | open |
+| B3-D04 | medium | B3 | net/request.rs чтение ответа | HTTP-ответы материализуются в память без лимита | open |
+| B3-D05 | medium | B3 | net/request.rs:20,135-140 | Любой 5xx спит 10 c перед чтением тела; HTTP-статус/`error_code` в остальном отбрасываются | open |
+| B3-D06 | medium | B3 | net.rs:83-88; timeout_hint | Общий дефолтный таймаут 17 c управляет download/upload/long-poll; `timeout_hint` прокинут и отброшен | open |
+| B3-D07 | medium | B3 | OutboundRequestError (errors.rs) | Теряются цепочка source() и классификация `is_api_error` | open |
+| B3-D08 | low | B3 | outbound actor backpressure | Граница слабее заявленной: unbounded lifecycle channel, до 2× capacity pending | open |
+| B3-D09 | low | B3 | InMemoryOutboxStore | Хранит все записи навсегда; сканирует/сортирует все записи на каждый claim | open |
+| B3-D10 | low | B3 | outbox worker | Reschedule при недоступности шедулера без бюджета попыток (бесконечный цикл) | open |
+| B3-D11 | low | B3 | пути редакции токена | Пробелы редакции вне пути `From<reqwest::Error>` | open |
+| B3-D12 | low | B3 | граница outbox worker | Потеря source() на границе | open |
+| B3-D13 | low | B3 | bot/download.rs vs net/download.rs | Локальный download несогласован между путями; сетевой путь не делает flush назначения | open |
+| B3-D14 | low | B3 | adaptor/scheduler/envelope | Clone и аллокации на hot-path | open |
+| B3-D15 | low | B3 | outbound types | Предположения workers-target нигде не enforced типами | open |
+| B3-D16 | low | B3 | конструкторы Bot | Публичные конструкторы паникуют на env/TLS/proxy; fallible-альтернативы нет | open |
+| B3-D17 | low | B3 | RetryAfter penalties | Штрафы всегда следуют scope запроса (задокументированная временная политика) | open |
 
 ## Факты, подтверждённые координатором (выборочные проверки, 2026-12-14)
 

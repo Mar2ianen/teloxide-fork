@@ -10,7 +10,7 @@ only with evidence in the referenced batch file.
 |---|---|---:|---:|---|---|
 | B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k crate total | audit_running | batches/B1-core-types.md |
 | B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audit_running | batches/B2-core-payloads-requests.md |
-| B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | — | audit_running | batches/B3-core-net-bot-outbound.md |
+| B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | 19,774 | audited (coordinator spot-verified B3-D01 mechanism in scheduler.rs:1362-1366,41; tests NOT RUN by batch) | batches/B3-core-net-bot-outbound.md |
 | B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audit_running | batches/B4-core-codegen-multipart.md |
 | B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audit_running | batches/B5-teloxide-dispatching.md |
 | B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audited (coordinator spot-verified B6-D01/D02/D08 in axum.rs/shutdown_token.rs; tests NOT RUN by batch) | batches/B6-teloxide-listeners-utils.md |

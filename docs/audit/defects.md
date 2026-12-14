@@ -36,6 +36,23 @@ B1–B9 is in progress.
 | B6-D11 | low | B6 | drafter preview | Snapshot taken/cloned twice per attempt; user `snapshot()` may run twice inconsistently | open |
 | B6-D12 | low | B6 | InProcessRateLimiter | Unbounded waiters, O(n) rescans, yield-spin, silent permit fallback | open |
 | B6-D13 | info | B6 | utils/time, sugar, webhooks feature | Duplicated helpers (`has_uri_scheme`, `escape_html`); dead `webhooks` feature surface w/o axum | open |
+| B3-D01 | **high** | B3 | crates/teloxide-core/src/outbound/scheduler.rs:1362-1366,41; actor.rs:1269 | Parked (reserved) jobs can stall indefinitely: `promote_reservations` promotes one head per tick, re-armed `until == now` ignored by `next_deadline`, actor sleeps ~365 days | open |
+| B3-D02 | medium | B3 | scheduler reservation succession (test pins `[0,1,3,2]`) | FIFO within effective priority violated by reservation succession | open |
+| B3-D03 | medium | B3 | outbound actor | Actor panics swallowed silently; extreme durations can overflow `Instant` | open |
+| B3-D04 | medium | B3 | net/request.rs response read | HTTP responses materialized unbounded into memory | open |
+| B3-D05 | medium | B3 | net/request.rs:20,135-140 | Any 5xx sleeps 10 s before body read; HTTP status/`error_code` otherwise discarded | open |
+| B3-D06 | medium | B3 | net.rs:83-88; timeout_hint plumbing | 17 s default total timeout governs downloads/uploads/long-polls; per-payload `timeout_hint` plumbed then discarded | open |
+| B3-D07 | medium | B3 | OutboundRequestError (errors.rs) | Loses error source chain and `is_api_error` safety classification | open |
+| B3-D08 | low | B3 | outbound actor backpressure | Bound weaker than documented: unbounded lifecycle channel, up to 2× capacity pending | open |
+| B3-D09 | low | B3 | InMemoryOutboxStore | Retains every record forever; scans/sorts all records per claim | open |
+| B3-D10 | low | B3 | outbox worker | Scheduler-unavailable reschedules have no attempt budget (indefinite loop) | open |
+| B3-D11 | low | B3 | token redaction paths | Redaction gaps outside `From<reqwest::Error>` path | open |
+| B3-D12 | low | B3 | outbox worker boundary | Error-source loss at boundary | open |
+| B3-D13 | low | B3 | bot/download.rs vs net/download.rs | Local download inconsistent between paths; network path never flushes destination | open |
+| B3-D14 | low | B3 | adaptor/scheduler/envelope | Hot-path clones and allocations | open |
+| B3-D15 | low | B3 | outbound types | Workers-target assumptions enforced nowhere in types | open |
+| B3-D16 | low | B3 | Bot constructors | Public constructors panic on env/TLS/proxy failures; no fallible alternative | open |
+| B3-D17 | low | B3 | RetryAfter penalties | Penalties always follow request scope (documented temporary policy) | open |
 
 ## Coordinator-confirmed facts (spot checks, 2026-12-14)
 

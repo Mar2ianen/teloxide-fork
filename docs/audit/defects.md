@@ -184,7 +184,7 @@ B1–B9 is in progress.
 | B8-D25 | low | B8 | moderation lib.rs:95-135 | BatchTarget constructors unvalidated; "normalized" username never normalized | open |
 | B8-D26 | low | B8 | moderation lib.rs:20-35,619-931 | Error taxonomy inconsistent (Store vs InvalidInput); no source(); empty batches unchecked | open |
 | B8-D27 | info | B8 | moderation lib.rs:5-7,538-548 | Dead SenderChat surface; undo snapshot invariants unstated | open |
-| B8-D28 | **high** | B8 | renderer html.rs:72-74,123-139 | `html::link` does not escape `"` in URL → attribute breakout (probe-verified) | open |
+| B8-D28 | **high** | B8 | renderer html.rs:72-74,123-139 | `html::link` does not escape `"` in URL → attribute breakout (probe-verified)  — **FIXED (standalone html::link + code_block_with_lang share canonical render write_attribute escaping incl. `&quot;`; injection reproducer pinned, mutant killed; URL whitespace/scheme policy remains TG-SILENT follow-up)** | fixed (review pending) |
 | B8-D29 | medium | B8 | renderer markdown.rs:84-96,101-103 | `markdown::link` label verbatim → `](` breakout forges destination (probe-verified) | open |
 | B8-D30 | medium | B8 | render/tag.rs:187; render.rs:110,147-148 | Renderer panics on hostile entities: ilog10(0), offset+length overflow (probe-verified) — **maintainer triage 2026-12-14: already fixed on current base (decimal_len handles zero; saturating_add + checked ctor); exclude** | false_positive (fixed) |
 | B8-D31 | medium | B8 | render/tag.rs:58-66; render.rs:113,184-186 | Zero-length/out-of-range entities emit fabricated tags (probe-verified) — **maintainer triage: partially fixed (`Renderer::try_new` checked; `new` documented unchecked)** | open (partially fixed) |

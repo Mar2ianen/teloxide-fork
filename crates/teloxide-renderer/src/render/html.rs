@@ -95,7 +95,10 @@ fn write_tag(tag: &Tag, buf: &mut String) {
     }
 }
 
-fn write_attribute(value: &str, buf: &mut String) {
+/// Canonical HTML attribute escaping (`&`, `<`, `>`, `"`), shared by the
+/// render-IR writer and the standalone `crate::html` helpers (audit
+/// B8-D28) so attribute contexts cannot diverge.
+pub(crate) fn write_attribute(value: &str, buf: &mut String) {
     for ch in value.chars() {
         match ch {
             '&' => buf.push_str("&amp;"),

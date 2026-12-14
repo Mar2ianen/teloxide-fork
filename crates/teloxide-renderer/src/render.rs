@@ -7,7 +7,9 @@ use tag::*;
 pub use helper::RenderMessageTextHelper;
 
 mod helper;
-mod html;
+// Crate-visible so the standalone `crate::html` helpers share the canonical
+// attribute escaping (`write_attribute`, audit B8-D28).
+pub(crate) mod html;
 pub(super) mod literal_policy;
 mod markdown;
 mod tag;

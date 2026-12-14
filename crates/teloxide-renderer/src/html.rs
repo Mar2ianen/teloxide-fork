@@ -66,11 +66,15 @@ pub fn strike(s: &str) -> String {
 
 /// Builds an inline link with an anchor.
 ///
-/// Escapes the passed URL and the link text.
+/// Escapes the passed URL as an HTML attribute value (`&`, `<`, `>`, `"`;
+/// audit B8-D28 — a quote in the URL must not terminate the `href`
+/// attribute) and the link text as HTML text.
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn link(url: &str, text: &str) -> String {
-    format!("<a href=\"{}\">{}</a>", escape(url), escape(text))
+    let mut href = String::with_capacity(url.len());
+    crate::render::html::write_attribute(url, &mut href);
+    format!("<a href=\"{href}\">{}</a>", escape(text))
 }
 
 /// Builds an inline user mention link with an anchor.
@@ -95,11 +99,9 @@ pub fn code_block(code: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn code_block_with_lang(code: &str, lang: &str) -> String {
-    format!(
-        "<pre><code class=\"language-{}\">{}</code></pre>",
-        escape(lang).replace('"', "&quot;"),
-        escape(code)
-    )
+    let mut lang_attr = String::with_capacity(lang.len());
+    crate::render::html::write_attribute(lang, &mut lang_attr);
+    format!("<pre><code class=\"language-{lang_attr}\">{}</code></pre>", escape(code))
 }
 
 /// Formats the string as an inline code.
@@ -184,6 +186,20 @@ mod tests {
         assert_eq!(
             link("https://www.google.com/?q=foo&l=ru", "<google>"),
             "<a href=\"https://www.google.com/?q=foo&amp;l=ru\">&lt;google&gt;</a>",
+        );
+    }
+
+    #[test]
+    fn test_link_escapes_attribute_quote() {
+        // Audit B8-D28: a `"` in the URL must not terminate the href
+        // attribute early (Telegram HTML attribute quoting).
+        assert_eq!(
+            link("https://e.com/\"><script>alert(1)</script>", "x"),
+            "<a href=\"https://e.com/&quot;&gt;&lt;script&gt;alert(1)&lt;/script&gt;\">x</a>",
+        );
+        assert_eq!(
+            link("https://e.com/?a=\"b\"&c=<d>", "t"),
+            "<a href=\"https://e.com/?a=&quot;b&quot;&amp;c=&lt;d&gt;\">t</a>",
         );
     }
 

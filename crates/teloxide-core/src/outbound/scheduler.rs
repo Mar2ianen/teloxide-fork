@@ -2505,11 +2505,15 @@ fn reference_weight(
 ) -> Option<u32> {
     match reference {
         CandidateRef::Job(job_id) => jobs.get(&job_id).map(|job| job.meta.weight.get()),
-        CandidateRef::Lane(lane) => lanes
-            .get(&lane)
-            .and_then(|state| state.pending.first())
-            .and_then(|&(_, job_id)| jobs.get(&job_id))
-            .map(|job| job.meta.weight.get()),
+        CandidateRef::Lane(lane) => lanes.get(&lane).and_then(|state| {
+            // First LIVE pending job (a cancelled head must not mask
+            // its live successor; audit B7F8 residual review note).
+            state
+                .pending
+                .iter()
+                .find_map(|(_, job_id)| jobs.get(job_id))
+                .map(|job| job.meta.weight.get())
+        }),
     }
 }
 #[cfg(test)]
@@ -3844,6 +3848,33 @@ mod tests {
         );
         assert_eq!(s.next_deadline(t0), SchedulerWakeup::Immediate);
         let _ = (b, d);
+    }
+
+    #[test]
+    fn refund_recomputes_ownerless_global_reservation_from_present_set() {
+        // Present-set branch of the B3R-08 recompute (review coverage
+        // note): global window set always exists; ownerless
+        // reservation recomputes `until` via earliest_for after refund.
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let a = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        let _b = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        let c = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty()); // b reserves global, c parks
+        let window = WindowRef::Global;
+        s.reservations.get_mut(&window).unwrap().owner = None;
+        let until_before = s.reservations[&window].until;
+        assert!(until_before > t0);
+
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+
+        assert_eq!(
+            s.reservations[&window].until, t0,
+            "present-set recompute must pull until to now after refund frees capacity"
+        );
+        assert_eq!(s.next_deadline(t0), SchedulerWakeup::Immediate);
+        let _ = c;
     }
 
     #[test]

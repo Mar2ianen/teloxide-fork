@@ -641,6 +641,115 @@ runtime), except where noted via Update ordering.
 - Proposed fix: bounded forget with counter metric. Impact: memory/observability.
 - Review: found by reviewer.
 
+## B4 — codegen / serde_multipart (15)
+
+Common: base `00e24f93`; pipeline frozen HTML → DOM lane → JSON IR →
+`schema_from_ir`+overrides → `#[test]` generators (check-only default).
+TG sections noted per candidate where wire-relevant.
+
+### B4-D01 — CODE_SMELL · medium
+- Location: `crates/teloxide-core/src/serde_multipart/mod.rs:13-15`; `unserializers.rs:1-3`; `unserializers/input_file.rs:107`.
+- Repro: grep `mod unserializers` → absent; `bytes.rs`/`string.rs` missing on disk; macro `forward_to_unsuported_ty!` undefined repo-wide; embedded test never runs.
+- Contract violated: dead code must not advertise live coverage; module tree honesty.
+- TG: none. Upstream: fork multipart module.
+- origin/next: reverified — undeclared, files present (orphan persists). Proposed fix: delete both files, or restore+wire+test. Impact: none (dead code removal).
+- Review: running.
+
+### B4-D02 — BUG · medium
+- Location: `serde_multipart/mod.rs:50-65`; `serializers.rs:310-493`; `types/input_file.rs:575-593`.
+- Repro: shared-reader `InputFile` over a slow/infinite `AsyncRead` → whole stream materialized into `Vec<Bytes>` with no ceiling before upload starts.
+- Contract violated: resource limits before materialization (root AGENTS.md). Same root as B1-D09 (dedupe: one fix unit).
+- TG: upload size caps exist server-side (fetched: 50 MB multipart non-photo) but client must bound first. Upstream: fork multipart.
+- Proposed fix: explicit caps (attachments count, per-part/total bytes, reader total) with typed error; document in module docs. Impact: previously-accepted giant uploads now error locally (documented behavior change).
+- Review: running.
+
+### B4-D03 — SPEC_VIOLATION · medium
+- Location: `serde_multipart/mod.rs:108-115`; test `integration_tests.rs:834-855`; conceded in `types/input_file.rs:216-217`.
+- Repro: same post-init clone used twice (media + thumbnail) → two form parts with identical `attach://` name in one request (test pins this).
+- Contract violated: wire runbook invariant "exactly one intended multipart part named `<id>`" (`docs/development/wire.md:15`).
+- TG: TG multipart semantics for duplicate part names are not documented (TG-SILENT on duplicates) — teloxide's own invariant is the violated contract, not a TG promise. Upstream: fork.
+- Proposed fix: dedupe by attach id at collection (first wins; resolve differing-filename clones deliberately), or document duplicate-name support with TG evidence. Impact: wire change for repeated-clone shapes (previously undefined server interpretation).
+- Review: running.
+
+### B4-D04 — ARCHITECTURE · medium
+- Location: `serde_multipart/mod.rs:33-47`; traversal impls `requests/multipart_payload.rs:15-117`, `local_macros.rs:393-407`.
+- Repro: hand traversal misses a field → `attach://` reference with no part (or orphan part) detected only by per-payload tests, never at runtime.
+- Contract violated: attach/part correspondence (C7) enforced by construction claim, verified by nothing.
+- TG: `attach://` scheme is TG-defined for multipart file references. Upstream: fork.
+- Proposed fix: runtime/debug verification multiset(collected ids) == multiset(serialized attach ids). Impact: small CPU per multipart request; catches divergence classes.
+- Review: running.
+
+### B4-D05 — SPEC_VIOLATION · medium
+- Location: `ron_check.rs:414-440,722-739`; `rust_types_check_codegen.rs:1559-1669`.
+- Repro: mutate method string-enum / object integer range / bool requiredness / union membership in IR → schema checks stay green (pinned by tests asserting absence of errors; comments label "KNOWN GAP (#250)").
+
+- Contract violated: schema_check must detect API-constraint loss against official TG docs (authoritative per AGENTS.md).
+- TG: method pages define enums/ranges (e.g. sendMessage text 1–4096). Upstream: fork codegen checks.
+- Proposed fix: track each pin as issue vs DOM-lane checker; until fixed, state unchecked dimensions in `schema_check.rs` docs. Impact: test/docs only until checker lands.
+- Review: running.
+
+### B4-D06 — CODE_SMELL · low
+- Location: `schema_overrides.json` patch_ty (11 entries) vs hard-coded `patch.rs:264-320`; `schema_from_ir.rs:306-311` admits JSON copy is not applied.
+- Repro: edit one table only → generated public types (`Url`/`DateTime`) silently change or generation breaks confusingly; no equivalence test exists.
+- Proposed fix: single authoritative table (apply JSON in generate) or equivalence test. Impact: generator-internal.
+- Review: running.
+
+### B4-D07 — CODE_SMELL · low
+- Location: `payloads/codegen.rs:1519-1545` (HashSet<String> joins); `rustfmt.toml` (reorder_imports unset).
+- Repro: run generator locally with non-pinned rustfmt → spurious stale-file failure or churn; determinism rides on rustfmt's import sorting masking randomized HashSet order.
+- Proposed fix: BTreeSet in generators; pin `reorder_imports=true`. Impact: generator-only.
+- Review: running.
+
+### B4-D08 — BUG · low
+- Location: `codegen.rs:72` — `var_os("TELOXIDE_CODEGEN_WRITE").is_some()`.
+- Repro: `TELOXIDE_CODEGEN_WRITE=0 cargo test` → every generator test writes sources (docs prescribe `=1`).
+- Contract violated: check-only safety property ("CI and a failed unit test never mutate sources").
+- origin/next: reverified present. Proposed fix: require exact trimmed value `"1"`. Impact: local-dev workflow only.
+- Review: running.
+
+### B4-D09 — BUG · low
+- Location: `codegen.rs:146-166` (`min_prefix`, `to_uppercase`); callers `local_macros.rs:2170-2177`.
+- Repro: add a method param pair `chat`+`chat_id` both needing Into conversion → generator panics "there is no different prefix".
+- Contract violated: generator must handle prefix-related names (correct distinguishing prefix exists).
+- Proposed fix: return shorter string when one is prefix of other; unit-test pairs/empty. Impact: generator-only.
+- Review: running.
+
+### B4-D10 — BUG · low
+- Location: `schema_from_ir.rs:49-71,280-282,297-298,373,440`.
+- Repro: malformed IR (unknown kind/missing name) lowers to Schema with `"?"`/`""`/`"10.5"` defaults and Ok — detection deferred to a second lowering sharing the IR.
+- Proposed fix: return Err for unknown kinds/missing names/category/version. Impact: generator robustness.
+- Review: running.
+
+### B4-D11 — CODE_SMELL · low
+- Location: `schema_from_ir.rs:171-191,363,374,421,433-444`; `convert.rs:3-5`; `codegen.rs:146-149` vs `patch.rs:259-262`; duplicated ~100-line prefix algorithm (`local_macros.rs:2141-2257` vs `requests/requester.rs`).
+- Repro: N/A (dead computed values, unread fields, twice-implemented helpers).
+- Proposed fix: delete dead items; extract single helpers. Impact: generator-internal, output must stay byte-identical (check-only tests prove).
+- Review: running.
+
+### B4-D12 — DOC · low
+- Location: `patch.rs:190-204` (Replace = str::replace, no occurrence assert); `codegen.rs:123-135` (empty duplicate-marker panic, "Coulnd't").
+- Repro: IR wording drift → doc patches silently no-op; no check compares doc markdown.
+- Proposed fix: assert exactly-one replacement for exact targets; informative panics. Impact: generator diagnostics.
+- Review: running.
+
+### B4-D13 — BUG · low
+- Location: `types/input_file.rs:367-377,409-412,561-566`; `errors.rs:47-71`.
+- Repro: `File::open` failure surfaces mid-body during reqwest send (ambiguous-outcome retry hazard); wasm unsupported source maps to bare `Io` so `is_multipart_serialization_error()` lies false for a config error.
+- Proposed fix: open files eagerly at part construction; route wasm error through non-Io wrapping. Impact: error timing/classification changes (safer retries).
+- Review: running.
+
+### B4-D14 — CODE_SMELL · low
+- Location: generated test template `rust_types_check_codegen.rs:1025-1162`; `codegen.rs:37,151-156`.
+- Repro: `cargo test` on packaged teloxide-core (no `tools/`/`docs/` at relative paths) → panic in test_rust_objects; rustfmt.toml resolved via hard-coded `../../`.
+- Proposed fix: embed fixtures via include_str!; workspace-root discovery for rustfmt.toml. Impact: packaging testability.
+- Review: running.
+
+### B4-D15 — DOC · low
+- Location: `docs/development/bot-api.md:7-8`; `tools/bot-api-dom/README.md`.
+- Repro: runbook still names deleted `schema.ron`/`custom_v2.json` as sources of truth, contradicting crate AGENTS.md (canonical JSON IR).
+- Proposed fix: update both docs to post-cutover reality. Impact: docs-only.
+- Review: running.
+
 ## Pending (not yet candidates)
 
 Batches B1 (types — the most TG-heavy), B2, B4, B5, B7, B8 still running;

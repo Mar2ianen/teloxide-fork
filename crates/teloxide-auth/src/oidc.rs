@@ -84,6 +84,14 @@ struct IdTokenClaims {
 }
 
 /// Verifies Telegram OIDC `id_token`s against a consumer-supplied JWKS.
+///
+/// Replay binding: flows that issued a `nonce` claim must call
+/// [`verify_id_token`](Self::verify_id_token) with
+/// `Some(expected_nonce)` — the [`IdentityProvider`] trait path carries
+/// no nonce expectation and passes `None`, so nonce-issuing flows using
+/// the trait lose replay binding silently (audit B8-D03, triaged
+/// not-auto-bug: the nonce is optional by flow, but the trait shortcut
+/// must not be mistaken for nonce checking).
 #[derive(Clone)]
 pub struct TelegramOidcVerifier {
     issuer: String,

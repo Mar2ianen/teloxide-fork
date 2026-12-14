@@ -340,7 +340,16 @@ impl<E: fmt::Display> fmt::Display for OutboxWorkerError<E> {
     }
 }
 
-impl<E: Error + 'static> Error for OutboxWorkerError<E> {}
+impl<E: Error + 'static> Error for OutboxWorkerError<E> {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        // Audit B3-D12: keep the store error reachable in the source
+        // chain instead of flattening it into Display only.
+        match self {
+            Self::Store(error) => Some(error),
+            Self::InvalidLeaseDuration => None,
+        }
+    }
+}
 
 /// Drives one operation while renewing its lease at a bounded interval.
 struct LeaseHeartbeat<S: OutboxStore> {
@@ -1953,5 +1962,19 @@ mod tests {
         d.complete("w1 completes", renewed).await;
         d.claim("completed job never claimable", 1, 16, lease_for).await;
         d.reschedule("reschedule after completion rejected", renewed, 20).await;
+    }
+
+    #[test]
+    fn store_error_source_is_preserved() {
+        // Audit B3-D12: the store error must remain reachable via
+        // Error::source() instead of being flattened into Display only.
+        let err = OutboxWorkerError::Store(std::io::Error::other("backend down"));
+        let source =
+            std::error::Error::source(&err).expect("store error must be exposed as source");
+        assert_eq!(source.to_string(), "backend down");
+        assert!(source.downcast_ref::<std::io::Error>().is_some());
+
+        let unit = OutboxWorkerError::<std::io::Error>::InvalidLeaseDuration;
+        assert!(std::error::Error::source(&unit).is_none());
     }
 }

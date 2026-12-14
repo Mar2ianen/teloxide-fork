@@ -1,0 +1,40 @@
+# Реестр покрытия аудита
+
+Привязка к коммиту `00e24f9368979b7c1a6fbe8ef62916ee4bb45b58`. Статусы:
+`pending` → `audit_running` → `audited` (отчёт батча записан) → `reviewed`
+(выборочная перепроверка координатором + независимый ревьюер) →
+`documented` (RU/EN документация модулей написана) → `verified` (гейты
+пройдены). Строка становится `verified` только при наличии evidence в файле
+батча.
+
+| Батч | Область | Файлов | Строк | Статус | Evidence |
+|---|---|---:|---:|---|---|
+| B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k по крейту | audit_running | batches/B1-core-types.md |
+| B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audit_running | batches/B2-core-payloads-requests.md |
+| B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | — | audit_running | batches/B3-core-net-bot-outbound.md |
+| B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audit_running | batches/B4-core-codegen-multipart.md |
+| B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audit_running | batches/B5-teloxide-dispatching.md |
+| B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audit_running | batches/B6-teloxide-listeners-utils.md |
+| B7 | teloxide-storage (весь крейт) | 17 | 7291 | audit_running | batches/B7-teloxide-storage.md |
+| B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | ~12.7k | audit_running | batches/B8-small-crates.md |
+| B9 | Lean/formal, CI, матрица features, тесты, fuzz, бенчмарки | — | — | audit_running | batches/B9-formal-ci-tests.md |
+
+## Инвентарь (проверено скриптом на этом коммите)
+
+Сгенерировано `scripts/audit_gen_inventory.py` → [inventory.md](inventory.md):
+713 файлов `.rs`, 152 484 строки. По крейтам: teloxide 120 файлов/31 782
+строки (включая примеры), teloxide-core 536/101 108, teloxide-storage
+17/7 291, teloxide-auth 8/5 141, teloxide-moderation 1/2 199,
+teloxide-renderer 14/1 787, teloxide-statistics 6/1 748, teloxide-macros
+11/1 428.
+
+## Журнал workspace-верификации
+
+| Проверка | Команда | Результат |
+|---|---|---|
+| Генерация инвентаря | `python3 scripts/audit_gen_inventory.py .` | PASS (713 файлов) |
+| rustdoc | `cargo +nightly doc` / cfg docsrs | NOT RUN |
+| fmt | `cargo fmt --all -- --check` | PASS (чистый HEAD worktree, 14.12.2026) |
+| clippy | `cargo clippy -p teloxide-macros -p teloxide-renderer -p teloxide-statistics --all-targets` | PASS предварительный (предупреждений нет); полный workspace `-D warnings` — NOT RUN |
+| тесты | `cargo test --workspace` | NOT RUN |
+| Lean formal gate | по docs/development/verification.md | NOT RUN |

@@ -1292,6 +1292,147 @@ TG baseline (official formatting page, fetched): HTML style — `<`,`>`,`&` must
 - Proposed fix: single documented retry policy/budget. Impact: error behavior under contention.
 - Review: found by reviewer.
 
+## B1 — core types (23) — backfill dossiers
+
+> Independent review complete (B1-review.md, on `60ef6e74`): 18 confirmed,
+> 5 corrected, 0 refuted. Counts re-verified by reviewer grep: 35 `tag`
+> attrs / 29 files, `serde(other)` ×1, deny_unknown_fields ×1, schemars
+> 653/220, unsafe 0. Reviewer tests: 426 passed + 1 ignored. Base
+> `00e24f93` unless noted. Upstream: types descend from upstream teloxide
+> object model; fork additions noted.
+
+### B1-D01 — BUG · high (count corrected by review)
+- Location: tagged enums across `crates/teloxide-core/src/types/**` (e.g. `reaction_type.rs:8-35`, `message_origin.rs:10-47`, `background_type.rs:11-17`, `chat_member.rs:25`); sole fallback `message_entity.rs:380`; catch-all at `update.rs:734-741`.
+- Repro: server sends new discriminator (new reaction/origin/background/member status) → whole containing object fails decode; at Update level degrades to `UpdateKind::Error(Value)` (raw preserved, typed access lost).
+- Reviewer recount: 35 tag attributes in 29 files ≠ 35 enums; 4 sites already protected (MessageEntityKind serde(other), KeyboardButtonPollType manual Any, KnownRichTextObject/RichBlockKind manual wrappers), 1 macro template, 2 attrs = 1 enum (InlineQueryResult). Net: **~29 enums without fallback, ~21 incoming-reachable** — high stands.
+- TG: types evolve via changelog; docs promise no unknown-tag tolerance (TG-SILENT) — violated contract is teloxide's own forward-compat posture (precedents: RichBlock::Unknown(Value), BotSubscriptionState::Unknown(String)).
+- Proposed fix: payload-preserving Unknown variants for evolving tagged families; or documented+tested hard-fail contract per type. Impact: additive variants (matches using them need rebuild; non_exhaustive interaction per B1-D19).
+- Review: **corrected count, confirmed substance**.
+
+### B1-D02 — BUG · medium
+- Location: `unique_json_value.rs:8-14,112-119`; enforced `message.rs:296,1385`; plain-Value paths `rich_message.rs:97,212,543`; `input_message_content.rs:79-88`.
+- Repro: duplicate `"type"` keys in RichText/RichBlock JSON collapse last-wins inside Map before dispatch, silently merging both occurrences; InputMessageContent legacy fields overwrite via Map::insert while rich_message duplicates are rejected.
+- Contract violated: uniform duplicate-key rejection (wire correctness policy).
+- TG: none (JSON duplicate semantics undefined). Open PR #741 adjacent (UniqueJsonValue marker boundary).
+- Proposed fix: route all manual Value dispatch through UniqueJsonValue/UniqueBinaryJsonValue by is_human_readable (pattern wire_decode.rs:185-196). Impact: rejects previously-merged malformed payloads.
+- Review: **confirmed**.
+
+### B1-D03 — BUG · medium
+- Location: `update.rs:371` (only deny_unknown_fields in scope); `message.rs:837-846`.
+- Repro: decode→encode round-trip loses unknown fields everywhere except MessageApiKwargs top-level capture (nested media/service fields lost).
+- TG: "Optional fields may not be returned when irrelevant" (fetched) — preservation promise is teloxide's; partial today.
+- Proposed fix: per-family documented preservation promise + round-trip tests, or capture maps mirroring MessageApiKwargs. Impact: memory for captured extras.
+- Review: **confirmed**.
+
+### B1-D04 — SPEC_VIOLATION · medium
+- Location: `percentage.rs:33-52`, `rgb.rs:76-84` (strict) vs `dice.rs:15-17`, `background_fill.rs:41-55`, `star_amount.rs:12-18`, `birthdate.rs:9-12` (doc-only ranges).
+- Repro: Percentage 101 hard-fails whole object decode; Dice value 65 retained; gradient rotation 360–65535 accepted; Birthdate 0 accepted.
+- TG: documented ranges per type (method/type pages); TG-SILENT on client enforcement policy — inconsistency itself is the defect (opposite failure modes for two incoming fields).
+- Proposed fix: per-field policy decision (wrapper vs tolerant int), applied consistently, documented. Impact: decode strictness changes.
+- Review: **confirmed**.
+
+### B1-D05 — SECURITY · medium (corrected)
+- Location: `user.rs:69-71`, `bot_full_info.rs:69-101`, `message.rs:3398-3440`, `story.rs:29-32`.
+- Reviewer correction: `parse().unwrap()` on 4 sites is practically unreachable as a crash (host literal; WHATWG URL encodes rather than rejects path/query) — defect is **semantic injection** (`&`/`?`/`#`/`/` in username change URL meaning), plus a *real* undocumented panic in `BotFullInfo::username()` via expect on None.
+- TG: username charset constrained server-side; wire-supplied values are untrusted client-side.
+- Proposed fix: percent-encode/validate usernames or path-segment URL building; return Option from helpers; document `# Panics`; steer to `_opt` variants. Impact: URL output changes for exotic usernames (correctness).
+- Review: **corrected** (still present on new base: user.rs:70 verified).
+
+### B1-D06 — FALSE_POSITIVE (fixed) · medium
+- Review verdict: **fixed between bases** — `message_origin.rs:14,22,30,41` no longer has `#[serde(default)]` on date; tests added. Excluded from fix queue.
+
+### B1-D07 — BUG · medium
+- Location: `input_message_content.rs:28-36,101-153`.
+- Repro: payload with both `message_text` and location fields decodes as Text (untagged order), location silently ignored; exclusivity enforced only on rich_message path.
+- Contract violated: eight-shape exclusivity (strict message policy at message.rs:691-710).
+- Proposed fix: apply exclusivity to legacy path too + pairwise-conflict tests. Impact: previously-accepted conflicting payloads now error.
+- Review: **confirmed**.
+
+### B1-D08 — ARCHITECTURE · medium
+- Location: `unique_json_value.rs:117,130,225-234`; dispatchers `message.rs:296`, `update.rs:715`.
+- Repro: non-JSON formats (bincode/RON) forced through JSON Value semantics (human_readable hardcoded); singleton number reconstruction relies on serde_json's private `$serde_json::private::Number` marker — a serde_json internal change silently alters decoding. Binary-safe variant exists but used only by rich-input path.
+- Proposed fix: dispatch on is_human_readable everywhere (wire_decode.rs:190-195 pattern) or document JSON-only. Impact: non-JSON format correctness.
+- Review: **confirmed**.
+
+### B1-D09 — BUG · medium
+- Location: `input_file.rs:193-199,569-594` (read loop :577-592). Same root as B4-D02 (one fix unit).
+- Repro: shared-reader InputFile cloned/reused → entire reader buffered unbounded into RAM (OOM vector proportional to reader length). Reviewer caveat: reader is app-supplied, DoS framing overstated — hazard is accidental retention, not remote attack.
+- Proposed fix: documented memory cost + configurable cap/spill (shared with B4-D02 fix). Review: **confirmed with caveat**.
+
+### B1-D10 — BUG · medium
+- Location: `input_file.rs:46-50,208-221,261-276,304-310`.
+- Repro: two clones of a pre-init InputFile serialize with different attach:// ids (per-value OnceCell); filename override doesn't reset id; Eq ignores id. (Cf. B4-D03 duplicate parts.)
+- Proposed fix: shared `Arc<OnceCell>` id (like reader's Arc<TakeCell>) or eager ids for local sources. Impact: identity semantics change (documented).
+- Review: **confirmed**.
+
+### B1-D11 — BUG · medium
+- Location: `message_entity.rs:338-381`; test :1190-1198 asserts decode only.
+- Repro: `{"type":"new_kind","language":"rust"}` → Unknown → serializes back `{"type":"unknown"}` with fields dropped; round-trip untested (unlike rich types).
+- TG: new entity kinds arrive via changelog (fetched MessageEntity types list evolves). Lossy contract is teloxide's choice.
+- Proposed fix: `Unknown { tag, fields: Map }` or documented lossy contract + round-trip test. Impact: wire preservation.
+- Review: **confirmed**.
+
+### B1-D12 — PERFORMANCE · low
+- Location: whole-payload Value buffering per dispatch level (message.rs, update.rs, rich_message.rs per node); Utf16OffsetMap rebuilt per parse call.
+- Proposed fix: measure first; extend streaming buffer_until_tag (wire_decode.rs:252-299) to message/update dispatch. Review: **confirmed**.
+
+### B1-D13 — PERFORMANCE · low
+- Location: `large_enum_variant` suppressed file-wide in message.rs/update.rs/inline_query_result.rs; every Update/Message copy sized by largest variant.
+- Reviewer: still allow×3 file-wide on HEAD, no size_of assertions in types; the entire open boxing series (#717–#725 opt/* branches incl. richblock/inline/pollmedia) is NOT ancestor of 60ef6e74 (not merged).
+- Proposed fix: size_of pins; boxing largest variants (breaking — separate approval). Review: **confirmed**.
+
+### B1-D14 — CODE_SMELL · low
+- Location: `chat_id.rs:94-105` (`#[allow(unused)]`); production-dead `to_bot_api` kept for tests. Fix: `#[cfg(test)]`. Review: **confirmed**.
+
+### B1-D15 — CODE_SMELL · low
+- Location: types.rs module tree vs `#[path]` pulls in siblings (3 policy modules undeclared centrally; re-exports split from declarations). Fix: central declarations, drop #[path]. Review: **confirmed**.
+
+### B1-D16 — DOC · low
+- Location: 15 TODO/FIXME in types/** (incl. sender_chat loss message.rs:4401, missing getters :3352, unchecked base64 encrypted_credentials.rs:24); stale IR comment dice.rs:34-36 naming deleted schema.ron. Fix: triage to issues; regression test for :4401. Review: **confirmed**.
+
+### B1-D17 — DOC · low
+- Location: `types.rs:487` "invalid timestump"; test pins typo (until_date.rs:99). Fix both + changelog note. Still present on new base (reverified). Review: **confirmed**.
+
+### B1-D18 — ARCHITECTURE · low (corrected)
+- Location: JsonSchema derived only under cfg(test) (653 hits / 220 files — reviewer recount matches).
+- Reviewer correction: `False` lacks BOTH derive and schemars(with) (B1 understated); but False is alive crate-wide in net/ — not dead code. Decision needed: schemars as public feature (proper gate) vs test-only (documented). Review: **corrected**.
+
+### B1-D19 — ARCHITECTURE · low
+- Location: no `#[non_exhaustive]` on any of 464 structs / 82 enums (chat_action.rs compile-fail doctest documents breakage).
+- Contract: every new TG variant/field breaks downstream exhaustive matches — de-facto per-release breakage policy, unrecorded as decision.
+- Proposed fix: record decision; plan #[non_exhaustive] migration for new evolving enums first. Review: **confirmed**.
+
+### B1-D20 — PERFORMANCE · low (corrected)
+- Location: keyboard_button.rs:232-238, transaction_partner.rs:139-166, paid_media.rs:97-100.
+- Reviewer correction: `*_ref` getters added by rebase for transaction_partner (140-172, cf. merged #742) — that site fixed; ButtonRequest/PaidMedia clones remain.
+- Proposed fix: borrow in raw wire structs; *_ref getters elsewhere. Review: **corrected (partially fixed)**.
+
+### B1-D21 — SECURITY · low
+- Location: `update.rs:96-97,233` derived Debug on UpdateKind::Error(Value) prints full payload (may include passport/credential/payment fields) vs deliberately redacted Debug elsewhere (message.rs:196,851-855).
+- Proposed fix: manual Debug summarizing Error by shape/counts. Review: **confirmed**.
+
+### B1-D22 — BUG · low
+- Location: `chat_id.rs:66-79,109-114`. `to_bare` guesses peer kind for out-of-range ids (i64::MIN → Channel, 0 → User(0)); tests pin the guess.
+- Proposed fix: explicit Unknown/raw outcome or document guess per is_* method. Review: **confirmed**.
+
+### B1-D23 — CODE_SMELL · low
+- Location: `rich_message.rs:174-408`: 28-variant table in 4 parallel hand lists (match, enum, From, Serialize) — drift hazard; file already demonstrates macro-table pattern (rich_text_wrapper!).
+- Proposed fix: generate all four from one macro table. Review: **confirmed**.
+
+## B1R — missed by B1, found by independent review (4 live + 1 fixed group)
+
+### B1R-01 — BUG · low
+- Panic inventory incomplete: missed `input_file.rs:600-601` expects and undocumented assert in max_quantity. Fix: document/contain. Review: found by reviewer.
+
+### B1R-02 — BUG · low
+- Second default fabrication: `FileMeta.size = u32::MAX` (file.rs:91-97) — plausible-looking wrong metadata like B1-D06's epoch. Fix: honest Option/error. Review: found by reviewer.
+
+### B1R-03 — FALSE_POSITIVE (fixed) · low
+- Explicit-null emitters, `TopicId(i32)`, `files()` Vec allocations — found at old base, **fixed by rebase** per reviewer. Excluded.
+
+### B1R-04 — DOC · low
+- Two missed doc typos: "choro" in types.rs:482; self-reference in sticker.rs:98. Fix opportunistically. Review: found by reviewer.
+
 ## Pending (not yet candidates)
 
 Batches B1 (types — the most TG-heavy), B2, B4, B5, B7, B8 still running;

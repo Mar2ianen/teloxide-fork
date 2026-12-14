@@ -438,12 +438,26 @@ impl Drop for PgTx {
 
 impl PostgresKvStorage {
     async fn begin_tx(&self) -> Result<PgTx, StorageError> {
-        let mut conn = self.pool.acquire().await.map_err(backend_err)?;
-        conn.execute("BEGIN").await.map_err(backend_err)?;
-        Ok(PgTx {
+        let conn = self.pool.acquire().await.map_err(backend_err)?;
+        // Guard exists BEFORE BEGIN executes: cancelling this future
+        // mid-BEGIN drops the guard, whose Drop spawns the rollback
+        // (audit B7R-01 follow-up, review F1).
+        let tx = PgTx {
             conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)),
             finished: Arc::new(AtomicBool::new(false)),
-        })
+        };
+        let begin_result = {
+            let mut guard = tx.conn.lock().await;
+            guard.execute("BEGIN").await
+        };
+        match begin_result {
+            Ok(_) => Ok(tx),
+            Err(err) => {
+                // BEGIN definitively failed: no transaction is open.
+                tx.finished.store(true, Ordering::SeqCst);
+                Err(backend_err(err))
+            }
+        }
     }
 }
 

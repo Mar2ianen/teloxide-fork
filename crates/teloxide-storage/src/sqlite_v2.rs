@@ -456,24 +456,34 @@ impl SqliteKvStorage {
     async fn begin_tx(&self) -> Result<SqliteTx, StorageError> {
         let mut last_err: Option<StorageError> = None;
         for attempt in 0..5 {
-            let mut conn = self.pool.acquire().await.map_err(backend_err)?;
-            match conn.execute("BEGIN IMMEDIATE").await {
-                Ok(_) => {
-                    return Ok(SqliteTx {
-                        conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)),
-                        finished: Arc::new(AtomicBool::new(false)),
-                    })
-                }
+            let conn = self.pool.acquire().await.map_err(backend_err)?;
+            // Guard exists BEFORE BEGIN executes: cancelling this future
+            // mid-BEGIN drops the guard, whose Drop spawns the rollback
+            // (audit B7R-01 follow-up, review F1).
+            let tx = SqliteTx {
+                conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)),
+                finished: Arc::new(AtomicBool::new(false)),
+            };
+            let begin_result = {
+                let mut guard = tx.conn.lock().await;
+                guard.execute("BEGIN IMMEDIATE").await
+            };
+            match begin_result {
+                Ok(_) => return Ok(tx),
                 Err(err) => {
                     let retryable = err.to_string().contains("database is locked")
                         || err.to_string().contains("database table is locked");
                     last_err = Some(backend_err(err));
+                    // BEGIN definitively failed: no transaction is open,
+                    // so the connection may return to the pool clean.
+                    tx.finished.store(true, Ordering::SeqCst);
                     if !retryable {
                         return Err(last_err.unwrap());
                     }
                     tokio::time::sleep(Duration::from_millis(1 << attempt.min(4))).await;
                 }
             }
+            // tx drops here on retry: finished=true, connection returns.
         }
         Err(last_err.unwrap_or(StorageError::VersionConflict))
     }
@@ -994,9 +1004,20 @@ mod tests {
 
         let tx = storage.begin().await.unwrap();
         tx.put(k.clone(), b"maybe".to_vec()).await.unwrap();
-        // Cancel the commit future mid-flight: the transaction must be
-        // rolled back by the guard, never left open on a pooled conn.
-        let _ = tokio::time::timeout(Duration::from_millis(1), tx.commit()).await;
+        // Deterministic cancellation (review F3): hold the connection
+        // mutex from a side task so the commit future blocks on lock
+        // acquisition; the timeout then cancels it mid-flight and the
+        // dropped guard must roll back before pool reuse. (A plain
+        // 1 ms timeout races the COMMIT itself and may not cancel.)
+        let conn = tx.conn.clone();
+        let holder = tokio::spawn(async move {
+            let _guard = conn.lock().await;
+            tokio::time::sleep(Duration::from_millis(300)).await;
+        });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let cancelled = tokio::time::timeout(Duration::from_millis(50), tx.commit()).await;
+        assert!(cancelled.is_err(), "commit must be cancelled while blocked on the conn mutex");
+        holder.await.unwrap();
 
         let tx = tokio::time::timeout(Duration::from_secs(5), storage.begin())
             .await
@@ -1004,11 +1025,42 @@ mod tests {
             .unwrap();
         tx.rollback().await.unwrap();
         let visible = storage.get(&k).await.unwrap();
-        assert!(
-            visible.as_deref() == Some(b"base".as_slice())
-                || visible.as_deref() == Some(b"maybe".as_slice()),
-            "value must be either fully rolled back or fully committed, got {visible:?}"
+        assert_eq!(
+            visible.as_deref(),
+            Some(b"base".as_slice()),
+            "cancelled commit must roll back via the guard, got {visible:?}"
         );
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_cancelled_begin_does_not_poison_pool() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-cancel-begin");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        // Hold the write lock with an open tx, then cancel a second
+        // begin() while it retries BEGIN IMMEDIATE (audit B7R-01/F1):
+        // the cancelled attempt must not leave a transaction open on
+        // its connection.
+        let tx1 = storage.begin().await.unwrap();
+        let storage2 = storage.clone();
+        let cancelled = tokio::spawn(async move { storage2.begin().await });
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        cancelled.abort();
+        let _ = cancelled.await;
+
+        tx1.rollback().await.unwrap();
+        let tx = tokio::time::timeout(Duration::from_secs(5), storage.begin())
+            .await
+            .expect("begin after cancelled begin must not stall")
+            .unwrap();
+        tx.put(k.clone(), b"recovered".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"recovered".as_slice()));
         drop(storage);
         let _ = std::fs::remove_file(&path);
     }

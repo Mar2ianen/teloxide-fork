@@ -8,18 +8,16 @@
 //! (`v:{len}:{scope}{key}` / `l:{len}:{scope}{key}` for leases) so scopes
 //! and keys containing separators can never collide.
 
-use std::{
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{sync::Arc, time::Duration};
 
 use deadpool_redis::{redis, Runtime};
 use futures::future::BoxFuture;
 use redis::AsyncCommands;
 
 use crate::v2::{
-    add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome,
-    KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    checked_instant_deadline, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
+    InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
+    VersionedStorage,
 };
 
 const LUA_INSERT_IF_ABSENT: &str = r"
@@ -337,6 +335,7 @@ impl LeaseStorage for RedisKvStorage {
         Box::pin(async move {
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(ttl)?;
+            let instant_deadline = checked_instant_deadline(ttl)?;
             let outcome = this
                 .eval(
                     LUA_ACQUIRE,
@@ -345,9 +344,8 @@ impl LeaseStorage for RedisKvStorage {
                 )
                 .await?;
             let fencing = lua_int(&outcome[0]).unwrap_or(0);
-            let lease = (fencing > 0).then(|| {
-                Lease::from_parts(key.clone(), fencing as u64, add_duration(Instant::now(), ttl))
-            });
+            let lease = (fencing > 0)
+                .then(|| Lease::from_parts(key.clone(), fencing as u64, instant_deadline));
             Ok(lease)
         })
     }

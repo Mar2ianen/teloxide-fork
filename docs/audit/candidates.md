@@ -47,6 +47,103 @@ entities use UTF-16 code-unit offsets (invariant G8 consistent);
 | B3-D16 | low | N-A | Public constructors panic on env/TLS/proxy failures | awaiting |
 | B3-D17 | low | TG-SILENT | `RetryAfter` penalties always follow request scope (TG promises seconds only, no scope) | awaiting |
 
+## B6 — listeners / utils / drafter (13) — backfill dossiers
+
+> Independent review complete (B6-review.md, on `60ef6e74`): D05 **refuted**
+> (fully fixed by #766); D01 confirmed-inherited; D08 confirmed+extended;
+> D04/D10/D11/D12 corrected; **new high B6R-01** contradicts B6's "no high".
+> Base `00e24f93` unless noted.
+
+### B6-D01 — SECURITY · medium
+- Location: `crates/teloxide/src/update_listeners/webhooks/axum.rs:325-328` (identical on `60ef6e74` and upstream master:174 — **inherited**).
+- Repro: `axum_no_setup` with `secret_token=None` → any POST accepted (`None == None` passes); the doc example itself uses `None`.
+- TG: `setWebhook` — secret optional, header sent only "if specified" (fetched). Behavior is TG-consistent when unset; the defect is teloxide's silently-insecure default ergonomics.
+- Proposed fix: require secret for internet-facing setup helper (or loud warning + rename), constant-time compare (with D02). Impact: API tightening (breaking for no-secret users — intended).
+- Review: **confirmed (inherited)**.
+
+### B6-D02 — SECURITY · low
+- Location: axum.rs secret comparison (FIXME in source, still present on new base).
+- Repro: timing side-channel on secret comparison (network-adjacent, low exploitability).
+- Proposed fix: constant-time equality (subtle crate already in workspace graph via auth). Impact: none visible.
+- Review: **confirmed**.
+
+### B6-D03 — BUG · low
+- Location: axum webhook body handling. Body-size limit only implicit axum default (2 MiB), undocumented and untested.
+- Proposed fix: explicit `DefaultBodyLimit` + documented limit + oversized-body test. Impact: behavior documented; limit choice is policy.
+- Review: **confirmed**.
+
+### B6-D04 — BUG · low
+- Location: `axum()` setup path (detached spawned server, `expect` on serve).
+- Reviewer correction: mechanism yes, impact no — dispatcher finishes with Ok silently rather than hanging. Residual: delete-on-stop can be lost on serve-error path.
+- Proposed fix: propagate serve errors; ensure delete_webhook attempted on shutdown paths. Review: **corrected**.
+
+### B6-D05 — FALSE_POSITIVE (fixed) · low
+- Review verdict: **refuted** — merged #766 closed the bypass fully: `validate`/`try_build` (polling.rs:180-214), builder `#[non_exhaustive]`, test over all 256 limit values passes. Excluded per re-verification policy.
+
+### B6-D06 — SPEC_VIOLATION · low
+- Location: `webhooks::Options` public fields bypass secret/range/path validation (same class B6-D05 had, still open here).
+- Proposed fix: validated construction mirroring polling's fix. Impact: API tightening.
+- Review: **confirmed**.
+
+### B6-D07 — BUG · low
+- Location: polling vs webhooks `hint_allowed_updates` handling.
+- Repro: same listener hint silently overwritten by polling, entirely ignored by webhooks.
+- TG: allowed_updates documented for both methods (fetched getUpdates/setWebhook); the hint API divergence is teloxide-internal.
+- Proposed fix: uniform hint semantics or documented divergence. Review: **confirmed**.
+
+### B6-D08 — BUG · low
+- Location: `crates/teloxide/src/utils/shutdown_token.rs:138-163` (panic text still at :140 on new base); same root as B5-D04.
+- Repro: cancel dispatch future → token non-Idle → re-dispatch panics; reviewer extends: `shutdown()` futures can also wedge forever (not only panic on re-dispatch).
+- Proposed fix: reset-on-drop / wedged-shutdown resolution (shared fix unit with B5-D04). Review: **confirmed+extended**.
+
+### B6-D09 — CODE_SMELL · low
+- Location: drafter terminal machine (`machine/terminal.rs`): commit/finish near-duplicated (~375 lines each) + 3 cleanup variants.
+- Proposed fix: single parameterized terminal routine. Impact: internal refactor; behavior must stay identical (existing drafter tests).
+- Review: **confirmed**.
+
+### B6-D10 — BUG · low
+- Location: drafter mutex/poison handling around user callbacks.
+- Reviewer correction: core stands, some facets fixed after B6. User-callback panic contracts for observers still undocumented.
+- Proposed fix: poison recovery + documented callback panic contract. Review: **corrected**.
+
+### B6-D11 — PERFORMANCE · low
+- Location: drafter preview snapshot path.
+- Reviewer correction: core stands (snapshot taken/cloned twice per attempt; user snapshot() may run twice with different results), some facets fixed since B6.
+- Proposed fix: single snapshot per attempt. Impact: halves snapshot cost; consistency fix. Review: **corrected**.
+
+### B6-D12 — ARCHITECTURE · low
+- Location: `InProcessRateLimiter` (drafter/limiter.rs): unbounded waiter list, O(n) rescans, yield-spin priority path, silent permit fallback.
+- Reviewer correction: core stands, facets partially fixed. Proposed fix: bounded waiters + efficient wakeup. Review: **corrected**.
+
+### B6-D13 — CODE_SMELL · info
+- Location: duplicated helpers (`has_uri_scheme`, `escape_html`, three `Parsed*` types) across utils/sugar; dead feature surface `webhooks` without axum.
+- Proposed fix: single helpers in owning crate; prune or wire the feature. Review: **confirmed**.
+
+## B6R — missed by B6, found by independent review (6)
+
+### B6R-01 — BUG · high
+- Location: `crates/teloxide/src/update_listeners/polling.rs:564-567` → fallthrough `:611-648`.
+- Repro (reviewer temporary test, run then deleted): `poll_next` creates the next request in the same call that accepted a normal batch, with offset frozen before buffer delivery → request #2 goes out with `offset=0`; consumer receives `[10, 11, 10]` — every drained batch delivered twice, watermark regresses. All 16 existing polling tests pass because they stop/drop before polling the prefetch (masking).
+- Contract violated: getUpdates offset semantics (TG: "recalculate offset after each server response"; offset = highest received id + 1, fetched) and at-most/at-least-once delivery expectations of listeners.
+- TG: getUpdates offset contract (official, fetched). Upstream: polling listener is upstream-descended; regression shape to be treated as fork-introduced until upstream parity checked.
+- Proposed fix: recompute offset at prefetch time from delivered watermark; add regression test with scripted HTTP transport driving ≥3 polls (existing scripted-HTTP harness). Impact: duplicate-delivery elimination; handlers relying on dedupe unaffected.
+- Review: **found by reviewer, probe-reproduced**.
+
+### B6R-02 — BUG · medium
+- One-shot webhook listener: re-dispatch returns silent Ok without processing (listener consumed). Fix: error or reusable listener semantics documented. Review: found by reviewer.
+
+### B6R-03 — BUG · medium
+- `polling_default` swallows `delete_webhook` failure → eternal 409-conflict loop against TG (webhook still set server-side). Fix: surface/retry with backoff + log. Review: found by reviewer.
+
+### B6R-04 — BUG · low
+- `backoff_strategy` panic inside `poll_next` has no contract (panic propagates through stream poll). Fix: document or contain. Review: found by reviewer.
+
+### B6R-05 — BUG · low
+- `ClosableSender` poison-unwrap path. Fix: poison recovery. Review: found by reviewer.
+
+### B6R-06 — CODE_SMELL · low
+- `ParseError` (rich-text time utils) lacks `#[non_exhaustive]` — adding variants breaks downstream exhaustive matches. Fix: annotate (breaking-once, then stable). Review: found by reviewer.
+
 ## B6 — listeners / utils / drafter (13)
 
 | ID | Sev | TG verdict | Candidate | Decision |

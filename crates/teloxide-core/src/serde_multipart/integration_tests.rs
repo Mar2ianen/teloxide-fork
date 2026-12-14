@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::to_form_ref;
 use crate::{
-    payloads::{EditStory, PostStory, SendPaidMedia, SendPoll},
+    payloads::{setters::*, EditStory, PostStory, SendPaidMedia, SendPhoto, SendPoll},
     types::{
         BusinessConnectionId, ChatId, InputFile, InputMediaAnimation, InputMediaLivePhoto,
         InputMediaSticker, InputMediaVideo, InputPaidMedia, InputPaidMediaVideo, InputPollMedia,
@@ -933,19 +933,28 @@ async fn clone_after_id_initialization_shares_attachment_identity() {
     // An explicit filename override does not change identity.
     let clone = file.clone().file_name("other.bin");
     let (ids, parts) = media_group_wire(vec![file, clone]).await;
-    assert_attach_ids_match_parts(&ids, &parts);
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0], ids[1], "post-init clones share the attachment id");
+    // Audit B4-D03: exactly one part per attachment id (first wins) —
+    // both media entries reference the shared id, one part supplies it.
     let files = file_parts(&parts);
-    assert_eq!(files.len(), 2);
-    // Two parts under the shared name, with identical content (shared
-    // identity can only arise from a shared inner source) but the
-    // respective filename metadata.
-    assert_eq!(files[0].0, files[1].0);
-    assert_eq!(files[0].2, files[1].2);
-    let mut filenames: Vec<&str> = files.iter().map(|part| part.1.as_str()).collect();
-    filenames.sort_unstable();
-    assert_eq!(filenames, ["a.bin", "other.bin"]);
+    assert_eq!(files.len(), 1, "duplicate attachment ids must be deduplicated to one part");
+    assert_eq!(files[0].2, b"same-bytes");
+    assert_eq!(files[0].1, "a.bin", "first occurrence wins");
+}
+
+#[tokio::test]
+async fn crlf_in_filename_is_rejected_before_part_construction() {
+    // Audit B4R-05: CR/LF in a filename would inject multipart headers
+    // via Content-Disposition; to_form must reject it typed.
+    let file = InputFile::memory(&b"bytes"[..]).file_name("a.bin\r\nInjected: value");
+    let mut payload = SendPhoto::new(file).chat_id(ChatId(1));
+    let result = super::to_form(&mut payload);
+    assert!(result.is_err(), "CRLF filename must be rejected");
+    // And a clean filename still works end-to-end (control).
+    let file = InputFile::memory(&b"bytes"[..]).file_name("a.bin");
+    let mut payload = SendPhoto::new(file).chat_id(ChatId(1));
+    assert!(super::to_form(&mut payload).is_ok());
 }
 
 #[tokio::test]

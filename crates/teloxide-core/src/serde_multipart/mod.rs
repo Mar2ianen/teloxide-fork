@@ -14,14 +14,18 @@ mod error;
 mod multipart_policy;
 mod serializers;
 
-use std::future::Future;
+use std::{
+    collections::HashSet,
+    future::Future,
+    sync::{Arc, Mutex},
+};
 
 use reqwest::multipart::Form;
 use serde::Serialize;
 
 use crate::{requests::MultipartPayload, types::InputFile};
 use error::Error;
-use serializers::MultipartSerializer;
+use serializers::{AttachRecorder, MultipartSerializer};
 
 /// Serializes given value into [`Form`] **taking all input files out**.
 ///
@@ -30,8 +34,10 @@ pub(crate) fn to_form<T>(val: &mut T) -> Result<impl Future<Output = Form>, Erro
 where
     T: Serialize + MultipartPayload,
 {
-    let form = val.serialize(MultipartSerializer::new())?;
+    let recorder: AttachRecorder = Arc::new(Mutex::new(Vec::new()));
+    let form = val.serialize(MultipartSerializer::new_with_recorder(recorder.clone()))?;
     let attachments = collect_attachments(|visit| val.move_files(visit));
+    check_attach_correspondence(&recorder, &attachments)?;
     finish_form(form, attachments)
 }
 
@@ -42,9 +48,33 @@ pub(crate) fn to_form_ref<T: ?Sized>(val: &T) -> Result<impl Future<Output = For
 where
     T: Serialize + MultipartPayload,
 {
-    let form = val.serialize(MultipartSerializer::new())?;
+    let recorder: AttachRecorder = Arc::new(Mutex::new(Vec::new()));
+    let form = val.serialize(MultipartSerializer::new_with_recorder(recorder.clone()))?;
     let attachments = collect_attachments(|visit| val.copy_files(visit));
+    check_attach_correspondence(&recorder, &attachments)?;
     finish_form(form, attachments)
+}
+
+/// Audit B4-D04: the multiset of `attach://` ids emitted during
+/// serialization must exactly match the collected attachment ids —
+/// a missed traversal field (dangling reference) or an extra traversal
+/// (orphan part) is a typed error here instead of a silent wire bug.
+fn check_attach_correspondence(
+    recorder: &AttachRecorder,
+    attachments: &[InputFile],
+) -> Result<(), Error> {
+    let mut recorded = recorder.lock().unwrap().clone();
+    recorded.sort_unstable();
+    let mut collected: Vec<String> =
+        attachments.iter().filter(|f| f.needs_attach()).map(|f| f.id().to_owned()).collect();
+    collected.sort_unstable();
+    if recorded != collected {
+        return Err(Error::Custom(format!(
+            "multipart attach correspondence mismatch: serialized {recorded:?} vs collected \
+             {collected:?}"
+        )));
+    }
+    Ok(())
 }
 
 fn collect_attachments<F>(traverse: F) -> Vec<InputFile>
@@ -68,6 +98,14 @@ fn finish_form(
     form: Form,
     attachments: Vec<InputFile>,
 ) -> Result<impl Future<Output = Form>, Error> {
+    // Audit B4R-05: filenames reach the `Content-Disposition` header
+    // verbatim; CR/LF in a filename is header injection. Reject before
+    // any part is built (both cfg_paths share this validation).
+    for file in &attachments {
+        if file.has_unsafe_filename() {
+            return Err(Error::Custom("InputFile filename contains CR/LF characters".to_owned()));
+        }
+    }
     #[cfg(all(
         target_arch = "wasm32",
         any(
@@ -78,8 +116,14 @@ fn finish_form(
     ))]
     {
         let mut form = form;
+        let mut seen: HashSet<String> = HashSet::new();
         for file in attachments {
             let id = file.id().to_owned();
+            // Audit B4-D03: one part per attachment id (first wins);
+            // post-init clones share the id and must not duplicate parts.
+            if !seen.insert(id.clone()) {
+                continue;
+            }
             if let Some(part) = file.into_fetch_part()? {
                 form = form.part(id, part);
             }
@@ -106,8 +150,14 @@ fn finish_form(
     )
 )))]
 async fn append_attachments(mut form: Form, attachments: Vec<InputFile>) -> Form {
+    let mut seen: HashSet<String> = HashSet::new();
     for file in attachments {
         let id = file.id().to_owned();
+        // Audit B4-D03: one part per attachment id (first wins);
+        // post-init clones share the id and must not duplicate parts.
+        if !seen.insert(id.clone()) {
+            continue;
+        }
         if let Some(part) = file.into_part() {
             form = form.part(id, part.await);
         }
@@ -251,10 +301,7 @@ mod tests {
             UserId(0),
             "name",
             InputSticker {
-                sticker: InputFile::file(
-                    "../../media/
-                teloxide-core-logo.png",
-                ),
+                sticker: InputFile::file("../../media/teloxide-core-logo.png"),
                 emoji_list: vec!["✈️⚙️".to_owned()],
                 keywords: vec![],
                 mask_position: None,

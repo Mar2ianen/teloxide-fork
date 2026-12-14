@@ -275,6 +275,23 @@ impl InputFile {
         }
     }
 
+    /// Whether the effective filename contains CR/LF characters, which
+    /// would inject headers when placed into a multipart
+    /// `Content-Disposition` (audit B4R-05). Peeks without consuming
+    /// the filename override.
+    pub(crate) fn has_unsafe_filename(&self) -> bool {
+        let contains_crlf = |name: &str| name.bytes().any(|b| b == b'\r' || b == b'\n');
+        match &self.file_name {
+            Some(name) => contains_crlf(name),
+            None => match &self.inner {
+                InnerFile::File(path) => {
+                    path.file_name().is_some_and(|name| contains_crlf(&name.to_string_lossy()))
+                }
+                _ => false,
+            },
+        }
+    }
+
     /// Takes the file name or tries to guess it based on file name in the path
     /// if `File.0`. Returns an empty string if couldn't guess.
     fn take_or_guess_filename(&mut self) -> Cow<'static, str> {

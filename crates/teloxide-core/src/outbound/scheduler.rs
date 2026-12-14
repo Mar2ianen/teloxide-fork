@@ -2062,16 +2062,6 @@ impl SchedulerState {
         penalty_observed_at: Instant,
     ) {
         let Some(in_flight) = self.in_flight.remove(&job) else { return };
-        // Owner finished: release its reservation hold outright (queued
-        // jobs wake as candidates and re-admit against current debits).
-        // O(1) via the carried reservation_owner — no reservation scan.
-        if let Some(window) = &in_flight.reservation_owner {
-            let owner = match in_flight.lane {
-                Some(lane) => CandidateRef::Lane(lane),
-                None => CandidateRef::Job(job),
-            };
-            self.release_reservation(window, owner, now);
-        }
         let refund = matches!(&completion, OutboundCompletion::NoRequest);
         if let Some(lane) = in_flight.lane {
             let released = self.lanes.get_mut(&lane).is_some_and(|state| {
@@ -2101,6 +2091,31 @@ impl SchedulerState {
                 // OrderedStart may have released the lane before this
                 // completion; no future enqueue needs this empty state.
                 self.lanes.remove(&lane);
+            }
+        }
+        // Owner finished: release its reservation hold outright (queued
+        // jobs wake as candidates and re-admit against current debits).
+        // Lane owners are released only when no live successor remains
+        // (pending or blocked) — a finishing lane job must not delete
+        // the successor's hold (audit F1). Runs after lane updates so
+        // successor existence is current. O(1) via carried owner field.
+        if let Some(window) = &in_flight.reservation_owner {
+            let owner_ref = match in_flight.lane {
+                None => Some(CandidateRef::Job(job)),
+                Some(lane) => {
+                    let lane_live = self
+                        .lanes
+                        .get(&lane)
+                        .is_some_and(|state| !state.pending.is_empty() || state.in_blocked_heap);
+                    if lane_live {
+                        None
+                    } else {
+                        Some(CandidateRef::Lane(lane))
+                    }
+                }
+            };
+            if let Some(owner) = owner_ref {
+                self.release_reservation(window, owner, now);
             }
         }
         if refund {
@@ -2299,8 +2314,19 @@ impl SchedulerState {
                 }
             }
             CandidateRef::Lane(lane) => {
-                if let Some(lane_state) = self.lanes.get_mut(&lane) {
+                let head_job = if let Some(lane_state) = self.lanes.get_mut(&lane) {
                     lane_state.in_blocked_heap = false;
+                    lane_state.pending.first().map(|(_, job_id)| *job_id)
+                } else {
+                    None
+                };
+                // Clear the stale reservation_owner field on the lane
+                // head (Job branch does this for its job; audit F1
+                // stale-field sub-case).
+                if let Some(head_job) = head_job {
+                    if let Some(job) = self.jobs.get_mut(&head_job) {
+                        job.reservation_owner = None;
+                    }
                 }
                 self.push_lane_head_candidate(lane, now);
             }
@@ -6434,6 +6460,14 @@ mod tests {
                             .map(|(s, _)| *s)
                             .unwrap();
                         let (_, scope) = journal[&seq];
+                        for (pscope, until) in &penalized_until {
+                            if now < *until && (*pscope == ScopeKey::Global || *pscope == scope) {
+                                return Err(format!(
+                                    "{step}: grant to penalized scope {scope:?} on Immediate tick \
+                                     at {now:?} before {until:?}"
+                                ));
+                            }
+                        }
                         pending.remove(&seq);
                         granted_uncompleted.push(seq);
                         debits.push((now, ScopeKey::Global, seq));

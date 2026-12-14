@@ -7924,9 +7924,11 @@ mod tests {
     /// Randomized ownership-invariant driver (hunt expansion of the
     /// wide liveness driver): seeded alphabet including lane
     /// enqueues (Ordered/Bounded/Serial), class windows, delayed
-    /// (`not_before`) jobs, coalesce supersede (ReplacePending),
-    /// all completion kinds, actor `start()` calls, cancels of
-    /// random pending jobs, and set_limits toggles. After every op the
+    /// (`not_before`) jobs, Resource/ResourceInChat scopes, coalesce
+    /// supersede (ReplacePending), all completion kinds (RetryAfter
+    /// across Global/Chat/Resource penalty scopes), actor `start()`
+    /// calls, cancels of random pending jobs, and
+    /// set_limits/set_class_limits toggles. After every op the
     /// FWD/BACK reservation-owner pairing, parked_in membership,
     /// queue dedup, and dead-entry stale accounting invariants are
     /// asserted. Deterministic seeds; failures panic with the seed,
@@ -8028,12 +8030,17 @@ mod tests {
                 chat: vec![WindowLimit::new(1, Duration::from_secs(5))],
             };
             let class3 = OutboundClass::new(3);
+            let class_limits_a = OutboundClassLimits {
+                global: vec![OutboundClassWindowLimit::new(class3, 2, Duration::from_secs(10))],
+                chat: vec![OutboundClassWindowLimit::new(class3, 2, Duration::from_secs(10))],
+            };
+            let class_limits_b = OutboundClassLimits {
+                global: vec![OutboundClassWindowLimit::new(class3, 1, Duration::from_secs(10))],
+                chat: vec![OutboundClassWindowLimit::new(class3, 1, Duration::from_secs(5))],
+            };
             let mut s = SchedulerState::new_with_class_limits(
                 limits_a.clone(),
-                OutboundClassLimits {
-                    global: vec![OutboundClassWindowLimit::new(class3, 2, Duration::from_secs(10))],
-                    chat: vec![OutboundClassWindowLimit::new(class3, 2, Duration::from_secs(10))],
-                },
+                class_limits_a.clone(),
                 aging(),
             )
             .unwrap();
@@ -8049,15 +8056,21 @@ mod tests {
             let mut in_flight: Vec<JobId> = Vec::new();
             let mut history: Vec<String> = Vec::new();
             let mut limits_b_active = false;
+            let mut class_b_active = false;
 
             for step in 0..300u64 {
                 let op = rand() % 100;
                 let desc = match op {
                     0..=39 if pending_ids.len() < 48 => {
-                        let scope = match rand() % 3 {
+                        let scope = match rand() % 5 {
                             0 => OutboundScope::Global,
                             1 => OutboundScope::Chat(OutboundChatKey::id(1)),
-                            _ => OutboundScope::Chat(OutboundChatKey::id(2)),
+                            2 => OutboundScope::Chat(OutboundChatKey::id(2)),
+                            3 => OutboundScope::Resource(OutboundResourceKey::shared_widget("w1")),
+                            _ => OutboundScope::ResourceInChat {
+                                resource: OutboundResourceKey::shared_widget("w2"),
+                                chat: OutboundChatKey::id(1),
+                            },
                         };
                         let lane = match rand() % 5 {
                             0 => None,
@@ -8126,6 +8139,11 @@ mod tests {
                     40..=54 if !in_flight.is_empty() => {
                         let idx = (rand() as usize) % in_flight.len();
                         let job = in_flight.swap_remove(idx);
+                        let retry_scope = match rand() % 3 {
+                            0 => OutboundScope::Global,
+                            1 => OutboundScope::Chat(OutboundChatKey::id(1)),
+                            _ => OutboundScope::Resource(OutboundResourceKey::shared_widget("w1")),
+                        };
                         let (label, completion) = match rand() % 4 {
                             0 => ("Success", OutboundCompletion::Success),
                             1 => ("NoRequest", OutboundCompletion::NoRequest),
@@ -8133,7 +8151,7 @@ mod tests {
                             _ => (
                                 "RetryAfter",
                                 OutboundCompletion::RetryAfter {
-                                    scope: OutboundScope::Global,
+                                    scope: retry_scope,
                                     duration: Duration::from_secs(5),
                                 },
                             ),
@@ -8156,7 +8174,7 @@ mod tests {
                         s.cancel(job, now);
                         format!("cancel job={job:?}")
                     }
-                    80..=84 => {
+                    80..=82 => {
                         let next = if limits_b_active { &limits_a } else { &limits_b };
                         match s.set_limits(next.clone(), now) {
                             Ok(()) => {
@@ -8164,6 +8182,16 @@ mod tests {
                                 format!("set_limits b={limits_b_active}")
                             }
                             Err(e) => format!("set_limits rejected {e:?}"),
+                        }
+                    }
+                    83..=84 => {
+                        let next = if class_b_active { &class_limits_a } else { &class_limits_b };
+                        match s.set_class_limits(next.clone(), now) {
+                            Ok(()) => {
+                                class_b_active = !class_b_active;
+                                format!("set_class_limits b={class_b_active}")
+                            }
+                            Err(e) => format!("set_class_limits rejected {e:?}"),
                         }
                     }
                     _ => {

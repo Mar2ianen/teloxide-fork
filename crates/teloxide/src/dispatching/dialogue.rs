@@ -199,13 +199,20 @@ where
     /// dialogue.
     ///
     /// If there is no dialogue, this method stores one `D::default()` value
-    /// and returns a separately constructed default after the write succeeds.
-    /// A nondeterministic `Default` can therefore produce different stored
-    /// and returned values. The released `D: Default` bound is preserved:
-    /// [`Storage::update_dialogue`] consumes the stored value, so this method
-    /// cannot generically return the persisted value without a stronger
-    /// storage or type contract. The [`enter`] handler uses a private
-    /// clone-aware path and the formally verified `fresh_policy` helper.
+    /// and then reads it back, returning the stored value (audit B5-D10),
+    /// so the returned value is the persisted one even when
+    /// `D::default()` is nondeterministic or the backend normalizes on
+    /// write. The released `D: Default` bound is preserved:
+    /// [`Storage::update_dialogue`] consumes the stored value, so the
+    /// read-back is how the persisted value is obtained without a stronger
+    /// storage or type contract. If the read-back fails or a concurrent
+    /// removal raced the write, a lazily constructed fresh default is
+    /// returned instead of failing a call whose store already succeeded;
+    /// in that rare race the returned value may diverge from storage
+    /// until the next read. A concurrent overwrite between write and
+    /// read-back returns the latest stored value. The [`enter`] handler
+    /// uses a private clone-aware path and the formally verified
+    /// `fresh_policy` helper.
     ///
     /// A stored dialogue is returned without constructing a default.
     ///
@@ -238,7 +245,16 @@ where
             None => {
                 let (to_store, finish_return) = prepare();
                 self.storage.clone().update_dialogue(self.chat_id, to_store).await?;
-                Ok(finish_return())
+                // Return what is actually stored, not a second fresh
+                // default (audit B5-D10): `finish_return` stays lazy and
+                // is only the fallback when the read-back cannot observe
+                // the just-written row (read failure or concurrent
+                // removal), so a call whose store succeeded never fails
+                // here.
+                match self.get().await {
+                    Ok(Some(stored)) => Ok(stored),
+                    _ => Ok(finish_return()),
+                }
             }
         }
     }

@@ -454,6 +454,39 @@ async fn get_or_default_does_not_construct_default_when_dialogue_exists() {
     assert_eq!(storage.stored(), Some(existing));
 }
 
+/// A dialogue state whose `Default` is nondeterministic (per-instance
+/// counter), used only by the `get_or_default` regression below.
+#[derive(Clone, Debug, PartialEq)]
+struct CountedGetOrDefault(u64);
+
+static COUNTED_GET_OR_DEFAULTS: AtomicU64 = AtomicU64::new(0);
+
+impl Default for CountedGetOrDefault {
+    fn default() -> Self {
+        Self(COUNTED_GET_OR_DEFAULTS.fetch_add(1, Ordering::Relaxed) + 1)
+    }
+}
+
+/// Audit B5-D10: public `get_or_default` must return the value it stored,
+/// even when `D::default()` is nondeterministic. Before the fix it stored
+/// one `D::default()` and returned a separately constructed second one.
+#[tokio::test]
+async fn get_or_default_returns_the_stored_default_on_a_miss() {
+    COUNTED_GET_OR_DEFAULTS.store(0, Ordering::Relaxed);
+    let storage = Arc::new(FakeStorage::<CountedGetOrDefault>::default());
+    let dialogue = Dialogue::new(storage.clone(), ChatId(42));
+
+    let returned = dialogue.get_or_default().await.unwrap();
+    let stored = storage.stored().expect("default dialogue must be stored");
+
+    assert_eq!(returned, stored, "returned value must be the stored value");
+    assert_eq!(
+        COUNTED_GET_OR_DEFAULTS.load(Ordering::Relaxed),
+        1,
+        "exactly one default must be constructed"
+    );
+}
+
 /// RUN-06: `enter` is lazy on a hit — the stored dialogue reaches the handler
 /// without constructing a default.
 #[tokio::test]

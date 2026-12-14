@@ -135,7 +135,7 @@ B1–B9 is in progress.
 | B5-D07 | medium | B5 | distribution key vs dialogue key | Ordering silently depends on custom distribution key matching dialogue key | open |
 | B5-D08 | low | B5 | worker_queue_size builder | `worker_queue_size(0)`/huge accepted, panics inside dispatch loop — **REFUTED by B5 review: fixed before audit base was re-verified (`config_limits.rs:3-5`, `try_worker_queue_size` dispatcher.rs:170-179, tests pass)** | false_positive (fixed) |
 | B5-D09 | low | B5 | idle worker retention | Retention by monotonic historical peak; stale-prone cleanup; sequential awaits in loop | open |
-| B5-D10 | low | B5 | dispatching/dialogue get_or_default | Public `get_or_default` can return different value than stored (Lean-proved only at u64 instance, B9) | open |
+| B5-D10 | low | B5 | dispatching/dialogue get_or_default | Public `get_or_default` can return different value than stored (Lean-proved only at u64 instance, B9)  — **FIXED (store-then-readback: returned == stored even for nondeterministic Default; lazy fallback only on readback failure/removal race; non-u64 Counted integration test pinned, mutant killed)** | fixed (review pending) |
 | B5-D11 | medium | B5 | dialogue `enter` atomicity | Backend-dependent; `Unsupported` fallback non-atomic on miss, stuck on undecodable | open |
 | B5-D12 | low | B5 | error/default handler panics | Misreported as handler panics | open |
 | B5-D13 | low | B5 | ctrl-c handler task | Task leaked per built dispatcher, can die silently | open |

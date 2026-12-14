@@ -310,10 +310,12 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
 /// have been issued before the drop. Detects the premature-ack mutant
 /// (advance watermark at buffer time) and the stale-prefetch mutant.
 ///
-/// Synchronization is gate-based, not Pending-counting: the server
-/// holds the first response until the test releases it and records
-/// when the write completed; the client drops the stream on the first
-/// poll that starts after that write landed (the buffering poll).
+/// Synchronization is two-phase gate-based: the server writes headers,
+/// waits, then writes the body. Polls before the body lands are
+/// unambiguously "waiting" polls; the first poll that starts after the
+/// body write completed is the buffering poll (it returns Pending with
+/// the fix, Ready-to-yield on the following poll). Dropping there is
+/// deterministic — no Pending counting.
 #[tokio::test]
 async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
     use std::{
@@ -333,13 +335,13 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
         .build();
 
     let requests_seen: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
-    let request_received = Arc::new(AtomicBool::new(false));
-    let release_response = Arc::new(AtomicBool::new(false));
-    let response_written = Arc::new(AtomicBool::new(false));
+    let headers_written = Arc::new(AtomicBool::new(false));
+    let release_body = Arc::new(AtomicBool::new(false));
+    let body_written = Arc::new(AtomicBool::new(false));
     let server_seen = requests_seen.clone();
-    let server_received = request_received.clone();
-    let server_release = release_response.clone();
-    let server_written = response_written.clone();
+    let server_headers = headers_written.clone();
+    let server_release = release_body.clone();
+    let server_written = body_written.clone();
     let exchanges = vec![
         Exchange { offset: 0, graceful: false, ids: vec![10, 11] },
         Exchange { offset: 0, graceful: false, ids: vec![10, 11] },
@@ -351,7 +353,7 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
             *server_seen.lock().unwrap() += 1;
             let mut socket = socket.into_std().unwrap();
             socket.set_nonblocking(false).unwrap();
-            let received = server_received.clone();
+            let headers_flag = server_headers.clone();
             let release = server_release.clone();
             let written = server_written.clone();
             tokio::task::spawn_blocking(move || {
@@ -365,31 +367,40 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
                 if exchange.graceful {
                     assert_eq!(body.get("limit"), Some(&json!(1)), "request {}", index + 1);
                 }
-                if index == 0 {
-                    received.store(true, Ordering::SeqCst);
-                    // Gate: hold the response until the test releases it.
-                    for _ in 0..5000 {
-                        if release.load(Ordering::SeqCst) {
-                            break;
-                        }
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                }
                 let updates: Vec<Value> = exchange
                     .ids
                     .iter()
                     .map(|id| json!({"update_id": id, "future_update": {}}))
                     .collect();
                 let response = json!({"ok": true, "result": updates}).to_string();
-                write!(
-                    socket,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
-                     {}\r\nConnection: close\r\n\r\n{response}",
-                    response.len()
-                )
-                .unwrap();
                 if index == 0 {
+                    // Two-phase gate: headers first, body only after release.
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                         {}\r\nConnection: close\r\n\r\n",
+                        response.len()
+                    )
+                    .unwrap();
+                    socket.flush().unwrap();
+                    headers_flag.store(true, Ordering::SeqCst);
+                    for _ in 0..5000 {
+                        if release.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    write!(socket, "{response}").unwrap();
+                    socket.flush().unwrap();
                     written.store(true, Ordering::SeqCst);
+                } else {
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                         {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    )
+                    .unwrap();
                 }
             })
             .await
@@ -404,25 +415,26 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
         let waker = futures::task::noop_waker();
         let mut cx = Context::from_waker(&waker);
 
-        // Phase 1: poll until the server has received request 1.
+        // Phase 1: poll until response headers landed (all polls before
+        // this are unambiguously waiting-for-response polls).
         loop {
             match Pin::as_mut(&mut stream).poll_next(&mut cx) {
                 Poll::Pending => {
-                    if request_received.load(Ordering::SeqCst) {
+                    if headers_written.load(Ordering::SeqCst) {
                         break;
                     }
                     tokio::task::yield_now().await;
                 }
-                other => panic!("unexpected poll result before request: {other:?}"),
+                other => panic!("unexpected poll result before headers: {other:?}"),
             }
         }
-        // Phase 2: release the gated response, then poll until the
-        // first poll that starts after the write landed. With the fix
-        // that poll buffers the batch and returns Pending; the next
-        // poll would yield item 10 — drop the stream instead.
-        release_response.store(true, Ordering::SeqCst);
+        // Phase 2: release the body, then poll until the first poll
+        // that starts after the body write landed. With the fix that
+        // poll buffers the batch and returns Pending; the next poll
+        // would yield item 10 — drop the stream instead.
+        release_body.store(true, Ordering::SeqCst);
         loop {
-            let written_before = response_written.load(Ordering::SeqCst);
+            let written_before = body_written.load(Ordering::SeqCst);
             match Pin::as_mut(&mut stream).poll_next(&mut cx) {
                 Poll::Ready(Some(Ok(upd))) => {
                     panic!("stream yielded {} before the drop point (test drive drifted)", upd.id.0)

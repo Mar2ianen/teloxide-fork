@@ -1354,7 +1354,7 @@ impl Requester for Bot {
         Self::DeleteStickerFromSet::new(self.clone(), payloads::DeleteStickerFromSet::new(sticker))
     }
 
-    type ReplaceStickerInSet = JsonRequest<payloads::ReplaceStickerInSet>;
+    type ReplaceStickerInSet = MultipartRequest<payloads::ReplaceStickerInSet>;
 
     fn replace_sticker_in_set<N, O>(
         &self,

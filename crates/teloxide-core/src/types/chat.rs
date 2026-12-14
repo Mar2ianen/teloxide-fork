@@ -291,6 +291,13 @@ mod tests {
     /// intentionally nullable (there is no null-vs-missing distinction
     /// in the Bot API for them).
     #[test]
+    fn private_chat_message_roundtrip_omits_absent_fields() {
+        let input = serde_json::json!({"message_id": 1, "date": 1700000000, "chat": {"id": 1, "type": "private", "first_name": "A"}, "text": "hi"});
+        let message: crate::types::Message = serde_json::from_value(input.clone()).unwrap();
+        assert_eq!(serde_json::to_value(message).unwrap(), input);
+    }
+
+    #[test]
     fn private_absent_optionals_are_omitted_not_null() {
         let all_absent = ChatPrivate { username: None, first_name: None, last_name: None };
         assert_eq!(to_string(&all_absent).unwrap(), r#"{"type":"private"}"#);

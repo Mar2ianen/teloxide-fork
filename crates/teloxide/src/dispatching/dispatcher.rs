@@ -920,7 +920,7 @@ where
 
     #[inline(never)] // Cold function.
     async fn remove_inactive_workers(&mut self) {
-        let handles = self
+        let mut handles: FuturesUnordered<_> = self
             .workers
             .iter()
             .filter(|(_, worker)| {
@@ -938,14 +938,15 @@ where
                 // (it's been supposedly waiting on the channel)
                 drop(tx);
 
-                handle
-            });
+                join_idle_worker(handle)
+            })
+            .collect();
 
-        for handle in handles {
+        while let Some(result) = handles.next().await {
             // We must wait for worker to stop anyway, even though it should stop
             // immediately. This helps in case if we've checked that the worker
             // is waiting in between it received the update and set the flag.
-            match worker_termination_from_result(handle.await) {
+            match worker_termination_from_result(result) {
                 WorkerTermination::Finished => {}
                 termination => {
                     // Abnormal terminations are reported through the dispatcher
@@ -1041,7 +1042,6 @@ struct WorkerDeps<Err> {
     worker_error_handler: Arc<dyn ErrorHandler<WorkerError> + Send + Sync>,
 }
 
-#[cfg(any(test, all(target_os = "emscripten", feature = "workers")))]
 #[path = "workers_owner.rs"]
 mod workers_owner;
 
@@ -1403,6 +1403,43 @@ impl std::fmt::Display for WorkerError {
 }
 
 impl std::error::Error for WorkerError {}
+
+// Workerd's WorkerHandle already aborts when abandoned. A native Tokio
+// JoinHandle detaches on Drop, so transfer an active abort guard alongside
+// the handle before inserting the (still unpolled) join into the drain.
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+struct AbortIdleJoin(Option<tokio::task::AbortHandle>);
+
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+impl AbortIdleJoin {
+    fn disarm(&mut self) {
+        let _ = workers_owner::release_worker(&mut self.0, workers_owner::WorkerEnd::Joined);
+    }
+}
+
+#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+impl Drop for AbortIdleJoin {
+    fn drop(&mut self) {
+        if let Some(handle) =
+            workers_owner::release_worker(&mut self.0, workers_owner::WorkerEnd::Abandoned)
+        {
+            handle.abort();
+        }
+    }
+}
+
+fn join_idle_worker(
+    handle: WorkerHandle,
+) -> impl Future<Output = Result<(), tokio::task::JoinError>> {
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    let mut abort = AbortIdleJoin(Some(handle.abort_handle()));
+    async move {
+        let result = handle.await;
+        #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+        abort.disarm();
+        result
+    }
+}
 
 /// Awaits a terminated worker task and returns the reason it stopped.
 async fn await_worker_termination(
@@ -1807,6 +1844,62 @@ mod tests {
             *policy_errors.lock().expect("test mutex is not poisoned"),
             vec![WorkerError::WorkerTerminated { termination: WorkerTermination::Cancelled }]
         );
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn idle_cleanup_closes_every_channel_before_awaiting_any_worker() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler)
+            .distribution_function(|update| Some(update.id.0))
+            .worker_queue_size(1)
+            .build();
+        let all_closed = Arc::new(tokio::sync::Barrier::new(2));
+        for key in [1, 2] {
+            let (tx, mut rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
+            let all_closed = Arc::clone(&all_closed);
+            let handle = spawn_task(async move {
+                assert!(rx.recv().await.is_none());
+                // No worker exits until both senders have been closed.
+                all_closed.wait().await;
+            });
+            dispatcher
+                .workers
+                .insert(key, Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) });
+        }
+        tokio::time::timeout(Duration::from_secs(2), dispatcher.remove_inactive_workers())
+            .await
+            .expect("idle workers must be drained concurrently");
+        assert!(dispatcher.workers.is_empty());
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn cancelling_idle_cleanup_aborts_all_removed_workers() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler)
+            .distribution_function(|update| Some(update.id.0))
+            .worker_queue_size(1)
+            .build();
+        let mut aborted = Vec::new();
+        let mut receivers = Vec::new();
+        for key in [1, 2] {
+            let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
+            receivers.push(rx);
+            let handle = spawn_task(std::future::pending());
+            aborted.push(handle.abort_handle());
+            dispatcher
+                .workers
+                .insert(key, Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) });
+        }
+        {
+            let cleanup = dispatcher.remove_inactive_workers();
+            tokio::pin!(cleanup);
+            assert!(futures::poll!(cleanup.as_mut()).is_pending());
+        }
+        assert!(dispatcher.workers.is_empty());
+        assert!(receivers.iter().all(tokio::sync::mpsc::Receiver::is_closed));
+        wait_until(|| aborted.iter().all(tokio::task::AbortHandle::is_finished)).await;
     }
 
     #[tokio::test]

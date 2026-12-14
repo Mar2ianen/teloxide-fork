@@ -146,6 +146,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
 - Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
 - Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.
 - Coalesce concurrent cold `getMe` calls per cache generation; an error or cancellation releases the slot without populating the cache.

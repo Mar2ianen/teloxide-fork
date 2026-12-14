@@ -107,6 +107,15 @@ pub(crate) fn checked_instant_deadline(ttl: Duration) -> Result<Instant, Storage
 ))]
 pub(crate) struct TxState<DB: sqlx::Database> {
     inner: Arc<tokio::sync::Mutex<Option<sqlx::Transaction<'static, DB>>>>,
+    // Owner lifecycle (audit F8): the transaction owner (SqliteTx/PgTx)
+    // sets `closed` on Drop/commit/rollback. Operation futures clone
+    // this state; admission checks `closed` under the mutex, so an
+    // unpolled escaped future fails typed after the owner disappears
+    // instead of keeping the transaction alive through its Arc clone.
+    // An operation already holding the mutex when the owner drops
+    // completes inside the transaction (defined semantics); the sqlx
+    // Transaction drops with the last state clone, queuing rollback.
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 #[cfg(any(
@@ -117,7 +126,7 @@ pub(crate) struct TxState<DB: sqlx::Database> {
 ))]
 impl<DB: sqlx::Database> Clone for TxState<DB> {
     fn clone(&self) -> Self {
-        Self { inner: self.inner.clone() }
+        Self { inner: self.inner.clone(), closed: self.closed.clone() }
     }
 }
 
@@ -129,7 +138,15 @@ impl<DB: sqlx::Database> Clone for TxState<DB> {
 ))]
 impl<DB: sqlx::Database> TxState<DB> {
     pub fn new(tx: sqlx::Transaction<'static, DB>) -> Self {
-        Self { inner: Arc::new(tokio::sync::Mutex::new(Some(tx))) }
+        Self {
+            inner: Arc::new(tokio::sync::Mutex::new(Some(tx))),
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// Closes admission of new operations (owner Drop / commit / rollback).
+    pub fn close(&self) {
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
     }
 
     /// Locks the state and requires an active transaction.
@@ -138,7 +155,7 @@ impl<DB: sqlx::Database> TxState<DB> {
     ) -> Result<tokio::sync::MutexGuard<'_, Option<sqlx::Transaction<'static, DB>>>, StorageError>
     {
         let guard = self.inner.lock().await;
-        if guard.is_none() {
+        if guard.is_none() || self.closed.load(std::sync::atomic::Ordering::SeqCst) {
             return Err(StorageError::Unsupported("transaction already finished"));
         }
         Ok(guard)
@@ -156,6 +173,7 @@ impl<DB: sqlx::Database> TxState<DB> {
     /// Takes the transaction out (commit/rollback paths). A second take
     /// — or any op after commit/rollback/drop — is a typed error.
     pub async fn take(&self) -> Result<sqlx::Transaction<'static, DB>, StorageError> {
+        self.close();
         self.inner
             .lock()
             .await
@@ -945,6 +963,15 @@ pub struct InMemTx {
     finished: Arc<AtomicBool>,
 }
 
+// Owner drop closes admission for escaped operation futures (audit
+// F8, InMem variant): unpolled futures fail typed instead of mutating
+// the detached snapshot and reporting success.
+impl Drop for InMemTx {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::SeqCst);
+    }
+}
+
 impl TransactionalStorage for InMemKvStorage {
     type Error = StorageError;
     type Tx = InMemTx;
@@ -1416,6 +1443,12 @@ mod tests {
             pending_get.await.is_err(),
             "get future created before rollback must fail after it"
         );
+
+        // Owner drop (F8): retained unpolled ops must also fail typed.
+        let tx = storage.begin().await.unwrap();
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        drop(tx);
+        assert!(pending.await.is_err(), "retained op after owner drop must fail typed");
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
     }
 

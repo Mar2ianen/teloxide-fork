@@ -133,7 +133,10 @@ fn malformed_reply() -> StorageError {
 }
 
 fn outcome_int(outcome: &[redis::Value], idx: usize) -> Result<i64, StorageError> {
-    outcome.get(idx).and_then(lua_int).ok_or_else(malformed_reply)
+    // All Lua counters/flags in these scripts are non-negative by
+    // construction; a negative value is a malformed reply, never a
+    // silently clamped version/fencing token.
+    outcome.get(idx).and_then(lua_int).filter(|n| *n >= 0).ok_or_else(malformed_reply)
 }
 
 fn outcome_bytes(outcome: &[redis::Value], idx: usize) -> Result<Vec<u8>, StorageError> {
@@ -186,7 +189,14 @@ impl RedisKvStorage {
         let current = match (current, version) {
             (Some(value), Some(version)) => {
                 let version = Self::version_for(key, lua_int(version).ok_or_else(malformed_reply)?);
-                lua_bytes(value).map(|value| (value, version))
+                // Lua returns `false` for an absent value; a present
+                // value must be bytes. Anything else is malformed, not
+                // a silent Changed{None}.
+                match value {
+                    redis::Value::BulkString(bytes) => Some((bytes.clone(), version)),
+                    redis::Value::Boolean(false) => None,
+                    _ => return Err(malformed_reply()),
+                }
             }
             _ => None,
         };
@@ -214,7 +224,11 @@ impl KvStorage for RedisKvStorage {
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
-            this.eval(LUA_PUT, encode("v", &key), &[value]).await?;
+            let outcome = this.eval(LUA_PUT, encode("v", &key), &[value]).await?;
+            // LUA_PUT returns the new version counter (>= 1).
+            if outcome_int(&outcome, 0)? < 1 {
+                return Err(malformed_reply());
+            }
             Ok(())
         })
     }
@@ -223,7 +237,11 @@ impl KvStorage for RedisKvStorage {
         let this = self.clone_handle();
         let encoded = encode("v", key);
         Box::pin(async move {
-            this.eval(LUA_REMOVE, encoded, &[]).await?;
+            let outcome = this.eval(LUA_REMOVE, encoded, &[]).await?;
+            // LUA_REMOVE always returns 1 on success.
+            if outcome_int(&outcome, 0)? != 1 {
+                return Err(malformed_reply());
+            }
             Ok(())
         })
     }
@@ -249,6 +267,7 @@ impl VersionedStorage for RedisKvStorage {
                 (_, Some(raw)) => std::str::from_utf8(raw)
                     .ok()
                     .and_then(|s| s.parse::<i64>().ok())
+                    .filter(|n| *n >= 0)
                     .ok_or_else(malformed_reply)?,
                 (Some(_), None) => return Err(malformed_reply()),
                 (None, None) => 0,

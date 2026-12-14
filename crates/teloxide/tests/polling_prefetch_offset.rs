@@ -309,11 +309,19 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
 /// offset 0 again (nothing delivered yet), and no prefetch request may
 /// have been issued before the drop. Detects the premature-ack mutant
 /// (advance watermark at buffer time) and the stale-prefetch mutant.
+///
+/// Synchronization is gate-based, not Pending-counting: the server
+/// holds the first response until the test releases it and records
+/// when the write completed; the client drops the stream on the first
+/// poll that starts after that write landed (the buffering poll).
 #[tokio::test]
 async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
     use std::{
         pin::Pin,
-        sync::{Arc, Mutex},
+        sync::{
+            atomic::{AtomicBool, Ordering},
+            Arc, Mutex,
+        },
         task::{Context, Poll},
     };
 
@@ -325,7 +333,13 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
         .build();
 
     let requests_seen: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+    let request_received = Arc::new(AtomicBool::new(false));
+    let release_response = Arc::new(AtomicBool::new(false));
+    let response_written = Arc::new(AtomicBool::new(false));
     let server_seen = requests_seen.clone();
+    let server_received = request_received.clone();
+    let server_release = release_response.clone();
+    let server_written = response_written.clone();
     let exchanges = vec![
         Exchange { offset: 0, graceful: false, ids: vec![10, 11] },
         Exchange { offset: 0, graceful: false, ids: vec![10, 11] },
@@ -337,6 +351,9 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
             *server_seen.lock().unwrap() += 1;
             let mut socket = socket.into_std().unwrap();
             socket.set_nonblocking(false).unwrap();
+            let received = server_received.clone();
+            let release = server_release.clone();
+            let written = server_written.clone();
             tokio::task::spawn_blocking(move || {
                 socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
                 let raw = read_http_request(&mut socket);
@@ -347,6 +364,16 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
                 assert_eq!(body["offset"], json!(exchange.offset), "request {}", index + 1);
                 if exchange.graceful {
                     assert_eq!(body.get("limit"), Some(&json!(1)), "request {}", index + 1);
+                }
+                if index == 0 {
+                    received.store(true, Ordering::SeqCst);
+                    // Gate: hold the response until the test releases it.
+                    for _ in 0..5000 {
+                        if release.load(Ordering::SeqCst) {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
                 }
                 let updates: Vec<Value> = exchange
                     .ids
@@ -361,6 +388,9 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
                     response.len()
                 )
                 .unwrap();
+                if index == 0 {
+                    written.store(true, Ordering::SeqCst);
+                }
             })
             .await
             .unwrap();
@@ -369,17 +399,30 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
     let server_handle = tokio::spawn(server);
 
     let outcome = tokio::time::timeout(Duration::from_secs(10), async {
-        // Drive the stream manually until the first batch is buffered:
-        // poll once to issue request 1, then poll again after the
-        // response lands. With the fix, that second poll buffers and
-        // returns Pending; the next poll would yield item 10 — we drop
-        // the stream instead, before any yield.
         let token = polling.stop_token();
         let mut stream = Box::pin(polling.as_stream());
         let waker = futures::task::noop_waker();
         let mut cx = Context::from_waker(&waker);
-        let mut pending_after_request = 0usize;
+
+        // Phase 1: poll until the server has received request 1.
         loop {
+            match Pin::as_mut(&mut stream).poll_next(&mut cx) {
+                Poll::Pending => {
+                    if request_received.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                other => panic!("unexpected poll result before request: {other:?}"),
+            }
+        }
+        // Phase 2: release the gated response, then poll until the
+        // first poll that starts after the write landed. With the fix
+        // that poll buffers the batch and returns Pending; the next
+        // poll would yield item 10 — drop the stream instead.
+        release_response.store(true, Ordering::SeqCst);
+        loop {
+            let written_before = response_written.load(Ordering::SeqCst);
             match Pin::as_mut(&mut stream).poll_next(&mut cx) {
                 Poll::Ready(Some(Ok(upd))) => {
                     panic!("stream yielded {} before the drop point (test drive drifted)", upd.id.0)
@@ -387,13 +430,10 @@ async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
                 Poll::Ready(Some(Err(err))) => panic!("unexpected poll error: {err:?}"),
                 Poll::Ready(None) => panic!("stream ended before buffering"),
                 Poll::Pending => {
-                    if *requests_seen.lock().unwrap() >= 1 {
-                        pending_after_request += 1;
-                        if pending_after_request >= 2 {
-                            break;
-                        }
+                    if written_before {
+                        break;
                     }
-                    tokio::time::sleep(Duration::from_millis(10)).await;
+                    tokio::task::yield_now().await;
                 }
             }
         }

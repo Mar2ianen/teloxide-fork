@@ -410,6 +410,13 @@ pub struct PgTx {
     state: TxState<sqlx::Postgres>,
 }
 
+// See SqliteTx: owner drop closes admission for escaped futures (F8).
+impl Drop for PgTx {
+    fn drop(&mut self) {
+        self.state.close();
+    }
+}
+
 impl PostgresKvStorage {
     async fn begin_tx(&self) -> Result<PgTx, StorageError> {
         // `pool.begin()` runs `Transaction::begin` with open=true set

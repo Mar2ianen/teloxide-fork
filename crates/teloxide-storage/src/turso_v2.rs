@@ -543,6 +543,15 @@ pub struct TursoTx {
     finished: Arc<AtomicBool>,
 }
 
+// Owner drop closes admission for escaped operation futures (audit
+// F8, Turso variant): unpolled futures fail typed under the conn lock
+// instead of executing after the owner is gone.
+impl Drop for TursoTx {
+    fn drop(&mut self) {
+        self.finished.store(true, Ordering::SeqCst);
+    }
+}
+
 impl TursoKvStorage {
     async fn begin_tx(&self) -> Result<TursoTx, StorageError> {
         let begin_sql = if self.mvcc { "BEGIN CONCURRENT" } else { "BEGIN IMMEDIATE" };
@@ -699,9 +708,8 @@ impl VersionedStorage for TursoTx {
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
             }
-            let current = TursoKvStorage::read_current(&conn, &scope, &raw_key)
-                .await
-                .map_err(backend_err)?;
+            let current =
+                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
             let observed = match current {
                 Some((Some(value), version)) => Observed::Present {
                     value,
@@ -789,9 +797,8 @@ impl VersionedStorage for TursoTx {
             if updated == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            let current = TursoKvStorage::read_current(&conn, &scope, &raw_key)
-                .await
-                .map_err(backend_err)?;
+            let current =
+                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
             Ok(TursoKvStorage::current_outcome(&key_owned, current))
         })
     }
@@ -827,9 +834,8 @@ impl VersionedStorage for TursoTx {
             if updated == 1 {
                 return Ok(ConditionalOutcome::Applied);
             }
-            let current = TursoKvStorage::read_current(&conn, &scope, &raw_key)
-                .await
-                .map_err(backend_err)?;
+            let current =
+                TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
             Ok(TursoKvStorage::current_outcome(&key_owned, current))
         })
     }
@@ -1104,6 +1110,49 @@ mod tests {
         assert!(matches!(outcome, ConditionalOutcome::Applied));
         tx3.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"retried".as_slice()));
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_op_started_before_commit_cannot_interleave_after_commit() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-interleave");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
+
+        // Hold the Tx connection mutex (in-module access): commit()
+        // queues on the lock first, the escaped put() second (tokio
+        // Mutex is FIFO-fair). Releasing the holder lets commit run;
+        // the escaped op then acquires the lock, observes `finished`,
+        // and must fail typed instead of executing in autocommit.
+        let holder_conn = tx.conn.clone();
+        let holder_guard = holder_conn.lock().await;
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        let commit_task = tokio::spawn(async move { tx.commit().await });
+        tokio::task::yield_now().await;
+        let pending_task = tokio::spawn(pending);
+        drop(holder_guard);
+        commit_task.await.unwrap().unwrap();
+        assert!(pending_task.await.unwrap().is_err(), "escaped op must fail typed after commit");
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
+
+        // Escaped-op after finish (created before rollback, polled after):
+        let tx = storage.begin().await.unwrap();
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        tx.rollback().await.unwrap();
+        assert!(pending.await.is_err(), "escaped op must fail typed after rollback");
+
+        // Owner drop (F8): retained unpolled op must fail typed too.
+        let tx = storage.begin().await.unwrap();
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        drop(tx);
+        assert!(pending.await.is_err(), "retained op after owner drop must fail typed");
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
         drop(storage);
         cleanup(&path);
     }

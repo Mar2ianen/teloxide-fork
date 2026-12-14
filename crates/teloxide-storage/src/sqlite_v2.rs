@@ -429,6 +429,16 @@ pub struct SqliteTx {
     state: TxState<sqlx::Sqlite>,
 }
 
+// Owner drop closes admission for escaped operation futures (audit
+// F8): unpolled futures holding TxState clones fail typed; an
+// in-flight op completes inside the transaction, and the sqlx
+// Transaction rollback runs when the last state clone drops.
+impl Drop for SqliteTx {
+    fn drop(&mut self) {
+        self.state.close();
+    }
+}
+
 impl SqliteKvStorage {
     async fn begin_tx(&self) -> Result<SqliteTx, StorageError> {
         // `pool.begin_with` runs `Transaction::begin` with open=true set
@@ -1042,6 +1052,71 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_dropped_owner_fails_retained_unpolled_op() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-drop-retained-op");
+        let storage = open_pool1(&path).await;
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        drop(tx);
+
+        // F8: the retained future must fail typed, not execute after
+        // the owner is gone; and once it drops, the pool-1 connection
+        // is recovered (sqlx rollback on Transaction drop).
+        assert!(pending.await.is_err(), "retained op after owner drop must fail typed");
+        let tx = tokio::time::timeout(Duration::from_secs(5), storage.begin())
+            .await
+            .expect("begin after dropped owner + dropped op must recover pool")
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_cancelled_commit_fails_retained_unpolled_op() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-cancel-commit-retained");
+        let storage = open_pool1(&path).await;
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+
+        // Block commit's take() on the state mutex (oneshot-coordinated),
+        // cancel it, then poll the retained op: it must fail typed.
+        let inner = tx.state.inner_for_test();
+        let (held_tx, held_rx) = tokio::sync::oneshot::channel::<()>();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel::<()>();
+        let holder = tokio::spawn(async move {
+            let _guard = inner.lock().await;
+            let _ = held_tx.send(());
+            let _ = release_rx.await;
+        });
+        held_rx.await.unwrap();
+        let cancelled = tokio::time::timeout(Duration::from_millis(50), tx.commit()).await;
+        assert!(cancelled.is_err(), "commit must be cancelled while blocked on take()");
+        drop(release_tx);
+        holder.await.unwrap();
+
+        assert!(pending.await.is_err(), "retained op after cancelled commit must fail typed");
+        let tx = tokio::time::timeout(Duration::from_secs(5), storage.begin())
+            .await
+            .expect("begin after cancelled commit must recover pool")
+            .unwrap();
+        tx.rollback().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
     async fn sqlite_cancelled_begin_does_not_poison_pool() {
         use crate::v2::{Transaction, TransactionalStorage};
         let path = temp_db_path("tx-cancel-begin");
@@ -1050,15 +1125,34 @@ mod tests {
         storage.put(k.clone(), b"base".to_vec()).await.unwrap();
 
         // Hold the write lock with an open tx, then cancel a second
-        // begin() while it retries BEGIN IMMEDIATE (audit B7R-01/F1):
-        // the cancelled attempt must not leave a transaction open on
-        // its connection.
+        // begin() while it is inside BEGIN IMMEDIATE retries (audit
+        // B7R-01/F1): drive the future manually to a Pending point
+        // (blocked in SQL execution or retry sleep — no wall-clock
+        // synchronization), then drop it. The cancelled attempt must
+        // not leave a transaction open on its connection.
         let tx1 = storage.begin().await.unwrap();
-        let storage2 = storage.clone();
-        let cancelled = tokio::spawn(async move { storage2.begin().await });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        cancelled.abort();
-        let _ = cancelled.await;
+        let mut begin_fut = Box::pin(storage.begin());
+        let waker = futures::task::noop_waker();
+        let mut cx = std::task::Context::from_waker(&waker);
+        let mut pendings = 0usize;
+        loop {
+            match std::future::Future::poll(begin_fut.as_mut(), &mut cx) {
+                std::task::Poll::Ready(Ok(_tx)) => {
+                    panic!("second begin completed while first tx held the write lock")
+                }
+                std::task::Poll::Ready(Err(err)) => {
+                    panic!("second begin errored instead of pending: {err:?}")
+                }
+                std::task::Poll::Pending => {
+                    pendings += 1;
+                    if pendings >= 3 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            }
+        }
+        drop(begin_fut);
 
         tx1.rollback().await.unwrap();
         let tx = tokio::time::timeout(Duration::from_secs(5), storage.begin())

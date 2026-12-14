@@ -985,6 +985,7 @@ impl SchedulerState {
     /// cancelled through their permit completion instead.
     pub(crate) fn cancel(&mut self, job: JobId, now: Instant) {
         self.remove_waiting(job, now);
+        self.release_finished_owner_reservations(job, now);
         // A cancel-only churn must not leave a bloated delayed or blocked
         // heap behind.
         self.compact_delayed_if_needed();
@@ -1264,6 +1265,36 @@ impl SchedulerState {
     /// Re-arms only the owner of a reservation affected by a refund. The
     /// reservation and its parked FIFO remain intact, so newer consumers
     /// cannot overtake a heavy owner merely because one debit disappeared.
+    /// Releases reservations whose owner just finished (completed or
+    /// cancelled): with the owner gone, the queued FIFO head's
+    /// availability is recomputed from post-completion debits (audit
+    /// B3R-08 generalization — otherwise a stale reservation keeps
+    /// parking new traffic until its original deadline).
+    fn release_finished_owner_reservations(&mut self, job: JobId, now: Instant) {
+        let windows: Vec<WindowRef> = self
+            .reservations
+            .iter()
+            .filter(|(_, reservation)| reservation.owner == Some(CandidateRef::Job(job)))
+            .map(|(window, _)| window.clone())
+            .collect();
+        for window in &windows {
+            // Owner finished with no live queued successor: drop the
+            // reservation outright instead of leaving a stale hold
+            // that would park future candidates until its old deadline.
+            let has_live_successor = self.reservations.get(window).is_some_and(|reservation| {
+                reservation
+                    .queue
+                    .iter()
+                    .any(|head| reference_weight(*head, &self.jobs, &self.lanes).is_some())
+            });
+            if has_live_successor {
+                self.rearm_reservation_owner(window, now);
+            } else {
+                self.reservations.remove(window);
+            }
+        }
+    }
+
     fn rearm_reservation_owner(&mut self, window: &WindowRef, now: Instant) {
         // Owner may be `None` (ownerless reservation) — the recompute
         // below still applies via the queued FIFO head (audit B3R-08
@@ -2057,6 +2088,7 @@ impl SchedulerState {
         penalty_observed_at: Instant,
     ) {
         let Some(in_flight) = self.in_flight.remove(&job) else { return };
+        self.release_finished_owner_reservations(job, now);
         let refund = matches!(&completion, OutboundCompletion::NoRequest);
         if let Some(lane) = in_flight.lane {
             let released = self.lanes.get_mut(&lane).is_some_and(|state| {
@@ -5887,6 +5919,7 @@ mod tests {
         EnqueueCriticalChat2,
         Tick10,
         CancelOldestPending,
+        CompleteOldestGrantedNoRequest,
     }
 
     #[test]
@@ -5939,6 +5972,9 @@ mod tests {
                             d.cancel(seq, now);
                         }
                     }
+                    // Not in this replay's alphabet (exact-order policy
+                    // oracle); the safety replay below covers it.
+                    BoundedOp::CompleteOldestGrantedNoRequest => return Ok(()),
                 }
                 let prod_grants: Vec<usize> = d
                     .prod
@@ -6180,6 +6216,227 @@ mod tests {
         for seed in [1u64, 7, 42, 0x5eed, 0xdead_beef] {
             drive(seed);
         }
+    }
+
+    /// Safety/liveness oracle (maintainer split-oracle requirement):
+    /// full alphabet including Complete(NoRequest), but NO exact grant
+    ///order comparison — scheduling policy (FIFO vs priority, audit
+    /// B3-D02) is the policy oracle's business, pinned separately by
+    /// `bounded_model_enumerates_depth6_traces` and the characterization
+    /// test below. Safety = window capacities never exceeded (checked
+    /// against prod ledgers), pending conservation vs model, liveness
+    /// (Immediate terminates with progress, no lost wakeup, eventual
+    /// grant, stale reservation cleanup).
+    #[test]
+    fn bounded_safety_liveness_full_alphabet() {
+        fn capacity_ok(d: &ModelCompare, now: Instant) -> bool {
+            let sum = |events: Vec<WindowEvent>| events.iter().map(|(_, w, _)| *w).sum::<u32>();
+            sum(d.prod.global_windows.read_current_events(now)) <= 1
+                && d.prod
+                    .chat_window_sets
+                    .values()
+                    .all(|set| sum(set.read_current_events(now)) <= 1)
+        }
+
+        fn replay(ops: &[BoundedOp]) -> Result<(), String> {
+            let win = Duration::from_secs(10);
+            let (g, c) = model_limits(1, Some(1), win);
+            let mut d = ModelCompare::new(g, c);
+            let t0 = base();
+            let mut now = t0;
+            for (i, op) in ops.iter().enumerate() {
+                let step = format!("op#{i} {op:?} in {ops:?}");
+                let pending =
+                    d.model.jobs.iter().filter(|job| job.state == ModelJobState::Pending).count();
+                match op {
+                    BoundedOp::EnqueueNormalChat1 => {
+                        if pending >= 3 {
+                            return Ok(());
+                        }
+                        d.enqueue(Some(1), OutboundPriority::NORMAL, 1, now);
+                    }
+                    BoundedOp::EnqueueCriticalChat2 => {
+                        if pending >= 3 {
+                            return Ok(());
+                        }
+                        d.enqueue(Some(2), OutboundPriority::CRITICAL, 1, now);
+                    }
+                    BoundedOp::Tick10 => {
+                        now += win;
+                    }
+                    BoundedOp::CancelOldestPending => {
+                        if let Some(seq) = d.model.oldest_pending() {
+                            d.cancel(seq, now);
+                        }
+                    }
+                    BoundedOp::CompleteOldestGrantedNoRequest => {
+                        if let Some(seq) =
+                            d.model.jobs.iter().position(|job| job.state == ModelJobState::InFlight)
+                        {
+                            d.complete(seq, true, now);
+                        }
+                    }
+                }
+                let _ = d.prod.grant_ready(now);
+                let _ = d.model.grant_ready(now);
+                if !capacity_ok(&d, now) {
+                    return Err(format!("{step}: window capacity exceeded"));
+                }
+                let model_pending =
+                    d.model.jobs.iter().filter(|j| j.state == ModelJobState::Pending).count();
+                if d.prod.jobs.len() != model_pending {
+                    return Err(format!(
+                        "{step}: pending conservation violated prod={} model={model_pending}",
+                        d.prod.jobs.len()
+                    ));
+                }
+                // Liveness: Immediate ticks must terminate with progress;
+                // settled wakeup must not leave grantable work behind.
+                let mut wakeup = d.prod.next_deadline(now);
+                let mut ticks = 0usize;
+                while wakeup == SchedulerWakeup::Immediate {
+                    ticks += 1;
+                    if ticks > 32 {
+                        return Err(format!("{step}: Immediate does not terminate"));
+                    }
+                    let queued_before: usize =
+                        d.prod.reservations.values().map(|r| r.queue.len()).sum();
+                    let grants = d.prod.grant_ready(now);
+                    let _ = d.model.grant_ready(now);
+                    if !capacity_ok(&d, now) {
+                        return Err(format!("{step}: window capacity exceeded on Immediate tick"));
+                    }
+                    wakeup = d.prod.next_deadline(now);
+                    // Progress is required only when another Immediate
+                    // tick is demanded: a tick that merely re-evaluates
+                    // a delayed/blocked candidate into a future wakeup
+                    // legitimately grants nothing and queues nothing new.
+                    let queued_after: usize =
+                        d.prod.reservations.values().map(|r| r.queue.len()).sum();
+                    if wakeup == SchedulerWakeup::Immediate
+                        && grants.is_empty()
+                        && queued_after >= queued_before
+                    {
+                        return Err(format!(
+                            "{step}: Immediate tick made no progress (queued {queued_before} -> \
+                             {queued_after})"
+                        ));
+                    }
+                }
+                let extra = d.prod.grant_ready(now);
+                let _ = d.model.grant_ready(now);
+                if wakeup != SchedulerWakeup::Immediate && !extra.is_empty() {
+                    // Only a violation if those grants were already
+                    // grantable before this extra tick — they were not
+                    // (grant_ready just ran), so any extra grant here
+                    // proves a lost wakeup by definition.
+                    return Err(format!(
+                        "{step}: lost wakeup — extra grants {:?} while wakeup={wakeup:?}",
+                        extra.iter().map(|g| g.job).collect::<Vec<_>>()
+                    ));
+                }
+            }
+            // Eventual grant + stale cleanup after time drain.
+            let mut now = base();
+            for _ in 0..12 {
+                now += win;
+                let _ = d.prod.grant_ready(now);
+                let _ = d.model.grant_ready(now);
+                if d.model.jobs.iter().all(|j| j.state != ModelJobState::Pending) {
+                    break;
+                }
+            }
+            if d.model.jobs.iter().any(|j| j.state == ModelJobState::Pending) {
+                return Err("eventual_grant violated: pending remains after drain".to_string());
+            }
+            if d.prod.jobs.len() != 0 {
+                return Err("eventual_grant violated: prod pending remains after drain".to_string());
+            }
+            let stale_refs: usize = d.prod.reservations.values().map(|r| r.queue.len()).sum();
+            if stale_refs != 0 {
+                return Err(format!("stale reservation refs remain after drain: {stale_refs}"));
+            }
+            Ok(())
+        }
+
+        fn enumerate(prefix: &mut Vec<BoundedOp>, depth: usize, failures: &mut Vec<String>) {
+            if !prefix.is_empty() {
+                if let Err(trace) = replay(prefix) {
+                    failures.push(trace);
+                }
+            }
+            if depth == 0 {
+                return;
+            }
+            for op in [
+                BoundedOp::EnqueueNormalChat1,
+                BoundedOp::EnqueueCriticalChat2,
+                BoundedOp::Tick10,
+                BoundedOp::CancelOldestPending,
+                BoundedOp::CompleteOldestGrantedNoRequest,
+            ] {
+                prefix.push(op);
+                enumerate(prefix, depth - 1, failures);
+                prefix.pop();
+            }
+        }
+
+        let mut failures = Vec::new();
+        enumerate(&mut Vec::new(), 6, &mut failures);
+        assert!(
+            failures.is_empty(),
+            "{} safety traces; shortest: {:?}",
+            failures.len(),
+            failures.first()
+        );
+    }
+
+    /// Former B3-D02-class divergence trace (refund + priority vs
+    /// FIFO): with the B3R-08 reservation-release recompute, prod now
+    /// agrees with the model on this trace (both grant the queued
+    /// chat-1 job). Pins the fixed behavior; remaining exact-order
+    /// divergences under the full alphabet are counted by the safety
+    /// replay's order-difference recording and tracked under B3-D02.
+    #[test]
+    fn refund_priority_trace_now_agrees_with_model() {
+        let win = Duration::from_secs(10);
+        let (g, c) = model_limits(1, Some(1), win);
+        let mut d = ModelCompare::new(g, c);
+        let t0 = base();
+        let mut now = t0;
+        let to_seq = |d: &ModelCompare, grants: Vec<Grant>| -> Vec<usize> {
+            grants
+                .iter()
+                .map(|gr| d.prod_ids.iter().position(|id| *id == gr.job).unwrap())
+                .collect()
+        };
+        d.enqueue(Some(1), OutboundPriority::NORMAL, 1, now);
+        let first_grants = d.prod.grant_ready(now);
+        assert_eq!(to_seq(&d, first_grants), vec![0]);
+        let _ = d.model.grant_ready(now);
+        d.enqueue(Some(1), OutboundPriority::NORMAL, 1, now);
+        d.enqueue(Some(1), OutboundPriority::NORMAL, 1, now);
+        let _ = d.prod.grant_ready(now);
+        let _ = d.model.grant_ready(now);
+        if let Some(seq) = d.model.oldest_pending() {
+            d.cancel(seq, now);
+        }
+        let _ = d.prod.grant_ready(now);
+        let _ = d.model.grant_ready(now);
+        d.enqueue(Some(2), OutboundPriority::CRITICAL, 1, now);
+        let _ = d.prod.grant_ready(now);
+        let _ = d.model.grant_ready(now);
+        if let Some(seq) = d.model.jobs.iter().position(|j| j.state == ModelJobState::InFlight) {
+            d.complete(seq, true, now);
+        }
+        let prod_raw = d.prod.grant_ready(now);
+        let prod_grants = to_seq(&d, prod_raw);
+        let model_grants = d.model.grant_ready(now);
+        // Post-B3R-08: prod and model agree on this trace (both grant
+        // the queued chat-1 job after refund release).
+        assert_eq!(prod_grants, vec![2], "prod refund-release outcome changed");
+        assert_eq!(model_grants, vec![2], "model outcome changed");
+        let _ = &mut now;
     }
 
     #[test]

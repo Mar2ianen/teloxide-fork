@@ -1724,11 +1724,35 @@ impl SchedulerState {
                 Admission::Reserved => {
                     let window = self.reservation_window(&candidate, now);
                     let reference = self.reference_of(&candidate);
+                    let was_promoted = promoted.iter().any(|(w, r, job)| {
+                        *w == window && *r == reference && *job == candidate.job
+                    });
                     if let Some(reservation) = self.reservations.get_mut(&window) {
-                        if promoted.iter().any(|(w, r, job)| {
-                            *w == window && *r == reference && *job == candidate.job
-                        }) {
-                            reservation.queue.push_front(reference);
+                        if was_promoted {
+                            // Keep the promoted job's FIFO position among
+                            // equals without jumping ahead of a strictly
+                            // higher-priority parked head.
+                            let priority =
+                                effective_priority(&self.jobs[&candidate.job], &self.aging, now);
+                            let index = reservation.queue.iter().position(|&queued| {
+                                let job = match queued {
+                                    CandidateRef::Job(id) => self.jobs.get(&id),
+                                    CandidateRef::Lane(lane) => {
+                                        self.lanes.get(&lane).and_then(|state| {
+                                            state
+                                                .pending
+                                                .iter()
+                                                .find_map(|&(_, id)| self.jobs.get(&id))
+                                        })
+                                    }
+                                };
+                                job.is_some_and(|job| {
+                                    effective_priority(job, &self.aging, now) <= priority
+                                })
+                            });
+                            reservation
+                                .queue
+                                .insert(index.unwrap_or(reservation.queue.len()), reference);
                         } else {
                             reservation.queue.push_back(reference);
                         }

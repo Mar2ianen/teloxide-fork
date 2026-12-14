@@ -838,6 +838,100 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B6R-06 — CODE_SMELL · low
 - `ParseError` (rich-text time utils) без `#[non_exhaustive]` — добавление вариантов ломает downstream exhaustive matches. Фикс: аннотация (breaking один раз). Ревью: найден ревьюером.
 
+## B1 — core types (23) — backfill досье
+
+> Ревью завершено (B1-review.md, на `60ef6e74`): 18 confirmed, 5 corrected, 0 refuted. Счётчики ревьюера своим grep: 35 tag-атрибутов/29 файлов, `serde(other)` ×1, deny_unknown ×1, schemars 653/220, unsafe 0; тесты ревьюера 426 passed.
+
+### B1-D01 — BUG · high (счёт скорректирован)
+- Локация: tagged enum по `types/**` (напр. `reaction_type.rs:8-35`, `message_origin.rs:10-47`); единственный fallback `message_entity.rs:380`; catch-all `update.rs:734-741`.
+- Repro: новый TG-дискриминатор → декодирование всего объекта падает; на уровне Update деградирует в `Error(Value)` с потерей типизированного доступа.
+- Пересчёт ревьюера: 35 атрибутов в 29 файлах ≠ 35 enum; 4 сайта уже защищены (MessageEntityKind, KeyboardButtonPollType manual Any, KnownRichTextObject/RichBlockKind manual wrappers), 1 macro-шаблон, 2 атрибута = 1 enum. Итог: **~29 enum без fallback, ~21 incoming-reachable** — high устоял.
+- TG: типы эволюционируют по changelog; обещания толерантности к unknown-tag в доке нет (TG-SILENT) — нарушена собственная forward-compat политика teloxide (прецеденты: RichBlock::Unknown(Value)).
+- Фикс: payload-preserving Unknown-варианты эволюционирующим семьям или документированный hard-fail контракт по типам. Ревью: **скорректирован счёт, суть confirmed**.
+
+### B1-D02 — BUG · medium
+- Локация: `unique_json_value.rs:8-14,112-119`; enforced `message.rs:296,1385`; plain-Value `rich_message.rs:97,212,543`.
+- Repro: дубли ключей в RichText/RichBlock схлопываются last-wins внутри Map до dispatch (молча сливаются поля обоих вхождений); legacy-поля InputMessageContent перезаписываются. Ревью: **confirmed** (рядом открытый PR #741).
+
+### B1-D03 — BUG · medium
+- Локация: `update.rs:371` (единственный deny_unknown_fields); `message.rs:837-846`. Unknown-поля молча теряются при round-trip; preservation частичная (только top-level MessageApiKwargs). Ревью: **confirmed**.
+
+### B1-D04 — SPEC_VIOLATION · medium
+- Локация: `percentage.rs:33-52`/`rgb.rs:76-84` строго vs `dice.rs:15-17`/`background_fill.rs:41-55`/`birthdate.rs:9-12` только док.
+- Repro: Percentage 101 валит объект целиком; Dice 65 принимается; rotation 360–65535 принимается; Birthdate 0 принимается. Ревью: **confirmed**.
+
+### B1-D05 — SECURITY · medium (скорректирован)
+- Локация: `user.rs:69-71`, `bot_full_info.rs:69-101`, `message.rs:3398-3440`, `story.rs:29-32`.
+- Ревью: `parse().unwrap()` на 4 сайтах практически недостижим как краш (WHATWG кодирует, не отклоняет) — дефект **семантический (injection через `&`/`?`/`#`/`/` в username)**, плюс реальная недокументированная паника в `BotFullInfo::username()` (expect на None). На новой базе присутствует (`user.rs:70`).
+
+### B1-D06 — FALSE_POSITIVE (исправлено) · medium
+- Ревью: **исправлен между базами** — `default` на date убран (`message_origin.rs:14,22,30,41`), тесты добавлены. Исключён.
+
+### B1-D07 — BUG · medium
+- Локация: `input_message_content.rs:28-36,101-153`. Payload с `message_text` + location-полями декодируется как Text, location молча игнорируется (exclusivity enforced только на rich-пути). Ревью: **confirmed**.
+
+### B1-D08 — ARCHITECTURE · medium
+- Локация: `unique_json_value.rs:117,225-234`. Ручные диспетчеры JSON-центричны (hardcode human_readable); реконструкция чисел — приватный маркер `$serde_json::private::Number` serde_json: смена внутренностей serde_json молча меняет декодирование. Ревью: **confirmed**.
+
+### B1-D09 — BUG · medium
+- Локация: `input_file.rs:193-199,569-594`. Тот же корень, что B4-D02 (одна единица фикса): shared-reader буферизует весь ридер без лимита. Ревью: **confirmed с оговоркой** (ридер поставляет приложение — DoS-фрейминг завышен; риск — непреднамеренное удержание).
+
+### B1-D10 — BUG · medium
+- Локация: `input_file.rs:46-50,208-221`. Attach-id нестабилен между pre-init клонами (per-value OnceCell); override имени не сбрасывает id; Eq игнорирует id. Ср. B4-D03. Ревью: **confirmed**.
+
+### B1-D11 — BUG · medium
+- Локация: `message_entity.rs:338-381`. Unknown-сущность не хранит tag/payload; round-trip переписывает type в `"unknown"`, теряя поля (тест проверяет только decode). Ревью: **confirmed**.
+
+### B1-D12 — PERFORMANCE · low
+- Буферизация всего payload на каждом уровне dispatch; Utf16OffsetMap пересобирается на каждый вызов. Ревью: **confirmed**.
+
+### B1-D13 — PERFORMANCE · low
+- `large_enum_variant` подавлен file-wide в 3 крупнейших enum; boxing несогласованен. Ревью: allow×3 на месте на HEAD, size_of-ассёртов нет; вся открытая boxing-серия (#717–#725) **не предки `60ef6e74`**, не смержена.
+
+### B1-D14 — CODE_SMELL · low
+- `chat_id.rs:94-105`: мёртвый в production `to_bot_api` держится `#[allow(unused)]` ради тестов. Ревью: **confirmed**.
+
+### B1-D15 — CODE_SMELL · low
+- 3 policy-модуля не объявлены в дереве types.rs, тянутся через `#[path]`; re-export'ы оторваны от деклараций. Ревью: **confirmed**.
+
+### B1-D16 — DOC · low
+- 15 TODO/FIXME в types/** (включая sender_chat loss `message.rs:4401`, missing getters `:3352`, unchecked base64 `encrypted_credentials.rs:24`); stale-комментарий про schema.ron в `dice.rs:34-36`. Ревью: **confirmed**.
+
+### B1-D17 — DOC · low
+- Опечатка «timestump» (`types.rs:487`), тест пинит её (`until_date.rs:99`). На новой базе присутствует (перепроверено). Ревью: **confirmed**.
+
+### B1-D18 — ARCHITECTURE · low (скорректировано)
+- JsonSchema только под cfg(test) (653/220 — счёт ревьюера совпал). Ревью: **corrected** — `False` лишён и derive, и `schemars(with)` (B1 занизил); но жив crate-wide в `net/` — не dead code. Нужно решение: schemars как публичная фича или тест-only с документированием.
+
+### B1-D19 — ARCHITECTURE · low
+- Ни одного `#[non_exhaustive]` на 464 структурах/82 enum — каждый новый вариант/поле TG ломает downstream exhaustive matches; compat-решение не зафиксировано. Ревью: **confirmed**.
+
+### B1-D20 — PERFORMANCE · low (скорректирован)
+- Hot-path клоны: `keyboard_button.rs:232-238`, `transaction_partner.rs:139-166`, `paid_media.rs:97-100`. Ревью: **corrected** — `*_ref` геттеры добавлены ребазой для transaction_partner (`:140-172`, merged #742); ButtonRequest/PaidMedia клоны остались.
+
+### B1-D21 — SECURITY · low
+- Derived Debug у `UpdateKind::Error(Value)` (`update.rs:96-97,233`) печатает полный payload (может включать credential-поля) против намеренно редактированного Debug у остальных opaque carriers. Ревью: **confirmed**.
+
+### B1-D22 — BUG · low
+- `ChatId::to_bare` (`chat_id.rs:66-79,109-114`) угадывает тип пира для out-of-range id (i64::MIN → Channel; 0 → User(0)); тесты пинят угадайку. Ревью: **confirmed**.
+
+### B1-D23 — CODE_SMELL · low
+- Таблица rich-text на 28 вариантов в 4 параллельных ручных списках (`rich_message.rs:174-408`) — риск drift; файл уже демонстрирует macro-table паттерн (`rich_text_wrapper!`). Ревью: **confirmed**.
+
+## B1R — пропущенное B1, найдено ревью (4 живых + 1 исправленная группа)
+
+### B1R-01 — BUG · low
+- Panic inventory неполон: пропущены expect'ы `input_file.rs:600-601` и недокументированный assert в `max_quantity`. Фикс: документировать/contain.
+
+### B1R-02 — BUG · low
+- Вторая фабрикация default: `FileMeta.size = u32::MAX` (`file.rs:91-97`) — правдоподобные ложные метаданные (как epoch у B1-D06). Фикс: честный Option/ошибка.
+
+### B1R-03 — FALSE_POSITIVE (исправлено) · low
+- Explicit-null эмиттеры, `TopicId(i32)`, Vec-аллокации `files()` — на старой базе, **исправлены ребазой** по ревьюеру. Исключено.
+
+### B1R-04 — DOC · low
+- Две пропущенные опечатки: «choro» (`types.rs:482`), self-ref (`sticker.rs:98`). Исправить opportunistic.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

@@ -1805,10 +1805,47 @@ impl SchedulerState {
                                 Reservation { owner: None, until, queue: VecDeque::new(), stale: 0 }
                             });
                         if until > reservation.until || reservation.owner.is_none() {
+                            let previous_owner = reservation.owner;
                             reservation.until = until;
                             reservation.owner = Some(reference);
                             if let Some(job) = self.jobs.get_mut(&candidate.job) {
                                 job.reservation_owner = Some(window.clone());
+                            }
+                            // Hunt H7: a displaced previous owner's
+                            // backlink must not keep pointing at this
+                            // window (FWD/BACK divergence).
+                            if let Some(previous) = previous_owner {
+                                if previous != reference {
+                                    let previous_job = match previous {
+                                        CandidateRef::Job(id) => Some(id),
+                                        CandidateRef::Lane(lane) => {
+                                            self.lanes.get(&lane).and_then(|state| {
+                                                state.pending.iter().find_map(|&(_, job)| {
+                                                    self.jobs.contains_key(&job).then_some(job)
+                                                })
+                                            })
+                                        }
+                                    };
+                                    if let Some(job_id) = previous_job {
+                                        if job_id != candidate.job {
+                                            if let Some(job) = self.jobs.get_mut(&job_id) {
+                                                if job.reservation_owner.as_ref() == Some(&window) {
+                                                    job.reservation_owner = None;
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        } else if reservation.owner == Some(reference) {
+                            // Already the owner (e.g. lane successor whose
+                            // reservation kept an equal `until`): restore
+                            // the back-pointer the grant path may not have
+                            // transferred (hunt H1, belt-and-braces).
+                            if let Some(job) = self.jobs.get_mut(&candidate.job) {
+                                if job.reservation_owner.as_ref() != Some(&window) {
+                                    job.reservation_owner = Some(window.clone());
+                                }
                             }
                         }
                     }
@@ -2125,6 +2162,21 @@ impl SchedulerState {
                 lane_state.in_flight = Some(candidate.job);
             }
             lane_state.in_flight_count += 1;
+            // Hunt H1: the lane keeps its reservation ownership across
+            // head grants (FWD owner stays Lane(lane)); transfer the
+            // back-pointer to the successor head job so cancelling or
+            // window-changing it releases the hold. Without this the
+            // successor's reservation_owner is None and the hold
+            // strands until expiry.
+            if let Some(owned_window) = &job.reservation_owner {
+                if let Some(&(_, successor)) = lane_state.pending.first() {
+                    if successor != candidate.job {
+                        if let Some(succ) = self.jobs.get_mut(&successor) {
+                            succ.reservation_owner = Some(owned_window.clone());
+                        }
+                    }
+                }
+            }
         }
         self.global_windows.consume(now, job.meta.weight.get(), candidate.job);
         if let Some(windows) = self.class_global_windows.get_mut(&job.meta.class) {
@@ -6995,6 +7047,56 @@ mod tests {
             "cancelled successor must release the reservation via its back-pointer"
         );
         assert!(s.grant_ready(t0).is_empty());
+    }
+
+    #[test]
+    fn lane_owner_backlink_survives_head_grant_and_reblock() {
+        // Hunt H1 (natural grant path, no manual owner manipulation):
+        // lane head A owns the Global reservation; A is granted and
+        // completes, successor B re-blocks with equal until — B must
+        // carry the reservation_owner backlink so cancelling B
+        // releases the hold and wakes parked D (which re-owns it).
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let t1 = t0 + Duration::from_secs(61);
+        let lane_key = OutboundLaneKey(7);
+        let lane_meta = || meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL);
+
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let a = ordered_fifo(&mut s, lane_meta(), t0);
+        let b = ordered_fifo(&mut s, lane_meta(), t0);
+        let d = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        let e = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        let window = WindowRef::Global;
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Lane(lane_key)));
+        assert_eq!(s.jobs[&a].reservation_owner.as_ref(), Some(&window));
+
+        // Window expires: A (lane head) is granted; D is promoted and
+        // re-parks behind A's fresh debit.
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![a]);
+        s.complete(a, OutboundCompletion::Success, t1, t1);
+        // B re-blocks on A's debit with the same until the reservation
+        // already carries (rearm after A's grant).
+        assert!(s.grant_ready(t1).is_empty());
+        assert_eq!(
+            s.jobs[&b].reservation_owner.as_ref(),
+            Some(&window),
+            "lane successor must carry the owner backlink after re-block"
+        );
+
+        s.cancel(b, t1);
+        // D (parked) re-blocks as the new Job owner in the same tick.
+        assert!(s.grant_ready(t1).is_empty());
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Job(d)));
+        let _ = e;
     }
 
     #[test]

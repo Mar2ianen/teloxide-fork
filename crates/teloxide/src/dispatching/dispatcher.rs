@@ -31,7 +31,6 @@ use std::{
         Arc,
     },
 };
-use tokio::sync::mpsc::error::SendError;
 #[cfg(feature = "update-queue-limit")]
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 

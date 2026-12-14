@@ -64,7 +64,11 @@ pub(crate) fn now_unix_ms() -> i64 {
 /// for every backend, so an absurd TTL can neither wrap into the past
 /// (exclusivity loss) nor panic after a partial mutation.
 pub(crate) fn deadline_unix_ms(ttl: Duration) -> Result<i64, StorageError> {
-    let ttl_ms = i64::try_from(ttl.as_millis())
+    // Audit hunt D4: round sub-millisecond remainders UP so a nonzero
+    // TTL never stores an already-expired deadline (the stored ms
+    // deadline is compared against a floored `now`).
+    let ttl_ms = ttl.as_millis() + u128::from(!ttl.subsec_nanos().is_multiple_of(1_000_000));
+    let ttl_ms = i64::try_from(ttl_ms)
         .map_err(|_| StorageError::Unsupported("lease ttl out of representable range"))?;
     now_unix_ms()
         .checked_add(ttl_ms)
@@ -226,6 +230,18 @@ impl<DB: sqlx::Database> TxState<DB> {
 /// mutation (audit B7-D02 conformance for the in-memory backend, which
 /// has no i64-ms store but must not silently accept absurd TTLs either).
 pub(crate) fn validate_instant_ttl(ttl: Duration) -> Result<Instant, StorageError> {
+    // Audit hunt D5: apply the same millisecond-representability bound
+    // as the SQL backends' `deadline_unix_ms`, so absurd TTLs are
+    // rejected uniformly on every backend (InMem previously accepted
+    // TTLs whose Instant saturates but whose ms count overflows i64).
+    let ttl_ms = i64::try_from(ttl.as_millis())
+        .map_err(|_| StorageError::Unsupported("lease ttl out of representable range"))?;
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as i64);
+    now_ms
+        .checked_add(ttl_ms)
+        .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
     Instant::now()
         .checked_add(ttl)
         .ok_or(StorageError::Unsupported("lease ttl out of representable range"))
@@ -635,6 +651,11 @@ struct InMemEntry {
 struct InMemLease {
     fencing: u64,
     deadline: Instant,
+    /// Audit hunt D1: SQL-family release keeps the row (deadline=0)
+    /// so repeat releases still match the fencing token; mirror that
+    /// here instead of deleting the row (second release = false was
+    /// the InMem-only divergence).
+    released: bool,
 }
 
 struct InMemState {
@@ -766,19 +787,21 @@ fn mem_acquire(
     ttl: Duration,
 ) -> Option<Lease> {
     let now = Instant::now();
-    if leases.get(&key).is_some_and(|current| current.deadline > now) {
+    if leases.get(&key).is_some_and(|current| !current.released && current.deadline > now) {
         return None;
     }
     let fencing = next_fencing.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let deadline = add_duration(now, ttl);
-    leases.insert(key.clone(), InMemLease { fencing, deadline });
+    leases.insert(key.clone(), InMemLease { fencing, deadline, released: false });
     Some(Lease { key, fencing, deadline })
 }
 
 fn mem_renew(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease, ttl: Duration) -> bool {
     let now = Instant::now();
     match leases.get_mut(lease.key()) {
-        Some(current) if current.fencing == lease.fencing && current.deadline > now => {
+        Some(current)
+            if current.fencing == lease.fencing && !current.released && current.deadline > now =>
+        {
             current.deadline = add_duration(now, ttl);
             true
         }
@@ -787,11 +810,15 @@ fn mem_renew(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease, ttl: Du
 }
 
 fn mem_release(leases: &mut HashMap<ScopedKey, InMemLease>, lease: &Lease) -> bool {
-    if matches!(leases.get(lease.key()), Some(cur) if cur.fencing == lease.fencing) {
-        leases.remove(lease.key());
-        true
-    } else {
-        false
+    // Audit hunt D1: keep the row as a released tombstone (like the
+    // SQL family's deadline=0) so repeat releases of the same token
+    // still report true until somebody else fences it out.
+    match leases.get_mut(lease.key()) {
+        Some(cur) if cur.fencing == lease.fencing => {
+            cur.released = true;
+            true
+        }
+        _ => false,
     }
 }
 
@@ -1455,6 +1482,55 @@ mod tests {
         let second = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().unwrap();
         assert!(second.fencing_token() > first.fencing_token());
         assert!(storage.release(&second).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn double_release_matches_sql_family_semantics() {
+        // Audit hunt D1: repeat release of our own (unfenced) token
+        // stays true; after reacquisition the stale token is false.
+        let storage = InMemKvStorage::new();
+        let k = key("jobs", "job-double-release");
+        let lease = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().unwrap();
+        assert!(storage.release(&lease).await.unwrap());
+        assert!(storage.release(&lease).await.unwrap());
+        let next = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().unwrap();
+        assert!(!storage.release(&lease).await.unwrap());
+        assert!(storage.release(&next).await.unwrap());
+    }
+
+    #[cfg(any(
+        feature = "sqlite-storage-nativetls",
+        feature = "sqlite-storage-rustls",
+        feature = "postgres-storage-nativetls",
+        feature = "postgres-storage-rustls",
+        feature = "redis-storage",
+        feature = "turso-storage"
+    ))]
+    #[test]
+    fn deadline_unix_ms_rounds_submillisecond_up() {
+        // Audit hunt D4: a nonzero sub-ms TTL must produce a deadline
+        // strictly after the floored now (never born expired), while
+        // zero TTL stays at now.
+        let before = now_unix_ms();
+        let d = deadline_unix_ms(Duration::from_micros(500)).unwrap();
+        assert!(d > before, "sub-ms TTL deadline {d} must exceed floored now {before}");
+        let zero_before = now_unix_ms();
+        let zero = deadline_unix_ms(Duration::ZERO).unwrap();
+        let zero_after = now_unix_ms();
+        assert!(zero_before <= zero && zero <= zero_after, "zero TTL deadline must be now");
+    }
+
+    #[tokio::test]
+    async fn absurd_ttl_rejected_like_sql_family() {
+        // Audit hunt D5: millisecond-unrepresentable TTLs are rejected
+        // uniformly (previously InMem accepted via Instant saturation).
+        let storage = InMemKvStorage::new();
+        let k = key("jobs", "job-absurd-ttl");
+        let err = storage
+            .acquire(k.clone(), Duration::from_secs(10_000_000_000_000_000))
+            .await
+            .unwrap_err();
+        assert!(matches!(err, StorageError::Unsupported(_)), "{err:?}");
     }
 
     #[tokio::test]

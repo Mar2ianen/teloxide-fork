@@ -5732,7 +5732,12 @@ mod tests {
     fn bounded_model_enumerates_depth6_traces() {
         // Exhaustive replay of all op sequences up to depth 6 over a
         // 4-op alphabet in the cap-1 subspace (no lanes/classes/
-        // penalties/weights>1), comparing grant order after each op.
+        // penalties/weights>1), comparing grant order after each op
+        // and checking liveness invariants (no lost wakeup, immediate
+        // termination, pending conservation, eventual grant).
+        // NOTE: complete-with-refund is deliberately not in the
+        // alphabet: it exposed a prod/model divergence in reservation
+        // release on refund (audit B3R-08, maintainer DESIGN decision).
         // Bounds: 2 chats, 2 priorities, global+chat rolling 1/10s.
         fn replay(ops: &[BoundedOp]) -> Result<(), String> {
             let win = Duration::from_secs(10);
@@ -5782,6 +5787,96 @@ mod tests {
                         "{step}: prod grants {prod_grants:?} != model {model_grants:?}"
                     ));
                 }
+                // Liveness invariants (maintainer properties, audit
+                // B3-D01): reservation conservation — prod pending set
+                // (`jobs` map holds exactly the not-yet-granted jobs)
+                // matches the model's Pending set in size.
+                let model_pending =
+                    d.model.jobs.iter().filter(|j| j.state == ModelJobState::Pending).count();
+                if d.prod.jobs.len() != model_pending {
+                    return Err(format!(
+                        "{step}: pending count diverged prod={} model={model_pending}",
+                        d.prod.jobs.len()
+                    ));
+                }
+                // immediate_terminates + progress: each Immediate tick
+                // must grant something or shrink total reservation
+                // queue length, and the chain must end quickly.
+                let mut wakeup = d.prod.next_deadline(now);
+                let mut ticks = 0usize;
+                while wakeup == SchedulerWakeup::Immediate {
+                    ticks += 1;
+                    if ticks > 32 {
+                        return Err(format!("{step}: Immediate does not terminate"));
+                    }
+                    let queued_before: usize =
+                        d.prod.reservations.values().map(|r| r.queue.len()).sum();
+                    let prod_more: Vec<usize> = d
+                        .prod
+                        .grant_ready(now)
+                        .iter()
+                        .map(|gr| d.prod_ids.iter().position(|id| *id == gr.job).unwrap())
+                        .collect();
+                    let model_more = d.model.grant_ready(now);
+                    if prod_more != model_more {
+                        return Err(format!(
+                            "{step}: tick grants {prod_more:?} != model {model_more:?}"
+                        ));
+                    }
+                    let queued_after: usize =
+                        d.prod.reservations.values().map(|r| r.queue.len()).sum();
+                    if prod_more.is_empty() && queued_after >= queued_before {
+                        return Err(format!(
+                            "{step}: Immediate tick made no progress (queued {queued_before} -> \
+                             {queued_after})"
+                        ));
+                    }
+                    wakeup = d.prod.next_deadline(now);
+                }
+                // no_lost_wakeup: once the wakeup is in the future (or
+                // external), no grantable work may remain at `now`.
+                let prod_more: Vec<usize> = d
+                    .prod
+                    .grant_ready(now)
+                    .iter()
+                    .map(|gr| d.prod_ids.iter().position(|id| *id == gr.job).unwrap())
+                    .collect();
+                let model_more = d.model.grant_ready(now);
+                if prod_more != model_more {
+                    return Err(format!(
+                        "{step}: settled grants {prod_more:?} != model {model_more:?}"
+                    ));
+                }
+                if wakeup != SchedulerWakeup::Immediate && !prod_more.is_empty() {
+                    return Err(format!(
+                        "{step}: lost wakeup — grants {prod_more:?} pending while \
+                         wakeup={wakeup:?}"
+                    ));
+                }
+            }
+            // eventual_grant: advancing time past every window drains
+            // all remaining pending jobs (no penalties in this subspace).
+            let mut now = base();
+            for _ in 0..12 {
+                now += win;
+                let prod_grants: Vec<usize> = d
+                    .prod
+                    .grant_ready(now)
+                    .iter()
+                    .map(|gr| d.prod_ids.iter().position(|id| *id == gr.job).unwrap())
+                    .collect();
+                let model_grants = d.model.grant_ready(now);
+                if prod_grants != model_grants {
+                    return Err(format!(
+                        "eventual drain: prod {prod_grants:?} != model {model_grants:?}"
+                    ));
+                }
+                if d.model.jobs.iter().all(|j| j.state != ModelJobState::Pending) {
+                    break;
+                }
+            }
+            if d.model.jobs.iter().any(|j| j.state == ModelJobState::Pending) {
+                return Err("eventual_grant violated: pending jobs remain after drain".to_string());
             }
             Ok(())
         }

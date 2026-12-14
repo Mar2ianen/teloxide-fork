@@ -52,6 +52,7 @@ B1–B9 is in progress.
 | B3R-01 | medium | B3-review | outbound RetryAfter handling (Seconds(u32), ~136 years) | Unclamped server RetryAfter freezes scope for ~136 years | open |
 | B3R-02 | medium | B3-review | crates/teloxide-core/src/bot/download.rs:63-78 | Loopback download copies any absolute path from server without containment | open |
 | B3R-03 | medium | B3-review | crates/teloxide-core/src/outbound/outbox.rs:389 | Unchecked `Instant + renew_period` in outbox heartbeat | open |
+| B3R-08 | medium (DESIGN) | coord (model alphabet expansion) | outbound scheduler complete(NoRequest) vs reservation holds | Prod/model divergence found by expanded bounded alphabet (524 traces): after NoRequest refund frees window capacity, prod keeps queued jobs parked until reservation expiry while model grants immediately. Reservation-release-on-refund semantics needs maintainer decision (interacts with B3-D02 FIFO policy); not changed unilaterally | open (design decision) |
 | B3-D07 | medium | B3 | OutboundRequestError (errors.rs) | Loses error source chain and `is_api_error` safety classification | open |
 | B3-D08 | low | B3 | outbound actor backpressure | Bound weaker than documented: unbounded lifecycle channel, up to 2× capacity pending | open |
 | B3-D09 | low | B3 | InMemoryOutboxStore | Retains every record forever; scans/sorts all records per claim | open |

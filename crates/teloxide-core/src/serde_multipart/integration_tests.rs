@@ -944,6 +944,25 @@ async fn clone_after_id_initialization_shares_attachment_identity() {
 }
 
 #[tokio::test]
+async fn user_text_containing_attach_like_string_is_not_a_reference() {
+    // Audit B4-D04 REQUEST CHANGES reproducer: recording must be
+    // type-aware (at InputFile serialization), never lexical — a
+    // legitimate caption that merely looks like an attach reference
+    // must not fail the correspondence check.
+    let file = InputFile::memory(&b"image"[..]).file_name("a.bin");
+    let payload = SendPhoto::new(file)
+        .chat_id(ChatId(1))
+        .caption("attach://0123456789abcdef0123456789abcdef");
+    assert!(super::to_form_ref(&payload).is_ok());
+    // Longer hex run and uppercase variants in nested JSON text too.
+    let file = InputFile::memory(&b"image"[..]).file_name("a.bin");
+    let payload = SendPhoto::new(file).chat_id(ChatId(1)).caption(
+        "attach://0123456789abcdef0123456789abcdef00 and attach://ABCDEF0123456789ABCDEF0123456789",
+    );
+    assert!(super::to_form_ref(&payload).is_ok());
+}
+
+#[tokio::test]
 async fn crlf_in_filename_is_rejected_before_part_construction() {
     // Audit B4R-05: CR/LF in a filename would inject multipart headers
     // via Content-Disposition; to_form must reject it typed.

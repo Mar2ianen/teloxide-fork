@@ -319,11 +319,45 @@ impl fmt::Debug for InnerFile {
     }
 }
 
+pub(crate) type AttachRecorder = std::sync::Arc<std::sync::Mutex<Vec<String>>>;
+
+thread_local! {
+    /// Type-aware attachment recorder for the multipart
+    /// correspondence check (audit B4-D04): `InputFile::serialize`
+    /// registers emitted attachment ids here while `to_form` scopes it.
+    /// Thread-local because serde serialization is synchronous on the
+    /// calling thread; user text is never inspected.
+    pub(crate) static ATTACH_RECORDER: std::cell::RefCell<
+        Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+    > = const { std::cell::RefCell::new(None) };
+}
+
+/// Runs `f` with `recorder` installed as the active attachment recorder,
+/// restoring any previous recorder afterwards (nesting-safe).
+pub(crate) fn with_attach_recorder<R>(
+    recorder: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+    f: impl FnOnce() -> R,
+) -> R {
+    ATTACH_RECORDER.with(|slot| {
+        let prev = slot.borrow_mut().replace(recorder);
+        let out = f();
+        *slot.borrow_mut() = prev;
+        out
+    })
+}
+
 impl Serialize for InputFile {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: serde::Serializer,
     {
+        if self.needs_attach() {
+            ATTACH_RECORDER.with(|slot| {
+                if let Some(recorder) = slot.borrow().as_ref() {
+                    recorder.lock().unwrap().push(self.id().to_owned());
+                }
+            });
+        }
         self.attach_or_value().serialize(serializer)
     }
 }

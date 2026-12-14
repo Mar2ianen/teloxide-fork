@@ -23,9 +23,12 @@ use std::{
 use reqwest::multipart::Form;
 use serde::Serialize;
 
-use crate::{requests::MultipartPayload, types::InputFile};
+use crate::{
+    requests::MultipartPayload,
+    types::{with_attach_recorder, AttachRecorder, InputFile},
+};
 use error::Error;
-use serializers::{AttachRecorder, MultipartSerializer};
+use serializers::MultipartSerializer;
 
 /// Serializes given value into [`Form`] **taking all input files out**.
 ///
@@ -35,7 +38,8 @@ where
     T: Serialize + MultipartPayload,
 {
     let recorder: AttachRecorder = Arc::new(Mutex::new(Vec::new()));
-    let form = val.serialize(MultipartSerializer::new_with_recorder(recorder.clone()))?;
+    let form =
+        with_attach_recorder(recorder.clone(), || val.serialize(MultipartSerializer::new()))?;
     let attachments = collect_attachments(|visit| val.move_files(visit));
     check_attach_correspondence(&recorder, &attachments)?;
     finish_form(form, attachments)
@@ -49,7 +53,8 @@ where
     T: Serialize + MultipartPayload,
 {
     let recorder: AttachRecorder = Arc::new(Mutex::new(Vec::new()));
-    let form = val.serialize(MultipartSerializer::new_with_recorder(recorder.clone()))?;
+    let form =
+        with_attach_recorder(recorder.clone(), || val.serialize(MultipartSerializer::new()))?;
     let attachments = collect_attachments(|visit| val.copy_files(visit));
     check_attach_correspondence(&recorder, &attachments)?;
     finish_form(form, attachments)

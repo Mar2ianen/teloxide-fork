@@ -1,5 +1,3 @@
-use std::sync::{Arc, Mutex};
-
 use crate::serde_multipart::{error::Error, multipart_policy::empty_json_object};
 
 use reqwest::multipart::{Form, Part};
@@ -8,50 +6,13 @@ use serde::{
     Serialize, Serializer,
 };
 
-/// Records `attach://` references with generated-id shape (32 lowercase
-/// hex chars — the `InputFile` id format) found in serialized JSON
-/// buffers, for the attach/part correspondence check (audit B4-D04).
-/// User text that happens to contain `attach://` followed by 32 hex
-/// chars is indistinguishable from a generated reference; generated ids
-/// are UUIDv4-simple, so collisions in practice are negligible.
-pub(super) fn record_attach_ids(buf: &[u8], recorder: &Mutex<Vec<String>>) {
-    const NEEDLE: &[u8] = b"attach://";
-    let mut i = 0;
-    while i + NEEDLE.len() + 32 <= buf.len() {
-        if &buf[i..i + NEEDLE.len()] == NEEDLE {
-            let suffix = &buf[i + NEEDLE.len()..i + NEEDLE.len() + 32];
-            if suffix.iter().all(|b| b.is_ascii_hexdigit()) {
-                recorder.lock().unwrap().push(String::from_utf8_lossy(suffix).into_owned());
-                i += NEEDLE.len() + 32;
-                continue;
-            }
-        }
-        i += 1;
-    }
-}
-
-pub(super) fn attach_id_of(v: &str) -> Option<String> {
-    let suffix = v.strip_prefix("attach://")?;
-    if suffix.len() == 32 && suffix.bytes().all(|b| b.is_ascii_hexdigit()) {
-        Some(suffix.to_owned())
-    } else {
-        None
-    }
-}
-
-pub(super) type AttachRecorder = Arc<Mutex<Vec<String>>>;
-
 /// The main serializer that serializes top-level and structures
-pub(super) struct MultipartSerializer {
-    form: Form,
-    recorder: AttachRecorder,
-}
+pub(super) struct MultipartSerializer(Form);
 
 /// Serializer for maps (support for `#[serde(flatten)]`)
 pub(super) struct MultipartMapSerializer {
     form: Form,
     key: Option<String>,
-    recorder: AttachRecorder,
 }
 
 /// Serializer for single "fields" that are serialized as multipart "part"s.
@@ -60,13 +21,10 @@ pub(super) struct MultipartMapSerializer {
 /// - Strings and byte slices are serialized as-is, without any changes
 /// - Structs are serialized with JSON
 /// - C-like enums are serialized as their names
-struct PartSerializer {
-    recorder: AttachRecorder,
-}
+struct PartSerializer;
 
 /// Struct or Seq -> Json -> Part serializer
 struct JsonPartSerializer {
-    recorder: AttachRecorder,
     // Values are appended directly into this buffer with
     // `serde_json::to_writer`, avoiding a per-field intermediate `String`
     // that is then copied into the growing output.
@@ -84,13 +42,8 @@ enum PartSerializerStructState {
 }
 
 impl MultipartSerializer {
-    #[allow(dead_code)]
     pub(super) fn new() -> Self {
-        Self::new_with_recorder(Arc::new(Mutex::new(Vec::new())))
-    }
-
-    pub(super) fn new_with_recorder(recorder: AttachRecorder) -> Self {
-        Self { form: Form::new(), recorder }
+        Self(Form::new())
     }
 }
 
@@ -112,7 +65,7 @@ impl Serializer for MultipartSerializer {
     type SerializeStructVariant = Impossible<Self::Ok, Self::Error>;
 
     fn serialize_map(self, _: Option<usize>) -> Result<Self::SerializeMap, Self::Error> {
-        Ok(MultipartMapSerializer { form: Form::new(), key: None, recorder: self.recorder.clone() })
+        Ok(MultipartMapSerializer { form: Form::new(), key: None })
     }
 
     fn serialize_struct(
@@ -283,14 +236,14 @@ impl SerializeStruct for MultipartSerializer {
     where
         T: Serialize,
     {
-        let part = value.serialize(PartSerializer { recorder: self.recorder.clone() })?;
-        take_mut::take(&mut self.form, |f| f.part(key, part));
+        let part = value.serialize(PartSerializer {})?;
+        take_mut::take(&mut self.0, |f| f.part(key, part));
 
         Ok(())
     }
 
     fn end(self) -> Result<Self::Ok, Self::Error> {
-        Ok(self.form)
+        Ok(self.0)
     }
 }
 
@@ -326,7 +279,7 @@ impl SerializeMap for MultipartMapSerializer {
             .take()
             .ok_or(Error::UnsupportedShape("map value serialized before its key"))?;
 
-        let part = value.serialize(PartSerializer { recorder: self.recorder.clone() })?;
+        let part = value.serialize(PartSerializer {})?;
 
         take_mut::take(&mut self.form, |f| f.part(key, part));
         Ok(())
@@ -403,9 +356,6 @@ impl Serializer for PartSerializer {
     }
 
     fn serialize_str(self, v: &str) -> Result<Self::Ok, Self::Error> {
-        if let Some(id) = attach_id_of(v) {
-            self.recorder.lock().unwrap().push(id);
-        }
         Ok(Part::text(v.to_owned()))
     }
 
@@ -434,19 +384,11 @@ impl Serializer for PartSerializer {
         _: &'static str,
         _: usize,
     ) -> Result<Self::SerializeStruct, Self::Error> {
-        Ok(JsonPartSerializer {
-            buf: Vec::new(),
-            recorder: self.recorder.clone(),
-            state: PartSerializerStructState::Empty,
-        })
+        Ok(JsonPartSerializer { buf: Vec::new(), state: PartSerializerStructState::Empty })
     }
 
     fn serialize_seq(self, _: Option<usize>) -> Result<Self::SerializeSeq, Self::Error> {
-        Ok(JsonPartSerializer {
-            buf: Vec::new(),
-            recorder: self.recorder.clone(),
-            state: PartSerializerStructState::Empty,
-        })
+        Ok(JsonPartSerializer { buf: Vec::new(), state: PartSerializerStructState::Empty })
     }
 
     fn serialize_newtype_struct<T: ?Sized>(
@@ -576,7 +518,6 @@ impl SerializeStruct for JsonPartSerializer {
         match self.state {
             Empty => Ok(Part::text(empty_json_object())),
             Rest => {
-                record_attach_ids(&self.buf, &self.recorder);
                 self.buf.push(b'}');
 
                 Ok(Part::text(String::from_utf8(self.buf).map_err(|error| {
@@ -605,7 +546,6 @@ impl SerializeSeq for JsonPartSerializer {
         match self.state {
             Empty => Ok(Part::text("[]")),
             Rest => {
-                record_attach_ids(&self.buf, &self.recorder);
                 self.buf.push(b']');
 
                 Ok(Part::text(String::from_utf8(self.buf).map_err(|error| {
@@ -624,11 +564,7 @@ mod map_state_tests {
     use super::*;
 
     fn map() -> MultipartMapSerializer {
-        MultipartMapSerializer {
-            form: Form::new(),
-            key: None,
-            recorder: Arc::new(Mutex::new(Vec::new())),
-        }
+        MultipartMapSerializer { form: Form::new(), key: None }
     }
 
     fn unsupported<T>(result: Result<T, Error>) {

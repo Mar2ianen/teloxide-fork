@@ -17,7 +17,7 @@
 | B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audit_running | batches/B6-teloxide-listeners-utils.md |
 | B7 | teloxide-storage (весь крейт) | 17 | 7291 | audit_running | batches/B7-teloxide-storage.md |
 | B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | ~12.7k | audit_running | batches/B8-small-crates.md |
-| B9 | Lean/formal, CI, матрица features, тесты, fuzz, бенчмарки | — | — | audit_running | batches/B9-formal-ci-tests.md |
+| B9 | Lean/formal, CI, матрица features, тесты, fuzz, бенчмарки | — | — | audited (spot-verify координатора: sorry=0, аксиомы, D07/D09; Lean-гейт NOT RUN) | batches/B9-formal-ci-tests.md |
 
 ## Инвентарь (проверено скриптом на этом коммите)
 

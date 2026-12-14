@@ -15,6 +15,6 @@
 | G7 | Лимиты ресурсов enforced до материализации (очереди/ретраи/рекурсия ограничены) | политика; evidence по местам ожидается | pending B3/B5/B6 |
 | G8 | Оффсеты сущностей сообщений — в UTF-16 code units | B1 (message_entity) + Lean differential tests | pending B1/B9 |
 | G9 | Атомарность CAS в Storage V2 по каждому бэкенду | матрица B7 | pending B7 |
-| G10 | Доказательства Lean привязаны к исходникам (Aeneas); `sorry`/неодобренные аксиомы не evidence | grep-аудит B9 | pending B9 |
+| G10 | Доказательства Lean привязаны к исходникам (Aeneas); `sorry`/неодобренные аксиомы не evidence | Статический аудит B9 + grep координатора: `sorry` = 0 в Lean-дереве; 2 сгенерированные аксиомы в `External.lean` не входят ни в одну зависимость; 41/41 proved, 134 теоремы только на стандартных аксиомах. Перезапуск гейта в этом аудите NOT RUN | verified (static); запуск гейта pending |
 | G11 | Владение multipart-вложениями прослеживается end-to-end | B2/B4 | pending |
-| G12 | Секреты не попадают в логи/фикстуры; PR-код не получает production credentials | политика + ревью CI в B9 | pending B9 |
+| G12 | Секреты не попадают в логи/фикстуры; PR-код не получает production credentials | B9: все 10 workflows `contents: read`, SHA-pinned actions, нет `pull_request_target` и секретов (grep координатора подтвердил набор workflows и отсутствие pull_request_target) | verified (static) |

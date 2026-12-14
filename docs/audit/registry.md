@@ -16,7 +16,7 @@ only with evidence in the referenced batch file.
 | B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audit_running | batches/B6-teloxide-listeners-utils.md |
 | B7 | teloxide-storage (whole crate) | 17 | 7291 | audit_running | batches/B7-teloxide-storage.md |
 | B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | ~12.7k | audit_running | batches/B8-small-crates.md |
-| B9 | Lean/formal, CI, feature matrix, tests, fuzz, benchmarks | — | — | audit_running | batches/B9-formal-ci-tests.md |
+| B9 | Lean/formal, CI, feature matrix, tests, fuzz, benchmarks | — | — | audited (coordinator spot-verified: sorry=0, 2 external axioms, D07/D09 evidence; Lean gate NOT RUN) | batches/B9-formal-ci-tests.md |
 
 ## Inventory (verified by script, this commit)
 

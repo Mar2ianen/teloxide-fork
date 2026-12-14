@@ -132,19 +132,30 @@ impl InputMessageContent {
     where
         E: de::Error,
     {
-        let html = value.get("html").is_some();
-        let shared = value.get("widget_id").is_some();
-        let legacy =
-            ["message_text", "latitude", "longitude", "phone_number", "prices", "rich_message"]
-                .iter()
-                .any(|key| value.get(key).is_some());
-        if (html && shared) || ((html || shared) && legacy) {
-            return Err(E::custom("widget content must select exactly one message shape"));
+        // Eight-shape exclusivity on the legacy path too (audit
+        // B1-D07): the rich branch above already enforces it via the
+        // shared selector; without this, untagged decoding silently
+        // picks the first matching legacy shape and ignores the rest.
+        // `rich_message` cannot occur here (handled by the caller).
+        let has = |key: &str| value.get(key).is_some();
+        let shapes = [
+            has("message_text"),
+            has("latitude") || has("longitude"),
+            has("address"),
+            has("phone_number") || has("first_name"),
+            ["prices", "payload", "currency", "provider_token"].into_iter().any(has),
+            has("html"),
+            has("widget_id"),
+            false,
+        ];
+        let selected = super::message_policy::select_input_content_shape(&shapes);
+        if selected == super::message_policy::CONFLICTING_DISCRIMINATORS {
+            return Err(E::custom("input message content has conflicting shapes"));
         }
-        if html {
+        if selected == 6 {
             return serde_json::from_value(value).map(Self::Widget).map_err(E::custom);
         }
-        if shared {
+        if selected == 7 {
             return serde_json::from_value(value).map(Self::SharedWidget).map_err(E::custom);
         }
         serde_json::from_value::<LegacyInputMessageContent>(value)
@@ -757,6 +768,44 @@ impl InputMessageContentInvoice {
 mod tests {
     use super::*;
     use crate::types::{InputMediaPhoto, InputRichBlock, InputRichBlockPhoto, InputRichMessage};
+
+    #[test]
+    fn conflicting_legacy_shapes_are_rejected() {
+        // Audit B1-D07: the legacy (non-rich) path must enforce the same
+        // eight-shape exclusivity as the rich path. Previously untagged
+        // order silently picked Text and ignored location fields.
+        let conflicts = [
+            // text + location
+            r#"{"message_text":"hi","latitude":1.0,"longitude":2.0}"#,
+            // text + contact
+            r#"{"message_text":"hi","phone_number":"+123","first_name":"n"}"#,
+            // location + venue (address)
+            r#"{"latitude":1.0,"longitude":2.0,"address":"somewhere"}"#,
+            // contact + invoice
+            r#"{"phone_number":"+123","prices":[{"label":"x","amount":1}],"payload":"p","currency":"XTR"}"#,
+            // text + invoice
+            r#"{"message_text":"hi","prices":[{"label":"x","amount":1}],"payload":"p","currency":"XTR"}"#,
+        ];
+        for payload in conflicts {
+            let err = serde_json::from_str::<InputMessageContent>(payload)
+                .expect_err(&format!("conflicting payload must fail: {payload}"));
+            assert!(
+                err.to_string().contains("conflicting shapes"),
+                "unexpected error for {payload}: {err}"
+            );
+        }
+
+        // Single shapes still decode.
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(r#"{"message_text":"hi"}"#).unwrap(),
+            InputMessageContent::Text(_)
+        ));
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(r#"{"latitude":1.0,"longitude":2.0}"#)
+                .unwrap(),
+            InputMessageContent::Location(_)
+        ));
+    }
 
     #[test]
     fn cloned_rich_content_with_upload_is_equal() {

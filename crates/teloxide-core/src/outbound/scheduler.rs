@@ -2389,10 +2389,14 @@ impl SchedulerState {
         if let Some(top) = self.aging_events.peek() {
             consider(top.0.at);
         }
+        // Expired reservations with queued jobs are pending promotion
+        // work right now (audit B3-D01): they must wake immediately so
+        // the actor runs the next promote tick instead of sleeping
+        // until an aging/delayed deadline or an external event.
+        // Empty/stale reservations are cleaned by that tick's
+        // `promote_reservations`, so this cannot spin.
         for reservation in self.reservations.values() {
-            if reservation.until > now {
-                consider(reservation.until);
-            }
+            consider(reservation.until);
         }
         match earliest {
             Some(at) if at <= now => SchedulerWakeup::Immediate,
@@ -3612,6 +3616,58 @@ mod tests {
             SchedulerWakeup::At(at) => assert_eq!(at, t0 + Duration::from_secs(10)),
             other => panic!("expected a future wake-up, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn next_deadline_wakes_immediately_for_expired_reservation_with_parked_jobs() {
+        // Audit B3-D01 reproducer (current mechanism): at the expiry
+        // instant, before any grant pass, a reservation with a queued
+        // parked job has `until <= now`. `next_deadline` must report
+        // Immediate so the actor runs the promotion tick now instead
+        // of sleeping until the next aging quantum (or, without aging
+        // events, an external event).
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(100, Duration::from_secs(1))],
+                chat: vec![WindowLimit::new(2, Duration::from_secs(10))],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let a = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        let b = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a, b]); // chat window (2) exhausted
+        let c = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        let d = fifo(&mut s, meta(chat, None, OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty()); // c blocks+reserves, d parks behind it
+
+        // Isolate the reservation as the ONLY pending wakeup source:
+        // drop c's blocked node and all aging events, and expire the
+        // reservation. d remains queued behind it. (This is the state
+        // the actor can face after the owner drained through other
+        // paths; next_deadline's contract is to report the earliest
+        // moment anything may become grantable.)
+        s.blocked.retain(|n| n.0.reference != CandidateRef::Job(c));
+        s.aging_events = Default::default();
+        for reservation in s.reservations.values_mut() {
+            reservation.until = t0;
+        }
+        assert!(s.reservations.values().any(|r| !r.queue.is_empty()));
+
+        let t1 = t0 + Duration::from_secs(10);
+        match s.next_deadline(t1) {
+            SchedulerWakeup::Immediate => {}
+            other => panic!(
+                "expected Immediate for expired reservation with parked job at {t1:?}, got \
+                 {other:?}; reservations={:?}",
+                s.reservations.values().map(|r| (r.until, r.queue.len())).collect::<Vec<_>>()
+            ),
+        }
+        // The promotion tick this wakeup triggers grants the queued
+        // job d (c's candidate entry was surgically removed above to
+        // isolate the reservation wakeup source).
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![d]);
     }
 
     #[test]

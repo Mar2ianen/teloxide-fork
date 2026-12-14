@@ -57,13 +57,23 @@ pub struct PreCheckoutQuery {
     pub shipping_option_id: Option<String>,
 
     /// Order info provided by the user.
+    ///
+    /// ```compile_fail,E0308
+    /// use teloxide_core::types::{PreCheckoutQuery, OrderInfo};
+    /// fn old(value: PreCheckoutQuery) -> OrderInfo { value.order_info }
+    /// ```
+    /// ```
+    /// use teloxide_core::types::{OrderInfo, PreCheckoutQuery};
+    /// fn migrated(value: PreCheckoutQuery) -> Option<OrderInfo> {
+    ///     value.order_info
+    /// }
+    /// ```
     pub order_info: Option<OrderInfo>,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::UserId;
 
     fn user() -> User {
         serde_json::from_str(r#"{"id":7,"is_bot":false,"first_name":"Ann"}"#).unwrap()
@@ -75,7 +85,6 @@ mod tests {
             r#"{{"id":"q1","from":{},"currency":"USD","total_amount":145,"invoice_payload":"p""#,
             serde_json::to_string(&user()).unwrap()
         );
-        let _ = UserId(7);
 
         let absent: PreCheckoutQuery = serde_json::from_str(&format!("{base}}}")).unwrap();
         assert_eq!(absent.order_info, None);

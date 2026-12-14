@@ -57,6 +57,17 @@ pub struct SuccessfulPayment {
     pub shipping_option_id: Option<String>,
 
     /// Order info provided by the user.
+    ///
+    /// ```compile_fail,E0308
+    /// use teloxide_core::types::{SuccessfulPayment, OrderInfo};
+    /// fn old(value: SuccessfulPayment) -> OrderInfo { value.order_info }
+    /// ```
+    /// ```
+    /// use teloxide_core::types::{OrderInfo, SuccessfulPayment};
+    /// fn migrated(value: SuccessfulPayment) -> Option<OrderInfo> {
+    ///     value.order_info
+    /// }
+    /// ```
     pub order_info: Option<OrderInfo>,
 
     /// Telegram payment identifier.

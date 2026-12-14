@@ -25,6 +25,18 @@ pub struct LabeledPrice {
 }
 
 impl LabeledPrice {
+    /// Creates a price component (a negative amount can represent a discount).
+    ///
+    /// ```compile_fail,E0308
+    /// use teloxide_core::types::LabeledPrice;
+    /// let cents: u32 = 145;
+    /// let _ = LabeledPrice::new("Product", cents);
+    /// ```
+    /// ```
+    /// use teloxide_core::types::LabeledPrice;
+    /// let cents: u32 = 145;
+    /// let _ = LabeledPrice::new("Product", i64::from(cents)).amount(-20);
+    /// ```
     pub fn new<S>(label: S, amount: i64) -> Self
     where
         S: Into<String>,

@@ -10,6 +10,38 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — signed price components
+
+Before: `LabeledPrice::new("Product", cents)` for `cents: u32`.
+After: `LabeledPrice::new("Product", i64::from(cents))`. The amount field
+and setter also use `i64`. Negative components represent discounts; the
+Bot API still validates invoice totals independently. Existing nonnegative wire
+integers remain valid. See the [pinned Bot API converter](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L11198-L11212)
+and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl#L5491-L5494).
+The Rust representation does not expand the server's amount limits.
+See [#698](https://github.com/Mar2ianen/teloxide-fork/pull/698).
+
+### teloxide-core — optional order details
+
+Before: `let info: OrderInfo = payment.order_info;`
+After: `let info: Option<OrderInfo> = payment.order_info;` or borrow with
+`payment.order_info.as_ref()`. Construct with `Some(info)` when present.
+This applies to both `SuccessfulPayment` and `PreCheckoutQuery`.
+Omitted and JSON null decode as `None`; an empty object remains present.
+JSON and CBOR use the same object when present. New RON writes use explicit
+`Some(...)`. For persisted old RON, migrate the bare `order_info: (...)`
+to `order_info: Some((...))`; omission still represents lack of details.
+A historical empty object written by the old default cannot identify whether
+Telegram originally sent it. Preserve it as present rather than guessing.
+See [#710](https://github.com/Mar2ianen/teloxide-fork/pull/710).
+
+### teloxide-core — inline result setters
+
+Use `result.horizontal_accuracy(10.5)` instead of
+`result.horizontal_accuracy::<()>(10.5)`. Remove the explicit type argument
+from `thumbnail_url` the same way. The call now infers normally and the wire
+format is unchanged. See [#712](https://github.com/Mar2ianen/teloxide-fork/pull/712).
+
 ### teloxide — cancelling a Dispatcher task
 
 Dropping an active dispatch future releases already admitted shutdown waiters.

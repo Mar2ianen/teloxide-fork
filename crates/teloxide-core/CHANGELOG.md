@@ -40,6 +40,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve the legacy top-level `photo` field on `MediaLivePhoto`.
 
 ### Changed
+
+- [**BC**] Labeled price components now use signed 64-bit amounts. Discount
+  components can be negative; invoice totals and tip rules are unchanged.
+- [**BC**] Order details in pre-checkout and successful-payment objects now
+  use an option; absent details are no longer serialized as an empty object.
+- [**BC**] Remove unused generic parameters from the inline photo thumbnail
+  and location accuracy setters; drop any explicit type argument.
 - Raise MSRV from Rust 1.85 to 1.88; cap `takecell <0.1.2` and
   `uuid <1.27` (newer releases require Rust 1.96/1.89) so fresh
   downstream resolution stays within the declared MSRV (#120).

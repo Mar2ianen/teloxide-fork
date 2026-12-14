@@ -372,6 +372,90 @@ lib tests 40/40 PASS and reproduced D01/D02/D05 with out-of-tree probes
 - Proposed fix: extend each-feature checks or narrow documented claims. Impact: CI time.
 - Review: found by reviewer.
 
+## B3 — transport / outbound (17) — backfill dossiers
+
+> Independent review complete (B3-review.md): D01/D02/D05/D07 **confirmed**
+> (D01 with empirical repro), D03 confirmed-with-corrections, **D06
+> corrected to low** (documented contract #404). Base `00e24f93`;
+> re-verified on `60ef6e74` where noted. Upstream: transport/Bot descend
+> from upstream teloxide; outbound scheduler/outbox are fork-new.
+
+### B3-D01 — BUG · high
+- Location: `crates/teloxide-core/src/outbound/scheduler.rs:1366-1408` (promote), `:1442-1471` (rearm), `:2350-2359` (next_deadline), `actor.rs:1250-1270` (365d sleep), const at `scheduler.rs:41`.
+- Repro (reviewer probe): parked jobs in a reserved window stall indefinitely; promote advances exactly one head per tick, re-armed `until == now` is ignored by `next_deadline`, actor sleeps ~365 days. Escape paths exist but all require external events (snapshot / set_limits / owner cancel) — no autonomous rescue.
+- Contract violated: scheduler liveness (every admitted job must eventually be offered a grant absent external blockers).
+- TG: none (client-internal scheduling). origin/next: mechanism present (reverified: BLOCKED_FOREVER_DELAY + one-head comment).
+- Proposed fix: promote until queue head deadline > now (loop), and treat `until <= now` re-armed reservations as immediate wakeups in next_deadline. Alternatives: deadline-driven promotion loop with bounded iterations. Impact: scheduling latency only; API unchanged.
+- Review: **confirmed**.
+
+### B3-D02 — BUG · medium
+- Location: `scheduler.rs:1618-1627` (re-park behind job3); pinning test `bounded_model_reservation_succession_inverts_fifo` (`scheduler.rs:5391-5430`, re-run PASS by reviewer).
+- Repro: reservation succession yields grant order `[0,1,3,2]` — FIFO within effective priority violated.
+- Contract violated: documented FIFO within effective priority (`scheduler.rs:7-13`).
+- Proposed fix: succession must reinsert at original queue position by enqueue sequence. Impact: ordering semantics change (correction).
+- Review: **confirmed**.
+
+### B3-D03 — BUG · medium
+- Location: outbound actor panic handling; Instant arithmetic on penalty durations.
+- Repro: actor panic swallowed (silent death of scheduling); extreme durations approach Instant overflow. Reviewer corrections: server RetryAfter is `Seconds(u32)` (~136 years → freeze, see B3R-01, not overflow-panic); panic hook does print to stderr; lane debug_assert unreachable via public API.
+- Proposed fix: surface actor death as typed error + restart policy; clamp durations. Impact: error visibility.
+- Review: **confirmed with corrections**.
+
+### B3-D04 — BUG · medium
+- Location: `net/request.rs` response body read.
+- Repro: unbounded response materialization into memory (no size cap before allocation).
+- TG: no response-size promise (getUpdates limit is count-based 1–100); local resource policy.
+- Proposed fix: cap bytes with typed error (chunked read with limit). Impact: oversized responses now error locally (documented).
+- Review: confirmed (batch); reviewer sampled.
+
+### B3-D05 — BUG · medium
+- Location: `net/request.rs:20,135-140`.
+- Repro: any 5xx sleeps fixed 10 s *before* body read; HTTP status and `error_code` otherwise discarded. Reviewer adds: native path also eats the 17 s budget (not only workers).
+- TG: error envelope (fetched): `error_code` contents "subject to change"; `parameters` (retry_after) "can help automatically handle" — discarding loses handler-relevant data. Verdict TG-SILENT (policy), candidate stands as robustness.
+- Proposed fix: read body first (bounded), classify by error_code/retry_after, sleep only where policy says. Impact: latency on 5xx paths.
+- Review: **confirmed**.
+
+### B3-D06 — CODE_SMELL · low (corrected from medium)
+- Location: `net.rs:83-88` (17 s default); `timeout_hint` plumbing in payloads.
+- Reviewer correction: facts right, but this is a **documented, test-pinned contract (#404)** — payload.rs:33-40 + timeout_hint_contract.rs. Dead plumbing, not a Medium defect. No fix proposed beyond removing/documenting the dead hint path (maintainer decision).
+- Review: **corrected**.
+
+### B3-D07 — BUG · medium
+- Location: `outbound/adaptor.rs:81-103` vs `errors.rs:170-192`.
+- Repro: `OutboundRequestError` drops the source chain and `is_api_error()` classification (definite-server-answer guard) — downstream retry logic loses the ambiguity signal; no in-repo caller affected.
+- Proposed fix: preserve source + classification on the outbound error type. Impact: error-type surface addition.
+- Review: **confirmed**.
+
+### B3-D08 — ARCHITECTURE · low
+- Location: outbound actor channels. Backpressure bound weaker than documented: unbounded lifecycle channel + up to 2× queue capacity of pending work pending. Fix: unify bounds, document actual worst case. Review: confirmed (batch).
+
+### B3-D09 — PERFORMANCE · low
+- Location: `InMemoryOutboxStore` (outbox.rs). Retains every record forever; scans/sorts all records per claim. Fix: eviction/claim index (open PR #728 touches outbox area). Review: confirmed (batch).
+
+### B3-D10 — BUG · low
+- Location: outbox worker reschedule path. Scheduler-unavailable reschedules have no attempt budget → indefinite redelivery loop. Fix: attempt budget + dead-letter surfacing. Review: confirmed (batch).
+
+### B3-D11 — SECURITY · low
+- Location: token redaction paths outside `From<reqwest::Error>`. Gaps where URLs with token segment can surface unredacted. Fix: single redaction choke point. Review: confirmed (batch).
+
+### B3-D12 — BUG · low
+- Location: outbox worker boundary. Error source() lost crossing the worker boundary. Fix: carry source chain. Review: confirmed (batch).
+
+### B3-D13 — BUG · low
+- Location: `bot/download.rs:28-92` vs `net/download.rs:106-165`. Local Bot API download inconsistent between `download_file` and `download_file_stream`; network path never flushes destination. TG local-server file paths documented (fetched) — intent consistent, implementation divergent (+B3R-02 containment). Fix: unify paths, flush+sync policy documented. Review: confirmed (batch).
+
+### B3-D14 — PERFORMANCE · low
+- Location: adaptor/scheduler/envelope hot paths. Unneeded clones/allocations (partly addressed by merged #721 boxing AcquireInner). Fix: measure-first per hot path. Review: confirmed (batch), residue unassessed.
+
+### B3-D15 — ARCHITECTURE · low
+- Location: outbound types. Workers-target assumptions enforced nowhere in types (Emscripten fetch path selected by cfg in net layer). Fix: type-level or documented assumptions. Review: confirmed (batch).
+
+### B3-D16 — BUG · low
+- Location: `Bot::new`/`from_env` (bot.rs:71-157). Public constructors panic on env/TLS/proxy failures; no fallible alternative. Fix: `try_new` fallible constructors (additive). Review: confirmed (batch).
+
+### B3-D17 — ARCHITECTURE · low
+- Location: RetryAfter penalty scope in scheduler. Penalties always follow request scope (documented temporary policy). TG: retry_after = seconds only, no scope (fetched ResponseParameters). Fix: maintainer decision on scope semantics + clamp (cf. B3R-01). Review: confirmed (batch).
+
 ## B2 — payloads / requests / adaptors (14)
 
 > Independent review complete (B2-review.md, on `60ef6e74`): **8 confirmed**

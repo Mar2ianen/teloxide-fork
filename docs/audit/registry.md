@@ -35,5 +35,5 @@ teloxide-auth 8/5,141, teloxide-moderation 1/2,199, teloxide-renderer
 | fmt | `cargo fmt --all -- --check` | PASS (clean HEAD worktree, 2026-12-14) |
 | clippy | `cargo clippy --workspace --all-targets --all-features` | PASS on `60ef6e74` (2026-12-14, no warnings; `-D warnings` form NOT RUN but zero warnings emitted) |
 | rustdoc | `cargo doc --workspace --no-deps` | PASS-WITH-WARNINGS on `60ef6e74`: 6 broken intra-doc links (SqliteStorage×3, RedisStorage, webhooks×2) — pre-existing (DOC-02) |
-| tests | `cargo test --workspace` | NOT RUN in full; per-batch filtered suites PASS (B1 405/426, B2, B4, B5 58, B7 42, B8 all crates) |
-| Lean formal gate | per docs/development/verification.md | NOT RUN (static evidence only: sorry=0, 41/41 proved in lockfile) |
+| tests | `cargo test --workspace` | **PASS full run on `60ef6e74` (2026-12-14): 1244 passed, 0 failed, exit 0** (TMPDIR=target/tmp) |
+| Lean formal gate | per docs/development/verification.md (pinned Nix flake `conao3/lean-leanfran/f916ea9…`) | Sub-checks PASS (source-link, obligations 45/45); full extract/build/axiom sequence BLOCKED locally first attempt (disk quota during `nix develop` realise), retry launched — NOT RUN to completion yet |

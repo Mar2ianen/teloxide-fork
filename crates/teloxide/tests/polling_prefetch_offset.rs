@@ -119,7 +119,8 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
     }
     let total = ids.len();
 
-    let offsets_seen: Arc<Mutex<Vec<i64>>> = Arc::new(Mutex::new(Vec::new()));
+    // (offset, updates_returned, failed_or_dropped, graceful_shutdown_ack)
+    let offsets_seen: Arc<Mutex<Vec<(i64, usize, bool, bool)>>> = Arc::new(Mutex::new(Vec::new()));
     let server_offsets = offsets_seen.clone();
     let server_ids = ids.clone();
 
@@ -146,8 +147,8 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
                 assert!(head.starts_with("POST /bot123:offline/GetUpdates "), "{head}");
                 let body: Value = serde_json::from_str(body).unwrap();
                 let offset = body["offset"].as_i64().unwrap();
-                seen.lock().unwrap().push(offset);
                 let limit = body.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+                let graceful = limit == 1 && body.get("timeout").and_then(Value::as_u64) == Some(0);
                 let batch = |n: usize| -> Vec<Value> {
                     all.iter()
                         .filter(|id| i64::from(**id) >= offset)
@@ -165,17 +166,44 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
                     )
                     .unwrap();
                 };
+                let mut record = |returned: usize, failed: bool| {
+                    seen.lock().unwrap().push((offset, returned, failed, graceful));
+                };
                 match step_now {
-                    0 => respond("200 OK", json!({"ok": true, "result": batch(3)})),
-                    1 => respond("200 OK", json!({"ok": true, "result": []})),
-                    2 => respond("200 OK", json!({"ok": true, "result": batch(2)})),
-                    3 => respond(
-                        "429 Too Many Requests",
-                        json!({"ok": false, "error_code": 429, "description": "Too Many Requests: offline fixture", "parameters": {"retry_after": 0}}),
-                    ),
-                    4 => respond("200 OK", json!({"ok": true, "result": batch(4)})),
-                    5 => {} // dropped connection (ambiguous transport outcome)
-                    _ => respond("200 OK", json!({"ok": true, "result": batch(100)})),
+                    0 => {
+                        let b = batch(3);
+                        record(b.len(), false);
+                        respond("200 OK", json!({"ok": true, "result": b}));
+                    }
+                    1 => {
+                        record(0, false);
+                        respond("200 OK", json!({"ok": true, "result": []}));
+                    }
+                    2 => {
+                        let b = batch(2);
+                        record(b.len(), false);
+                        respond("200 OK", json!({"ok": true, "result": b}));
+                    }
+                    3 => {
+                        record(0, true);
+                        respond(
+                            "429 Too Many Requests",
+                            json!({"ok": false, "error_code": 429, "description": "Too Many Requests: offline fixture", "parameters": {"retry_after": 0}}),
+                        );
+                    }
+                    4 => {
+                        let b = batch(4);
+                        record(b.len(), false);
+                        respond("200 OK", json!({"ok": true, "result": b}));
+                    }
+                    5 => {
+                        record(0, true);
+                    } // dropped connection (ambiguous transport outcome)
+                    _ => {
+                        let b = batch(100);
+                        record(b.len(), false);
+                        respond("200 OK", json!({"ok": true, "result": b}));
+                    }
                 }
             });
             let _ = graceful.await;
@@ -245,13 +273,31 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
 
     let seen = offsets_seen.lock().unwrap();
     assert!(!seen.is_empty(), "server must have seen requests");
-    assert_eq!(seen[0], 0, "first request starts at offset 0");
-    for pair in seen.windows(2) {
-        assert!(pair[1] >= pair[0], "offsets never regress: {seen:?}");
+    assert_eq!(seen[0].0, 0, "first request starts at offset 0");
+    // Normal (non-graceful) requests: offsets never regress, and an
+    // offset may repeat only when the previous response delivered
+    // nothing new (empty batch or transport/API failure). Repeating an
+    // offset after a delivering response is exactly the stale-prefetch
+    // double-delivery mutant (audit B6R-01) and must be caught here
+    // even when the consumer-side duplicate check is masked by
+    // stream recreation timing.
+    let normal: Vec<(i64, usize, bool)> = seen
+        .iter()
+        .filter(|(_, _, _, graceful)| !graceful)
+        .map(|(off, returned, failed, _)| (*off, *returned, *failed))
+        .collect();
+    for pair in normal.windows(2) {
+        let (prev_off, prev_returned, _prev_failed) = pair[0];
+        let (off, _, _) = pair[1];
+        assert!(off >= prev_off, "offsets never regress: {normal:?}");
         assert!(
-            pair[1] == 0 || ids.contains(&((pair[1] - 1) as u32)),
-            "offset {} must acknowledge exactly a delivered update: {seen:?}",
-            pair[1]
+            off != prev_off || prev_returned == 0,
+            "offset {prev_off} repeated after delivering {prev_returned} updates (stale prefetch \
+             double delivery): {normal:?}"
+        );
+        assert!(
+            off == 0 || ids.contains(&((off - 1) as u32)),
+            "offset {off} must acknowledge exactly a delivered update: {normal:?}"
         );
     }
 }

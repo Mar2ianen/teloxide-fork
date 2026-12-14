@@ -68,6 +68,14 @@ pub(crate) fn deadline_unix_ms(ttl: Duration) -> Result<i64, StorageError> {
         .ok_or(StorageError::Unsupported("lease ttl out of representable range"))
 }
 
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls",
+    feature = "redis-storage",
+    feature = "turso-storage"
+))]
 /// Client-side lease deadline as an `Instant`, validated the same way
 /// (before any write; audit B7-D02).
 pub(crate) fn checked_instant_deadline(ttl: Duration) -> Result<Instant, StorageError> {

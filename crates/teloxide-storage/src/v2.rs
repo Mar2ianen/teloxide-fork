@@ -88,6 +88,88 @@ pub(crate) fn checked_instant_deadline(ttl: Duration) -> Result<Instant, Storage
         .ok_or(StorageError::Unsupported("lease ttl out of representable range"))
 }
 
+/// Shared transaction state for sqlx backends (audit B7-D01/F7,
+/// maintainer triage P0): the live `sqlx::Transaction` sits behind a
+/// mutex in an `Option`. Operations lock and require `Some`, so futures
+/// created before commit/rollback/drop fail with a typed error instead
+/// of executing in autocommit mode on a pooled connection.
+/// `commit`/`rollback` take the transaction out exactly once; dropping
+/// the state drops the `sqlx::Transaction`, whose own Drop queues a
+/// rollback on the connection before it can return to the pool.
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls"
+))]
+pub(crate) struct TxState<DB: sqlx::Database> {
+    inner: Arc<tokio::sync::Mutex<Option<sqlx::Transaction<'static, DB>>>>,
+}
+
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls"
+))]
+impl<DB: sqlx::Database> Clone for TxState<DB> {
+    fn clone(&self) -> Self {
+        Self { inner: self.inner.clone() }
+    }
+}
+
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls"
+))]
+impl<DB: sqlx::Database> TxState<DB> {
+    pub fn new(tx: sqlx::Transaction<'static, DB>) -> Self {
+        Self { inner: Arc::new(tokio::sync::Mutex::new(Some(tx))) }
+    }
+
+    /// Locks the state and requires an active transaction.
+    pub async fn lock_active(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, Option<sqlx::Transaction<'static, DB>>>, StorageError>
+    {
+        let guard = self.inner.lock().await;
+        if guard.is_none() {
+            return Err(StorageError::Unsupported("transaction already finished"));
+        }
+        Ok(guard)
+    }
+
+    /// Test-only handle to the inner mutex (deterministic cancellation
+    /// tests synchronize on it instead of sleeping).
+    #[cfg(test)]
+    pub(crate) fn inner_for_test(
+        &self,
+    ) -> Arc<tokio::sync::Mutex<Option<sqlx::Transaction<'static, DB>>>> {
+        self.inner.clone()
+    }
+
+    /// Takes the transaction out (commit/rollback paths). A second take
+    /// — or any op after commit/rollback/drop — is a typed error.
+    pub async fn take(&self) -> Result<sqlx::Transaction<'static, DB>, StorageError> {
+        self.inner
+            .lock()
+            .await
+            .take()
+            .ok_or(StorageError::Unsupported("transaction already finished"))
+    }
+}
+
+/// Rejects TTLs whose Instant deadline is not representable, before any
+/// mutation (audit B7-D02 conformance for the in-memory backend, which
+/// has no i64-ms store but must not silently accept absurd TTLs either).
+pub(crate) fn validate_instant_ttl(ttl: Duration) -> Result<Instant, StorageError> {
+    Instant::now()
+        .checked_add(ttl)
+        .ok_or(StorageError::Unsupported("lease ttl out of representable range"))
+}
+
 pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {
     // Saturating add: halving loop keeps absurd TTLs from panicking.
     let mut ttl = ttl;
@@ -807,6 +889,7 @@ impl LeaseStorage for InMemKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let inner = Arc::clone(&self.inner);
         in_mem_lease_operation(move || {
+            let _ = validate_instant_ttl(ttl)?;
             let mut state = inner.state.lock().unwrap();
             let lease = mem_acquire(&mut state.leases, &inner.next_fencing, key, ttl);
             if lease.is_some() {
@@ -824,6 +907,7 @@ impl LeaseStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
+            let _ = validate_instant_ttl(ttl)?;
             let mut state = inner.state.lock().unwrap();
             let renewed = mem_renew(&mut state.leases, &lease, ttl);
             if renewed {
@@ -1006,6 +1090,7 @@ impl LeaseStorage for InMemTx {
         let snapshot = Arc::clone(&self.snapshot);
         let next_fencing = Arc::clone(&self.inner.next_fencing);
         in_mem_lease_operation(move || {
+            let _ = validate_instant_ttl(ttl)?;
             let mut state = snapshot.lock().unwrap();
             Ok(mem_acquire(&mut state.leases, &next_fencing, key, ttl))
         })
@@ -1019,6 +1104,7 @@ impl LeaseStorage for InMemTx {
         let snapshot = Arc::clone(&self.snapshot);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
+            let _ = validate_instant_ttl(ttl)?;
             let mut state = snapshot.lock().unwrap();
             Ok(mem_renew(&mut state.leases, &lease, ttl))
         })

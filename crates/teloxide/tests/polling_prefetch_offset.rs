@@ -10,7 +10,7 @@ mod support;
 
 use std::{io::Write, time::Duration};
 
-use futures::StreamExt;
+use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
 use support::read_http_request;
 use teloxide::{
@@ -120,7 +120,8 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
     let total = ids.len();
 
     // (offset, updates_returned, failed_or_dropped, graceful_shutdown_ack)
-    let offsets_seen: Arc<Mutex<Vec<(i64, usize, bool, bool)>>> = Arc::new(Mutex::new(Vec::new()));
+    type Seen = (i64, usize, bool, bool);
+    let offsets_seen: Arc<Mutex<Vec<Seen>>> = Arc::new(Mutex::new(Vec::new()));
     let server_offsets = offsets_seen.clone();
     let server_ids = ids.clone();
 
@@ -166,7 +167,7 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
                     )
                     .unwrap();
                 };
-                let mut record = |returned: usize, failed: bool| {
+                let record = |returned: usize, failed: bool| {
                     seen.lock().unwrap().push((offset, returned, failed, graceful));
                 };
                 match step_now {
@@ -300,4 +301,120 @@ async fn randomized_polling_never_redelivers_or_acknowledges_ahead() {
             "offset {off} must acknowledge exactly a delivered update: {normal:?}"
         );
     }
+}
+
+/// Negative-control companion (maintainer review): dropping the stream
+/// after a batch was buffered but before its first item was yielded
+/// must NOT acknowledge the batch. The recreated stream must request
+/// offset 0 again (nothing delivered yet), and no prefetch request may
+/// have been issued before the drop. Detects the premature-ack mutant
+/// (advance watermark at buffer time) and the stale-prefetch mutant.
+#[tokio::test]
+async fn drop_after_buffering_before_first_yield_does_not_acknowledge() {
+    use std::{
+        pin::Pin,
+        sync::{Arc, Mutex},
+        task::{Context, Poll},
+    };
+
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let url = format!("http://{addr}").parse().unwrap();
+    let mut polling = Polling::builder(Bot::new("123:offline").set_api_url(url))
+        .backoff_strategy(|_| Duration::ZERO)
+        .build();
+
+    let requests_seen: Arc<Mutex<usize>> = Arc::new(Mutex::new(0));
+    let server_seen = requests_seen.clone();
+    let exchanges = vec![
+        Exchange { offset: 0, graceful: false, ids: vec![10, 11] },
+        Exchange { offset: 0, graceful: false, ids: vec![10, 11] },
+        Exchange { offset: 12, graceful: true, ids: vec![] },
+    ];
+    let server = async move {
+        for (index, exchange) in exchanges.into_iter().enumerate() {
+            let (socket, _) = listener.accept().await.unwrap();
+            *server_seen.lock().unwrap() += 1;
+            let mut socket = socket.into_std().unwrap();
+            socket.set_nonblocking(false).unwrap();
+            tokio::task::spawn_blocking(move || {
+                socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
+                let raw = read_http_request(&mut socket);
+                let (head, body) =
+                    std::str::from_utf8(&raw).unwrap().split_once("\r\n\r\n").unwrap();
+                assert!(head.starts_with("POST /bot123:offline/GetUpdates "), "{head}");
+                let body: Value = serde_json::from_str(body).unwrap();
+                assert_eq!(body["offset"], json!(exchange.offset), "request {}", index + 1);
+                if exchange.graceful {
+                    assert_eq!(body.get("limit"), Some(&json!(1)), "request {}", index + 1);
+                }
+                let updates: Vec<Value> = exchange
+                    .ids
+                    .iter()
+                    .map(|id| json!({"update_id": id, "future_update": {}}))
+                    .collect();
+                let response = json!({"ok": true, "result": updates}).to_string();
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{response}",
+                    response.len()
+                )
+                .unwrap();
+            })
+            .await
+            .unwrap();
+        }
+    };
+    let server_handle = tokio::spawn(server);
+
+    let outcome = tokio::time::timeout(Duration::from_secs(10), async {
+        // Drive the stream manually until the first batch is buffered:
+        // poll once to issue request 1, then poll again after the
+        // response lands. With the fix, that second poll buffers and
+        // returns Pending; the next poll would yield item 10 — we drop
+        // the stream instead, before any yield.
+        let token = polling.stop_token();
+        let mut stream = Box::pin(polling.as_stream());
+        let waker = futures::task::noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        let mut pending_after_request = 0usize;
+        loop {
+            match Pin::as_mut(&mut stream).poll_next(&mut cx) {
+                Poll::Ready(Some(Ok(upd))) => {
+                    panic!("stream yielded {} before the drop point (test drive drifted)", upd.id.0)
+                }
+                Poll::Ready(Some(Err(err))) => panic!("unexpected poll error: {err:?}"),
+                Poll::Ready(None) => panic!("stream ended before buffering"),
+                Poll::Pending => {
+                    if *requests_seen.lock().unwrap() >= 1 {
+                        pending_after_request += 1;
+                        if pending_after_request >= 2 {
+                            break;
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }
+        }
+        assert_eq!(
+            *requests_seen.lock().unwrap(),
+            1,
+            "no prefetch request may be issued before buffer drain"
+        );
+        drop(stream);
+        drop(token);
+
+        // Recreated stream: nothing was delivered, so offset must be 0
+        // again (premature ack would request 12 and lose [10, 11]).
+        let token2 = polling.stop_token();
+        let mut stream2 = Box::pin(polling.as_stream());
+        assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 10);
+        assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 11);
+        token2.stop();
+        assert!(stream2.next().await.is_none(), "graceful stop ends the stream");
+    })
+    .await;
+    server_handle.abort();
+    outcome.expect("drop-after-buffering scenario completes");
 }

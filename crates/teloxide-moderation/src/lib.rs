@@ -368,6 +368,14 @@ pub enum EffectOutcome {
 /// Durable store port. The PostgreSQL implementation delegates to the
 /// existing repo functions; the transaction/lock semantics stay inside
 /// the adapter.
+///
+/// Reconciliation contract (audit B8-D23): if an executor future is
+/// dropped after `start_prepared` succeeded but before a terminal mark,
+/// the row stays `processing`. The host MUST reconcile stranded
+/// `processing` rows (e.g. a sweeper moving them to `unknown`) — never
+/// back to `pending`, because the Telegram effect may already have
+/// landed. Executors surface `processing`/`unknown` rows as
+/// [`TargetOutcome::Uncertain`] on redelivery and never re-apply.
 #[async_trait]
 pub trait ModerationStore: Send + Sync {
     /// Reserve all intents in one transaction. Return exactly one slot per
@@ -459,6 +467,13 @@ pub struct PreparedRevoke {
 /// Durable revoke store port. Claim semantics (existing-operation
 /// reuse, inflight exclusion, active-restriction selection) stay in
 /// the host adapter; this crate only drives the transitions.
+///
+/// Reconciliation contract (audit B8-D23): if an executor future is
+/// dropped after `start_revoke` succeeded but before `finish_revoke`,
+/// the operation stays `processing`. The host MUST reconcile stranded
+/// `processing` operations to `unknown` — never back to `pending`;
+/// executors surface `processing`/`unknown` as
+/// [`RevokeOutcome::Uncertain`] and never re-apply the effect.
 #[async_trait]
 pub trait RevokeStore: Send + Sync {
     async fn claim_revokes(
@@ -651,6 +666,12 @@ pub struct ClaimedUndo {
 }
 
 /// Durable undo store port: previous-action lookup, start, finish.
+///
+/// Reconciliation contract (audit B8-D23): if an executor future is
+/// dropped after `start_undo` succeeded but before `finish_undo`, the
+/// operation stays `processing`. The host MUST reconcile stranded
+/// `processing` operations to `unknown` — never back to `pending`;
+/// executors never re-apply an effect whose outcome is unconfirmed.
 #[async_trait]
 pub trait UndoStore: Send + Sync {
     async fn previous_action(&self, action_id: i64) -> Result<Option<PreviousAction>, Error>;
@@ -672,16 +693,46 @@ pub trait UndoStore: Send + Sync {
 /// these variants is the transport adapter's job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UndoExecutionOutcome {
-    AlreadyRunning { user_id: i64 },
-    Restored { user_id: i64, previous_action: Option<String> },
-    Reapplied { user_id: i64, action: String },
-    Rejected { user_id: i64, reapply: bool },
-    Unknown { user_id: i64, reapply: bool },
+    /// The store failed before this claim started; no Telegram effect
+    /// was attempted and the rest of the batch still ran (audit B8-D22).
+    NotStarted {
+        user_id: i64,
+    },
+    /// Effect applied in Telegram, but recording the outcome failed;
+    /// reconcile from Telegram state, do not retry blindly.
+    AppliedUnrecorded {
+        user_id: i64,
+        reapply: bool,
+    },
+    AlreadyRunning {
+        user_id: i64,
+    },
+    Restored {
+        user_id: i64,
+        previous_action: Option<String>,
+    },
+    Reapplied {
+        user_id: i64,
+        action: String,
+    },
+    Rejected {
+        user_id: i64,
+        reapply: bool,
+    },
+    Unknown {
+        user_id: i64,
+        reapply: bool,
+    },
 }
 
 /// Execute claimed undos sequentially: previous lookup (restore
-/// path only) → start → effect → finish. Finish errors propagate,
-/// matching the historical bot behaviour of aborting the batch.
+/// path only) → start → effect → finish. Per-target store failures
+/// do not abort the batch (audit B8-D22, uniform with the restriction
+/// executor): a failed lookup/start yields
+/// [`UndoExecutionOutcome::NotStarted`], a failed finish after an
+/// applied effect yields [`UndoExecutionOutcome::AppliedUnrecorded`],
+/// and remaining claims still run. Errors are logged with the target
+/// user id; the batch itself only fails on misaligned input.
 pub async fn execute_undo_claimed<S, T>(
     store: &S,
     telegram: &T,
@@ -695,11 +746,37 @@ where
 {
     let mut outcomes = Vec::with_capacity(claimed.len());
     for claim in claimed {
-        let previous =
-            if claim.reapply { None } else { store.previous_action(claim.action_id).await? };
-        if !store.start_undo(undo_batch_id, claim.action_id).await? {
-            outcomes.push(UndoExecutionOutcome::AlreadyRunning { user_id: claim.user_id });
-            continue;
+        let previous = if claim.reapply {
+            None
+        } else {
+            match store.previous_action(claim.action_id).await {
+                Ok(previous) => previous,
+                Err(error) => {
+                    tracing::error!(
+                        %error,
+                        target_user_id = claim.user_id,
+                        "failed to load previous action for undo; continuing batch"
+                    );
+                    outcomes.push(UndoExecutionOutcome::NotStarted { user_id: claim.user_id });
+                    continue;
+                }
+            }
+        };
+        match store.start_undo(undo_batch_id, claim.action_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                outcomes.push(UndoExecutionOutcome::AlreadyRunning { user_id: claim.user_id });
+                continue;
+            }
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    target_user_id = claim.user_id,
+                    "failed to start undo; continuing batch"
+                );
+                outcomes.push(UndoExecutionOutcome::NotStarted { user_id: claim.user_id });
+                continue;
+            }
         }
         let outcome = if claim.reapply {
             telegram.reapply_restriction(claim.user_id, &claim.action, claim.expires_at).await
@@ -711,17 +788,7 @@ where
             EffectOutcome::Rejected => (false, false),
             EffectOutcome::Unknown => (false, true),
         };
-        store
-            .finish_undo(
-                undo_batch_id,
-                claim.action_id,
-                actor_user_id,
-                succeeded,
-                unknown,
-                claim.reapply,
-            )
-            .await?;
-        outcomes.push(match outcome {
+        let recorded_outcome = match outcome {
             EffectOutcome::Applied => {
                 if claim.reapply {
                     UndoExecutionOutcome::Reapplied {
@@ -741,7 +808,34 @@ where
             EffectOutcome::Unknown => {
                 UndoExecutionOutcome::Unknown { user_id: claim.user_id, reapply: claim.reapply }
             }
-        });
+        };
+        match store
+            .finish_undo(
+                undo_batch_id,
+                claim.action_id,
+                actor_user_id,
+                succeeded,
+                unknown,
+                claim.reapply,
+            )
+            .await
+        {
+            Ok(()) => outcomes.push(recorded_outcome),
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    target_user_id = claim.user_id,
+                    "undo effect outcome could not be recorded; continuing batch"
+                );
+                outcomes.push(match outcome {
+                    EffectOutcome::Applied => UndoExecutionOutcome::AppliedUnrecorded {
+                        user_id: claim.user_id,
+                        reapply: claim.reapply,
+                    },
+                    _ => recorded_outcome,
+                });
+            }
+        }
     }
     Ok(outcomes)
 }
@@ -749,21 +843,56 @@ where
 /// Per-target result of a revoke batch.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RevokeOutcome {
-    NoActiveMeasure { user_id: i64 },
-    AlreadyRevoked { user_id: i64 },
-    PreviouslyFailed { user_id: i64 },
-    Uncertain { user_id: i64 },
-    UnsupportedStatus { user_id: i64, status: String },
-    AlreadyRunning { user_id: i64 },
-    Revoked { user_id: i64 },
-    Rejected { user_id: i64 },
-    Unknown { user_id: i64 },
+    /// The store failed to start this target; no Telegram effect was
+    /// attempted and the rest of the batch still ran (audit B8-D22).
+    NotStarted {
+        user_id: i64,
+    },
+    /// Cleared in Telegram, but recording the outcome failed; the
+    /// operation must be reconciled, not blindly retried.
+    RevokedUnrecorded {
+        user_id: i64,
+    },
+    NoActiveMeasure {
+        user_id: i64,
+    },
+    AlreadyRevoked {
+        user_id: i64,
+    },
+    PreviouslyFailed {
+        user_id: i64,
+    },
+    Uncertain {
+        user_id: i64,
+    },
+    UnsupportedStatus {
+        user_id: i64,
+        status: String,
+    },
+    AlreadyRunning {
+        user_id: i64,
+    },
+    Revoked {
+        user_id: i64,
+    },
+    Rejected {
+        user_id: i64,
+    },
+    Unknown {
+        user_id: i64,
+    },
 }
 
 /// Execute one revoke batch: claim all → start → clear effect →
-/// finish, per target. Finish errors propagate (the effect may have
-/// landed; the caller surfaces the batch failure instead of silently
-/// continuing, matching the historical bot behaviour).
+/// finish, per target. Per-target store failures do not abort the
+/// batch (audit B8-D22, uniform with the restriction executor):
+/// a failed start yields [`RevokeOutcome::NotStarted`], a failed
+/// finish after the effect landed yields
+/// [`RevokeOutcome::RevokedUnrecorded`] for applied effects (the
+/// operation then needs reconciliation, not a blind retry), and
+/// remaining targets still run. Errors are logged with the target
+/// user id; the batch itself only fails before the per-target loop
+/// (claim/alignment errors).
 pub async fn execute_revoke_batch<S, T>(
     store: &S,
     telegram: &T,
@@ -814,9 +943,21 @@ where
                 continue;
             }
         }
-        if !store.start_revoke(prepared.operation_id).await? {
-            outcomes.push(RevokeOutcome::AlreadyRunning { user_id });
-            continue;
+        match store.start_revoke(prepared.operation_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                outcomes.push(RevokeOutcome::AlreadyRunning { user_id });
+                continue;
+            }
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    target_user_id = user_id,
+                    "failed to start revoke; continuing batch"
+                );
+                outcomes.push(RevokeOutcome::NotStarted { user_id });
+                continue;
+            }
         }
         let outcome = telegram.clear_restriction(user_id, &prepared.action).await;
         let (applied, unknown) = match outcome {
@@ -824,7 +965,12 @@ where
             EffectOutcome::Rejected => (false, false),
             EffectOutcome::Unknown => (false, true),
         };
-        store
+        let recorded_outcome = match outcome {
+            EffectOutcome::Applied => RevokeOutcome::Revoked { user_id },
+            EffectOutcome::Rejected => RevokeOutcome::Rejected { user_id },
+            EffectOutcome::Unknown => RevokeOutcome::Unknown { user_id },
+        };
+        match store
             .finish_revoke(
                 preparation.batch_id,
                 prepared.action_id,
@@ -833,12 +979,21 @@ where
                 unknown,
                 finish_reason,
             )
-            .await?;
-        outcomes.push(match outcome {
-            EffectOutcome::Applied => RevokeOutcome::Revoked { user_id },
-            EffectOutcome::Rejected => RevokeOutcome::Rejected { user_id },
-            EffectOutcome::Unknown => RevokeOutcome::Unknown { user_id },
-        });
+            .await
+        {
+            Ok(()) => outcomes.push(recorded_outcome),
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    target_user_id = user_id,
+                    "revoke effect outcome could not be recorded; continuing batch"
+                );
+                outcomes.push(match outcome {
+                    EffectOutcome::Applied => RevokeOutcome::RevokedUnrecorded { user_id },
+                    _ => recorded_outcome,
+                });
+            }
+        }
     }
     Ok(outcomes)
 }
@@ -859,6 +1014,9 @@ pub enum TargetOutcome {
     UnsupportedStatus { user_id: i64, status: String },
     /// Another handler already started this action.
     AlreadyRunning { user_id: i64 },
+    /// The store failed to start this target; no Telegram effect was
+    /// attempted and the rest of the batch still ran (audit B8-D22).
+    NotStarted { user_id: i64 },
     /// Applied in Telegram and recorded.
     Applied { user_id: i64, expires_at: Option<DateTime<Utc>> },
     /// Applied in Telegram, but recording the outcome failed; the
@@ -883,6 +1041,12 @@ pub enum TargetOutcome {
 /// input order (including `None`).
 /// A malformed response prevents starting any action but does not roll
 /// back reservations already made by the store.
+///
+/// Per-target store failures do not abort the batch (audit B8-D22): a
+/// failed `start_prepared` yields [`TargetOutcome::NotStarted`] (no
+/// effect attempted) and remaining targets still run; outcome-recording
+/// failures after an applied effect yield
+/// [`TargetOutcome::AppliedUnrecorded`] as before.
 pub async fn execute_restriction_batch<S, T>(
     store: &S,
     telegram: &T,
@@ -959,9 +1123,21 @@ where
                 continue;
             }
         }
-        if !store.start_prepared(action_id).await? {
-            outcomes.push(TargetOutcome::AlreadyRunning { user_id });
-            continue;
+        match store.start_prepared(action_id).await {
+            Ok(true) => {}
+            Ok(false) => {
+                outcomes.push(TargetOutcome::AlreadyRunning { user_id });
+                continue;
+            }
+            Err(error) => {
+                tracing::error!(
+                    %error,
+                    target_user_id = user_id,
+                    "failed to start moderation action; continuing batch"
+                );
+                outcomes.push(TargetOutcome::NotStarted { user_id });
+                continue;
+            }
         }
         let outcome = if apply_ban {
             telegram.apply_ban(user_id, expires_at).await
@@ -1019,6 +1195,7 @@ mod tests {
         start_result: bool,
         fail_on_succeed: bool,
         fail_on_mark_failed: bool,
+        fail_start_ids: Vec<i64>,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
@@ -1040,6 +1217,9 @@ mod tests {
 
         async fn start_prepared(&self, action_id: i64) -> Result<bool, Error> {
             self.record(format!("start:{action_id}"));
+            if self.fail_start_ids.contains(&action_id) {
+                return Err(Error::Store("store unavailable".to_string()));
+            }
             Ok(self.start_result)
         }
 
@@ -1223,6 +1403,7 @@ mod tests {
             start_result: true,
             fail_on_succeed: false,
             fail_on_mark_failed: false,
+            fail_start_ids: vec![],
             calls: store_calls.clone(),
         };
         let telegram =
@@ -1262,6 +1443,7 @@ mod tests {
                 start_result: true,
                 fail_on_succeed: false,
                 fail_on_mark_failed: false,
+                fail_start_ids: vec![],
                 calls: store_calls.clone(),
             };
             let telegram = FakeTelegram { outcome, calls: telegram_calls.clone() };
@@ -1296,6 +1478,7 @@ mod tests {
             start_result: true,
             fail_on_succeed: false,
             fail_on_mark_failed: false,
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
@@ -1329,6 +1512,7 @@ mod tests {
             start_result: false,
             fail_on_succeed: false,
             fail_on_mark_failed: false,
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
@@ -1354,6 +1538,7 @@ mod tests {
             start_result: true,
             fail_on_succeed: true,
             fail_on_mark_failed: false,
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let outcomes = execute_restriction_batch(
@@ -1374,6 +1559,7 @@ mod tests {
             start_result: true,
             fail_on_succeed: false,
             fail_on_mark_failed: true,
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram = FakeTelegram {
@@ -1404,6 +1590,7 @@ mod tests {
             start_result: true,
             fail_on_succeed: false,
             fail_on_mark_failed: false,
+            fail_start_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
@@ -1459,6 +1646,7 @@ mod tests {
         claimed: Vec<Option<PreparedRevoke>>,
         start_result: bool,
         fail_on_finish: bool,
+        fail_finish_ids: Vec<i64>,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
@@ -1496,7 +1684,7 @@ mod tests {
                 "finish:{batch_id}:{action_id}:{actor_user_id}:{applied}:{unknown}:{}",
                 reason.unwrap_or("-")
             ));
-            if self.fail_on_finish {
+            if self.fail_on_finish || self.fail_finish_ids.contains(&action_id) {
                 return Err(Error::Store("store unavailable".to_string()));
             }
             Ok(())
@@ -1559,6 +1747,7 @@ mod tests {
             claimed: vec![prepared_revoke("pending")],
             start_result: true,
             fail_on_finish: false,
+            fail_finish_ids: vec![],
             calls: store_calls.clone(),
         };
         let telegram = FakeRevokeTelegram {
@@ -1590,6 +1779,7 @@ mod tests {
             ],
             start_result: true,
             fail_on_finish: false,
+            fail_finish_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram_calls = Arc::new(Mutex::new(Vec::new()));
@@ -1636,6 +1826,7 @@ mod tests {
                 claimed: vec![prepared_revoke("pending")],
                 start_result: true,
                 fail_on_finish: false,
+                fail_finish_ids: vec![],
                 calls: store_calls.clone(),
             };
             let telegram =
@@ -1651,6 +1842,7 @@ mod tests {
             claimed: vec![prepared_revoke("pending")],
             start_result: false,
             fail_on_finish: false,
+            fail_finish_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let telegram = FakeRevokeTelegram {
@@ -1666,13 +1858,15 @@ mod tests {
             claimed: vec![prepared_revoke("pending")],
             start_result: true,
             fail_on_finish: true,
+            fail_finish_ids: vec![],
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let preparation = revoke_preparation();
-        assert!(matches!(
-            execute_revoke_batch(&store, &telegram, &preparation, &[42], None).await,
-            Err(Error::Store(_))
-        ));
+        // B8-D22: finish failure after an applied effect records
+        // RevokedUnrecorded instead of aborting the batch with Err.
+        let outcomes =
+            execute_revoke_batch(&store, &telegram, &preparation, &[42], None).await.unwrap();
+        assert_eq!(outcomes, vec![RevokeOutcome::RevokedUnrecorded { user_id: 42 }]);
     }
     struct FakeWarnStore {
         recorded: Vec<RecordedWarning>,
@@ -1827,6 +2021,8 @@ mod tests {
         previous: Option<PreviousAction>,
         start_result: bool,
         fail_on_finish: bool,
+        fail_finish_ids: Vec<i64>,
+        fail_previous: bool,
         calls: Arc<Mutex<Vec<String>>>,
     }
 
@@ -1834,6 +2030,9 @@ mod tests {
     impl UndoStore for FakeUndoStore {
         async fn previous_action(&self, action_id: i64) -> Result<Option<PreviousAction>, Error> {
             self.calls.lock().unwrap().push(format!("previous:{action_id}"));
+            if self.fail_previous {
+                return Err(Error::Store("store unavailable".to_string()));
+            }
             Ok(self.previous.clone())
         }
 
@@ -1855,7 +2054,7 @@ mod tests {
                 "finish:{undo_batch_id}:{action_id}:{actor_user_id}:{succeeded}:{unknown}:\
                  {reapply}"
             ));
-            if self.fail_on_finish {
+            if self.fail_on_finish || self.fail_finish_ids.contains(&action_id) {
                 return Err(Error::Store("store unavailable".to_string()));
             }
             Ok(())
@@ -1931,6 +2130,8 @@ mod tests {
             previous: Some(PreviousAction { action: "ban".to_string(), expires_at: None }),
             start_result: true,
             fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_previous: false,
             calls: store_calls.clone(),
         };
         let telegram = FakeUndoTelegram {
@@ -1961,6 +2162,8 @@ mod tests {
             previous: Some(PreviousAction { action: "ban".to_string(), expires_at: None }),
             start_result: true,
             fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_previous: false,
             calls: store_calls.clone(),
         };
         let telegram = FakeUndoTelegram {
@@ -1988,6 +2191,8 @@ mod tests {
             previous: None,
             start_result: false,
             fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_previous: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
         let outcomes =
@@ -1999,6 +2204,8 @@ mod tests {
             previous: None,
             start_result: true,
             fail_on_finish: false,
+            fail_finish_ids: vec![],
+            fail_previous: false,
             calls: store_calls.clone(),
         };
         let outcomes =
@@ -2013,12 +2220,15 @@ mod tests {
             previous: None,
             start_result: true,
             fail_on_finish: true,
+            fail_finish_ids: vec![],
+            fail_previous: false,
             calls: Arc::new(Mutex::new(Vec::new())),
         };
-        assert!(matches!(
-            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)]).await,
-            Err(Error::Store(_))
-        ));
+        // B8-D22: finish failure records the classified outcome
+        // (Unknown here) instead of aborting the batch with Err.
+        let outcomes =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false)]).await.unwrap();
+        assert_eq!(outcomes, vec![UndoExecutionOutcome::Unknown { user_id: 42, reapply: false }]);
     }
     #[test]
     fn undo_decision_invariants_over_full_snapshot_space() {
@@ -2195,5 +2405,199 @@ mod tests {
                 .unwrap();
         assert_eq!(second, vec![TargetOutcome::AlreadyApplied { user_id: 42, expires_at: None }]);
         assert_eq!(telegram_calls.lock().unwrap().len(), 1);
+    }
+
+    // ---- Audit B8-D22/B8-D23 reproducers (current behaviour pins) ----
+
+    #[tokio::test]
+    async fn revoke_finish_error_records_unrecorded_and_continues() {
+        let store_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeRevokeStore {
+            claimed: vec![
+                prepared_revoke("pending"),
+                Some(PreparedRevoke {
+                    operation_id: 22,
+                    action_id: 12,
+                    action: "mute".to_string(),
+                    operation_status: "pending".to_string(),
+                }),
+            ],
+            start_result: true,
+            fail_on_finish: false,
+            fail_finish_ids: vec![11],
+            calls: store_calls.clone(),
+        };
+        let telegram = FakeRevokeTelegram {
+            clear_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let mut preparation = revoke_preparation();
+        preparation.target_user_ids = vec![42, 43];
+        let result = execute_revoke_batch(&store, &telegram, &preparation, &[42, 43], None).await;
+        // B8-D22 fixed: finish failure on target 42 records
+        // RevokedUnrecorded and the batch continues to target 43.
+        assert_eq!(
+            result.unwrap(),
+            vec![
+                RevokeOutcome::RevokedUnrecorded { user_id: 42 },
+                RevokeOutcome::Revoked { user_id: 43 },
+            ]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["clear:42:mute", "clear:43:mute"]);
+    }
+
+    #[tokio::test]
+    async fn restriction_start_error_records_not_started_and_continues() {
+        let store_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeStore {
+            prepared: vec![prepared(11, "pending"), prepared(12, "pending")],
+            start_result: true,
+            fail_on_succeed: false,
+            fail_on_mark_failed: false,
+            fail_start_ids: vec![11],
+            calls: store_calls.clone(),
+        };
+        let telegram =
+            FakeTelegram { outcome: EffectOutcome::Applied, calls: telegram_calls.clone() };
+        let result = execute_restriction_batch(
+            &store,
+            &telegram,
+            &preparations(&[42, 43]),
+            &[42, 43],
+            SanctionKind::Mute,
+        )
+        .await;
+        // B8-D22 fixed: start failure on target 42 records NotStarted
+        // (no effect attempted for it) and target 43 still applies.
+        assert_eq!(
+            result.unwrap(),
+            vec![
+                TargetOutcome::NotStarted { user_id: 42 },
+                TargetOutcome::Applied { user_id: 43, expires_at: None },
+            ]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["mute:43:false"]);
+        assert_eq!(*store_calls.lock().unwrap(), ["prepare", "start:11", "start:12", "succeed:12"]);
+    }
+
+    #[tokio::test]
+    async fn undo_finish_error_records_unrecorded_and_continues() {
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeUndoStore {
+            previous: None,
+            start_result: true,
+            fail_on_finish: false,
+            fail_finish_ids: vec![11],
+            fail_previous: false,
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let telegram = FakeUndoTelegram {
+            restore_outcome: EffectOutcome::Applied,
+            reapply_outcome: EffectOutcome::Applied,
+            calls: telegram_calls.clone(),
+        };
+        let mut second = claimed_undo(false);
+        second.action_id = 12;
+        second.user_id = 43;
+        let result =
+            execute_undo_claimed(&store, &telegram, 5, 9, &[claimed_undo(false), second]).await;
+        // B8-D22 fixed: finish failure on claim 42 records
+        // AppliedUnrecorded and the batch continues to claim 43.
+        assert_eq!(
+            result.unwrap(),
+            vec![
+                UndoExecutionOutcome::AppliedUnrecorded { user_id: 42, reapply: false },
+                UndoExecutionOutcome::Restored { user_id: 43, previous_action: None },
+            ]
+        );
+        assert_eq!(*telegram_calls.lock().unwrap(), ["restore:42:mute:-", "restore:43:mute:-"]);
+    }
+
+    #[tokio::test]
+    async fn cancellation_strands_processing_until_reconciled() {
+        // B8-D23 characterization: dropping the executor future after
+        // start_prepared but before the effect records no terminal
+        // transition; the row stays Processing and redelivery surfaces
+        // Uncertain (never a blind re-apply, never back to Pending).
+        struct PendingTelegram {
+            calls: Arc<Mutex<Vec<String>>>,
+        }
+
+        #[async_trait]
+        impl TelegramEffectPort for PendingTelegram {
+            async fn apply_mute(
+                &self,
+                target_user_id: i64,
+                _expires_at: Option<DateTime<Utc>>,
+            ) -> EffectOutcome {
+                self.calls.lock().unwrap().push(format!("mute:{target_user_id}"));
+                std::future::pending::<EffectOutcome>().await
+            }
+
+            async fn apply_ban(
+                &self,
+                _target_user_id: i64,
+                _expires_at: Option<DateTime<Utc>>,
+            ) -> EffectOutcome {
+                std::future::pending::<EffectOutcome>().await
+            }
+        }
+
+        struct NoopWake;
+
+        impl std::task::Wake for NoopWake {
+            fn wake(self: Arc<Self>) {}
+        }
+
+        let store_calls = Arc::new(Mutex::new(Vec::new()));
+        let store = FakeStore {
+            prepared: vec![prepared(11, "pending")],
+            start_result: true,
+            fail_on_succeed: false,
+            fail_on_mark_failed: false,
+            fail_start_ids: vec![],
+            calls: store_calls.clone(),
+        };
+        let telegram = PendingTelegram { calls: Arc::new(Mutex::new(Vec::new())) };
+        let prep = preparations(&[42]);
+        let mut fut = Box::pin(execute_restriction_batch(
+            &store,
+            &telegram,
+            &prep,
+            &[42],
+            SanctionKind::Mute,
+        ));
+        let waker = std::task::Waker::from(Arc::new(NoopWake));
+        let mut cx = std::task::Context::from_waker(&waker);
+        assert!(std::future::Future::poll(fut.as_mut(), &mut cx).is_pending());
+        drop(fut);
+        // Stranded in Processing: start recorded, no terminal mark.
+        assert_eq!(*store_calls.lock().unwrap(), ["prepare", "start:11"]);
+
+        // Redelivery: Processing surfaces as Uncertain, effect not repeated.
+        let redelivered = FakeStore {
+            prepared: vec![prepared(11, "processing")],
+            start_result: true,
+            fail_on_succeed: false,
+            fail_on_mark_failed: false,
+            fail_start_ids: vec![],
+            calls: Arc::new(Mutex::new(Vec::new())),
+        };
+        let telegram_calls = Arc::new(Mutex::new(Vec::new()));
+        let telegram2 =
+            FakeTelegram { outcome: EffectOutcome::Applied, calls: telegram_calls.clone() };
+        let outcomes = execute_restriction_batch(
+            &redelivered,
+            &telegram2,
+            &preparations(&[42]),
+            &[42],
+            SanctionKind::Mute,
+        )
+        .await
+        .unwrap();
+        assert_eq!(outcomes, vec![TargetOutcome::Uncertain { user_id: 42 }]);
+        assert!(telegram_calls.lock().unwrap().is_empty());
     }
 }

@@ -140,3 +140,28 @@ Exact-head CI for the latest commits is therefore NOT RUN / unknown
 (not a pass). Local per-batch gates are recorded in commit messages
 and batch reviews. This needs maintainer/CI attention independent of
 the reconciliation decision.
+
+## Addendum 2026-12-15 (third reconciliation, PR #785)
+
+Ordinary merge of `origin/next` (`f978b653`, PR #785: outbound
+timer/retry-deadline overflow bounds, outbox lease/retry deadline
+rejection, drafter terminal deadlines) into this branch at merge
+commit `5ca49fe0`. Textual conflicts in exactly two files, both
+tail-of-tests regions where both sides appended tests:
+
+- `scheduler.rs`: kept this branch's ported oracles + hunt pins
+  (H1-H12) and `next`'s new tests (`unrepresentable_window_duration`,
+  `saturating_add_matches_exhaustive_maximum`,
+  `absurd_retry_after_penalizes_without_panic_or_early_admission`)
+  alongside the pre-existing `retry_after_penalty_blocks_scope_until_expiry`.
+- `outbox.rs`: kept `store_error_source_is_preserved` (B3-D12) and
+  `next`'s lease/deadline rejection tests; semantic overlap resolved
+  by adding `InvalidRetryDelay => None` to the `Error::source` match
+  (`next` added the variant after B3-D12 landed).
+
+Post-merge verification on `5ca49fe0`: outbound suite 242/242,
+teloxide-core lib 845/845, moderation 33/33, teloxide lib 97/97,
+clippy `-D warnings` clean, `cargo fmt --check` clean. Local Lean
+tooling (`lake`/`lean`) is unavailable in this environment; the
+pinned formal gate is NOT RUN locally and must be observed on the
+exact SHA in GitHub CI (`formal-and-executable-oracle`).

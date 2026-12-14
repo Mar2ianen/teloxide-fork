@@ -655,7 +655,10 @@ impl KvStorage for TursoTx {
             match rows.next().await.map_err(backend_err)? {
                 Some(row) => match row.get_value(0).map_err(backend_err)? {
                     turso::Value::Blob(bytes) => Ok(Some(bytes)),
-                    _ => Ok(None),
+                    turso::Value::Null => Ok(None),
+                    other => Err(backend_err(turso::Error::ConversionFailure(format!(
+                        "teloxide_storage_v2.value must be BLOB or NULL, got {other:?}"
+                    )))),
                 },
                 None => Ok(None),
             }

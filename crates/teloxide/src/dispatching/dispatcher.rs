@@ -495,6 +495,41 @@ struct Worker {
     rx: SharedReceiver,
     handle: WorkerHandle,
     is_waiting: Arc<AtomicBool>,
+    /// Set (with `finished_notify` notified) when the worker task's
+    /// future is dropped for any reason (completion, abort, panic).
+    /// Lets a pending send race worker termination without borrowing
+    /// the handle (audit B5-D02 full-channel case).
+    finished_flag: Arc<AtomicBool>,
+    finished_notify: Arc<tokio::sync::Notify>,
+}
+
+/// Drop guard held by every worker task future: marks the worker
+/// finished exactly once when the task ends, however it ends.
+struct FinishedGuard {
+    flag: Arc<AtomicBool>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl Drop for FinishedGuard {
+    fn drop(&mut self) {
+        self.flag.store(true, Ordering::Relaxed);
+        self.notify.notify_waiters();
+    }
+}
+
+async fn wait_worker_finished(flag: Arc<AtomicBool>, notify: Arc<tokio::sync::Notify>) {
+    loop {
+        if flag.load(Ordering::Relaxed) {
+            return;
+        }
+        let notified = notify.notified();
+        tokio::pin!(notified);
+        notified.as_mut().enable();
+        if flag.load(Ordering::Relaxed) {
+            return;
+        }
+        notified.await;
+    }
 }
 
 // TODO: it is allowed to return message as response on telegram request in
@@ -878,23 +913,18 @@ where
     ) -> Result<(), Box<(UpdateWithPermit, WorkerTermination)>> {
         // A pending send can be cancelled. Keep ownership of the worker in
         // the dispatcher until a closed channel is actually observed.
-        // Only the sender clone is kept across the death check below so
-        // the registry can be mutated for a respawn without a borrow
-        // conflict.
-        let tx = match key.as_ref() {
+        match key.as_ref() {
             Some(key) => {
                 if !self.workers.contains_key(key) {
                     self.workers.insert(key.clone(), self.new_worker());
                 }
-                self.workers.get(key).expect("worker was inserted just above").tx.clone()
             }
             None => {
                 if self.default_worker.is_none() {
                     self.default_worker = Some(self.new_default_worker());
                 }
-                self.default_worker.as_ref().expect("worker was inserted just above").tx.clone()
             }
-        };
+        }
 
         // Audit B5-D02: with the receiver shared into the dispatcher,
         // the channel no longer closes when the worker task dies, so
@@ -903,11 +933,25 @@ where
         // preserved in order); the caller retries the current item
         // and reports the termination exactly as on the send-error
         // path below.
-        let finished = match key.as_ref() {
-            Some(key) => self.workers.get(key).is_some_and(|worker| worker.handle.is_finished()),
-            None => self.default_worker.as_ref().is_some_and(|worker| worker.handle.is_finished()),
+        let (tx, finished_flag, finished_notify) = match key.as_ref() {
+            Some(key) => {
+                let worker = self.workers.get(key).expect("worker was inserted just above");
+                (
+                    worker.tx.clone(),
+                    Arc::clone(&worker.finished_flag),
+                    Arc::clone(&worker.finished_notify),
+                )
+            }
+            None => {
+                let worker = self.default_worker.as_ref().expect("worker was inserted just above");
+                (
+                    worker.tx.clone(),
+                    Arc::clone(&worker.finished_flag),
+                    Arc::clone(&worker.finished_notify),
+                )
+            }
         };
-        if finished {
+        if finished_flag.load(Ordering::Relaxed) {
             let dead = match &key {
                 Some(key) => self.workers.remove(key).expect("worker is registered"),
                 None => self.default_worker.take().expect("worker is registered"),
@@ -924,22 +968,53 @@ where
             return Err(Box::new((item, termination)));
         }
 
-        match tx.send(item).await {
-            Ok(()) => Ok(()),
-            Err(SendError(item)) => {
-                let worker = match key {
-                    Some(key) => self.workers.remove(&key).expect("worker is registered"),
+        // Race the send against worker termination: with a full
+        // channel the send stays pending, and because the shared
+        // receiver keeps the channel open after the task dies, a
+        // plain send would hang forever. `reserve()` (not `send`) is
+        // raced so the item itself is not consumed/lost when the
+        // termination branch wins; biased polling checks termination
+        // first when both are ready. Termination is observed via the
+        // task's finished flag/Notify (no borrow of the worker), so
+        // the respawn below can mutate the registry.
+        tokio::select! {
+            biased;
+            _ = wait_worker_finished(Arc::clone(&finished_flag), Arc::clone(&finished_notify)) => {
+                let dead = match &key {
+                    Some(key) => self.workers.remove(key).expect("worker is registered"),
                     None => self.default_worker.take().expect("worker is registered"),
                 };
-                // The channel is closed, which means the worker task has
-                // terminated. Learn why it stopped so that the caller can
-                // spawn a fresh worker and retry the dispatch. The item's
-                // permit is kept for the retry, so the update stays counted
-                // against the global limit until it is delivered or reported
-                // undeliverable.
-                let termination = await_worker_termination(worker.handle).await;
+                let Worker { tx, rx, handle, .. } = dead;
+                let termination = await_worker_termination(handle).await;
+                let successor = self.respawn_worker(tx, rx, key.is_some());
+                match key {
+                    Some(key) => {
+                        self.workers.insert(key, successor);
+                    }
+                    None => self.default_worker = Some(successor),
+                }
                 Err(Box::new((item, termination)))
             }
+            permit = tx.reserve() => match permit {
+                Ok(permit) => {
+                    permit.send(item);
+                    Ok(())
+                }
+                Err(_closed) => {
+                    let worker = match key {
+                        Some(key) => self.workers.remove(&key).expect("worker is registered"),
+                        None => self.default_worker.take().expect("worker is registered"),
+                    };
+                    // The channel is closed, which means the worker task has
+                    // terminated. Learn why it stopped so that the caller can
+                    // spawn a fresh worker and retry the dispatch. The item's
+                    // permit is kept for the retry, so the update stays counted
+                    // against the global limit until it is delivered or reported
+                    // undeliverable.
+                    let termination = await_worker_termination(worker.handle).await;
+                    Err(Box::new((item, termination)))
+                }
+            },
         }
     }
 
@@ -1161,10 +1236,6 @@ struct WorkerHandle(Option<tokio::task::JoinHandle<()>>);
 
 #[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl WorkerHandle {
-    fn is_finished(&self) -> bool {
-        self.0.as_ref().is_some_and(|handle| handle.is_finished())
-    }
-
     fn release(&mut self, end: workers_owner::WorkerEnd) {
         if let Some(handle) = workers_owner::release_worker(&mut self.0, end) {
             handle.abort();
@@ -1237,11 +1308,16 @@ where
     };
     let is_waiting = Arc::new(AtomicBool::new(true));
     let is_waiting_local = Arc::clone(&is_waiting);
+    let finished_flag = Arc::new(AtomicBool::new(false));
+    let finished_notify = Arc::new(tokio::sync::Notify::new());
 
     let deps = Arc::new(deps);
 
     let rx_task = Arc::clone(&rx_shared);
+    let guard =
+        FinishedGuard { flag: Arc::clone(&finished_flag), notify: Arc::clone(&finished_notify) };
     let handle = spawn_task(async move {
+        let _guard = guard;
         while let Some(item) = {
             let mut rx = rx_task.lock().await;
             rx.recv().await
@@ -1283,7 +1359,7 @@ where
         }
     });
 
-    Worker { tx, rx: rx_shared, handle, is_waiting }
+    Worker { tx, rx: rx_shared, handle, is_waiting, finished_flag, finished_notify }
 }
 
 fn spawn_default_worker<Err>(
@@ -1313,37 +1389,53 @@ where
         };
         item.map(|item| (item, rx))
     });
-    let handle = spawn_task(stream.for_each_concurrent(None, move |item| {
-        let deps = Arc::clone(&deps);
-        let handler = Arc::clone(&deps.handler);
-        let default_handler = Arc::clone(&deps.default_handler);
-        let error_handler = Arc::clone(&deps.error_handler);
-        let worker_error_handler = Arc::clone(&deps.worker_error_handler);
+    let finished_flag = Arc::new(AtomicBool::new(false));
+    let finished_notify = Arc::new(tokio::sync::Notify::new());
+    let finished_guard =
+        FinishedGuard { flag: Arc::clone(&finished_flag), notify: Arc::clone(&finished_notify) };
+    let handle = spawn_task(async move {
+        let _guard = finished_guard;
+        stream
+            .for_each_concurrent(None, move |item| {
+                let deps = Arc::clone(&deps);
+                let handler = Arc::clone(&deps.handler);
+                let default_handler = Arc::clone(&deps.default_handler);
+                let error_handler = Arc::clone(&deps.error_handler);
+                let worker_error_handler = Arc::clone(&deps.worker_error_handler);
 
-        async move {
-            // Catch panics per update so that a panicking handler cannot
-            // cancel the sibling updates processed concurrently by this
-            // worker. The item's permit is held for the duration of
-            // processing and released afterwards.
-            #[cfg(feature = "update-queue-limit")]
-            let UpdateWithPermit { update, permit } = item;
-            #[cfg(not(feature = "update-queue-limit"))]
-            let UpdateWithPermit { update } = item;
-            handle_update_catching_panics(
-                update,
-                Arc::clone(&deps.dependencies),
-                handler,
-                default_handler,
-                error_handler,
-                worker_error_handler,
-                #[cfg(feature = "update-queue-limit")]
-                permit,
-            )
+                async move {
+                    // Catch panics per update so that a panicking handler cannot
+                    // cancel the sibling updates processed concurrently by this
+                    // worker. The item's permit is held for the duration of
+                    // processing and released afterwards.
+                    #[cfg(feature = "update-queue-limit")]
+                    let UpdateWithPermit { update, permit } = item;
+                    #[cfg(not(feature = "update-queue-limit"))]
+                    let UpdateWithPermit { update } = item;
+                    handle_update_catching_panics(
+                        update,
+                        Arc::clone(&deps.dependencies),
+                        handler,
+                        default_handler,
+                        error_handler,
+                        worker_error_handler,
+                        #[cfg(feature = "update-queue-limit")]
+                        permit,
+                    )
+                    .await;
+                }
+            })
             .await;
-        }
-    }));
+    });
 
-    Worker { tx, rx: rx_shared, handle, is_waiting: Arc::new(AtomicBool::new(true)) }
+    Worker {
+        tx,
+        rx: rx_shared,
+        handle,
+        is_waiting: Arc::new(AtomicBool::new(true)),
+        finished_flag,
+        finished_notify,
+    }
 }
 
 /// Which phase of [`handle_update`] panicked (audit B5-D12): panics are
@@ -1812,6 +1904,8 @@ mod tests {
                 rx: Arc::clone(&rx_shared),
                 handle: tokio::spawn(std::future::pending()),
                 is_waiting: Arc::new(AtomicBool::new(false)),
+                finished_flag: Arc::new(AtomicBool::new(false)),
+                finished_notify: Arc::new(tokio::sync::Notify::new()),
             };
             let abort = worker.handle.abort_handle();
             match key.as_ref() {
@@ -2343,6 +2437,67 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dead_worker_unblocks_pending_send_on_full_channel() {
+        // Regression for the shared-receiver respawn: with a full
+        // channel (queue_size=1) and a blocked worker, the pending
+        // send for the next update must not hang forever when the
+        // worker dies — the finished handle must win the race, the
+        // successor inherits the buffered item, and the pending item
+        // is retried onto it.
+        let seen_updates = Arc::new(Mutex::new(Vec::new()));
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+
+        let mut dispatcher = Dispatcher::builder(
+            Bot::new("test"),
+            first_call_blocks_handler(Arc::clone(&seen_updates)),
+        )
+        .worker_queue_size(1)
+        .worker_error_handler(test_policy(&policy_errors))
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+        let update_1 = update(1);
+        let key = default_distribution_function(&update_1).expect("the fixture has a chat");
+
+        dispatcher.process_update::<Infallible, _>(Ok(update_1), &listener_error_handler).await;
+        wait_until(|| seen_updates.lock().expect("test mutex is not poisoned").len() == 1).await;
+        // Channel (capacity 1) is now full with u2 behind blocked u1.
+        dispatcher.process_update::<Infallible, _>(Ok(update(2)), &listener_error_handler).await;
+
+        let abort = dispatcher.workers.get(&key).expect("worker exists").handle.abort_handle();
+        let seen2 = Arc::clone(&seen_updates);
+        let mut dispatcher = dispatcher;
+        let send_task = tokio::spawn(async move {
+            dispatcher
+                .process_update::<Infallible, _>(
+                    Ok(update(3)),
+                    &Arc::new(|error: Infallible| async move { match error {} }),
+                )
+                .await;
+            dispatcher
+        });
+        // Let the u3 send become pending on the full channel, then
+        // kill the worker. Without a termination race in the send
+        // path this dispatch would hang forever (shared receiver
+        // keeps the channel open).
+        for _ in 0..10 {
+            tokio::task::yield_now().await;
+        }
+        abort.abort();
+
+        let mut dispatcher = tokio::time::timeout(Duration::from_secs(5), send_task)
+            .await
+            .expect("pending send must resolve after worker death")
+            .expect("dispatch task panicked");
+        let _ = &mut dispatcher;
+        wait_until(|| seen2.lock().expect("test mutex is not poisoned").len() == 3).await;
+        assert_eq!(
+            *seen2.lock().expect("test mutex is not poisoned"),
+            vec![UpdateId(1), UpdateId(2), UpdateId(3)]
+        );
+    }
+
+    #[tokio::test]
     async fn dead_worker_is_respawned_and_dispatch_is_retried() {
         let seen_updates = Arc::new(Mutex::new(Vec::new()));
         let policy_errors = Arc::new(Mutex::new(Vec::new()));
@@ -2407,7 +2562,14 @@ mod tests {
             });
             dispatcher.workers.insert(
                 key,
-                Worker { tx, rx: rx_shared, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+                Worker {
+                    tx,
+                    rx: rx_shared,
+                    handle,
+                    is_waiting: Arc::new(AtomicBool::new(true)),
+                    finished_flag: Arc::new(AtomicBool::new(false)),
+                    finished_notify: Arc::new(tokio::sync::Notify::new()),
+                },
             );
         }
         tokio::time::timeout(Duration::from_secs(2), dispatcher.remove_inactive_workers())
@@ -2434,7 +2596,14 @@ mod tests {
             aborted.push(handle.abort_handle());
             dispatcher.workers.insert(
                 key,
-                Worker { tx, rx: rx_shared, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+                Worker {
+                    tx,
+                    rx: rx_shared,
+                    handle,
+                    is_waiting: Arc::new(AtomicBool::new(true)),
+                    finished_flag: Arc::new(AtomicBool::new(false)),
+                    finished_notify: Arc::new(tokio::sync::Notify::new()),
+                },
             );
         }
         {
@@ -2729,6 +2898,8 @@ mod tests {
             rx: Arc::new(tokio::sync::Mutex::new(dummy_rx)),
             handle,
             is_waiting: Arc::new(AtomicBool::new(false)),
+            finished_flag: Arc::new(AtomicBool::new(false)),
+            finished_notify: Arc::new(tokio::sync::Notify::new()),
         }
     }
 

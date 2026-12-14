@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Outbound rejects unrepresentable rate-window durations without replacing
+  the active limits. Huge RetryAfter deadlines no longer panic or release the
+  penalty early; the timer rechecks without shortening the penalty.
+
 - [**BC**] Outbox rejects unrepresentable lease and retry deadlines with
   typed errors instead of substituting an immediate deadline. Exhaustive
   matches must handle the new error variants; no 1 ms lease minimum is added.

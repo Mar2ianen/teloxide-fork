@@ -12,6 +12,21 @@ pub(crate) mod classify;
 mod observability;
 mod outbox;
 mod scheduler;
+
+#[cfg(feature = "throttle")]
+pub(crate) use scheduler::saturating_add;
+
+/// Wake periodically for very distant deadlines without shortening the
+/// actual scheduler/monitor deadline. Tokio rounds timer deadlines up
+/// internally; passing the greatest representable Instant can panic.
+pub(crate) fn timer_recheck_at(
+    now: tokio::time::Instant,
+    deadline: tokio::time::Instant,
+) -> tokio::time::Instant {
+    let recheck = now.checked_add(std::time::Duration::from_secs(24 * 60 * 60));
+    recheck.map_or(deadline, |recheck| deadline.min(recheck))
+}
+
 mod types;
 
 pub use actor::{

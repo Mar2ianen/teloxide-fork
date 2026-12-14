@@ -1,264 +1,250 @@
-# HUNT H2/H3/H5/H6/H9 fix review — commit b842c616
+# Independent review — HUNT scheduler H2/H3/H5/H6/H9 (b842c616) + storage D1/D4/D5 (ca860bb1)
 
-- **Worktree / HEAD:** `teloxide-audit-wt` @ `b842c616` (base `edd60943`).
-- **Context:** `HUNT-scheduler-ownership.md` §H2/H3/H5/H6/H9 (scheduler
-  reservation ownership invariants); the commit also carries the D6
-  "process-global → per-instance" wording correction in
-  `teloxide-storage`, spot-checked below.
-- **Method:** adversarial read of `git show b842c616` against the current
-  `crates/teloxide-core/src/outbound/scheduler.rs`, fresh test/clippy runs,
-  one raw-first mutant probe for H3 (see Test runs), and three temporary
-  probe tests for the H2-promoted and H5 edges (removed after running;
-  probe results cited as findings). `TMPDIR=$PWD/target/tmp` throughout.
-  This review made no production source edits (mutant/probes restored;
-  `scheduler.rs` sha256
-  `92d87f2739fccf21c50e2fc316461dc0e7214755bb802e9f20f50301f0a4cfc1`
-  verified identical before and after every probe).
+Scope reviewed adversarially: `b842c616` ("fix(outbound): hunt H2/H3/H5/H6/H9
+ownership invariants + D6 wording correction") and `ca860bb1`
+("fix(storage): hunt D1/D4/D5") against
+`docs/audit/batches/HUNT-scheduler-ownership.md` and
+`docs/audit/batches/HUNT-storage-conformance.md`. `git show` of both
+commits inspected in full; findings below are from fresh code inspection,
+test/clippy runs, and the two mutant probes executed for this review.
+Note on provenance: during this review a scheduler-only version of this
+same review was committed as `69d1a9af`; this document supersedes/extends
+it to cover `ca860bb1` as tasked, and carries over its two probe-verified
+scheduler edges (H2 legacy-duplicate, H5 supersede lifecycle) with
+attribution where cited.
 
 ## Verdict
 
 accept-with-notes
 
-All five fixes close their findings as scoped, and the full scheduler
-suite (135 passed / 2 ignored, including the ported backlink-cancel tests
-and the bounded-model / wide randomized oracles) is green on a fresh run
-with clippy `-D warnings` clean. The H3 pin is genuinely load-bearing:
-the raw-first mutant fails it. Notes, none blocking: (1) the H2 dedup
-deliberately does not cover the promoted insert, so a pre-existing
-(legacy/manufactured) duplicate lane entry survives a promotion cycle —
-it does not grow or crash (probe-verified); in a clean post-fix state no
-path creates the duplicate the promoted branch would need to fear.
-(2) H5's stale increment fires spuriously on the coalesce-supersede path
-(the old lane head is removed before its successor is inserted, so the
-lane momentarily reads as last-live-dead); compaction retains live refs
-and resets the counter, so the effect is bounded accounting noise only.
+All nine tasked checks hold on the reviewed code: the four scheduler
+invariants are restored by the mechanisms claimed, the three storage
+convergences are achieved by aligning InMem/SQL helpers to the SQL-family
+semantics (not by weakening them), both mutants are killed by their pins,
+and the required suites and clippy gates are green. One non-blocking
+residual is recorded under Findings (H5 stale over-count on the
+coalesce-supersede timing path; compaction accounting only, no grant
+correctness impact), plus minor coverage notes. Nothing found warrants
+reject.
 
 ## Findings
 
-### H2 — Reserved-arm dedup: correct; promoted path safe, legacy duplicate preserved not grown
+### Scheduler (b842c616)
 
-`scheduler.rs:1881-1924` (Reserved arm). The non-promoted branch now
-pushes the reference only if `!reservation.queue.contains(&reference)`
-(`:1913-1919`), so enqueueing to an already-parked lane (which re-pushes
-the lane candidate via `push_lane_head_candidate`) can no longer create
-a second `Lane` entry. Membership stays at the lane's original FIFO
-position, which is the correct semantics (the entry already represents
-the lane). The scan applies to `Job` refs too; the existing Job-only
-`parked_in` assignment (`:1920-1924`) is unchanged and idempotent.
+1. **H2 — Reserved-arm dedup (confirmed).** In the non-promoted Reserved
+   branch the push is now gated on
+   `!reservation.queue.contains(&reference)`
+   (`scheduler.rs:1913-1919`), so the enqueue-to-parked-lane path
+   (`enqueue` → `push_lane_head_candidate` at `:769` re-pushing the lane
+   head while its `Lane` ref is already queued) can no longer create a
+   second `Lane(L)` entry — the exact H2 trace. The promoted branch
+   (`:1888-1912`) inserts unconditionally, and that is safe: the element
+   was just removed by `promote_reservations` (`pop_front` at `:1561`,
+   after draining dead fronts), and post-fix no second identical ref can
+   exist in the same queue for it to duplicate. The `parked_in` set for
+   `Job` refs (`:1920-1924`) is unchanged. Pin
+   `enqueue_to_parked_lane_does_not_duplicate_queue_entry` asserts count
+   == 1. The `contains` scan is O(queue) per re-park, the same order as
+   the promoted-insert position search already present; not a defect.
+   Legacy edge (probe-verified in the `69d1a9af` scheduler-only review):
+   a manufactured pre-fix duplicate `[Lane, Lane]` survives a promotion
+   cycle preserved-not-grown (count stays 2, no panic, competitor grant
+   unaffected) — the promoted branch neither heals nor grows it; runtime
+   state cannot acquire such a duplicate post-fix, and the only other
+   queue-insertion sites are this arm, reservation removal
+   (`release_reservation`), and recompute (pop-only).
 
-The promoted branch (`:1888-1912`) is intentionally untouched. Audit of
-the invariant: `promote_reservations` pops exactly one occurrence from
-the queue front (`:1561`), so re-inserting on re-park restores the same
-count. A duplicate at insert time would require a second occurrence
-already in the queue; post-fix, the only queue-insertion sites are this
-arm's two branches, `release_reservation` (removes the whole
-reservation), and recompute (pops, does not insert) — and a same-pass
-re-pop of the same lane after its promoted re-park would need a
-candidate re-push mechanism, all of which either require the
-reservation's destruction (empty new queue) or cannot fire inside
-`grant_ready` (no enqueue interleave in the synchronous pass).
+2. **H3 — `reference_weight` first LIVE lane pending (confirmed, mutant
+   killed).** The `Lane` arm (`:2741-2744`) now resolves
+   `pending.iter().find_map(|&(_, id)| jobs.get(&id))` instead of
+   `pending.first()`, mirroring `push_lane_head_candidate`/
+   `promote_reservations`. Both consumers benefit: refund recompute
+   (`:1383`) and grant-time rearm (`:1635`). Mutant verification: reverting
+   the arm to raw `pending.first()` makes
+   `refund_recompute_wakes_live_lane_successor_behind_dead_head` FAIL
+   (asserts `next_deadline == Immediate`, mutant yields the stale `At(...)`
+   expiry — the precise H3 symptom). File restored byte-identical
+   (sha256 below).
 
-Probe (temporary test, removed): manufactured a legacy duplicate
-(queue `[Lane, Lane]`), advanced past expiry with a CRITICAL competitor
-granting first so the lane re-parks via the promoted branch. Result:
-no panic, competitor granted, lane count stayed **2** — preserved, not
-grown to 3. So the promoted path does not break on legacy duplicates;
-it also does not heal them (an extra entry can cost one extra promotion
-cycle per expiry while the reservation lives). Note only: scheduler
-state is runtime state, so a "legacy duplicate" can only exist if
-created live; post-fix creation paths are closed as argued above. A
-future `contains` guard on the promoted insert would heal even that,
-at the cost of the priority-position reinsert semantics — not required.
+3. **H5 — stale increment only when no live lane successor remains
+   (confirmed for the tasked path; see residual note).**
+   `remove_waiting` (`:953-964`) computes `lane_has_live` over pending
+   entries with `id != job && jobs.contains_key(&id)` — excluding the
+   dying job, which is still in `jobs` at that point (removed at `:976`) —
+   and only then increments `stale` on each reservation whose queue
+   contains `CandidateRef::Lane(lane_key)`. With a live pending successor
+   the increment is skipped entirely; with the last live job gone it
+   fires once per containing reservation. Double-cancel cannot
+   double-count (`remove_waiting` early-returns when the job is absent,
+   `:934`). Pin `cancelled_last_lane_job_counts_reservation_stale`
+   covers the last-job case.
+   - *Residual (non-blocking, compaction accounting only):* on the
+     coalesce-supersede path, `remove_waiting(old)` runs at `:698` before
+     the replacement is inserted (`:731-754`), so a sole pending lane head
+     being superseded transiently looks like "last live job" and the Lane
+     entry — which the replacement immediately inherits and re-represents
+     — gets a stale increment it did not earn. The same approximation
+     applies to cancel-then-reenqueue revival of a lane ref. Impact is
+     bounded to the `stale` counter: `compact_reservations_if_needed`
+     retains live refs and resets the counter (`:1942-1952`), the queue
+     length itself stays deduped by H2, and no grant/wake semantics are
+     affected. Worth a follow-up tightening only if stale-counter exactness
+     is ever made load-bearing. Probe-verified lifecycle (scheduler-only
+     review at `69d1a9af`): one-entry queue, stale `0 → 1` after the
+     superseding enqueue, `1 → 0` after the next `grant_ready` compaction;
+     with a longer queue the spurious `1` can linger until compaction
+     triggers, at worst eating one legitimate stale count via a later
+     dead-front `saturating_sub` (`:1375`, `:1559`) until expiry drains.
+   - Coverage note: no pin asserts the live-successor no-increment half;
+     verified here by inspection of `:954-956`.
 
-Pin `enqueue_to_parked_lane_does_not_duplicate_queue_entry` (`:7204`)
-covers the enqueue cycle directly. PASS in suite.
+4. **H6 — `rearm_reference` Lane arm clears the head backlink
+   (confirmed).** The Lane arm (`:2513-2532`) now resolves the first live
+   pending job (`pending.iter().find_map(... jobs.contains_key ...)`) and
+   sets `reservation_owner = None`, mirroring the Job arm (`:2505-2511`),
+   before clearing `in_blocked_heap` and re-pushing the lane head. This
+   closes the `set_limits`/`set_class_limits` wholesale-reservations-drop
+   divergence (`rearm_blocked_and_parked`, `:2486-2499`). The clearance is
+   idempotent if a lane appears in both the blocked heap and a queue.
+   Pin `set_limits_clears_lane_head_reservation_owner_backlink` asserts
+   the backlink is `Some(Global)` before and `None` after.
 
-### H3 — `reference_weight` resolves first LIVE lane job: correct, mutant killed
+5. **H9 — recompute pops the successor and pushes it as candidate
+   (confirmed).** In `recompute_ownerless_reservation_after_refund`, after
+   the forward assignment the successor is removed from the queue
+   (`pop_front` at `:1411`, `debug_assert_eq!(popped, Some(head_ref))` —
+   sound because `head_ref` is the live front selected at `:1368-1378`
+   and nothing mutates the queue in between) and `parked_in` is cleared
+   for the head job (`:1437`, relevant to `Job` fronts; lane heads never
+   carry it), then `push_reference(head_ref, now)` (`:1440`) makes the new
+   owner a candidate, restoring the grant-pass model (owner never also
+   queued). If `earliest_for` is `None` the early return at `:1422-1424`
+   precedes both the pop and the push, so the never-fits corner keeps the
+   old queued state — no divergence. Cancelling the successor afterwards
+   releases the hold via `remove_waiting`'s owner branch without
+   self-waking through `release_reservation`'s queue iteration
+   (`:908-917`), because the dying ref is no longer in that queue and
+   `parked_in == None` also suppresses a bogus stale increment. Existing
+   pins `refund_lane_successor_owner_backlink_releases_on_cancel` (lane)
+   and the Job-successor cancel assertions around `:7195-7200`, plus the
+   new queue-pop asserts in the recompute test (`:7068-7074`), all pass;
+   the bounded safety/liveness model enumerations and wide randomized
+   liveness oracle are green in the full scheduler run (Test runs).
 
-`scheduler.rs:2738-2744`: the Lane arm now uses
-`pending.iter().find_map(|&(_, job_id)| jobs.get(&job_id))` instead of
-`pending.first()`, mirroring `push_lane_head_candidate`'s dead-head
-drain. Both consumers benefit: refund recompute (`:1383`) and
-`rearm_reservations` (`:1635`), matching the H3 trace (dead head Y,
-live successor Z).
+6. **D6 wording (part of b842c616, confirmed).** The storage-side hunks of
+   `b842c616` are comment-only (`v2.rs` helper doc, `sqlite_v2.rs`,
+   `postgres_v2.rs`, `turso_v2.rs`, `docs/audit/defects.md`): "process-global
+   counter" corrected to per-opened-instance semantics, with the
+   cross-instance rollback-reissue residual documented in `defects.md`.
+   No fencing logic changed in this commit. Wording now matches the
+   `draw_tx_fencing` implementation reviewed previously.
 
-Mutant probe: reverted the arm to raw `pending.first()` (sha256 logged
-to `target/tmp/h23569-pre-mutant.sha256` before the write) and ran the
-pin — **FAILED** as required: `next_deadline` returned `At(stale
-expiry)` instead of `Immediate` at `scheduler.rs:7288`, i.e. the live
-successor would wait for the stale reservation expiry. Restored via
-`git checkout`; sha256 identical to pre-mutant
-(`92d87f27…cfc1`). Pin
-`refund_recompute_wakes_live_lane_successor_behind_dead_head` (`:7243`)
-preserved PASS.
+### Storage (ca860bb1)
 
-### H5 — `remove_waiting` stale accounting for lane refs: correct on the pinned paths; supersede transient noted
+7. **D1 — InMem release tombstone (confirmed).** `InMemLease` gains
+   `released: bool` (`v2.rs:651-659`, `#[derive(Clone)]` so snapshot clone
+   at `begin()` `:1084` and commit swap `:1105` carry it unchanged; the
+   only constructor is `mem_acquire` `:795`, initialized `false`).
+   `mem_release` (`:812-823`) now keeps the row and sets `released = true`
+   on fencing match instead of deleting it: repeat release of an unfenced
+   token returns `true` forever (SQL `deadline=0` parity), the stale token
+   after reacquisition returns `false` (fencing overwritten by the
+   monotonic per-instance counter in `mem_acquire` `:793`), `mem_renew`
+   rejects released rows (`!current.released`, `:803`), and `mem_acquire`
+   treats a released tombstone as free (`:790`). Tx paths reuse the same
+   `mem_*` functions on the snapshot map (`:1284/1305/1321`), so in-tx
+   release/renew/acquire inherit the semantics and rollback discards the
+   snapshot tombstone consistently. Expired-but-not-reacquired release
+   still returns `true` (fencing match, no deadline check), matching the
+   trait and the SQL family; forged-token release on a never-leased key
+   still returns `false` (no row). Pin
+   `double_release_matches_sql_family_semantics` asserts
+   release→true, repeat→true, stale-after-reacquire→false, new→true.
+   Coverage note: "renew after release = false" and the numeric fencing
+   increase are enforced by the guards above but not asserted by this pin;
+   verified by inspection.
 
-`scheduler.rs:950-964`: when a laned job dies, the code checks whether
-any *other* pending job of the lane is still in `jobs`
-(`id != job && jobs.contains_key(&id)`, evaluated before `jobs.remove`
-at `:976`, so the dying job is correctly still present but excluded).
-Only when no live successor remains does it `saturating_add(1)` to
-`stale` of every reservation whose queue contains the `Lane` ref.
-Checks:
+8. **D4 — `deadline_unix_ms` ceil, ZERO stays now (confirmed, mutant
+   killed).** The helper (`v2.rs:66-76`) adds 1 ms iff
+   `subsec_nanos` is not a multiple of 1_000_000: 500 µs → now+1 (strictly
+   after floored now, never born expired), exact-ms TTLs unchanged,
+   `ZERO` → +0 = floored now. `u128` arithmetic cannot overflow for any
+   `Duration`, and the `i64::try_from` + `checked_add` bounds still reject
+   unrepresentable results before any write (all SQL/Redis acquire/renew
+   paths and `checked_instant_deadline` funnel through this helper, so the
+   fix is uniform). Stored deadlines can now lead the true `Instant`
+   deadline by <1 ms for sub-ms remainders — the intended ceil trade-off,
+   and `Lease::expires_at()` full-precision reporting is untouched. The
+   pin `deadline_unix_ms_rounds_submillisecond_up` is deterministic
+   (`d > before` is guaranteed by construction, zero is bracketed).
+   Mutant verification: removing the `+1` (floor) makes the pin FAIL with
+   `deadline == floored now` printed in the assertion. File restored
+   byte-identical (sha256 below). (The previously flaky timing-based
+   integration variant is gone; only this deterministic pin remains.)
 
-- Live successor present → no increment. Probe-verified (temporary
-  test): cancel parked lane head A with B pending behind it → `stale`
-  stays 0 and the `Lane` entry remains (it now represents B). The
-  Job-only `parked_in` branch (`:945-949`) cannot double-count lane
-  jobs (laned candidates are always parked via `Lane` refs,
-  `reference_of` `:2050-2056`, so `parked_in` is never set for them).
-- Last live job dies → increment fires; pin
-  `cancelled_last_lane_job_counts_reservation_stale` (`:7292`) PASS.
-  A missing `LaneState` also reads as no-live (`is_some_and` false) and
-  increments — correct for a dead queue entry.
-- Double-removal cannot double-count: a second `remove_waiting` for
-  the same job returns at the `jobs.get` guard (`:934`) before the H5
-  block.
-- `saturating_add` used here (vs `+= 1` in the pre-existing Job branch
-  at `:947`); harmless inconsistency.
-- Cost: the all-reservations scan runs only when the lane's last live
-  job dies; bounded by live reservation count.
+9. **D5 — uniform ms-representability bound in `validate_instant_ttl`
+   (confirmed, both call sites, before mutation).**
+   `validate_instant_ttl` (`v2.rs:232-248`) now rejects TTLs whose floored
+   ms count overflows `i64` or whose now+ttl_ms overflows, before the
+   existing `Instant::checked_add` check — the same bound as
+   `deadline_unix_ms`. InMem autocommit: `acquire` validates at `:1010`
+   before lock/`mem_acquire`, `renew` at `:1028` before lock/`mem_renew`.
+   InMem tx: `acquire` validates at `:1276` and `renew` at `:1297`, both
+   before the snapshot upgrade/lock and any `mem_*` mutation (only
+   downgrade/clone of handles precedes them). A rejected absurd TTL
+   therefore mutates nothing on either path, on either impl.
+   Pin `absurd_ttl_rejected_like_sql_family` asserts `Unsupported` for
+   `Duration::from_secs(10^16)`. Minor asymmetry noted and dismissed:
+   `validate_instant_ttl` floors the ms count while `deadline_unix_ms`
+   ceils, so they could disagree only for a TTL within 1 ms of the
+   ~292-million-year `i64` boundary; immaterial.
 
-Note (non-blocking): on the coalesce-supersede path the superseded lane
-head is removed *before* the replacement is inserted (enqueue supersede
-calls `remove_waiting` first), so the H5 check observes "no live
-pending" and increments stale for an entry that, moments later,
-represents the live replacement. Probe-verified lifecycle in a
-one-entry queue: stale `0 → 1` after the superseding enqueue, then
-`1 → 0` after the next `grant_ready` (`compact_reservations_if_needed`,
-`scheduler.rs:1943-1951`, retains alive refs and resets). With a longer
-queue the spurious `1` can linger until compaction triggers or a
-dead-front drain's `saturating_sub(1)` (`:1375`, `:1559`) consumes it —
-worst case one legitimate stale count is eaten and compaction is
-delayed by one entry until expiry drains dead fronts anyway. No grant
-decision reads `stale` except compaction (which only retains live
-refs), so this is accounting noise, not a correctness defect. Related
-legacy-only corner: with a manufactured multi-duplicate lane entry the
-`contains`-based increment counts 1 per reservation regardless of
-duplicate multiplicity; expiry front-drain still reclaims the entries.
+### Mutant / restore evidence
 
-### H6 — `rearm_reference` Lane arm clears head backlink: correct, symmetric
+Pre-mutant sha256 (backups in `target/tmp/scheduler.rs.bak`,
+`target/tmp/v2.rs.bak`):
 
-`scheduler.rs:2513-2532`: the Lane arm now resolves the first live
-pending job (`find_map` over `jobs.contains_key`) and clears its
-`reservation_owner`, mirroring the Job arm (`:2506-2511`) which clears
-`in_blocked_heap`/`parked_in`/`reservation_owner`. The remaining
-asymmetry is inert: laned jobs never carry `parked_in` (Job-ref-only
-assignment, `:1920-1924`), and the lane-level `in_blocked_heap` flag is
-cleared in the Lane arm as before (`:2528-2530`).
+```
+92d87f2739fccf21c50e2fc316461dc0e7214755bb802e9f20f50301f0a4cfc1  crates/teloxide-core/src/outbound/scheduler.rs
+ab10dc2f938086ca3db23e55c107404bd58fd99852c442d3a5c8bf7f4744a7d5  crates/teloxide-storage/src/v2.rs
+```
 
-First-live-only clearing is sufficient: every assignment site writes
-the backlink on the then-current first-live head (Blocked arm sets
-`candidate.job`, and `pop_candidate` drains dead lane heads before a
-candidate surfaces, `:1992-1999`; grant transfer and recompute resolve
-first-live explicitly), and head changes that could orphan a carrier
-either grant it (struct discarded, transfer to successor), cancel/
-supersede it (`remove_waiting` releases the reservation via the
-backlink itself, `:965-974`), or steal ownership (displaced-owner clear
-at `:1840-1862`). No construction found where a live non-head job
-carries a stale `reservation_owner` that `set_limits` must clear.
-Pin `set_limits_clears_lane_head_reservation_owner_backlink` (`:7324`)
-covers the blocked-lane-owner case via `set_limits` (same helper backs
-`set_class_limits`). PASS.
-
-### H9 — Recompute pops successor and pushes it as candidate: correct; cancel-after-recompute releases via backlink
-
-`scheduler.rs:1403-1440`. When the recompute assigns the queue-front
-successor as owner, it now `pop_front`s that entry (with
-`debug_assert_eq!(popped, Some(head_ref))`, `:1411-1412`), sets the
-head job's `reservation_owner` and clears `parked_in` (`:1434-1439`),
-and `push_reference(head_ref, now)` (`:1440`, i.e.
-`push_job_candidate`/`push_lane_head_candidate`) — all gated on the
-forward assignment having succeeded (`assigned_owner`, `:1422-1424`),
-so the never-fits corner (`earliest_for == None`) still assigns
-nothing, clears nothing, pushes nothing.
-
-- Owner-not-queued now matches the grant-pass model (Blocked owner is
-  never in the queue; `:2063-2065` documents the same rule for
-  `reservation_window`). Cancelling the successor after recompute goes
-  through the `reservation_owner` branch of `remove_waiting`
-  (`:965-974`) → `release_reservation`, whose queue iteration
-  (`:908-917`) no longer contains the dying job — the self-wake is
-  gone structurally, not just for the Job case: for a Lane successor
-  the popped ref is `Lane(lane)`, and the head job's (always-`None`)
-  `parked_in` clear is a no-op.
-- The popped entry was live, so no `stale` decrement is owed
-  (stale counts dead entries); jobs queued behind the successor remain
-  parked and are woken by the eventual release, and
-  `rearm_reservations` after a successor grant now paces from the new
-  front instead of the just-granted successor — strictly more correct.
-- If the pushed successor cannot grant immediately it re-blocks on the
-  same window: `release_previous_reservation_if_changed` early-returns
-  for same-window (`:1749-1751`), backlink already set, so the H1
-  belt-and-braces path is not needed. If it re-blocks on a *different*
-  window, the old reservation is released and its queue woken, with
-  the successor (no longer queued) not self-woken.
-- The `debug_assert_eq` cannot fire spuriously: between reading the
-  front (`:1377`) and popping (`:1411`) nothing mutates the reservation
-  (`earliest_for` borrows only window sets; scheduler is
-  single-threaded, no reentrancy).
-- Delayed lane successor edge checked: a queued lane head cannot be
-  delayed at queue time, and even a supersede-delayed successor is
-  represented by the delayed heap's own promotion
-  (`promote_delayed` → `push_lane_head_candidate`), so the early
-  return inside `push_lane_head_candidate` for a delayed head loses no
-  wakeup; `next_deadline` still sees both the delayed node and the
-  reservation `until`.
-
-Pins/evidence: the recompute test gained queue-absence + owner asserts
-(`:7068-7074`); the two ported cancel-after-recompute tests
-(`refund_successor_owner_backlink_releases_on_cancel` `:7078` Job form,
-`refund_lane_successor_owner_backlink_releases_on_cancel` `:7362` Lane
-form) pass unchanged; the bounded safety model
-(`bounded_safety_liveness_full_alphabet` `:7525`), wide randomized
-liveness oracle (`randomized_liveness_no_lost_wakeup_wide_subspace`
-`:7428`) and the hot-latest-wins parked-queue bound
-(`hot_latest_wins_under_reservation_keeps_parked_queue_bounded`
-`:5417`) all pass in the fresh full run — the queue-pop does not break
-the grant-pass pacing those oracles model.
-
-### D6 wording correction (same commit, spot-check)
-
-Storage diffs are comment-only (`process-global` → `per-instance` in
-`sqlite_v2.rs`/`turso_v2.rs`/`postgres_v2.rs`/`v2.rs`, plus the
-`defects.md` HUNT-D6 row). Verified against code: each backend
-constructs `fencing_counter: Arc::new(AtomicU64::new(0))` per opened
-storage (`sqlite_v2.rs:90`, `turso_v2.rs:78`, `postgres_v2.rs:81`) and
-clones the `Arc` into tx handles, so "per-instance, shared by handles
-from the same open; cross-instance reissue after another instance's
-rollback remains a narrower residual" is accurate. No behavior change
-in this commit; not re-run here (storage suite evidence belongs to the
-D6 review).
+- H3 raw-first mutant (`pending.first()` restored in `reference_weight`):
+  `refund_recompute_wakes_live_lane_successor_behind_dead_head` FAILED at
+  the `next_deadline == Immediate` assertion (got stale `At(...)`). Restored
+  from backup; sha256 identical to pre-mutant, `git diff` empty.
+- D4 floor mutant (ceil `+1` removed in `deadline_unix_ms`):
+  `deadline_unix_ms_rounds_submillisecond_up` FAILED ("deadline … must
+  exceed floored now", equal values). Restored from backup; sha256
+  identical to pre-mutant, `git diff` empty.
+- Post-restore re-runs of all new pins green (see Test runs). The only
+  untracked path in the worktree is the pre-existing
+  `scripts/audit_inventory.py`, not created by this review.
 
 ## Test runs
 
-All with `TMPDIR=$PWD/target/tmp` in the worktree at `b842c616`:
+All runs in `/home/chechulin/Projects/teloxide-audit-wt`, with
+`TMPDIR=$PWD/target/tmp` (worktree HEAD advanced during review with
+unrelated docs/D2-D3/storage-wording commits; the reviewed
+scheduler/storage sources were sha256-verified unchanged by this review's
+mutant restore, and `git status` at finish shows no `src/` modification).
 
-- `cargo test -p teloxide-core --lib outbound::scheduler` — **PASS**,
-  135 passed / 0 failed / 2 ignored (697 filtered out), fresh run after
-  probe restoration. Includes the four new pins
-  (`enqueue_to_parked_lane_does_not_duplicate_queue_entry`,
-  `refund_recompute_wakes_live_lane_successor_behind_dead_head`,
-  `cancelled_last_lane_job_counts_reservation_stale`,
-  `set_limits_clears_lane_head_reservation_owner_backlink`), the H9
-  queue-pop asserts in `refund_recomputes_ownerless_global_reservation_from_present_set`,
-  both ported successor-cancel tests, and the safety/wide oracles named
-  under H9.
-- `cargo clippy -p teloxide-core --lib -- -D warnings` — **PASS**
-  (no warnings).
-- `cargo clippy -p teloxide-core --lib --all-features -- -D warnings`
-  — **PASS** (no warnings).
-- H3 mutant (raw `pending.first()` restored over the live resolution;
-  read-before-write sha256 in `target/tmp/h23569-pre-mutant.sha256`):
-  `refund_recompute_wakes_live_lane_successor_behind_dead_head`
-  **FAILED** as required (`next_deadline` `At(…)` vs expected
-  `Immediate`, `scheduler.rs:7288`); file restored byte-identical,
-  sha256 `92d87f27…cfc1` verified pre/post.
-- Temporary probes (added, run, removed; `scheduler.rs` restored and
-  sha-verified, no production edits remain): H2-promoted legacy
-  duplicate preserved at count 2, no panic, competitor grant unaffected;
-  H5 live-successor cancel leaves `stale == 0` with the `Lane` entry
-  retained; H5 supersede lifecycle stale `0 → 1 → 0` (see H5 note).
+| Command | Result |
+|---|---|
+| `cargo test -p teloxide-core --lib outbound::scheduler` | PASS — 135 passed, 0 failed, 2 ignored (includes H2/H3/H5/H6/H9 pins, bounded model enumerations, randomized wide liveness) |
+| `cargo test -p teloxide-storage --features sqlite-storage-nativetls,turso-storage,postgres-storage-nativetls --lib` | PASS — 50 passed, 0 failed, 2 ignored |
+| `cargo clippy -p teloxide-core --lib --all-features -- -D warnings` | PASS |
+| `cargo clippy -p teloxide-storage --lib --features sqlite-storage-nativetls,turso-storage,postgres-storage-nativetls -- -D warnings` | PASS |
+| H3 mutant: `cargo test -p teloxide-core --lib outbound::scheduler::tests::refund_recompute_wakes_live_lane_successor_behind_dead_head` | FAIL as expected (pin kills raw-first mutant); restored sha256-identical, pin PASS again |
+| D4 mutant: `cargo test -p teloxide-storage --features sqlite-storage-nativetls,turso-storage,postgres-storage-nativetls --lib deadline_unix_ms_rounds_submillisecond_up` | FAIL as expected (pin kills floor mutant, deadline == floored now); restored sha256-identical, pin PASS again |
+| Post-restore targeted pins (scheduler H2/H3/H5/H6 + lane-cancel; storage D1/D4/D5) | PASS (scheduler filter re-ran 135/135; storage 3/3) |
 
-accept-with-notes
+Notes: storage count at this HEAD is 50 (the `ca860bb1` commit message's
+"46" predates subsequent pins already in-tree; the observed run is green
+either way). No Redis/PostgreSQL live servers exist in this environment;
+PG paths are compile-verified through the feature build above, consistent
+with the commits' own claims. No production source was modified by this
+review (mutants applied only transiently and restored byte-identical,
+verified by sha256 and empty `git diff` for `src/`).
+
+Verdict: **accept-with-notes**.

@@ -865,7 +865,9 @@ impl InMemKvStorage {
                     leases: HashMap::new(),
                     generation: 0,
                 }),
-                next_fencing: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+                // Audit hunt D2: seed at 1 so the first-ever lease has
+                // fencing 1 like every other backend (was 0 here).
+                next_fencing: Arc::new(std::sync::atomic::AtomicU64::new(1)),
             }),
         }
     }
@@ -1482,6 +1484,19 @@ mod tests {
         let second = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().unwrap();
         assert!(second.fencing_token() > first.fencing_token());
         assert!(storage.release(&second).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn first_fencing_token_is_one_like_other_backends() {
+        // Audit hunt D2: InMem seeded its fencing counter at 0, so the
+        // first-ever lease carried token 0 while SQL/Redis mint 1.
+        let storage = InMemKvStorage::new();
+        let lease = storage
+            .acquire(key("jobs", "job-first-token"), Duration::from_secs(5))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(lease.fencing_token(), 1);
     }
 
     #[tokio::test]

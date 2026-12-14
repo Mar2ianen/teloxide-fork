@@ -84,7 +84,9 @@ return 0
 ";
 
 const LUA_RELEASE: &str = r"
-local fencing = tonumber(redis.call('HGET', KEYS[1], 'fencing') or '0')
+local stored = redis.call('HGET', KEYS[1], 'fencing')
+if not stored then return 0 end
+local fencing = tonumber(stored)
 if fencing == tonumber(ARGV[1]) then
   redis.call('HSET', KEYS[1], 'deadline', 0)
   return 1

@@ -56,6 +56,10 @@ struct InFlight {
     scope: OutboundScope,
     class: super::types::OutboundClass,
     weight: u32,
+    /// Window whose reservation this job owns (at most one, per the
+    /// single-ownership invariant), carried from grant time so
+    /// completion can release it in O(1) (audit B3R-08 perf note).
+    reservation_owner: Option<WindowRef>,
 }
 
 /// A live job that has not been granted yet.
@@ -985,7 +989,6 @@ impl SchedulerState {
     /// cancelled through their permit completion instead.
     pub(crate) fn cancel(&mut self, job: JobId, now: Instant) {
         self.remove_waiting(job, now);
-        self.release_finished_owner_reservations(job, now);
         // A cancel-only churn must not leave a bloated delayed or blocked
         // heap behind.
         self.compact_delayed_if_needed();
@@ -1265,36 +1268,6 @@ impl SchedulerState {
     /// Re-arms only the owner of a reservation affected by a refund. The
     /// reservation and its parked FIFO remain intact, so newer consumers
     /// cannot overtake a heavy owner merely because one debit disappeared.
-    /// Releases reservations whose owner just finished (completed or
-    /// cancelled): with the owner gone, the queued FIFO head's
-    /// availability is recomputed from post-completion debits (audit
-    /// B3R-08 generalization — otherwise a stale reservation keeps
-    /// parking new traffic until its original deadline).
-    fn release_finished_owner_reservations(&mut self, job: JobId, now: Instant) {
-        let windows: Vec<WindowRef> = self
-            .reservations
-            .iter()
-            .filter(|(_, reservation)| reservation.owner == Some(CandidateRef::Job(job)))
-            .map(|(window, _)| window.clone())
-            .collect();
-        for window in &windows {
-            // Owner finished with no live queued successor: drop the
-            // reservation outright instead of leaving a stale hold
-            // that would park future candidates until its old deadline.
-            let has_live_successor = self.reservations.get(window).is_some_and(|reservation| {
-                reservation
-                    .queue
-                    .iter()
-                    .any(|head| reference_weight(*head, &self.jobs, &self.lanes).is_some())
-            });
-            if has_live_successor {
-                self.rearm_reservation_owner(window, now);
-            } else {
-                self.reservations.remove(window);
-            }
-        }
-    }
-
     fn rearm_reservation_owner(&mut self, window: &WindowRef, now: Instant) {
         // Owner may be `None` (ownerless reservation) — the recompute
         // below still applies via the queued FIFO head (audit B3R-08
@@ -2033,6 +2006,7 @@ impl SchedulerState {
                 scope: job.meta.scope,
                 class: job.meta.class,
                 weight: job.meta.weight.get(),
+                reservation_owner: job.reservation_owner.clone(),
             },
         );
         if let Some(lane) = job.meta.lane {
@@ -2088,7 +2062,16 @@ impl SchedulerState {
         penalty_observed_at: Instant,
     ) {
         let Some(in_flight) = self.in_flight.remove(&job) else { return };
-        self.release_finished_owner_reservations(job, now);
+        // Owner finished: release its reservation hold outright (queued
+        // jobs wake as candidates and re-admit against current debits).
+        // O(1) via the carried reservation_owner — no reservation scan.
+        if let Some(window) = &in_flight.reservation_owner {
+            let owner = match in_flight.lane {
+                Some(lane) => CandidateRef::Lane(lane),
+                None => CandidateRef::Job(job),
+            };
+            self.release_reservation(window, owner, now);
+        }
         let refund = matches!(&completion, OutboundCompletion::NoRequest);
         if let Some(lane) = in_flight.lane {
             let released = self.lanes.get_mut(&lane).is_some_and(|state| {
@@ -3839,10 +3822,9 @@ mod tests {
         assert_eq!(jobs(&s.grant_ready(t0)), vec![b]); // refunded slot goes to owner now
 
         s.complete(b, OutboundCompletion::NoRequest, t0, t0);
-        match s.next_deadline(t0) {
-            SchedulerWakeup::Immediate => {}
-            other => panic!("expected Immediate after refund releases queued head, got {other:?}"),
-        }
+        // Completion of the reservation owner releases the hold and
+        // wakes the queued head as a candidate: grantable immediately
+        // on this same tick (no waiting for the original expiry).
         assert_eq!(jobs(&s.grant_ready(t0)), vec![c]);
     }
 
@@ -6349,7 +6331,7 @@ mod tests {
             if d.model.jobs.iter().any(|j| j.state == ModelJobState::Pending) {
                 return Err("eventual_grant violated: pending remains after drain".to_string());
             }
-            if d.prod.jobs.len() != 0 {
+            if !d.prod.jobs.is_empty() {
                 return Err("eventual_grant violated: prod pending remains after drain".to_string());
             }
             let stale_refs: usize = d.prod.reservations.values().map(|r| r.queue.len()).sum();

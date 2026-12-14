@@ -206,15 +206,15 @@ B1–B9 is in progress.
 | B4-D04 | medium | B4 | serde_multipart/mod.rs:33-47; requests/multipart_payload.rs:15-117 | Collected attachments never cross-checked against serialized attach:// ids | open |
 | B4-D05 | medium | B4 | ron_check.rs:414-440,722-739; rust_types_check_codegen.rs:1559-1669 | Schema-checker blind spots pinned as passing tests (enums/ranges/bool/union unchecked) | open |
 | B4-D06 | low | B4 | schema_overrides.json patch_ty vs patch.rs:264-320 | patch_ty table duplicated; JSON copy provenance-only, no equivalence test | open |
-| B4-D07 | low | B4 | payloads/codegen.rs:1519-1545; rustfmt.toml | Determinism rides on rustfmt masking HashSet iteration order | open |
+| B4-D07 | low | B4 | payloads/codegen.rs:1519-1545; rustfmt.toml | Determinism rides on rustfmt masking HashSet iteration order — **FIXED in ad55d79e (review pending)** | fixed (review pending) |
 | B4-D08 | low | B4 | codegen.rs:72 | TELOXIDE_CODEGEN_WRITE=0 also enables write mode (presence check)  — **FIXED in ded66d59 (exact value "1" required)** | fixed (review pending) |
 | B4-D09 | low | B4 | codegen.rs:146-166; local_macros.rs:2170-2177 | min_prefix panics on prefix-related param names; to_uppercase panics on empty  — **FIXED in ded66d59 (shorter-string return + unit tests)** | fixed (review pending) |
-| B4-D10 | low | B4 | schema_from_ir.rs:49-71,280-440 | Silent fallbacks in IR lowering ("?" defaults) discard malformed-input errors | open |
+| B4-D10 | low | B4 | schema_from_ir.rs:49-71,280-440 | Silent fallbacks in IR lowering ("?" defaults) discard malformed-input errors — **FIXED in ad55d79e (review pending)** | fixed (review pending) |
 | B4-D11 | low | B4 | schema_from_ir.rs; convert.rs:3-5; codegen.rs:146-149 | Dead/duplicated generator code (is_multipart_param discarded, notes/tg_categories unread, to_uppercase twice, ~100-line algorithm twice) | open |
 | B4-D12 | low | B4 | patch.rs:190-204; codegen.rs:123-135 | Doc patches fail silently on drift; opaque duplicate-marker panics; typo  — **FIXED in ded66d59 via B4R-01 (exact-match assert on Replace; patches revived)** | fixed (review pending) |
-| B4-D13 | low | B4 | types/input_file.rs:367-377,409-412,561-566; errors.rs:47-71 | IO errors become in-stream upload errors; wasm unsupported-source misclassified | open |
+| B4-D13 | low | B4 | types/input_file.rs:367-377,409-412,561-566; errors.rs:47-71 | IO errors become in-stream upload errors; wasm unsupported-source misclassified — **FIXED in ad55d79e (review pending)** | fixed (review pending) |
 | B4-D14 | low | B4 | rust_types_check_codegen.rs:1025-1162; codegen.rs:37,151-156 | Schema-check tests read files outside crate; ../../rustfmt.toml hardcode | open |
-| B4-D15 | low | B4 | docs/development/bot-api.md:7-8; tools/bot-api-dom/README.md | Stale runbook names deleted schema.ron/custom_v2.json as sources of truth | open |
+| B4-D15 | low | B4 | docs/development/bot-api.md:7-8; tools/bot-api-dom/README.md | Stale runbook names deleted schema.ron/custom_v2.json as sources of truth — **FIXED in ad55d79e (review pending)** | fixed (review pending) |
 | B1R-01 | low | B1-review | input_file.rs:600-601 (expects); max_quantity assert | Panic inventory incomplete in B1 (missed expects + undocumented assert) | open |
 | B1R-02 | low true-value / medium fabrication | B1-review | file.rs:91-97 | Second default fabrication: `FileMeta.size = u32::MAX` | open |
 | B1R-03 | low | B1-review | types (explicit-null emitters, TopicId(i32), files() Vec allocs) | Found at old base, **fixed by rebase** per reviewer — excluded | false_positive (fixed) |

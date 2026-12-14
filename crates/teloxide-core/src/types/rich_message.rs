@@ -6,6 +6,23 @@ use crate::types::{
     SwitchInlineQueryChosenChat, User, Video, Voice, WebAppInfo,
 };
 
+use super::unique_json_value::{UniqueBinaryJsonValue, UniqueJsonValue};
+
+/// Deserializes a `Value` rejecting duplicate decoded object keys
+/// (audit B1-D02), dispatching on the format's human-readability like
+/// `wire_decode::RawOrValue`. Plain `Value::deserialize` collapses
+/// duplicates last-wins before manual dispatch can see them.
+fn unique_value<'de, D>(deserializer: D) -> Result<Value, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    if deserializer.is_human_readable() {
+        UniqueJsonValue::deserialize(deserializer).map(|v| v.0)
+    } else {
+        UniqueBinaryJsonValue::deserialize(deserializer).map(|v| v.0)
+    }
+}
+
 /// A rich-formatted message returned by Telegram.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -94,7 +111,7 @@ impl<'de> Deserialize<'de> for RichText {
     where
         D: Deserializer<'de>,
     {
-        let value = Value::deserialize(deserializer)?;
+        let value = unique_value(deserializer)?;
         match value {
             Value::String(text) => Ok(Self::Text(text)),
             Value::Array(_) => {
@@ -209,7 +226,7 @@ impl<'de> Deserialize<'de> for RichTextObject {
     where
         D: Deserializer<'de>,
     {
-        let value = Value::deserialize(deserializer)?;
+        let value = unique_value(deserializer)?;
         let type_name = value
             .get("type")
             .and_then(Value::as_str)
@@ -540,7 +557,7 @@ impl<'de> Deserialize<'de> for RichBlock {
     where
         D: Deserializer<'de>,
     {
-        let value = Value::deserialize(deserializer)?;
+        let value = unique_value(deserializer)?;
         let type_name = value
             .get("type")
             .and_then(Value::as_str)
@@ -803,6 +820,18 @@ mod tests {
         let raw = serde_json::json!({"type": "future_block", "x": 1});
         let block: RichBlock = serde_json::from_value(raw.clone()).unwrap();
         assert_eq!(serde_json::to_value(block).unwrap(), raw);
+    }
+
+    #[test]
+    fn duplicate_type_keys_are_rejected() {
+        // Audit B1-D02: manual Value dispatch must not collapse
+        // duplicate "type" keys last-wins.
+        let block: Result<RichBlock, _> =
+            serde_json::from_str(r#"{"type":"paragraph","type":"divider"}"#);
+        assert!(block.is_err(), "duplicate block type must fail: {block:?}");
+        let text: Result<RichText, _> =
+            serde_json::from_str(r#"{"type":"bold","type":"italic","text":"hi"}"#);
+        assert!(text.is_err(), "duplicate text type must fail: {text:?}");
     }
 
     #[test]

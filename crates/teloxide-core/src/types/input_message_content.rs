@@ -72,7 +72,10 @@ impl<'de> Deserialize<'de> for InputMessageContent {
             where
                 A: de::MapAccess<'de>,
             {
-                use super::{unique_json_value::UniqueBinaryJsonValue, wire_decode::Key};
+                use super::{
+                    unique_json_value::{UniqueBinaryJsonValue, UniqueJsonValue},
+                    wire_decode::Key,
+                };
 
                 let mut fields = serde_json::Map::new();
                 let mut rich = None;
@@ -80,7 +83,18 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                     if key.as_str() != "rich_message" {
                         // The existing seven forms still use the same Value
                         // and legacy decoder; only Rich requires raw capture.
-                        fields.insert(key.into_owned(), map.next_value()?);
+                        // Audit B1-D02: reject duplicate keys instead of
+                        // collapsing them last-wins in the intermediate
+                        // Map, and capture values duplicate-checked.
+                        if fields.contains_key(key.as_str()) {
+                            return Err(de::Error::custom("duplicate decoded JSON object key"));
+                        }
+                        let value = if self.human_readable {
+                            map.next_value::<UniqueJsonValue>()?.0
+                        } else {
+                            map.next_value::<UniqueBinaryJsonValue>()?.0
+                        };
+                        fields.insert(key.into_owned(), value);
                         continue;
                     }
                     if rich.is_some() {
@@ -793,6 +807,18 @@ mod tests {
                 err.to_string().contains("conflicting shapes"),
                 "unexpected error for {payload}: {err}"
             );
+        }
+
+        // Audit B1-D02: duplicate keys in legacy fields (top-level and
+        // nested) must be rejected, not collapsed last-wins in the
+        // intermediate Map/Value.
+        for payload in [
+            r#"{"message_text":"a","message_text":"b"}"#,
+            r#"{"message_text":"x","entities":[{"type":"bold","type":"italic","offset":0,"length":1}]}"#,
+        ] {
+            let err = serde_json::from_str::<InputMessageContent>(payload)
+                .expect_err(&format!("duplicate-key payload must fail: {payload}"));
+            assert!(err.to_string().contains("duplicate"), "unexpected error for {payload}: {err}");
         }
 
         // Single shapes still decode.

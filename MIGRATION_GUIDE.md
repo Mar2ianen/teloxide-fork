@@ -5,6 +5,17 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 [Release 0.21 migration tracker](https://github.com/Mar2ianen/teloxide-fork/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
 
+### teloxide — command attributes and unit parsers
+
+`BotCommands` derivation rejects routes with the same effective prefixed name
+across variants, unreachable names/aliases, empty `command()` and field-level
+`command` attributes. Rename the conflicting route or remove inert attributes.
+An alias repeated within a variant is shown only once. An empty argument
+`separator` remains a valid choice; an empty `command_separator` is rejected.
+An explicitly configured (incl. inherited) parser now runs for unit variants;
+use `parse_with = "default"` on an individual unit variant to keep lenient
+argument handling there. An already working explicit empty field still parses.
+
 ### teloxide-core — direct-message `TopicId` width
 
 The tuple field of `TopicId` is now `i64`, matching the documented 52-bit

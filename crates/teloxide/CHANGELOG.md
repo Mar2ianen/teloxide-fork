@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Diagnose ambiguous or unreachable command names and ignored attributes at derive time. Configured parsers also run for unit variants.
+- Preserve valid empty split fields while reporting zero arguments for failed whitespace-only input.
+- Reject incomplete multipart map entries with typed errors and preserve completed parts on recoverable serializer errors.
 - Match ordinary inline keyboard styles to the Bot API server, including ASCII case and the default style; leave Rich styles unchanged.
 - Validate reply-keyboard `request_users.max_quantity` (1–10) before sending.
 - Require the Bot API `date` field on every `MessageOrigin` variant; the explicit Unix epoch remains valid.

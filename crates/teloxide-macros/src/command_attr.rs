@@ -65,6 +65,19 @@ impl CommandAttrs {
     pub fn from_attributes(attributes: &[Attribute]) -> Result<Self> {
         use CommandAttrKind::*;
 
+        // `#[command()]` with no items parses to zero attributes and
+        // was silently accepted as a no-op (#536); reject it.
+        for attr in attributes {
+            if is_command_attribute(attr)
+                && matches!(attr.parse_args::<proc_macro2::TokenStream>(), Ok(tokens) if tokens.is_empty())
+            {
+                return Err(compile_error_at(
+                    "`#[command()]` must name at least one attribute",
+                    syn::spanned::Spanned::span(attr),
+                ));
+            }
+        }
+
         // `#[doc = ...]` values other than string literals (for example
         // `include_str!` or `concat!` expressions) cannot be read as
         // descriptions without evaluating them in the proc macro, so they

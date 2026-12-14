@@ -553,6 +553,13 @@ impl Lease {
     }
 }
 
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls",
+    feature = "turso-storage"
+))]
 /// Draws the fencing token for an acquisition made inside a
 /// transaction (audit hunt D6): the in-tx lease-row increment is
 /// rolled back with the transaction, so the next acquisition would

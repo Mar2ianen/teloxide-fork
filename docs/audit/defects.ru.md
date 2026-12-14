@@ -206,6 +206,12 @@ Severity присваивает обнаруживший батч и подтв�
 | B1R-04 | low | B1-review | types.rs:482 («choro»); sticker.rs:98 (self-ref) | Две doc-опечатки, пропущенные B1 | open |
 | B1-D01-note | high (скорректированный счёт) | B1-review | 35 tag-атрибутов / 29 файлов; 4 сайта уже защищены; ≈29 enum без fallback, ≈21 incoming-reachable | «34 из 35» у B1 скорректировано ревьюером; severity high устоял | open |
 | B1-D05-note | medium (скорректирован) | B1-review | user.rs и др. | parse().unwrap() практически недостижим как краш (WHATWG кодирует); дефект семантический (injection) + реальная паника в BotFullInfo::username() | open |
+| B8R-01 | medium | B8-review | имена регистрации макросов | Дубли registration-имён при разных префиксах (проба `[foo, foo]`) — остаток B8-D14 | open |
+| B8R-02 | low | B8-review | валидация prefix в макросах | Невалидируемый `prefix` (`@` → недостижимая команда) — остаток B8-D15 | open |
+| B8R-03 | medium | B8-review | renderer try_new | try_new не проверяет TG-правила вложенности (crossing, bold>code, nested blockquote — пробы Ok) | open |
+| B8R-04 | low | B8-review | формат DateTime в renderer | Формат не валидируется по TG regex `r|w?[dD]?[tT]?` | open |
+| B8R-05 | low | B8-review | port payload moderation | Port payloads сверх BatchTarget без валидации (остаточный класс B8-D25) | open |
+| B8R-06 | low | B8-review | лимиты CAS-retry в auth (4/4/4/16/16) | Несогласованные бюджеты ретраев → 500 при контеншне | open |
 
 ## Факты, подтверждённые координатором (выборочные проверки, 2026-12-14)
 

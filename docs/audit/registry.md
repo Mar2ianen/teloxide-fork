@@ -15,7 +15,7 @@ only with evidence in the referenced batch file.
 | B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audited + independently reviewed on 60ef6e74 (13 confirmed, 4 corrected, D08 refuted-fixed; new B5R-01…05; reviewer tests PASS) | batches/B5-teloxide-dispatching.md, B5-review.md |
 | B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audited (coordinator spot-verified B6-D01/D02/D08 in axum.rs/shutdown_token.rs; tests NOT RUN by batch) | batches/B6-teloxide-listeners-utils.md |
 | B7 | teloxide-storage (whole crate) | 17 | 7291 | audited (batch ran storage lib tests 40/40 PASS + 3 out-of-tree probes reproducing D01/D02/D05, probes removed; coordinator spot-verified D01/D02 still in origin/next) | batches/B7-teloxide-storage.md |
-| B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | 12,303 | audited (batch PASS lib tests all 5 crates; renderer hypotheses probe-verified then probes removed) | batches/B8-small-crates.md |
+| B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | 12,303 | audited + independently reviewed on 60ef6e74 (34 confirmed, 9 corrected incl. macros largely fixed by rebase, renderer panic fixed/garbage remains; new B8R-01…06; reviewer tests PASS all crates) | batches/B8-small-crates.md, B8-review.md |
 | B9 | Lean/formal, CI, feature matrix, tests, fuzz, benchmarks | — | — | audited + independently reviewed (11 confirmed, 2 corrected: D04 floating-stable claim, D05→low; 8 new B9R-01…08; Lean gate NOT RUN) | batches/B9-formal-ci-tests.md, B9-review.md |
 
 ## Inventory (verified by script, this commit)

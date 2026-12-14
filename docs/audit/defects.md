@@ -206,6 +206,12 @@ B1–B9 is in progress.
 | B1R-04 | low | B1-review | types.rs:482 ("choro"); sticker.rs:98 (self-ref) | Two doc typos missed by B1 | open |
 | B1-D01-note | high (corrected count) | B1-review | 35 tag attrs / 29 files; 4 sites already protected; ≈29 enums w/o fallback, ≈21 incoming-reachable | B1's "34 of 35" corrected by reviewer; severity high stands | open |
 | B1-D05-note | medium (corrected) | B1-review | user.rs etc. | parse().unwrap() practically unreachable as crash (WHATWG encodes); defect is semantic injection, plus real panic in BotFullInfo::username() | open |
+| B8R-01 | medium | B8-review | macros registration names | Duplicate registration names at different prefixes (probe `[foo, foo]`) — residual of B8-D14 | open |
+| B8R-02 | low | B8-review | macros prefix validation | Unvalidatable `prefix` (`@` → unreachable command) — residual of B8-D15 | open |
+| B8R-03 | medium | B8-review | renderer try_new | try_new does not validate TG nesting rules (crossing, bold>code, nested blockquote probe-Ok) | open |
+| B8R-04 | low | B8-review | renderer DateTime format | Format not validated against TG regex `r|w?[dD]?[tT]?` | open |
+| B8R-05 | low | B8-review | moderation port payloads | Port payloads beyond BatchTarget lack validation (residual class of B8-D25) | open |
+| B8R-06 | low | B8-review | auth CAS retry limits (4/4/4/16/16) | Inconsistent retry budgets → 500 under contention | open |
 
 ## Coordinator-confirmed facts (spot checks, 2026-12-14)
 

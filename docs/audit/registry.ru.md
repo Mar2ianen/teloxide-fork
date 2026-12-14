@@ -16,7 +16,7 @@
 | B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audited + независимое ревью на 60ef6e74 (13 confirmed, 4 corrected, D08 опровергнут-исправлен; новые B5R-01…05; тесты ревьюера PASS) | batches/B5-teloxide-dispatching.md, B5-review.md |
 | B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audited (spot-verify координатора B6-D01/D02/D08 в axum.rs/shutdown_token.rs; тесты батчем NOT RUN) | batches/B6-teloxide-listeners-utils.md |
 | B7 | teloxide-storage (весь крейт) | 17 | 7291 | audited (батч прогнал lib-тесты storage 40/40 PASS + 3 out-of-tree пробы, воспроизвели D01/D02/D05, пробы удалены; координатор spot-verified D01/D02 всё ещё в origin/next) | batches/B7-teloxide-storage.md |
-| B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | 12 303 | audited (батч PASS lib-тесты всех 5 крейтов; гипотезы renderer проверены пробами, пробы удалены) | batches/B8-small-crates.md |
+| B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | 12 303 | audited + независимое ревью на 60ef6e74 (34 confirmed, 9 corrected, включая macros в основном исправлены ребазой, renderer паника исправлена/мусор остался; новые B8R-01…06; тесты ревьюера PASS по всем крейтам) | batches/B8-small-crates.md, B8-review.md |
 | B9 | Lean/formal, CI, матрица features, тесты, fuzz, бенчмарки | — | — | audited + независимое ревью (11 confirmed, 2 corrected: D04, D05→low; 8 новых B9R-01…08; Lean-гейт NOT RUN) | batches/B9-formal-ci-tests.md, B9-review.md |
 
 ## Инвентарь (проверено скриптом на этом коммите)

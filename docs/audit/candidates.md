@@ -772,6 +772,313 @@ TG sections noted per candidate where wire-relevant.
 - Proposed fix: redact provider_token (and audit all credential-shaped fields) in verbose formatter. Impact: log format.
 - Review: found by reviewer.
 
+## B8 — small crates: teloxide-auth (13)
+
+Common: base `00e24f93`; batch ran `--all-features --lib` PASS (auth 48 tests).
+TG: OAuth/OIDC are not Bot API — verdicts N-A unless noted (Telegram identity
+initData path noted in D01). Upstream: auth crate is fork-new.
+
+### B8-D01 — SECURITY · medium
+- Location: `crates/teloxide-auth/src/oidc.rs:132-222`.
+- Repro: hostile JWKS/id_token → full JSON parse + base64 decode of `n`/`e` before size caps (caps apply after zero-trimming); token segments uncapped (unlike initData's 8 KiB cap, telegram.rs:158-160).
+- Contract violated: enforce resource limits before materialization on all pre-auth inputs.
+- Proposed fix: cap token length, JWKS bytes, decoded segment lengths pre-decode. Impact: rejects absurd inputs only.
+- Review: running.
+
+### B8-D02 — SECURITY · low
+- Location: `oidc.rs:162-175`. RSA params: maximum exists, no minimum modulus/exponent sanity; a compromised/misconfigured JWKS can pin a factorable key (mitigated: JWKS is consumer-supplied/trusted).
+- Proposed fix: minimum modulus bits + odd exponent ≥3 in loader. Impact: rejects weak JWKS keys.
+- Review: running.
+
+### B8-D03 — SECURITY · low
+- Location: `oidc.rs:274-283`. Trait `verify` silently passes `expected_nonce=None` — nonce-issuing flows lose replay binding without error (documented in comment, invited by trait shape).
+- Proposed fix: loud trait docs or separate nonce-requiring trait; consider error when nonce was issued. Impact: API design decision.
+- Review: running.
+
+### B8-D04 — CODE_SMELL · low
+- Location: `identity.rs:105-116`. `random_token(0)` returns empty string; per-byte `rand` draws into Vec; per-byte hex Strings in sha256_hex.
+- Proposed fix: fill_bytes boxed slice, debug_assert >0, single capacity-64 hex buffer. Impact: perf on every token op.
+- Review: running.
+
+### B8-D05 — PERFORMANCE · medium
+- Location: `oauth.rs:836,1040,1067-1081,1147-1150`.
+- Repro: rotate a token family repeatedly → `token_hashes` append-only (2/rotation), every rotation revokes over full history O(n), lifetime O(n²) + ever-growing JSON record cloned per CAS retry.
+- Contract violated: bounded retention (root AGENTS.md resource rules).
+- Proposed fix: track only live access hashes; prune on rotation. Impact: storage-write reduction; format-compatible if additive.
+- Review: running.
+
+### B8-D06 — BUG · medium
+- Location: `oauth.rs:846-858,1067-1081` (doc claim at :976-978).
+- Repro: backend CAS exhausts retries during rotation revocation → `let _ =`/`continue` swallows; superseded access token stays valid until expiry; family NOT revoked on rotation path, contradicting documented semantics.
+- Proposed fix: propagate or log-and-reconcile + failing-backend test. Impact: error visibility.
+- Review: running.
+
+### B8-D07 — BUG · low
+- Location: `oauth.rs:806-818`. Auth code minted before take-once CAS → losing concurrent polls + CAS retries insert orphan CodeRecords (plaintext discarded). Fail-closed, storage-bloating.
+- Proposed fix: claim first with pre-generated hash, insert once. Impact: storage writes.
+- Review: running.
+
+### B8-D08 — BUG · low
+- Location: `oauth.rs:676-705,778-799,1321-1325`.
+- Repro: crash between the 3 record writes → confirm-pending record with no expiry; poll returns Pending forever (expiry checked only on confirm record).
+- Proposed fix: store expiry in pending record; return Expired past it. Impact: format addition (additive field).
+- Review: running.
+
+### B8-D09 — BUG · low
+- Location: `oauth.rs:1135-1180`. Hashes appended to family before token insert → failure between leaves dangling hashes forever; refresh-insert collision after access-insert leaves half-pair. Fail-closed validation.
+- Proposed fix: insert tokens first then family-append (inverse orphan window) or cleanup. Impact: failure-window tradeoff.
+- Review: running.
+
+### B8-D10 — SECURITY · low
+- Location: `axum_adapter.rs:313-322` (safe main path comment :301-304).
+- Repro: if the "unreachable" discovery fallback is ever reached, `code`/`state` concatenated unencoded into redirect → hostile `state` injects parameters (the exact bug the main path prevents).
+- Proposed fix: return 500 in fallback. Impact: none (dead path hardening).
+- Review: running.
+
+### B8-D11 — BUG · low
+- Location: `oauth.rs:68-91,1298-1301`. `validate` checks non-empty issuer/positive TTLs/grace/scopes only: issuer need not be absolute/parseable (discovery emits malformed URLs); scope entries unvalidated as tokens (duplicates/whitespace pass).
+- Proposed fix: absolute-URI issuer parse; scope-token validation. Impact: config-time errors for previously-accepted bad configs.
+- Review: running.
+
+### B8-D12 — SECURITY · low
+- Location: `error.rs:3-4` (doc) vs `error.rs:77-78` (Display embeds backend error); axum adapter sanitizes (axum_adapter.rs:80-91).
+- Repro: core-only consumer logging `OAuthError::Storage` Display leaks backend detail, contradicting module doc "never embed stored records".
+- Proposed fix: align doc or sanitize at core. Impact: error-text change.
+- Review: running.
+
+### B8-D13 — CODE_SMELL · info
+- Location: `axum_adapter.rs:145-159` vs `rmcp_adapter.rs:157-168` (verbatim Bearer parsing, drifted ToOwned); token endpoint client_secret_post only (no RFC6749 Basic — confirm intentional); PKCE challenge charset rejects `.`/`~` allowed by RFC7636 (harmless for SHA256 b64url, stricter than spec).
+- Proposed fix: shared helper; confirm Basic-auth gap as intended or implement. Impact: interop.
+- Review: running.
+
+## B8 — teloxide-macros (6)
+
+### B8-D14 — BUG · medium
+- Location: `command.rs:56-66`; `command_name.rs:6-8`; generated arms `bot_commands.rs:211-219`.
+- Repro: two variants rename to same final name, or alias == another command's name, or empty rename, or name with space/`@`/separator → macro accepts silently; duplicates become unreachable-pattern warnings or silent first-wins.
+- Contract violated: final namespace must be collision-free (checked with spans; alias spans already stored command.rs:20).
+- TG: bot_command entity format (`/cmd@bot`) — names with `@`/space cannot be expressed. Upstream: macros upstream/fork-derived.
+- Proposed fix: collect final prefixed names+aliases, compile_error_at collisions. Impact: previously-compiling bad code now errors (correctness).
+- Review: **corrected** — largely fixed by rebase (60ef6e74); residual = B8R-01 (duplicate registration names at different prefixes, probe-verified).
+
+### B8-D15 — BUG · medium
+- Location: `command_enum.rs:55-63`; `command.rs:68-71`; semantics at `bot_commands.rs:196-208`, `fields_parse.rs:188`.
+- Repro: empty/multichar `command_separator` changes splitn semantics; prefix containing `@` breaks @botname split; empty `separator` tokenizes per character.
+- Proposed fix: reject empty command_separator; `@`/newline in prefix/separator. Impact: config errors at macro time.
+- Review: **corrected** — largely fixed by rebase; multichar-separator sub-claim **refuted as defect** by reviewer; residual `@`-in-prefix = B8R-02.
+
+### B8-D16 — DOC · low
+- Location: `command_attr.rs:97,101-127,200-206`; `fields_parse.rs:136-138`.
+- Repro: unexpected-attribute error omits valid keys (rename_rule, command_separator, hide_aliases); duplicate-attribute error names no attribute; duplicate description silently joins with `\n` unlike all other keys; Default-parser arity error points at call-site span uselessly.
+- Proposed fix: span-aware errors using existing Span slots. Impact: diagnostics only.
+- Review: running.
+
+### B8-D17 — BUG · low
+- Location: `bot_commands.rs:20-30`.
+- Repro: renamed teloxide dependency + proc-macro-crate detection failure → every generated path becomes `::teloxide` → cascade of unresolved-path errors instead of one actionable macro error.
+- Proposed fix: distinguish CrateNotFound → compile_error with guidance. Impact: diagnostics.
+- Review: **corrected** — largely fixed by rebase.
+
+### B8-D18 — PERFORMANCE · low
+- Location: `bot_commands.rs:210`; `fields_parse.rs:126,150,187`.
+- Repro: every parsed command message pays `args.to_owned()` + owned String parsers, even unit variants/unknown commands.
+- Proposed fix (API-breaking tradeoff): borrow &str through parsers or defer arg materialization into matched arm. Note merged #732 borrowed command args until custom parser needs ownership — overlap to assess in review. Impact: parser signature break if borrowing chosen.
+- Review: running.
+
+### B8-D19 — CODE_SMELL · info
+- Location: `attr.rs:26-34,120-161,208-234,257-273`.
+- Maintenance debt: syn-1-era parser with explicit TODO, commented-out expect_path, joke diagnostics (`:shrug:`/`:mag:`); recursive Attrs parsers recurse on nesting (compile-time, self-inflicted input only).
+- Proposed fix: modernize parser opportunistically. Impact: none user-facing.
+- Review: running.
+
+## B8 — teloxide-moderation (8)
+
+### B8-D20 — SPEC_VIOLATION · medium
+- Location: `crates/teloxide-moderation/src/lib.rs:40-60,396-1008`.
+- Repro: `TargetRef::User(-5)` constructs directly (pub variants) bypassing `user()` validation; executors never accept TargetRef — all ports take raw i64 → invalid ids (0/negative) flow to Telegram.
+- Contract violated: TargetRef invariants must be the only entry path (type-enforced), per crate design intent.
+- TG: Telegram user/chat ids validity is server-enforced; client-side invariant is teloxide's contract. Upstream: moderation crate is fork-new (no upstream counterpart).
+- Proposed fix: crate-private variants + constructors only, or executors accept TargetRef. Impact: API tightening (breaking for direct constructors).
+- Review: running.
+
+### B8-D21 — BUG · medium
+- Location: `lib.rs:373-379,928,933-1006`.
+- Repro: batch with duplicate user id → two prepared slots both pending with distinct action ids (snapshot before effects) → Telegram effect fires twice unless host dedupes inside prepare tx (obligation unstated in port contracts).
+- Proposed fix: reject duplicates in-crate or document host obligation in port trait. Impact: behavior tightening.
+- Review: running.
+
+### B8-D22 — BUG · medium
+- Location: `lib.rs:714-723,827-836,971-1005`.
+- Repro: revoke/undo `finish_*` error mid-batch → whole batch Err, outcomes for already-processed targets discarded; restriction executor instead continues per-target returning AppliedUnrecorded. Same asymmetry for previous_action/start_* errors.
+- Contract violated: uniform partial-failure semantics across executors.
+- Proposed fix: outcome-carrying error or continue-and-collect-first-error uniformly. Impact: error-surface change.
+- Review: running.
+
+### B8-D23 — BUG · medium
+- Location: `lib.rs:962-970,985-998`.
+- Repro: executor future dropped (timeout/shutdown) between start_* (Processing) and finish_* → row stranded in Processing; redelivery yields Uncertain forever; failing mark_failed only logged → same stuck state. No lease/sweeper obligation documented for hosts.
+- Contract violated: recovery contract for in-flight actions (must exist or be documented as host obligation).
+- Proposed fix: document required Processing reconciliation in port contract, or carry start timestamp/lease. Impact: contract documentation + possible schema addition.
+- Review: running.
+
+### B8-D24 — BUG · low
+- Location: `lib.rs:792-842,938-970`.
+- Repro: store returns PreparedAction.expires_at ≠ Preparation.expires_at (or undo ClaimedUndo.action inconsistent) → effect uses store values unchecked; buggy host store silently applies different durations/actions. Revoke never checks prepared==expected.
+- Proposed fix: cross-check, map mismatch to Error::Store. Impact: stricter host contract.
+- Review: running.
+
+### B8-D25 — BUG · low
+- Location: `lib.rs:95-135`. BatchTarget constructors unvalidated + pub fields + Deserialize: user_id≤0 constructs; Username source with None username silently yields None; reply() with Some(username) constructs; "normalized" documented but never normalized.
+- Proposed fix: validating constructors; try_from checks. Impact: tightening.
+- Review: running.
+
+### B8-D26 — CODE_SMELL · low
+- Location: `lib.rs:20-35,619-621,788-790,897-931`.
+- Wrong slot count = Error::Store in one executor, Error::InvalidInput in identical misalignment elsewhere; no source() chaining; empty batches not short-circuited; mixed actor_user_id within batch unchecked.
+- Proposed fix: unify taxonomy, add source(), validate batch-level invariants. Impact: error-kind changes.
+- Review: running.
+
+### B8-D27 — CODE_SMELL · info
+- Location: `lib.rs:5-7,538-548`. `TargetRef::SenderChat` + accessors dead (module doc puts sender-chat out of scope; all executors user-only); decide_undo_claim accepts internally inconsistent snapshots (invariants unstated; fail-closed enough given host trust).
+- Proposed fix: remove or wire SenderChat; state snapshot invariants. Impact: removal breaking (deprecate first).
+- Review: running.
+
+## B8 — teloxide-renderer (8)
+
+TG baseline (official formatting page, fetched): HTML style — `<`,`>`,`&` must be entities; `&quot;` is a supported named entity. MarkdownV2 — inside `(...)` destination `)` and `\` must be escaped; inside code/pre only `` ` `` and `\` escaped; elsewhere a fixed reserved set. Date-time format regex: `r|w?[dD]?[tT]?`.
+
+### B8-D28 — SECURITY · high
+- Location: `crates/teloxide-renderer/src/html.rs:72-74,123-139`.
+- Repro (probe, batch + reviewer): `link("https://e.com/\"><script>…", "x")` → `<a href="https://e.com/"&gt;&lt;script&gt;…">x</a>` — attribute terminated early. `escape()` handles only `&<>`; siblings already do it right (`code_block_with_lang` html.rs:100 replaces `"`, render-IR escapes attributes at render/html.rs:97-107).
+- Contract violated: TG HTML § attribute quoting — **CONTRADICTS-TG** (Telegram parser sees broken tag/injected attributes).
+- Proposed fix: escape `"` in link (share write_attribute), validate scheme/whitespace. Impact: output change for quote-bearing URLs (correctness).
+- Review: **confirmed by probe** (B8-review.md).
+
+### B8-D29 — SECURITY · medium
+- Location: `markdown.rs:84-96,101-103`.
+- Repro (probe): label `x](https://evil.example/) [y` → `[x](https://evil.example/) [y](https://e.com/)` — forged destination. HTML twin escapes text; `user_mention_or_link` escapes before calling — `link`/`user_mention` don't follow the convention.
+- TG: MarkdownV2 link syntax — **CONTRADICTS-TG** (label must escape reserved chars incl. `[`/`]`/`(`).
+- Proposed fix: escape label (breaking output change) or mark raw-markup API + pinned test. Impact: breaking for raw-label users if escaped.
+- Review: confirmed byte-for-byte.
+
+### B8-D30 — BUG · medium
+- Location: `render/tag.rs:187` (ilog10), `render.rs:110,147-148` (offset+length, sums).
+- Repro (probes): `TextMention(UserId(0))` panics; `offset+length` overflows (debug panic / release wrap). Entities arrive from deserialized updates — remotely triggerable inputs.
+- Review: **corrected** — panic fixed on new base, but `new`/`helper.rs` still render garbage for hostile values and `try_new` is optional → residual garbage-render issue remains (see B8R-03).
+- Proposed fix: filter/clamp in Renderer::new, saturating_add, ilog10 guard. Impact: invalid entities dropped/clamped (behavior change for garbage inputs only).
+- Review: corrected (partially fixed).
+
+### B8-D31 — BUG · medium
+- Location: `render/tag.rs:58-66`; `render.rs:113,184-186`.
+- Repro (probes): zero-length Bold emits `</b><b>` (End sorts before Start); entity past end-of-text emits fabricated trailing tags (`abc<b></b>`).
+- TG: entity nesting rules (formatting page: containment restrictions) — fabricated tags violate render contract; TG-SILENT on renderer internals.
+- Review: **corrected** — panic side fixed; garbage emission remains via new/helper paths (try_new optional).
+- Proposed fix: drop/clamp zero-length and out-of-range at construction (make try_new the only constructor). Impact: garbage inputs normalized.
+- Review: corrected.
+
+### B8-D32 — SPEC_VIOLATION · medium
+- Location: `render.rs:154-182`; writer `render/markdown.rs:24`; contract `markdown.rs:187-195`.
+- Repro (probe): code `` a.b_c*d\e`f `` renders `` `a\.b\_c\*d\\e\`f` `` — only `` ` `` and `\` may be escaped inside code/pre (TG MarkdownV2, fetched); over-escaping corrupts code content round-trip.
+- Contract violated: TG MarkdownV2 code/pre escaping rules + crate's own escape_code contract — **CONTRADICTS-TG**.
+- Proposed fix: track Code/Pre context in IR walk, switch char writer inside spans. Impact: output bytes change for code spans with reserved chars (correctness).
+- Review: confirmed byte-for-byte.
+
+### B8-D33 — SPEC_VIOLATION · low
+- Location: `markdown/link_destination_policy.rs:2-4`; `render/markdown.rs:101-120`; `markdown.rs` code_block_with_lang.
+- Repro (probes): two destination policies diverge (standalone escapes `` ` ``,`)`,`\`; IR escapes only `)`,`\`); neither escapes space/newline/controls/`(` — `link("https://e.com/a b\nc","t")` emits raw space/newline inside `(…)`; newline in lang splits fence header (IR path strips CR/LF, standalone doesn't).
+- TG: destination rules cover `)`/`\`; space/control handling TG-SILENT.
+- Proposed fix: one shared destination/language policy; reject/escape controls. Impact: output changes for exotic URLs/langs.
+- Review: confirmed.
+
+### B8-D34 — SECURITY · medium
+- Location: `render/markdown.rs:79-94`.
+- Repro (probes): CustomEmoji id verbatim — id `1) https://evil.example/ (` closes destination early; DateTime format escaped only for `\`/`)` so `&unix=9` forges duplicate query param. HTML path escapes both as attributes.
+- TG: `tg://emoji?id=` / `tg://time?unix=&format=` destination structure (fetched formatting page) — **CONTRADICTS-TG** via parameter forgery.
+- Proposed fix: destination-escape ids/formats (unify with B8-D33), validate emoji-id charset. Impact: output for hostile ids/formats.
+- Review: confirmed.
+
+### B8-D35 — PERFORMANCE · low
+- Location: `render.rs:93-108,147-201`; `render/tag.rs:154-201`.
+- Nits: rescan per blockquote entity; String alloc per DateTime tag in size estimation; Kind::clone per tag; expect() on length overflow (practically unreachable); `unreachable!()` for MidNewLine safe only by construction invariant.
+- Review: **corrected** — rescan and String-allocation fixed on new base; remainder stands.
+- Proposed fix: track remaining nits opportunistically. Impact: perf only.
+- Review: corrected (partially fixed).
+
+## B8 — teloxide-statistics (8)
+
+### B8-D36 — SPEC_VIOLATION · medium
+- Location: `reputation.rs:3-6,16-43,124-148`.
+- Repro: load features `["a","b"]` or duplicates/any version string → accepted; FEATURES_V1/V2 whitelists never consulted despite module doc "unknown feature names are rejected at load time". Misordered artifact silently produces wrong scores.
+- Proposed fix: validate against V1/V2 (exact names, no dupes, declared order) or correct doc + pin weaker contract. Impact: previously-loadable bad artifacts now error.
+- Review: confirmed.
+
+### B8-D37 — BUG · low
+- Location: `reputation.rs:47-65,152-158`. Pub fields allow post-load NaN injection; score checks only input finiteness → dot-product overflow saturates sigmoid to spurious 0.0/1.0/NaN.
+- Proposed fix: private fields + validated constructors, or re-validate in score. Impact: API tightening (breaking for field writers).
+- Review: confirmed.
+
+### B8-D38 — SPEC_VIOLATION · low
+- Location: `engagement.rs:10-50`. Ratios >1.0 when numerator>denominator; impossible triples accepted (messages>0 with active_days=0; New beats Regular regardless).
+- Proposed fix: document caller-trusted or return None on violation. Impact: contract clarification.
+- Review: confirmed.
+
+### B8-D39 — PERFORMANCE · low
+- Location: `engagement.rs:55-86,139-177`. retention_table allocates unbounded Vec per cohort (huge max_offset hangs/OOMs; negative silently empty); cumulative_returns rescans users×days per horizon.
+- Proposed fix: bound max_offset; sort horizons, single sweep. Impact: perf; bound = behavior tightening.
+- Review: confirmed.
+
+### B8-D40 — BUG · low
+- Location: `sentiment.rs:39-51`; `storage.rs:433-434,570`.
+- Repro: per-day counts saturate at u64::MAX then window sum `+=` → debug panic / release wrap. Needs corrupt/adversarial stored data.
+- Proposed fix: saturating_add (storage writers already saturate). Impact: none breaking.
+- Review: confirmed.
+
+### B8-D41 — BUG · low
+- Location: `sentiment.rs:54-144`. Exact-string matching after stripping only U+FE0F: skin-tone/ZWJ/whitespace-padded emoji → Unknown (silently skews aggregates); skeleton String alloc + ~73-entry linear scan per call.
+- Proposed fix: strip modifiers/trim (or document exact-match); static map. Impact: classification changes for variant emoji (correctness).
+- Review: confirmed.
+
+### B8-D42 — PERFORMANCE · medium
+- Location: `storage.rs:35-39,322-333,368-393,425-437,536-575`.
+- Repro: many authors → authors-index single CAS Vec: linear contains + full re-encode per new author O(N²), single contention point; applied-sets re-encode whole history per ingest; cumulative_returns one sequential get per author; reaction window one get per day over unbounded window. (Partially documented in code at storage.rs:35-39.)
+- Proposed fix: sharded index keys/prefix scans when V2 grows them; bounded windows enforced in-crate. Impact: storage layout (migration care).
+- Review: confirmed.
+
+### B8-D43 — DOC · low
+- Location: `storage.rs:61-71,341-343,404-406,449-451,871`; `format.rs:10-30`; `tools/train_reputation.py:5`.
+- Empty ids → InvalidKey wrapped as Storage (caller error conflated with backend error, test-pinned); DayBoundary ranges unvalidated; first_text_chars truncates by char (splits graphemes); message_link formats negative ids into broken URLs; Python docstring says "nine FEATURES_V2" over 12-name list.
+- Proposed fix: separate caller-error taxonomy; validate ranges; grapheme-aware truncation; fix docstring. Impact: error-kind changes.
+- Review: confirmed.
+
+## B8R — missed by B8, found by independent review (6)
+
+### B8R-01 — BUG · medium (from low group, reviewer probe)
+- Duplicate macro registration names at different prefixes (probe `[foo, foo]`) — namespace collision variant not covered by D14 (which was largely fixed by rebase; this residual remains).
+- Proposed fix: same final-namespace map as residual D14 work. Review: found by reviewer (probe).
+
+### B8R-02 — BUG · low
+- Unvalidatable `prefix` containing `@` → unreachable command (residual of D15 after rebase fixes).
+- Proposed fix: reject `@` in prefix at macro time. Review: found by reviewer.
+
+### B8R-03 — BUG · medium
+- `try_new` does not validate TG nesting rules: crossing entities, bold>code, nested blockquote all probe-Ok. TG formatting page nesting restrictions (fetched) define legal nesting — validator must enforce or document absence.
+- Proposed fix: nesting validation in try_new (and default in new). Impact: rejects TG-illegal entity sets.
+- Review: found by reviewer (probes).
+
+### B8R-04 — SPEC_VIOLATION · low
+- DateTime format string not validated against `r|w?[dD]?[tT]?` regex (TG formatting page, fetched).
+- Proposed fix: validate format at construction. Impact: rejects malformed formats.
+- Review: found by reviewer.
+
+### B8R-05 — BUG · low
+- Moderation port payloads beyond BatchTarget lack validation (residual class of B8-D25).
+- Proposed fix: validating constructors for remaining payload types. Review: found by reviewer.
+
+### B8R-06 — ARCHITECTURE · low
+- Auth CAS-retry limits inconsistent (4/4/4/16/16) → 500s under contention.
+- Proposed fix: single documented retry policy/budget. Impact: error behavior under contention.
+- Review: found by reviewer.
+
 ## Pending (not yet candidates)
 
 Batches B1 (types — the most TG-heavy), B2, B4, B5, B7, B8 still running;

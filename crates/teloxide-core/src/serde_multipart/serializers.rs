@@ -560,7 +560,6 @@ impl SerializeSeq for JsonPartSerializer {
 mod map_state_tests {
     use http_body_util::BodyExt as _;
     use reqwest::Client;
-    use serde::ser::SerializeMap as _;
 
     use super::*;
 

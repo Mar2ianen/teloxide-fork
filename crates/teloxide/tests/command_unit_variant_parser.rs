@@ -25,31 +25,31 @@ pub fn accepting(_s: String) -> Result<(), ParseError> {
 #[command(rename_rule = "lowercase")]
 enum C {
     #[command(parse_with = rejecting)]
-    RejectingUnit,
+    Rejecting,
     #[command(parse_with = accepting)]
-    AcceptingUnit,
+    Accepting,
     #[command(parse_with = "split")]
-    SplitUnit,
-    PlainUnit,
+    Split,
+    Plain,
 }
 
 #[test]
 fn custom_parser_on_unit_variant_is_invoked_and_error_propagated() {
     let before = CALLS.load(Ordering::SeqCst);
     assert!(matches!(
-        C::parse("/rejectingunit", ""),
+        C::parse("/rejecting", ""),
         Err(ParseError::Custom(msg)) if msg.to_string() == "nope"
     ));
     assert_eq!(CALLS.load(Ordering::SeqCst), before + 1, "parser must actually run");
 
-    assert_eq!(C::parse("/acceptingunit", "").unwrap(), C::AcceptingUnit);
-    assert_eq!(C::parse("/acceptingunit anything at all", "").unwrap(), C::AcceptingUnit);
+    assert_eq!(C::parse("/accepting", "").unwrap(), C::Accepting);
+    assert_eq!(C::parse("/accepting anything at all", "").unwrap(), C::Accepting);
 }
 
 #[test]
 fn split_parser_on_unit_variant_enforces_arity_zero() {
-    assert_eq!(C::parse("/splitunit", "").unwrap(), C::SplitUnit);
-    let Err(ParseError::TooManyArguments { expected, .. }) = C::parse("/splitunit a b", "") else {
+    assert_eq!(C::parse("/split", "").unwrap(), C::Split);
+    let Err(ParseError::TooManyArguments { expected, .. }) = C::parse("/split a b", "") else {
         panic!("expected TooManyArguments for split unit with arguments");
     };
     assert_eq!(expected, 0);
@@ -59,8 +59,8 @@ fn split_parser_on_unit_variant_enforces_arity_zero() {
 fn default_parser_on_unit_variant_stays_lenient() {
     // Deliberate: no parser configured means no argument validation,
     // exactly as before #533.
-    assert_eq!(C::parse("/plainunit", "").unwrap(), C::PlainUnit);
-    assert_eq!(C::parse("/plainunit anything", "").unwrap(), C::PlainUnit);
+    assert_eq!(C::parse("/plain", "").unwrap(), C::Plain);
+    assert_eq!(C::parse("/plain anything", "").unwrap(), C::Plain);
 }
 
 #[derive(BotCommands, Debug, PartialEq)]

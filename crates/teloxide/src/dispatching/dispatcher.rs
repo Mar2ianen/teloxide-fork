@@ -74,7 +74,8 @@ where
 {
     /// Specifies a handler that will be called for an unhandled update.
     ///
-    /// By default, it is a mere [`log::warn`].
+    /// By default, it is a mere [`log::warn`] with a privacy-safe summary
+    /// (update id + kind only, never the update payload; audit B5-D05).
     #[must_use]
     pub fn default_handler<H, Fut>(self, handler: H) -> Self
     where
@@ -103,10 +104,14 @@ where
     /// Specifies a handler that will be called when the dispatcher detects an
     /// abnormal event in its worker infrastructure.
     ///
-    /// The following events are reported: a handler panic contained inside a
-    /// worker, an abnormal termination of a worker task, and an update that
-    /// could not be delivered to any worker. Abnormal worker terminations
-    /// observed during shutdown are only logged.
+    /// The following events are reported: a handler, error-handler or
+    /// default-handler panic contained inside a worker; an abnormal
+    /// termination of a worker task; an update that could not be delivered
+    /// to any worker; a malformed or unparsable update dropped before
+    /// routing; and a distribution-function panic that made an update
+    /// unroutable (audit B5-D06). Dropped-update events carry only the
+    /// update id and size/field counts, never the payload. Abnormal
+    /// worker terminations observed during shutdown are only logged.
     ///
     /// The handler itself is invoked from a panic-safe boundary: a panic
     /// inside it is contained and logged instead of killing a worker or the
@@ -510,7 +515,7 @@ where
             dependencies: DependencyMap::new(),
             handler: Arc::new(handler),
             default_handler: Arc::new(|upd| {
-                log::warn!("Unhandled update: {upd:?}");
+                log::warn!("{}", summarize_unhandled_update(&upd));
                 Box::pin(async {})
             }),
             error_handler: LoggingErrorHandler::new(),
@@ -1386,6 +1391,48 @@ fn panic_message(payload: Box<dyn Any + Send>) -> Option<String> {
     }
 }
 
+/// Privacy-safe one-line summary of an unhandled update for the default
+/// log line (audit B5-D05): update id + kind tag only — never message
+/// text, user/chat payloads or any other update contents, which a full
+/// `Debug` dump would leak into logs by default.
+fn summarize_unhandled_update(upd: &Update) -> String {
+    use teloxide_core::types::UpdateKind;
+    let kind = match &upd.kind {
+        UpdateKind::Message(_) => "message",
+        UpdateKind::EditedMessage(_) => "edited_message",
+        UpdateKind::ChannelPost(_) => "channel_post",
+        UpdateKind::EditedChannelPost(_) => "edited_channel_post",
+        UpdateKind::GuestMessage(_) => "guest_message",
+        UpdateKind::BusinessConnection(_) => "business_connection",
+        UpdateKind::BusinessMessage(_) => "business_message",
+        UpdateKind::EditedBusinessMessage(_) => "edited_business_message",
+        UpdateKind::DeletedBusinessMessages(_) => "deleted_business_messages",
+        UpdateKind::ManagedBot(_) => "managed_bot",
+        UpdateKind::Subscription(_) => "subscription",
+        UpdateKind::MessageReaction(_) => "message_reaction",
+        UpdateKind::MessageReactionCount(_) => "message_reaction_count",
+        UpdateKind::InlineQuery(_) => "inline_query",
+        UpdateKind::ChosenInlineResult(_) => "chosen_inline_result",
+        UpdateKind::CallbackQuery(_) => "callback_query",
+        UpdateKind::ShippingQuery(_) => "shipping_query",
+        UpdateKind::PreCheckoutQuery(_) => "pre_checkout_query",
+        UpdateKind::PurchasedPaidMedia(_) => "purchased_paid_media",
+        UpdateKind::Poll(_) => "poll",
+        UpdateKind::PollAnswer(_) => "poll_answer",
+        UpdateKind::MyChatMember(_) => "my_chat_member",
+        UpdateKind::ChatMember(_) => "chat_member",
+        UpdateKind::ChatJoinRequest(_) => "chat_join_request",
+        UpdateKind::ChatBoost(_) => "chat_boost",
+        UpdateKind::RemovedChatBoost(_) => "removed_chat_boost",
+        UpdateKind::StoppedMessageGeneration(_) => "stopped_message_generation",
+        UpdateKind::WidgetQuery(_) => "widget_query",
+        UpdateKind::SharedWidgetQuery(_) => "shared_widget_query",
+        UpdateKind::Error(_) => "error_update",
+        UpdateKind::Malformed(_) => "malformed_update",
+    };
+    format!("Unhandled update {} ({kind})", upd.id.0)
+}
+
 /// The reason a dispatcher worker task stopped.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum WorkerTermination {
@@ -2098,6 +2145,20 @@ mod tests {
         }
         drop(errors);
         assert!(seen_updates.lock().expect("test mutex is not poisoned").is_empty());
+    }
+
+    #[test]
+    fn unhandled_update_summary_excludes_payload() {
+        // Audit B5-D05: the default log line must not leak message text
+        // or user/chat data — id + kind tag only.
+        let summary = summarize_unhandled_update(&update(9));
+        assert_eq!(summary, "Unhandled update 9 (message)");
+        assert!(!summary.contains("hello"), "{summary}");
+        assert!(!summary.contains("User"), "{summary}");
+
+        let error_upd =
+            Update { id: UpdateId(8), kind: UpdateKind::Error(serde_json::json!({"code": 1})) };
+        assert_eq!(summarize_unhandled_update(&error_upd), "Unhandled update 8 (error_update)");
     }
 
     #[tokio::test]

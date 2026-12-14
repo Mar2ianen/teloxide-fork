@@ -22,6 +22,7 @@ pub static MARKDOWN: TagWriter = TagWriter {
     custom_emoji: ComplexTag::new(CUSTOM_EMOJI_OPEN, "](tg://emoji?id=", ")"),
     write_tag_fn: write_tag,
     write_char_fn: crate::markdown::write_escaped_text_char,
+    write_code_char_fn: crate::markdown::write_escaped_code_char,
     escape_text_fn: crate::markdown::escape,
 };
 

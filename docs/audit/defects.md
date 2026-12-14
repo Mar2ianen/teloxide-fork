@@ -90,7 +90,7 @@ B1–B9 is in progress.
 | B7-D02 | medium (extended by review) | B7 | sqlite_v2.rs, postgres_v2.rs autocommit acquire; v2.rs:58-60 deadline_unix_ms | `Instant::now() + ttl` panics on Duration::MAX *after* lease row written (probe: panic + fencing=2); additionally `deadline_unix_ms` wraps on ALL backends incl. renew (probe: renew(u64::MAX ms) → Ok(true), lease already past, competitor acquires) — **FIXED in 08a37a21 (checked deadline_unix_ms + checked_instant_deadline validated before any write on all acquire/renew paths; TTL test pinned); independent review pending** | fixed (review pending) |
 | B7-D03 | medium | B7 | V2 transaction backends | Transaction contract backend-divergent; in-flight ops can execute after commit | open |
 | B7-D04 | medium | B7 | legacy redis_storage remove_dialogue | `unreachable!` + unchecked indexing → panic path — **REFUTED on current base by B7 review** (not reachable at 60ef6e74) | false_positive (fixed) |
-| B7R-01 | medium | B7-review | sqlite_v2/postgres_v2 Tx drop paths | D01 trigger wider: failed/cancelled commit, rollback, begin also poison pool | open |
+| B7R-01 | medium | B7-review | sqlite_v2/postgres_v2 Tx drop paths | D01 trigger wider: failed/cancelled commit, rollback, begin also poison pool — **FIXED in 08a37a21 (guard covers all unfinished exits; cancelled-commit test pinned); review pending** | fixed (review pending) |
 | B7R-02 | low | B7-review | TursoTx docs | Drop-rollback documentation unsubstantiated for raw BEGIN | open |
 | B7R-03 | low | B7-review | trace_storage.rs | observe/recover not logged; update formats before write | open |
 | B7R-04 | low | B7-review | legacy PG open | Legacy PG `open` races itself (race V2 already fixed) | open |

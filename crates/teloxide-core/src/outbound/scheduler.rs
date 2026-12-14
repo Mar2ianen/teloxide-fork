@@ -6998,6 +6998,47 @@ mod tests {
     }
 
     #[test]
+    fn refund_lane_successor_owner_backlink_releases_on_cancel() {
+        // Natural-transition lane variant of the backlink regression
+        // (no manual owner manipulation): a non-lane owner completes
+        // with a refund, the recompute assigns the parked lane head as
+        // successor owner (CandidateRef::Lane), and cancelling that
+        // lane head before the grant pass must release the hold via
+        // the lane head job's reservation_owner back-pointer.
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let y = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        let z = ordered_fifo(
+            &mut s,
+            meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL),
+            t0,
+        );
+        assert!(s.grant_ready(t0).is_empty()); // y reserves global, lane head z parks
+        let window = WindowRef::Global;
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Job(y)));
+
+        s.complete(x, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![y]);
+
+        // Owner y completes with a refund: dead-owner recompute must
+        // assign the lane head as successor owner.
+        s.complete(y, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Lane(lane_key)));
+        assert_eq!(s.reservations[&window].until, t0);
+
+        s.cancel(z, t0);
+        assert!(
+            !s.reservations.contains_key(&window),
+            "cancelled lane successor must release the reservation via its back-pointer"
+        );
+        assert!(s.grant_ready(t0).is_empty());
+    }
+
+    #[test]
     fn retry_after_penalty_blocks_scope_until_expiry() {
         // Deterministic penalty guard (safety-replay rotation reaches
         // RetryAfter too rarely at depth 6 to pin this alone): a

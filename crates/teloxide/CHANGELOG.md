@@ -156,6 +156,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `Default` the returned value changes to match storage. The
   `D: Default`-only bound (non-`Clone` states) is unchanged (audit
   B5-D10; downstream fixture updated).
+- [**BC**] `FileMeta.size` is now `Option<u32>`: a missing `file_size`
+  (documented optional, occasionally absent in practice) deserializes
+  to `None` instead of the fabricated `u32::MAX` placeholder, and is
+  omitted on serialization (audit B1R-02).
 - Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
 - Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
 - Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.

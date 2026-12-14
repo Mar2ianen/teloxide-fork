@@ -64,7 +64,7 @@ mod tests {
             file: FileMeta {
                 id: FileId("id".to_string()),
                 unique_id: FileUniqueId("".to_string()),
-                size: 123_456,
+                size: Some(123_456),
             },
             duration: Seconds::from_seconds(60),
             performer: Some("Performer".to_string()),
@@ -74,7 +74,7 @@ mod tests {
                 file: FileMeta {
                     id: FileId("id".to_owned()),
                     unique_id: FileUniqueId("".to_owned()),
-                    size: 3452,
+                    size: Some(3452),
                 },
                 width: 320,
                 height: 320,

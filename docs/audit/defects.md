@@ -216,7 +216,7 @@ B1–B9 is in progress.
 | B4-D14 | low | B4 | rust_types_check_codegen.rs:1025-1162; codegen.rs:37,151-156 | Schema-check tests read files outside crate; ../../rustfmt.toml hardcode | open |
 | B4-D15 | low | B4 | docs/development/bot-api.md:7-8; tools/bot-api-dom/README.md | Stale runbook names deleted schema.ron/custom_v2.json as sources of truth — **FIXED in ad55d79e (review pending)** | fixed (review pending) |
 | B1R-01 | low | B1-review | input_file.rs:600-601 (expects); max_quantity assert | Panic inventory incomplete in B1 (missed expects + undocumented assert) | open |
-| B1R-02 | low true-value / medium fabrication | B1-review | file.rs:91-97 | Second default fabrication: `FileMeta.size = u32::MAX` | open |
+| B1R-02 | low true-value / medium fabrication | B1-review | file.rs:91-97 | Second default fabrication: `FileMeta.size = u32::MAX`  — **FIXED (FileMeta.size: Option<u32>; missing file_size deserializes to None instead of fabricated u32::MAX; skip-serialize when None; [**BC**] changelog entry, pairs synced)** | fixed (review pending) |
 | B1R-03 | low | B1-review | types (explicit-null emitters, TopicId(i32), files() Vec allocs) | Found at old base, **fixed by rebase** per reviewer — excluded | false_positive (fixed) |
 | B1R-04 | low | B1-review | types.rs:482 ("choro"); sticker.rs:98 (self-ref) | Two doc typos missed by B1 | open |
 | B1-D01-note | high (corrected count) | B1-review | 35 tag attrs / 29 files; 4 sites already protected; ≈29 enums w/o fallback, ≈21 incoming-reachable | B1's "34 of 35" corrected by reviewer; severity high stands | open |

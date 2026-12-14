@@ -332,6 +332,75 @@ pub struct TraceRequest<R> {
     settings: Settings,
 }
 
+/// Redacts credential field values (`secret_token`, `provider_token` —
+/// the only credential-shaped payload fields, audits B2-D13/B2R-03) from
+/// formatted verbose-trace output: derived `Debug` prints webhook
+/// secrets and payment provider tokens verbatim, and secrets must never
+/// reach logs. Best-effort string-level redaction for log output only
+/// (never used semantically): finds `<field>: Some("...")` /
+/// `<field>: "..."` patterns — honouring backslash escapes in `Debug`
+/// string output — and replaces the contents with `<redacted>`.
+/// Unrecognised shapes pass through unchanged.
+fn redact_secret_tokens(debug: &str) -> String {
+    redact_field(&redact_field(debug, "secret_token"), "provider_token")
+}
+
+fn redact_field(debug: &str, field: &str) -> String {
+    let needle = format!("{field}:");
+    let needle_ref: &str = &needle;
+    let mut out = String::with_capacity(debug.len());
+    let mut rest = debug;
+    while let Some(pos) = rest.find(needle_ref) {
+        let after = &rest[pos + needle_ref.len()..];
+        // `Some("` or plain `"` must follow (Debug spacing).
+        let quote_at = after.find('"');
+        let value_start_ok = match quote_at {
+            Some(q) => {
+                let pre = &after[..q];
+                pre.trim().is_empty() || pre.trim() == "Some("
+            }
+            None => false,
+        };
+        if !value_start_ok {
+            out.push_str(&rest[..pos + needle_ref.len()]);
+            rest = after;
+            continue;
+        }
+        let q = quote_at.unwrap();
+        // Scan the string body honouring backslash escapes.
+        let body = &after[q + 1..];
+        let mut end = None;
+        let mut chars = body.char_indices();
+        while let Some((i, c)) = chars.next() {
+            match c {
+                '\\' => {
+                    chars.next();
+                }
+                '"' => {
+                    end = Some(i);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        match end {
+            Some(end) => {
+                out.push_str(&rest[..pos + needle_ref.len()]);
+                out.push_str(&after[..q]);
+                out.push_str("\"<redacted>\"");
+                rest = &body[end + 1..];
+            }
+            None => {
+                out.push_str(rest);
+                rest = "";
+                break;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 impl<R> TraceRequest<R>
 where
     R: Request,
@@ -342,9 +411,9 @@ where
     {
         if self.settings.contains(Settings::TRACE_REQUESTS_VERBOSE) {
             log::trace!(
-                "Sending `{}` request: {:?}",
+                "Sending `{}` request: {}",
                 <R::Payload as Payload>::NAME,
-                self.inner.payload_ref()
+                redact_secret_tokens(&format!("{:?}", self.inner.payload_ref()))
             );
         } else if self.settings.contains(Settings::TRACE_REQUESTS) {
             log::trace!("Sending `{}` request", R::Payload::NAME);
@@ -358,7 +427,11 @@ where
     {
         if self.settings.contains(Settings::TRACE_RESPONSES_VERBOSE) {
             |response| {
-                log::trace!("Got response from `{}` request: {:?}", R::Payload::NAME, response)
+                log::trace!(
+                    "Got response from `{}` request: {}",
+                    R::Payload::NAME,
+                    redact_secret_tokens(&format!("{response:?}"))
+                )
             }
         } else if self.settings.contains(Settings::TRACE_RESPONSES) {
             |_| log::trace!("Got response from `{}` request", R::Payload::NAME)
@@ -446,5 +519,59 @@ where
         let ret = ready!(this.inner.poll(cx));
         (this.trace_fn)(&ret);
         Poll::Ready(ret)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::redact_secret_tokens;
+
+    #[test]
+    fn secret_token_values_are_redacted_in_debug_output() {
+        // Audit B2-D13.
+        assert_eq!(
+            redact_secret_tokens(r#"SetWebhook { secret_token: Some("s3cr3t-value") }"#),
+            r#"SetWebhook { secret_token: Some("<redacted>") }"#
+        );
+        assert_eq!(
+            redact_secret_tokens(r#"secret_token: "plain-value""#),
+            r#"secret_token: "<redacted>""#
+        );
+        // Escaped quotes/backslashes inside the secret must not end the
+        // scan early, and trailing text is preserved.
+        assert_eq!(
+            redact_secret_tokens(r#"secret_token: Some("a\"b\\c") tail"#),
+            r#"secret_token: Some("<redacted>") tail"#
+        );
+        // None and unrelated fields pass through untouched.
+        assert_eq!(
+            redact_secret_tokens("SetWebhook { secret_token: None, url: \"x\" }"),
+            "SetWebhook { secret_token: None, url: \"x\" }"
+        );
+        assert_eq!(redact_secret_tokens("no secrets here"), "no secrets here");
+        // Audit B2R-03: provider_token (invoice payloads) is a credential too.
+        assert_eq!(
+            redact_secret_tokens(r#"SendInvoice { provider_token: Some("pay-token") }"#),
+            r#"SendInvoice { provider_token: Some("<redacted>") }"#
+        );
+        // Multiple occurrences are all redacted.
+        assert_eq!(
+            redact_secret_tokens(r#"secret_token: Some("one"), secret_token: Some("two")"#),
+            r#"secret_token: Some("<redacted>"), secret_token: Some("<redacted>")"#
+        );
+    }
+
+    #[test]
+    fn set_webhook_payload_debug_is_redacted() {
+        // Realistic pin: a SetWebhook payload carrying a secret must not
+        // print it through the verbose formatter input.
+        let mut payload = crate::payloads::SetWebhook::new(
+            "https://example.com/hook".parse::<url::Url>().unwrap(),
+        );
+        payload.secret_token = Some("do-not-log-me".to_string());
+        let debug = format!("{payload:?}");
+        let redacted = redact_secret_tokens(&debug);
+        assert!(!redacted.contains("do-not-log-me"), "{redacted}");
+        assert!(redacted.contains("<redacted>"), "{redacted}");
     }
 }

@@ -114,7 +114,7 @@ B1–B9 is in progress.
 | B2-D03 | low (corrected by B2 review from medium: field audit leaves only log_out/close) | B2 | adaptors/cache_me.rs:31-37,102-116 | CacheMe invalidates only on set_my_name/set_my_settings; after log_out/close cached Me returned indefinitely | open |
 | B2R-01 | **high** | B2-review | validation.rs:795; bot/api.rs:2188 (no MultipartPayload impl at all) | `EditEphemeralMessageText`: validation allows any source, but JsonRequest + no multipart impl ⇒ dangling attach:// with **no user workaround** | open |
 | B2R-02 | low | B2-review | throttle retry loop | `RetryAfter=0` → tight infinite retry loop (amplifies B2-D09) | open |
-| B2R-03 | low | B2-review | payloads/send_invoice.rs:44; create_invoice_link.rs:36; adaptors/trace.rs | Verbose trace also prints `provider_token`, not only secret_token (extends B2-D13) | open |
+| B2R-03 | low | B2-review | payloads/send_invoice.rs:44; create_invoice_link.rs:36; adaptors/trace.rs | Verbose trace also prints `provider_token`, not only secret_token (extends B2-D13)  — **FIXED (same redaction covers provider_token; audit of payloads shows secret_token+provider_token are the only credential-shaped fields)** | fixed (review pending) |
 | B2-D04 | medium | B2 | requests/validation.rs:849-855,935-953; payloads/send_message.rs:19 | Local validation covers 24/205 payloads; locally-determinable length/range/count constraints unchecked (empty EditMessageText without rich passes) | open |
 | B2-D05 | medium | B2 | requests/validation.rs:360-681,1090-1118 | Unbounded recursion in rich validation → stack overflow (abort) before stacker-guarded serialization | open |
 | B2-D06 | medium | B2 | adaptors/erased.rs (2,995 lines) | Triple enumeration of 205 methods; ErasedRequester/ErasedRequest never Send/Sync; no unit tests in file | open |
@@ -124,7 +124,7 @@ B1–B9 is in progress.
 | B2-D10 | low | B2 | adaptors/cache_me.rs:71,341,350,497; throttle_compat.rs:322-483 | Panic paths: RwLock unwraps; user callback invoked while holding mutex → poison cascade | open |
 | B2-D11 | low | B2 | requests/request.rs:105-131; Cargo.toml:43 vecrem; throttle_compat.rs:9-12 | Dead commented Either impls; unused vecrem feature; stale "25 methods" doc (actual 27) | open |
 | B2-D12 | info | B2 | payloads/get_chat_member_count(s).rs; kick/ban | TG alias payloads duplicate surface in every adaptor (upstream mirror; maintenance cost) | open |
-| B2-D13 | low | B2 | adaptors/trace.rs:25,343-352; payloads/set_webhook.rs:37-38 | Verbose tracing logs secret_token in full payload Debug | open |
+| B2-D13 | low | B2 | adaptors/trace.rs:25,343-352; payloads/set_webhook.rs:37-38 | Verbose tracing logs secret_token in full payload Debug  — **FIXED (verbose trace redacts secret_token/provider_token string values in formatted Debug, escape-aware; unit + realistic SetWebhook pins; identity mutant killed)** | fixed (review pending) |
 | B2-D14 | low | B2 | requests/multipart.rs:84-106 vs json.rs:83-95 | MultipartRequest Deref bounds stricter than JsonRequest (asymmetric API) | open |
 | B5-D01 | **high** | B5 | crates/teloxide/src/dispatching/dispatcher.rs (for_each_concurrent(None)) | Total concurrency/worker count unbounded by default; global limit is opt-in feature not in `full`. Still present in origin/next (feature-gated `update_queue_limit`) | open |
 | B5-D02 | medium | B5 | dispatcher worker channels | Updates buffered in dead worker channel silently lost and can be overtaken | open |

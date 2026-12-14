@@ -19,6 +19,7 @@ use teloxide_core::{
 };
 
 use super::{
+    preview_address_policy::{classify_preview_address, PreviewAddress},
     CleanupFailure, DeliveryCertainty, DraftConfig, DraftId, DraftSink, DraftStartError, Drafter,
     DrafterBackend, DrafterCapabilities, DrafterErrorClass, DrafterErrorDisposition, DrafterMode,
     DrafterOperation, DrafterRateLimitKey, DrafterRequestContext, DrafterRequestError,
@@ -121,6 +122,25 @@ impl TelegramSendOptions {
                     .map(|callback| EphemeralMessageParameters::reply(callback.0.clone()))
             }
         })
+    }
+
+    // Ordinary edit/delete routing only has a chat and message ID.
+    #[track_caller]
+    fn assert_ordinary_preview(&self) {
+        match classify_preview_address(
+            self.business_connection_id.is_some(),
+            self.ephemeral_message_parameters.is_some(),
+            self.receiver_user_id.is_some(),
+            self.callback_query_id.is_some(),
+        ) {
+            PreviewAddress::Ordinary => {}
+            PreviewAddress::Business => {
+                panic!("business_connection_id cannot be used with an ordinary drafter preview")
+            }
+            PreviewAddress::Ephemeral => {
+                panic!("ephemeral send options cannot be used with an ordinary drafter preview")
+            }
+        }
     }
 
     fn preview_safe(&self) -> Self {
@@ -305,6 +325,22 @@ pub struct TelegramEditOptions {
 }
 
 impl TelegramEditOptions {
+    #[track_caller]
+    fn assert_ordinary_preview(&self) {
+        assert!(
+            matches!(
+                classify_preview_address(
+                    self.business_connection_id.is_some(),
+                    false,
+                    false,
+                    false
+                ),
+                PreviewAddress::Ordinary
+            ),
+            "business_connection_id cannot be used to edit an ordinary drafter preview"
+        );
+    }
+
     #[must_use]
     pub fn business_connection_id(mut self, value: BusinessConnectionId) -> Self {
         self.business_connection_id = Some(value);
@@ -700,6 +736,8 @@ impl<R> NativeTextBackend<R> {
         self
     }
 
+    /// Sets options for the final message only. The native draft has
+    /// separate options and carries no business connection ID.
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         self.send_options = options;
@@ -855,6 +893,8 @@ impl<R> NativeRichBackend<R> {
         self
     }
 
+    /// Sets options for the final message only. The native draft has
+    /// separate options and carries no business connection ID.
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
         self.send_options = options;
@@ -1026,17 +1066,34 @@ impl<R> StatusThenRichBackend<R> {
         self
     }
 
-    /// Sets options for the permanent rich message.
+    /// Sets options for the final rich message and derives ordinary preview
+    /// options.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -1048,8 +1105,16 @@ impl<R> StatusThenRichBackend<R> {
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
@@ -1270,17 +1335,34 @@ impl<R> StatusThenTextBackend<R> {
         self
     }
 
-    /// Sets options for the permanent text message.
+    /// Sets options for the final text message and derives ordinary preview
+    /// options.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self.final_send_options = options;
         self
     }
 
     /// Sets options for the temporary status message only.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). Use [Self::final_send_options]
+    /// to apply these only to the final message, with an ordinary preview.
+    #[track_caller]
     #[must_use]
     pub fn preview_send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.preview_send_options = options.preview_safe();
         self
     }
@@ -1292,8 +1374,16 @@ impl<R> StatusThenTextBackend<R> {
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
@@ -1513,14 +1603,31 @@ impl<R> EditInPlaceBackend<R> {
         self
     }
 
+    /// Sets options for the message that will be edited in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). This backend edits and deletes
+    /// only ordinary messages.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.send_options = options;
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
@@ -1779,14 +1886,31 @@ impl RichEditInPlaceBackend {
         self
     }
 
+    /// Sets options for the message that will be edited in place.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection or ephemeral
+    /// addressing (including legacy fields). This backend edits and deletes
+    /// only ordinary messages.
+    #[track_caller]
     #[must_use]
     pub fn send_options(mut self, options: TelegramSendOptions) -> Self {
+        options.assert_ordinary_preview();
         self.send_options = options;
         self
     }
 
+    /// Sets options for editing the ordinary preview.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the options specify a business connection. The preview
+    /// is identified by its ordinary chat and message IDs.
+    #[track_caller]
     #[must_use]
     pub fn edit_options(mut self, options: TelegramEditOptions) -> Self {
+        options.assert_ordinary_preview();
         self.edit_options = options;
         self
     }
@@ -2383,6 +2507,8 @@ mod tests {
                 let path = String::from_utf8_lossy(request);
                 assert!(path.lines().next().unwrap().to_ascii_lowercase().contains(method));
                 assert_eq!(request_field(request, "chat_id"), "1");
+                assert!(!path.contains("business_connection_id"));
+                assert!(!path.contains("ephemeral_message_parameters"));
                 assert_eq!(request_field(request, "text"), text);
                 if method == "/editmessagetext " {
                     assert_eq!(request_field(request, "message_id"), id);
@@ -2464,6 +2590,133 @@ mod tests {
         assert_eq!(backend.pending_cleanup_message_ids.front(), Some(&MessageId(7)));
     }
 
+    type PreviewSetterCase<Options> = (&'static str, fn(Options));
+
+    #[test]
+    fn ordinary_preview_edit_setters_reject_business_options() {
+        let options = TelegramEditOptions::default()
+            .business_connection_id(BusinessConnectionId("fixture".to_owned()));
+        let constructors: [PreviewSetterCase<TelegramEditOptions>; 4] = [
+            ("status then text", |opts| {
+                let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+            ("status then rich", |opts| {
+                let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+            ("text edit-in-place", |opts| {
+                let _ = EditInPlaceBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+            ("rich edit-in-place", |opts| {
+                let _ =
+                    RichEditInPlaceBackend::new(Bot::new("token"), ChatId(1)).edit_options(opts);
+            }),
+        ];
+        for (name, configure) in constructors {
+            configure(TelegramEditOptions::default().parse_mode(ParseMode::Html));
+            let failure = std::panic::catch_unwind(|| configure(options.clone())).expect_err(name);
+            assert_eq!(
+                failure.downcast_ref::<&str>().copied(),
+                Some("business_connection_id cannot be used to edit an ordinary drafter preview"),
+                "{name}",
+            );
+        }
+    }
+
+    #[test]
+    fn ordinary_preview_send_setters_reject_nonordinary_options() {
+        let constructors: [PreviewSetterCase<TelegramSendOptions>; 6] = [
+            ("text shared options", |opts| {
+                let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+            ("text preview options", |opts| {
+                let _ = StatusThenTextBackend::new(Bot::new("token"), ChatId(1))
+                    .preview_send_options(opts);
+            }),
+            ("rich shared options", |opts| {
+                let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+            ("rich preview options", |opts| {
+                let _ = StatusThenRichBackend::new(Bot::new("token"), ChatId(1))
+                    .preview_send_options(opts);
+            }),
+            ("text edit-in-place", |opts| {
+                let _ = EditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+            ("rich edit-in-place", |opts| {
+                let _ =
+                    RichEditInPlaceBackend::new(Bot::new("token"), ChatId(1)).send_options(opts);
+            }),
+        ];
+        for (name, configure) in constructors {
+            configure(TelegramSendOptions::default().disable_notification(true));
+            for flags in 1_u8..16 {
+                let is_set = |index: u8| flags & (1 << index) != 0;
+                let options = TelegramSendOptions {
+                    business_connection_id: is_set(0)
+                        .then(|| BusinessConnectionId("fixture".to_owned())),
+                    ephemeral_message_parameters: is_set(1)
+                        .then(|| EphemeralMessageParameters::new(UserId(7))),
+                    receiver_user_id: is_set(2).then_some(UserId(7)),
+                    callback_query_id: is_set(3).then(|| CallbackQueryId("fixture".to_owned())),
+                    ..TelegramSendOptions::default()
+                };
+                let failure = std::panic::catch_unwind(|| configure(options)).unwrap_err();
+                let expected = if is_set(0) {
+                    "business_connection_id cannot be used with an ordinary drafter preview"
+                } else {
+                    "ephemeral send options cannot be used with an ordinary drafter preview"
+                };
+                assert_eq!(
+                    failure.downcast_ref::<&str>().copied(),
+                    Some(expected),
+                    "{name}: {flags:04b}",
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn status_final_send_keeps_nonordinary_options_out_of_preview() {
+        let bot = Bot::new("token");
+        let business = BusinessConnectionId("fixture".to_owned());
+        let ephemeral = EphemeralMessageParameters::new(UserId(7));
+        let cases = [
+            (
+                TelegramSendOptions::default().business_connection_id(business.clone()),
+                Some(business),
+                None,
+            ),
+            (
+                TelegramSendOptions::default().ephemeral_message_parameters(ephemeral.clone()),
+                None,
+                Some(ephemeral),
+            ),
+        ];
+        for (options, business, ephemeral) in cases {
+            let text = StatusThenTextBackend::new(bot.clone(), ChatId(1))
+                .final_send_options(options.clone());
+            let rich =
+                StatusThenRichBackend::new(bot.clone(), ChatId(1)).final_send_options(options);
+
+            for preview in [&text.preview_send_options, &rich.preview_send_options] {
+                assert!(preview.business_connection_id.is_none());
+                assert!(preview.effective_ephemeral_parameters().is_none());
+            }
+            let text = apply_text_send_options(
+                bot.send_message("final").chat_id(ChatId(1)),
+                &text.final_send_options,
+            );
+            let rich = apply_rich_send_options(
+                bot.send_rich_message(InputRichMessage::html("final")).chat_id(ChatId(1)),
+                &rich.final_send_options,
+            );
+            assert_eq!(text.business_connection_id, business);
+            assert_eq!(rich.business_connection_id, business);
+            assert_eq!(text.ephemeral_message_parameters, ephemeral);
+            assert_eq!(rich.ephemeral_message_parameters, ephemeral);
+        }
+    }
+
     #[test]
     fn status_preview_options_drop_final_only_fields() {
         let options = TelegramSendOptions::default()
@@ -2541,6 +2794,13 @@ mod tests {
             &edit_options,
         );
         assert_eq!(edit.parse_mode, Some(ParseMode::Html));
+
+        let business = BusinessConnectionId("fixture".to_owned());
+        let edit = apply_edit_options(
+            Bot::new("token").edit_message_text(ChatId(1), MessageId(2), "preview"),
+            &edit_options.business_connection_id(business.clone()),
+        );
+        assert_eq!(edit.business_connection_id, Some(business));
     }
 
     #[tokio::test]

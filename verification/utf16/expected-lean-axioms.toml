@@ -637,3 +637,19 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_outbound_retire_window.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.business_diagnostic_wins"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_preview_address.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

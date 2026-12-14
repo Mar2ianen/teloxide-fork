@@ -26,6 +26,7 @@ import Proofs.InMemLeaseAdmission
 import Proofs.DispatcherWorker
 import Proofs.DurableObjectCas
 import Proofs.OutboundScheduler
+import Proofs.DrafterPreviewAddress
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -42,7 +43,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission,
     `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
     `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
-    `Spec.OutboundScheduler, `Proofs.OutboundScheduler]
+    `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
+    `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -77,6 +79,10 @@ Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
 -/
 
+#print axioms Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed
+#print axioms Teloxide.DrafterPreviewAddress.business_diagnostic_wins
+#print axioms Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business
+#print axioms teloxide_utf16_verification.model_drafter_preview_address.proof.refines
 #print axioms Teloxide.OutboundScheduler.offset_characterization
 #print axioms Teloxide.OutboundScheduler.shift_preserves_fifo
 #print axioms Teloxide.OutboundScheduler.shift_fresh_after_live

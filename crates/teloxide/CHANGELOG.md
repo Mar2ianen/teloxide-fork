@@ -141,6 +141,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- [**BC**] Drafter backends that edit ordinary previews now reject business
+  edit options and business or ephemeral preview send options at configuration
+  time, including legacy ephemeral fields. To apply those send options only
+  to a final message, set `final_send_options` on a status backend. Native
+  draft options and final-send payloads are unchanged.
 - Fix Outbound sequence rebasing when the candidate heap still contains stale entries.
 - Reclaim idle per-chat per-class Outbound rate windows.
 - Preserve bounded Outbound lane state until the last active permit completes.

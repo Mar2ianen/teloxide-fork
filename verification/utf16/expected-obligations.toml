@@ -438,3 +438,11 @@ items = ["crate::model_outbound_retire_window", "crate::outbound_scheduler_polic
 label = "refines"
 spec = "outbound_scheduler_spec.retireWindow"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_preview_address"
+lean_model = "teloxide_utf16_verification.model_drafter_preview_address"
+items = ["crate::drafter_preview_address_policy::PreviewAddress", "crate::drafter_preview_address_policy::classify_preview_address", "crate::model_drafter_preview_address"]
+label = "refines"
+spec = "drafter_preview_address_spec.routeCode"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

@@ -107,6 +107,26 @@ def dispatcher_worker_owner.release_worker
   | dispatcher_worker_owner.WorkerEnd.Abandoned =>
     ok (core.option.Option.take slot)
 
+/-- [teloxide_utf16_verification::drafter_preview_address_policy::classify_preview_address]:
+    Source: 'src/drafter_preview_address_policy.rs', lines 9:0-22:1 -/
+def drafter_preview_address_policy.classify_preview_address
+  (business : Bool) (modern_ephemeral : Bool) (legacy_receiver : Bool)
+  (legacy_callback : Bool) :
+  Result drafter_preview_address_policy.PreviewAddress
+  := do
+  if business
+  then ok drafter_preview_address_policy.PreviewAddress.Business
+  else
+    if modern_ephemeral
+    then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
+    else
+      if legacy_receiver
+      then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
+      else
+        if legacy_callback
+        then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
+        else ok drafter_preview_address_policy.PreviewAddress.Ordinary
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
     Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
 def ephemeral_address_policy.EphemeralSendMode.from_address
@@ -1799,5 +1819,20 @@ def outbound_scheduler_policy.retire_window
 def model_outbound_retire_window
   (remaining_debits : Std.Usize) : Result Bool := do
   outbound_scheduler_policy.retire_window remaining_debits
+
+/-- [teloxide_utf16_verification::model_drafter_preview_address]:
+    Source: 'src/lib.rs', lines 905:0-917:1
+    Visibility: public -/
+def model_drafter_preview_address
+  (business : Bool) (modern : Bool) (receiver : Bool) (callback : Bool) :
+  Result Std.U8
+  := do
+  let pa ←
+    drafter_preview_address_policy.classify_preview_address business modern
+      receiver callback
+  match pa with
+  | drafter_preview_address_policy.PreviewAddress.Ordinary => ok 0#u8
+  | drafter_preview_address_policy.PreviewAddress.Business => ok 1#u8
+  | drafter_preview_address_policy.PreviewAddress.Ephemeral => ok 2#u8
 
 end teloxide_utf16_verification

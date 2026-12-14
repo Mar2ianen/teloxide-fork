@@ -47,6 +47,7 @@ fn bot_multipart_assoc_types_are_multipart_requests() {
     assert_multipart::<<Bot as Requester>::SendVideo>();
     assert_multipart::<<Bot as Requester>::SendVideoNote>();
     assert_multipart::<<Bot as Requester>::SendVoice>();
+    assert_multipart::<<Bot as Requester>::SetBusinessAccountProfilePhoto>();
     assert_multipart::<<Bot as Requester>::SetChatPhoto>();
     assert_multipart::<<Bot as Requester>::SetMyProfilePhoto>();
     assert_multipart::<<Bot as Requester>::SetStickerSetThumbnail>();

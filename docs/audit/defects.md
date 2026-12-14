@@ -129,7 +129,7 @@ B1–B9 is in progress.
 | B5-D01 | **high** | B5 | crates/teloxide/src/dispatching/dispatcher.rs (for_each_concurrent(None)) | Total concurrency/worker count unbounded by default; global limit is opt-in feature not in `full`. Still present in origin/next (feature-gated `update_queue_limit`) | open |
 | B5-D02 | medium | B5 | dispatcher worker channels | Updates buffered in dead worker channel silently lost and can be overtaken | open |
 | B5-D03 | medium | B5 | dispatcher handler execution | No handler timeout/shutdown grace: one stuck handler stalls key → loop → shutdown | open |
-| B5-D04 | medium | B5 | dispatcher dispatch future + ShutdownToken | Cancelling dispatch future bricks Dispatcher, leaks detached workers (cf. B6-D08) | open |
+| B5-D04 | medium | B5 | dispatcher dispatch future + ShutdownToken | Cancelling dispatch future bricks Dispatcher, leaks detached workers (cf. B6-D08)  — **PARTIALLY FIXED on origin/next 5b7553e2 by ac939902 (#781): waiter release + terminal Cancelled phase + no lock poisoning; residual worker ownership on cancel-drop open (see B5-reverify-next.md)** | partial (next) | open residual |
 | B5-D05 | medium | B5 | default logging handlers | Default logging emits full update payloads | open |
 | B5-D06 | medium | B5 | dispatcher drop paths | Several drop paths bypass error policies (distribution panic, malformed quarantine, dialogue storage errors) | open |
 | B5-D07 | medium | B5 | distribution key vs dialogue key | Ordering silently depends on custom distribution key matching dialogue key | open |

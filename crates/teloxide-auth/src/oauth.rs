@@ -963,6 +963,16 @@ where
     /// is a plain `invalid_grant`. Rotation also revokes the superseded
     /// access token, and no refresh can extend past the family's
     /// absolute expiry.
+    ///
+    /// Fault semantics at the mint boundary (pinned by fault-injection
+    /// tests): if storing the successor pair fails after the rotation
+    /// CAS committed, the rotation stands and the error propagates —
+    /// the successor plaintext is unrecoverable by design (hashes
+    /// only), so the client must re-authenticate. Retrying the old
+    /// token inside the grace window is a plain `invalid_grant` (the
+    /// family is not punished for a server-side fault); presenting it
+    /// after the grace window is indistinguishable from replay and
+    /// triggers reuse detection.
     pub async fn refresh(
         &self,
         req: RefreshRequest,
@@ -2800,5 +2810,303 @@ mod tests {
             .validate_access(&pair2.access_token, Some("read"), Some("mcp"), 1_700_000_310)
             .await
             .is_ok());
+    }
+
+    /// Delegating storage that can fail each persistence boundary of
+    /// the post-rotation mint sequence (family append, access-token
+    /// insert, refresh-token insert) while armed (hunt fault
+    /// injection): rotation CAS commits first, so a mint failure
+    /// lands in the already-rotated state.
+    struct FailMintStorage {
+        inner: Arc<InMemKvStorage>,
+        fail_fam_replace: Arc<std::sync::atomic::AtomicBool>,
+        fail_tok_insert: Arc<std::sync::atomic::AtomicBool>,
+        fail_refresh_insert: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl FailMintStorage {
+        fn injected() -> StorageError {
+            StorageError::Backend(Box::new(std::io::Error::other("injected mint failure")))
+        }
+    }
+
+    impl KvStorage for FailMintStorage {
+        type Error = StorageError;
+
+        fn capabilities(&self) -> Capabilities {
+            KvStorage::capabilities(&*self.inner)
+        }
+        fn get(&self, key: &ScopedKey) -> BoxFut<Result<Option<Vec<u8>>, StorageError>> {
+            self.inner.get(key)
+        }
+        fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFut<Result<(), StorageError>> {
+            self.inner.put(key, value)
+        }
+        fn remove(&self, key: &ScopedKey) -> BoxFut<Result<(), StorageError>> {
+            self.inner.remove(key)
+        }
+    }
+
+    impl VersionedStorage for FailMintStorage {
+        type Error = StorageError;
+
+        fn capabilities(&self) -> Capabilities {
+            VersionedStorage::capabilities(&*self.inner)
+        }
+        fn observe(&self, key: &ScopedKey) -> BoxFut<Result<Observed, StorageError>> {
+            self.inner.observe(key)
+        }
+        fn insert_if_absent(
+            &self,
+            key: ScopedKey,
+            value: Vec<u8>,
+        ) -> BoxFut<Result<InsertOutcome, StorageError>> {
+            use std::sync::atomic::Ordering::Relaxed;
+            let fail = key.key().starts_with("tok:")
+                && (self.fail_tok_insert.load(Relaxed)
+                    || (self.fail_refresh_insert.load(Relaxed)
+                        && value.windows(16).any(|w| w == br#""kind":"Refresh""#)));
+            if fail {
+                Box::pin(async move { Err(FailMintStorage::injected()) })
+            } else {
+                self.inner.insert_if_absent(key, value)
+            }
+        }
+        fn replace_if_version(
+            &self,
+            key: &ScopedKey,
+            expected: Version,
+            value: Vec<u8>,
+        ) -> BoxFut<Result<ConditionalOutcome, StorageError>> {
+            use std::sync::atomic::Ordering::Relaxed;
+            if self.fail_fam_replace.load(Relaxed) && key.key().starts_with("fam:") {
+                Box::pin(async move { Err(FailMintStorage::injected()) })
+            } else {
+                self.inner.replace_if_version(key, expected, value)
+            }
+        }
+        fn remove_if_version(
+            &self,
+            key: &ScopedKey,
+            expected: Version,
+        ) -> BoxFut<Result<ConditionalOutcome, StorageError>> {
+            self.inner.remove_if_version(key, expected)
+        }
+    }
+
+    struct MintFaultRig {
+        srv: OAuthServer<FailMintStorage>,
+        fail_fam_replace: Arc<std::sync::atomic::AtomicBool>,
+        fail_tok_insert: Arc<std::sync::atomic::AtomicBool>,
+        fail_refresh_insert: Arc<std::sync::atomic::AtomicBool>,
+        client_id: String,
+        secret: String,
+        refresh_plain: String,
+    }
+
+    async fn mint_fault_rig() -> MintFaultRig {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let flags = (
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+            Arc::new(AtomicBool::new(false)),
+        );
+        let storage = Arc::new(FailMintStorage {
+            inner: InMemKvStorage::new(),
+            fail_fam_replace: Arc::clone(&flags.0),
+            fail_tok_insert: Arc::clone(&flags.1),
+            fail_refresh_insert: Arc::clone(&flags.2),
+        });
+        let srv = OAuthServer::new(
+            storage,
+            Scope::new("oauth-test").unwrap(),
+            OAuthConfig {
+                issuer: "https://auth.example.com".to_owned(),
+                supported_scopes: vec!["read".to_owned(), "write".to_owned()],
+                ..Default::default()
+            },
+        );
+        let client = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["https://app.example.com/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned(), "refresh_token".to_owned()],
+                    scopes: "read write".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                AuthorizeRequest {
+                    client_id: client.client_id.clone(),
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    scope: "read".to_owned(),
+                    state: Some("xyz".to_owned()),
+                    code_challenge: pkce(verifier),
+                    code_challenge_method: "S256".to_owned(),
+                    resource: Some("mcp".to_owned()),
+                },
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_100,
+            )
+            .await
+            .unwrap();
+        let _ = Ordering::Relaxed;
+        MintFaultRig {
+            srv,
+            fail_fam_replace: flags.0,
+            fail_tok_insert: flags.1,
+            fail_refresh_insert: flags.2,
+            client_id: client.client_id,
+            secret,
+            refresh_plain: pair.refresh_token.unwrap(),
+        }
+    }
+
+    impl MintFaultRig {
+        fn refresh_req(&self) -> RefreshRequest {
+            RefreshRequest {
+                refresh_token: self.refresh_plain.clone(),
+                client_id: self.client_id.clone(),
+                client_secret: Some(self.secret.clone()),
+            }
+        }
+
+        async fn tok_record(&self, plain: &str) -> Option<TokenRecord> {
+            let key = self.srv.key(format!("tok:{}", sha256_hex(plain.as_bytes()))).unwrap();
+            self.srv.get_record(&key).await.unwrap()
+        }
+
+        async fn record_by_hash(&self, hash: &str) -> Option<TokenRecord> {
+            let key = self.srv.key(format!("tok:{hash}")).unwrap();
+            self.srv.get_record(&key).await.unwrap()
+        }
+
+        async fn family(&self, family_id: &str) -> FamilyRecord {
+            let key = self.srv.key(format!("fam:{family_id}")).unwrap();
+            self.srv.get_record(&key).await.unwrap().expect("family record exists")
+        }
+
+        /// Common postconditions of a mint failure after the rotation
+        /// CAS committed, plus the documented fail-closed retry
+        /// semantics (plain InvalidGrant inside the grace window —
+        /// the family is NOT punished; RefreshTokenReuse + family
+        /// revocation only after the grace window expires).
+        async fn assert_failed_mint_state(&self, now: i64) {
+            use std::sync::atomic::Ordering;
+            self.fail_fam_replace.store(false, Ordering::Relaxed);
+            self.fail_tok_insert.store(false, Ordering::Relaxed);
+            self.fail_refresh_insert.store(false, Ordering::Relaxed);
+
+            let rotated = self.tok_record(&self.refresh_plain).await.expect("old record");
+            assert!(rotated.revoked, "rotation CAS committed");
+            let successor_hash = rotated.replaced_by.clone().expect("replaced_by named");
+            assert_eq!(rotated.rotated_at_unix, Some(now));
+            assert!(
+                self.record_by_hash(&successor_hash).await.is_none(),
+                "successor refresh record was never stored"
+            );
+            let family_id = rotated.family_id.clone();
+            assert!(!self.family(&family_id).await.revoked);
+
+            let within = self.srv.refresh(self.refresh_req(), now).await;
+            assert!(
+                matches!(within, Err(OAuthError::InvalidGrant)),
+                "within-grace retry: {within:?}"
+            );
+            assert!(
+                !self.family(&family_id).await.revoked,
+                "within-grace retry must not revoke the family"
+            );
+
+            let after = self.srv.refresh(self.refresh_req(), now + 31).await;
+            assert!(
+                matches!(after, Err(OAuthError::RefreshTokenReuse)),
+                "after-grace replay: {after:?}"
+            );
+            assert!(
+                self.family(&family_id).await.revoked,
+                "after-grace replay revokes the family (fail-closed)"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_mint_fault_at_family_append_fails_closed() {
+        use std::sync::atomic::Ordering;
+        let rig = mint_fault_rig().await;
+        let before = rig.tok_record(&rig.refresh_plain).await.unwrap();
+        let hashes_before = rig.family(&before.family_id).await.token_hashes.len();
+        rig.fail_fam_replace.store(true, Ordering::Relaxed);
+        let now = 1_700_000_300;
+        let res = rig.srv.refresh(rig.refresh_req(), now).await;
+        assert!(matches!(res, Err(OAuthError::Storage(_))), "fam append fault: {res:?}");
+        assert_eq!(
+            rig.family(&before.family_id).await.token_hashes.len(),
+            hashes_before,
+            "family append never landed"
+        );
+        rig.assert_failed_mint_state(now).await;
+    }
+
+    #[tokio::test]
+    async fn refresh_mint_fault_at_token_inserts_fails_closed() {
+        use std::sync::atomic::Ordering;
+        let rig = mint_fault_rig().await;
+        let before = rig.tok_record(&rig.refresh_plain).await.unwrap();
+        let hashes_before = rig.family(&before.family_id).await.token_hashes.len();
+        rig.fail_tok_insert.store(true, Ordering::Relaxed);
+        let now = 1_700_000_300;
+        let res = rig.srv.refresh(rig.refresh_req(), now).await;
+        assert!(matches!(res, Err(OAuthError::Storage(_))), "tok insert fault: {res:?}");
+        // Family append landed first: both successor hashes are
+        // recorded (phantom entries with no token records).
+        let family = rig.family(&before.family_id).await;
+        assert_eq!(family.token_hashes.len(), hashes_before + 2);
+        for hash in &family.token_hashes[hashes_before..] {
+            assert!(rig.record_by_hash(hash).await.is_none(), "phantom hash {hash}");
+        }
+        rig.assert_failed_mint_state(now).await;
+    }
+
+    #[tokio::test]
+    async fn refresh_mint_fault_at_refresh_insert_leaves_orphan_access() {
+        use std::sync::atomic::Ordering;
+        let rig = mint_fault_rig().await;
+        let before = rig.tok_record(&rig.refresh_plain).await.unwrap();
+        let hashes_before = rig.family(&before.family_id).await.token_hashes.len();
+        rig.fail_refresh_insert.store(true, Ordering::Relaxed);
+        let now = 1_700_000_300;
+        let res = rig.srv.refresh(rig.refresh_req(), now).await;
+        assert!(matches!(res, Err(OAuthError::Storage(_))), "refresh insert fault: {res:?}");
+        // Access insert landed (orphan record, plaintext lost with
+        // the failed mint); refresh insert never landed.
+        let family = rig.family(&before.family_id).await;
+        assert_eq!(family.token_hashes.len(), hashes_before + 2);
+        let access_hash = family.token_hashes[hashes_before].clone();
+        let refresh_hash = family.token_hashes[hashes_before + 1].clone();
+        let orphan = rig.record_by_hash(&access_hash).await.expect("orphan access record");
+        assert_eq!(orphan.kind, TokenKind::Access);
+        assert!(!orphan.revoked);
+        assert!(rig.record_by_hash(&refresh_hash).await.is_none());
+        rig.assert_failed_mint_state(now).await;
     }
 }

@@ -437,35 +437,52 @@ mod tests {
             time::Duration,
         };
 
+        use tokio::sync::Barrier;
+
         const WAITERS: usize = 8;
-        const ADMISSIONS_PER_WAITER: usize = 200;
+        const CYCLES: usize = 200;
 
         let token = ShutdownToken::new();
         let admissions = Arc::new(AtomicU64::new(0));
+        let phase = Arc::new(Barrier::new(WAITERS + 1));
 
-        // Back-to-back dispatch cycles, each ending in `done`, while
-        // waiters admit concurrently from other threads.
+        // Every other cycle guarantees one admission before completion.
+        // On the other cycles all waiters race completion from Running;
+        // the guaranteed cycles additionally race joins from ShuttingDown.
+        // The last rendezvous prevents old attempts spilling into a new cycle.
         let dispatcher = tokio::spawn({
             let token = token.clone();
+            let phase = Arc::clone(&phase);
             async move {
-                for _ in 0..WAITERS * ADMISSIONS_PER_WAITER / 4 {
+                for _ in 0..CYCLES {
                     token.start_dispatching();
-                    tokio::task::yield_now().await;
+                    phase.wait().await;
+                    phase.wait().await;
                     token.done();
+                    phase.wait().await;
                 }
             }
         });
 
         let mut waiters = Vec::new();
-        for _ in 0..WAITERS {
+        for index in 0..WAITERS {
             let token = token.clone();
             let admissions = Arc::clone(&admissions);
+            let phase = Arc::clone(&phase);
             waiters.push(tokio::spawn(async move {
-                for _ in 0..ADMISSIONS_PER_WAITER {
-                    if let Ok(future) = token.shutdown() {
+                for cycle in 0..CYCLES {
+                    phase.wait().await;
+                    let early = if index == 0 && cycle % 2 == 0 {
+                        Some(token.shutdown().expect("completion is still gated"))
+                    } else {
+                        None
+                    };
+                    phase.wait().await;
+                    if let Some(future) = early.or_else(|| token.shutdown().ok()) {
                         admissions.fetch_add(1, Ordering::Relaxed);
                         future.await;
                     }
+                    phase.wait().await;
                 }
             }));
         }
@@ -480,7 +497,10 @@ mod tests {
         .expect("admitted shutdown futures must resolve without hanging");
 
         let completions = token.dispatcher_state.completions();
-        assert!(completions > 0, "at least one cycle must have completed a shutdown");
+        assert!(
+            completions >= (CYCLES / 2) as u64,
+            "every deliberately admitted cycle must complete a shutdown"
+        );
         assert!(
             completions <= admissions.load(Ordering::Relaxed),
             "completions must never exceed admissions"

@@ -129,6 +129,11 @@ impl TelegramOidcVerifier {
         if !(0..=3600).contains(&leeway_seconds) {
             return Err(AuthError::MalformedInput("leeway_seconds"));
         }
+        // Bound the whole document before parsing (audit B8-D01):
+        // 32 keys max, each with a capped modulus encoding below.
+        if jwks_json.len() > 256 * 1024 {
+            return Err(AuthError::MalformedInput("jwks too large"));
+        }
         let jwks: Jwks =
             serde_json::from_str(jwks_json).map_err(|_| AuthError::MalformedInput("jwks"))?;
         if jwks.keys.is_empty() || jwks.keys.len() > 32 {
@@ -147,9 +152,15 @@ impl TelegramOidcVerifier {
             {
                 return Err(AuthError::MalformedInput("jwks key is not an RS256 signing key"));
             }
-            // Bound before materialising: trim useless leading zeros and
-            // cap encoded sizes (n <= 8192-bit modulus, small exponent),
-            // so limb counts track real key size, not padding.
+            // Bound before materialising (audit B8-D01): cap the encoded
+            // lengths first (generous padding allowance: a 2048-bit
+            // modulus is ~344 b64 chars; 8192 chars still bounds decoded
+            // size to ~6 KiB), then trim useless leading zeros and cap
+            // decoded sizes (n <= 8192-bit modulus, small exponent), so
+            // limb counts track real key size, not padding.
+            if jwk.n.len() > 8192 || jwk.e.len() > 256 {
+                return Err(AuthError::MalformedInput("jwks RSA parameters out of bounds"));
+            }
             fn trim_leading_zeros(bytes: &[u8]) -> &[u8] {
                 let start =
                     bytes.iter().position(|b| *b != 0).unwrap_or(bytes.len().saturating_sub(1));
@@ -163,6 +174,19 @@ impl TelegramOidcVerifier {
                 || e_trimmed.is_empty()
                 || n_trimmed.len() > 1024
                 || e_trimmed.len() > 64
+            {
+                return Err(AuthError::MalformedInput("jwks RSA parameters out of bounds"));
+            }
+            // Minimum-strength sanity (audit B8-D02): at least a
+            // 2048-bit modulus (effective bits of the trimmed form) and
+            // an odd exponent >= 3 (e = 1 is the identity map; even
+            // exponents are not valid RSA public exponents).
+            let modulus_bits =
+                (n_trimmed.len() - 1) * 8 + (8 - n_trimmed[0].leading_zeros() as usize);
+            let exponent_too_small = e_trimmed.len() == 1 && e_trimmed[0] < 3;
+            if modulus_bits < 2048
+                || exponent_too_small
+                || e_trimmed[e_trimmed.len() - 1].is_multiple_of(2)
             {
                 return Err(AuthError::MalformedInput("jwks RSA parameters out of bounds"));
             }
@@ -194,6 +218,11 @@ impl TelegramOidcVerifier {
         expected_nonce: Option<&str>,
         now_unix: i64,
     ) -> Result<AuthenticatedIdentity, AuthError> {
+        // Bound total size before any segment decoding (audit B8-D01);
+        // real id_tokens are a few KiB (initData caps at 8 KiB).
+        if token.len() > 16 * 1024 {
+            return Err(AuthError::MalformedInput("id_token too large"));
+        }
         let mut parts = token.split('.');
         let (header_b64, payload_b64, signature_b64) =
             match (parts.next(), parts.next(), parts.next(), parts.next()) {
@@ -502,6 +531,61 @@ mod tests {
         )
         .is_err());
         assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, "not json").is_err());
+    }
+
+    #[test]
+    fn oversized_inputs_are_capped_before_decode() {
+        // Audit B8-D01: lengths are bounded before materialising decoded
+        // keys/tokens, not only after trimming.
+        let (_private, jwks) = test_key();
+        let mut doc: serde_json::Value = serde_json::from_str(&jwks).unwrap();
+        let n_b64 = doc["keys"][0]["n"].as_str().unwrap().to_owned();
+        let n_bytes = b64url_decode(&n_b64).unwrap();
+        // Absurd zero padding (9000 bytes) exceeds the pre-decode cap even
+        // though trimming would restore the modulus.
+        let mut padded = vec![0u8; 9000];
+        padded.extend_from_slice(&n_bytes);
+        doc["keys"][0]["n"] = serde_json::json!(b64(&padded));
+        assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, &doc.to_string()).is_err());
+
+        // Oversized JWKS document as a whole.
+        let mut big_doc = doc.clone();
+        big_doc["keys"][0]["kid"] = serde_json::json!("k".repeat(300_000));
+        assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, &big_doc.to_string()).is_err());
+
+        // Oversized id_token is rejected before segment decoding.
+        let (private, jwks) = test_key();
+        let v = verifier(&jwks);
+        let mut c = claims();
+        c["name"] = serde_json::json!("x".repeat(20_000));
+        let token = sign_token(&private, header(), c);
+        assert!(token.len() > 16_384);
+        assert!(matches!(v.verify_id_token(&token, None, NOW), Err(AuthError::MalformedInput(_))));
+    }
+
+    #[test]
+    fn weak_rsa_parameters_are_rejected() {
+        // Audit B8-D02: minimum modulus size and sane exponent sanity.
+        let (_private, jwks) = test_key();
+        let base: serde_json::Value = serde_json::from_str(&jwks).unwrap();
+
+        // 1024-bit modulus (top bit set, 128 bytes) rejected.
+        let mut doc = base.clone();
+        doc["keys"][0]["n"] = serde_json::json!(b64(&[0xFFu8; 128]));
+        assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, &doc.to_string()).is_err());
+
+        // Exponent 1 (identity) and even exponent rejected.
+        let mut doc = base.clone();
+        doc["keys"][0]["e"] = serde_json::json!(b64(&[1u8]));
+        assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, &doc.to_string()).is_err());
+        let mut doc = base.clone();
+        doc["keys"][0]["e"] = serde_json::json!(b64(&[4u8]));
+        assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, &doc.to_string()).is_err());
+
+        // Exponent 3 with a real 2048-bit modulus still constructs.
+        let mut doc = base.clone();
+        doc["keys"][0]["e"] = serde_json::json!(b64(&[3u8]));
+        assert!(TelegramOidcVerifier::new(ISSUER, CLIENT_ID, &doc.to_string()).is_ok());
     }
 
     #[test]

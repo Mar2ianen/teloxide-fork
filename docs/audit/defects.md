@@ -157,8 +157,8 @@ B1–B9 is in progress.
 | B5R-03 | low | B5-review | distribution.rs:34-36; get_chat_id.rs:23-27 | `business_connection` updates fall outside both ordering and dialogue, undocumented | open |
 | B5R-04 | low | B5-review | stop.rs:62-71; dispatcher.rs:641 | Panicking waker loses wakeups, can kill dispatch loop | open |
 | B5R-05 | low | B5-review | dispatcher.rs:1320-1322 | Unbounded `mem::forget` of unknown panic payloads without metric | open |
-| B8-D01 | medium | B8 | crates/teloxide-auth/src/oidc.rs:132-222 | OIDC token/JWKS inputs unbounded before allocation (full parse+decode before caps) | open |
-| B8-D02 | low | B8 | oidc.rs:162-175 | No minimum RSA modulus/exponent sanity in OIDC loader | open |
+| B8-D01 | medium | B8 | crates/teloxide-auth/src/oidc.rs:132-222 | OIDC token/JWKS inputs unbounded before allocation (full parse+decode before caps)  — **FIXED (pre-decode caps: JWKS document 256 KiB, n/e encoded lengths 8192/256 chars before decode, id_token 16 KiB before segment decoding; absurd-padding + oversized-token reproducers pinned)** | fixed (review pending) |
+| B8-D02 | low | B8 | oidc.rs:162-175 | No minimum RSA modulus/exponent sanity in OIDC loader  — **FIXED (loader rejects modulus <2048 effective bits and odd-exponent violations e<3/even; weak-key pins + mutant killed; legit e=3 with 2048-bit modulus accepted)** | fixed (review pending) |
 | B8-D03 | low | B8 | oidc.rs:274-283 | OIDC trait verify silently accepts `expected_nonce = None` | open |
 | B8-D04 | low | B8 | identity.rs:105-116 | `random_token(0)` returns empty; per-byte RNG draws + per-byte hex Strings | open |
 | B8-D05 | medium | B8 | oauth.rs:836,1040,1067-1081,1147-1150 | Token-family hashes append-only forever; rotation revocation O(n) per rotation, O(n²) lifetime | open |

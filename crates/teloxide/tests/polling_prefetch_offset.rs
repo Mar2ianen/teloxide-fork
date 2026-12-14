@@ -328,7 +328,10 @@ struct GatedGetUpdates {
 }
 
 struct GatedSend {
-    inner: <<Bot as Requester>::GetUpdates as Request>::Send,
+    // Box-pinned: the inner Send future is not Unpin under every
+    // feature combination, so `Pin::new(&mut inner)` does not compile
+    // with `--all-features`.
+    inner: std::pin::Pin<Box<<<Bot as Requester>::GetUpdates as Request>::Send>>,
     gate: std::sync::Arc<Gate>,
     taken: bool,
 }
@@ -347,7 +350,7 @@ impl std::future::Future for GatedSend {
         if self.taken {
             return std::task::Poll::Pending;
         }
-        match std::future::Future::poll(std::pin::Pin::new(&mut self.inner), cx) {
+        match std::future::Future::poll(self.inner.as_mut(), cx) {
             std::task::Poll::Ready(result) => {
                 self.taken = true;
                 self.gate.result_taken.store(true, std::sync::atomic::Ordering::SeqCst);
@@ -385,7 +388,7 @@ impl Request for GatedGetUpdates {
     type SendRef = <<Bot as Requester>::GetUpdates as Request>::SendRef;
 
     fn send(self) -> Self::Send {
-        GatedSend { inner: self.inner.send(), gate: self.gate, taken: false }
+        GatedSend { inner: Box::pin(self.inner.send()), gate: self.gate, taken: false }
     }
 
     fn send_ref(&self) -> Self::SendRef {

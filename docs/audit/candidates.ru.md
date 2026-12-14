@@ -260,6 +260,90 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B9R-08 — ARCHITECTURE · low
 - `--each-feature` только для teloxide-core (check-only). Фикс: расширить или сузить заявленную матрицу. Ревью: найден ревьюером.
 
+## B2 — payloads / requests / adaptors (14)
+
+> Ревью завершено (B2-review.md, на `60ef6e74`): 8 confirmed (D02, D05, D06,
+> D07, D08, D09, D11, D14), 6 corrected (D01 раскол подтверждён; D03 → low;
+> D04 второй пустой-edit сиблинг; D05 depth-cap недостаточен — Drop/Clone тоже
+> рекурсивны, плюс пропущенный `validate_rich_button_label`; D10 механизм:
+> удерживается `on_queue_full`, не `last_queue_full`; D12/D13 как заметки),
+> 0 refuted. Тесты ревьюера PASS; deep-recursion и !Send пробы NOT RUN.
+
+### B2-D01 — SPEC_VIOLATION · high
+- Локация: `payloads/replace_sticker_in_set.rs:9`, `payloads/edit_ephemeral_message_media.rs:8`, `bot/api.rs:1357,2209` (база).
+- Repro: новый файл через `replace_sticker_in_set` уходит JSON с висячим `attach://` без multipart-части.
+- Контракт: каждый `MultipartPayload` обязан быть достижим как `MultipartRequest` через `Bot`; TG: `application/json` «except for uploading files».
+- origin/next: **ReplaceStickerInSet исправлен** (`MultipartRequest`, :1357, коммит `3c3194a7`); **EditEphemeralMessageMedia всё ещё JsonRequest** (:2209). IR multipart:true, override `multipart=[media]`, сиблинг Multipart — запрета загрузки нет. Фикс `bbe767ac` существует, но не предок `60ef6e74` (потерян при ребейзе). Ревью: **confirmed**.
+- Фикс: применить `bbe767ac` + enumeration-тест по всем 32 MultipartPayload (ровно 1 mismatch). Влияние: assoc-type — breaking для downstream exhaustive matches.
+
+### B2-D02 — BUG · medium
+- Локация: `adaptors/parse_mode.rs:64-82,139-177`; контракт `requests/request.rs:67-76`.
+- Repro: `send_ref()` клонирует весь запрос; `.erase().parse_mode()` может не компилироваться (`ErasedRequest: !Clone`).
+- origin/next: `self.clone().send()` присутствует (перепроверено). Ревью: **confirmed** (конкурентный фикс ломает запиненный тестом контракт `bot_api_10_4_integration.rs:564-591`).
+- Фикс: применять дефолт при конструировании в макросе или shared-interior send_ref; минимум — документировать. Влияние: смена семантики explicit entities требует решения.
+
+### B2-D03 — BUG · low (скорректировано с medium)
+- Локация: `adaptors/cache_me.rs:31-37,102-116`.
+- Repro: после `log_out`/`close` закэшированный `Me` отдаётся без сети (отозванный токен маскируется).
+- TG: `logOut`/`close` инвалидируют токен на сервере. Ревью: confirmed, аудит полей закрыл вопрос — остались только log_out/close.
+- Фикс: `InvalidateMeRequest` для log_out/close + тесты. Влияние: корректная инвалидация.
+
+### B2-D04 — SPEC_VIOLATION · medium
+- Локация: `requests/validation.rs:849-855,935-953`; хуки 24/205 payload.
+- Repro: `send_message` с 5000 символами проходит локально, отказ только от Telegram; пустой `EditMessageText` без rich → Ok (плюс второй пустой-edit сиблинг `validation.rs:857-863` по ревью).
+- TG: `sendMessage.text` 1–4096 после entities parsing. Ревью: **confirmed**.
+- Фикс: декларативная таблица ограничений в IR (длины/диапазоны/счётчики). Влияние: локальные типизированные ошибки вместо серверных.
+
+### B2-D05 — BUG · medium
+- Локация: `requests/validation.rs:360-530,573-681,1090-1118`.
+- Repro: глубокая вложенность `RichText::List` (итеративно) → stack overflow (abort) в `validate()` до stacker-guarded сериализации.
+- origin/next: токена `depth` нет (перепроверено). Ревью: **confirmed + расширен** (depth-cap недостаточен: Drop/Clone рекурсивны; пропущен `validate_rich_button_label`).
+- Фикс: budget глубины + структурированная ошибка; рассмотреть и рекурсию Drop/Clone. Влияние: глубокие payload у границы начнут отклоняться.
+
+### B2-D06 — ARCHITECTURE · medium
+- Локация: `adaptors/erased.rs` (2995 строк, тройное перечисление 205 методов).
+- Repro: `ErasedRequester` нельзя перенести между tokio-задачами даже при Send+Sync внутреннем боте; юнит-тестов в файле нет.
+- Ревью: **confirmed**. Фикс: генерация trait+impl из схемы; Send+Sync bounds (breaking) или документирование.
+
+### B2-D07 — BUG · low
+- Локация: `adaptors/parse_mode.rs:349,461-479`. `AnswerGuestQuery` исключён из DefaultParseMode без причины и без теста-пина, в отличие от сиблингов. Ревью: **confirmed**. Фикс: обернуть как сиблингов или задокументировать+тестировать исключение (видимое изменение рендеринга — требуется решение).
+
+### B2-D08 — BUG · low
+- Локация: `adaptors/cache_me.rs:99,328,359-368`. `HasPayload` возвращает dummy `GetMe::new()`, не связанный с реальным запросом (латентно: GetMe сейчас без полей). Ревью: **confirmed**. Фикс: делегировать во внутренний запрос как `InvalidateMeRequest`.
+
+### B2-D09 — BUG · low
+- Локация: `adaptors/throttle_compat/request.rs:246-307`, дефолт `settings.rs:94`. Retry безлимитен по умолчанию; смерть актора → прямая отправка без троттлинга (документированная legacy). Ревью: **confirmed**. Фикс: opt-in max attempts/backoff; метрика fallback'а.
+
+### B2-D10 — BUG · low
+- Локация: `adaptors/cache_me.rs:71,341,350,497`; `throttle_compat.rs:322-483`.
+- Repro: паника в пользовательском `on_queue_full` под мьютексом → poison-каскад. Ревью: **corrected** — `last_queue_full` при колбэке не удерживается (`throttle_compat.rs:431-441`), удерживается `on_queue_full` (`:444`); ядро стоит.
+- Фикс: колбэк после дропа guard'ов; poison recovery.
+
+### B2-D11 — DOC · low
+- Локация: `requests/request.rs:105-131`; `Cargo.toml:43` vecrem; `throttle_compat.rs:9-12`. Мёртвые закомментированные Either impl (HasPayload при этом живой — асимметрия); фича `vecrem` без cfg-использования; «25 методов» при фактических 27. Ревью: **confirmed**. Фикс: удалить/реализовать, deprecate vecrem, исправить счётчики.
+
+### B2-D12 — ARCHITECTURE · info
+- Локация: алиасы TG (`get_chat_member_count(s)`, kick/ban) дублируются в каждом адапторе. Зеркало upstream API; цена поддержки, не дефект корректности. Ревью: **confirmed как заметка**. Фикс не рекомендуется.
+
+### B2-D13 — SECURITY · low
+- Локация: `adaptors/trace.rs:25,343-352`; `payloads/set_webhook.rs:37-38`. Verbose-трейс печатает `secret_token` полностью; ревью расширило: также `provider_token` (B2R-03). Ревью: **confirmed**. Фикс: редакция credential-полей в verbose-форматтере.
+
+### B2-D14 — BUG · low
+- Локация: `requests/multipart.rs:84-106` vs `json.rs:83-95`. Bounds Deref у MultipartRequest строже, чем у JsonRequest (асимметрия API). Ревью: **confirmed**. Фикс: выровнять с HasPayload или задокументировать.
+
+## B2R — пропущенное B2, найдено ревью (3)
+
+### B2R-01 — SPEC_VIOLATION · high
+- Локация: `validation.rs:795`; `bot/api.rs:2188`; MultipartPayload impl отсутствует вовсе.
+- Repro: `EditEphemeralMessageText` с локальным файлом в rich media → висячий `attach://` и **нет workaround** (Inline/Draft корректно запрещают загрузки `:788-794`).
+- Фикс: реализовать MultipartPayload+маппинг (покрывается enumeration-тестом B2-D01) или запретить загрузки в валидации. Ревью: найден ревьюером.
+
+### B2R-02 — BUG · low
+- `RetryAfter=0` → плотный бесконечный retry-цикл (усилитель B2-D09). Фикс: минимальный пол backoff. Ревью: найден ревьюером.
+
+### B2R-03 — SECURITY · low
+- Verbose-trace печатает также `provider_token` (`send_invoice.rs:44`, `create_invoice_link.rs:36`). Фикс: редакция credential-полей. Ревью: найден ревьюером.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

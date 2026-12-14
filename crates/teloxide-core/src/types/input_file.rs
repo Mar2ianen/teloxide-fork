@@ -332,18 +332,30 @@ thread_local! {
     > = const { std::cell::RefCell::new(None) };
 }
 
+/// RAII scope for [`ATTACH_RECORDER`]: restores the previous recorder
+/// on drop — including panic unwind (a panicking `Serialize` impl must
+/// not leave a stale recorder installed on the thread, audit review F3).
+struct AttachRecorderGuard {
+    prev: Option<std::sync::Arc<std::sync::Mutex<Vec<String>>>>,
+}
+
+impl Drop for AttachRecorderGuard {
+    fn drop(&mut self) {
+        ATTACH_RECORDER.with(|slot| {
+            *slot.borrow_mut() = self.prev.take();
+        });
+    }
+}
+
 /// Runs `f` with `recorder` installed as the active attachment recorder,
-/// restoring any previous recorder afterwards (nesting-safe).
+/// restoring any previous recorder afterwards (nesting- and panic-safe).
 pub(crate) fn with_attach_recorder<R>(
     recorder: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
     f: impl FnOnce() -> R,
 ) -> R {
-    ATTACH_RECORDER.with(|slot| {
-        let prev = slot.borrow_mut().replace(recorder);
-        let out = f();
-        *slot.borrow_mut() = prev;
-        out
-    })
+    let _guard = ATTACH_RECORDER
+        .with(|slot| AttachRecorderGuard { prev: slot.borrow_mut().replace(recorder) });
+    f()
 }
 
 impl Serialize for InputFile {

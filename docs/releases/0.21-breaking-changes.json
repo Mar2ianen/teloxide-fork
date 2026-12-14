@@ -708,13 +708,17 @@
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
         "compile_fail": [],
-        "compile_pass": [],
-        "behavioral": [],
+        "compile_pass": [
+          "crates/teloxide-core/src/adaptors/throttle_compat/tests.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/tests/bot_api_10_4_integration.rs"
+        ],
         "wire": [],
         "formal": []
       }
@@ -804,24 +808,31 @@
         "runtime"
       ],
       "compile_detection": "partial",
-      "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
+      "compile_detection_note": "The public enum was already non-exhaustive. Existing matches with a wildcard remain valid; configuration rejection is behavioral.",
       "migration": "Handle the new precise error if needed; configure representable windows and expose recovery diagnostics.",
-      "constraints": "Verify cancellation, recovery and budget; update source-linked formal/executable oracles.",
+      "constraints": "Verify cancellation, recovery and budget; update source-linked formal/executable oracles. The audited Nat model covers midpoint, saturation, and recheck ordering; the released Rust and Tokio behavior is tested separately.",
       "format_compatibility": {
         "json": "pending_verification",
         "ron": "pending_verification",
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
+        "behavioral": [
+          "crates/teloxide-core/src/outbound/actor.rs",
+          "crates/teloxide-core/src/outbound/scheduler.rs",
+          "crates/teloxide-core/src/outbound/scheduler/window.rs"
+        ],
         "wire": [],
-        "formal": []
+        "formal": [
+          "crates/teloxide-core/lean/Spec/OutboundScheduler.lean",
+          "verification/utf16/expected-lean-axioms.toml"
+        ]
       }
     },
     {
@@ -848,13 +859,19 @@
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
-        "behavioral": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/outbound/outbox.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/outbound/outbox.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/outbound/outbox.rs"
+        ],
         "wire": [],
         "formal": []
       }
@@ -875,7 +892,7 @@
       "compile_detection": "no",
       "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
       "migration": "Keep representable configs; document only meaningful rejection or fallback behavior.",
-      "constraints": "Distinguish gaps from existing fixes; prove liveness and cover pending cancellation.",
+      "constraints": "Distinguish gaps from existing fixes; prove liveness and cover pending cancellation. Terminal RetryAfter bound exercised; preview and configuration arithmetic remain separate.",
       "format_compatibility": {
         "json": "pending_verification",
         "ron": "pending_verification",
@@ -888,9 +905,13 @@
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
+        "behavioral": [
+          "crates/teloxide/src/drafter/machine.rs"
+        ],
         "wire": [],
-        "formal": []
+        "formal": [
+          "crates/teloxide-core/lean/Spec/OutboundScheduler.lean"
+        ]
       }
     },
     {

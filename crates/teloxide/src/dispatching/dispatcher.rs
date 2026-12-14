@@ -625,6 +625,17 @@ where
         UListener::Err: Debug,
     {
         self.state.start_dispatching();
+        struct EndCancelledCycle(crate::dispatching::ShutdownToken);
+
+        impl Drop for EndCancelledCycle {
+            fn drop(&mut self) {
+                self.0.cancelled();
+            }
+        }
+
+        // A graceful cycle reaches done(); dropping a running cycle instead
+        // releases admitted shutdown waiters without implying a worker drain.
+        let _end_cancelled_cycle = EndCancelledCycle(self.state.clone());
 
         let stream = update_listener.as_stream();
         tokio::pin!(stream);
@@ -2974,6 +2985,31 @@ mod tests {
                 },
             ))
         }
+    }
+
+    #[tokio::test]
+    async fn dropping_dispatch_cycle_releases_admitted_shutdown() {
+        use crate::{stop::StopToken, update_listeners::StatefulListener};
+
+        let bot = Bot::new("123:test");
+        let mut dispatcher =
+            Dispatcher::builder(bot, dptree::endpoint(|| async { Ok::<(), Infallible>(()) }))
+                .build();
+        let token = dispatcher.shutdown_token();
+        let listener = StatefulListener::new(
+            crate::stop::mk_stop_token().0,
+            |_: &mut StopToken| futures::stream::pending::<Result<Update, Infallible>>(),
+            |stop: &mut StopToken| stop.clone(),
+        );
+        let handler = Arc::new(|err: Infallible| async move { match err {} });
+        let mut cycle = Box::pin(dispatcher.start_listening(listener, handler, None));
+        assert!(futures::poll!(cycle.as_mut()).is_pending());
+        let waiter = token.shutdown().expect("dispatcher is running");
+        tokio::pin!(waiter);
+        assert!(futures::poll!(waiter.as_mut()).is_pending());
+        drop(cycle);
+        assert!(futures::poll!(waiter.as_mut()).is_ready());
+        assert!(token.shutdown().is_err());
     }
 
     /// An always-ready update listener must not starve the shutdown

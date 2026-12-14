@@ -29,22 +29,15 @@ impl ShutdownToken {
     /// If you don't need to wait for shutdown, the returned future can be
     /// ignored.
     ///
-    /// The returned future resolves when the dispatch cycle this call belongs
-    /// to has fully finished (the update listener is stopped and all workers
-    /// have drained their queues). It resolves even if it is first polled
-    /// only after the shutdown has already completed, and several callers may
-    /// wait on the same shutdown concurrently.
+    /// The returned future resolves when the dispatch cycle has ended.
+    /// On graceful shutdown the listener stops and the workers drain.
+    /// If the dispatch future is dropped, admitted waiters also resolve,
+    /// but this does not guarantee that the workers drained. Drop the
+    /// cancelled dispatcher to abort outstanding workers and create a new one.
     ///
-    /// The returned future keeps the token's lifetime (it must not outlive
-    /// the token it was created from). Its auto-trait bounds follow the
-    /// concrete opaque type and are pinned by the dispatcher's own usage;
-    /// no additional `Sync` guarantee is promised here.
-    ///
-    /// Completion is tied to the dispatcher returning from its dispatch
-    /// cycle. If the dispatching task is cancelled before that, the future
-    /// stays pending; the token and its state live as long as any
-    /// [`ShutdownToken`] clone does, so the future itself never observes a
-    /// closed channel.
+    /// The future also resolves if it is first polled after the cycle ends.
+    /// Several callers may wait on the same cycle concurrently. The future
+    /// cannot outlive this token.
     pub fn shutdown(&self) -> Result<impl Future<Output = ()> + '_, IdleShutdownError> {
         let state: &Arc<DispatcherState> = &self.dispatcher_state;
 
@@ -65,7 +58,7 @@ impl ShutdownToken {
                     // completes with exactly one more completion.
                     lifecycle.completions + 1
                 }
-                Phase::Idle => return Err(IdleShutdownError),
+                Phase::Idle | Phase::Cancelled => return Err(IdleShutdownError),
             }
         };
         state.bump_version();
@@ -136,10 +129,9 @@ impl ShutdownToken {
         let mut lifecycle =
             self.dispatcher_state.lifecycle.lock().expect("the lifecycle lock is not poisoned");
         if lifecycle.phase != Phase::Idle {
-            panic!(
-                "Dispatching is already running: expected `Idle` state, found `{:?}`",
-                lifecycle.phase
-            );
+            let phase = lifecycle.phase;
+            drop(lifecycle);
+            panic!("Dispatching is already running: expected `Idle` state, found `{:?}`", phase);
         }
         lifecycle.phase = Phase::Running;
         drop(lifecycle);
@@ -148,6 +140,21 @@ impl ShutdownToken {
 
     pub(crate) fn is_shutting_down(&self) -> bool {
         self.dispatcher_state.is_shutting_down()
+    }
+
+    pub(crate) fn cancelled(&self) {
+        {
+            let mut lifecycle =
+                self.dispatcher_state.lifecycle.lock().expect("the lifecycle lock is not poisoned");
+            match lifecycle.phase {
+                Phase::Idle | Phase::Cancelled => return,
+                Phase::Running => {}
+                Phase::ShuttingDown => lifecycle.completions += 1,
+            }
+            lifecycle.phase = Phase::Cancelled;
+        }
+        self.dispatcher_state.bump_version();
+        log::warn!("Dispatching was cancelled; the dispatcher cannot be restarted.");
     }
 
     pub(crate) fn done(&self) {
@@ -222,6 +229,7 @@ enum Phase {
     Running,
     ShuttingDown,
     Idle,
+    Cancelled,
 }
 
 /// The canonical lifecycle state: the dispatch phase and the number of
@@ -506,5 +514,19 @@ mod tests {
             "completions must never exceed admissions"
         );
         assert!(!token.is_shutting_down(), "every cycle must have ended in `done`");
+    }
+
+    #[test]
+    fn cancelled_cycle_cannot_restart_or_poison_the_token() {
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+        token.cancelled();
+        token.cancelled();
+        assert_eq!(token.dispatcher_state.completions(), 0);
+        let restart = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            token.start_dispatching();
+        }));
+        assert!(restart.is_err());
+        assert!(token.shutdown().is_err());
     }
 }

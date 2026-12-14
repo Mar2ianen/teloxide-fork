@@ -1264,11 +1264,11 @@ impl OutboundActor {
     fn timer_deadline(&self, wakeup: SchedulerWakeup) -> tokio::time::Instant {
         match wakeup {
             SchedulerWakeup::At(at) => self.to_tokio(at),
-            // The scheduler contract says `Immediate` means "call
-            // `grant_ready` again right away"; it should never be returned
-            // after a grant pass, but if the invariant is ever breached an
-            // immediate wake-up is a visible busy loop, not a silent
-            // year-long deadlock.
+            // `Immediate` means "call `grant_ready` again right away".
+            // It legitimately follows a grant pass when a reservation
+            // rearmed for an already-fitting queued job expires at
+            // `now` (audit B3-D01); each such tick strictly drains one
+            // queued job, so this cannot spin.
             SchedulerWakeup::Immediate => tokio::time::Instant::now(),
             // Nothing time-based will change: park the timer far in the
             // future and rely on commands to wake the actor.

@@ -210,23 +210,28 @@
         "behavioral"
       ],
       "compile_detection": "no",
-      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
+      "compile_detection_note": "Eq, Ord and Hash use the same Rust trait signatures. Existing maps/sets compile but merge keys that differ only by a missing or zero fraction.",
       "migration": "Audit HashMap/HashSet/BTreeMap/BTreeSet keys; use an explicit structural key when representation is part of identity.",
-      "constraints": "No natural compiler signal for standard trait semantics; check signed boundaries, no floats, wire retention, all four collections, and Eq/Ord/Hash laws.",
+      "constraints": "No natural compiler signal for standard trait semantics; check signed boundaries, no floats, wire retention, all four collections, and Eq/Ord/Hash laws. Pinned TDLib uses int53 for the integer component; do not silently widen the existing public i32 in this behavioral patch. Track width separately.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "unchanged_fields_no_canonicalization",
+        "ron": "unchanged_fields_no_canonicalization",
+        "cbor": "unchanged_fields_no_canonicalization",
+        "persistence": "unchanged_fields_no_canonicalization"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
-        "wire": [],
+        "behavioral": [
+          "crates/teloxide-core/src/types/star_amount.rs"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/star_amount.rs",
+          "crates/teloxide/tests/bc_021_stars_cbor.rs"
+        ],
         "formal": []
       }
     },

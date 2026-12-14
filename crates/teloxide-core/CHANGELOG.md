@@ -41,6 +41,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
+  fraction equals explicit zero as a collection key; wire fields are unchanged.
+
 - [**BC**] Labeled price components now use signed 64-bit amounts. Discount
   components can be negative; invoice totals and tip rules are unchanged.
 - [**BC**] Order details in pre-checkout and successful-payment objects now

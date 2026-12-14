@@ -10,6 +10,19 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — StarAmount collection keys
+
+`StarAmount` equality, ordering and hashing now compare exact nanostars.
+An absent fraction and an explicit zero identify the same numeric key in
+`HashMap`, `HashSet`, `BTreeMap` and `BTreeSet`. A negative fraction under
+zero sorts below zero. This change cannot naturally produce a compiler
+diagnostic because the standard trait signatures are unchanged.
+
+If a key needs to distinguish representation, use the stored tuple
+`(amount.amount, amount.nanostar_amount)` instead of `amount`. JSON, RON and
+CBOR still preserve the fields as stored. The change does not widen or validate
+the serialized fields. See [#699](https://github.com/Mar2ianen/teloxide-fork/pull/699).
+
 ### teloxide-core — signed price components
 
 Before: `LabeledPrice::new("Product", cents)` for `cents: u32`.

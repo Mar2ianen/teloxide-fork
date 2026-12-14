@@ -10,7 +10,7 @@
 | Батч | Область | Файлов | Строк | Статус | Evidence |
 |---|---|---:|---:|---|---|
 | B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k по крейту | audited + независимое ревью на 60ef6e74 (18 confirmed, 5 corrected, включая D06 исправлен/D20 частично; новые B1R-01…04 живы; тесты ревьюера 426 passed) | batches/B1-core-types.md, B1-review.md |
-| B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audited (батч PASS тест-фильтры; координатор: B2-D01 наполовину исправлен в origin/next) | batches/B2-core-payloads-requests.md |
+| B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audited + независимое ревью на 60ef6e74 (8 confirmed, 6 corrected, 0 refuted; раскол B2-D01 подтверждён, фикс bbe767ac вне предков базы; новые B2R-01 high, B2R-02/03; тесты ревьюера PASS) | batches/B2-core-payloads-requests.md, B2-review.md |
 | B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | 19 774 | audited + независимое ревью (D01/D02/D05/D07 confirmed с эмпирикой; D06 скорректирован в low; новые B3R-01…03) | batches/B3-core-net-bot-outbound.md, B3-review.md |
 | B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audited (батч PASS: codegen 26, serde_multipart 26, schema_check 19, self_check 6, check-only) | batches/B4-core-codegen-multipart.md |
 | B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audited + независимое ревью на 60ef6e74 (13 confirmed, 4 corrected, D08 опровергнут-исправлен; новые B5R-01…05; тесты ревьюера PASS) | batches/B5-teloxide-dispatching.md, B5-review.md |

@@ -372,9 +372,9 @@ noted per candidate.
 - Repro: `bot.replace_sticker_in_set(...).sticker(InputSticker::new(...file...)).send()` with a new file → JSON body contains dangling `attach://` id, no multipart part → Telegram cannot receive bytes.
 - Contract violated: every `MultipartPayload` payload must be reachable as `MultipartRequest` through `Bot`; TG file-sending rules (fetched): `application/json` "(except for uploading files)".
 - TG: `replaceStickerInSet` — `sticker: InputSticker` (JSON-serialized object; new-file variant requires multipart upload). Upstream: Bot Requester mapping exists upstream; these two payloads are fork-era (ephemeral) / upstream sticker — parity assessed at base.
-- origin/next: **ReplaceStickerInSet FIXED** (`MultipartRequest`, bot/api.rs:1357); **EditEphemeralMessageMedia STILL JsonRequest** (bot/api.rs:2209) → candidate narrowed to the ephemeral half. Open PRs: none found for the remainder.
-- Proposed fix: map `EditEphemeralMessageMedia` to `MultipartRequest` if ephemeral media uploads are API-legal; else add validation rejecting direct uploads. Plus enumeration test: all `MultipartPayload` types ⊆ Bot multipart mapping. Alternatives: compile-time assertion via trait specialization-style check in tests. Impact: wire behavior change for ephemeral media (currently broken); API assoc-type change is breaking for exhaustive matches downstream.
-- Review: B2 reviewer running.
+- origin/next: **ReplaceStickerInSet FIXED** (`MultipartRequest`, bot/api.rs:1357, commit `3c3194a7`, test replace_sticker_wire 3/3 PASS); **EditEphemeralMessageMedia STILL JsonRequest** (bot/api.rs:2209) → candidate narrowed to the ephemeral half. IR `multipart:true`, override `multipart=[media]`, sibling EditMessageMedia is Multipart, no upload prohibition anywhere — split verdict **confirmed by reviewer**. A fix commit `bbe767ac` exists but is NOT an ancestor of `60ef6e74` (lost in rebase, lives on origin/upstream/bot-api-10.3).
+- Proposed fix: cherry-pick/reapply `bbe767ac` (map to MultipartRequest) + enumeration test over all 32 MultipartPayload types (exactly 1 mismatch remains today). Impact: wire behavior change for ephemeral media (currently broken); assoc-type change breaking for exhaustive downstream matches.
+- Review: **confirmed** (B2-review.md).
 
 ### B2-D02 — BUG · medium
 - Location: `adaptors/parse_mode.rs:64-82,139-177`; contract `requests/request.rs:67-76`.
@@ -749,6 +749,28 @@ TG sections noted per candidate where wire-relevant.
 - Repro: runbook still names deleted `schema.ron`/`custom_v2.json` as sources of truth, contradicting crate AGENTS.md (canonical JSON IR).
 - Proposed fix: update both docs to post-cutover reality. Impact: docs-only.
 - Review: running.
+
+## B2R — missed by B2, found by independent review (3)
+
+### B2R-01 — SPEC_VIOLATION · high
+- Location: `requests/validation.rs:795` (allows any source); `bot/api.rs:2188` JsonRequest; **no `MultipartPayload` impl exists at all** for EditEphemeralMessageText.
+- Repro: edit ephemeral text with local-file rich media → dangling `attach://`, and no user workaround exists (unlike Inline/Draft which correctly forbid uploads at validation.rs:788-794).
+- Contract violated: upload-allowed content must be reachable as multipart; validation must not promise what transport cannot deliver.
+- TG: editEphemeralMessageText carries rich message content with media (same attach:// family as B2-D01).
+- Proposed fix: implement MultipartPayload + MultipartRequest mapping (same enumeration test as B2-D01 covers it), or forbid uploads in validation like Inline/Draft. Impact: wire fix; assoc-type change.
+- Review: found by reviewer (B2-review.md).
+
+### B2R-02 — BUG · low
+- Location: throttle retry loop (`RetryAfter=0`).
+- Repro: server returns retry_after=0 repeatedly → tight infinite retry loop (amplifies B2-D09).
+- Proposed fix: minimum backoff floor even for 0 hints. Impact: timing only.
+- Review: found by reviewer.
+
+### B2R-03 — SECURITY · low
+- Location: `payloads/send_invoice.rs:44`, `payloads/create_invoice_link.rs:36`; verbose trace in `adaptors/trace.rs`.
+- Repro: `TRACE_REQUESTS_VERBOSE` on Invoice sends → `provider_token` logged in full (extends B2-D13 beyond secret_token).
+- Proposed fix: redact provider_token (and audit all credential-shaped fields) in verbose formatter. Impact: log format.
+- Review: found by reviewer.
 
 ## Pending (not yet candidates)
 

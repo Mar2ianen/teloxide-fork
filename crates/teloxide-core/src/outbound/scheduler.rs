@@ -1269,6 +1269,62 @@ impl SchedulerState {
         else {
             return;
         };
+        // Refund invalidates deadlines derived from the refunded debit
+        // (audit B3R-08), without disturbing owner protection:
+        // - owner alive and still not fitting: shrink `until` to the recomputed
+        //   earliest fit (never extend, never pull to now — pulling to now would
+        //   promote the queued head ahead of the woken owner on the next tick);
+        // - owner alive and fitting now: leave `until` untouched; the wake below grants
+        //   the owner first and `rearm_reservations` then rearms for the queued head
+        //   (existing tested flow);
+        // - owner gone: recompute from the queued FIFO head; a missing (idle-pruned)
+        //   window set means full capacity, i.e. fits now.
+        // FIFO order and priority policy are unchanged.
+        let owner_live = match owner {
+            CandidateRef::Job(job_id) => self.jobs.contains_key(&job_id),
+            CandidateRef::Lane(lane) => self.lanes.contains_key(&lane),
+        };
+        let weight = if owner_live {
+            reference_weight(owner, &self.jobs, &self.lanes)
+        } else {
+            self.reservations.get(window).and_then(|reservation| {
+                reservation
+                    .queue
+                    .front()
+                    .copied()
+                    .and_then(|head| reference_weight(head, &self.jobs, &self.lanes))
+            })
+        };
+        if let Some(weight) = weight {
+            let (until, set_missing) = match window {
+                WindowRef::Global => (self.global_windows.earliest_for(now, weight), false),
+                WindowRef::ClassGlobal(class) => match self.class_global_windows.get(class) {
+                    Some(set) => (set.earliest_for(now, weight), false),
+                    None => (None, true),
+                },
+                WindowRef::Chat(chat) => match self.chat_window_sets.get(chat) {
+                    Some(set) => (set.earliest_for(now, weight), false),
+                    None => (None, true),
+                },
+                WindowRef::ClassChat(chat, class) => {
+                    match self.class_chat_window_sets.get(&(chat.clone(), *class)) {
+                        Some(set) => (set.earliest_for(now, weight), false),
+                        None => (None, true),
+                    }
+                }
+            };
+            if let Some(reservation) = self.reservations.get_mut(window) {
+                if owner_live {
+                    if let Some(until) = until.filter(|u| *u > now) {
+                        reservation.until = until;
+                    }
+                } else if set_missing {
+                    reservation.until = now;
+                } else if let Some(until) = until {
+                    reservation.until = until.max(now);
+                }
+            }
+        }
         match owner {
             CandidateRef::Job(job_id) => {
                 let rearm = self.jobs.get_mut(&job_id).is_some_and(|job| {
@@ -3717,6 +3773,40 @@ mod tests {
     }
 
     #[test]
+    fn refund_releases_reservation_for_queued_head_immediately() {
+        // Audit B3R-08 regression (minimal prod trace [E,E,E,C,C] from
+        // the model alphabet expansion): each NoRequest refund frees
+        // the window, so the reservation deadline derived from the
+        // refunded debit must be invalidated — the owner (then the
+        // queued head) proceeds on the same tick instead of waiting
+        // for the original expiry. FIFO/priority policy unchanged.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(100, Duration::from_secs(1))],
+                chat: vec![WindowLimit::new(1, Duration::from_secs(10))],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let a = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        let b = fifo(&mut s, meta(chat.clone(), None, OutboundPriority::NORMAL), t0);
+        let c = fifo(&mut s, meta(chat, None, OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty()); // b reserves, c parks
+
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![b]); // refunded slot goes to owner now
+
+        s.complete(b, OutboundCompletion::NoRequest, t0, t0);
+        match s.next_deadline(t0) {
+            SchedulerWakeup::Immediate => {}
+            other => panic!("expected Immediate after refund releases queued head, got {other:?}"),
+        }
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![c]);
+    }
+
+    #[test]
     fn set_limits_rejects_kind_specific_global_windows() {
         let mut s = scheduler(limits(100), aging());
         let t0 = base();
@@ -5735,9 +5825,13 @@ mod tests {
         // penalties/weights>1), comparing grant order after each op
         // and checking liveness invariants (no lost wakeup, immediate
         // termination, pending conservation, eventual grant).
-        // NOTE: complete-with-refund is deliberately not in the
-        // alphabet: it exposed a prod/model divergence in reservation
-        // release on refund (audit B3R-08, maintainer DESIGN decision).
+        // Scope notes (reviews F1/B3R-08): this subspace cannot reach
+        // the B3-D01 expired-reservation wakeup state (dedicated
+        // natural/surgical tests + wide randomized driver guard that);
+        // complete-with-refund is excluded because it surfaces the
+        // B3-D02 FIFO-succession divergence class against the simplified
+        // model oracle — refund reservation release is pinned by the
+        // dedicated regression test below instead.
         // Bounds: 2 chats, 2 priorities, global+chat rolling 1/10s.
         fn replay(ops: &[BoundedOp]) -> Result<(), String> {
             let win = Duration::from_secs(10);
@@ -5879,16 +5973,14 @@ mod tests {
                 return Err("eventual_grant violated: pending jobs remain after drain".to_string());
             }
             // stale_reservation_cleanup: after full drain, no stale
-            // reservation queues remain (cancelled/granted refs cleaned).
+            // reservation queue entries remain (cancelled/granted refs
+            // cleaned). Empty reservation entries may linger until the
+            // next promotion tick cleans them; that is benign and not
+            // asserted here (review note: map-emptiness was a subspace
+            // artifact of pending <= 2).
             let stale_refs: usize = d.prod.reservations.values().map(|r| r.queue.len()).sum();
             if stale_refs != 0 {
                 return Err(format!("stale reservation refs remain after drain: {stale_refs}"));
-            }
-            if !d.prod.reservations.is_empty() {
-                return Err(format!(
-                    "reservations remain after drain: {}",
-                    d.prod.reservations.len()
-                ));
             }
             Ok(())
         }
@@ -5926,10 +6018,11 @@ mod tests {
 
     /// Randomized liveness driver over a wider subspace than the
     /// exhaustive replay (cap-2 windows, weights 1..=2, pending <= 4):
-    /// proves no-lost-wakeup / immediate-terminates / eventual-grant
-    /// shape on production code alone (no model). The exact B3-D01
-    /// trigger states are pinned by the dedicated natural/surgical
-    /// tests; this driver sweeps neighboring states.
+    /// sweeps no-lost-wakeup / immediate-terminates / eventual-grant
+    /// shape on production code alone (no model) across five seeds.
+    /// The exact B3-D01 trigger states are pinned by the dedicated
+    /// natural/surgical tests; this driver sweeps neighboring states
+    /// and does catch the pre-fix wakeup mutant on seed 1.
     #[test]
     fn randomized_liveness_no_lost_wakeup_wide_subspace() {
         fn drive(seed: u64) {

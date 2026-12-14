@@ -23,6 +23,19 @@ Severity присваивает обнаруживший батч и подтв�
 | B9-D12 | low | B9 | utf16-verification.yml:66,83 | Guidance-only PR пропускают формальный гейт полностью | open |
 | B9-D13 | low | B9 | Proofs/MarkdownPreFence.lean и др. | Тривиальные constant-equality «доказательства» раздувают счётчик «41 proved» | open |
 | DOC-01 | low | coord | crates/teloxide-core/src/lib.rs:80 | `missing_docs` deny закомментирован в teloxide-core | open |
+| B6-D01 | medium | B6 | crates/teloxide/src/update_listeners/webhooks/axum.rs:325-328 | `axum_no_setup` без `secret_token` принимает любые POST (оба `None` → pass); пример в доке сам с `None` | open |
+| B6-D02 | low | B6 | axum.rs (FIXME в исходниках) | Сравнение секрета не constant-time | open |
+| B6-D03 | low | B6 | axum webhook path | Лимит тела — только неявный дефолт axum (2 MiB), не документирован/не тестирован | open |
+| B6-D04 | low | B6 | axum() setup | Detached spawned server паникует при ошибке serve; delete-on-stop может теряться | open |
+| B6-D05 | low | B6 | PollingBuilder::limit | Валидация обходится через публичные поля | open |
+| B6-D06 | low | B6 | webhooks::Options | Публичные поля обходят валидацию секрета/диапазона/пути | open |
+| B6-D07 | low | B6 | polling vs webhooks | `hint_allowed_updates`: polling молча перезаписывает, webhooks игнорируют полностью | open |
+| B6-D08 | low | B6 | crates/teloxide/src/utils/shutdown_token.rs:138-163 | Отмена dispatch-future оставляет токен не-Idle; повторный dispatch паникует | open |
+| B6-D09 | low | B6 | drafter terminal machine | commit/finish логика почти продублирована (~375 строк каждая) | open |
+| B6-D10 | low | B6 | drafter | Каскад mutex-poison при панике в пользовательских колбэках; контракты не задокументированы | open |
+| B6-D11 | low | B6 | drafter preview | Snapshot берётся (и клонируется) дважды за попытку; пользовательский `snapshot()` может дать разные результаты | open |
+| B6-D12 | low | B6 | InProcessRateLimiter | Неограниченные waiters, O(n) пересканирования, yield-spin, тихий fallback permit | open |
+| B6-D13 | info | B6 | utils/time, sugar, webhooks feature | Дубли хелперов (`has_uri_scheme`, `escape_html`); мёртвая поверхность фичи `webhooks` без axum | open |
 
 ## Факты, подтверждённые координатором (выборочные проверки, 2026-12-14)
 

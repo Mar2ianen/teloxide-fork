@@ -23,6 +23,19 @@ B1–B9 is in progress.
 | B9-D12 | low | B9 | utf16-verification.yml:66,83 | Guidance-only PRs skip formal gate entirely (policy file itself unproven) | open |
 | B9-D13 | low | B9 | Proofs/MarkdownPreFence.lean etc. | Trivial constant-equality "proofs" inflate "41 proved" count | open |
 | DOC-01 | low | coord | crates/teloxide-core/src/lib.rs:80 | `missing_docs` deny commented out in teloxide-core | open |
+| B6-D01 | medium | B6 | crates/teloxide/src/update_listeners/webhooks/axum.rs:325-328 | `axum_no_setup` without `secret_token` accepts any POST (both `None` → pass); doc example itself uses `None` | open |
+| B6-D02 | low | B6 | axum.rs (FIXME in source) | Secret comparison is not constant-time | open |
+| B6-D03 | low | B6 | axum webhook path | Body-size limit only implicit axum default (2 MiB), undocumented/untested | open |
+| B6-D04 | low | B6 | axum() setup | Detached spawned server panics on serve error; delete-on-stop may be lost | open |
+| B6-D05 | low | B6 | PollingBuilder::limit | Validation bypassable via public fields | open |
+| B6-D06 | low | B6 | webhooks::Options | Public fields bypass secret/range/path validation | open |
+| B6-D07 | low | B6 | polling vs webhooks | `hint_allowed_updates`: polling silently overwrites, webhooks ignore entirely | open |
+| B6-D08 | low | B6 | crates/teloxide/src/utils/shutdown_token.rs:138-163 | Cancelling dispatch future leaves token non-Idle; re-dispatch panics | open |
+| B6-D09 | low | B6 | drafter terminal machine | commit/finish logic near-duplicated (~375 lines each) | open |
+| B6-D10 | low | B6 | drafter | Mutex-poison cascade on user-callback panic; contracts undocumented | open |
+| B6-D11 | low | B6 | drafter preview | Snapshot taken/cloned twice per attempt; user `snapshot()` may run twice inconsistently | open |
+| B6-D12 | low | B6 | InProcessRateLimiter | Unbounded waiters, O(n) rescans, yield-spin, silent permit fallback | open |
+| B6-D13 | info | B6 | utils/time, sugar, webhooks feature | Duplicated helpers (`has_uri_scheme`, `escape_html`); dead `webhooks` feature surface w/o axum | open |
 
 ## Coordinator-confirmed facts (spot checks, 2026-12-14)
 

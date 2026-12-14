@@ -14,7 +14,7 @@
 | B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | — | audit_running | batches/B3-core-net-bot-outbound.md |
 | B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audit_running | batches/B4-core-codegen-multipart.md |
 | B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audit_running | batches/B5-teloxide-dispatching.md |
-| B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audit_running | batches/B6-teloxide-listeners-utils.md |
+| B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audited (spot-verify координатора B6-D01/D02/D08 в axum.rs/shutdown_token.rs; тесты батчем NOT RUN) | batches/B6-teloxide-listeners-utils.md |
 | B7 | teloxide-storage (весь крейт) | 17 | 7291 | audit_running | batches/B7-teloxide-storage.md |
 | B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | ~12.7k | audit_running | batches/B8-small-crates.md |
 | B9 | Lean/formal, CI, матрица features, тесты, fuzz, бенчмарки | — | — | audited (spot-verify координатора: sorry=0, аксиомы, D07/D09; Lean-гейт NOT RUN) | batches/B9-formal-ci-tests.md |

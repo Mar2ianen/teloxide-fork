@@ -9,14 +9,14 @@ only with evidence in the referenced batch file.
 | Batch | Scope | Files | Lines | Status | Evidence |
 |---|---|---:|---:|---|---|
 | B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k crate total | audited (batch ran `cargo test -p teloxide-core --lib -- types::` → 405 passed/1 ignored; coordinator spot-verified B1-D01/D05 still in origin/next) | batches/B1-core-types.md |
-| B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audit_running | batches/B2-core-payloads-requests.md |
+| B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audited (batch ran filtered lib+integration tests PASS; coordinator: B2-D01 half-fixed in origin/next — ReplaceSticker MultipartRequest, EditEphemeral still Json) | batches/B2-core-payloads-requests.md |
 | B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | 19,774 | audited (coordinator spot-verified B3-D01 mechanism in scheduler.rs:1362-1366,41; tests NOT RUN by batch) | batches/B3-core-net-bot-outbound.md |
-| B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audit_running | batches/B4-core-codegen-multipart.md |
-| B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audit_running | batches/B5-teloxide-dispatching.md |
+| B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audited (batch PASS: codegen 26, serde_multipart 26, schema_check 19, self_check 6 tests, check-only) | batches/B4-core-codegen-multipart.md |
+| B5 | teloxide `dispatching/**`, `stop.rs`, `backoff.rs`, `error_handlers.rs` | ~10 | — | audited (batch PASS: dispatching lib 42/49 + dialogue integration; coordinator: B5-D01 still feature-gated in origin/next) | batches/B5-teloxide-dispatching.md |
 | B6 | teloxide `update_listeners/**`, `repls/**`, `sugar/**`, `utils/**`, `drafter/**` | ~25 | — | audited (coordinator spot-verified B6-D01/D02/D08 in axum.rs/shutdown_token.rs; tests NOT RUN by batch) | batches/B6-teloxide-listeners-utils.md |
-| B7 | teloxide-storage (whole crate) | 17 | 7291 | audit_running | batches/B7-teloxide-storage.md |
-| B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | ~12.7k | audit_running | batches/B8-small-crates.md |
-| B9 | Lean/formal, CI, feature matrix, tests, fuzz, benchmarks | — | — | audited (coordinator spot-verified: sorry=0, 2 external axioms, D07/D09 evidence; Lean gate NOT RUN) | batches/B9-formal-ci-tests.md |
+| B7 | teloxide-storage (whole crate) | 17 | 7291 | audited (batch ran storage lib tests 40/40 PASS + 3 out-of-tree probes reproducing D01/D02/D05, probes removed; coordinator spot-verified D01/D02 still in origin/next) | batches/B7-teloxide-storage.md |
+| B8 | teloxide-auth, teloxide-macros, teloxide-moderation, teloxide-renderer, teloxide-statistics | ~41 | 12,303 | audited (batch PASS lib tests all 5 crates; renderer hypotheses probe-verified then probes removed) | batches/B8-small-crates.md |
+| B9 | Lean/formal, CI, feature matrix, tests, fuzz, benchmarks | — | — | audited + independently reviewed (11 confirmed, 2 corrected: D04 floating-stable claim, D05→low; 8 new B9R-01…08; Lean gate NOT RUN) | batches/B9-formal-ci-tests.md, B9-review.md |
 
 ## Inventory (verified by script, this commit)
 

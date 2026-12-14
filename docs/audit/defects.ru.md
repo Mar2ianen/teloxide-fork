@@ -76,6 +76,119 @@ Severity присваивает обнаруживший батч и подтв�
 | B1-D21 | low | B1 | update.rs:96-97,233 vs redacted Debug в message.rs | Derived Debug у `UpdateKind::Error(Value)` печатает полный payload (может включать credential-поля) | open |
 | B1-D22 | low | B1 | chat_id.rs:66-79,109-114 | `ChatId::to_bare` угадывает тип пира для out-of-range id (включая i64::MIN, 0) | open |
 | B1-D23 | low | B1 | rich_message.rs:174-408 | Таблица rich-text на 28 вариантов — 4 параллельных ручных списка (риск drift) | open |
+| B7-D01 | **high** | B7 | crates/teloxide-storage/src/sqlite_v2.rs, postgres_v2.rs (сырой `BEGIN`) | `SqliteTx`/`PgTx` используют сырой BEGIN вместо sqlx::Transaction: дропнутая транзакция возвращает соединение в пул с открытой транзакцией (воспроизведено пробой) | open |
+| B7-D02 | medium | B7 | sqlite_v2.rs, postgres_v2.rs autocommit acquire | `Instant::now() + ttl` паникует на Duration::MAX *после* записи lease-строки (проба: panic + fencing=2) | open |
+| B7-D03 | medium | B7 | V2 transaction backends | Контракт транзакций расходится по бэкендам; in-flight ops могут выполниться после commit | open |
+| B7-D04 | medium | B7 | legacy redis_storage remove_dialogue | `unreachable!` + непроверенная индексация → panic-путь | open |
+| B7-D05 | medium | B7 | обработка путей SQLite | Префикс `file:` молча становится буквальным именем файла; URI-параметры игнорируются (проба создала файл `file:probe3?mode=memory`) | open |
+| B7-D06 | medium | B7 | V2 versioned store | Неограниченное удержание tombstones/поколений; GC/compaction нет | open |
+| B7-D07 | medium | B7 | варианты StorageError | Мёртвые `NotFound`/`LeaseLost`; server detail течёт в `Backend` несогласованно | open |
+| B7-D08 | low | B7 | парсинг ответов redis_v2 | Паники на коротких массивах; тихие дефолты при ошибках парсинга | open |
+| B7-D09 | low | B7 | lease expiry (распределённые бэкенды) | Expiry сравнивает клиентские часы | open |
+| B7-D10 | low | B7 | реализации бэкендов | Дублирующиеся autocommit/Tx реализации уже расходятся | open |
+| B7-D11 | low | B7 | токены/lease InMem | Подделываемые токены; fencing с 0; семантика токенов несогласована между бэкендами | open |
+| B7-D12 | low | B7 | Cargo features | Мёртвая legacy-фича `sqlx`; Cloudflare-фича молча no-op вне emscripten | open |
+| B7-D13 | low | B7 | входы V2/serializer | Нет лимитов размеров значений и serializer-входа | open |
+| B7-D14 | low | B7 | конфигурация пулов/таймаутов | Неявная и несогласованная между бэкендами | open |
+| B7-D15 | low | B7 | тест capabilities InMem | Тест падает на bare Wasm | open |
+| B2-D01 | **high** | B2 | crates/teloxide-core/src/payloads/replace_sticker_in_set.rs:9; payloads/edit_ephemeral_message_media.rs:8; bot/api.rs:1357,2209 (на базе) | Два payload объявляют `MultipartPayload`, но `Bot` маппил их в `JsonRequest`: новый файл уходит висячим `attach://` без байтов. **origin/next: ReplaceStickerInSet исправлен в MultipartRequest (:1357); EditEphemeralMessageMedia всё ещё JsonRequest (:2209)** | open (частично исправлен позже базы) |
+| B2-D02 | medium | B2 | adaptors/parse_mode.rs:64-82,139-177; erased.rs:47-55; requests/request.rs:67-76 | `DefaultParseMode::send_ref` клонирует весь запрос, нарушая no-copy контракт send_ref; требует Clone на 36 типов; ломает стек `.erase().parse_mode()` | open |
+| B2-D03 | medium | B2 | adaptors/cache_me.rs:31-37,102-116 | CacheMe инвалидирует только на set_my_name/set_my_settings; после log_out/close закэшированный Me отдаётся бессрочно | open |
+| B2-D04 | medium | B2 | requests/validation.rs:849-855,935-953; payloads/send_message.rs:19 | Локальная валидация покрывает 24/205 payload; локально проверяемые ограничения длин/диапазонов не проверяются (пустой EditMessageText без rich проходит) | open |
+| B2-D05 | medium | B2 | requests/validation.rs:360-681,1090-1118 | Неограниченная рекурсия в rich-валидации → stack overflow (abort) до stacker-guarded сериализации | open |
+| B2-D06 | medium | B2 | adaptors/erased.rs (2 995 строк) | Тройное перечисление 205 методов; ErasedRequester/ErasedRequest никогда не Send/Sync; юнит-тестов в файле нет | open |
+| B2-D07 | low | B2 | adaptors/parse_mode.rs:349,461-479 | AnswerGuestQuery исключён из DefaultParseMode без указанной причины/теста | open |
+| B2-D08 | low | B2 | adaptors/cache_me.rs:99,328,359-368 | HasPayload у CachedMeRequest возвращает dummy payload, не связанный с реальным запросом | open |
+| B2-D09 | low | B2 | adaptors/throttle_compat/request.rs:246-307; settings.rs:94 | Throttle retry безлимитен по умолчанию; fallback при смерти актора шлёт без троттлинга (задокументированная legacy) | open |
+| B2-D10 | low | B2 | adaptors/cache_me.rs:71,341,350,497; throttle_compat.rs:322-483 | Panic-пути: unwrap на RwLock; user callback под мьютексом → poison-каскад | open |
+| B2-D11 | low | B2 | requests/request.rs:105-131; Cargo.toml:43 vecrem; throttle_compat.rs:9-12 | Мёртвые закомментированные Either impl; неиспользуемая фича vecrem; stale «25 методов» при фактических 27 | open |
+| B2-D12 | info | B2 | payloads/get_chat_member_count(s).rs; kick/ban | Алиасы TG дублируют поверхность в каждом адапторе (зеркало upstream; цена поддержки) | open |
+| B2-D13 | low | B2 | adaptors/trace.rs:25,343-352; payloads/set_webhook.rs:37-38 | Verbose-трейс печатает secret_token в Debug payload полностью | open |
+| B2-D14 | low | B2 | requests/multipart.rs:84-106 vs json.rs:83-95 | Bounds у Deref для MultipartRequest строже, чем у JsonRequest (асимметричный API) | open |
+| B5-D01 | **high** | B5 | crates/teloxide/src/dispatching/dispatcher.rs (for_each_concurrent(None)) | Суммарная конкурентность и число воркеров безлимитны по умолчанию; глобальный лимит — opt-in фича, не в `full`. Всё ещё в origin/next (feature-gated `update_queue_limit`) | open |
+| B5-D02 | medium | B5 | каналы воркеров dispatcher | Апдейты, буферизованные в канале мёртвого воркера, молча теряются и могут обгоняться | open |
+| B5-D03 | medium | B5 | исполнение хендлеров dispatcher | Нет таймаута хендлера/grace shutdown: один зависший хендлер вешает ключ → цикл → shutdown | open |
+| B5-D04 | medium | B5 | dispatch future + ShutdownToken | Отмена dispatch-future «кирпичит» Dispatcher, утекает detached workers (ср. B6-D08) | open |
+| B5-D05 | medium | B5 | дефолтные logging handlers | Дефолтное логирование печатает полные payload апдейтов | open |
+| B5-D06 | medium | B5 | пути дропа в dispatcher | Часть путей дропа обходит error policies (panic дистрибуции, карантин malformed, ошибки dialogue storage) | open |
+| B5-D07 | medium | B5 | distribution key vs dialogue key | Порядок молча зависит от совпадения кастомного distribution key с dialogue key | open |
+| B5-D08 | low | B5 | builder worker_queue_size | `worker_queue_size(0)`/huge принимается, паникует в dispatch loop | open |
+| B5-D09 | low | B5 | удержание idle-воркеров | Retention по монотонному историческому пику; stale-пригодный cleanup; последовательные await в loop | open |
+| B5-D10 | low | B5 | dialogue get_or_default | Публичный `get_or_default` может вернуть иное значение, чем сохранил (Lean доказан только на u64 instance, B9) | open |
+| B5-D11 | medium | B5 | атомарность `enter` в dialogue | Зависит от бэкенда; `Unsupported` fallback неатомарен на miss, зависает на undecodable | open |
+| B5-D12 | low | B5 | паники error/default handlers | Мисклассифицируются как паники хендлеров | open |
+| B5-D13 | low | B5 | задача ctrl-c handler | Утекает на каждый построенный dispatcher, может молча умереть | open |
+| B5-D14 | low | B5 | bootstrap dispatch_with_listener | Bootstrap-паники; тихие перезаписи зависимостей Me/Bot | open |
+| B5-D15 | low | B5 | обработка каждого апдейта | Клон DependencyMap на апдейт; подписка watch на итерацию; клоны значений фильтров | open |
+| B5-D16 | low | B5 | доки/мёртвая поверхность | Stale доки; мёртвый `stack_size`; непрозрачный DefaultKey; cloudflare/turso без re-export | open |
+| B5-D17 | low | B5 | backoff.rs | Нет jitter; ретраи синхронизированы между поллерами | open |
+| B5-D18 | low | B5 | LoggingErrorHandler | Логирует eager, до poll future | open |
+| B9R-01 | medium | B9-review | .github/workflows/downstream-compat.yml | Мутабельный `ref = "main"`, compile-only, fail невидимы под continue-on-error | open |
+| B9R-02 | medium | B9-review | release-package-preflight.yml | `cargo package --list` только для 4/8 крейтов; архив не строится | open |
+| B9R-03 | medium | B9-review | использование Rust-кэша в workflows | Незащищённое сохранение Rust-cache из PR против guarded Lake-cache (путь отравления не оценён) | open |
+| B9R-04 | low | B9-review | governance репозитория | Нет CODEOWNERS; gate-скрипты исполнимы из PR | open |
+| B9R-05 | low | B9-review | .github/workflows/ci.yml | Нет `timeout-minutes` ни в одном месте главного CI workflow | open |
+| B9R-06 | low | B9-review | fuzz/ corpus | Corpus не персистится между CI-запусками | open |
+| B9R-07 | low | B9-review | merge_group / master-push ноги | Пробелы покрытия merge queue и master-push | open |
+| B9R-08 | low | B9-review | глубина feature-matrix | Глубина `--each-feature` check-only — только для teloxide-core | open |
+| B8-D01 | medium | B8 | crates/teloxide-auth/src/oidc.rs:132-222 | Входы OIDC token/JWKS без лимитов до аллокации (полный parse+decode раньше caps) | open |
+| B8-D02 | low | B8 | oidc.rs:162-175 | Нет минимума RSA-модуля/exponent sanity в OIDC loader | open |
+| B8-D03 | low | B8 | oidc.rs:274-283 | Trait verify для OIDC молча принимает `expected_nonce = None` | open |
+| B8-D04 | low | B8 | identity.rs:105-116 | `random_token(0)` возвращает пустую строку; побайтовые RNG-вызовы и hex-String | open |
+| B8-D05 | medium | B8 | oauth.rs:836,1040,1067-1081,1147-1150 | Хэши семейства токенов растут append-only навсегда; ротация O(n), жизнь O(n²) | open |
+| B8-D06 | medium | B8 | oauth.rs:846-858,976-978,1067-1081 | Revocation side-effects глотают ошибки (`let _ =`); superseded access token остаётся валиден | open |
+| B8-D07 | low | B8 | oauth.rs:806-818 | Auth code минтится до take-once CAS → orphan CodeRecord при poll-всплесках | open |
+| B8-D08 | low | B8 | oauth.rs:676-705,778-799,1321-1325 | Три записи неатомарно; pending record без expiry → Pending навсегда | open |
+| B8-D09 | low | B8 | oauth.rs:1135-1180 | Хэши дописываются до insert токенов → висячие хэши/полу-пары при сбое | open |
+| B8-D10 | low | B8 | axum_adapter.rs:313-322 | «Unreachable» fallback в `/authorize` конкатенирует code/state без кодирования в redirect | open |
+| B8-D11 | low | B8 | oauth.rs:68-91,1298-1301 | OAuthConfig::validate: issuer не обязан быть absolute; scope-токены не валидируются | open |
+| B8-D12 | low | B8 | error.rs:3-4,77-78 | Док обещает не встраивать stored records; Display Storage встраивает ошибку бэкенда | open |
+| B8-D13 | info | B8 | axum_adapter.rs:145-159; rmcp_adapter.rs:157-168 | Парсинг Bearer дублирован дословно; нет RFC6749 Basic auth; PKCE charset строже RFC7636 | open |
+| B8-D14 | medium | B8 | macros command.rs:56-66; command_name.rs:6-8; bot_commands.rs:211-219 | Нет валидации финального неймспейса команд (дубли/коллизии проходят молча) | open |
+| B8-D15 | medium | B8 | command_enum.rs:55-63; command.rs:68-71; bot_commands.rs:196-208 | prefix/separator/command_separator не проверяются (пустые/@ ломают семантику парсинга) | open |
+| B8-D16 | low | B8 | command_attr.rs:97,101-127,200-206; fields_parse.rs:136-138 | Бедные диагностики: пропущенные ключи, безымянная ошибка дубля, тихий join description, бесполезный span | open |
+| B8-D17 | low | B8 | bot_commands.rs:20-30 | Любая ошибка proc-macro-crate маппится в `::teloxide` → каскад unresolved-path ошибок | open |
+| B8-D18 | low | B8 | bot_commands.rs:210; fields_parse.rs:126,150,187 | Generated parse всегда аллоцирует owned args на сообщение | open |
+| B8-D19 | info | B8 | attr.rs:26-34,208-234 | Долг syn-1-era парсера: TODO, закомментированный expect_path, шутливые диагностики | open |
+| B8-D20 | medium | B8 | moderation lib.rs:40-60,396-1008 | `TargetRef` pub-варианты обходят валидацию (User(-5)); исполнители берут сырой i64 | open |
+| B8-D21 | medium | B8 | moderation lib.rs:373-379,928-1006 | Дубли target id в батче не отклоняются → эффект Telegram срабатывает дважды | open |
+| B8-D22 | medium | B8 | moderation lib.rs:714-723,827-836,971-1005 | Ошибки finish в revoke/undo абортят батч, теряя частичные исходы; restriction executor продолжает | open |
+| B8-D23 | medium | B8 | moderation lib.rs:962-998 | Окно отмены между start/finish вешает Processing навсегда; контракта восстановления нет | open |
+| B8-D24 | low | B8 | moderation lib.rs:792-842,938-970 | Expiry/действия из стора доверяются без сверки с preparation | open |
+| B8-D25 | low | B8 | moderation lib.rs:95-135 | Конструкторы BatchTarget без валидации; «normalized» username не нормализуется | open |
+| B8-D26 | low | B8 | moderation lib.rs:20-35,619-931 | Таксономия ошибок несогласована (Store vs InvalidInput); нет source(); пустые батчи не short-circuit | open |
+| B8-D27 | info | B8 | moderation lib.rs:5-7,538-548 | Мёртвая поверхность SenderChat; инварианты snapshot для undo не заявлены | open |
+| B8-D28 | **high** | B8 | renderer html.rs:72-74,123-139 | `html::link` не экранирует `"` в URL → attribute breakout (probe-verified) | open |
+| B8-D29 | medium | B8 | renderer markdown.rs:84-96,101-103 | Label в `markdown::link` дословно → breakout через `](` подделывает destination (probe-verified) | open |
+| B8-D30 | medium | B8 | render/tag.rs:187; render.rs:110,147-148 | Renderer паникует на враждебных сущностях: ilog10(0), overflow offset+length (probe-verified) | open |
+| B8-D31 | medium | B8 | render/tag.rs:58-66; render.rs:113,184-186 | Zero-length/out-of-range сущности эмитируют сфабрикованные теги (probe-verified) | open |
+| B8-D32 | medium | B8 | render.rs:154-182; render/markdown.rs:24 | Markdown code/pre избыточно экранируется (противоречит собственному escape_code; портит код) | open |
+| B8-D33 | low | B8 | markdown/link_destination_policy.rs:2-4; render/markdown.rs:101-120 | Политики destination расходятся; сырые space/newline/controls в destination; newline в lang ломает fence | open |
+| B8-D34 | medium | B8 | render/markdown.rs:79-94 | CustomEmoji id / DateTime format без экранирования в tg:// destination (probe-verified) | open |
+| B8-D35 | low | B8 | render.rs:93-108; render/tag.rs:154-201 | Perf-nits: пересканирования на blockquote, String на тег, clone на тег, expect на overflow | open |
+| B8-D36 | medium | B8 | statistics reputation.rs:3-6,16-43,124-148 | Reputation loader игнорирует задокументированный whitelist FEATURES_V1/V2 | open |
+| B8-D37 | low | B8 | reputation.rs:47-65,152-158 | Pub-поля допускают инъекцию NaN; overflow насыщает sigmoid ложно | open |
+| B8-D38 | low | B8 | engagement.rs:10-50 | Входы engagement не валидируются (ratios >1, невозможные тройки) | open |
+| B8-D39 | low | B8 | engagement.rs:55-86,139-177 | retention_table выделяет Vec на когорту без лимита; cumulative_returns пересканирует всех×дни | open |
+| B8-D40 | low | B8 | sentiment.rs:39-51; storage.rs:433-575 | Overflow паники (debug)/wrap (release) на экстремальных счётчиках | open |
+| B8-D41 | low | B8 | sentiment.rs:54-144 | Точное строковое сопоставление emoji (skin tones/ZWJ/пробелы → Unknown); линейные сканы + аллокации | open |
+| B8-D42 | medium | B8 | statistics storage.rs:35-39,322-575 | Hotspots масштаба: O(N²) authors-index CAS Vec, перекодирование всей истории, последовательные get | open |
+| B8-D43 | low | B8 | storage.rs:341-451; format.rs:10-30; train_reputation.py:5 | Таксономия смешивает caller/backend ошибки; диапазоны без валидации; grapheme-split; неверный счётчик в доке | open |
+| B4-D01 | medium | B4 | crates/teloxide-core/src/serde_multipart/mod.rs:13-15; unserializers/ | Осиротевший модуль unserializers: не объявлен, нет подмодулей, макрос не определён, тест мёртв | open |
+| B4-D02 | medium | B4 | serde_multipart/mod.rs:50-65; serializers.rs; types/input_file.rs:575-593 | Нет лимитов до материализации в multipart (вложения, JSON-части, shared reader) | open |
+| B4-D03 | medium | B4 | serde_multipart/mod.rs:108-115; integration_tests.rs:834-855 | Дубли имён частей для post-init клонов нарушают инвариант exactly-one-part | open |
+| B4-D04 | medium | B4 | serde_multipart/mod.rs:33-47; requests/multipart_payload.rs:15-117 | Собранные вложения не сверяются с сериализованными attach:// id | open |
+| B4-D05 | medium | B4 | ron_check.rs:414-440,722-739; rust_types_check_codegen.rs:1559-1669 | Слепые зоны schema-check запинены как проходящие тесты (enum/диапазоны/bool/union не проверяются) | open |
+| B4-D06 | low | B4 | schema_overrides.json patch_ty vs patch.rs:264-320 | Таблица patch_ty продублирована; JSON-копия только provenance, теста эквивалентности нет | open |
+| B4-D07 | low | B4 | payloads/codegen.rs:1519-1545; rustfmt.toml | Детерминизм держится на маскировке rustfmt порядка HashSet | open |
+| B4-D08 | low | B4 | codegen.rs:72 | TELOXIDE_CODEGEN_WRITE=0 тоже включает write mode (проверка по presence) | open |
+| B4-D09 | low | B4 | codegen.rs:146-166; local_macros.rs:2170-2177 | min_prefix паникует на префиксных именах параметров; to_uppercase на пустой строке | open |
+| B4-D10 | low | B4 | schema_from_ir.rs:49-71,280-440 | Тихие фолбэки («?») в IR lowering выбрасывают ошибки malformed-входа | open |
+| B4-D11 | low | B4 | schema_from_ir.rs; convert.rs:3-5; codegen.rs:146-149 | Мёртвый/дублированный код генератора (discarded is_multipart_param, unread notes/categories, to_uppercase дважды, алгоритм ~100 строк дважды) | open |
+| B4-D12 | low | B4 | patch.rs:190-204; codegen.rs:123-135 | Doc-патчи молча ломаются при drift; непрозрачные паники маркеров; опечатка | open |
+| B4-D13 | low | B4 | types/input_file.rs:367-377,409-412,561-566; errors.rs:47-71 | Ошибки IO становятся in-stream upload ошибками; wasm unsupported-source мисклассифицирован | open |
+| B4-D14 | low | B4 | rust_types_check_codegen.rs:1025-1162; codegen.rs:37,151-156 | Тесты schema-check читают файлы вне крейта; хардкод ../../rustfmt.toml | open |
+| B4-D15 | low | B4 | docs/development/bot-api.md:7-8; tools/bot-api-dom/README.md | Stale runbook называет удалённые schema.ron/custom_v2.json источниками истины | open |
 
 ## Факты, подтверждённые координатором (выборочные проверки, 2026-12-14)
 

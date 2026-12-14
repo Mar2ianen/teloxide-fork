@@ -13,7 +13,7 @@ B1–B9 is in progress.
 | B9-D02 | medium | B9 | .github/workflows/ci.yml:49-52 | `ci-pass` aggregate excludes formal/deep/async jobs; branch-protection dependence unknown | open |
 | B9-D03 | medium | B9 | entity-tdlib-oracle.yml, experimental-cloudflare-tokio.yml:5-6, statistics-ci.yml | Path filters silently skip relevant jobs (renderer/storage changes) | open |
 | B9-D04 | medium | B9 | deep-testing.yml:37-38,71,109,146,181,207 | Floating tool/toolchain/image versions undermine reproducibility | open |
-| B9-D05 | medium | B9 | all workflows (`runs-on: ubuntu-*`) | Linux-only testing; wasm/emscripten/workerd rest on one experimental job | open |
+| B9-D05 | low (corrected by B9 review from medium: repo promises no Win/macOS/wasip support; Workers explicitly disclaimed) | B9 | all workflows (`runs-on: ubuntu-*`) | Linux-only testing; wasm/emscripten/workerd rest on one experimental job | open |
 | B9-D06 | medium | B9 | deep-testing.yml:88,127,160,209-232 | Mutation/fuzz depth advisory on `next` PRs; fuzz budgets 20–60s only | open |
 | B9-D07 | low | B9 | .github/workflows/ci.yml:202-205 | MSRV downgrade step is a no-op (`exit 0`) under a comment promising downgrades | open |
 | B9-D08 | medium | B9 | AxiomAudit.lean:31-45; check_utf16_formal_gate.sh | Hard-coded audited-module list; semantic-drift scenarios cover only 5 of 27 helpers | open |
@@ -76,6 +76,119 @@ B1–B9 is in progress.
 | B1-D21 | low | B1 | update.rs:96-97,233 vs message.rs redacted Debug | `UpdateKind::Error(Value)` derived Debug prints full payload (may incl. credential fields) | open |
 | B1-D22 | low | B1 | chat_id.rs:66-79,109-114 | `ChatId::to_bare` guesses peer kind for out-of-range ids (incl. i64::MIN, 0) | open |
 | B1-D23 | low | B1 | rich_message.rs:174-408 | 28-variant rich-text table in 4 parallel hand-written lists (drift hazard) | open |
+| B7-D01 | **high** | B7 | crates/teloxide-storage/src/sqlite_v2.rs, postgres_v2.rs (raw `BEGIN`) | `SqliteTx`/`PgTx` use raw BEGIN instead of sqlx::Transaction: dropped tx returns connection to pool with open transaction (probe-reproduced) | open |
+| B7-D02 | medium | B7 | sqlite_v2.rs, postgres_v2.rs autocommit acquire | `Instant::now() + ttl` panics on Duration::MAX *after* lease row written (probe: panic + fencing=2) | open |
+| B7-D03 | medium | B7 | V2 transaction backends | Transaction contract backend-divergent; in-flight ops can execute after commit | open |
+| B7-D04 | medium | B7 | legacy redis_storage remove_dialogue | `unreachable!` + unchecked indexing → panic path | open |
+| B7-D05 | medium | B7 | sqlite path handling | `file:` prefix silently becomes literal filename; URI params ignored (probe created file `file:probe3?mode=memory`) | open |
+| B7-D06 | medium | B7 | V2 versioned store | Unbounded tombstone/generation retention; no GC/compaction | open |
+| B7-D07 | medium | B7 | StorageError variants | Dead `NotFound`/`LeaseLost`; server detail leaked in `Backend` inconsistently | open |
+| B7-D08 | low | B7 | redis_v2 response parsing | Panics on short arrays; silent defaults on parse failure | open |
+| B7-D09 | low | B7 | lease expiry (distributed backends) | Expiry compares client clocks | open |
+| B7-D10 | low | B7 | backend implementations | Duplicated autocommit/Tx implementations already drifting | open |
+| B7-D11 | low | B7 | InMem tokens/leases | Forgeable tokens; fencing starts at 0; token semantics inconsistent across backends | open |
+| B7-D12 | low | B7 | Cargo features | Dead legacy `sqlx` feature; Cloudflare feature silently no-ops off-emscripten | open |
+| B7-D13 | low | B7 | V2/serializer inputs | No size limits on values or serializer input | open |
+| B7-D14 | low | B7 | pool/timeout config | Implicit and inconsistent across backends | open |
+| B7-D15 | low | B7 | inmem capabilities test | Test fails on bare Wasm | open |
+| B2-D01 | **high** | B2 | crates/teloxide-core/src/payloads/replace_sticker_in_set.rs:9; payloads/edit_ephemeral_message_media.rs:8; bot/api.rs:1357,2209 (at base) | Two payloads declare `MultipartPayload` but `Bot` mapped them to `JsonRequest`: new-file upload serializes as dangling `attach://` with no bytes. **origin/next: ReplaceStickerInSet fixed to MultipartRequest (:1357); EditEphemeralMessageMedia still JsonRequest (:2209)** | open (partially fixed upstream of base) |
+| B2-D02 | medium | B2 | adaptors/parse_mode.rs:64-82,139-177; erased.rs:47-55; requests/request.rs:67-76 | `DefaultParseMode::send_ref` clones whole request, violating send_ref no-copy contract; forces Clone on 36 types; breaks `.erase().parse_mode()` stacking | open |
+| B2-D03 | medium | B2 | adaptors/cache_me.rs:31-37,102-116 | CacheMe invalidates only on set_my_name/set_my_settings; after log_out/close cached Me returned indefinitely | open |
+| B2-D04 | medium | B2 | requests/validation.rs:849-855,935-953; payloads/send_message.rs:19 | Local validation covers 24/205 payloads; locally-determinable length/range/count constraints unchecked (empty EditMessageText without rich passes) | open |
+| B2-D05 | medium | B2 | requests/validation.rs:360-681,1090-1118 | Unbounded recursion in rich validation → stack overflow (abort) before stacker-guarded serialization | open |
+| B2-D06 | medium | B2 | adaptors/erased.rs (2,995 lines) | Triple enumeration of 205 methods; ErasedRequester/ErasedRequest never Send/Sync; no unit tests in file | open |
+| B2-D07 | low | B2 | adaptors/parse_mode.rs:349,461-479 | AnswerGuestQuery excluded from DefaultParseMode without stated reason/test | open |
+| B2-D08 | low | B2 | adaptors/cache_me.rs:99,328,359-368 | CachedMeRequest HasPayload returns dummy payload disconnected from actual request | open |
+| B2-D09 | low | B2 | adaptors/throttle_compat/request.rs:246-307; settings.rs:94 | Throttle retry unbounded by default; actor-death fallback sends unthrottled (documented legacy) | open |
+| B2-D10 | low | B2 | adaptors/cache_me.rs:71,341,350,497; throttle_compat.rs:322-483 | Panic paths: RwLock unwraps; user callback invoked while holding mutex → poison cascade | open |
+| B2-D11 | low | B2 | requests/request.rs:105-131; Cargo.toml:43 vecrem; throttle_compat.rs:9-12 | Dead commented Either impls; unused vecrem feature; stale "25 methods" doc (actual 27) | open |
+| B2-D12 | info | B2 | payloads/get_chat_member_count(s).rs; kick/ban | TG alias payloads duplicate surface in every adaptor (upstream mirror; maintenance cost) | open |
+| B2-D13 | low | B2 | adaptors/trace.rs:25,343-352; payloads/set_webhook.rs:37-38 | Verbose tracing logs secret_token in full payload Debug | open |
+| B2-D14 | low | B2 | requests/multipart.rs:84-106 vs json.rs:83-95 | MultipartRequest Deref bounds stricter than JsonRequest (asymmetric API) | open |
+| B5-D01 | **high** | B5 | crates/teloxide/src/dispatching/dispatcher.rs (for_each_concurrent(None)) | Total concurrency/worker count unbounded by default; global limit is opt-in feature not in `full`. Still present in origin/next (feature-gated `update_queue_limit`) | open |
+| B5-D02 | medium | B5 | dispatcher worker channels | Updates buffered in dead worker channel silently lost and can be overtaken | open |
+| B5-D03 | medium | B5 | dispatcher handler execution | No handler timeout/shutdown grace: one stuck handler stalls key → loop → shutdown | open |
+| B5-D04 | medium | B5 | dispatcher dispatch future + ShutdownToken | Cancelling dispatch future bricks Dispatcher, leaks detached workers (cf. B6-D08) | open |
+| B5-D05 | medium | B5 | default logging handlers | Default logging emits full update payloads | open |
+| B5-D06 | medium | B5 | dispatcher drop paths | Several drop paths bypass error policies (distribution panic, malformed quarantine, dialogue storage errors) | open |
+| B5-D07 | medium | B5 | distribution key vs dialogue key | Ordering silently depends on custom distribution key matching dialogue key | open |
+| B5-D08 | low | B5 | worker_queue_size builder | `worker_queue_size(0)`/huge accepted, panics inside dispatch loop | open |
+| B5-D09 | low | B5 | idle worker retention | Retention by monotonic historical peak; stale-prone cleanup; sequential awaits in loop | open |
+| B5-D10 | low | B5 | dispatching/dialogue get_or_default | Public `get_or_default` can return different value than stored (Lean-proved only at u64 instance, B9) | open |
+| B5-D11 | medium | B5 | dialogue `enter` atomicity | Backend-dependent; `Unsupported` fallback non-atomic on miss, stuck on undecodable | open |
+| B5-D12 | low | B5 | error/default handler panics | Misreported as handler panics | open |
+| B5-D13 | low | B5 | ctrl-c handler task | Task leaked per built dispatcher, can die silently | open |
+| B5-D14 | low | B5 | dispatch_with_listener bootstrap | Bootstrap panics; silent Me/Bot dependency overwrites | open |
+| B5-D15 | low | B5 | per-update handling | DependencyMap cloned per update; watch subscription per iteration; filter value clones | open |
+| B5-D16 | low | B5 | docs/dead surface | Stale docs; dead `stack_size`; opaque DefaultKey; cloudflare/turso without re-export | open |
+| B5-D17 | low | B5 | backoff.rs | No jitter; retries synchronized across pollers | open |
+| B5-D18 | low | B5 | LoggingErrorHandler | Logs eagerly before future polled | open |
+| B9R-01 | medium | B9-review | .github/workflows/downstream-compat.yml | Mutable `ref = "main"`, compile-only, failures invisible under continue-on-error | open |
+| B9R-02 | medium | B9-review | release-package-preflight.yml | `cargo package --list` for only 4/8 crates; archive never built | open |
+| B9R-03 | medium | B9-review | Rust cache usage in workflows | Unguarded Rust-cache save from PRs vs guarded Lake cache (poisoning path unassessed) | open |
+| B9R-04 | low | B9-review | repo governance | No CODEOWNERS; gate scripts PR-executable | open |
+| B9R-05 | low | B9-review | .github/workflows/ci.yml | No `timeout-minutes` anywhere in main CI workflow | open |
+| B9R-06 | low | B9-review | fuzz/ corpus handling | Corpus non-persistent across CI runs | open |
+| B9R-07 | low | B9-review | merge_group / master-push legs | Gaps in merge-queue and master-push coverage | open |
+| B9R-08 | low | B9-review | feature-matrix depth | `--each-feature` check-only depth exists only for teloxide-core | open |
+| B8-D01 | medium | B8 | crates/teloxide-auth/src/oidc.rs:132-222 | OIDC token/JWKS inputs unbounded before allocation (full parse+decode before caps) | open |
+| B8-D02 | low | B8 | oidc.rs:162-175 | No minimum RSA modulus/exponent sanity in OIDC loader | open |
+| B8-D03 | low | B8 | oidc.rs:274-283 | OIDC trait verify silently accepts `expected_nonce = None` | open |
+| B8-D04 | low | B8 | identity.rs:105-116 | `random_token(0)` returns empty; per-byte RNG draws + per-byte hex Strings | open |
+| B8-D05 | medium | B8 | oauth.rs:836,1040,1067-1081,1147-1150 | Token-family hashes append-only forever; rotation revocation O(n) per rotation, O(n²) lifetime | open |
+| B8-D06 | medium | B8 | oauth.rs:846-858,976-978,1067-1081 | Revocation side-effects swallow errors (`let _ =`); superseded access token stays valid | open |
+| B8-D07 | low | B8 | oauth.rs:806-818 | Auth code minted before take-once CAS → orphan CodeRecords under poll bursts | open |
+| B8-D08 | low | B8 | oauth.rs:676-705,778-799,1321-1325 | Three records written non-atomically; pending record has no expiry → Pending forever | open |
+| B8-D09 | low | B8 | oauth.rs:1135-1180 | Hashes appended before token insert → dangling hashes / half-pairs on failure | open |
+| B8-D10 | low | B8 | axum_adapter.rs:313-322 | `/authorize` "unreachable" fallback concatenates code/state unencoded into redirect | open |
+| B8-D11 | low | B8 | oauth.rs:68-91,1298-1301 | OAuthConfig::validate: issuer need not be absolute; scope tokens unvalidated | open |
+| B8-D12 | low | B8 | error.rs:3-4,77-78 | Error doc promises no stored-record embedding; Storage Display embeds backend error | open |
+| B8-D13 | info | B8 | axum_adapter.rs:145-159; rmcp_adapter.rs:157-168 | Bearer parsing duplicated verbatim; no RFC6749 Basic auth; PKCE charset stricter than RFC7636 | open |
+| B8-D14 | medium | B8 | macros command.rs:56-66; command_name.rs:6-8; bot_commands.rs:211-219 | No validation of final command namespace (duplicates/collisions pass silently) | open |
+| B8-D15 | medium | B8 | command_enum.rs:55-63; command.rs:68-71; bot_commands.rs:196-208 | prefix/separator/command_separator unchecked (empty/@ break parsing semantics) | open |
+| B8-D16 | low | B8 | command_attr.rs:97,101-127,200-206; fields_parse.rs:136-138 | Poor diagnostics: omitted valid keys, unnamed duplicate error, silent description join, useless span | open |
+| B8-D17 | low | B8 | bot_commands.rs:20-30 | Any proc-macro-crate error mapped to `::teloxide` → cascade of unresolved-path errors | open |
+| B8-D18 | low | B8 | bot_commands.rs:210; fields_parse.rs:126,150,187 | Generated parse always allocates owned args per message | open |
+| B8-D19 | info | B8 | attr.rs:26-34,208-234 | syn-1-era parser debt: TODOs, commented expect_path, joke diagnostics | open |
+| B8-D20 | medium | B8 | moderation lib.rs:40-60,396-1008 | `TargetRef` pub variants bypass validation (User(-5)); executors take raw i64, never TargetRef | open |
+| B8-D21 | medium | B8 | moderation lib.rs:373-379,928-1006 | Duplicate target ids in batch never rejected → Telegram effect fires twice | open |
+| B8-D22 | medium | B8 | moderation lib.rs:714-723,827-836,971-1005 | revoke/undo finish errors abort batch losing partial outcomes; restriction executor continues | open |
+| B8-D23 | medium | B8 | moderation lib.rs:962-998 | Cancellation between start/finish strands Processing forever; no reconciliation contract | open |
+| B8-D24 | low | B8 | moderation lib.rs:792-842,938-970 | Store-returned expiries/actions trusted without cross-check vs preparation | open |
+| B8-D25 | low | B8 | moderation lib.rs:95-135 | BatchTarget constructors unvalidated; "normalized" username never normalized | open |
+| B8-D26 | low | B8 | moderation lib.rs:20-35,619-931 | Error taxonomy inconsistent (Store vs InvalidInput); no source(); empty batches unchecked | open |
+| B8-D27 | info | B8 | moderation lib.rs:5-7,538-548 | Dead SenderChat surface; undo snapshot invariants unstated | open |
+| B8-D28 | **high** | B8 | renderer html.rs:72-74,123-139 | `html::link` does not escape `"` in URL → attribute breakout (probe-verified) | open |
+| B8-D29 | medium | B8 | renderer markdown.rs:84-96,101-103 | `markdown::link` label verbatim → `](` breakout forges destination (probe-verified) | open |
+| B8-D30 | medium | B8 | render/tag.rs:187; render.rs:110,147-148 | Renderer panics on hostile entities: ilog10(0), offset+length overflow (probe-verified) | open |
+| B8-D31 | medium | B8 | render/tag.rs:58-66; render.rs:113,184-186 | Zero-length/out-of-range entities emit fabricated tags (probe-verified) | open |
+| B8-D32 | medium | B8 | render.rs:154-182; render/markdown.rs:24 | Markdown code/pre over-escaped (contradicts own escape_code contract; corrupts code content) | open |
+| B8-D33 | low | B8 | markdown/link_destination_policy.rs:2-4; render/markdown.rs:101-120 | Divergent destination policies; raw space/newline/controls in destinations; lang newline splits fence | open |
+| B8-D34 | medium | B8 | render/markdown.rs:79-94 | CustomEmoji id / DateTime format interpolated unescaped into tg:// destinations (probe-verified) | open |
+| B8-D35 | low | B8 | render.rs:93-108; render/tag.rs:154-201 | Perf nits: rescans per blockquote, per-tag String alloc, clone per tag, expect() on overflow | open |
+| B8-D36 | medium | B8 | statistics reputation.rs:3-6,16-43,124-148 | Reputation loader ignores documented FEATURES_V1/V2 whitelist; accepts any names/duplicates | open |
+| B8-D37 | low | B8 | reputation.rs:47-65,152-158 | Pub fields allow NaN injection; overflow saturates sigmoid spuriously | open |
+| B8-D38 | low | B8 | engagement.rs:10-50 | Engagement inputs unvalidated (ratios >1, impossible triples accepted) | open |
+| B8-D39 | low | B8 | engagement.rs:55-86,139-177 | retention_table unbounded Vec per cohort; cumulative_returns rescans all users×days | open |
+| B8-D40 | low | B8 | sentiment.rs:39-51; storage.rs:433-575 | Overflow panics (debug)/wraps (release) on extreme counts | open |
+| B8-D41 | low | B8 | sentiment.rs:54-144 | Exact-string emoji matching (skin tones/ZWJ/whitespace → Unknown); linear scans + alloc per call | open |
+| B8-D42 | medium | B8 | statistics storage.rs:35-39,322-575 | Storage scalability hotspots: O(N²) authors-index CAS Vec, whole-history re-encodes, sequential gets | open |
+| B8-D43 | low | B8 | storage.rs:341-451; format.rs:10-30; train_reputation.py:5 | API taxonomy conflates caller/backend errors; unvalidated ranges; grapheme-splitting truncation; doc count wrong | open |
+| B4-D01 | medium | B4 | crates/teloxide-core/src/serde_multipart/mod.rs:13-15; unserializers/ | Orphaned unserializers module: undeclared, missing submodules, undefined macro, dead test | open |
+| B4-D02 | medium | B4 | serde_multipart/mod.rs:50-65; serializers.rs; types/input_file.rs:575-593 | No limits before materialization in multipart (attachments, JSON parts, shared reader) | open |
+| B4-D03 | medium | B4 | serde_multipart/mod.rs:108-115; integration_tests.rs:834-855 | Duplicate part names for post-init clones violate exactly-one-part-per-attach invariant | open |
+| B4-D04 | medium | B4 | serde_multipart/mod.rs:33-47; requests/multipart_payload.rs:15-117 | Collected attachments never cross-checked against serialized attach:// ids | open |
+| B4-D05 | medium | B4 | ron_check.rs:414-440,722-739; rust_types_check_codegen.rs:1559-1669 | Schema-checker blind spots pinned as passing tests (enums/ranges/bool/union unchecked) | open |
+| B4-D06 | low | B4 | schema_overrides.json patch_ty vs patch.rs:264-320 | patch_ty table duplicated; JSON copy provenance-only, no equivalence test | open |
+| B4-D07 | low | B4 | payloads/codegen.rs:1519-1545; rustfmt.toml | Determinism rides on rustfmt masking HashSet iteration order | open |
+| B4-D08 | low | B4 | codegen.rs:72 | TELOXIDE_CODEGEN_WRITE=0 also enables write mode (presence check) | open |
+| B4-D09 | low | B4 | codegen.rs:146-166; local_macros.rs:2170-2177 | min_prefix panics on prefix-related param names; to_uppercase panics on empty | open |
+| B4-D10 | low | B4 | schema_from_ir.rs:49-71,280-440 | Silent fallbacks in IR lowering ("?" defaults) discard malformed-input errors | open |
+| B4-D11 | low | B4 | schema_from_ir.rs; convert.rs:3-5; codegen.rs:146-149 | Dead/duplicated generator code (is_multipart_param discarded, notes/tg_categories unread, to_uppercase twice, ~100-line algorithm twice) | open |
+| B4-D12 | low | B4 | patch.rs:190-204; codegen.rs:123-135 | Doc patches fail silently on drift; opaque duplicate-marker panics; typo | open |
+| B4-D13 | low | B4 | types/input_file.rs:367-377,409-412,561-566; errors.rs:47-71 | IO errors become in-stream upload errors; wasm unsupported-source misclassified | open |
+| B4-D14 | low | B4 | rust_types_check_codegen.rs:1025-1162; codegen.rs:37,151-156 | Schema-check tests read files outside crate; ../../rustfmt.toml hardcode | open |
+| B4-D15 | low | B4 | docs/development/bot-api.md:7-8; tools/bot-api-dom/README.md | Stale runbook names deleted schema.ron/custom_v2.json as sources of truth | open |
 
 ## Coordinator-confirmed facts (spot checks, 2026-12-14)
 

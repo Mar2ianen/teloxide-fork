@@ -52,6 +52,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+
+- [**BC**] Labeled price components now use signed 64-bit amounts. Discount
+  components can be negative; invoice totals and tip rules are unchanged.
+- [**BC**] Order details in pre-checkout and successful-payment objects now
+  use an option; absent details are no longer serialized as an empty object.
+- [**BC**] Remove unused generic parameters from the inline photo thumbnail
+  and location accuracy setters; drop any explicit type argument.
 - Outbound enqueue and settings updates share the same window applicability and weight checks.
 - Text and rich Drafter backends share status-preview cleanup without changing their API or behavior.
 - Outbound candidate-heap compaction ignores cancelled jobs without a candidate entry and resets its trigger on rebuild.

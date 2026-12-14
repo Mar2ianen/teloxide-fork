@@ -99,8 +99,22 @@ impl InlineQueryResultPhoto {
         self
     }
 
+    /// Sets the result's thumbnail url.
+    ///
+    /// ```compile_fail,E0107
+    /// use teloxide_core::types::InlineQueryResultPhoto;
+    /// fn old(value: InlineQueryResultPhoto) -> InlineQueryResultPhoto {
+    ///     value.thumbnail_url::<()>("https://example.test/thumb".parse().unwrap())
+    /// }
+    /// ```
+    /// ```
+    /// use teloxide_core::types::InlineQueryResultPhoto;
+    /// fn migrated(value: InlineQueryResultPhoto) -> InlineQueryResultPhoto {
+    ///     value.thumbnail_url("https://example.test/thumb".parse().unwrap())
+    /// }
+    /// ```
     #[must_use]
-    pub fn thumbnail_url<S>(mut self, val: reqwest::Url) -> Self {
+    pub fn thumbnail_url(mut self, val: reqwest::Url) -> Self {
         self.thumbnail_url = val;
         self
     }

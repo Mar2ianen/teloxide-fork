@@ -95,19 +95,26 @@
       "migration": "LabeledPrice::new(label, i64::from(cents)); use a negative i64 for discounts.",
       "constraints": "Check pinned converters; validate invoice totals independently of components.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "old_nonnegative_integers_unchanged",
+        "ron": "old_nonnegative_integers_unchanged",
+        "cbor": "old_nonnegative_integers_unchanged",
+        "persistence": "older_readers_cannot_read_new_negative_values"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/label_price.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/label_price.rs"
+        ],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide/tests/bc_021_payments.rs",
+          "crates/teloxide-core/tests/bc_021_payments_ron.rs"
+        ],
         "formal": []
       }
     },
@@ -165,19 +172,28 @@
       "migration": "Read with order_info.as_ref(); initialize with Some(info) or None.",
       "constraints": "Round-trip absent/empty/populated; old historical synthesized empty object cannot establish presence.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "absent_or_null_is_none_empty_object_is_some",
+        "ron": "explicit_some_required_for_saved_bare_field",
+        "cbor": "absent_is_none_empty_map_is_some",
+        "persistence": "legacy_empty_object_has_ambiguous_origins_preserve_presence"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/pre_checkout_query.rs",
+          "crates/teloxide-core/src/types/successful_payment.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/pre_checkout_query.rs",
+          "crates/teloxide-core/src/types/successful_payment.rs"
+        ],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide/tests/bc_021_payments.rs",
+          "crates/teloxide-core/tests/bc_021_payments_ron.rs"
+        ],
         "formal": []
       }
     },
@@ -574,18 +590,26 @@
       "migration": "horizontal_accuracy::<()>(10.5) → horizontal_accuracy(10.5); likewise thumbnail_url.",
       "constraints": "Compile-fail old turbofish and compile-pass ordinary method calls.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "unchanged_no_wire_changes",
+        "ron": "unchanged_no_wire_changes",
+        "cbor": "unchanged_no_wire_changes",
+        "persistence": "unchanged_no_wire_changes"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
-        "behavioral": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/inline_query_result_location.rs",
+          "crates/teloxide-core/src/types/inline_query_result_photo.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/inline_query_result_location.rs",
+          "crates/teloxide-core/src/types/inline_query_result_photo.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/types/inline_query_result.rs"
+        ],
         "wire": [],
         "formal": []
       }

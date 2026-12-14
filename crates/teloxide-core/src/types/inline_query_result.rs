@@ -1520,4 +1520,20 @@ mod tests {
         let decoded: InlineQueryResult = serde_json::from_str(&actual_json).unwrap();
         assert_eq!(structure, decoded);
     }
+    #[test]
+    fn inline_result_setters_without_generic_params_chain() {
+        // `thumbnail_url` and `horizontal_accuracy` used to declare an
+        // unconstrained `<S>` that ordinary calls could not infer.
+        let photo = InlineQueryResultPhoto::new(
+            "id",
+            "http://photo_url/".parse().unwrap(),
+            "http://thumbnail_url/".parse().unwrap(),
+        )
+        .thumbnail_url("http://thumb_url/".parse().unwrap());
+        assert_eq!(photo.thumbnail_url.to_string(), "http://thumb_url/");
+
+        let location =
+            InlineQueryResultLocation::new("id", "title", 55.75, 37.6173).horizontal_accuracy(10.5);
+        assert_eq!(location.horizontal_accuracy, Some(10.5));
+    }
 }

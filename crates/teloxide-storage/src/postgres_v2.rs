@@ -23,6 +23,9 @@ use crate::v2::{
 /// PostgreSQL-backed V2 storage (KV + versioned CAS + leases).
 pub struct PostgresKvStorage {
     pool: PgPool,
+    /// Process-global fencing draw counter for lease acquisitions
+    /// (audit hunt D6), shared with transaction scopes.
+    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn backend_err(err: sqlx::Error) -> StorageError {
@@ -75,7 +78,7 @@ CREATE TABLE IF NOT EXISTS teloxide_storage_v2_leases (
         .await
         .map_err(backend_err)?;
         migration.commit().await.map_err(backend_err)?;
-        Ok(Arc::new(Self { pool }))
+        Ok(Arc::new(Self { pool, fencing_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)) }))
     }
 }
 
@@ -326,20 +329,35 @@ impl LeaseStorage for PostgresKvStorage {
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
+        let fencing_counter = Arc::clone(&self.fencing_counter);
         Box::pin(async move {
             // Validate representability before any write (audit B7-D02).
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            let row = sqlx::query(
-                "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
-                 VALUES ($1, $2, 1, $3) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
-                 teloxide_storage_v2_leases.fencing + 1, deadline_unix_ms = \
-                 EXCLUDED.deadline_unix_ms WHERE teloxide_storage_v2_leases.deadline_unix_ms <= \
-                 $4 RETURNING fencing",
+            // Audit hunt D6: draw fencing from the process-global
+            // counter (maxed with the current row value), shared with
+            // in-transaction acquisitions, so rolled-back draws are
+            // never reissued by this process.
+            let row_fencing: i64 = sqlx::query_scalar(
+                "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = $1 AND key = $2",
             )
             .bind(key.scope().as_str())
             .bind(key.key())
+            .fetch_optional(&pool)
+            .await
+            .map_err(backend_err)?
+            .unwrap_or(0);
+            let fencing = crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
+            let row = sqlx::query(
+                "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
+                 VALUES ($1, $2, $3, $4) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
+                 EXCLUDED.fencing, deadline_unix_ms = EXCLUDED.deadline_unix_ms WHERE \
+                 teloxide_storage_v2_leases.deadline_unix_ms <= $5 RETURNING fencing",
+            )
+            .bind(key.scope().as_str())
+            .bind(key.key())
+            .bind(fencing as i64)
             .bind(deadline)
             .bind(now)
             .fetch_optional(&pool)
@@ -408,6 +426,7 @@ impl LeaseStorage for PostgresKvStorage {
 /// autocommit mode (audit B7-D03/F7).
 pub struct PgTx {
     state: TxState<sqlx::Postgres>,
+    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
 }
 
 // See SqliteTx: owner drop closes admission for escaped futures (F8).
@@ -424,7 +443,7 @@ impl PostgresKvStorage {
         // transaction, which queues a rollback on the connection
         // before pool reuse (audit B7-D01/B7R-01, review F1).
         let tx = self.pool.begin().await.map_err(backend_err)?;
-        Ok(PgTx { state: TxState::new(tx) })
+        Ok(PgTx { state: TxState::new(tx), fencing_counter: Arc::clone(&self.fencing_counter) })
     }
 }
 
@@ -434,8 +453,9 @@ impl crate::v2::TransactionalStorage for PostgresKvStorage {
 
     fn begin(&self) -> BoxFuture<'static, Result<PgTx, StorageError>> {
         let pool = self.pool.clone();
+        let fencing_counter = Arc::clone(&self.fencing_counter);
         Box::pin(async move {
-            let storage = PostgresKvStorage { pool };
+            let storage = PostgresKvStorage { pool, fencing_counter };
             storage.begin_tx().await
         })
     }
@@ -737,6 +757,7 @@ impl LeaseStorage for PgTx {
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let state = self.state.downgrade();
+        let fencing_counter = Arc::clone(&self.fencing_counter);
         Box::pin(async move {
             let state =
                 state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
@@ -745,15 +766,27 @@ impl LeaseStorage for PgTx {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            let row = sqlx::query(
-                "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
-                 VALUES ($1, $2, 1, $3) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
-                 teloxide_storage_v2_leases.fencing + 1, deadline_unix_ms = \
-                 EXCLUDED.deadline_unix_ms WHERE teloxide_storage_v2_leases.deadline_unix_ms <= \
-                 $4 RETURNING fencing",
+            // Audit hunt D6: draw fencing maxed with the in-tx row
+            // value; rollback burns the draw (counter is process-global).
+            let row_fencing: i64 = sqlx::query_scalar(
+                "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = $1 AND key = $2",
             )
             .bind(key.scope().as_str())
             .bind(key.key())
+            .fetch_optional(&mut **tx)
+            .await
+            .map_err(backend_err)?
+            .unwrap_or(0);
+            let fencing = crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
+            let row = sqlx::query(
+                "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
+                 VALUES ($1, $2, $3, $4) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
+                 EXCLUDED.fencing, deadline_unix_ms = EXCLUDED.deadline_unix_ms WHERE \
+                 teloxide_storage_v2_leases.deadline_unix_ms <= $5 RETURNING fencing",
+            )
+            .bind(key.scope().as_str())
+            .bind(key.key())
+            .bind(fencing as i64)
             .bind(deadline)
             .bind(now)
             .fetch_optional(&mut **tx)

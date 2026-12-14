@@ -44,6 +44,9 @@ const MAX_ATTEMPTS: usize = 5;
 pub struct TursoKvStorage {
     db: turso::Database,
     mvcc: bool,
+    /// Process-global fencing draw counter for lease acquisitions
+    /// (audit hunt D6), shared with transaction scopes.
+    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
 }
 
 fn backend_err(err: turso::Error) -> StorageError {
@@ -69,7 +72,11 @@ impl TursoKvStorage {
 
     async fn open_inner(path: &str, mvcc: bool) -> Result<Arc<Self>, StorageError> {
         let db = turso::Builder::new_local(path).build().await.map_err(backend_err)?;
-        let storage = Arc::new(Self { db, mvcc });
+        let storage = Arc::new(Self {
+            db,
+            mvcc,
+            fencing_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
+        });
         if mvcc {
             storage
                 .with_conn(|conn| async move {
@@ -438,18 +445,44 @@ impl LeaseStorage for TursoKvStorage {
             // computed outside with_conn, whose error type is turso::Error.
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
+            let fencing_counter = Arc::clone(&this.fencing_counter);
             this.with_conn(|conn| {
                 let key = key.clone();
+                let fencing_counter = Arc::clone(&fencing_counter);
                 async move {
                     let now = now_unix_ms();
+                    // Audit hunt D6: draw fencing from the process-global
+                    // counter (maxed with the current row value) so a
+                    // rolled-back in-tx draw is never reissued here.
+                    let row_fencing: i64 = {
+                        let mut sel = conn
+                            .query(
+                                "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = ? \
+                                 AND key = ?",
+                                (key.scope().as_str().to_owned(), key.key().to_owned()),
+                            )
+                            .await?;
+                        match sel.next().await? {
+                            Some(row) => row.get(0)?,
+                            None => 0,
+                        }
+                    };
+                    let fencing =
+                        crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
                     let mut rows = conn
                         .query(
                             "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
-                             deadline_unix_ms) VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO \
-                             UPDATE SET fencing = teloxide_storage_v2_leases.fencing + 1, \
-                             deadline_unix_ms = excluded.deadline_unix_ms WHERE \
+                             deadline_unix_ms) VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO \
+                             UPDATE SET fencing = excluded.fencing, deadline_unix_ms = \
+                             excluded.deadline_unix_ms WHERE \
                              teloxide_storage_v2_leases.deadline_unix_ms <= ? RETURNING fencing",
-                            (key.scope().as_str().to_owned(), key.key().to_owned(), deadline, now),
+                            (
+                                key.scope().as_str().to_owned(),
+                                key.key().to_owned(),
+                                fencing as i64,
+                                deadline,
+                                now,
+                            ),
                         )
                         .await?;
                     let lease = match rows.next().await? {
@@ -533,7 +566,11 @@ impl TursoKvStorage {
     /// underlying `turso::Database` (cloning `Database` is cheap and is the
     /// intended DI pattern for this SDK).
     fn clone_handle(&self) -> Arc<Self> {
-        Arc::new(Self { db: self.db.clone(), mvcc: self.mvcc })
+        Arc::new(Self {
+            db: self.db.clone(),
+            mvcc: self.mvcc,
+            fencing_counter: Arc::clone(&self.fencing_counter),
+        })
     }
 }
 
@@ -551,6 +588,7 @@ pub struct TursoTx {
     // interleave after COMMIT in autocommit mode.
     conn: Arc<tokio::sync::Mutex<turso::Connection>>,
     finished: Arc<AtomicBool>,
+    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
 }
 
 // Owner drop closes admission for escaped operation futures (audit
@@ -574,6 +612,7 @@ impl TursoKvStorage {
                     return Ok(TursoTx {
                         conn: Arc::new(tokio::sync::Mutex::new(conn)),
                         finished: Arc::new(AtomicBool::new(false)),
+                        fencing_counter: Arc::clone(&self.fencing_counter),
                     });
                 }
                 Err(err) => {
@@ -878,6 +917,7 @@ impl LeaseStorage for TursoTx {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
+        let fencing_counter = Arc::clone(&self.fencing_counter);
         Box::pin(async move {
             let conn =
                 conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
@@ -888,14 +928,37 @@ impl LeaseStorage for TursoTx {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
+            // Audit hunt D6: draw fencing from the process-global
+            // counter (maxed with the in-tx row value) so rollback
+            // burns the draw instead of reissuing it.
+            let row_fencing: i64 = {
+                let mut sel = conn
+                    .query(
+                        "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = ? AND key = \
+                         ?",
+                        (key.scope().as_str().to_owned(), key.key().to_owned()),
+                    )
+                    .await
+                    .map_err(backend_err)?;
+                match sel.next().await.map_err(backend_err)? {
+                    Some(row) => row.get(0).map_err(backend_err)?,
+                    None => 0,
+                }
+            };
+            let fencing = crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
             let mut rows = conn
                 .query(
                     "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
-                     deadline_unix_ms) VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET \
-                     fencing = teloxide_storage_v2_leases.fencing + 1, deadline_unix_ms = \
-                     excluded.deadline_unix_ms WHERE teloxide_storage_v2_leases.deadline_unix_ms \
-                     <= ? RETURNING fencing",
-                    (key.scope().as_str().to_owned(), key.key().to_owned(), deadline, now),
+                     deadline_unix_ms) VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET \
+                     fencing = excluded.fencing, deadline_unix_ms = excluded.deadline_unix_ms \
+                     WHERE teloxide_storage_v2_leases.deadline_unix_ms <= ? RETURNING fencing",
+                    (
+                        key.scope().as_str().to_owned(),
+                        key.key().to_owned(),
+                        fencing as i64,
+                        deadline,
+                        now,
+                    ),
                 )
                 .await
                 .map_err(backend_err)?;

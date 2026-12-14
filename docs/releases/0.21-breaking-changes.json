@@ -119,9 +119,9 @@
         "cbor": "old_nonnegative_integers_unchanged",
         "persistence": "older_readers_cannot_read_new_negative_values"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "96bdec1618b3f6d2d3d66bcad734634a4d125ecc",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/label_price.rs"
@@ -135,7 +135,8 @@
           "crates/teloxide-core/tests/bc_021_payments_ron.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 783
     },
     {
       "id": "BC-021-04",
@@ -196,9 +197,9 @@
         "cbor": "absent_is_none_empty_map_is_some",
         "persistence": "legacy_empty_object_has_ambiguous_origins_preserve_presence"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "96bdec1618b3f6d2d3d66bcad734634a4d125ecc",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/pre_checkout_query.rs",
@@ -214,7 +215,8 @@
           "crates/teloxide-core/tests/bc_021_payments_ron.rs"
         ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 783
     },
     {
       "id": "BC-021-06",
@@ -286,7 +288,8 @@
         "behavioral": [],
         "wire": [
           "crates/teloxide-core/src/types/suggested_post_paid.rs",
-          "crates/teloxide/tests/bc_021_stars_cbor.rs"
+          "crates/teloxide/tests/bc_021_stars_cbor.rs",
+          "crates/teloxide/tests/suggested_post_paid_cbor.rs"
         ],
         "formal": []
       }
@@ -655,9 +658,9 @@
         "cbor": "unchanged_no_wire_changes",
         "persistence": "unchanged_no_wire_changes"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "96bdec1618b3f6d2d3d66bcad734634a4d125ecc",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/types/inline_query_result_location.rs",
@@ -672,7 +675,8 @@
         ],
         "wire": [],
         "formal": []
-      }
+      },
+      "integration_pull_request": 783
     },
     {
       "id": "BC-021-18",

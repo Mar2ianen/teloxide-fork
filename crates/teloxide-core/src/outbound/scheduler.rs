@@ -5878,6 +5878,18 @@ mod tests {
             if d.model.jobs.iter().any(|j| j.state == ModelJobState::Pending) {
                 return Err("eventual_grant violated: pending jobs remain after drain".to_string());
             }
+            // stale_reservation_cleanup: after full drain, no stale
+            // reservation queues remain (cancelled/granted refs cleaned).
+            let stale_refs: usize = d.prod.reservations.values().map(|r| r.queue.len()).sum();
+            if stale_refs != 0 {
+                return Err(format!("stale reservation refs remain after drain: {stale_refs}"));
+            }
+            if !d.prod.reservations.is_empty() {
+                return Err(format!(
+                    "reservations remain after drain: {}",
+                    d.prod.reservations.len()
+                ));
+            }
             Ok(())
         }
 
@@ -5910,6 +5922,100 @@ mod tests {
             failures.len(),
             failures.first()
         );
+    }
+
+    /// Randomized liveness driver over a wider subspace than the
+    /// exhaustive replay (cap-2 windows, weights 1..=2, pending <= 4):
+    /// proves no-lost-wakeup / immediate-terminates / eventual-grant
+    /// shape on production code alone (no model). The exact B3-D01
+    /// trigger states are pinned by the dedicated natural/surgical
+    /// tests; this driver sweeps neighboring states.
+    #[test]
+    fn randomized_liveness_no_lost_wakeup_wide_subspace() {
+        fn drive(seed: u64) {
+            let mut s = scheduler(
+                OutboundLimits {
+                    global: vec![WindowLimit::new(2, Duration::from_secs(10))],
+                    chat: vec![WindowLimit::new(2, Duration::from_secs(10))],
+                },
+                aging(),
+            );
+            let mut state = seed | 1;
+            let mut rand = move || {
+                state ^= state << 13;
+                state ^= state >> 7;
+                state ^= state << 17;
+                state
+            };
+            let mut now = base();
+            let mut pending_ids: Vec<JobId> = Vec::new();
+            let chats = [1i64, 2];
+            for _step in 0..400 {
+                match rand() % 10 {
+                    0..=4 if pending_ids.len() < 4 => {
+                        let chat = chats[(rand() % 2) as usize];
+                        let weight = 1 + (rand() % 2) as u32;
+                        let meta = OutboundMeta {
+                            weight: NonZeroU32::new(weight).unwrap(),
+                            ..meta(
+                                OutboundScope::Chat(OutboundChatKey::id(chat)),
+                                None,
+                                OutboundPriority::NORMAL,
+                            )
+                        };
+                        pending_ids.push(fifo(&mut s, meta, now));
+                    }
+                    5 => {
+                        now += Duration::from_secs(10);
+                    }
+                    6 if !pending_ids.is_empty() => {
+                        let idx = (rand() as usize) % pending_ids.len();
+                        let job = pending_ids.swap_remove(idx);
+                        s.cancel(job, now);
+                    }
+                    _ => {}
+                }
+                // Actor-shaped loop: grant, then honor wakeup.
+                let mut ticks = 0usize;
+                loop {
+                    let grants = s.grant_ready(now);
+                    for g in &grants {
+                        pending_ids.retain(|p| *p != g.job);
+                    }
+                    match s.next_deadline(now) {
+                        SchedulerWakeup::Immediate => {
+                            ticks += 1;
+                            assert!(ticks < 32, "immediate_terminates violated (seed {seed})");
+                        }
+                        wakeup => {
+                            // no_lost_wakeup: settled state grants nothing more now.
+                            let extra = s.grant_ready(now);
+                            assert!(
+                                extra.is_empty(),
+                                "lost wakeup: grants {:?} pending while wakeup={wakeup:?} (seed \
+                                 {seed})",
+                                extra.iter().map(|g| g.job).collect::<Vec<_>>()
+                            );
+                            break;
+                        }
+                    }
+                }
+            }
+            // eventual_grant: draining time grants everything left.
+            for _ in 0..12 {
+                if pending_ids.is_empty() {
+                    break;
+                }
+                now += Duration::from_secs(10);
+                for g in s.grant_ready(now) {
+                    pending_ids.retain(|p| *p != g.job);
+                }
+            }
+            assert!(pending_ids.is_empty(), "eventual_grant violated (seed {seed})");
+        }
+        for seed in [1u64, 7, 42, 0x5eed, 0xdead_beef] {
+            drive(seed);
+        }
     }
 
     #[test]

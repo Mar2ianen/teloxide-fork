@@ -141,6 +141,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- `TopicId` uses `i64` to cover the Bot API’s documented 52-bit direct-message topic IDs. Explicitly widen typed `i32` values at the constructor; see `MIGRATION_GUIDE.md`.
 - [**BC**] Drafter backends that edit ordinary previews now reject business
   edit options and business or ephemeral preview send options at configuration
   time, including legacy ephemeral fields. To apply those send options only

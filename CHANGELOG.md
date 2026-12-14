@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- Outbound enqueue and settings updates share the same window applicability and weight checks.
 - Text and rich Drafter backends share status-preview cleanup without changing their API or behavior.
 - Outbound candidate-heap compaction ignores cancelled jobs without a candidate entry and resets its trigger on rebuild.
 - Drafter terminal outcomes carry their failure disposition in the outcome type; behavior is unchanged.

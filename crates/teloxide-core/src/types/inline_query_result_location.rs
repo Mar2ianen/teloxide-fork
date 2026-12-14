@@ -112,7 +112,7 @@ impl InlineQueryResultLocation {
     }
 
     #[must_use]
-    pub fn horizontal_accuracy<S>(mut self, val: f64) -> Self {
+    pub fn horizontal_accuracy(mut self, val: f64) -> Self {
         self.horizontal_accuracy = Some(val);
         self
     }

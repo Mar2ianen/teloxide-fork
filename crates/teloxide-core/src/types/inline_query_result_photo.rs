@@ -100,7 +100,7 @@ impl InlineQueryResultPhoto {
     }
 
     #[must_use]
-    pub fn thumbnail_url<S>(mut self, val: reqwest::Url) -> Self {
+    pub fn thumbnail_url(mut self, val: reqwest::Url) -> Self {
         self.thumbnail_url = val;
         self
     }

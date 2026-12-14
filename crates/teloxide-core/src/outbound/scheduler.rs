@@ -2169,7 +2169,13 @@ impl SchedulerState {
             // successor's reservation_owner is None and the hold
             // strands until expiry.
             if let Some(owned_window) = &job.reservation_owner {
-                if let Some(&(_, successor)) = lane_state.pending.first() {
+                // Resolve the first LIVE pending successor (cancelled
+                // entries drain lazily and must not absorb the transfer).
+                let successor = lane_state
+                    .pending
+                    .iter()
+                    .find_map(|&(_, succ)| self.jobs.contains_key(&succ).then_some(succ));
+                if let Some(successor) = successor {
                     if successor != candidate.job {
                         if let Some(succ) = self.jobs.get_mut(&successor) {
                             succ.reservation_owner = Some(owned_window.clone());
@@ -7097,6 +7103,52 @@ mod tests {
         assert!(s.grant_ready(t1).is_empty());
         assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Job(d)));
         let _ = e;
+    }
+
+    #[test]
+    fn lane_owner_backlink_skips_cancelled_successor() {
+        // Re-review residual of the H1 fix: grant-time transfer must
+        // resolve the first LIVE pending successor, not the raw
+        // pending.first() entry (which may be a cancelled job whose
+        // stale lane entry has not been drained yet). Cancelling the
+        // live successor before re-block must still release the hold.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let t1 = t0 + Duration::from_secs(61);
+        let lane_key = OutboundLaneKey(7);
+        let lane_meta = || meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL);
+
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let a = ordered_fifo(&mut s, lane_meta(), t0);
+        let b = ordered_fifo(&mut s, lane_meta(), t0);
+        let c = ordered_fifo(&mut s, lane_meta(), t0);
+        assert!(s.grant_ready(t0).is_empty()); // A(lane) reserves Global
+        let window = WindowRef::Global;
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Lane(lane_key)));
+
+        // B (next in lane) is cancelled while A still owns the hold;
+        // its pending entry is drained lazily.
+        s.cancel(b, t0);
+
+        assert_eq!(jobs(&s.grant_ready(t1)), vec![a]);
+        s.complete(a, OutboundCompletion::Success, t1, t1);
+
+        // C is the live successor: grant-time transfer must have
+        // skipped dead B and landed on C, so cancelling C before
+        // re-block releases the reservation.
+        assert_eq!(s.jobs[&c].reservation_owner.as_ref(), Some(&window));
+        s.cancel(c, t1);
+        assert!(
+            !s.reservations.contains_key(&window),
+            "cancelled live successor must release the reservation"
+        );
     }
 
     #[test]

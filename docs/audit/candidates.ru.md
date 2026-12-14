@@ -344,6 +344,99 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B2R-03 — SECURITY · low
 - Verbose-trace печатает также `provider_token` (`send_invoice.rs:44`, `create_invoice_link.rs:36`). Фикс: редакция credential-полей. Ревью: найден ревьюером.
 
+## B5 — dispatching (18)
+
+> Ревью завершено (B5-review.md, на `60ef6e74`): 13 confirmed, 4 corrected
+> (D02 триггер уже; D04 брикинг есть, detach-окна закрыты #771/#774; D09 join
+> сделан #774; D13 ctrl-c теперь принадлежит диспетчеру), **D08 опровергнут**
+> (исправлен: `try_worker_queue_size`), +B5R-01…05. Тесты ревьюера PASS.
+
+### B5-D01 — ARCHITECTURE · high
+- Локация: `dispatcher.rs:1176` `for_each_concurrent(None, …)`.
+- Repro: всплеск 10k апдейтов → безлимитные конкурентные задачи хендлеров; глобальный предел только opt-in фичей `update-queue-limit`, не в `full` (и без настроенного лимита тоже не ограничивает — уточнение ревью).
+- Контракт: ограниченная конкурентность/backpressure. origin/next: **присутствует**. Ревью: **confirmed**.
+- Фикс: конечный дефолт параллелизма или включить лимит в `full` + документировать.
+
+### B5-D02 — BUG · medium
+- Апдейты в канале мёртвого воркера молча теряются и могут обгоняться (нарушение per-key FIFO). Ревью: **corrected** — триггер уже (contained-panic почти недостижим снаружи).
+- Фикс: детект смерти воркера + drain/requeue преемнику.
+
+### B5-D03 — BUG · medium
+- Нет таймаута хендлера и grace shutdown: зависший хендлер вешает ключ → цикл → shutdown навсегда. Ревью: **confirmed**.
+- Фикс: timeout хендлера (opt) + дедлайн grace с абортом задач.
+
+### B5-D04 — BUG · medium
+- Отмена dispatch-future «кирпичит» Dispatcher: токен не в Idle, повторный dispatch паникует, воркеры detached (тот же корень, что B6-D08). Ревью: **corrected** (брикинг подтверждён — нет Drop у Dispatcher `dispatcher.rs:431-463`; detach-окна send/ctrlc/idle-cleanup закрыты #771/#774).
+- Фикс: Drop/reset guard в Idle; JoinSet задач с абортом при дропе.
+
+### B5-D05 — SECURITY · medium
+- Дефолтные logging handlers печатают полные payload апдейтов (текст, чат, пользователь) в логи. Ревью: **confirmed**.
+- Фикс: суммирующее дефолтное логирование (id/виды/счётчики), verbose — opt-in.
+
+### B5-D06 — BUG · medium
+- Часть путей дропа (паника дистрибуции, карантин malformed, ошибки dialogue storage) не доходит до error policies — маскируется как unhandled/молчание. Ревью: **confirmed**.
+- Фикс: все пути дропа через on_error с типизированной причиной.
+
+### B5-D07 — SPEC_VIOLATION · medium
+- Порядок молча зависит от совпадения кастомного distribution key с dialogue key: при расхождении один dialogue обрабатывают два воркера конкурентно. Ревью: **confirmed**.
+- Фикс: один источник ключей или документирование + debug-assert равенства.
+
+### B5-D08 — FALSE_POSITIVE (исправлено) · low
+- Исходно: `worker_queue_size(0)` принимался и паниковал в loop. Ревью: **опровергнут** — `config_limits.rs:3-5`, `try_worker_queue_size` (`dispatcher.rs:170-179`), тесты проходят на `60ef6e74`. Исключён из очереди исправлений.
+
+### B5-D09 — ARCHITECTURE · low
+- Удержание idle-воркеров по монотонному историческому пику; cleanup stale-пригоден, последовательные await в loop. Ревью: **corrected** (конкурентный join сделан в #774; monotonic peak и Relaxed-рейс остались).
+- Фикс: затухающая метрика удержания; cleanup вне loop.
+
+### B5-D10 — BUG · low
+- Публичный `get_or_default` может вернуть иное значение, чем сохранил (Lean доказан только на u64 instance — граница B9). Ревью: **confirmed**.
+- Фикс: store-then-readback или доказательство generic instance + тест с не-u64 D.
+
+### B5-D11 — SPEC_VIOLATION · medium
+- Атомарность `enter` зависит от бэкенда: conditional recover есть только у SQLite (`sqlite_storage.rs:198-383`); Redis/Postgres даже не классифицируют decode-ошибки. `dialogue.rs` байт-в-байт неизменён; #774 snapshots (`in_mem_storage.rs:76-87`) `enter` не меняют. Ревью: **confirmed с матрицей**.
+- Фикс: startup capability check по бэкенду; undecodable → ошибка, не зависание.
+
+### B5-D12 — BUG · low
+- Паники в error_handler/default_handler мисклассифицируются как паники хендлеров. Ревью: **confirmed**. Фикс: catch_unwind по фазам с тегом источника.
+
+### B5-D13 — BUG · low
+- Утечка ctrl-c задачи на каждый построенный dispatcher. Ревью: **corrected** — задача теперь принадлежит диспетчеру и абортится при дропе; остался тихий `expect` на `:1021` (см. также B5R-02).
+
+### B5-D14 — BUG · low
+- Bootstrap паники (`expect` в `dispatch_with_listener`) + молчаливые перезаписи зависимостей Me/Bot. Ревью: **confirmed**.
+- Фикс: fallible bootstrap; документированный приоритет инъекции без перезаписи.
+
+### B5-D15 — PERFORMANCE · low
+- Клон DependencyMap на каждый апдейт; подписка watch на итерацию; клоны значений фильтров. Ревью: **confirmed**.
+- Фикс: Arc-share DependencyMap; вынос подписки. Требуются замеры до/после.
+
+### B5-D16 — DOC · low
+- Stale доки и мёртвая поверхность (`stack_size`, TODO, непрозрачный `DefaultKey`, cloudflare/turso без re-export). Ревью: **confirmed**.
+
+### B5-D17 — BUG · low
+- Backoff без jitter; ретраи синхронизированы между поллерами (thundering herd на 429). На `60ef6e74` jitter отсутствует (перепроверено). Ревью: **confirmed**.
+- Фикс: full jitter.
+
+### B5-D18 — BUG · low
+- `LoggingErrorHandler` логирует eager, до poll future (логи для никогда не дождавшихся ошибок / дубли при отмене). Ревью: **confirmed**. Фикс: лог внутри poll.
+
+## B5R — пропущенное B5, найдено ревью (5, все low)
+
+### B5R-01 — ARCHITECTURE · low
+- Path-dependent семантика отмены воркеров после #771/#774: idle-cleanup абортит, shutdown-drain на хосте detach'ит, Emscripten абортит везде; abort busy-воркера в receive-window без репорта. Фикс: единая документированная политика отмены по фазам + репортинг.
+
+### B5R-02 — BUG · low
+- Ctrl-C спавнится в `build()` (`dispatcher.rs:408-410,1019`) и паникует вне рантайма. Фикс: спавн при старте dispatch или fallible build.
+
+### B5R-03 — BUG · low
+- Апдейты `business_connection` не попадают ни в ordering, ни в dialogue (`distribution.rs:34-36`, `get_chat_id.rs:23-27`), недокументировано. Фикс: маршрутизировать явно или задокументировать исключение.
+
+### B5R-04 — BUG · low
+- Паникующий waker в новом `stop.rs:62-71` теряет wakeup'ы и может убить dispatch loop (`:641`). Фикс: catch_unwind вокруг waker.
+
+### B5R-05 — ARCHITECTURE · low
+- Безлимитный `mem::forget` неизвестных panic payload'ов (`dispatcher.rs:1320-1322`) без метрики. Фикс: ограниченный forget со счётчиком.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

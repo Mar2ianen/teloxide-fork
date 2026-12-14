@@ -862,31 +862,16 @@ pub(crate) fn validate_edit_message_text_inline(
     validate_rich_message_at(rich_message, RichMessageContext::EditInline, &mut path)
 }
 
-const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary"];
-const REPLY_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
+// The Bot API server conversion (`get_button_style` in
+// telegram-bot-api) ASCII-lowercases the style and accepts these values for
+// both ordinary reply and ordinary inline keyboards; "" and "default"
+// select the default style. Rich buttons keep their separate contract.
+const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
 
 #[derive(Clone, Copy)]
 enum NativeKeyboardLayout {
     Inline,
     Reply,
-}
-
-impl NativeKeyboardLayout {
-    fn styles(self) -> &'static [&'static str] {
-        match self {
-            Self::Inline => NATIVE_BUTTON_STYLES,
-            Self::Reply => REPLY_BUTTON_STYLES,
-        }
-    }
-
-    fn accepts_style(self, style: &str) -> bool {
-        match self {
-            Self::Inline => self.styles().contains(&style),
-            // Preserve ordinary reply-keyboard requests accepted by the server:
-            // ASCII case is ignored, and "" and "default" select default style.
-            Self::Reply => self.styles().iter().any(|allowed| allowed.eq_ignore_ascii_case(style)),
-        }
-    }
 }
 
 fn validate_native_keyboard_styles<B>(
@@ -897,7 +882,9 @@ fn validate_native_keyboard_styles<B>(
 ) -> Result<(), RequestValidationError> {
     for (row_index, row) in keyboard.iter().enumerate() {
         for (button_index, button) in row.iter().enumerate() {
-            if style_of(button).is_some_and(|style| !layout.accepts_style(style)) {
+            if style_of(button).is_some_and(|style| {
+                !NATIVE_BUTTON_STYLES.iter().any(|allowed| allowed.eq_ignore_ascii_case(style))
+            }) {
                 let mut path = RequestFieldPath::field(field);
                 match layout {
                     NativeKeyboardLayout::Reply => path.push_field("keyboard"),
@@ -908,7 +895,7 @@ fn validate_native_keyboard_styles<B>(
                 path.push_field("style");
                 return Err(RequestValidationError::InvalidValue {
                     path,
-                    reason: InvalidValueReason::MustBeOneOf(layout.styles()),
+                    reason: InvalidValueReason::MustBeOneOf(NATIVE_BUTTON_STYLES),
                 });
             }
         }
@@ -961,12 +948,38 @@ pub(crate) fn validate_reply_markup(
 
     match markup {
         ReplyMarkup::InlineKeyboard(markup) => validate_inline_keyboard_markup(markup, field),
-        ReplyMarkup::Keyboard(markup) => validate_native_keyboard_styles(
-            &markup.keyboard,
-            field,
-            NativeKeyboardLayout::Reply,
-            |button| button.style.as_deref(),
-        ),
+        ReplyMarkup::Keyboard(markup) => {
+            validate_native_keyboard_styles(
+                &markup.keyboard,
+                field,
+                NativeKeyboardLayout::Reply,
+                |button| button.style.as_deref(),
+            )?;
+            // The setter asserts this range, but the public field and wire
+            // decoding bypass it; enforce the documented 1..=10 contract at
+            // the outbound validation boundary (incoming stays open).
+            for (row_index, row) in markup.keyboard.iter().enumerate() {
+                for (button_index, button) in row.iter().enumerate() {
+                    if let Some(crate::types::ButtonRequest::RequestUsers(request_users)) =
+                        &button.request
+                    {
+                        if !(1..=10).contains(&request_users.max_quantity) {
+                            let mut path = RequestFieldPath::field(field);
+                            path.push_field("keyboard");
+                            path.push_index(row_index);
+                            path.push_index(button_index);
+                            path.push_field("request_users");
+                            path.push_field("max_quantity");
+                            return Err(RequestValidationError::InvalidValue {
+                                path,
+                                reason: InvalidValueReason::MustBeInRange { min: 1, max: 10 },
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
         ReplyMarkup::KeyboardRemove(_) | ReplyMarkup::ForceReply(_) => Ok(()),
     }
 }

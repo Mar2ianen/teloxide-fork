@@ -389,6 +389,8 @@ where
             #[cfg(test)]
             worker_factory: None,
             state: ShutdownToken::new(),
+            #[cfg(feature = "ctrlc_handler")]
+            ctrlc_task: None,
             distribution_f,
             worker_queue_size,
             #[cfg(feature = "update-queue-limit")]
@@ -455,6 +457,8 @@ pub struct Dispatcher<R, Err, Key> {
     #[cfg(test)]
     worker_factory: Option<fn(WorkerDeps<Err>) -> Worker>,
 
+    #[cfg(feature = "ctrlc_handler")]
+    ctrlc_task: Option<AbortCtrlcOnDrop>,
     state: ShutdownToken,
 }
 
@@ -827,36 +831,30 @@ where
         key: Option<Key>,
         item: UpdateWithPermit,
     ) -> Result<(), Box<(UpdateWithPermit, WorkerTermination)>> {
-        let worker = match key {
-            Some(ref key) => {
+        // A pending send can be cancelled. Keep ownership of the worker in
+        // the dispatcher until a closed channel is actually observed.
+        let worker = match key.as_ref() {
+            Some(key) => {
                 if !self.workers.contains_key(key) {
                     self.workers.insert(key.clone(), self.new_worker());
                 }
-                self.workers.remove(key).expect("worker was inserted just above")
+                self.workers.get(key).expect("worker was inserted just above")
             }
             None => {
                 if self.default_worker.is_none() {
                     self.default_worker = Some(self.new_default_worker());
                 }
-                self.default_worker.take().expect("worker was inserted just above")
+                self.default_worker.as_ref().expect("worker was inserted just above")
             }
         };
 
         match worker.tx.send(item).await {
-            Ok(()) => {
-                // Put the worker back so that updates for the same key keep
-                // their order.
-                match key {
-                    Some(key) => {
-                        self.workers.insert(key, worker);
-                    }
-                    None => {
-                        self.default_worker = Some(worker);
-                    }
-                }
-                Ok(())
-            }
+            Ok(()) => Ok(()),
             Err(SendError(item)) => {
+                let worker = match key {
+                    Some(key) => self.workers.remove(&key).expect("worker is registered"),
+                    None => self.default_worker.take().expect("worker is registered"),
+                };
                 // The channel is closed, which means the worker task has
                 // terminated. Learn why it stopped so that the caller can
                 // spawn a fresh worker and retry the dispatch. The item's
@@ -994,27 +992,44 @@ where
     }
 }
 
-impl<R, Err, Key> Dispatcher<R, Err, Key> {
-    #[cfg(feature = "ctrlc_handler")]
-    fn setup_ctrlc_handler_inner(&mut self) {
-        let token = self.state.clone();
-        tokio::spawn(async move {
-            loop {
-                tokio::signal::ctrl_c().await.expect("Failed to listen for ^C");
+#[cfg(feature = "ctrlc_handler")]
+struct AbortCtrlcOnDrop(tokio::task::JoinHandle<()>);
 
-                match token.shutdown() {
-                    Ok(f) => {
-                        log::info!("^C received, trying to shutdown the dispatcher...");
-                        f.await;
-                        log::info!("dispatcher is shutdown...");
-                    }
-                    Err(_) => {
-                        log::info!("^C received, the dispatcher isn't running, ignoring the signal")
-                    }
+#[cfg(feature = "ctrlc_handler")]
+impl Drop for AbortCtrlcOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+#[cfg(feature = "ctrlc_handler")]
+impl<R, Err, Key> Dispatcher<R, Err, Key> {
+    fn setup_ctrlc_handler_inner(&mut self) {
+        self.ctrlc_task = Some(spawn_ctrlc_handler(self.state.clone(), tokio::signal::ctrl_c));
+    }
+}
+
+#[cfg(feature = "ctrlc_handler")]
+fn spawn_ctrlc_handler<F, Fut>(token: ShutdownToken, mut signal: F) -> AbortCtrlcOnDrop
+where
+    F: FnMut() -> Fut + Send + 'static,
+    Fut: std::future::Future<Output = std::io::Result<()>> + Send + 'static,
+{
+    AbortCtrlcOnDrop(tokio::spawn(async move {
+        loop {
+            signal().await.expect("Failed to listen for ^C");
+            match token.shutdown() {
+                Ok(f) => {
+                    log::info!("^C received, trying to shutdown the dispatcher...");
+                    f.await;
+                    log::info!("dispatcher is shutdown...");
+                }
+                Err(_) => {
+                    log::info!("^C received, the dispatcher isn't running, ignoring the signal")
                 }
             }
-        });
-    }
+        }
+    }))
 }
 
 /// The handler-related dependencies shared by dispatcher workers.
@@ -1443,6 +1458,90 @@ mod tests {
             }
         }))
         .expect("the fixture update must deserialize")
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn cancelled_full_send_retains_keyed_and_default_workers() {
+        #[cfg(feature = "update-queue-limit")]
+        let permits = Arc::new(Semaphore::new(2));
+        let item = |id| UpdateWithPermit {
+            update: update(id),
+            #[cfg(feature = "update-queue-limit")]
+            permit: Some(Arc::clone(&permits).try_acquire_owned().unwrap()),
+        };
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
+        let keyed = (dispatcher.distribution_f)(&update(1)).expect("the fixture has a chat");
+        for key in [Some(keyed), None] {
+            let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+            let worker = Worker {
+                tx,
+                handle: tokio::spawn(std::future::pending()),
+                is_waiting: Arc::new(AtomicBool::new(false)),
+            };
+            let abort = worker.handle.abort_handle();
+            match key.as_ref() {
+                Some(key) => {
+                    dispatcher.workers.insert(key.clone(), worker);
+                }
+                None => dispatcher.default_worker = Some(worker),
+            }
+            assert!(dispatcher.try_dispatch_update(key.clone(), item(1)).await.is_ok());
+            {
+                let pending = dispatcher.try_dispatch_update(key.clone(), item(2));
+                tokio::pin!(pending);
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+                #[cfg(feature = "update-queue-limit")]
+                assert_eq!(permits.available_permits(), 0);
+            }
+            #[cfg(feature = "update-queue-limit")]
+            assert_eq!(permits.available_permits(), 1);
+            let retained = match key.as_ref() {
+                Some(key) => dispatcher.workers.get(key),
+                None => dispatcher.default_worker.as_ref(),
+            }
+            .expect("cancellation must not detach the worker");
+            assert_eq!(retained.handle.id(), abort.id());
+            assert_eq!(rx.recv().await.unwrap().update.id, UpdateId(1));
+            assert!(dispatcher.try_dispatch_update(key.clone(), item(3)).await.is_ok());
+            assert_eq!(rx.recv().await.unwrap().update.id, UpdateId(3));
+            #[cfg(feature = "update-queue-limit")]
+            assert_eq!(permits.available_permits(), 2);
+            abort.abort();
+        }
+    }
+
+    #[cfg(feature = "ctrlc_handler")]
+    #[tokio::test]
+    async fn dispatcher_owns_and_aborts_ctrlc_task() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler).build();
+        let token = dispatcher.shutdown_token();
+        token.start_dispatching();
+        let ready = Arc::new(Notify::new());
+        let wake = Arc::clone(&ready);
+        let mut first = true;
+        let owned = spawn_ctrlc_handler(token.clone(), move || {
+            let first = std::mem::take(&mut first);
+            let wake = Arc::clone(&wake);
+            async move {
+                if first {
+                    wake.notify_one();
+                    Ok(())
+                } else {
+                    std::future::pending().await
+                }
+            }
+        });
+        let abort = owned.0.abort_handle();
+        dispatcher.ctrlc_task = Some(owned);
+        ready.notified().await;
+        wait_until(|| token.is_shutting_down()).await;
+        assert!(!abort.is_finished());
+        drop(dispatcher);
+        wait_until(|| abort.is_finished()).await;
     }
 
     /// A handler that records every incoming update and then panics.

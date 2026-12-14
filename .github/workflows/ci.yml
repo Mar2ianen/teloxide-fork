@@ -234,6 +234,8 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p teloxide-storage --lib \
             --no-default-features --features full,turso-storage v2
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide-storage \
+            --no-default-features --features full,turso-storage --test statistics_conformance
 
       - name: Test opt-in Star transaction pagination at MSRV
         if: ${{ matrix.rust == 'msrv' }}

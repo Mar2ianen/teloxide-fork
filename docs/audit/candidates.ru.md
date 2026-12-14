@@ -527,6 +527,184 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B4R-06 — CODE_SMELL · low
 - `replace_block` не находит маркеры в CRLF-чекауте; нет EOL-пина (`.gitattributes` отсутствует) для сгенерированных файлов. Фикс: EOL-независимый поиск + `.gitattributes`.
 
+## B8 — teloxide-auth (13)
+
+> Ревью: auth 12 confirmed + 1 corrected (D06 смягчён для `revoke_family`); macros 2 confirmed + 4 corrected (в основном исправлены ребазой); moderation 7 + 1 corrected; renderer 5 + 3 corrected; statistics 8 confirmed. Итого 34/9/0. TG: OAuth/OIDC не Bot API (N-A).
+
+### B8-D01 — SECURITY · medium
+- Локация: `oidc.rs:132-222`. Repro: враждебный JWKS/token → полный parse+decode до caps (caps после zero-trim); сегменты токена без лимита (в отличие от initData 8 KiB). Фикс: caps до материализации. Ревью: **confirmed**.
+
+### B8-D02 — SECURITY · low
+- Локация: `oidc.rs:162-175`. Нет минимума модуля RSA / sanity exponent; скомпрометированный JWKS пинит факторизуемый ключ (митигация: JWKS доверенный). Фикс: минимум бит модуля + нечётный exponent ≥3. Ревью: **confirmed**.
+
+### B8-D03 — SECURITY · low
+- Локация: `oidc.rs:274-283`. Trait verify молча пропускает `expected_nonce=None` — nonce-флоу теряет replay binding без ошибки. Фикс: громкая документация трейта или отдельный trait. Ревью: **confirmed**.
+
+### B8-D04 — CODE_SMELL · low
+- Локация: `identity.rs:105-116`. `random_token(0)` → пустая строка; побайтовые RNG и hex-String на каждую операцию. Фикс: fill_bytes, единый буфер. Ревью: **confirmed**.
+
+### B8-D05 — PERFORMANCE · medium
+- Локация: `oauth.rs:836,1040,1067-1081,1147-1150`. `token_hashes` append-only навсегда; ротация O(n), жизнь семейства O(n²), запись клонируется на каждый CAS retry. Фикс: только живые хэши доступа, prune при ротации. Ревью: **confirmed**.
+
+### B8-D06 — BUG · medium
+- Локация: `oauth.rs:846-858,1067-1081`. Ошибки отзыва глотаются (`let _ =`): rotation-path оставляет superseded токен валидным вопреки документации. Ревью: **corrected** — `revoke_family` смягчён проверкой `family.revoked`, rotation-path нет.
+- Фикс: propagate или log-and-reconcile + тест на падающем бэкенде.
+
+### B8-D07 — BUG · low
+- Локация: `oauth.rs:806-818`. Auth code минтится до take-once CAS → orphan CodeRecord при poll-всплесках (fail-closed, но раздувает стор). Фикс: claim-first по хэшу. Ревью: **confirmed**.
+
+### B8-D08 — BUG · low
+- Локация: `oauth.rs:676-705,778-799,1321-1325`. Три записи неатомарно; pending record без expiry → Pending навсегда при краше между записями. Фикс: expiry в pending record. Ревью: **confirmed**.
+
+### B8-D09 — BUG · low
+- Локация: `oauth.rs:1135-1180`. Хэши дописываются до insert токенов → висячие хэши/полу-пары при сбое (fail-closed). Фикс: обратный порядок или cleanup. Ревью: **confirmed**.
+
+### B8-D10 — SECURITY · low
+- Локация: `axum_adapter.rs:313-322`. «Unreachable» fallback конкатенирует code/state в redirect без кодирования — если достижим, враждебный state инжектит параметры. Фикс: 500 в fallback'е. Ревью: **confirmed**.
+
+### B8-D11 — BUG · low
+- Локация: `oauth.rs:68-91,1298-1301`. Issuer не обязан быть absolute/parseable; scope-токены не валидируются (дубли/пробелы проходят). Фикс: parse issuer + валидация scopes. Ревью: **confirmed**.
+
+### B8-D12 — SECURITY · low
+- Локация: `error.rs:3-4` vs `:77-78`. Док обещает «never embed stored records», Display встраивает backend error; axum санитизирует, core-потребители в логах текут detail. Фикс: выровнять док или санитизировать в ядре. Ревью: **confirmed**.
+
+### B8-D13 — CODE_SMELL · info
+- Локация: `axum_adapter.rs:145-159`, `rmcp_adapter.rs:157-168`. Bearer-парсинг продублирован дословно (дрейф ToOwned); нет RFC6749 Basic auth (подтвердить как intended); PKCE charset строже RFC7636. Ревью: **confirmed**.
+
+## B8 — teloxide-macros (6)
+
+### B8-D14 — BUG · medium
+- Локация: `command.rs:56-66`; `command_name.rs:6-8`. Финальный неймспейс после rename не валидируется: дубли, alias==name, коллизии алиасов, пустой rename, пробелы/`@` в именах проходят молча → дубли match-рук. Ревью: **corrected — в основном исправлен ребазой**; остаток B8R-01 (пробы `[foo, foo]`).
+- Фикс: карта финальных имён + `compile_error_at` по спанам.
+
+### B8-D15 — BUG · medium
+- Локация: `command_enum.rs:55-63`; `command.rs:68-71`. `prefix`/`separator`/`command_separator` без проверок: пустой separator токенизирует посимвольно, `@` в prefix ломает сплит, multichar separator меняет семантику. Ревью: **corrected** — в основном исправлено ребазой; multichar-подтеза **опровергнута как дефект**; остаток B8R-02.
+- Фикс: отклонять пустые и `@`/newline значения.
+
+### B8-D16 — DOC · low
+- Локация: `command_attr.rs:97,101-127,200-206`; `fields_parse.rs:136-138`. Диагностики бедные: пропущенные валидные ключи в ошибке, безымянная ошибка дубля, `description=` молча склеивается через `\n`, arity-ошибка по бесполезному спану. Ревью: **confirmed**. Фикс: span-aware ошибки.
+
+### B8-D17 — BUG · low
+- Локация: `bot_commands.rs:20-30`. Любая ошибка proc-macro-crate маппится в `::teloxide` → каскад unresolved-path вместо одной actionable ошибки. Ревью: **corrected — в основном исправлено ребазой**. Фикс: отдельный compile_error для CrateNotFound.
+
+### B8-D18 — PERFORMANCE · low
+- Локация: `bot_commands.rs:210`; `fields_parse.rs:126,150,187`. Generated parse всегда аллоцирует owned args (даже unit-вариантам). Ревью: **corrected — в основном исправлено ребазой** (#732 borrowing приземлился).
+
+### B8-D19 — CODE_SMELL · info
+- Локация: `attr.rs:26-34,208-234`. syn-1-era парсер: TODO, закомментированный expect_path, шутливые диагностики (`:shrug:`). Ревью: **confirmed**.
+
+## B8 — teloxide-moderation (8)
+
+### B8-D20 — SPEC_VIOLATION · medium
+- Локация: `lib.rs:40-60,396-1008`. `TargetRef::User(-5)` конструируется напрямую (pub-варианты обходят валидацию); исполнители не принимают TargetRef вовсе — сырой i64 доходит до Telegram. Ревью: **confirmed**. Фикс: приватные варианты + конструкторы-only или TargetRef в исполнителях (breaking tightening).
+
+### B8-D21 — BUG · medium
+- Локация: `lib.rs:373-379,928-1006`. Дубли target id в батче не отклоняются: два слота pending с разными action id → эффект Telegram дважды, если host store не дедупит внутри prepare-транзакции (обязанность не заявлена). Ревью: **confirmed**. Фикс: отклонять дубли в крейте или документировать обязанность хоста.
+
+### B8-D22 — BUG · medium
+- Локация: `lib.rs:714-723,827-836,971-1005`. Ошибки finish в revoke/undo абортят весь батч с Err, теряя исходы уже применённых; restriction executor продолжает. Ревью: **corrected** — restriction тоже абортится на `start_prepared ?`; асимметрия уже, ядро стоит.
+- Фикс: единая outcome-carrying семантика частичных сбоев.
+
+### B8-D23 — BUG · medium
+- Локация: `lib.rs:962-998`. Окно отмены между start (Processing) и finish: дропнутый future вешает строку в Processing навсегда → redelivery даёт Uncertain вечно; падающий mark_failed лишь логируется. Контракта reconciliation нет. Ревью: **confirmed**. Фикс: документированная обязанность reconciliation или lease/timestamp в строке.
+
+### B8-D24 — BUG · low
+- Локация: `lib.rs:792-842,938-970`. Expiry/действия из стора не сверяются с preparation (revoke не проверяет prepared==expected; undo не валидирует ClaimedUndo.action) — багги хост молча применяет иные длительности. Ревью: **confirmed**. Фикс: кросс-чеки → Error::Store.
+
+### B8-D25 — BUG · low
+- Локация: `lib.rs:95-135`. BatchTarget: конструкторы без валидации, pub-поля + Deserialize (`user_id<=0`, Username без имени, reply() с Some), «normalized» не нормализуется. Ревью: **confirmed** (+B8R-05 остаток по port payloads).
+
+### B8-D26 — CODE_SMELL · low
+- Локация: `lib.rs:20-35,619-931`. Таксономия: Store vs InvalidInput на идентичных мисвыравниваниях; нет source(); пустые батчи не short-circuit; смешанный actor_user_id не проверяется. Ревью: **confirmed**.
+
+### B8-D27 — CODE_SMELL · info
+- Локация: `lib.rs:5-7,538-548`. Мёртвая поверхность SenderChat (вне scope по доке модуля, все исполнители user-only); инварианты snapshot для undo не заявлены. Ревью: **confirmed**.
+
+## B8 — teloxide-renderer (8)
+
+> TG baseline (страница formatting, получена): HTML — `<`,`>`,`&` сущностями; `&quot;` поддержан. MarkdownV2 — в destination экранируются `)` и `\`; в code/pre только `` ` `` и `\`. Формат DateTime: `r|w?[dD]?[tT]?`. Ревью: 5 confirmed + 3 corrected.
+
+### B8-D28 — SECURITY · high
+- Локация: `html.rs:72-74,123-139`. Repro (проба батча и ревьюера): `link("https://e.com/\"><script>…","x")` → атрибут обрывается раньше времени; `escape()` обрабатывает только `&<>`, тогда как сиблинги (`code_block_with_lang` html.rs:100, render-IR render/html.rs:97-107) экранируют правильно.
+- TG: **CONTRADICTS-TG** (HTML-style quoting; `&quot;` — поддержанная сущность).
+- Фикс: экранировать `"` в `link` (общий write_attribute). Ревью: **confirmed пробой**.
+
+### B8-D29 — SECURITY · medium
+- Локация: `markdown.rs:84-96,101-103`. Repro (проба): label `x](https://evil.example/) [y` → подделка destination; HTML-твин экранирует, конвенция есть, но `link`/`user_mention` ей не следуют.
+- TG: MarkdownV2 link syntax — **CONTRADICTS-TG**.
+- Фикс: экранировать label (breaking) или пометить raw-markup API + тест. Ревью: **confirmed побайтно**.
+
+### B8-D30 — BUG · medium
+- Локация: `render/tag.rs:187`; `render.rs:110,147-148`. Repro (пробы): `TextMention(UserId(0))` паника в ilog10; overflow offset+length (debug panic / release wrap). Сущности приходят из десериализованных апдейтов — удалённо триггерируемые входы.
+- Ревью: **corrected** — паника на новой базе исправлена, но `new`/`helper.rs` по-прежнему рендерят мусор, `try_new` опционален; остаток — garbage-render.
+
+### B8-D31 — BUG · medium
+- Локация: `render/tag.rs:58-66`; `render.rs:113,184-186`. Repro (пробы): zero-length Bold → `</b><b>`; сущность за концом текста → сфабрикованные хвостовые теги.
+- Ревью: **corrected** (паника-сторона исправлена; мусорная эмиссия жива через new/helper).
+
+### B8-D32 — SPEC_VIOLATION · medium
+- Локация: `render.rs:154-182`; writer `render/markdown.rs:24`. Repro (проба): код `` a.b_c*d\e`f `` рендерится `` `a\.b\_c\*d\\e\`f` `` — избыточное экранирование портит round-trip кода; противоречит собственному escape_code контракту (`markdown.rs:187-195`).
+- TG: **CONTRADICTS-TG** (внутри code/pre экранируются только `` ` `` и `\`).
+- Фикс: контекст Code/Pre в IR-walk. Ревью: **confirmed побайтно**.
+
+### B8-D33 — SPEC_VIOLATION · low
+- Локация: `markdown/link_destination_policy.rs:2-4`; `render/markdown.rs:101-120`. Две политики destination расходятся; ни одна не экранирует space/newline/controls/`(`; newline в lang ломает fence в standalone-пути (IR-путь стрипит CR/LF). Ревью: **confirmed**. Фикс: единая политика.
+
+### B8-D34 — SECURITY · medium
+- Локация: `render/markdown.rs:79-94`. Repro (пробы): CustomEmoji id дословно — id `1) https://evil.example/ (` закрывает destination рано; `&unix=9` в DateTime format подделывает параметр. HTML-путь экранирует оба.
+- TG: структура `tg://emoji?id=`, `tg://time?unix=&format=` — **CONTRADICTS-TG** (подделка параметров).
+- Фикс: destination-эскейпинг id/форматов + валидация charset. Ревью: **confirmed**.
+
+### B8-D35 — PERFORMANCE · low
+- Локация: `render.rs:93-108`; `render/tag.rs:154-201`. Пересканирование на blockquote, String на DateTime-тег, clone на тег, expect на overflow. Ревью: **corrected** — rescan и String-аллокация исправлены ребазой; остальное живо.
+
+## B8 — teloxide-statistics (8)
+
+### B8-D36 — SPEC_VIOLATION · medium
+- Локация: `reputation.rs:3-6,16-43,124-148`. Repro: loader принимает любые непустые имена фич, дубли, любую версию; FEATURES_V1/V2 whitelist никогда не консультируется вопреки доке («unknown feature names are rejected at load time»). Ошибочный порядок → тихие неверные скоры. Ревью: **confirmed**.
+- Фикс: валидация по V1/V2 или исправить доку и запинить слабый контракт.
+
+### B8-D37 — BUG · low
+- Локация: `reputation.rs:47-65,152-158`. Pub-поля → инъекция NaN после загрузки; score проверяет только входы → overflow dot-product насыщает sigmoid в ложные 0.0/1.0/NaN. Ревью: **confirmed**. Фикс: приватные поля + валидированные конструкторы.
+
+### B8-D38 — SPEC_VIOLATION · low
+- Локация: `engagement.rs:10-50`. Ratios >1.0 при numerator>denominator; невозможные тройки принимаются (messages>0 при active_days=0). Ревью: **confirmed**. Фикс: документирование caller-trusted или None при нарушении.
+
+### B8-D39 — PERFORMANCE · low
+- Локация: `engagement.rs:55-86,139-177`. retention_table: Vec на когорту без лимита (огромный max_offset → hang/OOM); cumulative_returns пересканирует users×days на каждый горизонт. Ревью: **confirmed**. Фикс: bound + один sweep.
+
+### B8-D40 — BUG · low
+- Локация: `sentiment.rs:39-51`; `storage.rs:433-434,570`. Overflow паники (debug) / wrap (release) на экстремальных счётчиках (per-day saturate на u64::MAX, затем сумма по окну `+=`). Нужны коррумпированные/враждебные сохранённые данные. Ревью: **confirmed**. Фикс: saturating_add.
+
+### B8-D41 — BUG · low
+- Локация: `sentiment.rs:54-144`. Точное строковое сопоставление после стрипа только U+FE0F: skin-tone/ZWJ/пробелы → Unknown (тихо искажает агрегаты); skeleton String + линейный скан ~73 записей на вызов. Ревью: **confirmed**. Фикс: стрип модификаторов/trim, static map.
+
+### B8-D42 — PERFORMANCE · medium
+- Локация: `storage.rs:35-39,322-333,368-575`. Hotspots (частично документированы в коде): authors-index один CAS Vec — O(N²) общий, одна точка контеншна; applied-sets перекодируют всю историю на ingest; cumulative_returns — последовательный get на автора; окно реакций — get на день по неограниченному окну. Ревью: **confirmed**. Фикс: шардированные ключи индекса/prefix scan; ограниченные окна в крейте.
+
+### B8-D43 — DOC · low
+- Локация: `storage.rs:61-71,341-451,871`; `format.rs:10-30`; `tools/train_reputation.py:5`. Пустые id → InvalidKey завёрнут в StatsError::Storage (caller-ошибка смешана с backend, запинено тестом); диапазоны DayBoundary без валидации; truncation по char режет grapheme; message_link без guard на отрицательные id; Python-строка «nine FEATURES_V2» при списке из 12. Ревью: **confirmed**.
+
+## B8R — пропущенное B8, найдено ревью (6)
+
+### B8R-01 — BUG · medium
+- Дубли registration-имён макросов при разных префиксах (проба `[foo, foo]`); остаток неймспейс-проверки D14. Фикс: та же финальная карта имён. Ревью: найден ревьюером (проба).
+
+### B8R-02 — BUG · low
+- Невалидируемый `prefix` с `@` → недостижимая команда (остаток D15). Фикс: отклонять `@` в prefix на этапе макроса. Ревью: найден ревьюером.
+
+### B8R-03 — BUG · medium
+- `try_new` не проверяет TG-правила вложенности: crossing-сущности, bold>code, nested blockquote — все пробы Ok. TG formatting задаёт ограничения вложенности. Фикс: валидация вложенности в try_new (и дефолт в new). Ревью: найден ревьюером (пробы).
+
+### B8R-04 — SPEC_VIOLATION · low
+- Формат DateTime не валидируется по TG regex `r|w?[dD]?[tT]?`. Фикс: валидация при конструировании. Ревью: найден ревьюером.
+
+### B8R-05 — BUG · low
+- Port-payload структуры moderation сверх BatchTarget без валидации (остаточный класс B8-D25). Фикс: валидирующие конструкторы. Ревью: найден ревьюером.
+
+### B8R-06 — ARCHITECTURE · low
+- Несогласованные лимиты CAS-retry в auth (4/4/4/16/16) → 500 при контеншне. Фикс: единая документированная retry-политика. Ревью: найден ревьюером.
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

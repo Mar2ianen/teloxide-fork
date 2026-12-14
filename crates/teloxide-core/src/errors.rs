@@ -937,47 +937,46 @@ pub(crate) fn hide_token(mut error: reqwest::Error) -> reqwest::Error {
         None => return error,
     };
 
-    if let Some(mut segments) = url.path_segments() {
-        // Usually the url looks like "bot<token>/..." or "file/bot<token>/...".
-        let (beginning, segment) = match segments.next() {
-            Some("file") => ("file/", segments.next()),
-            segment => ("", segment),
-        };
-
-        if let Some(token) = segment.and_then(|s| s.strip_prefix("bot")) {
-            // make sure that what we are about to delete looks like a bot token
-            if let Some((id, secret)) = token.split_once(':') {
-                // The part before the : in the token is the id of the bot.
-                let id_character = |c: char| c.is_ascii_digit();
-
-                // The part after the : in the token is the secret.
-                //
-                // In all bot tokens we could find the secret is 35 characters long and is
-                // 0-9a-zA-Z_- only.
-                //
-                // It would be nice to research if TBA always has 35 character secrets or if it
-                // is just a coincidence.
-                const SECRET_LENGTH: usize = 35;
-                let secret_character = |c: char| c.is_ascii_alphanumeric() || c == '-' || c == '_';
-
-                if secret.len() >= SECRET_LENGTH
-                    && id.chars().all(id_character)
-                    && secret.chars().all(secret_character)
-                {
-                    // found token, hide only the token
-                    let without_token =
-                        &url.path()[(beginning.len() + "/bot".len() + token.len())..];
-                    let redacted = format!("{beginning}token:redacted{without_token}");
-
-                    url.set_path(&redacted);
-                    return error;
-                }
-            }
-        }
+    if let Some(redacted) = redact_bot_token_in_path(url.path()) {
+        url.set_path(&redacted);
+        return error;
     }
 
     // couldn't find token in the url, hide the whole url
     error.without_url()
+}
+
+/// Finds a `bot<token>` path segment anywhere in `path` (standard
+/// `/bot<token>/...`, `/file/bot<token>/...`, and path-prefixed custom
+/// base URLs alike) and replaces the token with `token:redacted`,
+/// preserving the rest of the path byte-for-byte. Returns `None` when
+/// no segment has a bot-token shape (numeric id, `:` separator, secret
+/// of at least 35 `[0-9A-Za-z_-]` characters — the shape of real bot
+/// tokens; shorter/nonstandard secrets fall back to hiding the URL).
+fn redact_bot_token_in_path(path: &str) -> Option<String> {
+    let mut search_from = 0;
+    while let Some(pos) = path[search_from..].find("/bot") {
+        let token_start = search_from + pos + "/bot".len();
+        let token_end =
+            path[token_start..].find('/').map(|i| token_start + i).unwrap_or(path.len());
+        if is_bot_token_shape(&path[token_start..token_end]) {
+            let mut redacted = String::with_capacity(path.len());
+            redacted.push_str(&path[..token_start - "bot".len()]);
+            redacted.push_str("token:redacted");
+            redacted.push_str(&path[token_end..]);
+            return Some(redacted);
+        }
+        search_from = token_start;
+    }
+    None
+}
+
+fn is_bot_token_shape(token: &str) -> bool {
+    let Some((id, secret)) = token.split_once(':') else { return false };
+    !id.is_empty()
+        && id.bytes().all(|b| b.is_ascii_digit())
+        && secret.len() >= 35
+        && secret.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
 }
 
 #[cfg(test)]
@@ -1245,6 +1244,51 @@ mod tests {
             };
             assert_eq!(parsed.to_string(), expected_error_message);
         }
+    }
+
+    #[tokio::test]
+    async fn hide_token_redacts_standard_file_and_prefixed_urls() {
+        // Audit B3-D11: token redaction unit pins (previously untested).
+        const TOKEN: &str = "535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao";
+        const SECRET: &str = "AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao";
+        let client = reqwest::Client::new();
+        let redacted_url =
+            |err: &reqwest::Error| err.url().map(|u| u.as_str().to_owned()).unwrap_or_default();
+
+        // Standard API URL: bot segment replaced, shape preserved.
+        let err =
+            client.get(format!("http://127.0.0.1:1/bot{TOKEN}/getMe")).send().await.unwrap_err();
+        let err = super::hide_token(err);
+        let url = redacted_url(&err);
+        assert!(url.contains("token:redacted"), "{url}");
+        assert!(!url.contains(SECRET), "{url}");
+        assert!(!format!("{err}").contains(SECRET), "{err}");
+        assert!(!format!("{err:?}").contains(SECRET), "{err:?}");
+
+        // File URL: file/ prefix retained.
+        let err = client
+            .get(format!("http://127.0.0.1:1/file/bot{TOKEN}/photos/x.jpg"))
+            .send()
+            .await
+            .unwrap_err();
+        let url = redacted_url(&super::hide_token(err));
+        assert!(url.contains("/file/token:redacted/photos/x.jpg"), "{url}");
+        assert!(!url.contains(SECRET), "{url}");
+
+        // Path-prefixed custom base URL: token segment found anywhere.
+        let err = client
+            .get(format!("http://127.0.0.1:1/telegram/file/bot{TOKEN}/photos/x.jpg"))
+            .send()
+            .await
+            .unwrap_err();
+        let url = redacted_url(&super::hide_token(err));
+        assert!(url.contains("/telegram/file/token:redacted/photos/x.jpg"), "{url}");
+        assert!(!url.contains(SECRET), "{url}");
+
+        // Short/nonstandard secret: whole URL is dropped (fail-safe).
+        let err = client.get("http://127.0.0.1:1/bot123:test/getMe").send().await.unwrap_err();
+        let err = super::hide_token(err);
+        assert!(err.url().is_none(), "short-secret URL must be hidden entirely");
     }
 
     #[test]

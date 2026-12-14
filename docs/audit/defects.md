@@ -57,7 +57,7 @@ B1–B9 is in progress.
 | B3-D08 | low | B3 | outbound actor backpressure | Bound weaker than documented: unbounded lifecycle channel, up to 2× capacity pending | open |
 | B3-D09 | low | B3 | InMemoryOutboxStore | Retains every record forever; scans/sorts all records per claim | open |
 | B3-D10 | low | B3 | outbox worker | Scheduler-unavailable reschedules have no attempt budget (indefinite loop) | open |
-| B3-D11 | low | B3 | token redaction paths | Redaction gaps outside `From<reqwest::Error>` path | open |
+| B3-D11 | low | B3 | token redaction paths | Redaction gaps outside `From<reqwest::Error>` path  — **FIXED for production paths (free download_file_stream terminal hide_token map covers send/status/chunk errors; hide_token generalized to any path position incl. prefixed bases with unit pins; short secrets still hide whole URL). Residual: public Network variants remain constructible with unsanitized errors (sealing is a breaking API change, documented must-not-create note stands)** | fixed (partially) |
 | B3-D12 | low | B3 | outbox worker boundary | Error-source loss at boundary | open |
 | B3-D13 | low | B3 | bot/download.rs vs net/download.rs | Local download inconsistent between paths; network path never flushes destination | open |
 | B3-D14 | low | B3 | adaptor/scheduler/envelope | Hot-path clones and allocations | open |

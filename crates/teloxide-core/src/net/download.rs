@@ -149,17 +149,47 @@ pub fn download_file_stream(
     path: &str,
 ) -> impl Stream<Item = reqwest::Result<Bytes>> + 'static {
     let request = super::with_default_timeout(client.get(file_url(api_url, token, path)));
-    request.send().into_stream().flat_map(|res| match res.and_then(Response::error_for_status) {
-        #[cfg(all(target_os = "emscripten", feature = "workers"))]
-        Ok(res) => Either::Left(res.bytes_stream()),
-        #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-        Ok(res) => Either::Left(unfold(res, |mut res| async {
-            match res.chunk().await {
-                Err(err) => Some((Err(err), res)),
-                Ok(Some(c)) => Some((Ok(c), res)),
-                Ok(None) => None,
-            }
-        })),
-        Err(err) => Either::Right(once(ready(Err(err)))),
-    })
+    request
+        .send()
+        .into_stream()
+        .flat_map(|res| match res.and_then(Response::error_for_status) {
+            #[cfg(all(target_os = "emscripten", feature = "workers"))]
+            Ok(res) => Either::Left(res.bytes_stream()),
+            #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+            Ok(res) => Either::Left(unfold(res, |mut res| async {
+                match res.chunk().await {
+                    Err(err) => Some((Err(err), res)),
+                    Ok(Some(c)) => Some((Ok(c), res)),
+                    Ok(None) => None,
+                }
+            })),
+            Err(err) => Either::Right(once(ready(Err(err)))),
+        })
+        // Audit B3-D11: no stream item may carry the token URL (send,
+        // status and chunk errors alike).
+        .map(|res| res.map_err(crate::errors::hide_token))
+}
+
+#[cfg(test)]
+mod tests {
+    use futures::StreamExt;
+
+    /// Audit B3-D11: the free `download_file_stream` must not surface
+    /// raw reqwest errors carrying the bot token in the URL.
+    #[tokio::test]
+    async fn download_file_stream_errors_redact_token() {
+        let client = reqwest::Client::new();
+        let api_url = reqwest::Url::parse("http://127.0.0.1:1/").unwrap();
+        let stream = super::download_file_stream(
+            &client,
+            api_url,
+            "535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao",
+            "photos/x.jpg",
+        );
+        let mut stream = std::pin::pin!(stream);
+        let first = stream.next().await.expect("stream yields the send error");
+        let err = first.unwrap_err();
+        assert!(!format!("{err}").contains("AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao"), "{err}");
+        assert!(!format!("{err:?}").contains("AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao"), "{err:?}");
+    }
 }

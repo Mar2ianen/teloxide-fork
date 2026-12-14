@@ -27,7 +27,13 @@ B1–B9 is in progress.
 | B6-D02 | low | B6 | axum.rs (FIXME in source) | Secret comparison is not constant-time | open |
 | B6-D03 | low | B6 | axum webhook path | Body-size limit only implicit axum default (2 MiB), undocumented/untested | open |
 | B6-D04 | low | B6 | axum() setup | Detached spawned server panics on serve error; delete-on-stop may be lost | open |
-| B6-D05 | low | B6 | PollingBuilder::limit | Validation bypassable via public fields | open |
+| B6-D05 | low | B6 | PollingBuilder::limit | Validation bypassable via public fields — **REFUTED by B6 review: fully fixed by merged #766** (`validate`/`try_build` polling.rs:180-214, builder `#[non_exhaustive]`, test over all 256 limit values passes) | false_positive (fixed) |
+| B6R-01 | **high** | B6-review | crates/teloxide/src/update_listeners/polling.rs:564-567,611-648 (probe-reproduced, test deleted after) | Next poll request created in same `poll_next` call that accepted a batch, with offset frozen before buffer delivery → request #2 with offset=0, consumer receives `[10,11,10]`; every drained batch delivered twice, watermark goes backwards. All 16 existing polling tests pass (they mask it via stop/drop before prefetch poll) | open |
+| B6R-02 | medium | B6-review | webhook listener lifecycle | One-shot webhook listener: silent Ok on re-dispatch | open |
+| B6R-03 | medium | B6-review | polling_default delete_webhook path | Swallowed delete_webhook failure → eternal conflict loop | open |
+| B6R-04 | low | B6-review | backoff_strategy in poll_next | Panic path without contract | open |
+| B6R-05 | low | B6-review | ClosableSender | Poison-unwrap path | open |
+| B6R-06 | low | B6-review | ParseError (rich-text utils/time) | Missing `#[non_exhaustive]` | open |
 | B6-D06 | low | B6 | webhooks::Options | Public fields bypass secret/range/path validation | open |
 | B6-D07 | low | B6 | polling vs webhooks | `hint_allowed_updates`: polling silently overwrites, webhooks ignore entirely | open |
 | B6-D08 | low | B6 | crates/teloxide/src/utils/shutdown_token.rs:138-163 | Cancelling dispatch future leaves token non-Idle; re-dispatch panics | open |

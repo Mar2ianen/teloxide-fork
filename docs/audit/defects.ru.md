@@ -27,7 +27,13 @@ Severity присваивает обнаруживший батч и подтв�
 | B6-D02 | low | B6 | axum.rs (FIXME в исходниках) | Сравнение секрета не constant-time | open |
 | B6-D03 | low | B6 | axum webhook path | Лимит тела — только неявный дефолт axum (2 MiB), не документирован/не тестирован | open |
 | B6-D04 | low | B6 | axum() setup | Detached spawned server паникует при ошибке serve; delete-on-stop может теряться | open |
-| B6-D05 | low | B6 | PollingBuilder::limit | Валидация обходится через публичные поля | open |
+| B6-D05 | low | B6 | PollingBuilder::limit | Валидация обходится через публичные поля — **ОПРОВЕРГНУТ ревью B6: полностью исправлен merged #766** (`validate`/`try_build` polling.rs:180-214, билдер `#[non_exhaustive]`, тест на все 256 значений limit проходит) | false_positive (fixed) |
+| B6R-01 | **high** | B6-review | crates/teloxide/src/update_listeners/polling.rs:564-567,611-648 (воспроизведено пробой, тест удалён) | Следующий poll-запрос создаётся в том же вызове `poll_next`, что принял батч, с offset, замороженным до выдачи буфера → запрос №2 с offset=0, потребитель получает `[10,11,10]`; каждый дренированный батч доставляется дважды, watermark идёт назад. Все 16 существующих polling-тестов проходят (маскируют stop/drop до опроса префетча) | open |
+| B6R-02 | medium | B6-review | жизненный цикл webhook listener | One-shot webhook listener: молчаливый Ok при re-dispatch | open |
+| B6R-03 | medium | B6-review | путь delete_webhook в polling_default | Проглоченный фейл delete_webhook → вечный конфликт-луп | open |
+| B6R-04 | low | B6-review | backoff_strategy в poll_next | Panic-путь без контракта | open |
+| B6R-05 | low | B6-review | ClosableSender | Poison-unwrap путь | open |
+| B6R-06 | low | B6-review | ParseError (rich-text utils/time) | Нет `#[non_exhaustive]` | open |
 | B6-D06 | low | B6 | webhooks::Options | Публичные поля обходят валидацию секрета/диапазона/пути | open |
 | B6-D07 | low | B6 | polling vs webhooks | `hint_allowed_updates`: polling молча перезаписывает, webhooks игнорируют полностью | open |
 | B6-D08 | low | B6 | crates/teloxide/src/utils/shutdown_token.rs:138-163 | Отмена dispatch-future оставляет токен не-Idle; повторный dispatch паникует | open |

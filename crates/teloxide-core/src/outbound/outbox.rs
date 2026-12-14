@@ -223,6 +223,12 @@ pub trait OutboxStore: Send + Sync + 'static {
         request: NewOutboxRequest,
     ) -> BoxFuture<'_, Result<OutboxEnqueueResult, Self::Error>>;
 
+    /// Claims due records, leasing them until `now + lease_for`.
+    ///
+    /// `lease_for` must be positive and `now + lease_for` must be
+    /// representable. Implementations must reject other values with an
+    /// error *before* mutating any record, never by silently expiring
+    /// the lease at `now`.
     fn claim_due(
         &self,
         worker: OutboxWorkerId,
@@ -297,6 +303,9 @@ pub trait OutboxExecutor: Send + Sync + 'static {
 pub struct OutboxWorkerSettings {
     pub worker: OutboxWorkerId,
     pub max_in_flight: NonZeroUsize,
+    /// Positive lease length for claimed records. Its expiry must be
+    /// representable as a `SystemTime`; `run_once` rejects other
+    /// values before claiming anything (#329).
     pub lease_for: Duration,
     pub poll_interval: Duration,
     pub scheduler_retry_delay: Duration,
@@ -325,17 +334,51 @@ impl Default for OutboxWorkerSettings {
 /// Error returned by the worker. Store errors are passed through unchanged;
 /// queue admission failures are rescheduled and therefore do not make the
 /// worker lose the durable record.
+///
+/// Exhaustive matches must handle [`Self::InvalidRetryDelay`].
+///
+/// ```compile_fail,E0004
+/// use teloxide_core::outbound::OutboxWorkerError;
+/// fn is_timing_error<E>(error: &OutboxWorkerError<E>) -> bool {
+///     match error {
+///         OutboxWorkerError::Store(_) => false,
+///         OutboxWorkerError::InvalidLeaseDuration => true,
+///     }
+/// }
+/// ```
+///
+/// ```
+/// use teloxide_core::outbound::OutboxWorkerError;
+/// fn is_timing_error<E>(error: &OutboxWorkerError<E>) -> bool {
+///     match error {
+///         OutboxWorkerError::Store(_) => false,
+///         OutboxWorkerError::InvalidLeaseDuration | OutboxWorkerError::InvalidRetryDelay => true,
+///     }
+/// }
+/// assert!(is_timing_error(&OutboxWorkerError::<()>::InvalidRetryDelay));
+/// ```
 #[derive(Debug)]
 pub enum OutboxWorkerError<E> {
     Store(E),
+    /// `lease_for` is zero or its expiry is not representable as a
+    /// `SystemTime`.
     InvalidLeaseDuration,
+    /// A retry delay (scheduler retry delay, transient backoff cap, or
+    /// an executor `RetryAfter`) is not representable as a
+    /// `SystemTime`; it is never silently shortened to "now".
+    InvalidRetryDelay,
 }
 
 impl<E: fmt::Display> fmt::Display for OutboxWorkerError<E> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Store(error) => write!(f, "outbox store operation failed: {error}"),
-            Self::InvalidLeaseDuration => f.write_str("outbox lease_for must be positive"),
+            Self::InvalidLeaseDuration => {
+                f.write_str("outbox lease_for must be positive with a representable expiry")
+            }
+            Self::InvalidRetryDelay => {
+                f.write_str("outbox retry delay is not representable as a SystemTime")
+            }
         }
     }
 }
@@ -354,7 +397,12 @@ struct LeaseHeartbeat<S: OutboxStore> {
 
 impl<S: OutboxStore> LeaseHeartbeat<S> {
     fn new(store: Arc<S>, id: OutboxId, lease: OutboxLease, lease_for: Duration) -> Self {
-        let renew_period = (lease_for / 3).max(Duration::from_millis(1));
+        // Keep the existing 1 ms scheduling floor for longer leases without
+        // moving the requested renewal beyond a short lease. A runtime may
+        // still wake too late; the store must enforce the lease's fencing.
+        let renew_period = (lease_for / 3)
+            .max(Duration::from_millis(1))
+            .min((lease_for / 2).max(Duration::from_nanos(1)));
         Self {
             store,
             id,
@@ -378,9 +426,12 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
             tokio::select! {
                 result = &mut future => return Ok(result),
                 _ = &mut self.timer => {
-                    let until = SystemTime::now()
-                        .checked_add(self.lease_for)
-                        .unwrap_or_else(SystemTime::now);
+                    // Never renew with an already-expired lease: an
+                    // unrepresentable expiry is a configuration error,
+                    // surfaced before any store mutation (#329).
+                    let Some(until) = SystemTime::now().checked_add(self.lease_for) else {
+                        return Err(OutboxWorkerError::InvalidLeaseDuration);
+                    };
                     self.lease = self
                         .store
                         .renew_lease(self.id, self.lease, until)
@@ -434,12 +485,28 @@ where
         self.store.enqueue(request).await.map_err(OutboxWorkerError::Store)
     }
 
+    /// Validates the timing domain before any record is claimed, so a
+    /// rejected policy leaves durable state untouched (#329): the lease
+    /// must be positive with a representable expiry, and the retry
+    /// delays derived from settings must be representable. Zero retry
+    /// delays remain supported (immediate retry).
+    fn validate_timing(&self) -> Result<(), OutboxWorkerError<S::Error>> {
+        let now = SystemTime::now();
+        if self.settings.lease_for.is_zero() || now.checked_add(self.settings.lease_for).is_none() {
+            return Err(OutboxWorkerError::InvalidLeaseDuration);
+        }
+        if now.checked_add(self.settings.scheduler_retry_delay).is_none()
+            || now.checked_add(self.settings.transient_backoff_max).is_none()
+        {
+            return Err(OutboxWorkerError::InvalidRetryDelay);
+        }
+        Ok(())
+    }
+
     /// Claims and processes one bounded batch. The returned count includes
     /// records whose execution was rescheduled or terminally failed.
     pub async fn run_once(&self) -> Result<usize, OutboxWorkerError<S::Error>> {
-        if self.settings.lease_for.is_zero() {
-            return Err(OutboxWorkerError::InvalidLeaseDuration);
-        }
+        self.validate_timing()?;
         let claimed = self
             .store
             .claim_due(
@@ -654,7 +721,13 @@ where
                 .map_err(OutboxWorkerError::Store)?;
             return Ok(());
         }
-        let available_at = SystemTime::now().checked_add(delay).unwrap_or_else(SystemTime::now);
+        // An unrepresentable retry delay must not silently become an
+        // immediate retry: reject it before the reschedule mutation.
+        // The record stays claimed under its current lease and becomes
+        // reclaimable at expiry (#329).
+        let Some(available_at) = SystemTime::now().checked_add(delay) else {
+            return Err(OutboxWorkerError::InvalidRetryDelay);
+        };
         heartbeat
             .drive(self.store.reschedule(id, lease, OutboxRetry { available_at, failure }))
             .await?
@@ -708,11 +781,49 @@ enum InMemoryStatus {
     Failed(OutboxFailureKind),
 }
 
+/// Exhaustive matches must handle [`Self::InvalidLeaseDuration`].
+///
+/// ```compile_fail,E0004
+/// use teloxide_core::outbound::InMemoryOutboxError;
+/// fn label(error: &InMemoryOutboxError) -> &'static str {
+///     match error {
+///         InMemoryOutboxError::Conflict { .. } => "conflict",
+///         InMemoryOutboxError::NotFound { .. } => "not found",
+///         InMemoryOutboxError::LeaseMismatch { .. } => "lease mismatch",
+///         InMemoryOutboxError::Poisoned => "poisoned",
+///         InMemoryOutboxError::InjectedFailure => "injected failure",
+///     }
+/// }
+/// ```
+///
+/// ```
+/// use teloxide_core::outbound::InMemoryOutboxError;
+/// fn label(error: &InMemoryOutboxError) -> &'static str {
+///     match error {
+///         InMemoryOutboxError::InvalidLeaseDuration => "invalid lease duration",
+///         InMemoryOutboxError::Conflict { .. } => "conflict",
+///         InMemoryOutboxError::NotFound { .. } => "not found",
+///         InMemoryOutboxError::LeaseMismatch { .. } => "lease mismatch",
+///         InMemoryOutboxError::Poisoned => "poisoned",
+///         InMemoryOutboxError::InjectedFailure => "injected failure",
+///     }
+/// }
+/// assert_eq!(label(&InMemoryOutboxError::InvalidLeaseDuration), "invalid lease duration");
+/// ```
 #[derive(Debug)]
 pub enum InMemoryOutboxError {
-    Conflict { id: OutboxId },
-    NotFound { id: OutboxId },
-    LeaseMismatch { id: OutboxId },
+    /// `lease_for` is zero or its expiry is not
+    /// representable; raised before any record is mutated.
+    InvalidLeaseDuration,
+    Conflict {
+        id: OutboxId,
+    },
+    NotFound {
+        id: OutboxId,
+    },
+    LeaseMismatch {
+        id: OutboxId,
+    },
     Poisoned,
     InjectedFailure,
 }
@@ -720,6 +831,9 @@ pub enum InMemoryOutboxError {
 impl fmt::Display for InMemoryOutboxError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::InvalidLeaseDuration => {
+                f.write_str("outbox lease_for must be positive with a representable expiry")
+            }
             Self::Conflict { id } => {
                 write!(f, "idempotency key conflicts with outbox record {}", id.get())
             }
@@ -865,6 +979,14 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<Vec<ClaimedOutboxRequest>, Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
+            // Validate the timing domain before mutating any record
+            // (including the expired-claim sweep below), and compute
+            // the lease expiry once for the whole batch (#329).
+            if lease_for.is_zero() {
+                return Err(InMemoryOutboxError::InvalidLeaseDuration);
+            }
+            let lease_until =
+                now.checked_add(lease_for).ok_or(InMemoryOutboxError::InvalidLeaseDuration)?;
             for record in state.records.values_mut() {
                 if matches!(&record.status, InMemoryStatus::Claimed(lease) if lease.until <= now) {
                     record.status = InMemoryStatus::Pending;
@@ -897,11 +1019,7 @@ impl OutboxStore for InMemoryOutboxStore {
                     continue;
                 }
                 record.claim_count += 1;
-                let lease = OutboxLease {
-                    worker,
-                    token: lease_token,
-                    until: now.checked_add(lease_for).unwrap_or(now),
-                };
+                let lease = OutboxLease { worker, token: lease_token, until: lease_until };
                 record.status = InMemoryStatus::Claimed(lease);
                 claimed.push(ClaimedOutboxRequest {
                     id,
@@ -1953,5 +2071,113 @@ mod tests {
         d.complete("w1 completes", renewed).await;
         d.claim("completed job never claimable", 1, 16, lease_for).await;
         d.reschedule("reschedule after completion rejected", renewed, 20).await;
+    }
+
+    #[tokio::test]
+    async fn invalid_lease_is_rejected_before_any_claim() {
+        for lease_for in [Duration::ZERO, Duration::MAX] {
+            let store = InMemoryOutboxStore::new();
+            let id = match store.enqueue(request("bad-lease")).await.unwrap() {
+                OutboxEnqueueResult::Inserted(id) => id,
+                OutboxEnqueueResult::Existing(_) => unreachable!(),
+            };
+            let executor = RecordingExecutor {
+                started: Arc::new(Mutex::new(Vec::new())),
+                result: Mutex::new(VecDeque::new()),
+            };
+            let settings = OutboxWorkerSettings { lease_for, ..OutboxWorkerSettings::default() };
+            let worker = OutboundOutbox::new(store.clone(), executor, queue(), settings);
+            assert!(
+                matches!(worker.run_once().await, Err(OutboxWorkerError::InvalidLeaseDuration)),
+                "lease_for={lease_for:?}"
+            );
+            let snapshot = store.get(id).unwrap().unwrap();
+            assert_eq!(snapshot.status, OutboxStatus::Pending, "lease_for={lease_for:?}");
+            assert_eq!(snapshot.claim_count, 0, "lease_for={lease_for:?}");
+            assert_eq!(snapshot.attempt, 0, "lease_for={lease_for:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn unrepresentable_retry_delay_setting_is_rejected_before_any_claim() {
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("bad-retry")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let executor = RecordingExecutor {
+            started: Arc::new(Mutex::new(Vec::new())),
+            result: Mutex::new(VecDeque::new()),
+        };
+        let settings = OutboxWorkerSettings {
+            scheduler_retry_delay: Duration::MAX,
+            ..OutboxWorkerSettings::default()
+        };
+        let worker = OutboundOutbox::new(store.clone(), executor, queue(), settings);
+        assert!(matches!(worker.run_once().await, Err(OutboxWorkerError::InvalidRetryDelay)));
+        let snapshot = store.get(id).unwrap().unwrap();
+        assert_eq!(snapshot.status, OutboxStatus::Pending);
+        assert_eq!(snapshot.claim_count, 0);
+    }
+
+    #[tokio::test]
+    async fn in_memory_claim_rejects_invalid_lease_without_mutation() {
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("direct-claim")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        for lease_for in [Duration::ZERO, Duration::MAX] {
+            assert!(matches!(
+                store
+                    .claim_due(
+                        OutboxWorkerId::new(1),
+                        SystemTime::now(),
+                        lease_for,
+                        NonZeroUsize::new(1).unwrap()
+                    )
+                    .await,
+                Err(InMemoryOutboxError::InvalidLeaseDuration)
+            ));
+            let snapshot = store.get(id).unwrap().unwrap();
+            assert_eq!(snapshot.status, OutboxStatus::Pending, "lease_for={lease_for:?}");
+            assert_eq!(snapshot.claim_count, 0, "lease_for={lease_for:?}");
+        }
+        // A supported lease still claims normally afterwards.
+        let now = SystemTime::now();
+        let short = Duration::from_micros(500);
+        let claimed = store
+            .claim_due(OutboxWorkerId::new(1), now, short, NonZeroUsize::new(1).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(claimed.len(), 1);
+        assert_eq!(claimed[0].id, id);
+        assert_eq!(claimed[0].lease.until, now + short);
+    }
+
+    #[tokio::test]
+    async fn unrepresentable_retry_after_is_not_silently_shortened_to_now() {
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("huge-retry-after")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let executor = RecordingExecutor {
+            started: Arc::new(Mutex::new(Vec::new())),
+            result: Mutex::new(VecDeque::from([Err(OutboxExecutionError::RetryAfter {
+                scope: OutboundScope::Global,
+                duration: Duration::MAX,
+            })])),
+        };
+        let worker =
+            OutboundOutbox::new(store.clone(), executor, queue(), OutboxWorkerSettings::default());
+        assert!(matches!(worker.run_once().await, Err(OutboxWorkerError::InvalidRetryDelay)));
+        // No reschedule mutation happened: the record was not silently
+        // made immediately due, nor marked failed; it stays claimed
+        // under its lease (reclaimable at expiry).
+        let snapshot = store.get(id).unwrap().unwrap();
+        assert_eq!(snapshot.status, OutboxStatus::Claimed);
+        assert!(snapshot.lease.is_some());
+        assert_eq!(snapshot.last_failure, None);
     }
 }

@@ -82,4 +82,35 @@ theorem live_entry_keeps_window (ledgers : List (List Nat)) (ledger : List Nat)
   · have empty := List.all_eq_true.mp h ledger hmem
     cases ledger <;> simp_all [windowRetirable]
 
+/-- Assuming clock offsets have a monotone representability cutoff, the
+binary-search midpoint is strictly internal whenever another step is needed. -/
+@[utf16_audit]
+theorem deadline_search_midpoint_progress (lo hi : Nat) (running : lo + 1 < hi) :
+    lo < lo + (hi - lo) / 2 ∧ lo + (hi - lo) / 2 < hi := by
+  omega
+
+/-- The runtime search keeps a representable lower offset and a nonrepresentable
+upper offset. When adjacent, the lower one is the maximal safe offset. -/
+@[utf16_audit]
+theorem deadline_search_exits_at_max (lo cap hi : Nat) (safe : lo ≤ cap)
+    (unsafeUpper : cap < hi) (adjacent : hi ≤ lo + 1) :
+    lo = cap := by
+  omega
+
+/-- A timer recheck before the penalty horizon cannot satisfy the admission
+predicate. The horizon itself is not replaced by the timer target. -/
+@[utf16_audit]
+theorem deadline_recheck_does_not_expire (deadline recheck : Nat)
+    (early : recheck < deadline) : ¬deadline ≤ min deadline recheck := by
+  rw [Nat.min_eq_right (Nat.le_of_lt early)]
+  omega
+
+/-- If a server delay ends at or after the operation's own deadline, the
+terminal wait reaches the deadline branch on the tie, not a new attempt. -/
+@[utf16_audit]
+theorem terminal_retry_at_deadline (observed duration deadline : Nat)
+    (late : deadline ≤ observed + duration) :
+    min (observed + duration) deadline = deadline :=
+  Nat.min_eq_right late
+
 end Teloxide.OutboundScheduler

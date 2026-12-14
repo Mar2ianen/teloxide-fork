@@ -276,11 +276,90 @@ macro_rules! fty_stateful {
     };
 }
 
+// Only the guest request is non-Clone; the other adaptor bounds still hold.
+struct NonCloneGuestRequest(FakeRequest<AnswerGuestQuery>);
+
+impl HasPayload for NonCloneGuestRequest {
+    type Payload = AnswerGuestQuery;
+
+    fn payload_mut(&mut self) -> &mut Self::Payload {
+        self.0.payload_mut()
+    }
+
+    fn payload_ref(&self) -> &Self::Payload {
+        self.0.payload_ref()
+    }
+}
+
+impl Request for NonCloneGuestRequest {
+    type Err = RequestError;
+    type Send = FakeSend<AnswerGuestQuery>;
+    type SendRef = FakeSend<AnswerGuestQuery>;
+
+    fn send(self) -> Self::Send {
+        self.0.send()
+    }
+
+    fn send_ref(&self) -> Self::SendRef {
+        self.0.send_ref()
+    }
+}
+
+impl IntoFuture for NonCloneGuestRequest {
+    type Output = Result<SentGuestMessage, RequestError>;
+    type IntoFuture = FakeSend<AnswerGuestQuery>;
+
+    fn into_future(self) -> Self::IntoFuture {
+        self.send()
+    }
+}
+
+#[tokio::test]
+async fn default_parse_mode_preserves_non_clone_guest_requesters() {
+    let bot = crate::adaptors::DefaultParseMode::new(FakeBot::ok(), ParseMode::Html);
+    let result = serde_json::from_value(serde_json::json!({
+        "type":"article","id":"query-result","title":"title",
+        "input_message_content":{"message_text":"text"}
+    }))
+    .unwrap();
+
+    let request: NonCloneGuestRequest = bot.answer_guest_query("guest-id", result);
+    let result = serde_json::to_value(&request.payload_ref().result).unwrap();
+    assert_eq!(result["input_message_content"]["parse_mode"], "HTML");
+    assert_eq!(request.send_ref().await.unwrap().inline_message_id, "fixture");
+    assert_eq!(request.send().await.unwrap().inline_message_id, "fixture");
+}
+
 impl Requester for FakeBot {
     type Err = RequestError;
     type SendMessage = FakeRequest<SendMessage>;
     type ForwardMessages = FakeRequest<ForwardMessages>;
     type SendChatAction = FakeRequest<SendChatAction>;
+
+    type AnswerGuestQuery = NonCloneGuestRequest;
+
+    fn answer_guest_query<G>(
+        &self,
+        guest_query_id: G,
+        result: InlineQueryResult,
+    ) -> Self::AnswerGuestQuery
+    where
+        G: Into<String>,
+    {
+        let reply = SentGuestMessage { inline_message_id: "fixture".into() };
+        NonCloneGuestRequest(FakeRequest {
+            payload: AnswerGuestQuery::new(guest_query_id, result),
+            send_result: Ok(reply.clone()),
+            send_ref_result: Ok(reply.clone()),
+            into_future_result: Ok(reply),
+            fail_count: 0,
+            fail_after: Duration::ZERO,
+            executions: Arc::new(AtomicUsize::new(0)),
+            hang_bit: 0,
+            entered: self.entered.clone(),
+            clones: self.clones.clone(),
+        })
+    }
 
     fn send_message<T>(&self, text: T) -> Self::SendMessage
     where
@@ -516,7 +595,6 @@ impl Requester for FakeBot {
         get_user_profile_audios,
         set_chat_member_tag,
         get_user_personal_chat_messages,
-        answer_guest_query,
         get_managed_bot_token,
         replace_managed_bot_token,
         get_managed_bot_access_settings,

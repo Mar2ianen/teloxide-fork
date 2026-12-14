@@ -190,7 +190,13 @@ where
                             break TerminalOutcome::Backend { error, disposition };
                         }
                         retry_count += 1;
-                        retry_not_before = Some(Instant::now() + delay);
+                        // The overall deadline wins ties in the permit wait. A
+                        // delay beyond it must time out, not panic or retry early.
+                        retry_not_before = Some(
+                            Instant::now()
+                                .checked_add(delay)
+                                .map_or(operation_deadline, |retry| retry.min(operation_deadline)),
+                        );
                         continue;
                     }
                     payload_invalid =
@@ -571,7 +577,13 @@ where
                             break TerminalOutcome::Backend { error, disposition };
                         }
                         retry_count += 1;
-                        retry_not_before = Some(Instant::now() + delay);
+                        // The overall deadline wins ties in the permit wait. A
+                        // delay beyond it must time out, not panic or retry early.
+                        retry_not_before = Some(
+                            Instant::now()
+                                .checked_add(delay)
+                                .map_or(operation_deadline, |retry| retry.min(operation_deadline)),
+                        );
                         continue;
                     }
                     break TerminalOutcome::Backend { error, disposition };

@@ -61,7 +61,7 @@ Severity присваивает обнаруживший батч и подтв�
 | B1-D03 | medium | B1 | update.rs:371 (единственный deny_unknown_fields); message.rs:837-846 | Unknown-поля молча теряются везде; preservation частичная (только top-level MessageApiKwargs) | open |
 | B1-D04 | medium | B1 | percentage.rs:33-52; rgb.rs:76-84 vs dice.rs:15-17, background_fill.rs:41-55 | Числовые диапазоны enforced несогласованно (Percentage/Rgb строго; Dice/Birthdate/StarAmount — только документация) | open |
 | B1-D05 | medium | B1 | user.rs:69-71; bot_full_info.rs:69-101; message.rs:3398-3440; story.rs:29-32 | URL-хелперы `parse().unwrap()`/`expect` от невалидированного username → паника + query/path-инъекция | open |
-| B1-D06 | medium | B1 | message_origin.rs:14,22,30,41 | Отсутствующий `date` молча становится epoch 1970 (`#[serde(default)]` на non-Option); в файле нет тестов | open |
+| B1-D06 | medium | B1 | message_origin.rs:14,22,30,41 | Отсутствующий `date` молча становится epoch 1970 (`#[serde(default)]` на non-Option); в файле нет тестов — **ИСПРАВЛЕНО между базами по ревью B1 (`default` убран + тесты на 60ef6e74)** | false_positive (fixed) |
 | B1-D07 | medium | B1 | input_message_content.rs:28-36,101-153 | Exclusivity legacy-форм не enforced; Text молча побеждает Location-поля | open |
 | B1-D08 | medium | B1 | unique_json_value.rs:117,225-234; message.rs:296; update.rs:715 | JSON-центричные ручные декодеры (hardcode `human_readable`); реконструкция чисел — приватный протокол `$serde_json::private::Number` | open |
 | B1-D09 | medium | B1 | input_file.rs:193-199,569-594 | Shared-reader InputFile буферизует весь ридер в RAM без лимита (OOM/DoS-вектор) | open |
@@ -197,6 +197,12 @@ Severity присваивает обнаруживший батч и подтв�
 | B4-D13 | low | B4 | types/input_file.rs:367-377,409-412,561-566; errors.rs:47-71 | Ошибки IO становятся in-stream upload ошибками; wasm unsupported-source мисклассифицирован | open |
 | B4-D14 | low | B4 | rust_types_check_codegen.rs:1025-1162; codegen.rs:37,151-156 | Тесты schema-check читают файлы вне крейта; хардкод ../../rustfmt.toml | open |
 | B4-D15 | low | B4 | docs/development/bot-api.md:7-8; tools/bot-api-dom/README.md | Stale runbook называет удалённые schema.ron/custom_v2.json источниками истины | open |
+| B1R-01 | low | B1-review | input_file.rs:600-601 (expect'ы); assert в max_quantity | Panic inventory в B1 неполон (пропущены expect'ы + недокументированный assert) | open |
+| B1R-02 | low | B1-review | file.rs:91-97 | Вторая фабрикация default: `FileMeta.size = u32::MAX` | open |
+| B1R-03 | low | B1-review | types (explicit-null эмиттеры, TopicId(i32), Vec-аллокации files()) | Найдено на старой базе, **исправлено ребазой** по ревьюеру — исключено | false_positive (fixed) |
+| B1R-04 | low | B1-review | types.rs:482 («choro»); sticker.rs:98 (self-ref) | Две doc-опечатки, пропущенные B1 | open |
+| B1-D01-note | high (скорректированный счёт) | B1-review | 35 tag-атрибутов / 29 файлов; 4 сайта уже защищены; ≈29 enum без fallback, ≈21 incoming-reachable | «34 из 35» у B1 скорректировано ревьюером; severity high устоял | open |
+| B1-D05-note | medium (скорректирован) | B1-review | user.rs и др. | parse().unwrap() практически недостижим как краш (WHATWG кодирует); дефект семантический (injection) + реальная паника в BotFullInfo::username() | open |
 
 ## Факты, подтверждённые координатором (выборочные проверки, 2026-12-14)
 

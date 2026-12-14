@@ -61,7 +61,7 @@ B1–B9 is in progress.
 | B1-D03 | medium | B1 | update.rs:371 (only deny_unknown_fields); message.rs:837-846 | Unknown fields silently dropped everywhere; preservation partial (MessageApiKwargs top-level only) | open |
 | B1-D04 | medium | B1 | percentage.rs:33-52; rgb.rs:76-84 vs dice.rs:15-17, background_fill.rs:41-55 | Numeric ranges enforced inconsistently (Percentage/Rgb strict; Dice/Birthdate/StarAmount doc-only) | open |
 | B1-D05 | medium | B1 | user.rs:69-71; bot_full_info.rs:69-101; message.rs:3398-3440; story.rs:29-32 | URL helpers `parse().unwrap()`/`expect` on unvalidated username → panic + query/path injection | open |
-| B1-D06 | medium | B1 | message_origin.rs:14,22,30,41 | Missing `date` silently becomes epoch 1970 (`#[serde(default)]` on non-Option); file has no tests | open |
+| B1-D06 | medium | B1 | message_origin.rs:14,22,30,41 | Missing `date` silently becomes epoch 1970 (`#[serde(default)]` on non-Option); file has no tests — **FIXED between bases per B1 review (`default` removed + tests added on 60ef6e74)** | false_positive (fixed) |
 | B1-D07 | medium | B1 | input_message_content.rs:28-36,101-153 | Legacy shape exclusivity not enforced; Text silently wins over Location fields | open |
 | B1-D08 | medium | B1 | unique_json_value.rs:117,225-234; message.rs:296; update.rs:715 | JSON-centric manual decoders (`human_readable` hardcoded); number reconstruction relies on serde_json private `$serde_json::private::Number` protocol | open |
 | B1-D09 | medium | B1 | input_file.rs:193-199,569-594 | Shared-reader InputFile buffers entire reader unbounded into RAM (OOM/DoS vector) | open |
@@ -197,6 +197,12 @@ B1–B9 is in progress.
 | B4-D13 | low | B4 | types/input_file.rs:367-377,409-412,561-566; errors.rs:47-71 | IO errors become in-stream upload errors; wasm unsupported-source misclassified | open |
 | B4-D14 | low | B4 | rust_types_check_codegen.rs:1025-1162; codegen.rs:37,151-156 | Schema-check tests read files outside crate; ../../rustfmt.toml hardcode | open |
 | B4-D15 | low | B4 | docs/development/bot-api.md:7-8; tools/bot-api-dom/README.md | Stale runbook names deleted schema.ron/custom_v2.json as sources of truth | open |
+| B1R-01 | low | B1-review | input_file.rs:600-601 (expects); max_quantity assert | Panic inventory incomplete in B1 (missed expects + undocumented assert) | open |
+| B1R-02 | low true-value / medium fabrication | B1-review | file.rs:91-97 | Second default fabrication: `FileMeta.size = u32::MAX` | open |
+| B1R-03 | low | B1-review | types (explicit-null emitters, TopicId(i32), files() Vec allocs) | Found at old base, **fixed by rebase** per reviewer — excluded | false_positive (fixed) |
+| B1R-04 | low | B1-review | types.rs:482 ("choro"); sticker.rs:98 (self-ref) | Two doc typos missed by B1 | open |
+| B1-D01-note | high (corrected count) | B1-review | 35 tag attrs / 29 files; 4 sites already protected; ≈29 enums w/o fallback, ≈21 incoming-reachable | B1's "34 of 35" corrected by reviewer; severity high stands | open |
+| B1-D05-note | medium (corrected) | B1-review | user.rs etc. | parse().unwrap() practically unreachable as crash (WHATWG encodes); defect is semantic injection, plus real panic in BotFullInfo::username() | open |
 
 ## Coordinator-confirmed facts (spot checks, 2026-12-14)
 

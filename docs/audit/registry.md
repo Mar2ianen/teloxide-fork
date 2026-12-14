@@ -8,7 +8,7 @@ only with evidence in the referenced batch file.
 
 | Batch | Scope | Files | Lines | Status | Evidence |
 |---|---|---:|---:|---|---|
-| B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k crate total | audited (batch ran `cargo test -p teloxide-core --lib -- types::` → 405 passed/1 ignored; coordinator spot-verified B1-D01/D05 still in origin/next) | batches/B1-core-types.md |
+| B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k crate total | audited + independently reviewed on 60ef6e74 (18 confirmed, 5 corrected incl. D06 fixed/D20 partial; new B1R-01…04 live; reviewer tests 426 passed) | batches/B1-core-types.md, B1-review.md |
 | B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audited (batch ran filtered lib+integration tests PASS; coordinator: B2-D01 half-fixed in origin/next — ReplaceSticker MultipartRequest, EditEphemeral still Json) | batches/B2-core-payloads-requests.md |
 | B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | 19,774 | audited + independently reviewed (D01/D02/D05/D07 confirmed incl. empirical repro; D06 corrected to low; new B3R-01…03) | batches/B3-core-net-bot-outbound.md, B3-review.md |
 | B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audited (batch PASS: codegen 26, serde_multipart 26, schema_check 19, self_check 6 tests, check-only) | batches/B4-core-codegen-multipart.md |

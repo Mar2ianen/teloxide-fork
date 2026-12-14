@@ -1385,15 +1385,22 @@ impl SchedulerState {
                 .get(&(chat.clone(), *class))
                 .map_or(Some(now), |set| set.earliest_for(now, weight)),
         };
+        let mut assigned_owner = false;
         if let (Some(until), Some(reservation)) = (until, self.reservations.get_mut(window)) {
             reservation.until = until.max(now);
             reservation.owner = Some(head_ref);
+            assigned_owner = true;
         }
         // Keep the owner back-pointer consistent with the forward
         // pointer (mirroring the grant-pass assignment): without it,
         // cancelling the successor before the next grant pass would
         // not release the hold via `remove_waiting`, stranding a
-        // phantom reservation with a dead owner.
+        // phantom reservation with a dead owner. Gated on the forward
+        // assignment above so the pointers never diverge in the
+        // never-fits corner (`earliest_for` is None).
+        if !assigned_owner {
+            return;
+        }
         let head_job = match head_ref {
             CandidateRef::Job(job_id) => Some(job_id),
             CandidateRef::Lane(lane) => self.lanes.get(&lane).and_then(|state| {

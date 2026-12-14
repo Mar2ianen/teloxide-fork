@@ -18,7 +18,8 @@ pub(crate) enum Error {
     /// a multipart serialization error (audit B4-D13 follow-up: the
     /// workerd fixture pins `RequestError::Io` + `Unsupported`).
     /// Constructed only on the wasm Fetch path (and in tests), hence
-    /// the targeted allow on native builds.
+    /// the targeted allow on native builds. The `From<Error>` arm
+    /// below re-constructs this variant as the io error payload.
     #[allow(dead_code)]
     UnsupportedAttachmentSource,
     TopLevelNotStruct,

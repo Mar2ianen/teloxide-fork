@@ -10,6 +10,31 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — ratings, administrator rights and sticker variants
+
+- **UserRating (#688):** the three numeric rating fields now use `i64` or
+  `Option<i64>`. Replace `rating: old_u32` with `rating: i64::from(old_u32)`,
+  and convert an optional threshold with `next.map(i64::from)`. At max level
+  the next threshold still stays absent. See the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl#L3078-L3084)
+  and [Bot API serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L1473-L1480).
+- **ChatAdministratorRights (#655):** the story fields now require `bool`;
+  use `can_post_stories: false` instead of `Some(false)`. Use
+  `can_manage_direct_messages: Some(value)` for a known right or `None`
+  for one not supplied. Migrate missing story rights to false only if a
+  restrictive default is appropriate for the old data, not as history
+  recovery. The separate `ChatMember` compatibility policy is unchanged.
+  See the [pinned Bot API serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L18826-L18831).
+- **StickerKind (#669):** constructing a Mask or CustomEmoji with data
+  now requires wrapping the data in `Some(...)`; a missing field is
+  `None` with the original tag. Accessors keep their previous signatures.
+  For example, use `StickerKind::CustomEmoji { custom_emoji_id: Some(id) }`
+  instead of `StickerKind::CustomEmoji { custom_emoji_id: id }`.
+
+Older RON with explicit `Some(...)` must unwrap the story booleans and
+wrap the fields that became optional (channel direct-message right, mask
+position and custom emoji ID). JSON and CBOR keep the same scalar/object
+shape for populated fields; the presence rules above still apply.
+
 ### teloxide-core — suggested-post TON payout validation
 
 Serializing `SuggestedPostPaid { amount: Some(negative), .. }` now returns

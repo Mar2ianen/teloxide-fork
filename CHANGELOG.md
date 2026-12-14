@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Widen all three UserRating values to signed 64-bit integers.
+- [**BC**] ChatAdministratorRights requires story booleans and makes the
+  channel direct-message right optional.
+- [**BC**] StickerKind preserves Mask and CustomEmoji tags even when
+  their variant-specific fields are absent.
+
 - [**BC**] Serializing a negative suggested-post TON payout now fails, as
   decoding one already did. The amount field stays `Option<i64>`.
 

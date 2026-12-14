@@ -68,6 +68,19 @@ pub struct Sticker {
 /// Kind of a [`Sticker`] - regular, mask or custom emoji.
 ///
 /// Dataful version of [`StickerType`].
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::types::{CustomEmojiId, StickerKind};
+/// fn old(id: CustomEmojiId) -> StickerKind {
+///     StickerKind::CustomEmoji { custom_emoji_id: id }
+/// }
+/// ```
+/// ```
+/// use teloxide_core::types::{CustomEmojiId, StickerKind};
+/// fn migrated(id: CustomEmojiId) -> StickerKind {
+///     StickerKind::CustomEmoji { custom_emoji_id: Some(id) }
+/// }
+/// ```
 #[derive(Clone, Debug)]
 #[derive(PartialEq, Eq, Hash)]
 #[derive(Serialize, Deserialize)]

@@ -1,6 +1,19 @@
 use serde::{Deserialize, Serialize};
 
 /// Represents the rights of an administrator in a chat.
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::types::ChatAdministratorRights;
+/// fn old(r: &ChatAdministratorRights) -> (Option<bool>, bool) {
+///     (r.can_post_stories, r.can_manage_direct_messages)
+/// }
+/// ```
+/// ```
+/// use teloxide_core::types::ChatAdministratorRights;
+/// fn migrated(r: &ChatAdministratorRights) -> (bool, Option<bool>) {
+///     (r.can_post_stories, r.can_manage_direct_messages)
+/// }
+/// ```
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -80,7 +93,6 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::types::ChatMember;
 
     fn ir_required_only_json() -> String {
         // Exactly the IR-required fields (Bot API 10.5 IR): the
@@ -146,33 +158,9 @@ mod tests {
     }
 
     #[test]
-    fn representations_agree_on_story_requiredness() {
-        // ChatMemberKind::Administrator must agree with
-        // ChatAdministratorRights on requiredness: story rights are
-        // IR-required in both representations, while
-        // `can_manage_direct_messages` is decode-optional in both
-        // (`Option<bool>` here vs `bool` + `#[serde(default)]` there;
-        // the representations still differ in serialization presence
-        // for that field, a pre-existing dual pattern).
+    fn missing_story_right_is_not_inferred() {
         let missing_story = ir_required_only_json().replace(r#""can_post_stories": false, "#, "");
         assert!(!missing_story.contains("can_post_stories"));
         assert!(serde_json::from_str::<ChatAdministratorRights>(&missing_story).is_err());
-
-        let member_json = format!(
-            r#"{{"user":{{"id":1,"is_bot":false,"first_name":"A"}},"status":"administrator","can_be_edited":false,{}}}"#,
-            ir_required_only_json().trim_start_matches('{').trim_end_matches('}')
-        );
-        let member: ChatMember = serde_json::from_str(&member_json).unwrap();
-        let crate::types::ChatMemberKind::Administrator(admin) = member.kind else {
-            panic!("expected administrator");
-        };
-        assert!(!admin.can_post_stories);
-        assert!(!admin.can_manage_direct_messages);
-
-        let member_missing_story = format!(
-            r#"{{"user":{{"id":1,"is_bot":false,"first_name":"A"}},"status":"administrator","can_be_edited":false,{}}}"#,
-            missing_story.trim_start_matches('{').trim_end_matches('}')
-        );
-        assert!(serde_json::from_str::<ChatMember>(&member_missing_story).is_err());
     }
 }

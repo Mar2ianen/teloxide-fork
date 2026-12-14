@@ -79,6 +79,24 @@ pub struct UserProfileAudios {
 /// Rating of a user based on Telegram Star spending.
 ///
 /// [The official docs](https://core.telegram.org/bots/api#userrating).
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::types::UserRating;
+/// fn old(value: UserRating) -> (u32, u32, Option<u32>) {
+///     (value.rating, value.current_level_rating, value.next_level_rating)
+/// }
+/// ```
+/// ```
+/// use teloxide_core::types::UserRating;
+/// fn migrate(a: u32, b: u32, c: Option<u32>) -> UserRating {
+///     UserRating {
+///         level: 0,
+///         rating: i64::from(a),
+///         current_level_rating: i64::from(b),
+///         next_level_rating: c.map(i64::from),
+///     }
+/// }
+/// ```
 #[serde_with::skip_serializing_none]
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

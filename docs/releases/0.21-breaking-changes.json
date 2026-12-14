@@ -358,19 +358,27 @@
       "migration": "Use i64::from(old_rating); map the optional value through i64::from.",
       "constraints": "Do not require a production failure once reference domain is established.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "keeps_old_integers_and_omission_new_wide_values_require_new_reader",
+        "ron": "keeps_old_integers_and_omission_new_wide_values_require_new_reader",
+        "cbor": "keeps_old_integers_and_omission_new_wide_values_require_new_reader",
+        "persistence": "keeps_old_integers_and_omission_new_wide_values_require_new_reader"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/managed_bot.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/managed_bot.rs"
+        ],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/src/types/managed_bot.rs",
+          "crates/teloxide/tests/bc_021_record_types.rs",
+          "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
+        ],
         "formal": []
       }
     },
@@ -427,19 +435,27 @@
       "migration": "Initialize story rights with bool and direct-message right with Some(v) or None.",
       "constraints": "Verify pinned source; map old absent story fields to false only where safe; never claim historical recovery.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "story_fields_required_direct_messages_optional",
+        "ron": "explicit_legacy_option_wrappers_must_migrate",
+        "cbor": "story_fields_required_direct_messages_optional",
+        "persistence": "do_not_infer_old_absent_story_rights_without_an_explicit_policy"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/chat_administrator_rights.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/chat_administrator_rights.rs"
+        ],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/src/types/chat_administrator_rights.rs",
+          "crates/teloxide/tests/bc_021_record_types.rs",
+          "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
+        ],
         "formal": []
       }
     },
@@ -461,19 +477,27 @@
       "migration": "Match the variant first and inspect the nested Option rather than assuming a payload.",
       "constraints": "Test accessors and exhaustive patterns; malformed known values are not Unknown.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "preserve_tag_on_omission",
+        "ron": "wrap_older_bare_option_payloads_in_some",
+        "cbor": "preserve_tag_on_omission",
+        "persistence": "old_readers_may_reject_known_variants_with_missing_data"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/sticker.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/sticker.rs"
+        ],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/src/types/sticker.rs",
+          "crates/teloxide/tests/bc_021_record_types.rs",
+          "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
+        ],
         "formal": []
       }
     },

@@ -815,3 +815,22 @@ hash = "sha256:b45d6ac6fdcfdc0515488e054e66e64bc90f246f058bc9c61f3babae00dc778b"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/OutboundScheduler.lean:53"
+
+[[model]]
+rust = "crate::model_drafter_preview_address"
+lean = "teloxide_utf16_verification.model_drafter_preview_address"
+items = [
+  { rust = "crate::drafter_preview_address_policy::PreviewAddress", hash = "sha256:a2359b809bd16d77d609ef755f2164c99666cf3ca5066b5d30ac799358a16030" },
+  { rust = "crate::drafter_preview_address_policy::classify_preview_address", hash = "sha256:3954cff953789fd5bafb20eeac56ae8fb2be3624b3204529c721d3d0300c9a4f" },
+  { rust = "crate::model_drafter_preview_address", hash = "sha256:e8e724d5a6bed028e0e8f692f935fdf7326d1d3417ccf0fb037585b03552d058" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "drafter_preview_address_spec.routeCode"
+spec_block = "crate::drafter_preview_address_spec"
+spec_hash = "sha256:33c54eca6b6aa23c9562320ca179ee6136ab322a8a53bd66d8e7b19b40333983"
+hash = "sha256:e5113465c78009996c653d6a13370f7ab7616c9503aac256dfde3eafaf943566"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/DrafterPreviewAddress.lean:9"

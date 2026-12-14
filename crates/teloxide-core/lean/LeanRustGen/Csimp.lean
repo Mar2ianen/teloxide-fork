@@ -5,6 +5,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.chat_perm
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_name_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatcher_worker_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
@@ -274,3 +275,9 @@ def teloxide_utf16_verification.model_outbound_retire_lane.impl : type_of% @outb
 def teloxide_utf16_verification.model_outbound_retire_window.impl : type_of% @outbound_scheduler_spec.retireWindow := @outbound_scheduler_spec.retireWindow
 
 @[csimp] theorem teloxide_utf16_verification.model_outbound_retire_window.csimp : @outbound_scheduler_spec.retireWindow = @teloxide_utf16_verification.model_outbound_retire_window.impl := rfl
+
+/-- `drafter_preview_address_spec.routeCode` runs the Rust function `crate::model_drafter_preview_address`: `teloxide_utf16_verification.model_drafter_preview_address.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
+def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @drafter_preview_address_spec.routeCode := @drafter_preview_address_spec.routeCode
+
+@[csimp] theorem teloxide_utf16_verification.model_drafter_preview_address.csimp : @drafter_preview_address_spec.routeCode = @teloxide_utf16_verification.model_drafter_preview_address.impl := rfl

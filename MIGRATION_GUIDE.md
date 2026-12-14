@@ -13,6 +13,16 @@ match `ChatAction`, with the same handling you use for other action values if
 your application does not distinguish it. Existing variants keep their wire
 names. See [#296](https://github.com/Mar2ianen/teloxide-fork/pull/296).
 
+### teloxide — addressing ordinary Drafter previews
+
+Status and edit-in-place backends use ordinary edit/delete requests for
+temporary messages. Their preview configuration now rejects business and
+ephemeral routing, including legacy receiver or callback fields. If only
+the final send needs different routing, give the status backend ordinary
+`preview_send_options` and specify the remaining fields in
+`final_send_options`. Native draft backends keep their separate draft and
+final-send options. See [#760](https://github.com/Mar2ianen/teloxide-fork/pull/760).
+
 ### teloxide — command headers and renderer equality
 
 - Send a non-empty command and at most one non-empty `@botname` suffix.

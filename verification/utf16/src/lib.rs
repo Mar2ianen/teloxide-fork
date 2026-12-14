@@ -883,3 +883,35 @@ pub fn model_outbound_retire_lane(pending_empty: bool, active_permits: usize) ->
 pub fn model_outbound_retire_window(remaining_debits: usize) -> bool {
     outbound_scheduler_policy::retire_window(remaining_debits)
 }
+
+#[path = "drafter_preview_address_policy.rs"]
+mod drafter_preview_address_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterPreviewAddress"])]
+    pub mod drafter_preview_address_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def routeCode (business modern receiver callback : Bool) : U8 :=
+      match Teloxide.DrafterPreviewAddress.route business [modern, receiver, callback] with
+      | .ordinary => 0#u8
+      | .business => 1#u8
+      | .ephemeral => 2#u8
+    "#
+}
+
+#[lean_rust::model(refines = drafter_preview_address_spec::route_code)]
+pub fn model_drafter_preview_address(
+    business: bool,
+    modern: bool,
+    receiver: bool,
+    callback: bool,
+) -> u8 {
+    use drafter_preview_address_policy::{classify_preview_address, PreviewAddress};
+    match classify_preview_address(business, modern, receiver, callback) {
+        PreviewAddress::Ordinary => 0,
+        PreviewAddress::Business => 1,
+        PreviewAddress::Ephemeral => 2,
+    }
+}

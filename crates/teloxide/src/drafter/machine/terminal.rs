@@ -37,7 +37,11 @@ where
             }
         };
         let mut payload_invalid = false;
-        let mut failure_disposition: Option<DrafterErrorDisposition> = None;
+        // Retry-history disposition only: the final outcome carries its
+        // own disposition in the variant (#263). This remembers the last
+        // classified failure across retries for the permit-wait deadline
+        // delivery computation and the finish FinalError event.
+        let mut last_failure_disposition: Option<DrafterErrorDisposition> = None;
         let operation_deadline = Instant::now() + self.config.terminal_timeout;
         let mut retry_not_before = None;
         let mut retry_count = 0;
@@ -63,20 +67,20 @@ where
                     break TerminalOutcome::RateLimiter(error);
                 }
                 TerminalWait::Deadline => {
-                    let delivery =
-                        failure_disposition.map_or(DeliveryCertainty::NotAttempted, |d| d.delivery);
+                    let delivery = last_failure_disposition
+                        .map_or(DeliveryCertainty::NotAttempted, |d| d.delivery);
                     let disposition =
                         DrafterErrorDisposition { class: DrafterErrorClass::Ambiguous, delivery };
-                    failure_disposition = Some(disposition);
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
                         Some(DrafterOperation::SegmentCommit),
                         disposition,
                     );
-                    break TerminalOutcome::Synthetic(TerminalFailure::Deadline(
-                        disposition.delivery,
-                    ));
+                    break TerminalOutcome::Synthetic {
+                        failure: TerminalFailure::Deadline(disposition.delivery),
+                        disposition,
+                    };
                 }
                 TerminalWait::Cancelled => {
                     self.record(
@@ -145,14 +149,16 @@ where
                             class: DrafterErrorClass::Ambiguous,
                             delivery: DeliveryCertainty::Unknown,
                         };
-                        failure_disposition = Some(disposition);
                         self.record_error(
                             DrafterEventKind::BackendTimeout,
                             None,
                             Some(DrafterOperation::SegmentCommit),
                             disposition,
                         );
-                        break TerminalOutcome::Synthetic(TerminalFailure::RequestTimeout);
+                        break TerminalOutcome::Synthetic {
+                            failure: TerminalFailure::RequestTimeout,
+                            disposition,
+                        };
                     }
                     let disposition = self
                         .backend
@@ -166,7 +172,7 @@ where
                         _ => DrafterPermitCompletion::Failed,
                     };
                     complete_optional_permit(&self.limiter, &mut permit, completion).await;
-                    failure_disposition = Some(disposition);
+                    last_failure_disposition = Some(disposition);
                     if let DrafterErrorClass::RetryAfter { delay, scope: _scope } =
                         disposition.class
                     {
@@ -181,7 +187,7 @@ where
                                 None,
                                 Some(DrafterOperation::SegmentCommit),
                             );
-                            break TerminalOutcome::Backend(error);
+                            break TerminalOutcome::Backend { error, disposition };
                         }
                         retry_count += 1;
                         retry_not_before = Some(Instant::now() + delay);
@@ -189,7 +195,7 @@ where
                     }
                     payload_invalid =
                         matches!(disposition.class, DrafterErrorClass::InvalidPayload);
-                    break TerminalOutcome::Backend(error);
+                    break TerminalOutcome::Backend { error, disposition };
                 }
                 TerminalCall::RequestTimeout => {
                     complete_optional_permit(
@@ -202,14 +208,16 @@ where
                         class: DrafterErrorClass::Ambiguous,
                         delivery: DeliveryCertainty::Unknown,
                     };
-                    failure_disposition = Some(disposition);
                     self.record_error(
                         DrafterEventKind::BackendTimeout,
                         None,
                         Some(DrafterOperation::SegmentCommit),
-                        failure_disposition.expect("timeout disposition"),
+                        disposition,
                     );
-                    break TerminalOutcome::Synthetic(TerminalFailure::RequestTimeout);
+                    break TerminalOutcome::Synthetic {
+                        failure: TerminalFailure::RequestTimeout,
+                        disposition,
+                    };
                 }
                 TerminalCall::Deadline => {
                     complete_optional_permit(
@@ -222,16 +230,16 @@ where
                         class: DrafterErrorClass::Ambiguous,
                         delivery: DeliveryCertainty::Unknown,
                     };
-                    failure_disposition = Some(disposition);
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
                         Some(DrafterOperation::SegmentCommit),
                         disposition,
                     );
-                    break TerminalOutcome::Synthetic(TerminalFailure::Deadline(
-                        DeliveryCertainty::Unknown,
-                    ));
+                    break TerminalOutcome::Synthetic {
+                        failure: TerminalFailure::Deadline(DeliveryCertainty::Unknown),
+                        disposition,
+                    };
                 }
                 TerminalCall::Cancelled => {
                     self.record(
@@ -243,7 +251,7 @@ where
                 }
             }
         };
-        let cleanup_delivery = terminal_delivery_certainty(&result, failure_disposition.as_ref());
+        let cleanup_delivery = terminal_delivery_certainty(&result);
         let should_cleanup = matches!(
             cleanup_delivery,
             Some(DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected)
@@ -352,9 +360,7 @@ where
                 let _ = reply.send(Err(DraftCommitError::RateLimiter(error)));
                 false
             }
-            TerminalOutcome::Backend(error) => {
-                let disposition = failure_disposition
-                    .expect("non-retry segment commit errors have a disposition");
+            TerminalOutcome::Backend { error, disposition } => {
                 self.record_error(
                     DrafterEventKind::SegmentCommitError,
                     None,
@@ -371,9 +377,7 @@ where
                 }));
                 payload_invalid
             }
-            TerminalOutcome::Synthetic(failure) => {
-                let disposition = failure_disposition
-                    .expect("synthetic segment commit errors have a disposition");
+            TerminalOutcome::Synthetic { failure, disposition } => {
                 self.record_error(
                     DrafterEventKind::SegmentCommitError,
                     None,
@@ -414,7 +418,11 @@ where
                 return false;
             }
         };
-        let mut failure_disposition: Option<DrafterErrorDisposition> = None;
+        // Retry-history disposition only: the final outcome carries its
+        // own disposition in the variant (#263). This remembers the last
+        // classified failure across retries for the permit-wait deadline
+        // delivery computation and the finish FinalError event.
+        let mut last_failure_disposition: Option<DrafterErrorDisposition> = None;
         let operation_deadline = Instant::now() + self.config.terminal_timeout;
         let mut retry_not_before = None;
         let mut retry_count = 0;
@@ -440,20 +448,20 @@ where
                     break TerminalOutcome::RateLimiter(error);
                 }
                 TerminalWait::Deadline => {
-                    let delivery =
-                        failure_disposition.map_or(DeliveryCertainty::NotAttempted, |d| d.delivery);
+                    let delivery = last_failure_disposition
+                        .map_or(DeliveryCertainty::NotAttempted, |d| d.delivery);
                     let disposition =
                         DrafterErrorDisposition { class: DrafterErrorClass::Ambiguous, delivery };
-                    failure_disposition = Some(disposition);
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
                         Some(DrafterOperation::Final),
                         disposition,
                     );
-                    break TerminalOutcome::Synthetic(TerminalFailure::Deadline(
-                        disposition.delivery,
-                    ));
+                    break TerminalOutcome::Synthetic {
+                        failure: TerminalFailure::Deadline(disposition.delivery),
+                        disposition,
+                    };
                 }
                 TerminalWait::Cancelled => {
                     self.record(
@@ -522,14 +530,16 @@ where
                             class: DrafterErrorClass::Ambiguous,
                             delivery: DeliveryCertainty::Unknown,
                         };
-                        failure_disposition = Some(disposition);
                         self.record_error(
                             DrafterEventKind::BackendTimeout,
                             None,
                             Some(DrafterOperation::Final),
                             disposition,
                         );
-                        break TerminalOutcome::Synthetic(TerminalFailure::RequestTimeout);
+                        break TerminalOutcome::Synthetic {
+                            failure: TerminalFailure::RequestTimeout,
+                            disposition,
+                        };
                     }
                     let disposition = self
                         .backend
@@ -543,7 +553,7 @@ where
                         _ => DrafterPermitCompletion::Failed,
                     };
                     complete_optional_permit(&self.limiter, &mut permit, completion).await;
-                    failure_disposition = Some(disposition);
+                    last_failure_disposition = Some(disposition);
                     if let DrafterErrorClass::RetryAfter { delay, scope: _scope } =
                         disposition.class
                     {
@@ -558,13 +568,13 @@ where
                                 None,
                                 Some(DrafterOperation::Final),
                             );
-                            break TerminalOutcome::Backend(error);
+                            break TerminalOutcome::Backend { error, disposition };
                         }
                         retry_count += 1;
                         retry_not_before = Some(Instant::now() + delay);
                         continue;
                     }
-                    break TerminalOutcome::Backend(error);
+                    break TerminalOutcome::Backend { error, disposition };
                 }
                 TerminalCall::RequestTimeout => {
                     complete_optional_permit(
@@ -573,17 +583,20 @@ where
                         DrafterPermitCompletion::Failed,
                     )
                     .await;
-                    failure_disposition = Some(DrafterErrorDisposition {
+                    let disposition = DrafterErrorDisposition {
                         class: DrafterErrorClass::Ambiguous,
                         delivery: DeliveryCertainty::Unknown,
-                    });
+                    };
                     self.record_error(
                         DrafterEventKind::BackendTimeout,
                         None,
                         Some(DrafterOperation::Final),
-                        failure_disposition.expect("timeout disposition"),
+                        disposition,
                     );
-                    break TerminalOutcome::Synthetic(TerminalFailure::RequestTimeout);
+                    break TerminalOutcome::Synthetic {
+                        failure: TerminalFailure::RequestTimeout,
+                        disposition,
+                    };
                 }
                 TerminalCall::Deadline => {
                     complete_optional_permit(
@@ -596,16 +609,16 @@ where
                         class: DrafterErrorClass::Ambiguous,
                         delivery: DeliveryCertainty::Unknown,
                     };
-                    failure_disposition = Some(disposition);
                     self.record_error(
                         DrafterEventKind::OperationDeadlineExceeded,
                         None,
                         Some(DrafterOperation::Final),
                         disposition,
                     );
-                    break TerminalOutcome::Synthetic(TerminalFailure::Deadline(
-                        DeliveryCertainty::Unknown,
-                    ));
+                    break TerminalOutcome::Synthetic {
+                        failure: TerminalFailure::Deadline(DeliveryCertainty::Unknown),
+                        disposition,
+                    };
                 }
                 TerminalCall::Cancelled => {
                     self.record(
@@ -617,7 +630,7 @@ where
                 }
             }
         };
-        let cleanup_delivery = terminal_delivery_certainty(&result, failure_disposition.as_ref());
+        let cleanup_delivery = terminal_delivery_certainty(&result);
         let (failed_delivery_cleanup, cleanup_timed_out) = if matches!(
             cleanup_delivery,
             Some(DeliveryCertainty::NotAttempted | DeliveryCertainty::Rejected)
@@ -701,7 +714,7 @@ where
         }
         if matches!(&result, TerminalOutcome::Success(_)) {
             self.record(DrafterEventKind::FinalSuccess, None, Some(DrafterOperation::Final));
-        } else if let Some(disposition) = failure_disposition {
+        } else if let Some(disposition) = result.disposition().or(last_failure_disposition) {
             self.record_error(
                 DrafterEventKind::FinalError,
                 None,
@@ -715,19 +728,17 @@ where
         let result = match result {
             TerminalOutcome::Success(output) => Ok(output),
             TerminalOutcome::RateLimiter(error) => Err(DraftFinishError::RateLimiter(error)),
-            TerminalOutcome::Backend(source) => {
-                let disposition =
-                    failure_disposition.expect("backend final errors have a disposition");
+            TerminalOutcome::Backend { error: source, disposition } => {
                 Err(DraftFinishError::Backend {
                     source,
                     class: disposition.class,
                     delivery: disposition.delivery,
                 })
             }
-            TerminalOutcome::Synthetic(TerminalFailure::RequestTimeout) => {
+            TerminalOutcome::Synthetic { failure: TerminalFailure::RequestTimeout, .. } => {
                 Err(DraftFinishError::RequestTimeout { delivery: DeliveryCertainty::Unknown })
             }
-            TerminalOutcome::Synthetic(TerminalFailure::Deadline(delivery)) => {
+            TerminalOutcome::Synthetic { failure: TerminalFailure::Deadline(delivery), .. } => {
                 Err(DraftFinishError::DeadlineExceeded { delivery })
             }
         };

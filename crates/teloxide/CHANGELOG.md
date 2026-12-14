@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- Drafter terminal outcomes carry their failure disposition in the outcome type; behavior is unchanged.
+- Outbound aging preserves the complete quantum and checks promotion wake-up arithmetic instead of truncating large durations.
 
 - Redis dialogue deletion uses one typed `DEL` instead of wrapping it in
   a transaction; deleting a missing dialogue still returns `DialogueNotFound`.

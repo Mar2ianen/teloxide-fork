@@ -469,10 +469,12 @@ impl KvStorage for PgTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let row =
@@ -487,8 +489,10 @@ impl KvStorage for PgTx {
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
@@ -507,10 +511,12 @@ impl KvStorage for PgTx {
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
@@ -531,11 +537,13 @@ impl VersionedStorage for PgTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let row = sqlx::query(
@@ -570,8 +578,10 @@ impl VersionedStorage for PgTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             // Bounded retry: a concurrent tombstone between the insert
@@ -621,11 +631,13 @@ impl VersionedStorage for PgTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
@@ -670,11 +682,13 @@ impl VersionedStorage for PgTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
@@ -722,8 +736,10 @@ impl LeaseStorage for PgTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let deadline = deadline_unix_ms(ttl)?;
@@ -756,9 +772,11 @@ impl LeaseStorage for PgTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let lease = lease.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let deadline = deadline_unix_ms(ttl)?;
@@ -779,9 +797,11 @@ impl LeaseStorage for PgTx {
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let lease = lease.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let updated = sqlx::query(

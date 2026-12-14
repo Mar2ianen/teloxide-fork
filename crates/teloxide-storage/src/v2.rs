@@ -130,6 +130,38 @@ impl<DB: sqlx::Database> Clone for TxState<DB> {
     }
 }
 
+/// Weak operation handle (audit F8): operation futures capture this
+/// instead of a strong `TxState` clone, so dropping the transaction
+/// owner releases the native transaction (and its pool connection)
+/// even while unpolled escaped futures still exist. Upgrade happens
+/// at poll time; an upgrade failure means the owner is gone and the
+/// operation fails typed instead of keeping the transaction alive.
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls"
+))]
+pub(crate) struct TxWeak<DB: sqlx::Database> {
+    inner: std::sync::Weak<tokio::sync::Mutex<Option<sqlx::Transaction<'static, DB>>>>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+}
+
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls"
+))]
+impl<DB: sqlx::Database> TxWeak<DB> {
+    /// Upgrades to a strong state handle at poll time. `None` means
+    /// the owner (and every strong handle) is gone: the transaction
+    /// has been dropped and its connection released.
+    pub fn upgrade(&self) -> Option<TxState<DB>> {
+        self.inner.upgrade().map(|inner| TxState { inner, closed: self.closed.clone() })
+    }
+}
+
 #[cfg(any(
     feature = "sqlite-storage-nativetls",
     feature = "sqlite-storage-rustls",
@@ -147,6 +179,14 @@ impl<DB: sqlx::Database> TxState<DB> {
     /// Closes admission of new operations (owner Drop / commit / rollback).
     pub fn close(&self) {
         self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Weak handle for operation futures: capturing this instead of a
+    /// strong clone lets the transaction (and its pool connection)
+    /// actually drop when the owner drops, even if unpolled futures
+    /// still exist (audit F8).
+    pub fn downgrade(&self) -> TxWeak<DB> {
+        TxWeak { inner: Arc::downgrade(&self.inner), closed: self.closed.clone() }
     }
 
     /// Locks the state and requires an active transaction.
@@ -1027,10 +1067,13 @@ impl KvStorage for InMemTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let key = key.clone();
         Box::pin(async move {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1040,9 +1083,12 @@ impl KvStorage for InMemTx {
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         Box::pin(async move {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1053,10 +1099,13 @@ impl KvStorage for InMemTx {
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let key = key.clone();
         Box::pin(async move {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1071,11 +1120,14 @@ impl VersionedStorage for InMemTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1089,10 +1141,13 @@ impl VersionedStorage for InMemTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         Box::pin(async move {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1107,11 +1162,14 @@ impl VersionedStorage for InMemTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1125,11 +1183,14 @@ impl VersionedStorage for InMemTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1151,11 +1212,14 @@ impl LeaseStorage for InMemTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let next_fencing = Arc::clone(&self.inner.next_fencing);
         in_mem_lease_operation(move || {
             let _ = validate_instant_ttl(ttl)?;
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1169,11 +1233,14 @@ impl LeaseStorage for InMemTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
             let _ = validate_instant_ttl(ttl)?;
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -1183,10 +1250,13 @@ impl LeaseStorage for InMemTx {
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
+            let snapshot = snapshot
+                .upgrade()
+                .ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut state = snapshot.lock().unwrap();
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));

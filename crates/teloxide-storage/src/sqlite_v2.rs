@@ -506,10 +506,12 @@ impl KvStorage for SqliteTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let row =
@@ -524,8 +526,10 @@ impl KvStorage for SqliteTx {
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
@@ -544,10 +548,12 @@ impl KvStorage for SqliteTx {
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
@@ -568,11 +574,13 @@ impl VersionedStorage for SqliteTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let row = sqlx::query(
@@ -607,9 +615,12 @@ impl VersionedStorage for SqliteTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         Box::pin(async move {
             for _ in 0..4 {
+                let state = state
+                    .upgrade()
+                    .ok_or(StorageError::Unsupported("transaction already finished"))?;
                 let mut guard = state.lock_active().await?;
                 let tx = guard.as_mut().expect("lock_active checked");
                 let inserted = sqlx::query(
@@ -655,11 +666,13 @@ impl VersionedStorage for SqliteTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
@@ -704,11 +717,13 @@ impl VersionedStorage for SqliteTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
@@ -756,8 +771,10 @@ impl LeaseStorage for SqliteTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let deadline = deadline_unix_ms(ttl)?;
@@ -790,9 +807,11 @@ impl LeaseStorage for SqliteTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let lease = lease.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let deadline = deadline_unix_ms(ttl)?;
@@ -813,9 +832,11 @@ impl LeaseStorage for SqliteTx {
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let state = self.state.clone();
+        let state = self.state.downgrade();
         let lease = lease.clone();
         Box::pin(async move {
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let updated = sqlx::query(
@@ -1111,6 +1132,34 @@ mod tests {
             .expect("begin after cancelled commit must recover pool")
             .unwrap();
         tx.rollback().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_dropped_owner_releases_connection_despite_retained_op() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-drop-retained-resource");
+        let storage = open_pool1(&path).await;
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        let pending = tx.put(k.clone(), b"escaped".to_vec());
+        drop(tx);
+
+        // F8 resource invariant: the unpolled retained future holds
+        // only a Weak handle, so the pool-1 connection is already
+        // released — a new transaction begins BEFORE the retained op
+        // is polled or dropped.
+        let tx2 = tokio::time::timeout(Duration::from_secs(2), storage.begin())
+            .await
+            .expect("begin must succeed while retained op is still alive")
+            .unwrap();
+        tx2.rollback().await.unwrap();
+
+        assert!(pending.await.is_err(), "retained op after owner drop must fail typed");
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
         drop(storage);
         let _ = std::fs::remove_file(&path);

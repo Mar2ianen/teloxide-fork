@@ -636,11 +636,13 @@ impl KvStorage for TursoTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -666,9 +668,11 @@ impl KvStorage for TursoTx {
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -686,11 +690,13 @@ impl KvStorage for TursoTx {
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -711,12 +717,14 @@ impl VersionedStorage for TursoTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -742,9 +750,11 @@ impl VersionedStorage for TursoTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -784,12 +794,14 @@ impl VersionedStorage for TursoTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -821,12 +833,14 @@ impl VersionedStorage for TursoTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -862,9 +876,11 @@ impl LeaseStorage for TursoTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -899,10 +915,12 @@ impl LeaseStorage for TursoTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));
@@ -927,10 +945,12 @@ impl LeaseStorage for TursoTx {
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
         let lease = lease.clone();
         Box::pin(async move {
+            let conn =
+                conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
             let conn = conn.lock().await;
             if finished.load(Ordering::SeqCst) {
                 return Err(StorageError::Unsupported("transaction already finished"));

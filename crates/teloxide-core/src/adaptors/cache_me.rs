@@ -7,6 +7,7 @@ use std::{
 use futures::{
     future,
     future::{ok, Ready},
+    lock::{Mutex, OwnedMutexGuard, OwnedMutexLockFuture},
     task::{Context, Poll},
     Future,
 };
@@ -23,10 +24,28 @@ mod policy;
 
 use policy::{drop_disposition, invalidates_cache, MutationDisposition};
 
+#[derive(Debug)]
+struct Generation<T> {
+    ready: OnceCell<T>,
+    initializer: Arc<Mutex<()>>,
+}
+
+impl<T> Generation<T> {
+    fn new() -> Self {
+        Self { ready: OnceCell::new(), initializer: Arc::new(Mutex::new(())) }
+    }
+
+    fn get(&self) -> Option<&T> {
+        self.ready.get()
+    }
+}
+
 /// `get_me` cache.
 ///
 /// Bot's user is hardly ever changed, so sometimes it's reasonable to cache
-/// response from `get_me` method.
+/// response from `get_me` method. Concurrent cold requests share one successful
+/// fetch per cache generation. A failed or cancelled fetch leaves the cache
+/// empty.
 ///
 /// Self-mutating methods invalidate the cache on every outcome that does not
 /// definitively answer whether the mutation was applied — and on every error
@@ -38,7 +57,7 @@ use policy::{drop_disposition, invalidates_cache, MutationDisposition};
 #[derive(Clone, Debug)]
 pub struct CacheMe<B> {
     bot: B,
-    me: Arc<RwLock<Arc<OnceCell<Me>>>>,
+    me: Arc<RwLock<Arc<Generation<Me>>>>,
 }
 
 impl<B> CacheMe<B> {
@@ -48,7 +67,7 @@ impl<B> CacheMe<B> {
     ///
     /// [`RequesterExt::cache_me`]: crate::requests::RequesterExt::cache_me
     pub fn new(bot: B) -> CacheMe<B> {
-        Self { bot, me: Arc::new(RwLock::new(Arc::new(OnceCell::new()))) }
+        Self { bot, me: Arc::new(RwLock::new(Arc::new(Generation::new()))) }
     }
 
     /// Allows to access inner bot
@@ -70,7 +89,7 @@ impl<B> CacheMe<B> {
     pub fn clear(&self) -> Option<Me> {
         let mut current = self.me.write().unwrap();
         let previous = current.get().cloned();
-        *current = Arc::new(OnceCell::new());
+        *current = Arc::new(Generation::new());
         previous
     }
 }
@@ -325,7 +344,7 @@ download_forward! {
 }
 
 #[must_use = "Requests are lazy and do nothing unless sent"]
-pub struct CachedMeRequest<R: Request<Payload = GetMe>>(R, Arc<RwLock<Arc<OnceCell<Me>>>>, GetMe);
+pub struct CachedMeRequest<R: Request<Payload = GetMe>>(R, Arc<RwLock<Arc<Generation<Me>>>>, GetMe);
 
 impl<R> Request for CachedMeRequest<R>
 where
@@ -341,7 +360,7 @@ where
         let cell = self.1.read().unwrap().clone();
         let fut = match cell.get() {
             Some(me) => future::Either::Left(ok(me.clone())),
-            None => future::Either::Right(Init(self.0.send(), cell)),
+            None => future::Either::Right(Init::new(self.0.send(), cell)),
         };
         Send(fut)
     }
@@ -350,7 +369,7 @@ where
         let cell = self.1.read().unwrap().clone();
         let fut = match cell.get() {
             Some(me) => future::Either::Left(ok(me.clone())),
-            None => future::Either::Right(Init(self.0.send_ref(), cell)),
+            None => future::Either::Right(Init::new(self.0.send_ref(), cell)),
         };
         SendRef(fut)
     }
@@ -396,7 +415,7 @@ impl<R: Request<Payload = GetMe>> IntoFuture for CachedMeRequest<R> {
 /// The adaptor cannot observe such late completions, so freshness after a
 /// cancelled mutation is best-effort, not guaranteed.
 #[must_use = "Requests are lazy and do nothing unless sent"]
-pub struct InvalidateMeRequest<R: Request>(R, Arc<RwLock<Arc<OnceCell<Me>>>>);
+pub struct InvalidateMeRequest<R: Request>(R, Arc<RwLock<Arc<Generation<Me>>>>);
 
 impl<R> Request for InvalidateMeRequest<R>
 where
@@ -448,7 +467,7 @@ where
 pub struct InvalidateOnSuccess<F> {
     #[pin]
     inner: F,
-    cache: Arc<RwLock<Arc<OnceCell<Me>>>>,
+    cache: Arc<RwLock<Arc<Generation<Me>>>>,
     // Plain bools, not Cell<bool>: Cell is not Sync, which would remove Sync
     // from this publicly named future where the inner future was Sync. The
     // fields are only accessed through the pin projection, which yields
@@ -493,8 +512,8 @@ where
 }
 
 /// Replaces the shared cache generation, dropping all cached responses.
-fn swap_generation(cache: &RwLock<Arc<OnceCell<Me>>>) {
-    *cache.write().unwrap() = Arc::new(OnceCell::new());
+fn swap_generation(cache: &RwLock<Arc<Generation<Me>>>) {
+    *cache.write().unwrap() = Arc::new(Generation::new());
 }
 
 #[pin_project::pinned_drop]
@@ -560,16 +579,85 @@ impl<R: Request<Payload = GetMe>> Future for SendRef<R> {
 }
 
 #[pin_project::pin_project]
-struct Init<F, T>(#[pin] F, Arc<OnceCell<T>>);
+struct Init<F, T> {
+    // Drop the transport future before releasing the initializer slot.
+    #[pin]
+    request: F,
+    generation: Arc<Generation<T>>,
+    waiting: Option<OwnedMutexLockFuture<()>>,
+    leader: Option<OwnedMutexGuard<()>>,
+}
+
+impl<F, T> Init<F, T> {
+    fn new(request: F, generation: Arc<Generation<T>>) -> Self {
+        let waiting = Some(Arc::clone(&generation.initializer).lock_owned());
+        Self { request, generation, waiting, leader: None }
+    }
+}
 
 impl<F: Future<Output = Result<T, E>>, T: Clone, E> Future for Init<F, T> {
     type Output = Result<T, E>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.project();
-        match this.0.poll(cx) {
-            Poll::Ready(Ok(ok)) => Poll::Ready(Ok(this.1.get_or_init(|| ok).clone())),
-            poll @ Poll::Ready(_) | poll @ Poll::Pending => poll,
+        if let Some(value) = this.generation.get() {
+            // Cancel our queued lock attempt on the cached fast path.
+            *this.waiting = None;
+            return Poll::Ready(Ok(value.clone()));
         }
+        if this.leader.is_none() {
+            let waiting = this.waiting.as_mut().expect("polled after completion");
+            let guard = std::task::ready!(Pin::new(waiting).poll(cx));
+            *this.waiting = None;
+            // A previous leader may have completed while we were queued.
+            if let Some(value) = this.generation.get() {
+                drop(guard);
+                return Poll::Ready(Ok(value.clone()));
+            }
+            *this.leader = Some(guard);
+        }
+        let result = std::task::ready!(this.request.poll(cx))
+            .map(|ok| this.generation.ready.get_or_init(|| ok).clone());
+        // On error the cell remains empty. Dropping the active future also
+        // returns the slot by RAII, so another waiter can run its own fetch.
+        *this.leader = None;
+        Poll::Ready(result)
+    }
+}
+
+#[cfg(test)]
+mod single_flight_tests {
+    use super::*;
+
+    #[test]
+    fn cancel_releases_generation_before_waiter_polls_its_transport() {
+        use std::{
+            cell::Cell,
+            future::{pending, poll_fn},
+        };
+        let generation = Arc::new(Generation::new());
+        let mut leader = Box::pin(Init::new(pending::<Result<u8, ()>>(), Arc::clone(&generation)));
+        let polls = Cell::new(0);
+        let mut waiter = Box::pin(Init::new(
+            poll_fn(|_| {
+                polls.set(polls.get() + 1);
+                Poll::Ready(Ok::<_, ()>(7))
+            }),
+            Arc::clone(&generation),
+        ));
+        let mut context = Context::from_waker(std::task::Waker::noop());
+        assert!(leader.as_mut().poll(&mut context).is_pending());
+        assert!(waiter.as_mut().poll(&mut context).is_pending());
+        assert_eq!(polls.get(), 0);
+        drop(leader);
+        assert_eq!(waiter.as_mut().poll(&mut context), Poll::Ready(Ok(7)));
+        assert_eq!(polls.get(), 1);
+        assert_eq!(generation.get(), Some(&7));
+    }
+
+    #[test]
+    fn cold_future_preserves_sync_when_transport_is_sync() {
+        fn assert_sync<T: Sync>() {}
+        assert_sync::<Init<std::future::Ready<Result<u8, ()>>, u8>>();
     }
 }

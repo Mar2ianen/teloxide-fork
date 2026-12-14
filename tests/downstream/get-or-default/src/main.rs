@@ -2,8 +2,9 @@
 //!
 //! This crate stands outside the workspace and consumes `teloxide` through
 //! path dependencies the way an external application would. It checks both
-//! that a non-`Clone` state still compiles and that the released two-default
-//! behavior for a cloneable state remains unchanged, even when the opt-in
+//! that a non-`Clone` state still compiles and that `get_or_default`
+//! returns the value it stored (audit B5-D10 intentional semantic change:
+//! one `Default` construction, returned == stored), even when the opt-in
 //! atomic API is enabled.
 
 use std::{
@@ -82,11 +83,14 @@ async fn main() {
     let storage: Arc<InMemStorage<Visits>> = InMemStorage::new();
     let dialogue = dialogue::Dialogue::new(storage, ChatId(2));
 
-    // Preserve the released behavior: the first default is stored; the
-    // separately constructed second default is returned.
+    // Audit B5-D10 behavior change (accepted breaking semantics): the
+    // stored default is read back and returned, so exactly one Default
+    // is constructed and returned == stored even when Default is
+    // nondeterministic. The D: Default bound is unchanged (the
+    // non-Clone LegacyState compile check above still applies).
     let returned = dialogue.get_or_default().await.expect("in-memory storage cannot fail");
-    assert_eq!(DEFAULT_CALLS.load(Ordering::SeqCst), 2);
-    assert_eq!(returned, Visits { count: 2 });
+    assert_eq!(DEFAULT_CALLS.load(Ordering::SeqCst), 1);
+    assert_eq!(returned, Visits { count: 1 });
     assert_eq!(
         dialogue.get().await.expect("in-memory storage cannot fail"),
         Some(Visits { count: 1 }),
@@ -96,7 +100,7 @@ async fn main() {
     dialogue.update(Visits { count: 7 }).await.expect("in-memory storage cannot fail");
     let existing = dialogue.get_or_default().await.expect("in-memory storage cannot fail");
     assert_eq!(existing, Visits { count: 7 });
-    assert_eq!(DEFAULT_CALLS.load(Ordering::SeqCst), 2);
+    assert_eq!(DEFAULT_CALLS.load(Ordering::SeqCst), 1);
 
     #[cfg(feature = "atomic-contract")]
     check_atomic_contract().await;

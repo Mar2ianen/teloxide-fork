@@ -150,6 +150,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Release admitted shutdown waiters if the dispatch future is cancelled,
   without reporting that the workers drained (#208).
+- [**BC**] `Dialogue::get_or_default` now returns the value it actually
+  stored (single `Default` construction + read-back) instead of a
+  separately constructed second default; with a nondeterministic
+  `Default` the returned value changes to match storage. The
+  `D: Default`-only bound (non-`Clone` states) is unchanged (audit
+  B5-D10; downstream fixture updated).
 - Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
 - Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
 - Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.

@@ -69,6 +69,50 @@ Until then, B3-D01/B3R-08/B3-D02 entries are marked
 **reverify-on-next** in `defects.md`; their branch-local fixes remain
 on this branch as evidence, not as merge-ready changes.
 
+## Post-merge addendum (2026-12-14, maintainer reconciliation plan)
+
+Executed per maintainer decision on PR #778:
+
+- `origin/next` (`1908a62c`, incl. #782) merged into this branch
+  without history rewrite (merge `f323b794`). `scheduler.rs`
+  production taken from `next` wholesale (verified byte-identical
+  by independent review); dispatcher auto-merged (next's
+  cancelled-cycle guard + branch B5-D05/D06/D10/D12 fixes coexist;
+  dialogue readback preserved).
+- Branch-only oracles ported onto the canonical scheduler
+  (commit `a4e18d05`): safety/liveness full-alphabet replay, wide
+  randomized liveness, retry-after pin, refund priority trace —
+  all pass unchanged. The three B3R-08 refund reproducers
+  **failed on next** (dead/absent-owner reservations stranded the
+  parked queue after refund); fixed on the new base via
+  `recompute_ownerless_reservation_after_refund` (live-head
+  `earliest_for`, absent idle-removed set = now). Scheduler suite
+  127/127 + 2 ignored; disable-mutant fails exactly those 3.
+  B3-D01 verified-on-next, B3-D02 closed by #780 in the registry.
+- Lean boundary for the recompute: the pinned formal gate covers
+  the extracted UTF-16/config-limits policies; scheduler
+  refund/liveness transitions are effectful state-machine
+  behavior outside that extraction boundary — evidence is the
+  executable safety/liveness oracles + regression pins above, no
+  Lean proof claimed for this transition (reviewer note).
+- Integrated-tree verification on `a4e18d05`+: `cargo fmt --check`
+  PASS; workspace clippy `--all-features -D warnings` PASS;
+  `cargo test --workspace --lib --bins` PASS (exit 0);
+  `cargo test --workspace --features "full nightly" --tests`
+  PASS (exit 0, incl. all-features polling compile — plan item 9
+  was already fixed in `c359ca9d`); full pinned formal gate
+  sequence PASS locally (extract/check 45 obligations proved,
+  axioms standard only, config-limits, oracle build +
+  differential, package preflight, gate-restore, negative
+  scenarios; extraction left the tree clean).
+- Tracked follow-ups from the maintainer re-review (not fixed
+  here): B8-D23 downstream (Anatase) store reconciliation
+  verification; B5-D10 atomic `get_or_insert` Storage V2 design;
+  OAuth rotation fault-injection at every persistence boundary +
+  concurrent refresh; schema-level `sensitive` annotations in
+  the new codegen plan for credential fields. Exact-head GitHub
+  CI still reports no checks (NOT RUN) — unaffected by the merge.
+
 ## Dispatcher overlap (Batch D prerequisite)
 
 `ac939902` (in #781) already implements a Drop-guard ending cancelled

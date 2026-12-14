@@ -52,6 +52,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+- Text and rich Drafter backends share status-preview cleanup without changing their API or behavior.
+- Outbound candidate-heap compaction ignores cancelled jobs without a candidate entry and resets its trigger on rebuild.
 - Drafter terminal outcomes carry their failure disposition in the outcome type; behavior is unchanged.
 - Outbound aging preserves the complete quantum and checks promotion wake-up arithmetic instead of truncating large durations.
 

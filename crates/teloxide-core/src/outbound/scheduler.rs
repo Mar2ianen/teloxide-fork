@@ -420,8 +420,19 @@ pub(crate) struct SchedulerState {
     class_limits: OutboundClassLimits,
     penalties: HashMap<PenaltyKey, Instant>,
     in_flight: HashMap<JobId, InFlight>,
-    /// Candidate-heap entries whose job/lane is gone; compacted when they
-    /// dominate the heap.
+    /// Trigger counter for candidate-heap compaction (#341): counts
+    /// candidate invalidation events since the last rebuild
+    /// (cancellation of a job with an outstanding entry via
+    /// `had_candidate_entry`, superseded keys dropped at pop). It is
+    /// a heuristic only and must never be used for admission
+    /// decisions. Lane-head cancellations are NOT counted here (their
+    /// orphaned lane entry is accounted in `lane_state.stale` and
+    /// dropped via the lane drain), and compaction resets this counter
+    /// to zero rather than recounting retained-but-obsolete keys of
+    /// live references: counting those could keep the trigger
+    /// condition true after a rebuild and make every enqueue pay a
+    /// full rebuild with no progress (see
+    /// `compact_candidate_heap_if_needed`).
     stale_candidates: usize,
     /// Blocked-heap entries whose job/lane is gone; dropped lazily on pop.
     stale_blocked: usize,
@@ -901,15 +912,18 @@ impl SchedulerState {
     /// reaches the head, and the coalesce entry is removed eagerly because
     /// a stale slot must never be reused.
     ///
-    /// Every structure the job left an entry in accounts the stale entry
-    /// here (never at pop time), so the stale counters stay consistent and
-    /// can be used for compaction. If the job was the owner of a window
+    /// Stale accounting (#341, see `stale_candidates`): a cancelled
+    /// non-lane job with an outstanding candidate entry counts there;
+    /// lane-head cancellations count in `lane_state.stale` instead;
+    /// superseded keys are counted when dropped at pop time. If the job
+    /// was the owner of a window
     /// hold, the hold is released and every parked job is woken
     /// immediately.
     fn remove_waiting(&mut self, job: JobId, now: Instant) {
         let Some(job_struct) = self.jobs.get(&job) else { return };
         let coalesce_key = job_struct.coalesce_key.clone();
         let was_delayed = job_struct.not_before.is_some();
+        let had_candidate_entry = job_struct.in_candidate_heap;
         let lane = job_struct.meta.lane;
         if was_delayed {
             self.stale_delayed += 1;
@@ -976,7 +990,10 @@ impl SchedulerState {
                     }
                 }
             }
-            None if !was_delayed => self.stale_candidates += 1,
+            // Only an outstanding candidate entry can go stale: delayed
+            // (still in the delayed heap), blocked or parked jobs have
+            // none, and counting them would inflate the trigger.
+            None if had_candidate_entry => self.stale_candidates += 1,
             None => {}
         }
     }
@@ -1511,7 +1528,40 @@ impl SchedulerState {
         self.stale_delayed = 0;
     }
 
+    /// Whether a candidate-heap key is still the current key for its
+    /// reference: the job/lane exists, the entry is the represented one,
+    /// and its effective priority/sequence match the freshest keyed
+    /// state. Distinct from mere reference liveness used for retention
+    /// during compaction (#341).
+    #[cfg(test)]
+    fn candidate_key_is_current(&self, key: &CandidateKey) -> bool {
+        match key.reference {
+            CandidateRef::Job(job_id) => self.jobs.get(&job_id).is_some_and(|job| {
+                job.in_candidate_heap
+                    && key.effective >= job.candidate_effective
+                    && job.sequence == key.sequence
+            }),
+            CandidateRef::Lane(lane) => self.lanes.get(&lane).is_some_and(|state| {
+                state.in_candidate_heap
+                    && key.effective >= state.candidate_effective
+                    && state
+                        .pending
+                        .iter()
+                        .find_map(|&(_, id)| self.jobs.get(&id))
+                        .is_some_and(|head| head.sequence == key.sequence)
+            }),
+        }
+    }
+
     /// Rebuilds the candidate heap when stale entries dominate.
+    /// Retention stays liveness-based (preserving heap ordering and
+    /// never discarding the only entry for a live reference); obsolete
+    /// keys of live references are retained and re-keyed lazily at pop.
+    /// The trigger counter resets to zero afterwards: retained obsolete
+    /// keys are deliberately not recounted, because an exact recount
+    /// could keep `stale * 2 > len` true forever when most retained
+    /// keys are obsolete-but-live, defeating compaction amortization
+    /// (every enqueue would rebuild the whole heap).
     fn compact_candidate_heap_if_needed(&mut self) {
         if self.stale_candidates == 0 || self.stale_candidates * 2 <= self.candidates.len() {
             return;
@@ -1528,8 +1578,8 @@ impl SchedulerState {
                 live.push(key);
             }
         }
-        self.candidates = live;
         self.stale_candidates = 0;
+        self.candidates = live;
     }
 
     /// Rebuilds the lane pending sets when stale entries dominate, so that
@@ -5881,5 +5931,96 @@ mod tests {
         // Lane reuse after full drain starts cleanly.
         let g = enqueue(&mut s);
         assert_eq!(jobs(&s.grant_ready(t0)), vec![g]);
+    }
+
+    fn exact_stale_count(s: &SchedulerState) -> usize {
+        s.candidates.iter().filter(|key| !s.candidate_key_is_current(key)).count()
+    }
+
+    #[test]
+    fn cancelling_a_blocked_job_without_candidate_entry_does_not_inflate_stale_counter() {
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let a = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        let b = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        // B cannot be admitted (window full): it sleeps in the blocked
+        // heap with no candidate entry outstanding.
+        assert!(s.grant_ready(t0).is_empty());
+        assert!(s.jobs[&b].in_blocked_heap);
+        assert!(!s.jobs[&b].in_candidate_heap);
+        let before = s.stale_candidates;
+        s.cancel(b, t0);
+        assert_eq!(s.stale_candidates, before, "no candidate entry, no stale candidate");
+    }
+
+    #[test]
+    fn compaction_resets_stale_counter_without_retriggering() {
+        let mut s = scheduler(
+            limits(1),
+            AgingPolicy { quantum: Duration::from_millis(1), max_boost: u8::MAX },
+        );
+        let t0 = base();
+        let a = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        let j = fifo(&mut s, global(OutboundPriority::LOWEST), t0);
+        // Aging promotion pushes a fresh entry for J alongside the
+        // original one; the original is now an obsolete key for a
+        // still-live job. (Driving promotion directly freezes that
+        // moment: a full grant_ready would pop and discard the old
+        // entry in the same pass.)
+        s.promote_aging(t0 + Duration::from_millis(5));
+        assert!(s.jobs.contains_key(&j));
+        assert_eq!(s.candidates.len(), 2);
+        assert_eq!(exact_stale_count(&s), 1);
+        // Pile up cancelled entries so compaction triggers.
+        for _ in 0..3 {
+            let d = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+            s.cancel(d, t0);
+        }
+        assert!(s.stale_candidates * 2 > s.candidates.len());
+        s.compact_candidate_heap_if_needed();
+        // Retention is liveness-based: both of J's entries stay (job is
+        // live), cancelled entries are gone. The trigger counter resets
+        // to zero (retained obsolete keys are not recounted), so an
+        // immediate second compaction is a no-op instead of a rebuild
+        // loop on every enqueue.
+        assert_eq!(s.candidates.len(), 2);
+        assert_eq!(s.stale_candidates, 0);
+        let heap_len = s.candidates.len();
+        s.compact_candidate_heap_if_needed();
+        assert_eq!(s.candidates.len(), heap_len);
+        // And J is still grantable once the window frees: no valid
+        // candidate was discarded by compaction.
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(2))), vec![j]);
+    }
+
+    #[test]
+    fn stale_counter_resets_after_compaction_across_churn() {
+        let mut s = scheduler(
+            limits(100),
+            AgingPolicy { quantum: Duration::from_millis(1), max_boost: u8::MAX },
+        );
+        let t0 = base();
+        let mut pending = Vec::new();
+        for _ in 0..6 {
+            pending.push(fifo(&mut s, global(OutboundPriority::LOWEST), t0));
+        }
+        s.cancel(pending.remove(0), t0);
+        s.cancel(pending.remove(2), t0);
+        // Aging promotion supersedes entries; grant some, block none.
+        let _ = s.grant_ready(t0 + Duration::from_millis(3));
+        for job in pending.drain(..) {
+            // Granted jobs are no longer in the waiting map; cancelling
+            // their ids is a no-op in `remove_waiting`.
+            s.cancel(job, t0);
+        }
+        // Compaction resets the trigger counter (retained obsolete
+        // keys of live jobs are not recounted — see
+        // `compact_candidate_heap_if_needed`).
+        s.stale_candidates = s.candidates.len() + 1; // force the trigger
+        s.compact_candidate_heap_if_needed();
+        assert_eq!(s.stale_candidates, 0);
+        assert!(s.candidates.iter().all(|key| reference_alive(key.reference, &s.jobs, &s.lanes)));
     }
 }

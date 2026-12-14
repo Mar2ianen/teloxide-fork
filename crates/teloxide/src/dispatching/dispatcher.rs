@@ -2028,6 +2028,79 @@ mod tests {
         }
     }
 
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn cancelled_select_termination_await_retains_successor_and_buffer() {
+        // Select-branch variant of the pin above (review coverage
+        // gap): worker dies while the send is pending on a full
+        // channel; cancellation lands in the termination await of
+        // the select's termination arm.
+        #[cfg(feature = "update-queue-limit")]
+        let permits = Arc::new(Semaphore::new(4));
+        let item = |id| UpdateWithPermit {
+            update: update(id),
+            #[cfg(feature = "update-queue-limit")]
+            permit: Some(Arc::clone(&permits).try_acquire_owned().unwrap()),
+        };
+        for keyed in [true, false] {
+            let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let mut dispatcher =
+                Dispatcher::builder(Bot::new("test"), recording_handler(Arc::clone(&seen)))
+                    .worker_queue_size(1)
+                    .build();
+            let key = if keyed {
+                Some((dispatcher.distribution_f)(&update(1)).expect("the fixture has a chat"))
+            } else {
+                None
+            };
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tx.try_send(item(2)).unwrap(); // channel full: u2 buffered
+            let finished_flag = Arc::new(AtomicBool::new(false));
+            let finished_notify = Arc::new(tokio::sync::Notify::new());
+            let worker = Worker {
+                tx,
+                rx: Arc::new(tokio::sync::Mutex::new(rx)),
+                handle: tokio::spawn(std::future::pending()),
+                is_waiting: Arc::new(AtomicBool::new(false)),
+                finished_flag: Arc::clone(&finished_flag),
+                finished_notify: Arc::clone(&finished_notify),
+            };
+            let abort = worker.handle.abort_handle();
+            match key.as_ref() {
+                Some(key) => {
+                    dispatcher.workers.insert(key.clone(), worker);
+                }
+                None => dispatcher.default_worker = Some(worker),
+            }
+            {
+                let pending = dispatcher.try_dispatch_update(key.clone(), item(3));
+                tokio::pin!(pending);
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+                // Worker dies while the send is parked on the full channel.
+                finished_flag.store(true, Ordering::Relaxed);
+                finished_notify.notify_waiters();
+                // Termination arm respawns, then parks on the dead handle.
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+            } // pinned future dropped here, mid-termination-await
+            let retained = match key.as_ref() {
+                Some(key) => dispatcher.workers.contains_key(key),
+                None => dispatcher.default_worker.is_some(),
+            };
+            assert!(
+                retained,
+                "cancellation during select termination await must retain the successor"
+            );
+            abort.abort();
+            assert!(dispatcher.try_dispatch_update(key.clone(), item(3)).await.is_ok());
+            wait_until(|| seen.lock().expect("test mutex is not poisoned").len() == 2).await;
+            assert_eq!(
+                *seen.lock().expect("test mutex is not poisoned"),
+                vec![UpdateId(2), UpdateId(3)],
+                "buffered update must survive dead-worker respawn in order"
+            );
+        }
+    }
+
     #[cfg(feature = "ctrlc_handler")]
     #[tokio::test]
     async fn dispatcher_owns_and_aborts_ctrlc_task() {

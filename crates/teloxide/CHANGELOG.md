@@ -142,6 +142,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Avoid the global in-memory dialogue lock while cloning snapshots; remove keys without leaving empty slots.
+- Preserve nested relative Bot API file paths component by component.
+- Keep absent private chat and optional regular sticker fields absent on re-serialization.
+- Drain idle Dispatcher workers concurrently and cancel owned joins when cleanup is abandoned.
+- Upload replacement stickers as multipart, including local files.
 - Diagnose ambiguous or unreachable command names and ignored attributes at derive time. Configured parsers also run for unit variants.
 - Preserve valid empty split fields while reporting zero arguments for failed whitespace-only input.
 - Reject incomplete multipart map entries with typed errors and preserve completed parts on recoverable serializer errors.

@@ -541,9 +541,10 @@ impl Lease {
 /// transaction (audit hunt D6): the in-tx lease-row increment is
 /// rolled back with the transaction, so the next acquisition would
 /// reissue the identical token and the escaped pre-rollback handle
-/// could renew/release the new holder. The process-global counter
+/// could renew/release the new holder. The per-instance counter
+/// (shared by every handle/transaction from the same opened storage)
 /// lives outside any transaction — drawn values are burned on
-/// rollback, never reissued by this process — and is maxed with the
+/// rollback, never reissued by this instance — and is maxed with the
 /// current row fencing read inside the transaction, which keeps
 /// autocommit draws (row-based) and in-tx draws mutually monotonic
 /// under the write lock / row lock that serializes competing

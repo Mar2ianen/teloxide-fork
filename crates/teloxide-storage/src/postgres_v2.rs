@@ -335,7 +335,7 @@ impl LeaseStorage for PostgresKvStorage {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            // Audit hunt D6: draw fencing from the process-global
+            // Audit hunt D6: draw fencing from the per-instance
             // counter (maxed with the current row value), shared with
             // in-transaction acquisitions, so rolled-back draws are
             // never reissued by this process.
@@ -767,7 +767,7 @@ impl LeaseStorage for PgTx {
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
             // Audit hunt D6: draw fencing maxed with the in-tx row
-            // value; rollback burns the draw (counter is process-global).
+            // value; rollback burns the draw (counter is per-instance).
             let row_fencing: i64 = sqlx::query_scalar(
                 "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = $1 AND key = $2",
             )

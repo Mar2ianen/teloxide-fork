@@ -947,6 +947,21 @@ impl SchedulerState {
                 reservation.stale += 1;
             }
         }
+        // Hunt H5: lane queue entries have no parked_in backlink;
+        // count the entry stale when this was the lane's last live job
+        // so compaction can reclaim dead lane refs behind a live front.
+        if let Some(lane_key) = lane {
+            let lane_has_live = self.lanes.get(&lane_key).is_some_and(|state| {
+                state.pending.iter().any(|&(_, id)| id != job && self.jobs.contains_key(&id))
+            });
+            if !lane_has_live {
+                for reservation in self.reservations.values_mut() {
+                    if reservation.queue.contains(&CandidateRef::Lane(lane_key)) {
+                        reservation.stale = reservation.stale.saturating_add(1);
+                    }
+                }
+            }
+        }
         if let Some(window) = job_struct.reservation_owner.clone() {
             let owner = match lane {
                 Some(lane) => CandidateRef::Lane(lane),
@@ -1389,6 +1404,12 @@ impl SchedulerState {
         if let (Some(until), Some(reservation)) = (until, self.reservations.get_mut(window)) {
             reservation.until = until.max(now);
             reservation.owner = Some(head_ref);
+            // Hunt H9: the successor becomes owner and leaves the
+            // queue (owner is never also queued, mirroring the
+            // grant-pass model), so cancelling it cannot self-wake
+            // via release_reservation's queue iteration.
+            let popped = reservation.queue.pop_front();
+            debug_assert_eq!(popped, Some(head_ref));
             assigned_owner = true;
         }
         // Keep the owner back-pointer consistent with the forward
@@ -1413,8 +1434,10 @@ impl SchedulerState {
         if let Some(job_id) = head_job {
             if let Some(job) = self.jobs.get_mut(&job_id) {
                 job.reservation_owner = Some(window.clone());
+                job.parked_in = None;
             }
         }
+        self.push_reference(head_ref, now);
     }
 
     /// Rebuilds the blocked heap when stale entries dominate, so that a
@@ -1887,7 +1910,11 @@ impl SchedulerState {
                             reservation
                                 .queue
                                 .insert(index.unwrap_or(reservation.queue.len()), reference);
-                        } else {
+                        } else if !reservation.queue.contains(&reference) {
+                            // Hunt H2: enqueueing to an already-parked lane
+                            // re-pushes its candidate; never duplicate a
+                            // reference in the queue (Lane refs have no
+                            // parked_in backlink to dedup against).
                             reservation.queue.push_back(reference);
                         }
                         if let CandidateRef::Job(job_id) = reference {
@@ -2484,6 +2511,20 @@ impl SchedulerState {
                 }
             }
             CandidateRef::Lane(lane) => {
+                // Hunt H6: mirror the Job arm — clear the head job's
+                // reservation_owner backlink (reservations were dropped
+                // wholesale by the limits change).
+                let head_job = self.lanes.get(&lane).and_then(|state| {
+                    state
+                        .pending
+                        .iter()
+                        .find_map(|&(_, id)| self.jobs.contains_key(&id).then_some(id))
+                });
+                if let Some(job_id) = head_job {
+                    if let Some(job) = self.jobs.get_mut(&job_id) {
+                        job.reservation_owner = None;
+                    }
+                }
                 if let Some(lane_state) = self.lanes.get_mut(&lane) {
                     lane_state.in_blocked_heap = false;
                 }
@@ -2694,10 +2735,12 @@ fn reference_weight(
 ) -> Option<u32> {
     match reference {
         CandidateRef::Job(job_id) => jobs.get(&job_id).map(|job| job.meta.weight.get()),
+        // Hunt H3: resolve the first LIVE pending job (cancelled
+        // heads drain lazily; pending.first() may be dead while a
+        // successor lives — mirroring push_lane_head_candidate).
         CandidateRef::Lane(lane) => lanes
             .get(&lane)
-            .and_then(|state| state.pending.first())
-            .and_then(|&(_, job_id)| jobs.get(&job_id))
+            .and_then(|state| state.pending.iter().find_map(|&(_, job_id)| jobs.get(&job_id)))
             .map(|job| job.meta.weight.get()),
     }
 }
@@ -7022,7 +7065,13 @@ mod tests {
             "present-set recompute must pull until to now after refund frees capacity"
         );
         assert_eq!(s.next_deadline(t0), SchedulerWakeup::Immediate);
-        let _ = c;
+        // Hunt H9: the successor becomes owner and leaves the queue
+        // (owner and queued head are distinct, as in the grant pass).
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Job(c)));
+        assert!(
+            !s.reservations[&window].queue.contains(&CandidateRef::Job(c)),
+            "recompute successor must not remain queued behind itself"
+        );
     }
 
     #[test]
@@ -7148,6 +7197,164 @@ mod tests {
         assert!(
             !s.reservations.contains_key(&window),
             "cancelled live successor must release the reservation"
+        );
+    }
+
+    #[test]
+    fn enqueue_to_parked_lane_does_not_duplicate_queue_entry() {
+        // Hunt H2: enqueueing to a lane whose head is already parked
+        // re-pushes the lane candidate; the Reserved arm must not
+        // duplicate the Lane ref in the reservation queue.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let o = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty()); // O owns the reservation
+        let _a = ordered_fifo(
+            &mut s,
+            meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL),
+            t0,
+        );
+        assert!(s.grant_ready(t0).is_empty()); // A parks behind O
+        let _b = ordered_fifo(
+            &mut s,
+            meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL),
+            t0,
+        );
+        assert!(s.grant_ready(t0).is_empty());
+        let queue = &s.reservations[&WindowRef::Global].queue;
+        assert_eq!(
+            queue.iter().filter(|r| **r == CandidateRef::Lane(lane_key)).count(),
+            1,
+            "lane ref must appear at most once in the reservation queue: {queue:?}"
+        );
+        let _ = o;
+    }
+
+    #[test]
+    fn refund_recompute_wakes_live_lane_successor_behind_dead_head() {
+        // Hunt H3: reference_weight for a Lane ref must resolve the
+        // first LIVE pending job, not pending.first() (dead Y here),
+        // or the refund recompute/rearm skips the live successor Z
+        // until stale expiry.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(3, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        let r = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        let sj = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x, r, sj]);
+        let mut ow = global(OutboundPriority::NORMAL);
+        ow.weight = std::num::NonZeroU32::new(2).unwrap();
+        let o = fifo(&mut s, ow, t0);
+        assert!(s.grant_ready(t0).is_empty()); // O (w2) owns the reservation
+        let y = ordered_fifo(
+            &mut s,
+            meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL),
+            t0,
+        );
+        let z = ordered_fifo(
+            &mut s,
+            meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL),
+            t0,
+        );
+        assert!(s.grant_ready(t0).is_empty()); // lane parks behind O
+        s.cancel(y, t0);
+
+        let t10 = t0 + Duration::from_secs(10);
+        let t20 = t0 + Duration::from_secs(20);
+        s.complete(r, OutboundCompletion::NoRequest, t10, t10);
+        s.complete(x, OutboundCompletion::NoRequest, t20, t20);
+        assert_eq!(jobs(&s.grant_ready(t20)), vec![o]);
+
+        // O's refund must recompute from live Z (w1 fits beside S w1):
+        // Z grants on this same tick instead of waiting for t0+60.
+        s.complete(o, OutboundCompletion::NoRequest, t20, t20);
+        assert_eq!(s.next_deadline(t20), SchedulerWakeup::Immediate);
+        assert_eq!(jobs(&s.grant_ready(t20)), vec![z]);
+    }
+
+    #[test]
+    fn cancelled_last_lane_job_counts_reservation_stale() {
+        // Hunt H5: cancelling the last job of a parked lane must
+        // increment the reservation's stale counter (lane refs have
+        // no parked_in backlink to gate on).
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let o = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        let a = ordered_fifo(
+            &mut s,
+            meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL),
+            t0,
+        );
+        assert!(s.grant_ready(t0).is_empty()); // A parks behind O
+        s.cancel(a, t0);
+        assert!(
+            s.reservations[&WindowRef::Global].stale >= 1,
+            "dead lane entry must be counted stale for compaction"
+        );
+        let _ = o;
+    }
+
+    #[test]
+    fn set_limits_clears_lane_head_reservation_owner_backlink() {
+        // Hunt H6: rearm_reference for Lane refs must clear the head
+        // job's reservation_owner like the Job arm does (the whole
+        // reservations map is dropped by set_limits).
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let a = ordered_fifo(
+            &mut s,
+            meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL),
+            t0,
+        );
+        assert!(s.grant_ready(t0).is_empty()); // A(lane) owns Global reservation
+        assert_eq!(s.jobs[&a].reservation_owner.as_ref(), Some(&WindowRef::Global));
+
+        s.set_limits(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            t0,
+        )
+        .unwrap();
+        assert_eq!(
+            s.jobs[&a].reservation_owner, None,
+            "lane head backlink must be cleared by limit rearm"
         );
     }
 

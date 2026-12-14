@@ -451,7 +451,7 @@ impl LeaseStorage for TursoKvStorage {
                 let fencing_counter = Arc::clone(&fencing_counter);
                 async move {
                     let now = now_unix_ms();
-                    // Audit hunt D6: draw fencing from the process-global
+                    // Audit hunt D6: draw fencing from the per-instance
                     // counter (maxed with the current row value) so a
                     // rolled-back in-tx draw is never reissued here.
                     let row_fencing: i64 = {
@@ -928,7 +928,7 @@ impl LeaseStorage for TursoTx {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            // Audit hunt D6: draw fencing from the process-global
+            // Audit hunt D6: draw fencing from the per-instance
             // counter (maxed with the in-tx row value) so rollback
             // burns the draw instead of reissuing it.
             let row_fencing: i64 = {

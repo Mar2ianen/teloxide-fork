@@ -355,7 +355,7 @@ impl LeaseStorage for SqliteKvStorage {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            // Fencing is drawn from the same process-global counter as
+            // Fencing is drawn from the same per-instance counter as
             // in-transaction acquisitions (audit hunt D6): a rolled-back
             // in-tx draw must never be reissued by this autocommit path.
             let row_fencing: i64 = sqlx::query_scalar(
@@ -806,7 +806,7 @@ impl LeaseStorage for SqliteTx {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            // Audit hunt D6: draw fencing from the process-global
+            // Audit hunt D6: draw fencing from the per-instance
             // counter (maxed with the in-tx row value) so a rollback
             // can never reissue the same token to the next holder.
             let row_fencing: i64 = sqlx::query_scalar(

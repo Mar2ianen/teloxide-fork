@@ -4273,6 +4273,7 @@ dependencies = [
  "serde_cbor",
  "serde_json",
  "sqlx",
+ "subtle",
  "teloxide-core",
  "teloxide-macros",
  "teloxide-renderer",

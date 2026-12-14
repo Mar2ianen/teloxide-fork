@@ -17,6 +17,21 @@ use crate::{
 /// queue.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 256;
 
+/// Constant-time webhook secret comparison (audit B6-D02): the secret
+/// must not be compared with `!=`, which short-circuits on the first
+/// differing byte and leaks the matching prefix length over the network.
+/// Length mismatch is folded into the result by `subtle` (its slice
+/// comparison is content-constant-time, not length-hiding; secret length
+/// is bounded to 1..=256 by `Options` validation).
+fn secrets_match(header: Option<&[u8]>, configured: Option<&[u8]>) -> bool {
+    use subtle::ConstantTimeEq;
+    match (header, configured) {
+        (Some(header), Some(configured)) => bool::from(header.ct_eq(configured)),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
 fn validate_queue_capacity(capacity: usize) {
     assert!(
         (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&capacity),
@@ -322,8 +337,7 @@ pub fn axum_no_setup_with_queue_capacity(
         secret_header: XTelegramBotApiSecretToken,
         input: String,
     ) -> impl IntoResponse {
-        // FIXME: use constant time comparison here
-        if secret_header.0.as_deref() != secret.as_deref().map(str::as_bytes) {
+        if !secrets_match(secret_header.0.as_deref(), secret.as_deref().map(str::as_bytes)) {
             return StatusCode::UNAUTHORIZED;
         }
 
@@ -497,6 +511,20 @@ impl<S> FromRequestParts<S> for XTelegramBotApiSecretToken {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn secrets_match_semantics() {
+        // Audit B6-D02: behaviour must be identical to equality, only
+        // the comparison is constant-time.
+        assert!(secrets_match(None, None));
+        assert!(secrets_match(Some(b"abc"), Some(b"abc")));
+        assert!(!secrets_match(Some(b"abc"), Some(b"abd")));
+        assert!(!secrets_match(Some(b"abc"), Some(b"ab")));
+        assert!(!secrets_match(Some(b"ab"), Some(b"abc")));
+        assert!(!secrets_match(Some(b"abc"), None));
+        assert!(!secrets_match(None, Some(b"abc")));
+        assert!(!secrets_match(Some(b""), Some(b"a")));
+    }
 
     #[tokio::test]
     async fn webhook_router_merges_with_application_state() {

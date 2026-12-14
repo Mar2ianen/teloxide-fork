@@ -45,7 +45,7 @@ rich-text = ["dep:jiff"]
 time-rendering = ["rich-text"]
 
 webhooks = ["rand"]
-webhooks-axum = ["webhooks", "axum", "tower", "tower-http"]
+webhooks-axum = ["webhooks", "axum", "tower", "tower-http", "subtle"]
 
 # Preserve the old implicit `sqlx` feature and its two-driver graph for
 # callers selecting it directly. Storage features activate only one driver:
@@ -146,6 +146,7 @@ either = "1.9.0"
 
 teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false, features = ["dialogue"] }
 axum = { version = "0.8.0", optional = true }
+subtle = { version = "2", optional = true }
 tower = { version = "0.5.0", optional = true }
 tower-http = { version = "0.6.2", features = ["trace"], optional = true }
 rand = { version = "0.9.2", default-features = false, features = [

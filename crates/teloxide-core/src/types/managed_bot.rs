@@ -84,9 +84,12 @@ pub struct UserProfileAudios {
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct UserRating {
     pub level: i32,
-    pub rating: u32,
-    pub current_level_rating: u32,
-    pub next_level_rating: Option<u32>,
+    /// Total rating. TDLib declares the rating fields as signed int53,
+    /// so they are stored as `i64` (see #365); values are not validated
+    /// against any narrower server range on decode.
+    pub rating: i64,
+    pub current_level_rating: i64,
+    pub next_level_rating: Option<i64>,
 }
 
 /// Service message about the chat owner leaving the chat.
@@ -123,5 +126,65 @@ mod tests {
         };
         let json = serde_json::to_value(request).unwrap();
         assert_eq!(json["request_id"], 42);
+    }
+    #[test]
+    fn user_rating_covers_signed_int53_domain() {
+        // TDLib declares the rating fields as signed int53: negative
+        // values and values above u32::MAX must decode and re-serialize
+        // exactly. `next_level_rating` omission (max level) stays absent.
+        let rating: UserRating = serde_json::from_value(serde_json::json!({
+            "level": -1,
+            "rating": -5,
+            "current_level_rating": (1_i64 << 32) + 7,
+            "next_level_rating": (1_i64 << 52) - 1
+        }))
+        .unwrap();
+        assert_eq!(rating.level, -1);
+        assert_eq!(rating.rating, -5);
+        assert_eq!(rating.current_level_rating, (1_i64 << 32) + 7);
+        assert_eq!(rating.next_level_rating, Some((1_i64 << 52) - 1));
+        assert_eq!(
+            serde_json::to_value(&rating).unwrap(),
+            serde_json::json!({
+                "level": -1,
+                "rating": -5,
+                "current_level_rating": (1_i64 << 32) + 7,
+                "next_level_rating": (1_i64 << 52) - 1
+            })
+        );
+
+        let max_level: UserRating = serde_json::from_value(serde_json::json!({
+            "level": 10,
+            "rating": 0,
+            "current_level_rating": i64::from(u32::MAX)
+        }))
+        .unwrap();
+        assert_eq!(max_level.next_level_rating, None);
+        let encoded = serde_json::to_value(&max_level).unwrap();
+        assert!(encoded.get("next_level_rating").is_none(), "{encoded}");
+    }
+
+    #[test]
+    fn user_rating_wide_values_decode_in_chat_full_info() {
+        use crate::types::{ChatFullInfo, ChatFullInfoKind};
+
+        let chat: ChatFullInfo = serde_json::from_value(serde_json::json!({
+            "id": 7,
+            "type": "private",
+            "first_name": "Chat",
+            "max_reaction_count": 0,
+            "accepted_gift_types": {
+                "unlimited_gifts": true, "limited_gifts": true,
+                "unique_gifts": true, "premium_subscription": true
+            },
+            "rating": {
+                "level": 3,
+                "rating": (1_i64 << 40) + 1,
+                "current_level_rating": 2
+            }
+        }))
+        .unwrap();
+        let ChatFullInfoKind::Private(private) = &chat.kind else { panic!("private chat") };
+        assert_eq!(private.rating.as_ref().unwrap().rating, (1_i64 << 40) + 1);
     }
 }

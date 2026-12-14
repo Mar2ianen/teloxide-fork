@@ -54,6 +54,14 @@
 //!
 //! [`native-tls`]: https://docs.rs/native-tls
 //! [`rustls`]: https://docs.rs/rustls
+//!
+//! ## Architecture audit
+//!
+//! A bilingual (EN/RU) architectural audit of this workspace — per-subsystem
+//! module documentation, global invariants, feature/target matrix, ADR
+//! records and a defect-candidate registry with evidence — lives in the
+//! repository under `docs/audit/`:
+//! <https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/audit/README.md>
 
 #![doc(
     // FIXME(waffle): use github

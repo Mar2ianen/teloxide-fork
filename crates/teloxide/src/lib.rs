@@ -36,6 +36,14 @@
 //! [Telegram bots]: https://telegram.org/blog/bot-revolution
 //! [`async`/`.await`]: https://rust-lang.github.io/async-book/01_getting_started/01_chapter.html
 //! [Rust]: https://www.rust-lang.org/
+//!
+//! ## Architecture audit
+//!
+//! A bilingual (EN/RU) architectural audit of this workspace — per-subsystem
+//! module documentation, global invariants, feature/target matrix, ADR
+//! records and a defect-candidate registry with evidence — lives in the
+//! repository under `docs/audit/`:
+//! <https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/audit/README.md>
 
 //! ## Working with Updates and Messages
 //!

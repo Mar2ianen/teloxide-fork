@@ -76,6 +76,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content and updates, before extension-field ownership is assigned.
 
 ### Fixed
+- `TopicId` uses `i64` to cover the Bot API’s documented 52-bit direct-message topic IDs. Explicitly widen typed `i32` values at the constructor; see `MIGRATION_GUIDE.md`.
 
 - `KeyboardButtonPollType` now decodes the documented omitted `type`
   discriminator and unrecognized type strings as `Any`, matching the pinned

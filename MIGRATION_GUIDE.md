@@ -5,6 +5,15 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 [Release 0.21 migration tracker](https://github.com/Mar2ianen/teloxide-fork/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
 
+### teloxide-core — direct-message `TopicId` width
+
+The tuple field of `TopicId` is now `i64`, matching the documented 52-bit
+Bot API identifier domain. Untyped integer literals and existing valid JSON
+keep their meaning. For a variable typed as `i32`, use
+`TopicId(i64::from(old_id))` instead of `TopicId(old_id)`; use `i64` when
+reading `topic_id.0`. `ThreadId` is unchanged. See
+[#691](https://github.com/Mar2ianen/teloxide-fork/pull/691).
+
 ### teloxide-core — exhaustive chat actions
 
 `ChatAction::ChooseSticker` represents the Telegram Bot API action

@@ -141,13 +141,16 @@ Batch executed `cargo test -p teloxide-core --lib -- types::` → 405 passed.
 
 ## B7 — teloxide-storage (15) — individual dossiers, added 2026-12-14
 
-> Independent review complete (B7-review.md, on `60ef6e74`): 7 confirmed
-> (+2 confirmed-extended: D14 Turso busy_timeout discarded at two sites; D15
-> unconditional lease-capability asserts), 3 corrected, D05
-> mechanism-corrected, **D04 refuted on current base** (excluded as fixed).
-> D01 confirmed against sqlx-core 0.9.1 pool-return source (no rollback on
-> return; SqliteTx has no Drop impl). New: B7R-01…06 (see defects registry).
-> Priority per reviewer: D01 incl. B7R-01 paths first.
+> Independent review complete (B7-review.md, on `60ef6e74`): 8 confirmed,
+> 3 confirmed+extended (D08, D14 Turso busy_timeout discarded at two sites;
+> D15 unconditional lease-capability asserts), 2 corrected, D05
+> mechanism-corrected (byte classification in sqlite_path_policy.rs:20-27;
+> `./` prefix in sqlite_v2.rs:48-50 kills URI recognition), **D04 refuted
+> on current base** (typed DEL at redis_storage.rs:70-74; B7 was right at
+> old base). D01 **corrected, High stands**: SQLite probe-confirmed; PG
+> proven by sqlx-core 0.9.1 source (pool return = ping only); Turso half
+> refuted (WAL-drop clean). D02 extended: deadline_unix_ms wraps on all
+> backends incl. renew. New: B7R-01…06. Priority: D01 incl. B7R-01 first.
 
 Format per candidate: class · severity · SHA · location · repro · violated
 contract · TG section · upstream · origin/next+PR status · proposed fix +

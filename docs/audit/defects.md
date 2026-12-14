@@ -137,7 +137,7 @@ B1–B9 is in progress.
 | B5-D09 | low | B5 | idle worker retention | Retention by monotonic historical peak; stale-prone cleanup; sequential awaits in loop | open |
 | B5-D10 | low | B5 | dispatching/dialogue get_or_default | Public `get_or_default` can return different value than stored (Lean-proved only at u64 instance, B9)  — **FIXED (store-then-readback: returned == stored even for nondeterministic Default; lazy fallback only on readback failure/removal race; non-u64 Counted integration test pinned, mutant killed)** | fixed (review pending) |
 | B5-D11 | medium | B5 | dialogue `enter` atomicity | Backend-dependent; `Unsupported` fallback non-atomic on miss, stuck on undecodable | open |
-| B5-D12 | low | B5 | error/default handler panics | Misreported as handler panics | open |
+| B5-D12 | low | B5 | error/default handler panics | Misreported as handler panics  — **FIXED (per-phase catch_unwind with tagged origin: new WorkerError::ErrorHandlerPanicked/DefaultHandlerPanicked, non_exhaustive enum; reproducer tests pinned, mutant killed)** | fixed (review pending) |
 | B5-D13 | low | B5 | ctrl-c handler task | Task leaked per built dispatcher, can die silently | open |
 | B5-D14 | low | B5 | dispatch_with_listener bootstrap | Bootstrap panics; silent Me/Bot dependency overwrites | open |
 | B5-D15 | low | B5 | per-update handling | DependencyMap cloned per update; watch subscription per iteration; filter value clones | open |

@@ -1206,24 +1206,48 @@ where
     Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) }
 }
 
+/// Which phase of [`handle_update`] panicked (audit B5-D12): panics are
+/// contained and tagged per phase so an error-handler or default-handler
+/// panic is not misreported as a handler panic.
+#[derive(Clone, Copy)]
+enum PanicPhase {
+    Handler,
+    ErrorHandler,
+    DefaultHandler,
+}
+
 async fn handle_update<Err>(
     update: Update,
     deps: Arc<DependencyMap>,
     handler: Arc<UpdateHandler<Err>>,
     default_handler: DefaultHandler,
     error_handler: Arc<dyn ErrorHandler<Err> + Send + Sync>,
-) where
+) -> Result<(), (PanicPhase, Option<String>)>
+where
     Err: Send + Sync + 'static,
 {
     let mut deps = deps.deref().clone();
     deps.insert(update);
 
-    match handler.dispatch(deps).await {
-        ControlFlow::Break(Ok(())) => {}
-        ControlFlow::Break(Err(err)) => error_handler.clone().handle_error(err).await,
+    let flow = match AssertUnwindSafe(handler.dispatch(deps)).catch_unwind().await {
+        Ok(flow) => flow,
+        Err(payload) => return Err((PanicPhase::Handler, panic_message(payload))),
+    };
+    match flow {
+        ControlFlow::Break(Ok(())) => Ok(()),
+        ControlFlow::Break(Err(err)) => {
+            let eh = Arc::clone(&error_handler);
+            match AssertUnwindSafe(async move { eh.handle_error(err).await }).catch_unwind().await {
+                Ok(()) => Ok(()),
+                Err(payload) => Err((PanicPhase::ErrorHandler, panic_message(payload))),
+            }
+        }
         ControlFlow::Continue(deps) => {
             let update = deps.get();
-            (default_handler)(update).await;
+            match AssertUnwindSafe((default_handler)(update)).catch_unwind().await {
+                Ok(()) => Ok(()),
+                Err(payload) => Err((PanicPhase::DefaultHandler, panic_message(payload))),
+            }
         }
     }
 }
@@ -1246,18 +1270,29 @@ async fn handle_update_catching_panics<Err>(
 {
     let update_id = update.id;
 
+    // Phase panics are tagged inside `handle_update` (audit B5-D12); the
+    // outer catch remains as residual containment for panics outside the
+    // three phases (dependency cloning/insertion) and is attributed to
+    // the handler phase.
     let result =
         AssertUnwindSafe(handle_update(update, deps, handler, default_handler, error_handler))
             .catch_unwind()
             .await;
 
-    if let Err(payload) = result {
-        let message = panic_message(payload);
-        report_worker_error(
-            &worker_error_handler,
-            WorkerError::HandlerPanicked { update_id, message },
-        )
-        .await;
+    let phase_error = match result {
+        Ok(Ok(())) => None,
+        Ok(Err((phase, message))) => Some((phase, message)),
+        Err(payload) => Some((PanicPhase::Handler, panic_message(payload))),
+    };
+    if let Some((phase, message)) = phase_error {
+        let error = match phase {
+            PanicPhase::Handler => WorkerError::HandlerPanicked { update_id, message },
+            PanicPhase::ErrorHandler => WorkerError::ErrorHandlerPanicked { update_id, message },
+            PanicPhase::DefaultHandler => {
+                WorkerError::DefaultHandlerPanicked { update_id, message }
+            }
+        };
+        report_worker_error(&worker_error_handler, error).await;
     }
 }
 
@@ -1360,6 +1395,22 @@ pub enum WorkerError {
         /// The panic message, if it could be extracted from the payload.
         message: Option<String>,
     },
+    /// The error handler panicked while reporting a handler error; the
+    /// panic was contained inside the worker (audit B5-D12).
+    ErrorHandlerPanicked {
+        /// The update whose handling produced the error.
+        update_id: UpdateId,
+        /// The panic message, if it could be extracted from the payload.
+        message: Option<String>,
+    },
+    /// The default handler panicked for an update no handler matched;
+    /// the panic was contained inside the worker (audit B5-D12).
+    DefaultHandlerPanicked {
+        /// The update the default handler panicked on.
+        update_id: UpdateId,
+        /// The panic message, if it could be extracted from the payload.
+        message: Option<String>,
+    },
     /// A worker task terminated abnormally; the dispatcher keeps dispatching
     /// with a fresh worker.
     WorkerTerminated {
@@ -1387,6 +1438,16 @@ impl std::fmt::Display for WorkerError {
             Self::HandlerPanicked { update_id, message } => write!(
                 f,
                 "a handler panicked while processing update {update_id:?}: {}",
+                message.as_deref().unwrap_or("unknown panic payload")
+            ),
+            Self::ErrorHandlerPanicked { update_id, message } => write!(
+                f,
+                "an error handler panicked while handling update {update_id:?}: {}",
+                message.as_deref().unwrap_or("unknown panic payload")
+            ),
+            Self::DefaultHandlerPanicked { update_id, message } => write!(
+                f,
+                "the default handler panicked while processing update {update_id:?}: {}",
                 message.as_deref().unwrap_or("unknown panic payload")
             ),
             Self::WorkerTerminated { termination } => {
@@ -1800,6 +1861,54 @@ mod tests {
         assert!(policy_errors
             .iter()
             .all(|error| matches!(error, WorkerError::HandlerPanicked { .. })));
+    }
+
+    // ---- Audit B5-D12 regression tests (phase-tagged panic attribution) ----
+
+    #[tokio::test]
+    async fn error_handler_panic_is_tagged_as_error_handler_panic() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let handler = dptree::entry()
+            .endpoint(|_update: Update| async { Err::<(), String>("handler failure".to_string()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler)
+            .error_handler(Arc::new(
+                |_err: String| async move { panic!("test: error handler panic") },
+            ))
+            .worker_error_handler(test_policy(&policy_errors))
+            .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+
+        wait_until(|| policy_errors.lock().expect("test mutex is not poisoned").len() == 1).await;
+        // B5-D12 fixed: the error handler's panic is tagged as such, not
+        // misreported as a handler panic.
+        assert!(matches!(
+            policy_errors.lock().expect("test mutex is not poisoned")[0],
+            WorkerError::ErrorHandlerPanicked { .. }
+        ));
+    }
+
+    #[tokio::test]
+    async fn default_handler_panic_is_tagged_as_default_handler_panic() {
+        let policy_errors = Arc::new(Mutex::new(Vec::new()));
+        let handler: UpdateHandler<Infallible> = dptree::entry();
+        let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler)
+            .default_handler(
+                |_upd: Arc<Update>| async move { panic!("test: default handler panic") },
+            )
+            .worker_error_handler(test_policy(&policy_errors))
+            .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+
+        wait_until(|| policy_errors.lock().expect("test mutex is not poisoned").len() == 1).await;
+        // B5-D12 fixed: the default handler's panic is tagged as such.
+        assert!(matches!(
+            policy_errors.lock().expect("test mutex is not poisoned")[0],
+            WorkerError::DefaultHandlerPanicked { .. }
+        ));
     }
 
     #[tokio::test]

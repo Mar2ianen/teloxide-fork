@@ -20,17 +20,14 @@
 //!   on the same file, and experimental multiprocess WAL is mutually exclusive
 //!   with MVCC (see `docs/storage-v2.md`).
 
-use std::{
-    future::Future,
-    sync::Arc,
-    time::{Duration, Instant},
-};
+use std::{future::Future, sync::Arc, time::Duration};
 
 use futures::future::BoxFuture;
 
 use crate::v2::{
-    add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome,
-    KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    checked_instant_deadline, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
+    InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
+    VersionedStorage,
 };
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -420,11 +417,14 @@ impl LeaseStorage for TursoKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
+            // Validate representability before any write (audit B7-D02);
+            // computed outside with_conn, whose error type is turso::Error.
+            let deadline = deadline_unix_ms(ttl)?;
+            let instant_deadline = checked_instant_deadline(ttl)?;
             this.with_conn(|conn| {
                 let key = key.clone();
                 async move {
                     let now = now_unix_ms();
-                    let deadline = deadline_unix_ms(ttl);
                     let mut rows = conn
                         .query(
                             "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
@@ -441,7 +441,7 @@ impl LeaseStorage for TursoKvStorage {
                             Some(Lease::from_parts(
                                 key.clone(),
                                 fencing.max(0) as u64,
-                                add_duration(Instant::now(), ttl),
+                                instant_deadline,
                             ))
                         }
                         None => None,
@@ -461,6 +461,7 @@ impl LeaseStorage for TursoKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            let deadline = deadline_unix_ms(ttl)?;
             this.with_conn(|conn| {
                 let lease = lease.clone();
                 async move {
@@ -469,7 +470,7 @@ impl LeaseStorage for TursoKvStorage {
                             "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE \
                              scope = ? AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
                             (
-                                deadline_unix_ms(ttl),
+                                deadline,
                                 lease.key().scope().as_str().to_owned(),
                                 lease.key().key().to_owned(),
                                 lease.fencing_token() as i64,
@@ -785,8 +786,9 @@ impl LeaseStorage for TursoTx {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let conn = self.conn.clone();
         Box::pin(async move {
+            let deadline = deadline_unix_ms(ttl)?;
+            let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
             let mut rows = conn
                 .query(
                     "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
@@ -801,11 +803,7 @@ impl LeaseStorage for TursoTx {
             let lease = match rows.next().await.map_err(backend_err)? {
                 Some(row) => {
                     let fencing: i64 = row.get(0).map_err(backend_err)?;
-                    Some(Lease::from_parts(
-                        key.clone(),
-                        fencing.max(0) as u64,
-                        add_duration(Instant::now(), ttl),
-                    ))
+                    Some(Lease::from_parts(key.clone(), fencing.max(0) as u64, instant_deadline))
                 }
                 None => None,
             };
@@ -821,12 +819,13 @@ impl LeaseStorage for TursoTx {
         let conn = self.conn.clone();
         let lease = lease.clone();
         Box::pin(async move {
+            let deadline = deadline_unix_ms(ttl)?;
             let updated = conn
                 .execute(
                     "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? \
                      AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
                     (
-                        deadline_unix_ms(ttl),
+                        deadline,
                         lease.key().scope().as_str().to_owned(),
                         lease.key().key().to_owned(),
                         lease.fencing_token() as i64,

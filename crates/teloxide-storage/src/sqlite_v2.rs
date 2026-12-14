@@ -9,8 +9,11 @@
 
 use std::{
     path::Path,
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
 
 use futures::future::BoxFuture;
@@ -22,7 +25,7 @@ use sqlx::{
 use crate::{
     sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
-        add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
+        checked_instant_deadline, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
         InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
         VersionedStorage,
     },
@@ -346,8 +349,10 @@ impl LeaseStorage for SqliteKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
+            // Validate representability before any write (audit B7-D02).
+            let deadline = deadline_unix_ms(ttl)?;
+            let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -364,7 +369,7 @@ impl LeaseStorage for SqliteKvStorage {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing as u64, Instant::now() + ttl)
+                Lease::from_parts(key.clone(), fencing as u64, instant_deadline)
             });
             Ok(lease)
         })
@@ -379,11 +384,12 @@ impl LeaseStorage for SqliteKvStorage {
         let key = lease.key().clone();
         let fencing = lease.fencing_token();
         Box::pin(async move {
+            let deadline = deadline_unix_ms(ttl)?;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline)
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
@@ -419,6 +425,31 @@ impl LeaseStorage for SqliteKvStorage {
 /// under `BEGIN IMMEDIATE` for the transaction's lifetime.
 pub struct SqliteTx {
     conn: std::sync::Arc<tokio::sync::Mutex<sqlx::pool::PoolConnection<sqlx::Sqlite>>>,
+    finished: Arc<AtomicBool>,
+}
+
+// Dropping an unfinished transaction must never return its connection to
+// the pool with the transaction still open (audit B7-D01/B7R-01): sqlx
+// pool return only pings the connection. The Drop impl detaches the
+// connection into a spawned rollback task, so the PoolConnection is
+// released back to the pool only after ROLLBACK; without a runtime the
+// connection is forgotten rather than poisoned into the pool.
+impl Drop for SqliteTx {
+    fn drop(&mut self) {
+        if self.finished.load(Ordering::SeqCst) {
+            return;
+        }
+        let conn = self.conn.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(async move {
+                    let mut guard = conn.lock().await;
+                    let _ = guard.execute("ROLLBACK").await;
+                });
+            }
+            Err(_) => std::mem::forget(conn),
+        }
+    }
 }
 
 impl SqliteKvStorage {
@@ -430,6 +461,7 @@ impl SqliteKvStorage {
                 Ok(_) => {
                     return Ok(SqliteTx {
                         conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)),
+                        finished: Arc::new(AtomicBool::new(false)),
                     })
                 }
                 Err(err) => {
@@ -468,6 +500,7 @@ impl crate::v2::Transaction for SqliteTx {
         Box::pin(async move {
             let mut conn = self.conn.lock().await;
             conn.execute("COMMIT").await.map_err(backend_err)?;
+            self.finished.store(true, Ordering::SeqCst);
             Ok(())
         })
     }
@@ -476,6 +509,7 @@ impl crate::v2::Transaction for SqliteTx {
         Box::pin(async move {
             let mut conn = self.conn.lock().await;
             conn.execute("ROLLBACK").await.map_err(backend_err)?;
+            self.finished.store(true, Ordering::SeqCst);
             Ok(())
         })
     }
@@ -735,8 +769,9 @@ impl LeaseStorage for SqliteTx {
         let conn = self.conn.clone();
         Box::pin(async move {
             let mut guard = conn.lock().await;
+            let deadline = deadline_unix_ms(ttl)?;
+            let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -753,11 +788,7 @@ impl LeaseStorage for SqliteTx {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(
-                    key.clone(),
-                    fencing.max(0) as u64,
-                    add_duration(Instant::now(), ttl),
-                )
+                Lease::from_parts(key.clone(), fencing.max(0) as u64, instant_deadline)
             });
             Ok(lease)
         })
@@ -772,11 +803,12 @@ impl LeaseStorage for SqliteTx {
         let lease = lease.clone();
         Box::pin(async move {
             let mut guard = conn.lock().await;
+            let deadline = deadline_unix_ms(ttl)?;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline)
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)
@@ -923,6 +955,82 @@ mod tests {
             }
         }
         tx1.commit().await.unwrap();
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_dropped_tx_rolls_back_before_pool_reuse() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-drop");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        // Drop an unfinished transaction: its connection must not return
+        // to the pool mid-transaction (audit B7-D01/B7R-01).
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"dropped".to_vec()).await.unwrap();
+        drop(tx);
+
+        let tx = tokio::time::timeout(Duration::from_secs(5), storage.begin())
+            .await
+            .expect("begin after dropped tx must not stall on a poisoned connection")
+            .unwrap();
+        tx.put(k.clone(), b"recovered".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"recovered".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_cancelled_commit_future_does_not_poison_pool() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-cancel-commit");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k.clone(), b"maybe".to_vec()).await.unwrap();
+        // Cancel the commit future mid-flight: the transaction must be
+        // rolled back by the guard, never left open on a pooled conn.
+        let _ = tokio::time::timeout(Duration::from_millis(1), tx.commit()).await;
+
+        let tx = tokio::time::timeout(Duration::from_secs(5), storage.begin())
+            .await
+            .expect("begin after cancelled commit must not stall")
+            .unwrap();
+        tx.rollback().await.unwrap();
+        let visible = storage.get(&k).await.unwrap();
+        assert!(
+            visible.as_deref() == Some(b"base".as_slice())
+                || visible.as_deref() == Some(b"maybe".as_slice()),
+            "value must be either fully rolled back or fully committed, got {visible:?}"
+        );
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_absurd_lease_ttl_rejected_before_write() {
+        let path = temp_db_path("lease-ttl-max");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "job-1");
+
+        // Audit B7-D02: an unrepresentable TTL must error before any
+        // mutation (no lease row, no fencing advance, no panic).
+        let rejected = storage.acquire(k.clone(), Duration::MAX).await;
+        assert!(rejected.is_err(), "Duration::MAX lease must be rejected pre-write");
+
+        let first = storage.acquire(k.clone(), Duration::from_secs(5)).await.unwrap().unwrap();
+        assert_eq!(first.fencing_token(), 1, "rejected acquire must not write a lease row");
+
+        // Renew path is validated the same way, before any UPDATE.
+        assert!(storage.renew(&first, Duration::MAX).await.is_err());
+        assert!(storage.renew(&first, Duration::from_secs(5)).await.unwrap());
+
         drop(storage);
         let _ = std::fs::remove_file(&path);
     }

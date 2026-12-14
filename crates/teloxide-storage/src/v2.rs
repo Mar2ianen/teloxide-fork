@@ -55,8 +55,29 @@ pub(crate) fn now_unix_ms() -> i64 {
     feature = "redis-storage",
     feature = "turso-storage"
 ))]
-pub(crate) fn deadline_unix_ms(ttl: Duration) -> i64 {
-    now_unix_ms() + ttl.as_millis() as i64
+/// Computes the lease deadline in unix milliseconds, rejecting TTLs that
+/// are not representable in `i64` milliseconds from now (audit B7-D02,
+/// maintainer triage P0): validation happens before any write, uniformly
+/// for every backend, so an absurd TTL can neither wrap into the past
+/// (exclusivity loss) nor panic after a partial mutation.
+pub(crate) fn deadline_unix_ms(ttl: Duration) -> Result<i64, StorageError> {
+    let ttl_ms = i64::try_from(ttl.as_millis())
+        .map_err(|_| StorageError::Unsupported("lease ttl out of representable range"))?;
+    now_unix_ms()
+        .checked_add(ttl_ms)
+        .ok_or(StorageError::Unsupported("lease ttl out of representable range"))
+}
+
+/// Client-side lease deadline as an `Instant`, validated the same way
+/// (before any write; audit B7-D02).
+pub(crate) fn checked_instant_deadline(ttl: Duration) -> Result<Instant, StorageError> {
+    // Validate the stored representation first; the Instant bound is
+    // platform-defined, so a representable-ms TTL that overflows the
+    // platform Instant is rejected too rather than panicking later.
+    let _ = deadline_unix_ms(ttl)?;
+    Instant::now()
+        .checked_add(ttl)
+        .ok_or(StorageError::Unsupported("lease ttl out of representable range"))
 }
 
 pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {

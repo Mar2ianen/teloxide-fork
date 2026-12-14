@@ -7,8 +7,11 @@
 //! fencing counter never decreases.
 
 use std::{
-    sync::Arc,
-    time::{Duration, Instant},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
+    time::Duration,
 };
 
 use futures::future::BoxFuture;
@@ -18,8 +21,9 @@ use sqlx::{
 };
 
 use crate::v2::{
-    add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome,
-    KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    checked_instant_deadline, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
+    InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
+    VersionedStorage,
 };
 
 /// PostgreSQL-backed V2 storage (KV + versioned CAS + leases).
@@ -329,8 +333,10 @@ impl LeaseStorage for PostgresKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
+            // Validate representability before any write (audit B7-D02).
+            let deadline = deadline_unix_ms(ttl)?;
+            let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES ($1, $2, 1, $3) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
@@ -347,7 +353,7 @@ impl LeaseStorage for PostgresKvStorage {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing as u64, Instant::now() + ttl)
+                Lease::from_parts(key.clone(), fencing as u64, instant_deadline)
             });
             Ok(lease)
         })
@@ -362,11 +368,12 @@ impl LeaseStorage for PostgresKvStorage {
         let key = lease.key().clone();
         let fencing = lease.fencing_token();
         Box::pin(async move {
+            let deadline = deadline_unix_ms(ttl)?;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
                  key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline)
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
@@ -402,13 +409,41 @@ impl LeaseStorage for PostgresKvStorage {
 /// under an open PostgreSQL transaction (default read-committed isolation).
 pub struct PgTx {
     conn: std::sync::Arc<tokio::sync::Mutex<sqlx::pool::PoolConnection<sqlx::Postgres>>>,
+    finished: Arc<AtomicBool>,
+}
+
+// Dropping an unfinished transaction must never return its connection to
+// the pool mid-transaction (audit B7-D01/B7R-01): sqlx pool return only
+// pings the connection, which succeeds inside an open/aborted
+// transaction. The Drop impl detaches the connection into a spawned
+// rollback task; without a runtime the connection is forgotten rather
+// than poisoned into the pool.
+impl Drop for PgTx {
+    fn drop(&mut self) {
+        if self.finished.load(Ordering::SeqCst) {
+            return;
+        }
+        let conn = self.conn.clone();
+        match tokio::runtime::Handle::try_current() {
+            Ok(handle) => {
+                handle.spawn(async move {
+                    let mut guard = conn.lock().await;
+                    let _ = guard.execute("ROLLBACK").await;
+                });
+            }
+            Err(_) => std::mem::forget(conn),
+        }
+    }
 }
 
 impl PostgresKvStorage {
     async fn begin_tx(&self) -> Result<PgTx, StorageError> {
         let mut conn = self.pool.acquire().await.map_err(backend_err)?;
         conn.execute("BEGIN").await.map_err(backend_err)?;
-        Ok(PgTx { conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)) })
+        Ok(PgTx {
+            conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)),
+            finished: Arc::new(AtomicBool::new(false)),
+        })
     }
 }
 
@@ -432,6 +467,7 @@ impl crate::v2::Transaction for PgTx {
         Box::pin(async move {
             let mut conn = self.conn.lock().await;
             conn.execute("COMMIT").await.map_err(backend_err)?;
+            self.finished.store(true, Ordering::SeqCst);
             Ok(())
         })
     }
@@ -440,6 +476,7 @@ impl crate::v2::Transaction for PgTx {
         Box::pin(async move {
             let mut conn = self.conn.lock().await;
             conn.execute("ROLLBACK").await.map_err(backend_err)?;
+            self.finished.store(true, Ordering::SeqCst);
             Ok(())
         })
     }
@@ -702,8 +739,9 @@ impl LeaseStorage for PgTx {
         let conn = self.conn.clone();
         Box::pin(async move {
             let mut guard = conn.lock().await;
+            let deadline = deadline_unix_ms(ttl)?;
+            let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES ($1, $2, 1, $3) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
@@ -720,11 +758,7 @@ impl LeaseStorage for PgTx {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(
-                    key.clone(),
-                    fencing.max(0) as u64,
-                    add_duration(Instant::now(), ttl),
-                )
+                Lease::from_parts(key.clone(), fencing.max(0) as u64, instant_deadline)
             });
             Ok(lease)
         })
@@ -739,11 +773,12 @@ impl LeaseStorage for PgTx {
         let lease = lease.clone();
         Box::pin(async move {
             let mut guard = conn.lock().await;
+            let deadline = deadline_unix_ms(ttl)?;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
                  key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline)
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)

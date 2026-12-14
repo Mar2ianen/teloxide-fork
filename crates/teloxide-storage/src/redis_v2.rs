@@ -336,7 +336,7 @@ impl LeaseStorage for RedisKvStorage {
         let this = self.clone_handle();
         Box::pin(async move {
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(ttl)?;
             let outcome = this
                 .eval(
                     LUA_ACQUIRE,
@@ -360,6 +360,7 @@ impl LeaseStorage for RedisKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            let deadline = deadline_unix_ms(ttl)?;
             let outcome = this
                 .eval(
                     LUA_RENEW,
@@ -367,7 +368,7 @@ impl LeaseStorage for RedisKvStorage {
                     &[
                         lease.fencing_token().to_string().into_bytes(),
                         now_unix_ms().to_string().into_bytes(),
-                        deadline_unix_ms(ttl).to_string().into_bytes(),
+                        deadline.to_string().into_bytes(),
                     ],
                 )
                 .await?;

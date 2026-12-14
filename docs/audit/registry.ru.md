@@ -35,6 +35,7 @@ teloxide-renderer 14/1 787, teloxide-statistics 6/1 748, teloxide-macros
 | Генерация инвентаря | `python3 scripts/audit_gen_inventory.py .` | PASS (713 файлов) |
 | rustdoc | `cargo +nightly doc` / cfg docsrs | NOT RUN |
 | fmt | `cargo fmt --all -- --check` | PASS (чистый HEAD worktree, 14.12.2026) |
-| clippy | `cargo clippy -p teloxide-macros -p teloxide-renderer -p teloxide-statistics --all-targets` | PASS предварительный (предупреждений нет); полный workspace `-D warnings` — NOT RUN |
-| тесты | `cargo test --workspace` | NOT RUN |
-| Lean formal gate | по docs/development/verification.md | NOT RUN |
+| clippy | `cargo clippy --workspace --all-targets --all-features` | PASS на `60ef6e74` (14.12.2026, предупреждений нет; форма `-D warnings` NOT RUN, но предупреждений не было) |
+| rustdoc | `cargo doc --workspace --no-deps` | PASS-WITH-WARNINGS на `60ef6e74`: 6 битых intra-doc ссылок (SqliteStorage×3, RedisStorage, webhooks×2) — предсуществующие (DOC-02) |
+| тесты | `cargo test --workspace` | Полностью NOT RUN; фильтрованные сьюты батчей PASS (B1 405/426, B2, B4, B5 58, B7 42, B8 все крейты) |
+| Lean formal gate | по docs/development/verification.md | NOT RUN (только статика: sorry=0, 41/41 proved в lockfile) |

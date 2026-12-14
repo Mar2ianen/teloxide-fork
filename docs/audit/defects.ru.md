@@ -34,6 +34,7 @@ Severity присваивает обнаруживший батч и подтв�
 | B6R-04 | low | B6-review | backoff_strategy в poll_next | Panic-путь без контракта | open |
 | B6R-05 | low | B6-review | ClosableSender | Poison-unwrap путь | open |
 | B6R-06 | low | B6-review | ParseError (rich-text utils/time) | Нет `#[non_exhaustive]` | open |
+| DOC-02 | low | coord | rustdoc на 60ef6e74: lib docs teloxide + teloxide-storage | 6 битых intra-doc ссылок (`SqliteStorage`×3, `RedisStorage`, `webhooks`×2) — предсуществующие предупреждения, проверено `cargo doc --workspace --no-deps` 14.12.2026 | open |
 | B6-D06 | low | B6 | webhooks::Options | Публичные поля обходят валидацию секрета/диапазона/пути | open |
 | B6-D07 | low | B6 | polling vs webhooks | `hint_allowed_updates`: polling молча перезаписывает, webhooks игнорируют полностью | open |
 | B6-D08 | low | B6 | crates/teloxide/src/utils/shutdown_token.rs:138-163 | Отмена dispatch-future оставляет токен не-Idle; повторный dispatch паникует | open |

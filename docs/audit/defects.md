@@ -34,6 +34,7 @@ B1–B9 is in progress.
 | B6R-04 | low | B6-review | backoff_strategy in poll_next | Panic path without contract | open |
 | B6R-05 | low | B6-review | ClosableSender | Poison-unwrap path | open |
 | B6R-06 | low | B6-review | ParseError (rich-text utils/time) | Missing `#[non_exhaustive]` | open |
+| DOC-02 | low | coord | rustdoc on 60ef6e74: teloxide + teloxide-storage lib docs | 6 broken intra-doc links (`SqliteStorage`×3, `RedisStorage`, `webhooks`×2) — pre-existing warnings, verified by `cargo doc --workspace --no-deps` 2026-12-14 | open |
 | B6-D06 | low | B6 | webhooks::Options | Public fields bypass secret/range/path validation | open |
 | B6-D07 | low | B6 | polling vs webhooks | `hint_allowed_updates`: polling silently overwrites, webhooks ignore entirely | open |
 | B6-D08 | low | B6 | crates/teloxide/src/utils/shutdown_token.rs:138-163 | Cancelling dispatch future leaves token non-Idle; re-dispatch panics | open |

@@ -33,6 +33,7 @@ teloxide-auth 8/5,141, teloxide-moderation 1/2,199, teloxide-renderer
 | Inventory generation | `python3 scripts/audit_gen_inventory.py .` | PASS (713 files) |
 | rustdoc | `cargo +nightly doc` / docsrs cfg | NOT RUN yet |
 | fmt | `cargo fmt --all -- --check` | PASS (clean HEAD worktree, 2026-12-14) |
-| clippy | `cargo clippy -p teloxide-macros -p teloxide-renderer -p teloxide-statistics --all-targets` | PASS preliminary (no warnings emitted); full-workspace `-D warnings` NOT RUN yet |
-| tests | `cargo test --workspace` | NOT RUN yet |
-| Lean formal gate | per docs/development/verification.md | NOT RUN yet |
+| clippy | `cargo clippy --workspace --all-targets --all-features` | PASS on `60ef6e74` (2026-12-14, no warnings; `-D warnings` form NOT RUN but zero warnings emitted) |
+| rustdoc | `cargo doc --workspace --no-deps` | PASS-WITH-WARNINGS on `60ef6e74`: 6 broken intra-doc links (SqliteStorage×3, RedisStorage, webhooks×2) — pre-existing (DOC-02) |
+| tests | `cargo test --workspace` | NOT RUN in full; per-batch filtered suites PASS (B1 405/426, B2, B4, B5 58, B7 42, B8 all crates) |
+| Lean formal gate | per docs/development/verification.md | NOT RUN (static evidence only: sorry=0, 41/41 proved in lockfile) |

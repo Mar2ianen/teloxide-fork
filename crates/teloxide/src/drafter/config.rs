@@ -72,6 +72,24 @@ impl DraftConfig {
         {
             return Err(DraftConfigError::RefreshIntervalTooLong);
         }
+        // Only durations used as absolute timer deadlines are checked here.
+        // Retry gates are relative; inactive refresh is not scheduled.
+        let now = tokio::time::Instant::now();
+        for (name, duration) in [
+            ("coalesce_window", self.coalesce_window),
+            ("min_update_interval", self.min_update_interval),
+            ("request_timeout", self.request_timeout),
+            ("terminal_timeout", self.terminal_timeout),
+        ] {
+            // Tokio rounds deadlines up when converting them to timer ticks.
+            if now
+                .checked_add(duration)
+                .and_then(|deadline| deadline.checked_add(Duration::from_nanos(999_999)))
+                .is_none()
+            {
+                return Err(DraftConfigError::UnrepresentableDeadline(name));
+            }
+        }
         Ok(())
     }
 }

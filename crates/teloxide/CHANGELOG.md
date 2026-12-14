@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Drafter rejects active timer settings whose deadlines cannot be
+  represented, with `DraftConfigError::UnrepresentableDeadline`. Valid
+  durations have no fixed 24-hour limit. Very large preview retry delays no
+  longer cause overflow or an early retry, and refresh settings unused by
+  non-expiring backends are not evaluated.
+
 - Drafter terminal retries that cannot happen before the operation deadline
   now report the existing deadline error and finish cleanup, even when the
   server delay cannot be represented.

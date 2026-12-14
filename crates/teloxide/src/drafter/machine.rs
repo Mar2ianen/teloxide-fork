@@ -2507,6 +2507,54 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn active_deadline_validation_rejects_overflow_without_a_fixed_duration_cap() {
+        use crate::drafter::{DraftConfigError, DraftStartError};
+
+        for (name, config) in [
+            (
+                "coalesce_window",
+                DraftConfig { coalesce_window: Duration::MAX, ..DraftConfig::default() },
+            ),
+            (
+                "min_update_interval",
+                DraftConfig { min_update_interval: Duration::MAX, ..DraftConfig::default() },
+            ),
+            (
+                "request_timeout",
+                DraftConfig { request_timeout: Duration::MAX, ..DraftConfig::default() },
+            ),
+            (
+                "terminal_timeout",
+                DraftConfig { terminal_timeout: Duration::MAX, ..DraftConfig::default() },
+            ),
+        ] {
+            assert!(matches!(
+                Drafter::snapshots(FakeBackend::default(), NoopLimiter, config),
+                Err(DraftStartError::InvalidConfig(DraftConfigError::UnrepresentableDeadline(field)))
+                    if field == name
+            ));
+        }
+
+        let long = Duration::from_secs(25 * 60 * 60);
+        let (drafter, _sink) = Drafter::snapshots(
+            FakeBackend::default(),
+            NoopLimiter,
+            DraftConfig {
+                coalesce_window: long,
+                min_update_interval: long,
+                request_timeout: long,
+                terminal_timeout: long,
+                refresh_interval: Duration::MAX,
+                retry_initial: Duration::MAX,
+                retry_max: Duration::MAX,
+                ..DraftConfig::default()
+            },
+        )
+        .expect("25-hour active durations and non-absolute fields remain valid");
+        drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn non_expiring_preview_does_not_evaluate_unused_refresh_interval() {
         let backend = FakeBackend::default();
         let previews = Arc::clone(&backend.previews);

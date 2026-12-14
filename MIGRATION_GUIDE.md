@@ -388,6 +388,16 @@ keep a wildcard arm if you match individual errors. Very large RetryAfter
 values fail closed at the representable horizon. Intermediate timer wake-ups
 recheck the deadline; they do not let traffic through early.
 
+#### Drafter timer configuration
+
+A coalescing interval, minimum update interval, request timeout, or terminal
+timeout that cannot be represented as an active timer deadline now fails before
+worker creation with
+`DraftStartError::InvalidConfig(DraftConfigError::UnrepresentableDeadline(field))`.
+Add an arm for `UnrepresentableDeadline` when matching `DraftConfigError`
+exhaustively. There is no new fixed duration cap. Unused refresh durations
+are ignored and preview retry delays are measured by elapsed time.
+
 #### Outbox timing errors
 
 Handle `OutboxWorkerError::InvalidRetryDelay` and

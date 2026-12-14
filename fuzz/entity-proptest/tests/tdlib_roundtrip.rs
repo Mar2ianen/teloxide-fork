@@ -582,6 +582,51 @@ fn tdlib_renderer_roundtrip_multiline() {
 }
 
 #[test]
+fn tdlib_renderer_roundtrip_blockquotes() {
+    // TDLib includes the LF that ends a MarkdownV2 quote in its parsed span
+    // (upstream fixture `">*abcd*\n"`), but not the LF after an HTML closing tag.
+    // Specify the raw ranges for each format; compare the visible text exactly.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        let before_blank_line = match format {
+            Format::MarkdownV2 => "blockquote 9 15",
+            Format::Html => "blockquote 9 14",
+        };
+        let adjacent = match format {
+            Format::MarkdownV2 => ["blockquote 0 9", "expandable_blockquote 9 9"],
+            Format::Html => ["blockquote 0 8", "expandable_blockquote 9 8"],
+        };
+        assert_payload_rows(
+            &mut batch,
+            "🦀before\nquote🪐\nsecond\n\nafter",
+            &[MessageEntity::new(Kind::Blockquote, 9, 14), MessageEntity::bold(14, 2)],
+            &[before_blank_line, "bold 14 2"],
+        );
+        assert_payload_rows(
+            &mut batch,
+            "🦀\nopen 🪐\nmore",
+            &[MessageEntity::new(Kind::ExpandableBlockquote, 3, 12)],
+            &["expandable_blockquote 3 12"],
+        );
+        assert_payload_rows(
+            &mut batch,
+            "normal🦀\nexpand🪐\nend",
+            &[
+                MessageEntity::new(Kind::Blockquote, 0, 8),
+                MessageEntity::new(Kind::ExpandableBlockquote, 9, 8),
+            ],
+            &adjacent,
+        );
+        assert_payload_rows(
+            &mut batch,
+            "one🦀\n\nthree🪐",
+            &[MessageEntity::new(Kind::Blockquote, 0, 14)],
+            &["blockquote 0 14"],
+        );
+    }
+}
+
+#[test]
 fn tdlib_batch_keeps_case_boundaries_after_rejection() {
     let mut batch = Batch::new(Format::MarkdownV2);
     for case in ["", "🦀*bold*\r\nsecond\n", "open *markup", "a\n\nb*ok*"] {

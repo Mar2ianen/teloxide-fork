@@ -37,6 +37,8 @@ void write_parsed(std::ostream& out, const td::string& text, const std::vector<t
                 case Type::MentionName: return "text_mention";
                 case Type::FormattedDate: return "date_time";
                 case Type::TextUrl: return "text_link";
+                case Type::BlockQuote: return "blockquote";
+                case Type::ExpandableBlockQuote: return "expandable_blockquote";
                 case Type::Strikethrough: return "strikethrough";
                 case Type::Spoiler: return "spoiler";
                 case Type::Code: return "code";

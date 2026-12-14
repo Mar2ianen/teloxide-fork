@@ -78,7 +78,7 @@ fn write_tag(tag: &Tag, buf: &mut String) {
             Place::MidNewLine => unreachable!(),
             Place::End => {
                 buf.push_str(MARKDOWN.custom_emoji.middle);
-                buf.push_str(&custom_emoji_id.0);
+                write_tg_query_destination(&custom_emoji_id.0, buf);
                 buf.push_str(MARKDOWN.custom_emoji.end);
             }
         },
@@ -91,11 +91,33 @@ fn write_tag(tag: &Tag, buf: &mut String) {
                 let _ = write!(buf, "{unix_time}");
                 if let Some(format) = date_time_format {
                     buf.push_str("&format=");
-                    write_link_destination(format, buf);
+                    write_tg_query_destination(format, buf);
                 }
                 buf.push(')');
             }
         },
+    }
+}
+
+/// Escapes a value placed inside a `tg://` query destination
+/// (`tg://emoji?id=...`, `tg://time?...&format=...`): Markdown
+/// destination escapes for `\` and `)`, plus percent-encoding of the
+/// URI query delimiters `&` and `#` so a hostile id/format cannot forge
+/// extra query parameters (duplicate `unix=`) or a fragment and cannot
+/// close the destination early (audit B8-D34). Ordinary link URLs keep
+/// using [`write_link_destination`] so legitimate `&` query separators
+/// in http(s) links are preserved.
+fn write_tg_query_destination(value: &str, buf: &mut String) {
+    for ch in value.chars() {
+        match ch {
+            '\\' | ')' => {
+                buf.push('\\');
+                buf.push(ch);
+            }
+            '&' => buf.push_str("%26"),
+            '#' => buf.push_str("%23"),
+            ch => buf.push(ch),
+        }
     }
 }
 
@@ -130,6 +152,32 @@ mod tests {
         let mut output = String::new();
         write_link_destination(r"a)\b", &mut output);
         assert_eq!(output, r"a\)\\b");
+    }
+
+    #[test]
+    fn custom_emoji_id_cannot_close_destination_early() {
+        // Audit B8-D34: a hostile emoji id must not terminate the
+        // tg://emoji destination early and forge a second link.
+        let id = teloxide_core::types::CustomEmojiId("1) https://evil.example/ (".to_string());
+        let mut output = String::new();
+        write_tag(&Tag::end(Kind::CustomEmoji(&id), 0, 0), &mut output);
+        assert_eq!(output, r"](tg://emoji?id=1\) https://evil.example/ ()");
+    }
+
+    #[test]
+    fn datetime_format_cannot_forge_unix_param() {
+        // Audit B8-D34: `&` inside the format must not split the query
+        // and forge a duplicate unix= parameter.
+        let mut output = String::new();
+        write_tag(
+            &Tag::end(
+                Kind::DateTime { unix_time: 123, date_time_format: Some("x&unix=999") },
+                0,
+                0,
+            ),
+            &mut output,
+        );
+        assert_eq!(output, "](tg://time?unix=123&format=x%26unix=999)");
     }
 
     #[test]

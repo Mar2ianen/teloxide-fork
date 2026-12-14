@@ -190,7 +190,7 @@ B1–B9 is in progress.
 | B8-D31 | medium | B8 | render/tag.rs:58-66; render.rs:113,184-186 | Zero-length/out-of-range entities emit fabricated tags (probe-verified) — **maintainer triage: partially fixed (`Renderer::try_new` checked; `new` documented unchecked)** | open (partially fixed) |
 | B8-D32 | medium | B8 | render.rs:154-182; render/markdown.rs:24 | Markdown code/pre over-escaped (contradicts own escape_code contract; corrupts code content) | open |
 | B8-D33 | low | B8 | markdown/link_destination_policy.rs:2-4; render/markdown.rs:101-120 | Divergent destination policies; raw space/newline/controls in destinations; lang newline splits fence | open |
-| B8-D34 | medium | B8 | render/markdown.rs:79-94 | CustomEmoji id / DateTime format interpolated unescaped into tg:// destinations (probe-verified) | open |
+| B8-D34 | medium | B8 | render/markdown.rs:79-94 | CustomEmoji id / DateTime format interpolated unescaped into tg:// destinations (probe-verified)  — **FIXED for tg:// destinations (CustomEmoji id + DateTime format: destination-escape \\ and ), percent-encode &/# so ids/formats cannot close destination or forge query params; ordinary http link & separators preserved; reproducer tests pinned, mutant killed, legacy pin updated)** | fixed (review pending) |
 | B8-D35 | low | B8 | render.rs:93-108; render/tag.rs:154-201 | Perf nits: rescans per blockquote, per-tag String alloc, clone per tag, expect() on overflow | open |
 | B8-D36 | medium | B8 | statistics reputation.rs:3-6,16-43,124-148 | Reputation loader ignores documented FEATURES_V1/V2 whitelist; accepts any names/duplicates | open |
 | B8-D37 | low | B8 | reputation.rs:47-65,152-158 | Pub fields allow NaN injection; overflow saturates sigmoid spuriously | open |

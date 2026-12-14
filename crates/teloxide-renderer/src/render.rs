@@ -588,8 +588,11 @@ mod test {
         );
         assert_eq!(
             render.as_markdown(),
+            // Audit B8-D34: `&` in the tg://time format is percent-encoded
+            // so it cannot forge a duplicate unix= parameter; the http
+            // link keeps its legitimate & query separator.
             "[link](https://example.com/a\\)?x=1&y=2) \
-             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
+             ![time](tg://time?unix=1&format=x%26\"\\)\\\\) ```ru&\"\ncode```"
         );
     }
 

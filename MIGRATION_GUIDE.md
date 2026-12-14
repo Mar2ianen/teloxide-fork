@@ -22,7 +22,9 @@ sending an empty allowlist with a wider meaning.
 
 Known JSON and CBOR tags keep their string representation. In saved RON
 webhook **responses**, convert bare unit tags such as `[message]` to
-quoted strings such as `["message"]`. RON representations of outgoing
+quoted strings such as `["message"]`. When importing the full RON response,
+use `ron::extensions::Extensions::IMPLICIT_SOME` for the pre-existing
+bare URL representation. RON representations of outgoing
 `AllowedUpdate` values are unchanged. See [#666](https://github.com/Mar2ianen/teloxide-fork/pull/666).
 
 ### teloxide-core — optional file size and path

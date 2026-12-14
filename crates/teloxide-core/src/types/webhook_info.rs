@@ -205,7 +205,11 @@ fn future_webhook_tags_survive_storage_but_cannot_become_request_tags() {
     assert_eq!(tags.iter().map(ReportedUpdate::known).collect::<Option<Vec<_>>>(), None);
     assert_eq!(serde_json::to_string(&info).unwrap(), source);
     let ron = ron::to_string(&info).unwrap();
-    assert_eq!(ron::from_str::<WebhookInfo>(&ron).unwrap(), info);
+    // Existing URL handling writes a mandatory bare string and reads via
+    // Option<String>. RON imports opt in to implicit Some for that field.
+    let importer =
+        ron::Options::default().with_default_extension(ron::extensions::Extensions::IMPLICIT_SOME);
+    assert_eq!(importer.from_str::<WebhookInfo>(&ron).unwrap(), info);
     assert!(serde_json::from_str::<AllowedUpdate>(r#""future_update""#).is_err());
 }
 

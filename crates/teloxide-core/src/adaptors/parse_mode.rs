@@ -22,6 +22,11 @@ use crate::{
 
 /// Default parse mode adaptor, see
 /// [`RequesterExt::parse_mode`](crate::requests::RequesterExt::parse_mode).
+///
+/// For `answer_guest_query`, the default is applied when constructing the
+/// request so the inner request need not implement `Clone`. If you replace its
+/// result afterwards, set a mode or entities on the replacement explicitly;
+/// neither send method reapplies the default.
 #[derive(Clone, Debug)]
 pub struct DefaultParseMode<B> {
     bot: B,
@@ -346,7 +351,6 @@ where
         get_user_profile_audios,
         set_chat_member_tag,
         get_user_personal_chat_messages,
-        answer_guest_query,
         get_managed_bot_token,
         replace_managed_bot_token,
         get_managed_bot_access_settings,
@@ -389,6 +393,20 @@ where
         approve_chat_join_request,
         decline_chat_join_request
         => fid, ftyid
+    }
+
+    type AnswerGuestQuery = B::AnswerGuestQuery;
+
+    fn answer_guest_query<G>(
+        &self,
+        guest_query_id: G,
+        mut result: InlineQueryResult,
+    ) -> Self::AnswerGuestQuery
+    where
+        G: Into<String>,
+    {
+        visit_parse_modes_in_inline_query_result(&mut result, &mut |mode| *mode = Some(self.mode));
+        self.inner().answer_guest_query(guest_query_id, result)
     }
 }
 

@@ -385,6 +385,63 @@ fn aging_delay(steps: u64, quantum: Duration) -> Option<Duration> {
     Some(Duration::new(secs, subsec_nanos))
 }
 
+/// Adds `duration` to `at`, saturating to the largest representable
+/// instant when the exact sum overflows (#325). Used for penalty
+/// deadlines: an absurd `RetryAfter` duration must neither panic nor
+/// silently become an immediate deadline — the saturated result is the
+/// farthest representable deadline, so the penalty effectively never
+/// expires within any realistic horizon. The result is maximal and
+/// monotonic in `duration`: binary search narrows to the largest
+/// representable offset ≤ `duration` (repeated halving is neither,
+/// and could penalize a larger RetryAfter for less time than a
+/// smaller one).
+pub(crate) fn saturating_add_instant(at: Instant, duration: Duration) -> Instant {
+    saturating_add(at, duration, |at, d| at.checked_add(d))
+}
+
+/// Generic saturating addition over an instant type with checked
+/// addition. Binary-searches the largest representable offset not
+/// exceeding `duration`.
+pub(crate) fn saturating_add<T: Copy>(
+    at: T,
+    duration: Duration,
+    checked_add: impl Fn(T, Duration) -> Option<T>,
+) -> T {
+    if let Some(v) = checked_add(at, duration) {
+        return v;
+    }
+    // Invariant: `lo` is representable, `hi` is not, `lo < hi`.
+    let (mut lo, mut hi) = (Duration::ZERO, duration);
+    while hi > lo + Duration::from_nanos(1) {
+        let mid = lo + (hi - lo) / 2;
+        if checked_add(at, mid).is_some() {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    checked_add(at, lo).expect("lo is representable by construction")
+}
+
+/// Validates rolling-window durations against the representability
+/// policy (#325): positive, and `base + window` must be representable.
+/// Validation runs before any state is committed, so a rejected update
+/// leaves the previous limits in effect.
+fn validate_window_durations(
+    windows: impl Iterator<Item = Duration>,
+    base: Instant,
+) -> Result<(), SchedulerConfigError> {
+    for window in windows {
+        if window.is_zero() {
+            return Err(SchedulerConfigError::ZeroWindowDuration);
+        }
+        if base.checked_add(window).is_none() {
+            return Err(SchedulerConfigError::UnrepresentableWindowDuration);
+        }
+    }
+    Ok(())
+}
+
 /// Effective priority: base priority raised by aging, capped at the highest
 /// level. Aging is measured from the moment the job became ready.
 fn effective_priority(job: &Job, aging: &AgingPolicy, now: Instant) -> u8 {
@@ -509,22 +566,20 @@ impl SchedulerState {
         class_limits: OutboundClassLimits,
         aging: AgingPolicy,
     ) -> Result<Self, SchedulerConfigError> {
-        for window in limits.global.iter().chain(limits.chat.iter()) {
-            if window.window.is_zero() {
-                return Err(SchedulerConfigError::ZeroWindowDuration);
-            }
-        }
+        validate_window_durations(
+            limits.global.iter().chain(limits.chat.iter()).map(|window| window.window),
+            Instant::now(),
+        )?;
         // Global windows apply to every request regardless of its chat
         // kind; a kind-specific global window would be silently filtered
         // out for one kind, so it is a configuration error.
         if limits.global.iter().any(|w| w.kind != WindowChatKind::Any) {
             return Err(SchedulerConfigError::KindSpecificGlobalWindow);
         }
-        for window in class_limits.global.iter().chain(class_limits.chat.iter()) {
-            if window.window.is_zero() {
-                return Err(SchedulerConfigError::ZeroWindowDuration);
-            }
-        }
+        validate_window_durations(
+            class_limits.global.iter().chain(class_limits.chat.iter()).map(|window| window.window),
+            Instant::now(),
+        )?;
         if aging.quantum.is_zero() {
             return Err(SchedulerConfigError::ZeroAgingQuantum);
         }
@@ -2442,7 +2497,7 @@ impl SchedulerState {
         }
         if let OutboundCompletion::RetryAfter { scope, duration } = completion {
             if !duration.is_zero() {
-                self.penalize(scope, penalty_observed_at + duration);
+                self.penalize(scope, saturating_add_instant(penalty_observed_at, duration));
             }
         }
     }
@@ -2485,11 +2540,10 @@ impl SchedulerState {
         limits: OutboundLimits,
         now: Instant,
     ) -> Result<(), SchedulerConfigError> {
-        for window in limits.global.iter().chain(limits.chat.iter()) {
-            if window.window.is_zero() {
-                return Err(SchedulerConfigError::ZeroWindowDuration);
-            }
-        }
+        validate_window_durations(
+            limits.global.iter().chain(limits.chat.iter()).map(|window| window.window),
+            now,
+        )?;
         // Global windows apply to every request regardless of its chat
         // kind (mirrors `SchedulerState::new`): a kind-specific global
         // window would be silently filtered out for one kind.
@@ -2621,11 +2675,10 @@ impl SchedulerState {
         limits: OutboundClassLimits,
         now: Instant,
     ) -> Result<(), SchedulerConfigError> {
-        for window in limits.global.iter().chain(limits.chat.iter()) {
-            if window.window.is_zero() {
-                return Err(SchedulerConfigError::ZeroWindowDuration);
-            }
-        }
+        validate_window_durations(
+            limits.global.iter().chain(limits.chat.iter()).map(|window| window.window),
+            now,
+        )?;
         for job in self.jobs.values() {
             if let Some(capacity) = first_unfittable_capacity(
                 &[],
@@ -7687,6 +7740,97 @@ mod tests {
         assert!(s.grant_ready(t0).is_empty(), "penalized scope must not grant before expiry");
         assert!(s.grant_ready(t0 + Duration::from_secs(4)).is_empty());
         assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(5))), vec![b]);
+    }
+    #[test]
+    fn unrepresentable_window_duration_is_rejected_at_construction_and_update() {
+        let huge =
+            OutboundLimits { global: vec![WindowLimit::new(1, Duration::MAX)], chat: vec![] };
+        assert!(matches!(
+            SchedulerState::new(huge.clone(), aging()),
+            Err(SchedulerConfigError::UnrepresentableWindowDuration)
+        ));
+        let huge_class = OutboundClassLimits {
+            global: vec![OutboundClassWindowLimit::new(OutboundClass::new(0), 1, Duration::MAX)],
+            chat: vec![],
+        };
+        assert!(matches!(
+            SchedulerState::new_with_class_limits(limits(100), huge_class.clone(), aging()),
+            Err(SchedulerConfigError::UnrepresentableWindowDuration)
+        ));
+
+        let mut s = scheduler(limits(100), aging());
+        let before = s.global_limits().to_vec();
+        let t0 = base();
+        assert!(matches!(
+            s.set_limits(huge, t0),
+            Err(SchedulerConfigError::UnrepresentableWindowDuration)
+        ));
+        assert_eq!(s.global_limits(), before.as_slice(), "rejected update keeps old limits");
+        assert!(matches!(
+            s.set_class_limits(huge_class, t0),
+            Err(SchedulerConfigError::UnrepresentableWindowDuration)
+        ));
+        assert!(s.class_limits().global.is_empty(), "rejected update keeps old class limits");
+    }
+
+    #[test]
+    fn saturating_add_matches_exhaustive_maximum_on_a_finite_timeline() {
+        for cap in 0..=32_u64 {
+            for at in 0..=cap {
+                let mut previous = at;
+                for ns in 0..=64 {
+                    let actual = saturating_add(at, Duration::from_nanos(ns), |start, offset| {
+                        let time = start + u64::try_from(offset.as_nanos()).unwrap();
+                        (time <= cap).then_some(time)
+                    });
+                    let oracle = (0..=ns).rev().find(|&offset| at + offset <= cap).unwrap() + at;
+                    assert_eq!(actual, oracle, "at={at} delay={ns} cap={cap}");
+                    assert!(actual >= previous);
+                    previous = actual;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn absurd_retry_after_penalizes_without_panic_or_early_admission() {
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        let chat = OutboundChatKey::id(1);
+        let a = fifo(
+            &mut s,
+            meta(OutboundScope::Chat(chat.clone()), None, OutboundPriority::NORMAL),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        // Previously: `penalty_observed_at + Duration::MAX` panicked,
+        // after the lifecycle transition had already been committed.
+        s.complete(
+            a,
+            OutboundCompletion::RetryAfter {
+                scope: OutboundScope::Chat(chat.clone()),
+                duration: Duration::MAX,
+            },
+            t0,
+            t0,
+        );
+        let b = fifo(
+            &mut s,
+            meta(OutboundScope::Chat(chat.clone()), None, OutboundPriority::CRITICAL),
+            t0,
+        );
+        // No early admission: still penalized a century later.
+        let century = t0 + Duration::from_secs(100 * 365 * 24 * 60 * 60);
+        assert!(s.grant_ready(t0 + Duration::from_secs(60)).is_empty());
+        assert!(s.grant_ready(century).is_empty());
+        // Other scopes are unaffected.
+        let other = fifo(
+            &mut s,
+            meta(OutboundScope::Chat(OutboundChatKey::id(2)), None, OutboundPriority::NORMAL),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![other]);
+        let _ = b;
     }
 
     #[test]

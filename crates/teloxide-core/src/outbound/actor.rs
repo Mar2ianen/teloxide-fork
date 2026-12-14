@@ -1006,13 +1006,20 @@ impl OutboundActor {
     }
 
     fn to_tokio(&self, at: Instant) -> tokio::time::Instant {
-        self.started_at + (at - self.base)
+        super::scheduler::saturating_add(
+            self.started_at,
+            at.saturating_duration_since(self.base),
+            |at, duration| at.checked_add(duration),
+        )
     }
 
     /// Converts a caller-observed Tokio timestamp into the scheduler's
     /// `std` timeline (the inverse of [`Self::to_tokio`]).
     fn to_std(&self, at: tokio::time::Instant) -> Instant {
-        self.base + (at - self.started_at)
+        super::scheduler::saturating_add_instant(
+            self.base,
+            at.saturating_duration_since(self.started_at),
+        )
     }
 
     /// Drops the client-token mapping of a job that no longer exists
@@ -1168,7 +1175,8 @@ impl OutboundActor {
             }
             OutboundCommand::Penalize { scope, duration } => {
                 if !duration.is_zero() {
-                    self.scheduler.penalize(scope, self.now() + duration);
+                    let until = super::scheduler::saturating_add_instant(self.now(), duration);
+                    self.scheduler.penalize(scope, until);
                 }
             }
             OutboundCommand::GetLimits { response } => {
@@ -1263,7 +1271,9 @@ impl OutboundActor {
 
     fn timer_deadline(&self, wakeup: SchedulerWakeup) -> tokio::time::Instant {
         match wakeup {
-            SchedulerWakeup::At(at) => self.to_tokio(at),
+            SchedulerWakeup::At(at) => {
+                super::timer_recheck_at(tokio::time::Instant::now(), self.to_tokio(at))
+            }
             // `Immediate` means "call `grant_ready` again right away".
             // It legitimately follows a grant pass when a reservation
             // rearmed for an already-fitting queued job expires at
@@ -1530,6 +1540,45 @@ mod tests {
         tokio::time::advance(Duration::from_secs(61)).await;
         let permit = tokio::time::timeout(Duration::from_secs(1), blocked).await.unwrap().unwrap();
         permit.complete(OutboundCompletion::Success);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn overflowing_penalties_do_not_kill_the_actor_or_release_early() {
+        for from_completion in [false, true] {
+            let queue = OutboundQueue::new_spawn(settings_with(Vec::new(), Vec::new())).unwrap();
+            let handle = queue.handle();
+            let scope = OutboundScope::Chat(OutboundChatKey::id(1));
+            if from_completion {
+                let permit =
+                    handle.acquire(chat_metadata(1, OutboundPriority::NORMAL)).await.unwrap();
+                permit
+                    .complete_and_await(OutboundCompletion::RetryAfter {
+                        scope,
+                        duration: Duration::MAX,
+                    })
+                    .await;
+            } else {
+                handle.penalize(scope, Duration::MAX);
+            }
+
+            let result = tokio::time::timeout(
+                Duration::from_secs(60),
+                handle.acquire(chat_metadata(1, OutboundPriority::NORMAL)),
+            )
+            .await;
+            assert!(result.is_err(), "overflow must not resolve the blocked acquire");
+
+            // The timeout drops the cancelled acquire. The actor must remain
+            // responsive and another scope must still get its permit.
+            let permit = tokio::time::timeout(
+                Duration::from_secs(1),
+                handle.acquire(chat_metadata(2, OutboundPriority::NORMAL)),
+            )
+            .await
+            .expect("unrelated scope timed out")
+            .expect("actor stopped");
+            permit.complete(OutboundCompletion::Success);
+        }
     }
 
     #[tokio::test(start_paused = true)]

@@ -2045,6 +2045,7 @@ mod tests {
     }
 
     struct AlwaysRetryAfterBackend {
+        retry_after: Duration,
         commit_attempts: Arc<Mutex<usize>>,
         finish_attempts: Arc<Mutex<usize>>,
         abort_calls: Arc<Mutex<usize>>,
@@ -2093,7 +2094,7 @@ mod tests {
             assert!(matches!(error, TestError::RetryAfter));
             DrafterErrorDisposition {
                 class: DrafterErrorClass::RetryAfter {
-                    delay: Duration::from_millis(20),
+                    delay: self.retry_after,
                     scope: DrafterRateLimitScope::Global,
                 },
                 delivery: DeliveryCertainty::Rejected,
@@ -2656,6 +2657,7 @@ mod tests {
         let observer = RecordingObserver::default();
         let observer_ref = Arc::new(observer.clone());
         let backend = AlwaysRetryAfterBackend {
+            retry_after: Duration::from_millis(20),
             commit_attempts: Arc::new(Mutex::new(0)),
             finish_attempts: Arc::clone(&finish_attempts),
             abort_calls: Arc::new(Mutex::new(0)),
@@ -2753,75 +2755,82 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn retry_after_beyond_terminal_deadline_still_runs_cleanup() {
-        let abort_calls = Arc::new(Mutex::new(0));
-        let backend = AlwaysRetryAfterBackend {
-            commit_attempts: Arc::new(Mutex::new(0)),
-            finish_attempts: Arc::new(Mutex::new(0)),
-            abort_calls: Arc::clone(&abort_calls),
-        };
-        let (drafter, _sink) = Drafter::snapshots(
-            backend,
-            NoopLimiter,
-            DraftConfig {
-                request_timeout: Duration::from_secs(1),
-                terminal_timeout: Duration::from_millis(10),
-                ..DraftConfig::default()
-            },
-        )
-        .unwrap();
+        for retry_after in [Duration::from_millis(20), Duration::MAX] {
+            let abort_calls = Arc::new(Mutex::new(0));
+            let backend = AlwaysRetryAfterBackend {
+                retry_after,
+                commit_attempts: Arc::new(Mutex::new(0)),
+                finish_attempts: Arc::new(Mutex::new(0)),
+                abort_calls: Arc::clone(&abort_calls),
+            };
+            let (drafter, _sink) = Drafter::snapshots(
+                backend,
+                NoopLimiter,
+                DraftConfig {
+                    request_timeout: Duration::from_secs(1),
+                    terminal_timeout: Duration::from_millis(10),
+                    ..DraftConfig::default()
+                },
+            )
+            .unwrap();
 
-        let finish = tokio::spawn(async move { drafter.finish("final".to_owned()).await });
-        for _ in 0..3 {
-            tokio::task::yield_now().await;
+            let finish = tokio::spawn(async move { drafter.finish("final".to_owned()).await });
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_millis(10)).await;
+            let result = finish.await.unwrap();
+
+            assert!(matches!(
+                result,
+                Err(DraftFinishError::DeadlineExceeded { delivery: DeliveryCertainty::Rejected })
+            ));
+            assert_eq!(*abort_calls.lock().unwrap(), 1);
         }
-        tokio::time::advance(Duration::from_millis(10)).await;
-        let result = finish.await.unwrap();
-
-        assert!(matches!(
-            result,
-            Err(DraftFinishError::DeadlineExceeded { delivery: DeliveryCertainty::Rejected })
-        ));
-        assert_eq!(*abort_calls.lock().unwrap(), 1);
     }
 
     #[tokio::test(start_paused = true)]
     async fn segment_retry_after_beyond_terminal_deadline_preserves_rejected_cleanup() {
-        let abort_calls = Arc::new(Mutex::new(0));
-        let backend = AlwaysRetryAfterBackend {
-            commit_attempts: Arc::new(Mutex::new(0)),
-            finish_attempts: Arc::new(Mutex::new(0)),
-            abort_calls: Arc::clone(&abort_calls),
-        };
-        let (mut drafter, _sink) = Drafter::snapshots(
-            backend,
-            NoopLimiter,
-            DraftConfig {
-                request_timeout: Duration::from_secs(1),
-                terminal_timeout: Duration::from_millis(10),
-                ..DraftConfig::default()
-            },
-        )
-        .unwrap();
+        for retry_after in [Duration::from_millis(20), Duration::MAX] {
+            let abort_calls = Arc::new(Mutex::new(0));
+            let backend = AlwaysRetryAfterBackend {
+                retry_after,
+                commit_attempts: Arc::new(Mutex::new(0)),
+                finish_attempts: Arc::new(Mutex::new(0)),
+                abort_calls: Arc::clone(&abort_calls),
+            };
+            let (mut drafter, _sink) = Drafter::snapshots(
+                backend,
+                NoopLimiter,
+                DraftConfig {
+                    request_timeout: Duration::from_secs(1),
+                    terminal_timeout: Duration::from_millis(10),
+                    ..DraftConfig::default()
+                },
+            )
+            .unwrap();
 
-        let commit =
-            tokio::spawn(async move { drafter.commit_segment("segment".to_owned()).await });
-        for _ in 0..3 {
-            tokio::task::yield_now().await;
+            let commit =
+                tokio::spawn(async move { drafter.commit_segment("segment".to_owned()).await });
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_millis(10)).await;
+            let result = commit.await.unwrap();
+
+            assert!(matches!(
+                result,
+                Err(DraftCommitError::DeadlineExceeded { delivery: DeliveryCertainty::Rejected })
+            ));
+            assert_eq!(*abort_calls.lock().unwrap(), 1);
         }
-        tokio::time::advance(Duration::from_millis(10)).await;
-        let result = commit.await.unwrap();
-
-        assert!(matches!(
-            result,
-            Err(DraftCommitError::DeadlineExceeded { delivery: DeliveryCertainty::Rejected })
-        ));
-        assert_eq!(*abort_calls.lock().unwrap(), 1);
     }
 
     #[tokio::test(start_paused = true)]
     async fn segment_commit_retry_after_budget_is_bounded() {
         let commit_attempts = Arc::new(Mutex::new(0));
         let backend = AlwaysRetryAfterBackend {
+            retry_after: Duration::from_millis(20),
             commit_attempts: Arc::clone(&commit_attempts),
             finish_attempts: Arc::new(Mutex::new(0)),
             abort_calls: Arc::new(Mutex::new(0)),
@@ -2868,6 +2877,7 @@ mod tests {
     async fn caller_cancellation_stops_terminal_retry() {
         let finish_attempts = Arc::new(Mutex::new(0));
         let backend = AlwaysRetryAfterBackend {
+            retry_after: Duration::from_millis(20),
             commit_attempts: Arc::new(Mutex::new(0)),
             finish_attempts: Arc::clone(&finish_attempts),
             abort_calls: Arc::new(Mutex::new(0)),

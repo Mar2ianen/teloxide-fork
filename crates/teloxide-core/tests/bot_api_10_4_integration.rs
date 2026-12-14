@@ -730,3 +730,61 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
         }
     }
 }
+
+#[tokio::test]
+async fn guest_default_preserves_explicit_fields_on_both_send_paths() {
+    for capture_by_ref in [false, true] {
+        for (explicit, expected) in [
+            (json!({}), Some("HTML")),
+            (json!({"entities":[]}), None),
+            (json!({"entities":[{"type":"bold","offset":0,"length":4}]}), None),
+            (json!({"parse_mode":"MarkdownV2"}), Some("MarkdownV2")),
+        ] {
+            let mut content = explicit;
+            content["message_text"] = json!("text");
+            let build = |bot: Bot| {
+                let result = serde_json::from_value(json!({
+                    "type":"article","id":"query-result","title":"title",
+                    "input_message_content":content
+                }))
+                .unwrap();
+                bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", result)
+            };
+            let request =
+                if capture_by_ref { capture_send_ref(build).await } else { capture(build).await };
+            let result: Value =
+                serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+            assert_eq!(result["input_message_content"]["parse_mode"].as_str(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn guest_result_replacement_is_not_rewritten_at_send_time() {
+    use teloxide_core::requests::HasPayload as _;
+
+    for capture_by_ref in [false, true] {
+        let build = |bot: Bot| {
+            let result = |id, content| {
+                serde_json::from_value(json!({
+                    "type":"article","id":id,"title":"title","input_message_content":content
+                }))
+                .unwrap()
+            };
+            let mut request = bot.parse_mode(ParseMode::Html).answer_guest_query(
+                "guest-id",
+                result("original", json!({"message_text":"original"})),
+            );
+            request.payload_mut().result =
+                result("replacement", json!({"message_text":"text","entities":[]}));
+            request
+        };
+        let request =
+            if capture_by_ref { capture_send_ref(build).await } else { capture(build).await };
+        let result: Value =
+            serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+        assert_eq!(result["id"], "replacement");
+        assert_eq!(result["input_message_content"]["entities"], json!([]));
+        assert!(result["input_message_content"].get("parse_mode").is_none());
+    }
+}

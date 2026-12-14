@@ -92,6 +92,10 @@ narrow coverage.
 #print axioms Teloxide.OutboundScheduler.drained_lane_retires
 #print axioms Teloxide.OutboundScheduler.retired_window_has_no_live_debt
 #print axioms Teloxide.OutboundScheduler.live_entry_keeps_window
+#print axioms Teloxide.OutboundScheduler.deadline_search_midpoint_progress
+#print axioms Teloxide.OutboundScheduler.deadline_search_exits_at_max
+#print axioms Teloxide.OutboundScheduler.deadline_recheck_does_not_expire
+#print axioms Teloxide.OutboundScheduler.terminal_retry_at_deadline
 #print axioms teloxide_utf16_verification.model_outbound_shift_preserves_fifo
 #print axioms teloxide_utf16_verification.model_outbound_active_lane_retained
 #print axioms teloxide_utf16_verification.model_outbound_live_window_retained

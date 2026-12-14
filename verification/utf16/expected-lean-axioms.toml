@@ -615,6 +615,22 @@ name = "Teloxide.OutboundScheduler.live_entry_keeps_window"
 axioms = ["Quot.sound", "propext"]
 
 [[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_search_midpoint_progress"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_search_exits_at_max"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_recheck_does_not_expire"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.terminal_retry_at_deadline"
+axioms = ["propext"]
+
+[[theorem]]
 name = "teloxide_utf16_verification.model_outbound_shift_preserves_fifo"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 

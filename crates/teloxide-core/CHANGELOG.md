@@ -41,6 +41,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Outbound rejects unrepresentable rate-window durations without replacing
+  the active limits. Huge RetryAfter deadlines no longer panic or release the
+  penalty early; the timer rechecks without shortening the penalty.
+
+- [**BC**] Outbox rejects unrepresentable lease and retry deadlines with
+  typed errors instead of substituting an immediate deadline. Exhaustive
+  matches must handle the new error variants; no 1 ms lease minimum is added.
+- Guest query results receive the default parse mode at request construction
+  without requiring the inner request to implement `Clone`; a subsequently
+  replaced result is sent as configured by the caller.
+
 - [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
   Outgoing AllowedUpdate remains strict and Copy.
 

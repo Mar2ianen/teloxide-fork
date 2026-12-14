@@ -705,6 +705,69 @@ upstream (V2 — fork-new) · статус origin/next+PR · фикс+альте
 ### B8R-06 — ARCHITECTURE · low
 - Несогласованные лимиты CAS-retry в auth (4/4/4/16/16) → 500 при контеншне. Фикс: единая документированная retry-политика. Ревью: найден ревьюером.
 
+## B3 — транспорт / outbound (17) — backfill досье
+
+> Ревью завершено (B3-review.md): D01/D02/D05/D07 **confirmed** (D01 — с эмпирикой), D03 confirmed с поправками, **D06 скорректирован в low** (контракт #404). База `00e24f93`, перепроверено на `60ef6e74` где отмечено.
+
+### B3-D01 — BUG · high
+- Локация: `scheduler.rs:1366-1408` (promote), `:1442-1471` (rearm), `:2350-2359` (next_deadline), `actor.rs:1250-1270` (сон 365 дней), константа `scheduler.rs:41`.
+- Repro (проба ревьюера): припаркованные задачи зависают бессрочно — promote одна голова за тик, re-armed `until == now` игнорируется `next_deadline`, актор спит ~365 дней. Пути спасения требуют внешних событий (snapshot/set_limits/cancel) — автономного нет.
+- Контракт: liveness шедулера. origin/next: механизм присутствует (перепроверено).
+- Фикс: promote в цикле до future-deadline; immediate wakeup для `until <= now`. Ревью: **confirmed**.
+
+### B3-D02 — BUG · medium
+- Локация: `scheduler.rs:1618-1627`; тест `bounded_model_reservation_succession_inverts_fifo` (`:5391-5430`, перегнан ревьюером PASS).
+- Repro: succession даёт порядок грантов `[0,1,3,2]` — FIFO внутри effective priority нарушен (контракт `scheduler.rs:7-13`).
+- Фикс: reinsert по исходной позиции (enqueue sequence). Ревью: **confirmed**.
+
+### B3-D03 — BUG · medium
+- Локация: actor panic handling + Instant-арифметика. Паника актора глотается (тихая смерть шедулинга); экстремальные длительности приближаются к overflow. Поправки ревьюера: серверный RetryAfter ограничен `Seconds(u32)` (~136 лет → freeze, см. B3R-01); panic-hook печатает в stderr; lane debug_assert недостижим через публичный API.
+- Фикс: типизированная ошибка смерти актора + кламп длительностей. Ревью: **confirmed с поправками**.
+
+### B3-D04 — BUG · medium
+- Локация: `net/request.rs` чтение тела. Ответы материализуются без лимита размера. TG обещаний по размеру ответов нет (limit — счётный 1–100); локальная ресурсная политика. Фикс: cap байтов с типизированной ошибкой. Ревью: confirmed (батч).
+
+### B3-D05 — BUG · medium
+- Локация: `net/request.rs:20,135-140`. Repro: любой 5xx спит 10 c *до* чтения тела; статус/`error_code` отбрасываются. Ревью добавляет: native-путь тоже ест бюджет 17 c.
+- TG: конверт ошибок — `error_code` «subject to change», `parameters` «can help automatically handle» (получено). Вердикт TG-SILENT (политика); кандидат стоит как robustness.
+- Фикс: тело сначала (bounded), классификация по error_code/retry_after. Ревью: **confirmed**.
+
+### B3-D06 — CODE_SMELL · low (скорректировано с medium)
+- Локация: `net.rs:83-88`; plumbing `timeout_hint`. Ревью: факты верны, но это **задокументированный запинненный тестами контракт #404** (`payload.rs:33-40`, `timeout_hint_contract.rs`) — мёртвая сантехника, не Medium-дефект. Фикс — решение мейнтейнера (удалить/документировать hint-путь).
+
+### B3-D07 — BUG · medium
+- Локация: `adaptor.rs:81-103` vs `errors.rs:170-192`. `OutboundRequestError` теряет source chain и классификацию `is_api_error()` (guard определённого ответа сервера) — downstream retry-логика теряет сигнал неоднозначности; in-repo коллеров не затронуто. Фикс: сохранить source+классификацию. Ревью: **confirmed**.
+
+### B3-D08 — ARCHITECTURE · low
+- Backpressure слабее заявленного: unbounded lifecycle channel + до 2× capacity pending. Фикс: единые границы, документированный worst case. Ревью: confirmed (батч).
+
+### B3-D09 — PERFORMANCE · low
+- `InMemoryOutboxStore` хранит все записи навсегда, сканирует/сортирует все на каждый claim. Фикс: eviction/claim-index (открытый PR #728 рядом). Ревью: confirmed (батч).
+
+### B3-D10 — BUG · low
+- Reschedule outbox при недоступности шедулера без бюджета попыток → бесконечная передоставка. Фикс: бюджет попыток + dead-letter. Ревью: confirmed (батч).
+
+### B3-D11 — SECURITY · low
+- Пробелы редакции токена вне `From<reqwest::Error>` пути. Фикс: единая точка редакции. Ревью: confirmed (батч).
+
+### B3-D12 — BUG · low
+- Потеря source() на границе outbox worker. Фикс: нести цепочку. Ревью: confirmed (батч).
+
+### B3-D13 — BUG · low
+- Локальные downloads несогласованы (`bot/download.rs:28-92` vs `net/download.rs:106-165`); сетевой путь не делает flush. TG документирует local file-path (получено) — интенция согласована, реализация разошлась (+containment B3R-02). Фикс: унификация + flush-политика. Ревью: confirmed (батч).
+
+### B3-D14 — PERFORMANCE · low
+- Hot-path clone/аллокации в adaptor/scheduler/envelope (частично закрыто merged #721 boxing AcquireInner). Фикс: measure-first по горячим путям. Ревью: confirmed (батч), остаток не оценён.
+
+### B3-D15 — ARCHITECTURE · low
+- Предположения workers-target нигде не enforced типами (Emscripten fetch выбирается cfg в net-слое). Фикс: type-level или документирование. Ревью: confirmed (батч).
+
+### B3-D16 — BUG · low
+- `Bot::new`/`from_env` (`bot.rs:71-157`) паникуют на env/TLS/proxy; fallible-альтернативы нет. Фикс: `try_new` (additive). Ревью: confirmed (батч).
+
+### B3-D17 — ARCHITECTURE · low
+- Штрафы RetryAfter всегда следуют scope запроса (задокументированная временная политика). TG: retry_after — только секунды, без scope (получено ResponseParameters). Фикс: решение мейнтейнера по семантике scope + кламп (ср. B3R-01). Ревью: confirmed (батч).
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

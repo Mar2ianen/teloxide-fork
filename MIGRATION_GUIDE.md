@@ -10,6 +10,20 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — suggested-post TON payout validation
+
+Serializing `SuggestedPostPaid { amount: Some(negative), .. }` now returns
+an error rather than emitting data that the decoder rejects. There is no
+Rust type change and therefore no compiler signal. Validate manually
+constructed amounts before storing or emitting them. Do not silently clamp
+a negative amount to zero: omitted and zero remain distinct.
+
+Pinned TDLib constructs a payout with
+[`allow_negative = false`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L11973-L11982);
+[`TonAmount`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/TonAmount.cpp#L23-L29)
+does not represent a negative payout on that path. This patch does not change
+currency rules or introduce a new maximum. See [#648](https://github.com/Mar2ianen/teloxide-fork/pull/648).
+
 ### teloxide-core — StarAmount collection keys
 
 `StarAmount` equality, ordering and hashing now compare exact nanostars.

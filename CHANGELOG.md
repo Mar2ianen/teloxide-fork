@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Serializing a negative suggested-post TON payout now fails, as
+  decoding one already did. The amount field stays `Option<i64>`.
+
 - [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
   fraction equals explicit zero as a collection key; wire fields are unchanged.
 

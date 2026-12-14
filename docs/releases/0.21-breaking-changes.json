@@ -249,23 +249,26 @@
         "behavioral"
       ],
       "compile_detection": "no",
-      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
+      "compile_detection_note": "Rust retains Option<i64>; invalid manually constructed payouts now fail at the serializer boundary.",
       "migration": "Keep the type; validate a nonnegative amount before emitting an event.",
       "constraints": "No signature change; confirm pinned source before adding validation.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts",
+        "ron": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts",
+        "cbor": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts",
+        "persistence": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/src/types/suggested_post_paid.rs",
+          "crates/teloxide/tests/bc_021_stars_cbor.rs"
+        ],
         "formal": []
       }
     },

@@ -13,3 +13,27 @@ fn numerically_equal_star_amounts_keep_distinct_cbor_shapes() {
     assert_eq!(absent_back.nanostar_amount, None);
     assert_eq!(zero_back.nanostar_amount, Some(0));
 }
+
+#[test]
+fn ton_payout_rejects_negative_cbor_and_preserves_valid_values() {
+    use teloxide::types::SuggestedPostPaid;
+
+    let manual = |amount| SuggestedPostPaid {
+        suggested_post_message: None,
+        currency: "TON".into(),
+        amount,
+        star_amount: None,
+    };
+    let message = "paid amount cannot be negative";
+    let error = serde_cbor::to_vec(&manual(Some(-1))).unwrap_err();
+    assert!(error.to_string().contains(message));
+    let negative =
+        serde_cbor::to_vec(&serde_json::json!({"currency": "TON", "amount": -1})).unwrap();
+    let error = serde_cbor::from_slice::<SuggestedPostPaid>(&negative).unwrap_err();
+    assert!(error.to_string().contains(message));
+
+    for amount in [None, Some(0), Some(i64::from(u32::MAX) + 1)] {
+        let wire = serde_cbor::to_vec(&manual(amount)).unwrap();
+        assert_eq!(serde_cbor::from_slice::<SuggestedPostPaid>(&wire).unwrap().amount, amount);
+    }
+}

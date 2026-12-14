@@ -542,7 +542,14 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
             );
 
             match res {
-                Ok(_) if *this.stopping => return Ready(None),
+                Ok(_) if *this.stopping => {
+                    // Graceful termination is sticky, exactly like the
+                    // stopping-error arm below: a consumer polling again
+                    // after None must not re-issue acknowledgement
+                    // requests on the wire (hunt candidate 2).
+                    *this.force_stop = true;
+                    return Ready(None);
+                }
                 Err(err) if *this.stopping => {
                     // Prevents infinite retries, see https://github.com/teloxide/teloxide/issues/496
                     *this.force_stop = true;

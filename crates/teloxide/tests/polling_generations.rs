@@ -169,6 +169,37 @@ async fn watermark_resumes_at_last_issued_plus_one_across_generations() {
 }
 
 #[tokio::test]
+async fn repoll_after_graceful_none_does_not_reissue_ack_request() {
+    // Hunt (dispatcher scout candidate 2): after a graceful stop the
+    // stream returns None; termination must be sticky like the
+    // stopping-error arm (force_stop). Re-polling must return None
+    // immediately without issuing another acknowledgement request
+    // (the scripted server has no third exchange to serve).
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, false);
+
+    let exchanges = vec![Exchange::new(0, &[10]), Exchange::graceful(11, &[])];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token = polling.stop_token();
+            let mut stream = Box::pin(polling.as_stream());
+            assert_eq!(stream.next().await.unwrap().unwrap().id.0, 10);
+            token.stop();
+            assert!(stream.next().await.is_none(), "graceful stop ends the stream");
+            let repoll = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
+            assert!(
+                matches!(repoll, Ok(None)),
+                "re-poll after None must be an immediate sticky None, got {repoll:?}"
+            );
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
 async fn old_generation_token_does_not_stop_new_stream() {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap().to_string();

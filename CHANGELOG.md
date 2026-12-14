@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
+  Outgoing AllowedUpdate remains strict and Copy.
+
 - [**BC**] FileMeta preserves missing size and uses an unsigned 64-bit size
   when supplied, without normalizing an old explicit sentinel.
 - [**BC**] File paths preserve absence. Resolve a usable download path with

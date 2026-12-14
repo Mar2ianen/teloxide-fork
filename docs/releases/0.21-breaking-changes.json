@@ -596,7 +596,7 @@
       ],
       "affected_api": "AllowedUpdate; getWebhookInfo response; outgoing allowlist",
       "old_contract": "Closed shared representation",
-      "new_contract": "Extensible response preserves unknown tags; strict outgoing request; explicit raw only if needed",
+      "new_contract": "WebhookInfo uses ReportedUpdate with exact string storage; outgoing AllowedUpdate stays strict and Copy",
       "reason": "Forward compatibility without replaying unknown tags",
       "categories": [
         "source",
@@ -605,22 +605,31 @@
       ],
       "compile_detection": "partial",
       "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
-      "migration": "Map incoming tags to known outgoing values explicitly; retain unknown tags for storage or diagnostics.",
+      "migration": "Convert the complete report with tags.iter().map(ReportedUpdate::known).collect::<Option<Vec<_>>>(); handle an unknown tag explicitly.",
       "constraints": "Keep request strict; verify Copy, exhaustive matches and round-trip of response tags.",
       "format_compatibility": {
-        "json": "pending_verification",
-        "ron": "pending_verification",
-        "cbor": "pending_verification",
-        "persistence": "pending_verification"
+        "json": "same_string_wire_for_known_tags_preserve_unknown",
+        "ron": "quote_legacy_bare_unit_tags_in_reports_only",
+        "cbor": "same_string_wire_for_known_tags_preserve_unknown",
+        "persistence": "keep_tags_in_reports_without_automatically_reusing_as_subscriptions"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
+      "integration_status": "candidate",
+      "verification_status": "hosted_pending",
       "merge_commit": null,
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
-        "behavioral": [],
-        "wire": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/webhook_info.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/webhook_info.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/types/webhook_info.rs"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/webhook_info.rs",
+          "crates/teloxide/tests/bc_021_reported_tags.rs"
+        ],
         "formal": []
       }
     },

@@ -10,6 +10,21 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — webhook update tags are response-specific
+
+`WebhookInfo.allowed_updates` now holds `Option<Vec<ReportedUpdate>>`.
+A report keeps unfamiliar tags verbatim for storage. `AllowedUpdate` is
+still the strict, `Copy` type for outgoing requests. Before reusing a report
+as a subscription, explicitly convert every tag, for example with
+`tags.iter().map(ReportedUpdate::known).collect::<Option<Vec<_>>>()`.
+Handle a failed conversion rather than dropping tags and inadvertently
+sending an empty allowlist with a wider meaning.
+
+Known JSON and CBOR tags keep their string representation. In saved RON
+webhook **responses**, convert bare unit tags such as `[message]` to
+quoted strings such as `["message"]`. RON representations of outgoing
+`AllowedUpdate` values are unchanged. See [#666](https://github.com/Mar2ianen/teloxide-fork/pull/666).
+
 ### teloxide-core — optional file size and path
 
 `FileMeta.size` is now `Option<u64>`. Replace a typed assignment such as

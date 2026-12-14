@@ -1433,6 +1433,76 @@ TG baseline (official formatting page, fetched): HTML style — `<`,`>`,`&` must
 ### B1R-04 — DOC · low
 - Two missed doc typos: "choro" in types.rs:482; self-reference in sticker.rs:98. Fix opportunistically. Review: found by reviewer.
 
+## B9 — formal / CI / tests (13) — backfill dossiers
+
+> Independent review complete (B9-review.md): 11 confirmed, 2 corrected
+> (D04 floating-stable sub-claim refuted for async-audit — pinned
+> nightly-2025-06-12 — while B9 missed floating stable/beta in ci.yml:154,157;
+> D05 severity medium→low), 0 refuted, +8 missed (B9R-01…08, dossiers above).
+> All B9 candidates are process/CI class unless noted; TG: none.
+
+### B9-D01 — ARCHITECTURE · high
+- Location: `.github/workflows/utf16-verification.yml:141-150`; `scripts/check_utf16_obligations.py:45-55,103-104` (reviewer evidence).
+- Repro: add a new semantic invariant in production code with no Lean obligation → formal gate stays green (it checks committed manifests against themselves; no base diff, no completeness check).
+- Contract violated: AGENTS.md rule "Lean evidence for every agent production change" is not mechanically enforced; gate detects drift of modelled helpers, never absence of a model.
+- Proposed fix: proof-impact declaration checked in CI (changed production files vs the 27 symlinked files must intersect or carry recorded disposition). Impact: CI-only.
+- Review: **confirmed**.
+
+### B9-D02 — ARCHITECTURE · medium
+- Location: `.github/workflows/ci.yml:49-52` — `ci-pass` needs only fmt+test+check-examples; formal/deep/async jobs are separate checks.
+- Repro: formal gate failure does not fail the aggregate "CI succeeded" signal (branch-protection dependence unobservable from repo).
+- Proposed fix: fold formal job into aggregate needs or document required-check set in-repo. Review: **confirmed**.
+
+### B9-D03 — BUG · medium
+- Location: path filters in entity-tdlib-oracle.yml (omits teloxide-renderer/** it differentially tests), experimental-cloudflare-tokio.yml:5-6 (PR→next only, hand list, no push/schedule/master), statistics-ci.yml (omits teloxide-storage its storage feature builds against), mutation-gamma.yml (PR only when its own workflow file changes).
+- Repro: renderer-only change → tdlib oracle job silently skipped.
+- Proposed fix: widen path lists to compiled crates or drop filters for PRs. Review: **confirmed**.
+
+### B9-D04 — ARCHITECTURE · medium (corrected)
+- Location: deep-testing.yml:37-38,71,109,146,181,207 (cargo install without --version), floating nightly :203, untagged postgres image ci.yml:133, unpinned apt/pip installs; four different nightlies in play.
+- Reviewer correction: async-audit leg is pinned (nightly-2025-06-12, async-audit.yml:31) — that sub-claim refuted; B9 missed floating stable/beta at ci.yml:154,157. Core claim stands.
+- Proposed fix: pin versions/digests; consolidate nightly pins. Review: **corrected**.
+
+### B9-D05 — ARCHITECTURE · low (corrected from medium)
+- All runners ubuntu-*; wasm32/emscripten/workerd only via experimental job (PR→next, path-filtered, beta toolchain).
+- Reviewer correction: facts accurate, severity → low (repo promises no Windows/macOS/wasip support; Workers explicitly disclaimed in README:52,60).
+- Proposed fix: state supported targets explicitly; optionally promote minimal wasm check into ci.yml. Review: **corrected**.
+
+### B9-D06 — ARCHITECTURE · medium
+- Location: deep-testing.yml:88,127,160 (mutants skip PRs to next — the default integration target), :209-232 (fuzz 20–60 s budgets; weekly schedule repeats same budgets), coverage artifact without threshold.
+- Proposed fix: run offset-helpers mutant job on next PRs touching mutated files; distinct long-budget scheduled fuzz. Review: **confirmed**.
+
+### B9-D07 — CODE_SMELL · low
+- Location: `.github/workflows/ci.yml:202-205` — MSRV "Downgrade deps for MSRV" step body is literally `exit 0` (coordinator-verified verbatim) under a comment describing downgrades that never happen.
+- Proposed fix: implement downgrades or delete step + correct comment. Review: **confirmed verbatim**.
+
+### B9-D08 — ARCHITECTURE · medium
+- Location: `crates/teloxide-core/lean/Proofs/AxiomAudit.lean:31-45` (hand-written module list); `scripts/check_utf16_formal_gate.sh` mutates only 5 of 27 production helpers.
+- Repro: new Spec/Proofs module not added to the hard-coded list escapes the untagged-theorem env scan; 22 helpers rely solely on hash-staleness with no semantic-drift scenario.
+- Proposed fix: derive audited set from on-disk files (fail on divergence); extend drift scenarios to ≥1 helper per crate. Review: **confirmed**.
+
+### B9-D09 — DOC · low
+- Location: `docs/testing.md:171` ("six reviewed refinements"), `:286-291` (58 audited theorems / "all six Aeneas refinements") vs actuals 45 obligations (60ef6e74) / 134+ theorems (coordinator-verified :171).
+- Proposed fix: regenerate numbers from manifests + CI grep-check, or point to manifests. Review: **confirmed**.
+
+### B9-D10 — DOC · low
+- Location: `Justfile:23` ("Run all checks we do in CI" — recipes are fmt+clippy/test/docs only, no formal gate, no --locked); scripts without CI callers (benchmark_utf16_lookup.rs 0 references, modular-baseline.py, check-mentioned-user-schema.py, generate_utf16_*.py manual generators).
+- Proposed fix: fix comment or add legs; mark manual-only scripts with invocation headers. Review: **confirmed**.
+
+### B9-D11 — BUG · low
+- Location: `crates/teloxide/tests/postgres.rs:25-31` + redis/storage tests (`#[cfg_attr(not(CI_POSTGRES), ignore)]`): plain local `cargo test` reports success while silently skipping service tests; fixed DB names/ports 7777–7779; catalog-race lock quirk.
+- Proposed fix: visible notice when compiled out; ephemeral DBs/ports in CI. Review: **confirmed**.
+
+### B9-D12 — ARCHITECTURE · low
+- Location: `utf16-verification.yml:66,83` — guidance-only PRs (M-mode AGENTS.md/copilot edits, exact-merge-commit verified) skip the formal gate entirely and go green.
+- Contract violated (weakness): AGENTS.md *is* the proof-policy input; weakening it merges with green "formal" check (well-guarded otherwise — anomaly ⇒ full run).
+- Proposed fix: run cheap manifest/source-link checks even on skip path, or name check to reflect skip in branch protection. Review: **confirmed**.
+
+### B9-D13 — DOC · low
+- Location: trivial constant-equality obligations (pre_close 3-byte, custom_emoji_open 2-byte, empty_json_object "{}" — each ~15 lines ending in rfl); 13/27 domains use inline spec blocks in lib.rs instead of independent Spec files.
+- Contract violated (reporting honesty): "41 proved" (45 now) read as 41 substantive proofs inflates assurance.
+- Proposed fix: label constant-only obligations in manifest/docs. Review: **confirmed**.
+
 ## Pending (not yet candidates)
 
 Batches B1 (types — the most TG-heavy), B2, B4, B5, B7, B8 still running;

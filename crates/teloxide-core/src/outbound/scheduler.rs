@@ -149,13 +149,13 @@ impl LaneState {
     }
 
     fn is_idle(&self) -> bool {
-        self.pending.is_empty()
-            && match self.mode {
-                OutboundLaneMode::BoundedOrderedStart(_) => self.in_flight_count == 0,
-                OutboundLaneMode::Serial | OutboundLaneMode::OrderedStart => {
-                    self.in_flight.is_none()
-                }
+        let active_permits = match self.mode {
+            OutboundLaneMode::BoundedOrderedStart(_) => self.in_flight_count,
+            OutboundLaneMode::Serial | OutboundLaneMode::OrderedStart => {
+                usize::from(self.in_flight.is_some())
             }
+        };
+        policy::retire_lane(self.pending.is_empty(), active_permits)
     }
 }
 
@@ -201,6 +201,7 @@ struct InternalCoalesceKey {
     user_key: u64,
 }
 
+mod policy;
 mod window;
 use window::{WindowEvent, WindowSet};
 
@@ -764,101 +765,87 @@ impl SchedulerState {
             for job in self.jobs.values_mut() {
                 job.sequence = renumbered[&job.sequence];
             }
-            // Stale heap entries (cancelled jobs) have sequences that are
-            // no longer in the map: drop them, re-key the live ones from
-            // their current job (lane entries from their current head).
-            // Keep only live delayed jobs (a stale entry can share its
-            // sequence with a latest-wins replacement, so filtering by
-            // sequence alone would keep dead entries and break the stale
-            // counter); re-key from the live job's renumbered sequence.
-            self.delayed = self
-                .delayed
-                .drain()
-                .filter_map(|Reverse(mut delayed)| {
-                    let job = self.jobs.get(&delayed.job)?;
-                    delayed.sequence = job.sequence;
-                    Some(Reverse(delayed))
-                })
-                .collect();
-            self.stale_delayed = 0; // the rebuild dropped the stale entries
-            let mut rebuilt = BinaryHeap::new();
-            for mut key in self.candidates.drain() {
-                match key.reference {
-                    CandidateRef::Job(job_id) => {
-                        if let Some(job) = self.jobs.get(&job_id) {
-                            key.sequence = job.sequence;
+        } else {
+            for job in self.jobs.values_mut() {
+                job.sequence = policy::shifted_sequence(job.sequence, min)
+                    .expect("live sequence is at least the live minimum");
+            }
+        }
+        // Both branches rebuild the sequence-keyed heaps from live jobs
+        // only. Stale entries (cancelled jobs, superseded replacements)
+        // can carry sequences below the live minimum — lazy cancellation
+        // retains them — so subtracting `min` from every stored key
+        // would underflow (debug) or wrap (release) and corrupt the heap
+        // order (#330). Filtering by sequence alone is also wrong: a
+        // stale entry can share its sequence with a latest-wins
+        // replacement, which would keep the dead entry and break the
+        // stale counter. Re-key each surviving entry from its live job
+        // (lane entries from their current head).
+        self.delayed = self
+            .delayed
+            .drain()
+            .filter_map(|Reverse(mut delayed)| {
+                let job = self.jobs.get(&delayed.job)?;
+                delayed.sequence = job.sequence;
+                Some(Reverse(delayed))
+            })
+            .collect();
+        self.stale_delayed = 0; // the rebuild dropped the stale entries
+        self.stale_candidates = 0; // ditto for the candidate rebuild below
+        let mut rebuilt = BinaryHeap::new();
+        for mut key in self.candidates.drain() {
+            match key.reference {
+                CandidateRef::Job(job_id) => {
+                    if let Some(job) = self.jobs.get(&job_id) {
+                        key.sequence = job.sequence;
+                        rebuilt.push(key);
+                    }
+                }
+                CandidateRef::Lane(lane) => {
+                    let live_head_sequence = {
+                        let Some(lane_state) = self.lanes.get_mut(&lane) else {
+                            continue;
+                        };
+                        // drop stale heads first, exactly like
+                        // push_lane_head_candidate does, so that a
+                        // cancelled head cannot hide the live one
+                        while let Some(&(_, job_id)) = lane_state.pending.first() {
+                            if self.jobs.contains_key(&job_id) {
+                                break;
+                            }
+                            lane_state.pending.pop_first();
+                            lane_state.stale -= 1;
+                        }
+                        lane_state
+                            .pending
+                            .first()
+                            .and_then(|&(_, job_id)| self.jobs.get(&job_id))
+                            .map(|head| head.sequence)
+                    };
+                    match live_head_sequence {
+                        Some(sequence) => {
+                            key.sequence = sequence;
                             rebuilt.push(key);
                         }
-                    }
-                    CandidateRef::Lane(lane) => {
-                        let live_head_sequence = {
-                            let Some(lane_state) = self.lanes.get_mut(&lane) else {
-                                continue;
-                            };
-                            // drop stale heads first, exactly like
-                            // push_lane_head_candidate does, so that a
-                            // cancelled head cannot hide the live one
-                            while let Some(&(_, job_id)) = lane_state.pending.first() {
-                                if self.jobs.contains_key(&job_id) {
-                                    break;
-                                }
-                                lane_state.pending.pop_first();
-                                lane_state.stale -= 1;
+                        None => {
+                            // no live head: the lane entry is gone;
+                            // release the candidate state so that a
+                            // future push can represent the lane again
+                            if let Some(lane_state) = self.lanes.get_mut(&lane) {
+                                lane_state.in_candidate_heap = false;
+                                lane_state.candidate_effective = 0;
                             }
-                            lane_state
-                                .pending
-                                .first()
-                                .and_then(|&(_, job_id)| self.jobs.get(&job_id))
-                                .map(|head| head.sequence)
-                        };
-                        match live_head_sequence {
-                            Some(sequence) => {
-                                key.sequence = sequence;
-                                rebuilt.push(key);
-                            }
-                            None => {
-                                // no live head: the lane entry is gone;
-                                // release the candidate state so that a
-                                // future push can represent the lane again
-                                if let Some(lane_state) = self.lanes.get_mut(&lane) {
-                                    lane_state.in_candidate_heap = false;
-                                    lane_state.candidate_effective = 0;
-                                }
-                                if self.lanes.get(&lane).is_some_and(LaneState::is_idle) {
-                                    self.lanes.remove(&lane);
-                                }
+                            if self.lanes.get(&lane).is_some_and(LaneState::is_idle) {
+                                self.lanes.remove(&lane);
                             }
                         }
                     }
                 }
             }
-            self.candidates = rebuilt;
-            self.next_sequence = ordered.len() as u64;
-            return;
         }
-        for job in self.jobs.values_mut() {
-            job.sequence -= min;
-        }
-        self.delayed = self
-            .delayed
-            .drain()
-            .map(|Reverse(mut d)| {
-                d.sequence -= min;
-                Reverse(d)
-            })
-            .collect();
-        self.candidates = self
-            .candidates
-            .drain()
-            .map(|mut key| {
-                key.sequence -= min;
-                key
-            })
-            .collect();
-        let max = self.jobs.values().map(|job| job.sequence).max().unwrap();
-        self.next_sequence = max + 1;
+        self.candidates = rebuilt;
+        self.next_sequence = self.jobs.values().map(|job| job.sequence).max().unwrap() + 1;
     }
-
     /// Releases a reservation owned by `owner` and wakes its parked FIFO.
     ///
     /// A job may own at most one reservation. This helper is also used when
@@ -1137,14 +1124,22 @@ impl SchedulerState {
             }
         };
         let Some(job_id) = head_id else {
-            self.lanes.remove(&lane);
+            // No live pending head: remove the lane only when genuinely
+            // idle. A bounded lane may still hold active permits whose
+            // count must survive until their completions arrive (#346);
+            // removing it would forget the bound and reset FIFO order.
+            if self.lanes.get(&lane).is_some_and(LaneState::is_idle) {
+                self.lanes.remove(&lane);
+            }
             return;
         };
         if delayed || already_queued {
             return; // delayed head (promotion will push) or already queued
         }
         let Some(job) = self.jobs.get(&job_id) else {
-            self.lanes.remove(&lane);
+            if self.lanes.get(&lane).is_some_and(LaneState::is_idle) {
+                self.lanes.remove(&lane);
+            }
             return;
         };
         let effective = effective_priority(job, &self.aging, now);
@@ -2022,12 +2017,19 @@ impl SchedulerState {
                 if remove_chat_window {
                     self.chat_window_sets.remove(chat);
                 }
-                if self
+                let remove_class_chat_window = self
                     .class_chat_window_sets
                     .get_mut(&(chat.clone(), in_flight.class))
-                    .is_some_and(|windows| windows.refund(now, job, in_flight.weight))
-                {
-                    refunded_windows.push(WindowRef::ClassChat(chat.clone(), in_flight.class));
+                    .is_some_and(|windows| {
+                        let refunded = windows.refund(now, job, in_flight.weight);
+                        if refunded {
+                            refunded_windows
+                                .push(WindowRef::ClassChat(chat.clone(), in_flight.class));
+                        }
+                        windows.is_idle(now)
+                    });
+                if remove_class_chat_window {
+                    self.class_chat_window_sets.remove(&(chat.clone(), in_flight.class));
                 }
             }
             for window in refunded_windows {
@@ -2293,6 +2295,11 @@ impl SchedulerState {
 
     fn prune_idle_chat_windows(&mut self, now: Instant) {
         self.chat_window_sets.retain(|_, set| !set.is_idle(now));
+        // Class-specific chat windows follow the same lifecycle (#350):
+        // reclaim them once their debit history has expired, instead of
+        // retaining per-(chat, class) state indefinitely. `is_idle`
+        // prunes expired history first, so live budget is preserved.
+        self.class_chat_window_sets.retain(|_, set| !set.is_idle(now));
     }
 
     /// The earliest moment at which something may become grantable: the
@@ -4635,6 +4642,106 @@ mod tests {
     }
 
     #[test]
+    fn sequence_rebase_nonzero_with_stale_candidate_below_min_does_not_panic() {
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        // a cancelled job leaves a stale candidate entry with sequence 0,
+        // below the live minimum (1): subtracting the minimum from every
+        // stored key would underflow this entry
+        let stale = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        s.cancel(stale, t0);
+        let live = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(s.jobs[&live].sequence, 1);
+        s.next_sequence = u64::MAX;
+        let c = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(s.stale_candidates, 0, "rebuild dropped the stale entry");
+        assert!(s.candidates.iter().all(|key| match key.reference {
+            CandidateRef::Job(job_id) => s.jobs[&job_id].sequence == key.sequence,
+            CandidateRef::Lane(_) => true,
+        }));
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![live, c]);
+    }
+
+    #[test]
+    fn sequence_rebase_nonzero_keeps_a_lane_head_after_cancel() {
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        let lane = Some(OutboundLaneKey(1));
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        // shift the live minimum above zero with a cancelled sequence 0
+        let stale = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        s.cancel(stale, t0);
+        let live = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        // two lane jobs; the head is cancelled and stays as a stale entry
+        // whose candidate key carries the head's (below-minimum) sequence
+        let a = fifo(&mut s, meta(chat.clone(), lane, OutboundPriority::NORMAL), t0);
+        let b = fifo(&mut s, meta(chat.clone(), lane, OutboundPriority::NORMAL), t0);
+        s.cancel(a, t0);
+        s.next_sequence = u64::MAX;
+        let c = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        // the lane's next head must still be granted, in FIFO order
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![live, b, c]);
+    }
+
+    #[test]
+    fn sequence_rebase_nonzero_keeps_a_delayed_replacement_live() {
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        // shift the live minimum above zero with a cancelled sequence 0
+        let stale = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        s.cancel(stale, t0);
+        let live = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        // a delayed latest-wins slot: the superseded job leaves a stale
+        // heap entry that shares its sequence with the replacement
+        let not_before = t0 + Duration::from_secs(60);
+        let a = s
+            .enqueue(
+                global(OutboundPriority::CRITICAL),
+                OutboundEnqueueMode::ReplacePending { user_key: 7 },
+                usize::MAX,
+                Some(not_before),
+                t0,
+            )
+            .unwrap()
+            .job;
+        let b_outcome = s
+            .enqueue(
+                global(OutboundPriority::CRITICAL),
+                OutboundEnqueueMode::ReplacePending { user_key: 7 },
+                usize::MAX,
+                Some(not_before),
+                t0,
+            )
+            .unwrap();
+        assert_eq!(b_outcome.superseded, Some(a));
+        // a cancelled delayed job leaves another stale delayed entry
+        let cancelled_delayed = s
+            .enqueue(
+                global(OutboundPriority::CRITICAL),
+                OutboundEnqueueMode::Fifo,
+                usize::MAX,
+                Some(not_before),
+                t0,
+            )
+            .unwrap()
+            .job;
+        s.cancel(cancelled_delayed, t0);
+        s.next_sequence = u64::MAX;
+        let c = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(s.stale_delayed, 0, "rebuild dropped the stale entries");
+        assert!(s.delayed.iter().all(|Reverse(d)| {
+            s.jobs.get(&d.job).is_some_and(|job| job.sequence == d.sequence)
+        }));
+        // the delayed replacement must still be promoted at its deadline
+        // (outranking the aged NORMAL jobs), and neither stale entry may
+        // surface or underflow the stale counter
+        assert_eq!(
+            jobs(&s.grant_ready(not_before + Duration::from_secs(1))),
+            vec![b_outcome.job, live, c]
+        );
+    }
+
+    #[test]
     fn parked_candidates_join_an_active_reservation_not_an_expired_one() {
         let mut s = scheduler(
             OutboundLimits {
@@ -5524,5 +5631,173 @@ mod tests {
             failures.len(),
             failures.first()
         );
+    }
+
+    #[test]
+    fn idle_class_chat_windows_are_reclaimed_like_ordinary_ones() {
+        let class = OutboundClass::new(3);
+        let mut s = SchedulerState::new_with_class_limits(
+            limits(100),
+            OutboundClassLimits {
+                global: vec![],
+                chat: vec![OutboundClassWindowLimit::new(class, 1, Duration::from_secs(60))],
+            },
+            aging(),
+        )
+        .unwrap();
+        let t0 = base();
+        let key = (OutboundChatKey::id(1), class);
+        let scoped = |priority| {
+            meta_with_class(OutboundScope::Chat(OutboundChatKey::id(1)), None, priority, 3)
+        };
+        let a = fifo(&mut s, scoped(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        assert!(s.class_chat_window_sets.contains_key(&key));
+
+        // Live debit history is preserved: a second job in the same
+        // chat/class stays blocked for the whole 60s window, across
+        // ordinary polls that prune idle state.
+        let b = fifo(&mut s, scoped(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0 + Duration::from_secs(59)).is_empty());
+        assert!(s.class_chat_window_sets.contains_key(&key));
+
+        // After expiry the set is reclaimed by the same prune path as
+        // ordinary chat windows, and the queued job is admitted.
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(61))), vec![b]);
+        // (B's own grant re-creates the set with fresh history; complete
+        // it as a no-request refund-adjacent success and let the window
+        // expire again.)
+        assert!(s.class_chat_window_sets.contains_key(&key));
+        assert!(s.grant_ready(t0 + Duration::from_secs(122)).is_empty());
+        assert!(
+            !s.class_chat_window_sets.contains_key(&key),
+            "expired class chat window reclaimed"
+        );
+        assert!(!s.chat_window_sets.contains_key(&OutboundChatKey::id(1)));
+    }
+
+    #[test]
+    fn class_chat_window_is_removed_on_idle_refund_completion() {
+        let class = OutboundClass::new(3);
+        let mut s = SchedulerState::new_with_class_limits(
+            limits(100),
+            OutboundClassLimits {
+                global: vec![],
+                chat: vec![OutboundClassWindowLimit::new(class, 1, Duration::from_secs(60))],
+            },
+            aging(),
+        )
+        .unwrap();
+        let t0 = base();
+        let key = (OutboundChatKey::id(1), class);
+        let a = fifo(
+            &mut s,
+            meta_with_class(
+                OutboundScope::Chat(OutboundChatKey::id(1)),
+                None,
+                OutboundPriority::NORMAL,
+                3,
+            ),
+            t0,
+        );
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
+        assert!(s.class_chat_window_sets.contains_key(&key));
+        // A NoRequest completion refunds the debit; with no history left
+        // the class set is removed immediately, like the ordinary set.
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+        assert!(!s.class_chat_window_sets.contains_key(&key));
+        assert!(!s.chat_window_sets.contains_key(&OutboundChatKey::id(1)));
+    }
+
+    #[test]
+    fn class_chat_refund_preserves_another_live_debit() {
+        let class = OutboundClass::new(3);
+        let mut s = SchedulerState::new_with_class_limits(
+            limits(100),
+            OutboundClassLimits {
+                global: vec![],
+                chat: vec![OutboundClassWindowLimit::new(class, 2, Duration::from_secs(60))],
+            },
+            aging(),
+        )
+        .unwrap();
+        let t0 = base();
+        let chat = OutboundChatKey::id(1);
+        let scoped = || {
+            meta_with_class(OutboundScope::Chat(chat.clone()), None, OutboundPriority::NORMAL, 3)
+        };
+        let a = fifo(&mut s, scoped(), t0);
+        let b = fifo(&mut s, scoped(), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a, b]);
+        // Refund A, but B still consumes one of the two class/chat slots.
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
+        assert!(s.class_chat_window_sets.contains_key(&(chat.clone(), class)));
+        let c = fifo(&mut s, scoped(), t0);
+        let d = fifo(&mut s, scoped(), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![c]);
+        assert!(s.grant_ready(t0 + Duration::from_secs(59)).is_empty());
+        assert_eq!(jobs(&s.grant_ready(t0 + Duration::from_secs(60))), vec![d]);
+    }
+
+    #[test]
+    fn bounded_lane_state_survives_cancelling_last_pending_while_permits_active() {
+        let mut s = scheduler(limits(100), aging());
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let lane = Some(lane_key);
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+        let mode = OutboundLaneMode::BoundedOrderedStart(std::num::NonZeroUsize::new(2).unwrap());
+        let enqueue = |s: &mut SchedulerState| {
+            s.enqueue_with_lane_mode(
+                meta(chat.clone(), lane, OutboundPriority::NORMAL),
+                mode,
+                OutboundEnqueueMode::Fifo,
+                usize::MAX,
+                None,
+                t0,
+            )
+            .unwrap()
+            .job
+        };
+        let a = enqueue(&mut s);
+        let b = enqueue(&mut s);
+        let c = enqueue(&mut s);
+        let d = enqueue(&mut s);
+        // Two bounded permits granted; C and D remain pending.
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![a, b]);
+        assert_eq!(s.lanes[&lane_key].in_flight_count, 2);
+
+        // Cancel the last pending entries while both permits are active.
+        // Their stale pending entries are drained lazily by the next
+        // lane-head push.
+        s.cancel(c, t0);
+        s.cancel(d, t0);
+
+        // Completing A triggers the drain: pending becomes empty, but B
+        // is still in flight, so the lane state (and its active count)
+        // must be retained.
+        s.complete(a, OutboundCompletion::Success, t0, t0);
+        let state = s.lanes.get(&lane_key).expect("bounded lane retained while a permit is active");
+        assert_eq!(state.in_flight_count, 1);
+        assert!(state.pending.is_empty());
+
+        // The bound is still enforced against the forgotten-permit bug:
+        // only one of E/F may be granted while B occupies a permit.
+        let e = enqueue(&mut s);
+        let f = enqueue(&mut s);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![e]);
+        assert_eq!(s.lanes[&lane_key].in_flight_count, 2);
+
+        // Out-of-order completions: E first, then the long-lived B. Each
+        // completion frees exactly one slot, in FIFO order.
+        s.complete(e, OutboundCompletion::Success, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![f]);
+        s.complete(b, OutboundCompletion::Success, t0, t0);
+        s.complete(f, OutboundCompletion::Success, t0, t0);
+        assert!(!s.lanes.contains_key(&lane_key), "idle lane reclaimed after last permit");
+
+        // Lane reuse after full drain starts cleanly.
+        let g = enqueue(&mut s);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![g]);
     }
 }

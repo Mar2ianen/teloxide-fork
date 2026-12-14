@@ -37,7 +37,7 @@ impl RollingWindow {
 
     fn is_idle(&mut self, now: Instant) -> bool {
         self.prune(now);
-        self.history.is_empty()
+        super::policy::retire_window(self.history.len())
     }
 
     fn can_consume(&mut self, now: Instant, weight: u32) -> bool {

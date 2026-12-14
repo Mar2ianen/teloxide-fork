@@ -414,3 +414,27 @@ items = ["crate::cloudflare_sqlite_cas_policy::admitted_revision", "crate::model
 label = "refines"
 spec = "durable_object_cas_spec.admitted_revision"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_shifted_sequence"
+lean_model = "teloxide_utf16_verification.model_outbound_shifted_sequence"
+items = ["crate::model_outbound_shifted_sequence", "crate::outbound_scheduler_policy::shifted_sequence"]
+label = "refines"
+spec = "outbound_scheduler_spec.shiftedSequence"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_retire_lane"
+lean_model = "teloxide_utf16_verification.model_outbound_retire_lane"
+items = ["crate::model_outbound_retire_lane", "crate::outbound_scheduler_policy::retire_lane"]
+label = "refines"
+spec = "outbound_scheduler_spec.retireLane"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbound_retire_window"
+lean_model = "teloxide_utf16_verification.model_outbound_retire_window"
+items = ["crate::model_outbound_retire_window", "crate::outbound_scheduler_policy::retire_window"]
+label = "refines"
+spec = "outbound_scheduler_spec.retireWindow"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

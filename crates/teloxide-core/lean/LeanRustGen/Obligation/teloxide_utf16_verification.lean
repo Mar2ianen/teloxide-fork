@@ -17,6 +17,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_l
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbound_scheduler_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
@@ -29,7 +30,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_po
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec outbound_scheduler_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -194,3 +195,15 @@ def teloxide_utf16_verification.model_dispatcher_worker_release.obligation.refin
 /-- `refines` of `crate::model_durable_object_admitted_revision`. -/
 def teloxide_utf16_verification.model_durable_object_admitted_revision.obligation.refines : Prop :=
   ∀ same_handle same_scope same_key revision, teloxide_utf16_verification.model_durable_object_admitted_revision same_handle same_scope same_key revision = ok (_root_.durable_object_cas_spec.admitted_revision same_handle same_scope same_key revision)
+
+/-- `refines` of `crate::model_outbound_shifted_sequence`. -/
+def teloxide_utf16_verification.model_outbound_shifted_sequence.obligation.refines : Prop :=
+  ∀ sequence minimum, teloxide_utf16_verification.model_outbound_shifted_sequence sequence minimum = ok (_root_.outbound_scheduler_spec.shiftedSequence sequence minimum)
+
+/-- `refines` of `crate::model_outbound_retire_lane`. -/
+def teloxide_utf16_verification.model_outbound_retire_lane.obligation.refines : Prop :=
+  ∀ pending_empty active_permits, teloxide_utf16_verification.model_outbound_retire_lane pending_empty active_permits = ok (_root_.outbound_scheduler_spec.retireLane pending_empty active_permits)
+
+/-- `refines` of `crate::model_outbound_retire_window`. -/
+def teloxide_utf16_verification.model_outbound_retire_window.obligation.refines : Prop :=
+  ∀ remaining_debits, teloxide_utf16_verification.model_outbound_retire_window remaining_debits = ok (_root_.outbound_scheduler_spec.retireWindow remaining_debits)

@@ -25,6 +25,7 @@ import Proofs.CacheInvalidation
 import Proofs.InMemLeaseAdmission
 import Proofs.DispatcherWorker
 import Proofs.DurableObjectCas
+import Proofs.OutboundScheduler
 import Spec.RendererLiteral
 import Spec.NedoBotUnblock
 
@@ -40,7 +41,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.RendererLiteral, `Proofs.RendererLiteralPolicy, `Proofs.Percentage, `Proofs.InaccessibleMessage,
     `Spec.CacheInvalidation, `Proofs.CacheInvalidation, `Proofs.InMemLeaseAdmission,
     `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
-    `Spec.DurableObjectCas, `Proofs.DurableObjectCas]
+    `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
+    `Spec.OutboundScheduler, `Proofs.OutboundScheduler]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -75,6 +77,21 @@ Python gate checks both sets so deleting an audit command cannot silently
 narrow coverage.
 -/
 
+#print axioms Teloxide.OutboundScheduler.offset_characterization
+#print axioms Teloxide.OutboundScheduler.shift_preserves_fifo
+#print axioms Teloxide.OutboundScheduler.shift_fresh_after_live
+#print axioms Teloxide.OutboundScheduler.dense_rank_preserves_fifo
+#print axioms Teloxide.OutboundScheduler.dense_fresh_after_live
+#print axioms Teloxide.OutboundScheduler.active_lane_never_retires
+#print axioms Teloxide.OutboundScheduler.drained_lane_retires
+#print axioms Teloxide.OutboundScheduler.retired_window_has_no_live_debt
+#print axioms Teloxide.OutboundScheduler.live_entry_keeps_window
+#print axioms teloxide_utf16_verification.model_outbound_shift_preserves_fifo
+#print axioms teloxide_utf16_verification.model_outbound_active_lane_retained
+#print axioms teloxide_utf16_verification.model_outbound_live_window_retained
+#print axioms teloxide_utf16_verification.model_outbound_shifted_sequence.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_retire_lane.proof.refines
+#print axioms teloxide_utf16_verification.model_outbound_retire_window.proof.refines
 #print axioms Handoff.NedoBotUnblock.actorShapeCode_missing
 #print axioms Handoff.NedoBotUnblock.actorShapeCode_user
 #print axioms Handoff.NedoBotUnblock.actorShapeCode_chat_precedence

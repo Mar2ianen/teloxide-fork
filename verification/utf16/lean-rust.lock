@@ -761,3 +761,57 @@ hash = "sha256:3142d50f872323fd5f37927caaa3ceaf81d747bad6d38f233500acd70a30aefb"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DurableObjectCas.lean:8"
+
+[[model]]
+rust = "crate::model_outbound_shifted_sequence"
+lean = "teloxide_utf16_verification.model_outbound_shifted_sequence"
+items = [
+  { rust = "crate::model_outbound_shifted_sequence", hash = "sha256:41624c9cea36a777740e5ecfc2228dfab7108b3a1a29433b8f8ab2662e06ad96" },
+  { rust = "crate::outbound_scheduler_policy::shifted_sequence", hash = "sha256:097744049dc9f1e69a77f55f1f37c64f9a2a7f55d7937b38da000eb228d70b33" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "outbound_scheduler_spec.shiftedSequence"
+spec_block = "crate::outbound_scheduler_spec"
+spec_hash = "sha256:c75752b452df647cec9d243d1cc7b6cbaaab64a97f04a94a53b540d198f6b061"
+hash = "sha256:811640a80c9429e27c01f99bd9f36f9008295918733fd043e7318949b2697b46"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/OutboundScheduler.lean:9"
+
+[[model]]
+rust = "crate::model_outbound_retire_lane"
+lean = "teloxide_utf16_verification.model_outbound_retire_lane"
+items = [
+  { rust = "crate::model_outbound_retire_lane", hash = "sha256:dca8f77a1def7be2128c57e11b4f66037ca2033a89b7e67668e15fac52a43ef2" },
+  { rust = "crate::outbound_scheduler_policy::retire_lane", hash = "sha256:0948bcf32db65e0f3ae1c29401afa18a47a69d467ed1f2b3818006dbf858319a" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "outbound_scheduler_spec.retireLane"
+spec_block = "crate::outbound_scheduler_spec"
+spec_hash = "sha256:c75752b452df647cec9d243d1cc7b6cbaaab64a97f04a94a53b540d198f6b061"
+hash = "sha256:179b6e2ad82aa8ddece911cebdd6dd2ddcf51e705296a13b29466e7394868c35"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/OutboundScheduler.lean:34"
+
+[[model]]
+rust = "crate::model_outbound_retire_window"
+lean = "teloxide_utf16_verification.model_outbound_retire_window"
+items = [
+  { rust = "crate::model_outbound_retire_window", hash = "sha256:2f6120096924a4f646322284e14d50f232ac62796b98f9921afdb5834820cb7f" },
+  { rust = "crate::outbound_scheduler_policy::retire_window", hash = "sha256:8c5e773218c34f8858a3bc0529708e79580f75af4ca2d8aaa0df7cb81bb00d31" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "outbound_scheduler_spec.retireWindow"
+spec_block = "crate::outbound_scheduler_spec"
+spec_hash = "sha256:c75752b452df647cec9d243d1cc7b6cbaaab64a97f04a94a53b540d198f6b061"
+hash = "sha256:b45d6ac6fdcfdc0515488e054e66e64bc90f246f058bc9c61f3babae00dc778b"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/OutboundScheduler.lean:53"

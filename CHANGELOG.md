@@ -53,6 +53,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Drafter terminal retries that cannot happen before the operation deadline
+  now report the existing deadline error and finish cleanup, even when the
+  server delay cannot be represented.
+
 - Outbound rejects unrepresentable rate-window durations without replacing
   the active limits. Huge RetryAfter deadlines no longer panic or release the
   penalty early; the timer rechecks without shortening the penalty.

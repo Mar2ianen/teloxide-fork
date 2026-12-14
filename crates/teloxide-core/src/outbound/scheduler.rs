@@ -767,6 +767,11 @@ impl SchedulerState {
                     }
                 }
                 self.push_lane_head_candidate(lane, now);
+                // push_lane_head_candidate early-returns for lanes at
+                // capacity or represented by a blocked node; a newly
+                // enqueued head of such a lane must still become the
+                // reservation carrier (hunt H12, seed 0xdead_beef).
+                self.restore_lane_head_carrier(lane);
             }
             None if not_before.is_none() => self.push_job_candidate(job, now),
             None => {} // unlaned delayed: only the heap
@@ -1170,6 +1175,33 @@ impl SchedulerState {
     /// unless it is already represented, delayed, or the lane is in flight.
     /// Stale heads are drained first; a lane left without pending jobs is
     /// removed.
+    /// Hunt H12: a reservation owned by this lane may outlive the
+    /// lane incarnation that acquired it (owner head granted and
+    /// completed with no successor; the FWD entry stays until
+    /// expiry). When a later job is the lane's first live pending
+    /// head — possibly a delayed reuse of the lane key — it must
+    /// become the reservation carrier via its backlink, otherwise
+    /// cancelling it could never release a hold its lane still
+    /// owns. Only a missing backlink is restored; a head already
+    /// carrying a (different) window is left untouched.
+    fn restore_lane_head_carrier(&mut self, lane: OutboundLaneKey) {
+        let head_id = self.lanes.get(&lane).and_then(|state| {
+            state.pending.iter().find_map(|&(_, id)| self.jobs.get(&id).map(|_| id))
+        });
+        let Some(head_id) = head_id else { return };
+        if self.jobs.get(&head_id).is_none_or(|job| job.reservation_owner.is_some()) {
+            return;
+        }
+        let owned_window = self.reservations.iter().find_map(|(window, reservation)| {
+            (reservation.owner == Some(CandidateRef::Lane(lane))).then(|| window.clone())
+        });
+        if let Some(window) = owned_window {
+            if let Some(job) = self.jobs.get_mut(&head_id) {
+                job.reservation_owner = Some(window);
+            }
+        }
+    }
+
     fn push_lane_head_candidate(&mut self, lane: OutboundLaneKey, now: Instant) {
         let (head_id, delayed, already_queued) = {
             let Some(lane_state) = self.lanes.get_mut(&lane) else { return };
@@ -1211,6 +1243,7 @@ impl SchedulerState {
             }
             return;
         };
+        self.restore_lane_head_carrier(lane);
         if delayed || already_queued {
             return; // delayed head (promotion will push) or already queued
         }
@@ -2528,13 +2561,17 @@ impl SchedulerState {
         for job in self.jobs.values_mut() {
             job.reservation_owner = None;
         }
+        // Take reservations before rearming blocked references:
+        // rearm pushes lane candidates, and the H12 carrier restore
+        // in push_lane_head_candidate must not resurrect backlinks
+        // from FWD entries that are about to be dropped wholesale.
+        let reservations = std::mem::take(&mut self.reservations);
         let blocked = std::mem::take(&mut self.blocked);
         self.stale_blocked = 0;
         for entry in blocked {
             let BlockedJob { reference, .. } = entry.0;
             self.rearm_reference(reference, now);
         }
-        let reservations = std::mem::take(&mut self.reservations);
         for (_, reservation) in reservations {
             for reference in reservation.queue {
                 self.rearm_reference(reference, now);
@@ -7375,6 +7412,60 @@ mod tests {
     }
 
     #[test]
+    fn lane_key_reuse_restores_reservation_carrier_backlink() {
+        // Hunt H12 (expanded driver seed 7 minimized): a lane-owned
+        // reservation outlives its lane incarnation (owner head grants
+        // via refund and completes with no successor; the FWD entry
+        // stays active until expiry). Enqueueing a delayed job to the
+        // same lane key makes that job the lane head — it must become
+        // the reservation carrier via its backlink, or cancelling it
+        // could never release the hold its lane still owns.
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let lane_meta = || meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL);
+        let window = WindowRef::Global;
+
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let p = ordered_fifo(&mut s, lane_meta(), t0);
+        assert!(s.grant_ready(t0).is_empty()); // P(lane) reserves Global
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Lane(lane_key)));
+
+        // Refund grants P (no successor to transfer to); completing P
+        // drains and removes the lane, but the active FWD reservation
+        // remains owned by the lane key.
+        s.complete(x, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![p]);
+        s.complete(p, OutboundCompletion::Success, t0, t0);
+        assert_eq!(s.reservations[&window].owner, Some(CandidateRef::Lane(lane_key)));
+
+        // A delayed job reuses the lane key and becomes its head.
+        let succ = s
+            .enqueue_with_lane_mode(
+                lane_meta(),
+                OutboundLaneMode::OrderedStart,
+                OutboundEnqueueMode::Fifo,
+                usize::MAX,
+                Some(t0 + Duration::from_secs(30)),
+                t0,
+            )
+            .unwrap()
+            .job;
+        assert_eq!(
+            s.jobs[&succ].reservation_owner.as_ref(),
+            Some(&window),
+            "new lane head must carry the FWD reservation backlink"
+        );
+    }
+
+    #[test]
     fn enqueue_to_parked_lane_does_not_duplicate_queue_entry() {
         // Hunt H2: enqueueing to a lane whose head is already parked
         // re-pushes the lane candidate; the Reserved arm must not
@@ -7688,9 +7779,10 @@ mod tests {
 
     /// Randomized ownership-invariant driver (hunt expansion of the
     /// wide liveness driver): seeded alphabet including lane
-    /// enqueues (Ordered/Bounded), coalesce supersede
-    /// (ReplacePending), all completion kinds, cancels of random
-    /// pending jobs, and set_limits toggles. After every op the
+    /// enqueues (Ordered/Bounded/Serial), class windows, delayed
+    /// (`not_before`) jobs, coalesce supersede (ReplacePending),
+    /// all completion kinds, actor `start()` calls, cancels of
+    /// random pending jobs, and set_limits toggles. After every op the
     /// FWD/BACK reservation-owner pairing, parked_in membership,
     /// queue dedup, and dead-entry stale accounting invariants are
     /// asserted. Deterministic seeds; failures panic with the seed,
@@ -7791,7 +7883,16 @@ mod tests {
                 global: vec![WindowLimit::new(1, Duration::from_secs(10))],
                 chat: vec![WindowLimit::new(1, Duration::from_secs(5))],
             };
-            let mut s = scheduler(limits_a.clone(), aging());
+            let class3 = OutboundClass::new(3);
+            let mut s = SchedulerState::new_with_class_limits(
+                limits_a.clone(),
+                OutboundClassLimits {
+                    global: vec![OutboundClassWindowLimit::new(class3, 2, Duration::from_secs(10))],
+                    chat: vec![OutboundClassWindowLimit::new(class3, 2, Duration::from_secs(10))],
+                },
+                aging(),
+            )
+            .unwrap();
             let mut state = seed | 1;
             let mut rand = move || {
                 state ^= state << 13;
@@ -7808,16 +7909,17 @@ mod tests {
             for step in 0..300u64 {
                 let op = rand() % 100;
                 let desc = match op {
-                    0..=44 if pending_ids.len() < 48 => {
+                    0..=39 if pending_ids.len() < 48 => {
                         let scope = match rand() % 3 {
                             0 => OutboundScope::Global,
                             1 => OutboundScope::Chat(OutboundChatKey::id(1)),
                             _ => OutboundScope::Chat(OutboundChatKey::id(2)),
                         };
-                        let lane = match rand() % 4 {
+                        let lane = match rand() % 5 {
                             0 => None,
                             1 => Some(OutboundLaneKey(7)),
                             2 => Some(OutboundLaneKey(9)),
+                            3 => Some(OutboundLaneKey(11)),
                             _ => None,
                         };
                         let priority = if rand() % 4 == 0 {
@@ -7825,14 +7927,22 @@ mod tests {
                         } else {
                             OutboundPriority::NORMAL
                         };
-                        let mut m = meta(scope, lane, priority);
+                        let class = if rand() % 4 == 0 { 3 } else { 0 };
+                        let mut m = meta_with_class(scope, lane, priority, class);
                         m.weight = NonZeroU32::new(1 + (rand() % 2) as u32).unwrap();
                         let is_replace = rand() % 5 == 0;
+                        let not_before = if rand() % 5 == 0 {
+                            Some(now + Duration::from_secs(1 + rand() % 10))
+                        } else {
+                            None
+                        };
                         let result = if let Some(lane_key) = lane {
                             let mode = if lane_key == OutboundLaneKey(9) {
                                 OutboundLaneMode::BoundedOrderedStart(
                                     std::num::NonZeroUsize::new(2).unwrap(),
                                 )
+                            } else if lane_key == OutboundLaneKey(11) {
+                                OutboundLaneMode::Serial
                             } else {
                                 OutboundLaneMode::OrderedStart
                             };
@@ -7841,17 +7951,17 @@ mod tests {
                             } else {
                                 OutboundEnqueueMode::Fifo
                             };
-                            s.enqueue_with_lane_mode(m, mode, emode, usize::MAX, None, now)
+                            s.enqueue_with_lane_mode(m, mode, emode, usize::MAX, not_before, now)
                         } else if is_replace {
                             s.enqueue(
                                 m,
                                 OutboundEnqueueMode::ReplacePending { user_key: rand() % 3 },
                                 usize::MAX,
-                                None,
+                                not_before,
                                 now,
                             )
                         } else {
-                            s.enqueue(m, OutboundEnqueueMode::Fifo, usize::MAX, None, now)
+                            s.enqueue(m, OutboundEnqueueMode::Fifo, usize::MAX, not_before, now)
                         };
                         match result {
                             Ok(outcome) => {
@@ -7860,14 +7970,16 @@ mod tests {
                                 }
                                 pending_ids.push(outcome.job);
                                 format!(
-                                    "enqueue job={:?} lane={lane:?} replace={is_replace}",
-                                    outcome.job
+                                    "enqueue job={:?} lane={lane:?} class={class} delayed={} \
+                                     replace={is_replace}",
+                                    outcome.job,
+                                    not_before.is_some()
                                 )
                             }
                             Err(e) => format!("enqueue rejected {e:?}"),
                         }
                     }
-                    45..=59 if !in_flight.is_empty() => {
+                    40..=54 if !in_flight.is_empty() => {
                         let idx = (rand() as usize) % in_flight.len();
                         let job = in_flight.swap_remove(idx);
                         let (label, completion) = match rand() % 4 {
@@ -7885,13 +7997,22 @@ mod tests {
                         s.complete(job, completion, now, now);
                         format!("complete {label} job={job:?}")
                     }
-                    60..=74 if !pending_ids.is_empty() => {
+                    55..=64 if !in_flight.is_empty() => {
+                        // Actor calls start() after grant; for
+                        // OrderedStart lanes it releases the lane lock
+                        // while the predecessor stays in flight.
+                        let idx = (rand() as usize) % in_flight.len();
+                        let job = in_flight[idx];
+                        s.start(job, now);
+                        format!("start job={job:?}")
+                    }
+                    65..=79 if !pending_ids.is_empty() => {
                         let idx = (rand() as usize) % pending_ids.len();
                         let job = pending_ids.swap_remove(idx);
                         s.cancel(job, now);
                         format!("cancel job={job:?}")
                     }
-                    75..=79 => {
+                    80..=84 => {
                         let next = if limits_b_active { &limits_a } else { &limits_b };
                         match s.set_limits(next.clone(), now) {
                             Ok(()) => {

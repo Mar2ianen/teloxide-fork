@@ -142,6 +142,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+- Coalesce concurrent cold `getMe` calls per cache generation; an error or cancellation releases the slot without populating the cache.
+- Keep Drafter limiter deadlines usable after an unrepresentable delay, using a one-day overflow fallback without a partial admission.
 - Avoid the global in-memory dialogue lock while cloning snapshots; remove keys without leaving empty slots.
 - Preserve nested relative Bot API file paths component by component.
 - Keep absent private chat and optional regular sticker fields absent on re-serialization.

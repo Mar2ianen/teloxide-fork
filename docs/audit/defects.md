@@ -53,6 +53,29 @@ B1–B9 is in progress.
 | B3-D15 | low | B3 | outbound types | Workers-target assumptions enforced nowhere in types | open |
 | B3-D16 | low | B3 | Bot constructors | Public constructors panic on env/TLS/proxy failures; no fallible alternative | open |
 | B3-D17 | low | B3 | RetryAfter penalties | Penalties always follow request scope (documented temporary policy) | open |
+| B1-D01 | **high** | B1 | crates/teloxide-core/src/types/reaction_type.rs:8-35; message_origin.rs:10-47; background_type.rs:11-17; chat_member.rs:25; sole fallback message_entity.rs:380 | 34 of 35 internally-tagged enums lack unknown-variant fallback; one new TG discriminator fails the whole object decode (Update degrades to `Error(Value)`) | open |
+| B1-D02 | medium | B1 | unique_json_value.rs:8-14,112-119; rich_message.rs:97,212,543; input_message_content.rs:79-88 | Duplicate-key rejection only on UniqueJsonValue paths; RichText/RichBlock plain Value collapses last-wins; InputMessageContent legacy fields overwrite silently | open |
+| B1-D03 | medium | B1 | update.rs:371 (only deny_unknown_fields); message.rs:837-846 | Unknown fields silently dropped everywhere; preservation partial (MessageApiKwargs top-level only) | open |
+| B1-D04 | medium | B1 | percentage.rs:33-52; rgb.rs:76-84 vs dice.rs:15-17, background_fill.rs:41-55 | Numeric ranges enforced inconsistently (Percentage/Rgb strict; Dice/Birthdate/StarAmount doc-only) | open |
+| B1-D05 | medium | B1 | user.rs:69-71; bot_full_info.rs:69-101; message.rs:3398-3440; story.rs:29-32 | URL helpers `parse().unwrap()`/`expect` on unvalidated username → panic + query/path injection | open |
+| B1-D06 | medium | B1 | message_origin.rs:14,22,30,41 | Missing `date` silently becomes epoch 1970 (`#[serde(default)]` on non-Option); file has no tests | open |
+| B1-D07 | medium | B1 | input_message_content.rs:28-36,101-153 | Legacy shape exclusivity not enforced; Text silently wins over Location fields | open |
+| B1-D08 | medium | B1 | unique_json_value.rs:117,225-234; message.rs:296; update.rs:715 | JSON-centric manual decoders (`human_readable` hardcoded); number reconstruction relies on serde_json private `$serde_json::private::Number` protocol | open |
+| B1-D09 | medium | B1 | input_file.rs:193-199,569-594 | Shared-reader InputFile buffers entire reader unbounded into RAM (OOM/DoS vector) | open |
+| B1-D10 | medium | B1 | input_file.rs:46-50,208-221 | Attach-id unstable across pre-init clones; filename override doesn't reset id; Eq ignores id | open |
+| B1-D11 | medium | B1 | message_entity.rs:338-381 | `Unknown` entity captures neither tag nor payload; round-trip rewrites type to "unknown", drops fields (untested) | open |
+| B1-D12 | low | B1 | message.rs:296; rich_message.rs:97-111; Utf16OffsetMap | Whole-payload Value buffering at every dispatch level; offset map rebuilt per call | open |
+| B1-D13 | low | B1 | message.rs:1; update.rs:1; inline_query_result.rs:1 | `large_enum_variant` suppressed file-wide in 3 largest enums; inconsistent boxing | open |
+| B1-D14 | low | B1 | chat_id.rs:94-105 | `BareChatId::to_bot_api` dead in production, kept by `#[allow(unused)]` for tests | open |
+| B1-D15 | low | B1 | types.rs module tree; `#[path]` mods in siblings | 3 policy modules undeclared in types.rs tree, pulled via `#[path]` | open |
+| B1-D16 | low | B1 | 15 TODO/FIXME in types/**; dice.rs:34-36 stale IR comment | Untriaged markers incl. known sender_chat bug (message.rs:4401), stale schema.ron reference | open |
+| B1-D17 | low | B1 | types.rs:487; until_date.rs:99 | Error string typo "timestump" pinned by test | open |
+| B1-D18 | low | B1 | JsonSchema `cfg(test)`-only (220 files) | Downstream can never generate schemas; False/True attribute asymmetry | open |
+| B1-D19 | low | B1 | chat_action.rs:5-56; no #[non_exhaustive] anywhere | Every new TG variant/field is breaking for downstream; compat decision unrecorded | open |
+| B1-D20 | low | B1 | keyboard_button.rs:232-238; transaction_partner.rs:139-166; paid_media.rs:97-100 | Hot-path helpers deep-clone instead of borrowing | open |
+| B1-D21 | low | B1 | update.rs:96-97,233 vs message.rs redacted Debug | `UpdateKind::Error(Value)` derived Debug prints full payload (may incl. credential fields) | open |
+| B1-D22 | low | B1 | chat_id.rs:66-79,109-114 | `ChatId::to_bare` guesses peer kind for out-of-range ids (incl. i64::MIN, 0) | open |
+| B1-D23 | low | B1 | rich_message.rs:174-408 | 28-variant rich-text table in 4 parallel hand-written lists (drift hazard) | open |
 
 ## Coordinator-confirmed facts (spot checks, 2026-12-14)
 

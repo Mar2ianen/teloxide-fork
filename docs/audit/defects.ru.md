@@ -53,6 +53,29 @@ Severity присваивает обнаруживший батч и подтв�
 | B3-D15 | low | B3 | outbound types | Предположения workers-target нигде не enforced типами | open |
 | B3-D16 | low | B3 | конструкторы Bot | Публичные конструкторы паникуют на env/TLS/proxy; fallible-альтернативы нет | open |
 | B3-D17 | low | B3 | RetryAfter penalties | Штрафы всегда следуют scope запроса (задокументированная временная политика) | open |
+| B1-D01 | **high** | B1 | crates/teloxide-core/src/types/reaction_type.rs:8-35; message_origin.rs:10-47; background_type.rs:11-17; chat_member.rs:25; единственный fallback message_entity.rs:380 | 34 из 35 internally-tagged enum без unknown-fallback; один новый TG-дискриминатор ломает декодирование всего объекта (Update деградирует в `Error(Value)`) | open |
+| B1-D02 | medium | B1 | unique_json_value.rs:8-14,112-119; rich_message.rs:97,212,543; input_message_content.rs:79-88 | Отклонение дубликатов ключей только на UniqueJsonValue-путях; RichText/RichBlock plain Value — last-wins молча; legacy-поля InputMessageContent перезаписываются | open |
+| B1-D03 | medium | B1 | update.rs:371 (единственный deny_unknown_fields); message.rs:837-846 | Unknown-поля молча теряются везде; preservation частичная (только top-level MessageApiKwargs) | open |
+| B1-D04 | medium | B1 | percentage.rs:33-52; rgb.rs:76-84 vs dice.rs:15-17, background_fill.rs:41-55 | Числовые диапазоны enforced несогласованно (Percentage/Rgb строго; Dice/Birthdate/StarAmount — только документация) | open |
+| B1-D05 | medium | B1 | user.rs:69-71; bot_full_info.rs:69-101; message.rs:3398-3440; story.rs:29-32 | URL-хелперы `parse().unwrap()`/`expect` от невалидированного username → паника + query/path-инъекция | open |
+| B1-D06 | medium | B1 | message_origin.rs:14,22,30,41 | Отсутствующий `date` молча становится epoch 1970 (`#[serde(default)]` на non-Option); в файле нет тестов | open |
+| B1-D07 | medium | B1 | input_message_content.rs:28-36,101-153 | Exclusivity legacy-форм не enforced; Text молча побеждает Location-поля | open |
+| B1-D08 | medium | B1 | unique_json_value.rs:117,225-234; message.rs:296; update.rs:715 | JSON-центричные ручные декодеры (hardcode `human_readable`); реконструкция чисел — приватный протокол `$serde_json::private::Number` | open |
+| B1-D09 | medium | B1 | input_file.rs:193-199,569-594 | Shared-reader InputFile буферизует весь ридер в RAM без лимита (OOM/DoS-вектор) | open |
+| B1-D10 | medium | B1 | input_file.rs:46-50,208-221 | Attach-id нестабилен между pre-init клонами; override имени не сбрасывает id; Eq игнорирует id | open |
+| B1-D11 | medium | B1 | message_entity.rs:338-381 | `Unknown`-сущность не хранит ни tag, ни payload; round-trip переписывает type в "unknown", теряя поля (не тестировано) | open |
+| B1-D12 | low | B1 | message.rs:296; rich_message.rs:97-111; Utf16OffsetMap | Буферизация всего payload на каждом уровне dispatch; offset map пересобирается на каждый вызов | open |
+| B1-D13 | low | B1 | message.rs:1; update.rs:1; inline_query_result.rs:1 | `large_enum_variant` подавлен file-wide в 3 крупнейших enum; boxing несогласованен | open |
+| B1-D14 | low | B1 | chat_id.rs:94-105 | `BareChatId::to_bot_api` мёртв в production, держится `#[allow(unused)]` ради тестов | open |
+| B1-D15 | low | B1 | дерево модулей types.rs; `#[path]` в соседях | 3 policy-модуля не объявлены в дереве types.rs, тянутся через `#[path]` | open |
+| B1-D16 | low | B1 | 15 TODO/FIXME в types/**; stale IR comment dice.rs:34-36 | Нетриажированные маркеры, включая известный баг sender_chat (message.rs:4401) и устаревшую ссылку на schema.ron | open |
+| B1-D17 | low | B1 | types.rs:487; until_date.rs:99 | Опечатка «timestump» в строке ошибки, запинена тестом | open |
+| B1-D18 | low | B1 | JsonSchema только под `cfg(test)` (220 файлов) | Downstream никогда не сгенерирует схемы; асимметрия атрибутов False/True | open |
+| B1-D19 | low | B1 | chat_action.rs:5-56; ни одного #[non_exhaustive] | Каждый новый TG-вариант/поле ломает downstream; compat-решение не зафиксировано | open |
+| B1-D20 | low | B1 | keyboard_button.rs:232-238; transaction_partner.rs:139-166; paid_media.rs:97-100 | Hot-path хелперы глубоко клонируют вместо borrow | open |
+| B1-D21 | low | B1 | update.rs:96-97,233 vs redacted Debug в message.rs | Derived Debug у `UpdateKind::Error(Value)` печатает полный payload (может включать credential-поля) | open |
+| B1-D22 | low | B1 | chat_id.rs:66-79,109-114 | `ChatId::to_bare` угадывает тип пира для out-of-range id (включая i64::MIN, 0) | open |
+| B1-D23 | low | B1 | rich_message.rs:174-408 | Таблица rich-text на 28 вариантов — 4 параллельных ручных списка (риск drift) | open |
 
 ## Факты, подтверждённые координатором (выборочные проверки, 2026-12-14)
 

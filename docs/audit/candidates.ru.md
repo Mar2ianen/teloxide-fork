@@ -106,6 +106,41 @@ PR #766–#775 и открытый PR #776 сверены с кандидата�
 storage. Она может пересекаться с кандидатами B6; сохранена нетронутой и как
 исправление не засчитывалась.
 
+## B1 — teloxide-core types (23) — добавлены 14.12.2026, сверены с TG
+
+Факты TG: типы эволюционируют через changelog Bot API (новые типы/варианты
+появляются регулярно); «Optional fields may not be returned when irrelevant»;
+«It is safe to use 32-bit signed integers for storing all Integer fields
+unless otherwise noted»; entity offsets — UTF-16 code units (страница
+MessageEntity получена). Батч исполнил `cargo test -p teloxide-core --lib --
+types::` → 405 passed.
+
+| ID | Sev | TG-вердикт | Кандидат | Статус по PR | Решение |
+|---|---|---|---|---|---|
+| B1-D01 | high | TG-SILENT (TG добавляет дискриминаторы со временем; обещания толерантности в доке нет) | 34/35 tagged enum без Unknown-fallback; новое TG-значение ломает декодирование всего объекта | Всё ещё в origin/next (29 файлов `serde(tag)`, Unknown только в 4; spot-check) | ожидает |
+| B1-D02 | medium | TG-SILENT | Отклонение дубликатов ключей только на UniqueJsonValue-путях | Открытый PR #741 касается границы маркера UniqueJsonValue | ожидает |
+| B1-D03 | medium | TG-SILENT | Unknown-поля молча теряются; preservation частичная | PR не найден | ожидает |
+| B1-D04 | medium | TG-SILENT | Числовые диапазоны enforced несогласованно | PR не найден | ожидает |
+| B1-D05 | medium | TG-SILENT | URL-хелперы от username паникуют/инъектят | **Всё ещё в origin/next** (`user.rs:70 parse().unwrap()`, spot-check) | ожидает |
+| B1-D06 | medium | TG-SILENT | Отсутствующий MessageOrigin.date → epoch 1970 молча | PR не найден | ожидает |
+| B1-D07 | medium | TG-SILENT | Конфликты legacy-форм InputMessageContent не разрешаются | PR не найден | ожидает |
+| B1-D08 | medium | N-A | JSON-центричные декодеры; зависимость от приватного маркера Number в serde_json | Открытый PR #741 рядом | ожидает |
+| B1-D09 | medium | TG-SILENT (TG лимитирует upload, напр. 50 MB multipart; буферизация клиента — локальная политика) | Shared-reader InputFile буферизует без лимита в RAM | Открытые PR #754/#739 касаются InputFile/multipart | ожидает |
+| B1-D10 | medium | TG-SILENT | Attach-id нестабилен между pre-init клонами | Открытый PR #754 рядом | ожидает |
+| B1-D11 | medium | CONSISTENT (новые entity kind появляются в эволюции TG; lossy Unknown — выбор teloxide) | Round-trip Unknown-сущности уничтожает tag+поля | PR не найден | ожидает |
+| B1-D12 | low | N-A | Буферизация всего payload; offset map на каждый вызов | PR не найден | ожидает |
+| B1-D13 | low | N-A | `large_enum_variant` подавлен; boxing несогласованен | **Открытая серия boxing PR #717–#725, #718–#720, #724 пересекается напрямую** | ожидает |
+| B1-D14 | low | N-A | Мёртвый `to_bot_api` под `allow(unused)` | PR не найден | ожидает |
+| B1-D15 | low | N-A | `#[path]`-модули вне дерева types.rs | PR не найден | ожидает |
+| B1-D16 | low | N-A | 15 нетриажированных TODO/FIXME; stale comment про schema.ron | PR не найден | ожидает |
+| B1-D17 | low | N-A | Опечатка «timestump», запинена тестом | PR не найден | ожидает |
+| B1-D18 | low | N-A | JsonSchema только под cfg(test) | PR не найден | ожидает |
+| B1-D19 | low | TG-SILENT | Ни одного #[non_exhaustive]; compat-решение не зафиксировано | PR не найден | ожидает |
+| B1-D20 | low | N-A | Hot-path глубокие clone вместо borrow | Смерженный #742 (borrowed accessors TransactionPartnerUserKind) пересекает одно место | ожидает |
+| B1-D21 | low | N-A | Debug у Error(Value) печатает полный payload | PR не найден | ожидает |
+| B1-D22 | low | TG-SILENT | `ChatId::to_bare` угадывает типы вне диапазонов | PR не найден | ожидает |
+| B1-D23 | low | N-A | Таблица rich-text на 28 вариантов в 4 ручных списках | PR не найден | ожидает |
+
 ## Ожидается (ещё не кандидаты)
 
 Батчи B1 (types — самый TG-насыщенный), B2, B4, B5, B7, B8 ещё работают;

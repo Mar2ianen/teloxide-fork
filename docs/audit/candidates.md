@@ -105,6 +105,40 @@ touching `polling.rs`, `webhooks.rs`, `axum.rs`, dispatcher/dialogue/storage
 files. It may overlap B6 candidates; it is preserved untouched and was not
 counted as a fix.
 
+## B1 — teloxide-core types (23) — added 2026-12-14, TG-checked
+
+TG facts used: types evolve via the Bot API changelog (new types/variants appear
+regularly); "Optional fields may not be returned when irrelevant"; "It is safe
+to use 32-bit signed integers for storing all Integer fields unless otherwise
+noted"; entity offsets are UTF-16 code units (fetched MessageEntity page).
+Batch executed `cargo test -p teloxide-core --lib -- types::` → 405 passed.
+
+| ID | Sev | TG verdict | Candidate | PR status | Decision |
+|---|---|---|---|---|---|
+| B1-D01 | high | TG-SILENT (TG adds discriminators over time; no tolerance promise in docs) | 34/35 tagged enums lack Unknown fallback; new TG value breaks whole-object decode | Still present in origin/next (29 `serde(tag)` files, Unknown in only 4; spot-checked) | awaiting |
+| B1-D02 | medium | TG-SILENT | Duplicate-key rejection only on UniqueJsonValue paths | Open PR #741 touches UniqueJsonValue marker boundary | awaiting |
+| B1-D03 | medium | TG-SILENT | Unknown fields silently dropped; preservation partial | No PR found | awaiting |
+| B1-D04 | medium | TG-SILENT | Numeric ranges enforced inconsistently | No PR found | awaiting |
+| B1-D05 | medium | TG-SILENT | Username URL helpers panic/inject | **Still in origin/next** (`user.rs:70 parse().unwrap()`, spot-checked) | awaiting |
+| B1-D06 | medium | TG-SILENT | Missing MessageOrigin.date → epoch 1970 silently | No PR found | awaiting |
+| B1-D07 | medium | TG-SILENT | InputMessageContent legacy shape conflicts unresolved | No PR found | awaiting |
+| B1-D08 | medium | N-A | JSON-centric decoders; private serde_json Number marker dependence | Open PR #741 adjacent | awaiting |
+| B1-D09 | medium | TG-SILENT (TG caps uploads, e.g. 50 MB multipart; client buffering is local policy) | Shared-reader InputFile buffers unbounded into RAM | Open PR #754/#739 touch InputFile/multipart area | awaiting |
+| B1-D10 | medium | TG-SILENT | Attach-id unstable across pre-init clones | Open PR #754 adjacent | awaiting |
+| B1-D11 | medium | CONSISTENT (new entity kinds appear in TG evolution; lossy Unknown is teloxide's choice) | Unknown entity round-trip destroys tag+fields | No PR found | awaiting |
+| B1-D12 | low | N-A | Whole-payload buffering; offset map rebuilt per call | No PR found | awaiting |
+| B1-D13 | low | N-A | large_enum_variant suppressed; inconsistent boxing | **Open boxing series #717–#725, #718–#720, #724 overlap directly** | awaiting |
+| B1-D14 | low | N-A | Dead `to_bot_api` kept by allow(unused) | No PR found | awaiting |
+| B1-D15 | low | N-A | `#[path]` module pulls outside types.rs tree | No PR found | awaiting |
+| B1-D16 | low | N-A | 15 unfixed TODO/FIXME; stale schema.ron comment | No PR found | awaiting |
+| B1-D17 | low | N-A | "timestump" typo pinned by test | No PR found | awaiting |
+| B1-D18 | low | N-A | JsonSchema only under cfg(test) | No PR found | awaiting |
+| B1-D19 | low | TG-SILENT | No #[non_exhaustive] anywhere; compat decision unrecorded | No PR found | awaiting |
+| B1-D20 | low | N-A | Hot-path deep clones vs borrow | Merged #742 (borrowed TransactionPartnerUserKind accessors) overlaps one site | awaiting |
+| B1-D21 | low | N-A | Error(Value) Debug prints full payload | No PR found | awaiting |
+| B1-D22 | low | TG-SILENT | ChatId::to_bare guesses out-of-range kinds | No PR found | awaiting |
+| B1-D23 | low | N-A | Rich-text 28-variant table in 4 hand lists | No PR found | awaiting |
+
 ## Pending (not yet candidates)
 
 Batches B1 (types — the most TG-heavy), B2, B4, B5, B7, B8 still running;

@@ -8,7 +8,7 @@ only with evidence in the referenced batch file.
 
 | Batch | Scope | Files | Lines | Status | Evidence |
 |---|---|---:|---:|---|---|
-| B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k crate total | audit_running | batches/B1-core-types.md |
+| B1 | teloxide-core `types/**`, `types.rs` | 238 | ~101k crate total | audited (batch ran `cargo test -p teloxide-core --lib -- types::` → 405 passed/1 ignored; coordinator spot-verified B1-D01/D05 still in origin/next) | batches/B1-core-types.md |
 | B2 | teloxide-core `payloads/**`, `requests/**`, `adaptors/**` | ~230 | — | audit_running | batches/B2-core-payloads-requests.md |
 | B3 | teloxide-core `net/**`, `bot/**`, `outbound/**`, `errors.rs`, `util.rs` | ~15 | 19,774 | audited (coordinator spot-verified B3-D01 mechanism in scheduler.rs:1362-1366,41; tests NOT RUN by batch) | batches/B3-core-net-bot-outbound.md |
 | B4 | teloxide-core `codegen/**`, `serde_multipart/**`, `local_macros.rs`, `self_check.rs` | ~17 | — | audit_running | batches/B4-core-codegen-multipart.md |

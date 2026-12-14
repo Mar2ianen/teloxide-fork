@@ -1,6 +1,10 @@
 # Реестр покрытия аудита
 
-Привязка к коммиту `00e24f9368979b7c1a6fbe8ef62916ee4bb45b58`. Статусы:
+Привязка к коммиту `00e24f9368979b7c1a6fbe8ef62916ee4bb45b58`, перебазировано на
+`60ef6e74` (tip origin/next на момент ребейза). Ветка
+`docs/architecture-audit-ru-en` запушена 14.12.2026; **draft PR #778**
+(https://github.com/Mar2ianen/teloxide-fork/pull/778) → база `next`.
+Статусы:
 `pending` → `audit_running` → `audited` (отчёт батча записан) → `reviewed`
 (выборочная перепроверка координатором + независимый ревьюер) →
 `documented` (RU/EN документация модулей написана) → `verified` (гейты

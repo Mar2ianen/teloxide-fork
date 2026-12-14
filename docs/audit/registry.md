@@ -1,6 +1,10 @@
 # Audit coverage registry
 
-Pinned to commit `00e24f9368979b7c1a6fbe8ef62916ee4bb45b58`. Status values:
+Pinned to commit `00e24f9368979b7c1a6fbe8ef62916ee4bb45b58`, rebased onto
+`60ef6e74` (origin/next tip at rebase time). Branch
+`docs/architecture-audit-ru-en` pushed 2026-12-14; **draft PR #778**
+(https://github.com/Mar2ianen/teloxide-fork/pull/778) → base `next`.
+Status values:
 `pending` → `audit_running` → `audited` (batch report written) → `reviewed`
 (coordinator spot-read + independent reviewer session) → `documented`
 (RU/EN module docs written) → `verified` (gates run). A row is `verified`

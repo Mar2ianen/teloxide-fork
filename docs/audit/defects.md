@@ -218,6 +218,12 @@ B1–B9 is in progress.
 | B8R-04 | low | B8-review | renderer DateTime format | Format not validated against TG regex `r|w?[dD]?[tT]?` | open |
 | B8R-05 | low | B8-review | moderation port payloads | Port payloads beyond BatchTarget lack validation (residual class of B8-D25) | open |
 | B8R-06 | low | B8-review | auth CAS retry limits (4/4/4/16/16) | Inconsistent retry budgets → 500 under contention | open |
+| B4R-01 | medium | B4-review | patch.rs DOC_PATCHES (getFile case mismatch bot_api_ir.json:7952; addStickerToSet text absent; &lt; escaping) | Both `Patch::Replace` doc patches already dead today (live instance of B4-D12) | open |
+| B4R-02 | medium | B4-review | schema gates ron_check/api_schema | Both gates one-directional: extra params/fields and stale override keys invisible | open |
+| B4R-03 | low | B4-review | local_macros.rs:2186-2188 BCI workaround | Dead BCI branch; duplicated generators already diverged (BCI workaround only in one copy) | open |
+| B4R-04 | medium | B4-review | api_schema checker-side lowering | Silent fallbacks checker-side; malformed object kinds silently erase objects | open |
+| B4R-05 | medium | B4-review | multipart Content-Disposition (probe-verified) | User-controlled InputFile filenames reach multipart headers with CR/LF intact (header injection) | open |
+| B4R-06 | low | B4-review | replace_block marker search | Cannot find markers in CRLF checkout; no EOL pin (.gitattributes absent) for generated files | open |
 
 ## Coordinator-confirmed facts (spot checks, 2026-12-14)
 

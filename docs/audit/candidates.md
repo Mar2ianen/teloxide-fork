@@ -665,6 +665,16 @@ runtime), except where noted via Update ordering.
 
 ## B4 — codegen / serde_multipart (15)
 
+> Independent review complete (B4-review.md, on `60ef6e74`): **0 refuted**.
+> Confirmed: D01–D04, D06–D08, D13, D15; extended: D05 (undercounted
+> sub-gaps), D09, D12 (hazard already realized → B4R-01), D14. **Corrected:
+> D10** (fallbacks real but mostly fail-loud end-to-end via other gates;
+> truly silent only tg_category/version defaults) and **D11** (BCI
+> sub-claim refuted: workaround only in local_macros.rs copy, currently
+> unreachable → B4R-03; `is_multipart_param` never called at all). New:
+> B4R-01…06 incl. **B4R-05 CRLF header injection via InputFile filename**
+> (probe-verified). Reviewer tests PASS (serde_multipart now 33).
+
 Common: base `00e24f93`; pipeline frozen HTML → DOM lane → JSON IR →
 `schema_from_ir`+overrides → `#[test]` generators (check-only default).
 TG sections noted per candidate where wire-relevant.

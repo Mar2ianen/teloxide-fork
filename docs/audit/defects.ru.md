@@ -218,6 +218,12 @@ Severity присваивает обнаруживший батч и подтв�
 | B8R-04 | low | B8-review | формат DateTime в renderer | Формат не валидируется по TG regex `r|w?[dD]?[tT]?` | open |
 | B8R-05 | low | B8-review | port payload moderation | Port payloads сверх BatchTarget без валидации (остаточный класс B8-D25) | open |
 | B8R-06 | low | B8-review | лимиты CAS-retry в auth (4/4/4/16/16) | Несогласованные бюджеты ретраев → 500 при контеншне | open |
+| B4R-01 | medium | B4-review | patch.rs DOC_PATCHES (кейс getFile bot_api_ir.json:7952; текст addStickerToSet отсутствует; &lt;-эскейпинг) | Оба `Patch::Replace` уже мертвы сегодня (live-инстанс B4-D12) | open |
+| B4R-02 | medium | B4-review | schema-гейты ron_check/api_schema | Оба гейта однонаправлены: лишние params/fields и stale override-ключи невидимы | open |
+| B4R-03 | low | B4-review | local_macros.rs:2186-2188 workaround BCI | Мёртвая BCI-ветка; дубли генераторов уже разошлись (workaround только в одной копии) | open |
+| B4R-04 | medium | B4-review | checker-side lowering api_schema | Тихие фолбэки на стороне чекера; malformed object kind молча стирает объект | open |
+| B4R-05 | medium | B4-review | multipart Content-Disposition (probe) | Контролируемые пользователем имена InputFile попадают в multipart-заголовок с целым CR/LF (header injection) | open |
+| B4R-06 | low | B4-review | поиск маркеров replace_block | Не находит маркеры в CRLF-чекауте; нет EOL-пина (.gitattributes отсутствует) для сгенерированных файлов | open |
 
 ## Факты, подтверждённые координатором (выборочные проверки, 2026-12-14)
 

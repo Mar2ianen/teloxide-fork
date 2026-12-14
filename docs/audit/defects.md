@@ -28,7 +28,7 @@ B1–B9 is in progress.
 | B6-D03 | low | B6 | axum webhook path | Body-size limit only implicit axum default (2 MiB), undocumented/untested | open |
 | B6-D04 | low | B6 | axum() setup | Detached spawned server panics on serve error; delete-on-stop may be lost | open |
 | B6-D05 | low | B6 | PollingBuilder::limit | Validation bypassable via public fields — **REFUTED by B6 review: fully fixed by merged #766** (`validate`/`try_build` polling.rs:180-214, builder `#[non_exhaustive]`, test over all 256 limit values passes) | false_positive (fixed) |
-| B6R-01 | **high** | B6-review | crates/teloxide/src/update_listeners/polling.rs:564-567,611-648 (probe-reproduced, test deleted after) | Next poll request created in same `poll_next` call that accepted a batch, with offset frozen before buffer delivery → request #2 with offset=0, consumer receives `[10,11,10]`; every drained batch delivered twice, watermark goes backwards. All 16 existing polling tests pass (they mask it via stop/drop before prefetch poll) | open |
+| B6R-01 | **high** | B6-review | crates/teloxide/src/update_listeners/polling.rs:564-567,611-648 (probe-reproduced, test deleted after) | Next poll request created in same `poll_next` call that accepted a batch, with offset frozen before buffer delivery → request #2 with offset=0, consumer receives `[10,11,10]`; every drained batch delivered twice, watermark goes backwards. All 16 existing polling tests pass (they mask it via stop/drop before prefetch poll) — **maintainer triage P0/A; persistent reproducer committed 2026-12-14 (`polling_prefetch_offset.rs`), reproduced on 4216c424 (request 2 offset=0 ≠ 12); fix pending Lean evidence** | open (reproduced, test pinned) |
 | B6R-02 | medium | B6-review | webhook listener lifecycle | One-shot webhook listener: silent Ok on re-dispatch | open |
 | B6R-03 | medium | B6-review | polling_default delete_webhook path | Swallowed delete_webhook failure → eternal conflict loop | open |
 | B6R-04 | low | B6-review | backoff_strategy in poll_next | Panic path without contract | open |
@@ -184,8 +184,8 @@ B1–B9 is in progress.
 | B8-D27 | info | B8 | moderation lib.rs:5-7,538-548 | Dead SenderChat surface; undo snapshot invariants unstated | open |
 | B8-D28 | **high** | B8 | renderer html.rs:72-74,123-139 | `html::link` does not escape `"` in URL → attribute breakout (probe-verified) | open |
 | B8-D29 | medium | B8 | renderer markdown.rs:84-96,101-103 | `markdown::link` label verbatim → `](` breakout forges destination (probe-verified) | open |
-| B8-D30 | medium | B8 | render/tag.rs:187; render.rs:110,147-148 | Renderer panics on hostile entities: ilog10(0), offset+length overflow (probe-verified) | open |
-| B8-D31 | medium | B8 | render/tag.rs:58-66; render.rs:113,184-186 | Zero-length/out-of-range entities emit fabricated tags (probe-verified) | open |
+| B8-D30 | medium | B8 | render/tag.rs:187; render.rs:110,147-148 | Renderer panics on hostile entities: ilog10(0), offset+length overflow (probe-verified) — **maintainer triage 2026-12-14: already fixed on current base (decimal_len handles zero; saturating_add + checked ctor); exclude** | false_positive (fixed) |
+| B8-D31 | medium | B8 | render/tag.rs:58-66; render.rs:113,184-186 | Zero-length/out-of-range entities emit fabricated tags (probe-verified) — **maintainer triage: partially fixed (`Renderer::try_new` checked; `new` documented unchecked)** | open (partially fixed) |
 | B8-D32 | medium | B8 | render.rs:154-182; render/markdown.rs:24 | Markdown code/pre over-escaped (contradicts own escape_code contract; corrupts code content) | open |
 | B8-D33 | low | B8 | markdown/link_destination_policy.rs:2-4; render/markdown.rs:101-120 | Divergent destination policies; raw space/newline/controls in destinations; lang newline splits fence | open |
 | B8-D34 | medium | B8 | render/markdown.rs:79-94 | CustomEmoji id / DateTime format interpolated unescaped into tg:// destinations (probe-verified) | open |

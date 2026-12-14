@@ -926,7 +926,9 @@ impl<'de> Deserialize<'de> for MessageApiKwargs {
     where
         D: Deserializer<'de>,
     {
-        struct MessageApiKwargsVisitor;
+        struct MessageApiKwargsVisitor {
+            human_readable: bool,
+        }
 
         impl<'de> de::Visitor<'de> for MessageApiKwargsVisitor {
             type Value = MessageApiKwargs;
@@ -940,13 +942,24 @@ impl<'de> Deserialize<'de> for MessageApiKwargs {
                 A: de::MapAccess<'de>,
             {
                 let mut fields = Map::new();
+                let mut seen = std::collections::HashSet::new();
                 while let Some(key) = map.next_key::<String>()? {
+                    // Audit hunt S01: standalone deserialization must
+                    // reject duplicate decoded keys itself (the
+                    // MessageKind boundary checks them only on the
+                    // flattened path); values are captured
+                    // duplicate-checked recursively.
+                    if !seen.insert(key.clone()) {
+                        return Err(de::Error::custom("duplicate decoded JSON object key"));
+                    }
                     if is_known_message_field(&key) {
-                        // The MessageKind boundary checks decoded duplicates
-                        // before this flattened map is deserialized.
                         map.next_value::<de::IgnoredAny>()?;
                     } else {
-                        let value = map.next_value::<Value>()?;
+                        let value = if self.human_readable {
+                            map.next_value::<super::unique_json_value::UniqueJsonValue>()?.0
+                        } else {
+                            map.next_value::<super::unique_json_value::UniqueBinaryJsonValue>()?.0
+                        };
                         fields.insert(key, value);
                     }
                 }
@@ -958,7 +971,8 @@ impl<'de> Deserialize<'de> for MessageApiKwargs {
         // extension map. Serde's untagged `MediaKind` does not claim fields
         // from the flattened stream, so discard its recognized keys here to
         // keep them owned solely by the typed media representation.
-        deserializer.deserialize_map(MessageApiKwargsVisitor)
+        let human_readable = deserializer.is_human_readable();
+        deserializer.deserialize_map(MessageApiKwargsVisitor { human_readable })
     }
 }
 
@@ -3808,6 +3822,23 @@ mod tests {
         let normal = Message::url_of(ChatId(-1001234567890), Some("some_channel"), MessageId(5))
             .expect("channel message link");
         assert_eq!(normal, "https://t.me/some_channel/5".parse().unwrap());
+    }
+
+    #[test]
+    fn message_api_kwargs_direct_deserialize_rejects_duplicates() {
+        // Audit hunt S01: standalone MessageApiKwargs deserialization
+        // must reject duplicate decoded keys (top-level and nested),
+        // not collapse them last-wins. (Through Message/MessageCommon
+        // the boundary already unique-checks.)
+        for payload in
+            [r#"{"x_ext":1,"x_ext":2}"#, r#"{"x_ext":{"a":1,"a":2}}"#, r#"{"x_ext":1,"x_ext":2}"#]
+        {
+            let err = serde_json::from_str::<MessageApiKwargs>(payload)
+                .expect_err(&format!("duplicate payload must fail: {payload}"));
+            assert!(err.to_string().contains("duplicate"), "{payload}: {err}");
+        }
+        let kwargs: MessageApiKwargs = serde_json::from_str(r#"{"x_ext":1}"#).unwrap();
+        assert_eq!(kwargs.get("x_ext"), Some(&serde_json::json!(1)));
     }
 
     use std::collections::HashSet;

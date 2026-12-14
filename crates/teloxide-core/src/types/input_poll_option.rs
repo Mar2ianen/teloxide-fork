@@ -27,34 +27,80 @@ pub struct InputPollOption {
     pub media: Option<InputPollOptionMedia>,
 }
 
-#[derive(Deserialize)]
-struct InputPollOptionDeserializer {
-    text: String,
-
-    #[serde(flatten)]
-    formatting: Option<InputPollOptionFormatting>,
-
-    #[serde(default, deserialize_with = "reject_media")]
-    media: (),
-}
-
-fn reject_media<'de, D>(deserializer: D) -> Result<(), D::Error>
-where
-    D: de::Deserializer<'de>,
-{
-    de::IgnoredAny::deserialize(deserializer)?;
-    Err(de::Error::custom("deserializing InputPollOption media is not supported"))
-}
-
 impl<'de> Deserialize<'de> for InputPollOption {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: de::Deserializer<'de>,
     {
-        let InputPollOptionDeserializer { text, formatting, media: () } =
-            InputPollOptionDeserializer::deserialize(deserializer)?;
+        // Manual visitor (audit hunt S02), mirroring KeyboardButton:
+        // a flattened Option enum would silently drop duplicate or
+        // malformed formatting keys (first key wins; malformed
+        // entities degrade the whole formatting to None).
+        struct InputPollOptionVisitor;
 
-        Ok(Self { text, formatting, media: None })
+        impl<'de> de::Visitor<'de> for InputPollOptionVisitor {
+            type Value = InputPollOption;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("an input poll option object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut text: Option<String> = None;
+                let mut formatting: Option<InputPollOptionFormatting> = None;
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "text" => {
+                            if text.is_some() {
+                                return Err(de::Error::duplicate_field("text"));
+                            }
+                            text = Some(map.next_value()?);
+                        }
+                        "text_parse_mode" => {
+                            if formatting.is_some() {
+                                return Err(de::Error::custom(
+                                    "text_parse_mode and text_entities are mutually exclusive and \
+                                     may not be repeated",
+                                ));
+                            }
+                            if let Some(mode) = map.next_value::<Option<ParseMode>>()? {
+                                formatting = Some(InputPollOptionFormatting::TextParseMode(mode));
+                            }
+                        }
+                        "text_entities" => {
+                            if formatting.is_some() {
+                                return Err(de::Error::custom(
+                                    "text_parse_mode and text_entities are mutually exclusive and \
+                                     may not be repeated",
+                                ));
+                            }
+                            if let Some(entities) =
+                                map.next_value::<Option<Vec<MessageEntity>>>()?
+                            {
+                                formatting =
+                                    Some(InputPollOptionFormatting::TextEntities(entities));
+                            }
+                        }
+                        "media" => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                            return Err(de::Error::custom(
+                                "deserializing InputPollOption media is not supported",
+                            ));
+                        }
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+                let text = text.ok_or_else(|| de::Error::missing_field("text"))?;
+                Ok(InputPollOption { text, formatting, media: None })
+            }
+        }
+
+        deserializer.deserialize_map(InputPollOptionVisitor)
     }
 }
 
@@ -116,6 +162,35 @@ mod tests {
     use crate::types::{CustomEmojiId, MessageEntityKind};
 
     use super::*;
+
+    #[test]
+    fn duplicate_and_conflicting_formatting_keys_are_rejected() {
+        // Audit hunt S02: flattened Option silently dropped duplicate
+        // formatting keys and malformed entities (formatting=None).
+        for payload in [
+            // duplicate text_entities key (bold kept, italic silently dropped before)
+            r#"{"text":"Yay","text_entities":[{"type":"bold","offset":0,"length":1}],"text_entities":[{"type":"italic","offset":0,"length":1}]}"#,
+            // both formatting keys present
+            r#"{"text":"Yay","text_parse_mode":"MarkdownV2","text_entities":[]}"#,
+            // duplicate field inside an entity
+            r#"{"text":"Yay","text_entities":[{"type":"bold","offset":0,"offset":1,"length":1}]}"#,
+        ] {
+            let err = serde_json::from_str::<InputPollOption>(payload)
+                .expect_err(&format!("payload must fail: {payload}"));
+            assert!(
+                err.to_string().contains("duplicate")
+                    || err.to_string().contains("mutually exclusive"),
+                "{payload}: {err}"
+            );
+        }
+        // Valid single formatting still decodes.
+        let option: InputPollOption =
+            serde_json::from_str(r#"{"text":"Yay","text_parse_mode":"MarkdownV2"}"#).unwrap();
+        assert!(matches!(
+            option.formatting,
+            Some(InputPollOptionFormatting::TextParseMode(ParseMode::MarkdownV2))
+        ));
+    }
 
     #[test]
     fn deserialize_without_media() {

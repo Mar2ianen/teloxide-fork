@@ -616,6 +616,55 @@ mod tests {
         }
     }
 
+    // --- #241: full `setPassportDataErrors` request oracle. Frozen Bot
+    // API 10.5 IR (`setPassportDataErrors` method): required `user_id`
+    // (integer) and `errors` (array of `PassportElementError`, each with
+    // `source`/`type`/`message` plus its source-specific fields). The
+    // generated payload is Serialize-only by design, so the round-trip
+    // deserializes the golden `errors` array (and `user_id`) back and
+    // reconstructs an equal payload rather than deriving Deserialize on
+    // the generated struct.
+    #[test]
+    fn set_passport_data_errors_request_matches_golden_wire() {
+        use crate::{payloads::SetPassportDataErrors, types::UserId};
+
+        let errors = vec![
+            PassportElementError {
+                message: "element needs fixing".to_owned(),
+                kind: PassportElementErrorKind::Unspecified(PassportElementErrorUnspecified::new(
+                    PassportElementErrorUnspecifiedType::Passport,
+                    "element-hash",
+                )),
+            },
+            PassportElementError {
+                message: "selfie is blurry".to_owned(),
+                kind: PassportElementErrorKind::Selfie(PassportElementErrorSelfie::new(
+                    PassportElementErrorSelfieType::Passport,
+                    "selfie-hash",
+                )),
+            },
+        ];
+        let payload = SetPassportDataErrors::new(UserId(42), errors.clone());
+
+        let golden = r#"{"user_id":42,"errors":[{"message":"element needs fixing","source":"unspecified","type":"passport","element_hash":"element-hash"},{"message":"selfie is blurry","source":"selfie","type":"passport","file_hash":"selfie-hash"}]}"#;
+        assert_eq!(serde_json::to_string(&payload).unwrap(), golden);
+
+        // Deserialize the golden request back: the errors array must
+        // decode to the constructed errors (Unspecified's `type` is an
+        // element type, independent of `source`), the user_id must
+        // match, and a reconstructed payload must be equal and
+        // re-serialize to the same golden string.
+        let wire: serde_json::Value = serde_json::from_str(golden).unwrap();
+        let decoded_user_id: UserId = serde_json::from_value(wire["user_id"].clone()).unwrap();
+        let decoded_errors: Vec<PassportElementError> =
+            serde_json::from_value(wire["errors"].clone()).unwrap();
+        assert_eq!(decoded_user_id, UserId(42));
+        assert_eq!(decoded_errors, errors);
+        let reconstructed = SetPassportDataErrors::new(decoded_user_id, decoded_errors);
+        assert_eq!(reconstructed, payload);
+        assert_eq!(serde_json::to_string(&reconstructed).unwrap(), golden);
+    }
+
     #[test]
     fn unspecified_serializes_constructed_element_type() {
         let err = PassportElementError {

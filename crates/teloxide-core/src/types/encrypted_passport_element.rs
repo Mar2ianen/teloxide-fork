@@ -587,73 +587,124 @@ mod tests {
         "email",
     ];
 
+    // Pinned-oracle disposition (#234/#241):
+    //
+    // Frozen Bot API 10.5 IR (`src/codegen/bot_api_ir.json`, api_version
+    // 10.5.0) defines `EncryptedPassportElement.type` as one of the 13
+    // strings in `ALL_TAGS`, with per-type fields `data`, `front_side`,
+    // `reverse_side`, `selfie`, `translation`, `files`, `phone_number`
+    // and `email`, plus the shared `hash`; `PassportFile` as
+    // `file_id`/`file_unique_id`/`file_size`/`file_date` (the pinned
+    // server serializer omits a zero/absent size, so both shapes are
+    // exercised below); and `PassportData` as `data` + `credentials`.
+    // The rich fixtures cite those field sets 1:1 with synthetic values
+    // and assert whole-`Value` equality, not field presence.
+    //
+    // No callable pinned TDLib/Bot API server conversion seam for
+    // Passport exists in-tree: the pinned TDLib oracle in
+    // `fuzz/entity-proptest/tdlib-oracle` (extract-tba.py /
+    // primitives.h) exposes only `tba-command` and `tba-entity` ops
+    // (BotCommand / MessageEntity) plus markdown rendering, and no
+    // passport op. That seam is therefore explicitly unsupported here
+    // rather than fabricated; the frozen-IR `Value` equality below is
+    // the oracle, and the missing server-converter seam is a residual
+    // gap recorded in BC-021-30/31.
+    fn pf_json(name: &str, with_size: bool) -> String {
+        if with_size {
+            format!(
+                r#"{{"file_id":"fid-{name}","file_unique_id":"uniq-{name}","file_size":4242,"file_date":1700000000}}"#
+            )
+        } else {
+            format!(
+                r#"{{"file_id":"fid-{name}","file_unique_id":"uniq-{name}","file_date":1700000000}}"#
+            )
+        }
+    }
+
+    fn rich_element_json(tag: &str, extra: &str) -> String {
+        format!(r#"{{"type":"{tag}","hash":"hash-{tag}",{extra}}}"#)
+    }
+
+    fn rich_fixtures() -> Vec<String> {
+        // Fields after `hash`: `data` for the document types,
+        // `translation` wherever the frozen contract allows it.
+        let doc = |tag: &str, front: bool, selfie: Option<bool>, reverse: Option<bool>| {
+            let mut extra = format!(
+                r#""data":"data-{tag}","front_side":{}"#,
+                pf_json(&format!("{tag}-front"), front)
+            );
+            if let Some(with_size) = reverse {
+                extra += &format!(
+                    r#","reverse_side":{}"#,
+                    pf_json(&format!("{tag}-reverse"), with_size)
+                );
+            }
+            if let Some(with_size) = selfie {
+                extra += &format!(r#","selfie":{}"#, pf_json(&format!("{tag}-selfie"), with_size));
+            }
+            extra +=
+                &format!(r#","translation":[{}]"#, pf_json(&format!("{tag}-translation"), !front));
+            rich_element_json(tag, &extra)
+        };
+        let files = |tag: &str| {
+            rich_element_json(
+                tag,
+                &format!(
+                    r#""files":[{},{}],"translation":[{}]"#,
+                    pf_json(&format!("{tag}-file1"), true),
+                    pf_json(&format!("{tag}-file2"), false),
+                    pf_json(&format!("{tag}-translation"), true),
+                ),
+            )
+        };
+        vec![
+            rich_element_json("personal_details", r#""data":"data-personal_details""#),
+            doc("passport", true, Some(false), None),
+            doc("passport", false, None, None),
+            doc("driver_license", true, Some(true), Some(false)),
+            doc("driver_license", false, None, Some(true)),
+            doc("identity_card", false, Some(true), Some(true)),
+            doc("identity_card", true, None, Some(false)),
+            doc("internal_passport", true, Some(false), None),
+            doc("internal_passport", false, None, None),
+            rich_element_json("address", r#""data":"data-address""#),
+            files("utility_bill"),
+            files("bank_statement"),
+            files("rental_agreement"),
+            files("passport_registration"),
+            files("temporary_registration"),
+            rich_element_json("phone_number", r#""phone_number":"+1-555-0100""#),
+            rich_element_json("email", r#""email":"user@example.com""#),
+        ]
+    }
+
     #[test]
     fn all_13_types_keep_tag_and_fields() {
-        let cases: Vec<(&str, String, &str)> = vec![
-            ("personal_details", element_json("personal_details", r#""data":"d""#), "data"),
-            (
-                "passport",
-                element_json("passport", &format!(r#""data":"d","front_side":{PF}"#)),
-                "front_side",
-            ),
-            (
-                "driver_license",
-                element_json(
-                    "driver_license",
-                    &format!(r#""data":"d","front_side":{PF},"reverse_side":{PF}"#),
-                ),
-                "reverse_side",
-            ),
-            (
-                "identity_card",
-                element_json(
-                    "identity_card",
-                    &format!(r#""data":"d","front_side":{PF},"reverse_side":{PF}"#),
-                ),
-                "reverse_side",
-            ),
-            (
-                "internal_passport",
-                element_json("internal_passport", &format!(r#""data":"d","front_side":{PF}"#)),
-                "front_side",
-            ),
-            ("address", element_json("address", r#""data":"d""#), "data"),
-            ("utility_bill", element_json("utility_bill", &format!(r#""files":[{PF}]"#)), "files"),
-            (
-                "bank_statement",
-                element_json("bank_statement", &format!(r#""files":[{PF}]"#)),
-                "files",
-            ),
-            (
-                "rental_agreement",
-                element_json("rental_agreement", &format!(r#""files":[{PF}]"#)),
-                "files",
-            ),
-            (
-                "passport_registration",
-                element_json("passport_registration", &format!(r#""files":[{PF}]"#)),
-                "files",
-            ),
-            (
-                "temporary_registration",
-                element_json("temporary_registration", &format!(r#""files":[{PF}]"#)),
-                "files",
-            ),
-            (
-                "phone_number",
-                element_json("phone_number", r#""phone_number":"+1""#),
-                "phone_number",
-            ),
-            ("email", element_json("email", r#""email":"a@b.c""#), "email"),
-        ];
-        assert_eq!(cases.len(), 13);
-        for (tag, json, field) in cases {
+        let cases = rich_fixtures();
+        // 13 rich types + the selfie-absent variant of each of the four
+        // document types (passport, driver_license, identity_card,
+        // internal_passport).
+        assert_eq!(cases.len(), 17);
+        let mut tags = Vec::new();
+        for json in &cases {
+            let input: serde_json::Value = serde_json::from_str(json).unwrap();
+            let tag = input["type"].as_str().unwrap().to_owned();
+            tags.push(tag.clone());
             let element: EncryptedPassportElement =
-                serde_json::from_str(&json).unwrap_or_else(|e| panic!("{tag}: {e}"));
+                serde_json::from_str(json).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            assert_eq!(
+                serde_json::to_value(element.kind.element_type()).unwrap(),
+                tag,
+                "{tag}: element_type() disagrees with the wire tag"
+            );
             let out = serde_json::to_value(&element).unwrap();
-            assert_eq!(out["type"], tag, "{tag}: tag lost or wrong on serialize");
-            assert!(out.get(field).is_some(), "{tag}: field {field} lost: {out}");
-            assert_eq!(out["hash"], "h", "{tag}");
+            assert_eq!(
+                input, out,
+                "{tag}: full JSON Value must round-trip (tag, hash and every field value)"
+            );
+        }
+        for tag in ALL_TAGS {
+            assert!(tags.contains(&tag.to_owned()), "{tag} missing from rich fixtures");
         }
     }
 
@@ -679,6 +730,11 @@ mod tests {
         let out = serde_json::to_value(&element).unwrap();
         assert_eq!(out["type"], "passport");
         assert!(out.get("selfie").is_none(), "{out}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&absent).unwrap(),
+            out,
+            "absent-selfie passport must round-trip as a whole Value"
+        );
 
         // Present selfie: preserved verbatim.
         let present =
@@ -687,6 +743,11 @@ mod tests {
         let out = serde_json::to_value(&element).unwrap();
         assert_eq!(out["type"], "passport");
         assert_eq!(out["selfie"]["file_id"], "a", "{out}");
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&present).unwrap(),
+            out,
+            "present-selfie passport must round-trip as a whole Value"
+        );
     }
 
     #[test]
@@ -696,15 +757,61 @@ mod tests {
         // ExpectedIdentifier (quoted map keys from flatten buffering), for
         // every variant. That is a pre-existing RON limitation of the
         // type, recorded in BC-021-30, not a regression of the tag fix.
-        let json = format!(
-            r#"{{"data":[{}],"credentials":{{"data":"d","hash":"h","secret":"s"}}}}"#,
-            minimal_json("driver_license")
+        // (Re-verified on this branch by `ron_decode_failure_is_pinned`.)
+        let driver_license = rich_element_json(
+            "driver_license",
+            &format!(
+                r#""data":"data-driver_license","front_side":{},"reverse_side":{},"selfie":{},"translation":[{}]"#,
+                pf_json("nested-front", true),
+                pf_json("nested-reverse", false),
+                pf_json("nested-selfie", true),
+                pf_json("nested-translation", false),
+            ),
         );
+        let email = rich_element_json("email", r#""email":"nested@example.com""#);
+        let json = format!(
+            r#"{{"data":[{driver_license},{email}],"credentials":{{"data":"d","hash":"h","secret":"s"}}}}"#
+        );
+        let input: serde_json::Value = serde_json::from_str(&json).unwrap();
         let data: crate::types::PassportData = serde_json::from_str(&json).unwrap();
-        assert_eq!(data.data.len(), 1);
+        assert_eq!(data.data.len(), 2);
         assert_eq!(data.data[0].kind.element_type(), PassportElementType::DriverLicense);
+        assert_eq!(data.data[1].kind.element_type(), PassportElementType::Email);
         let out = serde_json::to_value(&data).unwrap();
         assert_eq!(out["data"][0]["type"], "driver_license");
+        assert_eq!(
+            input, out,
+            "full PassportData JSON round-trip must preserve every nested field"
+        );
+    }
+
+    #[test]
+    fn ron_decode_failure_is_pinned() {
+        // Re-verified on fix/passport-element-discriminator: RON encode
+        // succeeds (quoted map keys from flatten buffering) but decode
+        // fails with ExpectedIdentifier at the first quoted key, for
+        // every variant. This predates the tag fix (same failure on the
+        // pre-fix base) and is recorded as an explicit exclusion in
+        // BC-021-30. Pinning the error here means a future RON fix must
+        // update this test and the BC evidence deliberately.
+        let element: EncryptedPassportElement =
+            serde_json::from_str(&minimal_json("passport")).unwrap();
+        let encoded = ron::to_string(&element).unwrap();
+        let err = ron::from_str::<EncryptedPassportElement>(&encoded).unwrap_err();
+        assert!(
+            err.to_string().contains("Expected identifier"),
+            "unexpected RON decode error: {err} (encoded: {encoded})"
+        );
+    }
+
+    #[test]
+    #[ignore = "pre-existing RON flatten decode failure (ExpectedIdentifier); see BC-021-30; \
+                remove the ignore when the RON shape is fixed"]
+    fn ron_round_trip_passport_element() {
+        let element: EncryptedPassportElement =
+            serde_json::from_str(&minimal_json("passport")).unwrap();
+        let encoded = ron::to_string(&element).unwrap();
+        assert_eq!(ron::from_str::<EncryptedPassportElement>(&encoded).unwrap(), element);
     }
 
     #[test]

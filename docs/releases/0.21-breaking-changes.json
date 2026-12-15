@@ -1162,11 +1162,11 @@
       "compile_detection": "partial",
       "compile_detection_note": "Variant rename and selfie Option change are compile-detected at construction sites; wire dispatch change is behavioral for previously misclassified payloads (unknown/missing tag now errors instead of becoming PersonalDetails).",
       "migration": "Match on EncryptedPassportElementKind::TemporaryRegistration; construct selfie: Some(file) or None; handle Option when reading selfie. Tag-less persisted JSON/RON/CBOR from older versions is ambiguous, errors on decode, and is not guessed into PersonalDetails.",
-      "constraints": "PassportFile width unchanged (BC-021-01 checked separately). RON round-trip of this flatten shape was already broken on the pre-fix base (ExpectedIdentifier on decode for every variant) and remains an explicit exclusion, not a pass. Lean/source-linked proof for the pure dispatch rule is a pending formal gate item.",
+      "constraints": "PassportFile width unchanged (BC-021-01 checked separately). RON round-trip of this flatten shape was already broken on the pre-fix base (ExpectedIdentifier on decode for every variant) and remains an explicit exclusion, not a pass; re-verified on the fix branch by ron_decode_failure_is_pinned (encode ok, decode ExpectedIdentifier), with round-trip kept as a documented ignored test. No callable pinned TDLib/Bot API server conversion seam for Passport exists in-tree (fuzz/entity-proptest tdlib-oracle exposes only tba-command/tba-entity ops); fixtures instead cite the frozen Bot API 10.5 IR field sets and assert whole-Value equality. Lean/source-linked proof for the pure dispatch rule is a pending formal gate item.",
       "format_compatibility": {
-        "json": "tag preserved; all 13 fixtures keep fields; absent selfie distinct from present",
-        "ron": "pre-existing flatten decode failure on base; not verified",
-        "cbor": "passport element round-trips with tag (bc_021_passport_cbor.rs)",
+        "json": "tag preserved; all 13 rich types plus selfie-absent variants of the 4 document types round-trip by whole-Value equality (translation/files/file_size present and absent); absent selfie distinct from present",
+        "ron": "pre-existing flatten decode failure re-verified on fix branch (ExpectedIdentifier at decode; encode succeeds); pinned by ron_decode_failure_is_pinned, round-trip ignored",
+        "cbor": "passport, passport-with-selfie+translation, driver_license-without-selfie, utility_bill-with-translation, email and temporary_registration round-trip with tag and unchanged wire shape (bc_021_passport_cbor.rs)",
         "persistence": "tag-less legacy payloads error; no guessed recovery"
       },
       "integration_status": "pending",
@@ -1184,7 +1184,10 @@
           "crates/teloxide-core/src/types/encrypted_passport_element.rs: duplicate_tag_rejected_and_tag_position_independent",
           "crates/teloxide-core/src/types/encrypted_passport_element.rs: unknown_and_missing_tag_are_not_personal_details",
           "crates/teloxide-core/src/types/encrypted_passport_element.rs: passport_selfie_is_optional_when_absent_and_preserved_when_present",
-          "crates/teloxide/tests/bc_021_passport_cbor.rs: passport_element_round_trips_through_cbor_with_tag"
+          "crates/teloxide-core/src/types/encrypted_passport_element.rs: ron_decode_failure_is_pinned (pre-existing ExpectedIdentifier disposition; ron_round_trip_passport_element kept ignored)",
+          "crates/teloxide/tests/bc_021_passport_cbor.rs: passport_element_round_trips_through_cbor_with_tag",
+          "crates/teloxide/tests/bc_021_passport_cbor.rs: passport_with_selfie_and_translation_round_trips_through_cbor",
+          "crates/teloxide/tests/bc_021_passport_cbor.rs: more_variants_round_trip_through_cbor"
         ],
         "wire": [
           "crates/teloxide-core/src/types/encrypted_passport_element.rs: all_13_types_keep_tag_and_fields",
@@ -1209,9 +1212,9 @@
       "compile_detection": "yes",
       "compile_detection_note": "Old variant paths (e.g. ::DataField) no longer resolve; correct element variants (e.g. ::Passport) compile through the preserved alias name.",
       "migration": "Replace source-named variants with the element variant (PassportElementErrorUnspecifiedType::Passport etc.). Old wire values are not aliased: they denoted sources, have no correct element mapping, and now fail to decode.",
-      "constraints": "Sibling sub-domain enums (DataFieldType 6, FrontSideType 4, ReverseSideType 2, SelfieType 4, FileType 5, FilesType 5, TranslationFile(s)Type 9) unchanged and not widened to 13.",
+      "constraints": "Sibling sub-domain enums (DataFieldType 6, FrontSideType 4, ReverseSideType 2, SelfieType 4, FileType 5, FilesType 5, TranslationFile(s)Type 9) unchanged and not widened to 13. No callable pinned TDLib/Bot API server conversion seam for Passport exists in-tree (see BC-021-30); the full setPassportDataErrors request is instead pinned to a golden wire string from the frozen Bot API 10.5 IR.",
       "format_compatibility": {
-        "json": "all 13 element strings round-trip in the full error object; old source strings rejected",
+        "json": "all 13 element strings round-trip in the full error object; old source strings rejected; full SetPassportDataErrors payload (user_id + Unspecified(Passport) and Selfie errors) matches golden wire and reconstructs equal after decode",
         "ron": "pending_verification",
         "cbor": "pending_verification",
         "persistence": "pending_verification"
@@ -1228,7 +1231,8 @@
         ],
         "behavioral": [
           "crates/teloxide-core/src/types/passport_element_error.rs: unspecified_rejects_error_source_names_as_types",
-          "crates/teloxide-core/src/types/passport_element_error.rs: unspecified_serializes_constructed_element_type"
+          "crates/teloxide-core/src/types/passport_element_error.rs: unspecified_serializes_constructed_element_type",
+          "crates/teloxide-core/src/types/passport_element_error.rs: set_passport_data_errors_request_matches_golden_wire"
         ],
         "wire": [
           "crates/teloxide-core/src/types/passport_element_error.rs: unspecified_type_is_an_element_type_for_all_13"

@@ -290,7 +290,7 @@ jobs:
           cargo +stable check --locked --examples --features full
 
       - name: Check all targets, including unit-test fixtures
-        run: cargo +stable check --locked --workspace --all-targets --features full
+        run: cargo +stable check --locked --workspace --all-targets --features full,update-queue-limit
 
       # TODO: prolly move it to a separate step?
       - name: Check with no default features

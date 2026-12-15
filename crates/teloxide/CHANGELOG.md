@@ -60,6 +60,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `EncryptedPassportElement` now dispatches on the wire `type`
+  discriminator (13 element types) instead of untagged structural
+  matching, and serialization emits `type`. The temporary-registration
+  variant is renamed to `TemporaryRegistration`, `selfie` is now
+  `Option<PassportFile>` on the four document elements, and unknown or
+  missing tags are errors instead of becoming `personal_details`.
+  `PassportElementErrorUnspecified`'s `type` now names a passport
+  element via the new `PassportElementType` (aliased as
+  `PassportElementErrorUnspecifiedType`) instead of an error source.
+  See `MIGRATION_GUIDE.md` (BC-021-30, BC-021-31).
+
 - [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
   `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and
   `InputMediaVoiceNote` now use `u32` instead of `u16`. Convert typed
@@ -212,6 +223,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- Apply the default parse mode to poll descriptions independently of
+  explanations, without injecting a default into poll questions.
+- In MarkdownV2 code spans and fenced blocks, escape only backticks and
+  backslashes.
 
 - Multipart attachment traversal skips server-stored file IDs and URLs before
   cloning or moving them. Public full file traversal still visits all files.

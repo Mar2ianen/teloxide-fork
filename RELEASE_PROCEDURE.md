@@ -85,6 +85,20 @@ Publish the GitHub prerelease from that tag. Crates.io publication is separate:
 verify publisher rights and dependency availability first; otherwise distribute
 the candidate from the immutable Git tag and document its exact revision.
 
+## Teloxide builds pinned to the dptree fork
+
+A GitHub source distribution can pin
+[dptree 0.6.0](https://github.com/Telorite/dptree/releases/tag/v0.6.0)
+by the full commit ID of its stable tag, `62de4ec39a14eb919355474d2f5ff0550579ceb1`. The fork is Git-only (`publish = false`) and
+there is no matching registry package. A versionless Git dependency
+blocks creation of a registry-publishable Teloxide crate; a successful
+`cargo package --list` is only a file-list check. Do not add a dummy
+registry version: Cargo would substitute another dependency source.
+Before a crates.io release, choose a distinct available package name for
+the fork and publish the verified dependency under that name. Keep the
+Rust import name with Cargo's `package = "…"` rename, then re-run package
+verification and downstream checks on that exact registry source.
+
 ## Publishing
 
 Publish only from the tagged release commit, in dependency order. The

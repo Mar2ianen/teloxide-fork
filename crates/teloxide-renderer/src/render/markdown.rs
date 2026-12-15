@@ -26,6 +26,7 @@ pub static MARKDOWN: TagWriter = TagWriter {
     ),
     write_tag_fn: write_tag,
     write_char_fn: crate::markdown::write_escaped_text_char,
+    write_code_char_fn: crate::markdown::write_escaped_code_char,
     escape_text_fn: crate::markdown::escape,
 };
 

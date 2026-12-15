@@ -17,7 +17,8 @@ fn request_error(error: reqwest::Error) -> Error {
 }
 
 /// The .invalid host can only succeed through the local fixture. No bot token,
-/// Bot API implementation, image decoding, or production endpoints are involved.
+/// Bot API implementation, image decoding, or production endpoints are
+/// involved.
 pub async fn exercise() -> Result<Response> {
     let client = reqwest::Client::builder().build().map_err(request_error)?;
     let checked = client

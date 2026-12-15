@@ -49,8 +49,6 @@ pub async fn exercise() -> Result<RuntimeEvidence, task::JoinError> {
     started_rx.await.expect("pending task entered");
     pending.abort();
     let cancelled = pending.await.is_err_and(|error| error.is_cancelled());
-    let timed_out = timeout(Duration::from_millis(5), std::future::pending::<()>())
-        .await
-        .is_err();
+    let timed_out = timeout(Duration::from_millis(5), std::future::pending::<()>()).await.is_err();
     Ok(RuntimeEvidence { spawned, local, received, cancelled, timed_out })
 }

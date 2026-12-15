@@ -10,6 +10,24 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide — pinned dptree fork
+
+Teloxide's dispatcher uses the exact Git revision of dptree
+`0.6.0`, without enabling tagged dependencies. Prefer
+`use teloxide::dptree;` for handler construction. A direct registry
+dependency on dptree 0.5.1 produces different Rust types even when the
+type names match. If an application needs a separate dptree dependency,
+use the same URL and revision as Teloxide:
+
+```toml
+dptree = { git = "https://github.com/Telorite/dptree.git", rev = "62de4ec39a14eb919355474d2f5ff0550579ceb1" }
+```
+
+Check manually composed handlers for unreachable continuations and for
+the fork's construction-time composition limit. Do not rely on the
+iteration order of maps keyed by dptree `Type`: it now follows `TypeId`
+instead of display labels.
+
 ### teloxide-core — administrator direct-message permission
 
 `Administrator.can_manage_direct_messages` is now `Option<bool>`, matching
@@ -225,6 +243,34 @@ keep their meaning. For a variable typed as `i32`, use
 `TopicId(i64::from(old_id))` instead of `TopicId(old_id)`; use `i64` when
 reading `topic_id.0`. `ThreadId` is unchanged. See
 [#691](https://github.com/Mar2ianen/teloxide-fork/pull/691).
+
+### teloxide-core — Telegram Passport element dispatch and unspecified-error type
+
+`EncryptedPassportElement` is now dispatched by its wire `type`
+discriminator instead of untagged first-match. Serialization emits
+`type`; unknown or missing `type` is an error rather than silently
+becoming `personal_details`. Consequences for existing code:
+
+- Match `EncryptedPassportElementKind::TemporaryRegistration` (renamed
+  from `EncryptedPassportElement`) for `temporary_registration` elements.
+- `selfie` on passport, driver-license, identity-card and
+  internal-passport elements is now `Option<PassportFile>`: construct
+  with `Some(file)` or `None`, and handle `None` when reading it.
+- Persisted tag-less payloads from older versions cannot be classified
+  unambiguously; they now fail to decode instead of being guessed.
+  There is no lossless recovery for them. (RON decode of this type was
+  already broken on the previous version for every variant — the
+  `flatten` shape does not round-trip through RON — and remains so;
+  this is separate from the tag change.)
+
+For `PassportElementErrorUnspecified`, the `type` field now names one
+of the 13 passport elements (`PassportElementType`, also reachable as
+`PassportElementErrorUnspecifiedType`) instead of an error source such
+as `data_field` or `selfie`. Replace source-named variants with the
+corresponding element variant; old wire values are rejected, not
+aliased. See [#234](https://github.com/Mar2ianen/teloxide-fork/issues/234)
+and [#241](https://github.com/Mar2ianen/teloxide-fork/issues/241)
+(BC-021-30, BC-021-31).
 
 ### teloxide-core — exhaustive chat actions
 

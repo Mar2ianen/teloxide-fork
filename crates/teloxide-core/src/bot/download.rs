@@ -163,8 +163,8 @@ mod tests {
     /// only runs on the loopback Bot API path and is already
     /// `Box::pin`ned, the production buffer is intentionally unchanged.
     /// The `Vec<u8>` future-size probe differs from production's
-    /// `&mut dyn AsyncWrite` by the fat-pointer delta (16 B measured, see table below).
-    /// Concurrency/peak results (2026-12-15, release, this tree;
+    /// `&mut dyn AsyncWrite` by the fat-pointer delta (16 B measured, see table
+    /// below). Concurrency/peak results (2026-12-15, release, this tree;
     /// 1000 unpolled `Bot::download_file` loopback futures, distinct
     /// empty sinks, `/proc/self/status` VmHWM/VmRSS):
     ///

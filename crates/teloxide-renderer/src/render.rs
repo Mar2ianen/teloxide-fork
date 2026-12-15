@@ -285,7 +285,7 @@ impl<'a> Renderer<'a> {
     ///
     /// If there are no tags, escape the text without computing UTF-16 offsets.
     #[must_use]
-    fn format<const MARKDOWN: bool>(&self, writer: &TagWriter) -> String {
+    fn format(&self, writer: &TagWriter) -> String {
         if self.tags.is_empty() {
             return (writer.escape_text_fn)(self.text);
         }
@@ -294,20 +294,6 @@ impl<'a> Renderer<'a> {
             String::with_capacity(self.text.len() + writer.get_extra_size_for_tags(&self.tags));
         let mut tags = self.tags.iter();
         let mut current_tag = tags.next();
-        let mut previous_underscore = false;
-        let write_tag = |tag: &Tag, buffer: &mut String, previous_underscore: &mut bool| {
-            if MARKDOWN {
-                let underscore = matches!(tag.kind, Kind::Italic | Kind::Underline);
-                if underscore && *previous_underscore {
-                    // TDLib greedily reads "__". An empty link separates
-                    // adjacent delimiters without visible text or a span,
-                    // including inside bold, spoiler or link labels.
-                    buffer.push_str("[]()");
-                }
-                *previous_underscore = underscore;
-            }
-            (writer.write_tag_fn)(tag, buffer);
-        };
 
         let mut prev_point = None;
 
@@ -315,7 +301,7 @@ impl<'a> Renderer<'a> {
             loop {
                 match current_tag {
                     Some(tag) if tag.offset == idx => {
-                        write_tag(tag, &mut buffer, &mut previous_underscore);
+                        (writer.write_tag_fn)(tag, &mut buffer);
                         current_tag = tags.next();
                     }
                     _ => break,
@@ -339,11 +325,10 @@ impl<'a> Renderer<'a> {
             };
 
             (writer.write_char_fn)(ch, &mut buffer);
-            previous_underscore = false;
         }
 
         for tag in current_tag.into_iter().chain(tags) {
-            write_tag(tag, &mut buffer, &mut previous_underscore);
+            (writer.write_tag_fn)(tag, &mut buffer);
         }
 
         buffer
@@ -353,14 +338,14 @@ impl<'a> Renderer<'a> {
     #[must_use]
     #[inline]
     pub fn as_html(&self) -> String {
-        self.format::<false>(&html::HTML)
+        self.format(&html::HTML)
     }
 
     /// Renders and returns the text as a **MarkdownV2-formatted** string.
     #[must_use]
     #[inline]
     pub fn as_markdown(&self) -> String {
-        self.format::<true>(&markdown::MARKDOWN)
+        self.format(&markdown::MARKDOWN)
     }
 }
 

@@ -34,6 +34,7 @@ impl TryFrom<UserId> for Recipient {
     ///
     /// ```
     /// use teloxide_core::{
+    ///     payloads::SendMessageSetters,
     ///     requests::Requester,
     ///     types::{Recipient, UserId, UserIdOutOfChatRange},
     ///     Bot,

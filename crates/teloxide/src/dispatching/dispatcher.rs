@@ -1547,6 +1547,29 @@ mod tests {
         .expect("the fixture update must deserialize")
     }
 
+    /// #342 measurement harness (not a correctness gate): size of the
+    /// unpolled `dispatch()` future for a dummy Bot + noop handler.
+    /// Run explicitly:
+    /// `cargo test -p teloxide --lib dispatch_future_size_measurement
+    /// --release -- --ignored --nocapture`
+    /// The caller holds this future once for the whole dispatch loop
+    /// (see the size table in `teloxide-core`'s download harness).
+    #[tokio::test]
+    #[ignore = "measurement harness for #342; run explicitly"]
+    async fn dispatch_future_size_measurement() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher = Dispatcher::builder(Bot::new("123:test"), handler).build();
+
+        let future = dispatcher.dispatch();
+        eprintln!("dispatch_future_size_bytes={}", std::mem::size_of_val(&future));
+        drop(future);
+
+        let pinned = Box::pin(dispatcher.dispatch());
+        eprintln!("dispatch_future_pinned_bytes={}", std::mem::size_of_val(&*pinned));
+        drop(pinned);
+        drop(dispatcher);
+    }
+
     #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
     #[tokio::test]
     async fn cancelled_full_send_retains_keyed_and_default_workers() {

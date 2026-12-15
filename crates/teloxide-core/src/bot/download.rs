@@ -163,18 +163,108 @@ mod tests {
     /// only runs on the loopback Bot API path and is already
     /// `Box::pin`ned, the production buffer is intentionally unchanged.
     /// The `Vec<u8>` future-size probe differs from production's
-    /// `&mut dyn AsyncWrite` by at most the fat-pointer delta (≤8 B).
+    /// `&mut dyn AsyncWrite` by the fat-pointer delta (16 B measured, see table below).
+    /// Concurrency/peak results (2026-12-15, release, this tree;
+    /// 1000 unpolled `Bot::download_file` loopback futures, distinct
+    /// empty sinks, `/proc/self/status` VmHWM/VmRSS):
+    ///
+    /// | buffer | one pinned future (`dyn AsyncWrite`) | sum ×1000 | VmHWM delta | VmRSS delta | VmRSS after drop |
+    /// |---|---|---|---|---|---|
+    /// | 128 KiB (production) | 131,440 B | 131,440,000 B | 132,336 KiB | 132,272 KiB | 15,404 KiB (baseline 15,068) |
+    /// | 32 KiB (temporary, reverted) | 33,136 B | 33,136,000 B | 32,552 KiB | 32,488 KiB | 15,248 KiB (baseline 14,968) |
+    ///
+    /// Peak scales linearly with in-flight count at ~buffer size per
+    /// future (+~4 KiB/future realized vs the sum, from allocator/page
+    /// rounding and the future Vecs), and returns to baseline on drop.
+    /// At N=1000 the 128 KiB buffer costs ~97 MiB more peak than 32 KiB,
+    /// but the earlier 16 MiB page-cache runs were ~45% slower at
+    /// 32 KiB (3.07 ms vs 2.11 ms median) and the loopback path is
+    /// assumed low-concurrency, so this does not decisively support a
+    /// production change: 128 KiB is retained. Not measured:
+    /// throughput at concurrency >1 or from cold disk cache.
+    ///
+    /// Dispatcher/Drafter future sizes (release, this tree; ignored
+    /// size-report tests `dispatch_future_size_measurement` in
+    /// `crates/teloxide/src/dispatching/dispatcher.rs` and
+    /// `drafter_finish_future_size_measurement` in
+    /// `crates/teloxide/src/drafter/machine.rs`):
+    ///
+    /// | future | size (unpolled, `Box::pin` pointee same) | held |
+    /// |---|---|---|
+    /// | `Dispatcher::dispatch()` (dummy Bot, noop handler) | 99,192 B | once, by the caller, for the whole dispatch loop |
+    /// | `Drafter::finish(String)` (FakeBackend, NoopLimiter) | 336 B | once per draft, by value (owns the Drafter) |
+    /// | `copy_file` via `Bot::download_file` | 131,424 B @128 KiB | per download; already `Box::pin`ned in production |
+    ///
+    /// Reasoning: `dispatch()` at 99,192 B is on the stack only if the
+    /// caller awaits it inline (the normal `dp.dispatch().await` root
+    /// call); boxing moves the same ~99 KiB to the heap once at startup
+    /// — peak bytes are unchanged and there is no per-operation saving,
+    /// so size alone does not justify boxing it. `finish()` at 336 B is
+    /// held once per draft and its heavy state lives in the spawned
+    /// worker/source, not the future; boxing would add a heap
+    /// allocation per finish to save 336 B of stack — also not justified.
+    /// (Drafter figure depends on the backend's `Final` type; a `String`
+    /// payload was used. Dispatcher figure is with default features.)
     #[tokio::test]
     #[ignore = "measurement harness for #342; run explicitly"]
     async fn local_copy_measurement() {
+        fn vm_kib(key: &str) -> u64 {
+            let status = std::fs::read_to_string("/proc/self/status").unwrap();
+            status
+                .lines()
+                .find(|line| line.starts_with(key))
+                .and_then(|line| line.split_whitespace().nth(1))
+                .and_then(|value| value.parse().ok())
+                .unwrap_or(0)
+        }
+
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp-342");
         std::fs::create_dir_all(&dir).unwrap();
         let big = dir.join("payload-16m.bin");
         let empty = dir.join("payload-0.bin");
-        std::fs::write(&big, vec![7_u8; 16 * 1024 * 1024]).unwrap();
         std::fs::write(&empty, b"").unwrap();
 
         let bot = Bot::new("123:test").set_api_url("http://localhost:9/".parse().unwrap());
+
+        // Concurrency/peak phase first, before the 16 MiB payload exists,
+        // so the baseline HWM is not inflated by earlier harness work.
+        // 1000 unpolled loopback futures, each borrowing a distinct empty
+        // sink: the only heap in play is the pinned future itself.
+        // VmHWM is a high-water mark (never falls after drop); VmRSS
+        // shows the release.
+        {
+            const N: usize = 1000;
+            let path = empty.to_str().unwrap();
+            let (hwm_before, rss_before) = (vm_kib("VmHWM:"), vm_kib("VmRSS:"));
+            let mut sinks: Vec<Vec<u8>> = (0..N).map(|_| Vec::new()).collect();
+            let futures: Vec<_> = sinks
+                .iter_mut()
+                .map(|sink| {
+                    let dst: &mut (dyn AsyncWrite + Unpin + Send) = sink;
+                    bot.download_file(path, dst)
+                })
+                .collect();
+            let one = size_of_val(&*futures[0]);
+            let (hwm_during, rss_during) = (vm_kib("VmHWM:"), vm_kib("VmRSS:"));
+            eprintln!(
+                "local_copy_concurrency,n={N},one_future_bytes={one},sum_future_bytes={},\
+                 hwm_before_kib={hwm_before},hwm_during_kib={hwm_during},hwm_delta_kib={},\
+                 rss_before_kib={rss_before},rss_during_kib={rss_during},rss_delta_kib={}",
+                one * N,
+                hwm_during.saturating_sub(hwm_before),
+                rss_during.saturating_sub(rss_before),
+            );
+            drop(futures);
+            drop(sinks);
+            let (hwm_after, rss_after) = (vm_kib("VmHWM:"), vm_kib("VmRSS:"));
+            eprintln!(
+                "local_copy_concurrency_after_drop,hwm_kib={hwm_after},hwm_delta_kib={},\
+                 rss_kib={rss_after}",
+                hwm_after.saturating_sub(hwm_before),
+            );
+        }
+
+        std::fs::write(&big, vec![7_u8; 16 * 1024 * 1024]).unwrap();
 
         let mut sink: Vec<u8> = Vec::new();
         let future = copy_file(big.to_str().unwrap(), &mut sink);

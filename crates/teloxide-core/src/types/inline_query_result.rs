@@ -1536,4 +1536,175 @@ mod tests {
             InlineQueryResultLocation::new("id", "title", 55.75, 37.6173).horizontal_accuracy(10.5);
         assert_eq!(location.horizontal_accuracy, Some(10.5));
     }
+
+    #[test]
+    fn variant_tags_match_pinned_ir_defaults() {
+        // Hunt (codegen IR wire differential): all 20 InlineQueryResult
+        // variants serialize the `type` constant their pinned Bot API
+        // 10.5 IR element object declares. Cached/non-cached pairs
+        // share wire tags, so 20 elements collapse to 13 distinct
+        // tags. Each serialized form must also deserialize back and
+        // re-serialize to the same tag.
+        use crate::types::FileId;
+
+        let fid = || FileId("fixture".to_owned());
+        let url = || "https://example.com/x".parse::<Url>().unwrap();
+        let mime = || "video/mp4".parse::<Mime>().unwrap();
+        let variants: Vec<(&str, InlineQueryResult)> = vec![
+            (
+                "InlineQueryResultCachedAudio",
+                InlineQueryResult::CachedAudio(InlineQueryResultCachedAudio::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedDocument",
+                InlineQueryResult::CachedDocument(InlineQueryResultCachedDocument::new(
+                    "1",
+                    "t",
+                    fid(),
+                )),
+            ),
+            (
+                "InlineQueryResultCachedGif",
+                InlineQueryResult::CachedGif(InlineQueryResultCachedGif::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedMpeg4Gif",
+                InlineQueryResult::CachedMpeg4Gif(InlineQueryResultCachedMpeg4Gif::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedPhoto",
+                InlineQueryResult::CachedPhoto(InlineQueryResultCachedPhoto::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedSticker",
+                InlineQueryResult::CachedSticker(InlineQueryResultCachedSticker::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedVideo",
+                InlineQueryResult::CachedVideo(InlineQueryResultCachedVideo::new("1", fid(), "t")),
+            ),
+            (
+                "InlineQueryResultCachedVoice",
+                InlineQueryResult::CachedVoice(InlineQueryResultCachedVoice::new("1", fid(), "t")),
+            ),
+            (
+                "InlineQueryResultArticle",
+                InlineQueryResult::Article(InlineQueryResultArticle::new(
+                    "1",
+                    "t",
+                    InputMessageContent::Text(InputMessageContentText::new("x")),
+                )),
+            ),
+            (
+                "InlineQueryResultAudio",
+                InlineQueryResult::Audio(InlineQueryResultAudio::new("1", url(), "t")),
+            ),
+            (
+                "InlineQueryResultContact",
+                InlineQueryResult::Contact(InlineQueryResultContact::new("1", "phone", "first")),
+            ),
+            (
+                "InlineQueryResultGame",
+                InlineQueryResult::Game(InlineQueryResultGame::new("1", "game")),
+            ),
+            (
+                "InlineQueryResultDocument",
+                InlineQueryResult::Document(InlineQueryResultDocument {
+                    id: "1".to_owned(),
+                    title: "t".to_owned(),
+                    caption: None,
+                    parse_mode: None,
+                    caption_entities: None,
+                    document_url: url(),
+                    mime_type: mime(),
+                    description: None,
+                    reply_markup: None,
+                    input_message_content: None,
+                    thumbnail_url: None,
+                    thumbnail_width: None,
+                    thumbnail_height: None,
+                }),
+            ),
+            (
+                "InlineQueryResultGif",
+                InlineQueryResult::Gif(InlineQueryResultGif::new("1", url(), url())),
+            ),
+            (
+                "InlineQueryResultLocation",
+                InlineQueryResult::Location(InlineQueryResultLocation::new("1", "t", 0.0, 0.0)),
+            ),
+            (
+                "InlineQueryResultMpeg4Gif",
+                InlineQueryResult::Mpeg4Gif(InlineQueryResultMpeg4Gif::new("1", url(), url())),
+            ),
+            (
+                "InlineQueryResultPhoto",
+                InlineQueryResult::Photo(InlineQueryResultPhoto::new("1", url(), url())),
+            ),
+            (
+                "InlineQueryResultVenue",
+                InlineQueryResult::Venue(InlineQueryResultVenue::new("1", 0.0, 0.0, "t", "addr")),
+            ),
+            (
+                "InlineQueryResultVideo",
+                InlineQueryResult::Video(InlineQueryResultVideo::new(
+                    "1",
+                    url(),
+                    mime(),
+                    url(),
+                    "t",
+                )),
+            ),
+            (
+                "InlineQueryResultVoice",
+                InlineQueryResult::Voice(InlineQueryResultVoice::new("1", url(), "t")),
+            ),
+        ];
+        assert_eq!(variants.len(), 20);
+
+        let ir: serde_json::Value =
+            serde_json::from_str(include_str!("../codegen/bot_api_ir.json")).unwrap();
+        let objects = ir["objects"].as_array().unwrap();
+        let union = objects.iter().find(|o| o["name"] == "InlineQueryResult").expect("union in IR");
+        let mut expected: std::collections::BTreeMap<&str, &str> =
+            std::collections::BTreeMap::new();
+        for element in union["elements"].as_array().unwrap() {
+            let name = element["name"].as_str().unwrap();
+            let object = objects.iter().find(|o| o["name"] == name).expect("element object in IR");
+            let type_field = object["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "type")
+                .expect("type field in IR element");
+            let default = type_field["type"]["default"].as_str().expect("type default in IR");
+            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+        }
+        assert_eq!(expected.len(), 20, "IR InlineQueryResult element count changed");
+
+        let mut actual_tags = std::collections::BTreeSet::new();
+        for (element_name, result) in &variants {
+            let value = serde_json::to_value(result).unwrap();
+            let tag = value["type"].as_str().expect("serialized type tag").to_owned();
+            assert_eq!(
+                Some(tag.as_str()),
+                expected.get(*element_name).copied(),
+                "{element_name} tag must match pinned IR default"
+            );
+            actual_tags.insert(tag.clone());
+            let back: InlineQueryResult = serde_json::from_value(value).unwrap();
+            let value2 = serde_json::to_value(&back).unwrap();
+            assert_eq!(
+                value2["type"].as_str().unwrap(),
+                tag.as_str(),
+                "{element_name} round-trip tag changed"
+            );
+        }
+        let expected_tags: std::collections::BTreeSet<&str> = expected.values().copied().collect();
+        assert_eq!(actual_tags.len(), 13, "20 IR elements must collapse to 13 wire tags");
+        assert_eq!(
+            actual_tags.iter().map(String::as_str).collect::<std::collections::BTreeSet<_>>(),
+            expected_tags
+        );
+    }
 }

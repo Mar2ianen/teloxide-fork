@@ -345,6 +345,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Native applications can explicitly stream an already opened local file using
+  `teloxide::net::stream_local_file`. The existing Bot download stream keeps HTTP
+  streaming and its `reqwest::Error` contract. The helper doesn't resolve or open
+  paths from Bot API responses.
+
 - Support Telegram Bot API 10.5: `set_my_settings`, `BotFullInfo`, owner-invited `WriteAccessAllowed` events and expandable rich quotes containing blocks. See `docs/bot-api-10.5/README.md` for the official-source audit.
 - Forward `set_my_settings` through all request adaptors and classify it in the outbound scheduler.
 

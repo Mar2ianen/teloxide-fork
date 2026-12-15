@@ -137,6 +137,48 @@ where
     })
 }
 
+/// Stream an already opened local file from its current cursor to EOF.
+///
+/// This native-only helper neither resolves paths nor makes HTTP requests.
+/// Open a regular file through your application's trusted filesystem policy
+/// before calling it. Do not open an unverified path supplied by a Bot API
+/// response: mount mapping, path containment and symlinks must be handled
+/// by the application when opening the file.
+///
+/// A read error terminates the stream. This does not change the HTTP and error
+/// behavior of [`Download::download_file_stream`].
+///
+/// ```no_run
+/// # async fn read() -> std::io::Result<()> {
+/// use futures::StreamExt as _;
+/// use teloxide_core::net::stream_local_file;
+///
+/// let file = tokio::fs::File::open("/srv/approved-media/report.bin").await?;
+/// let mut chunks = std::pin::pin!(stream_local_file(file));
+/// while let Some(chunk) = chunks.next().await {
+///     std::hint::black_box(chunk?);
+/// }
+/// # Ok(()) }
+/// ```
+#[cfg(not(target_family = "wasm"))]
+pub fn stream_local_file(
+    file: tokio::fs::File,
+) -> impl Stream<Item = std::io::Result<Bytes>> + Send + 'static {
+    use tokio::io::AsyncReadExt as _;
+
+    futures::stream::try_unfold(file, |mut file| async move {
+        const CHUNK_SIZE: usize = 128 * 1024;
+        let mut bytes = vec![0; CHUNK_SIZE];
+        let count = file.read(&mut bytes).await?;
+        if count == 0 {
+            Ok(None)
+        } else {
+            bytes.truncate(count);
+            Ok(Some((Bytes::from(bytes), file)))
+        }
+    })
+}
+
 /// Download a file from Telegram as [`Stream`].
 ///
 /// Note: if you don't need to use a different (from you're bot) client and

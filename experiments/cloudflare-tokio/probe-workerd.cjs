@@ -322,7 +322,7 @@ async function procMemory() {
     assert(sizes.length > 0);
     console.log(JSON.stringify({
       launch_to_first_response_ms: coldToFirstResponseMs,
-      dispatch_fixture_round_trip_ms: { samples: samples.length, p50: percentile(samples, 0.50), p95: percentile(samples, 0.95) },
+      dispatch_fixture_round_trip_ms: { samples: samples.length, p50: percentile(samples, 0.50), p95: percentile(samples, 0.95), p99: percentile(samples, 0.99) },
       in_memory_leases: leaseEvidence,
       workerd_process_memory: await procMemory(),
       worker_wasm_sizes: sizes,

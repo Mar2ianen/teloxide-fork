@@ -6,8 +6,9 @@ use std::{
 
 use teloxide_storage::{
     v2::{
-        ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, LeaseStorage, Observed, Scope,
-        ScopedKey, StorageError, Transaction, TransactionalStorage, Version, VersionedStorage,
+        ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, LeaseStorage, Observed,
+        Scope, ScopedKey, StorageError, Transaction, TransactionalStorage, Version,
+        VersionedStorage,
     },
     DurableObjectSqliteStorage,
 };
@@ -77,9 +78,7 @@ impl DurableObject for DurableStorageContract {
                     .await
                     .map_err(failure)?
                     .expect("lease acquisition after restart");
-                Response::from_json(
-                    &serde_json::json!({ "fencing": lease.fencing_token() }),
-                )
+                Response::from_json(&serde_json::json!({ "fencing": lease.fencing_token() }))
             }
             (Method::Get, "/probe/durable-storage/persisted") => {
                 let key = key("contract", "restart");
@@ -122,7 +121,8 @@ impl DurableStorageContract {
         };
         assert_eq!(value, PAYLOAD);
         storage.put(b.clone(), Vec::new()).await?;
-        assert_eq!(storage.get(&b).await?, Some(Vec::new())); // distinct from tombstone
+        assert_eq!(storage.get(&b).await?, Some(Vec::new())); // distinct from
+                                                              // tombstone
         assert_changed(
             storage.replace_if_version(&b, before.clone(), vec![9]).await?,
             Some(Vec::new()),

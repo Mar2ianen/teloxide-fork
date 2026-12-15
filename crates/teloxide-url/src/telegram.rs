@@ -730,6 +730,13 @@ pub fn message_url_username(
     comment_id: Option<i32>,
     thread_id: Option<i32>,
 ) -> Option<Url> {
+    // A username of exactly "s" is not representable in path form: the
+    // parser strips a leading `/s/` preview segment (TDLib parity), so
+    // `t.me/s/<id>` would re-parse as a preview link, not this message.
+    // (Found by cargo-fuzz: normalize_telegram_url("S.t.me/S79").)
+    if username.eq_ignore_ascii_case("s") {
+        return None;
+    }
     if !is_valid_telegram_username(username)
         || message_id <= 0
         || !positive_opt(topic_id).map_or(topic_id.is_none(), |_| true)
@@ -815,7 +822,9 @@ pub fn bot_start_url(
         }
         BotStartKind::StartApp => match app {
             Some(app_name) => {
-                if !is_valid_web_app_name(app_name) {
+                // Direct-app path form `/s/<app>` collides with the `/s/`
+                // preview prefix the parser strips; not representable.
+                if username.eq_ignore_ascii_case("s") || !is_valid_web_app_name(app_name) {
                     return None;
                 }
                 let base = format!("https://t.me/{user}/{}", escape_path_segment(app_name));
@@ -1383,6 +1392,27 @@ mod tests {
         assert!(parse_url("tg://user?id=1").is_some());
         assert!(crate::parse_whatwg_url("ftp://example.org").is_ok());
         assert!(crate::parse_whatwg_url("not a url").is_err());
+    }
+
+    #[test]
+    fn normalize_idempotent_for_s_collisions() {
+        // Fuzz regression (crash-562290bee): `S.t.me/S79` parsed via the
+        // subdomain branch as a direct web-app link for user "s", but the
+        // rebuilt alias form `t.me/s/S79` re-parses through the `/s/`
+        // preview-strip rule. Normalization must be idempotent.
+        for input in
+            ["S.t.me/S79", "https://t.me/s/S79", "https://s.t.me/123", "https://t.me/s/123"]
+        {
+            let once = normalize_telegram_url(input).unwrap_or_else(|| input.to_string());
+            let twice = normalize_telegram_url(&once).unwrap_or_else(|| once.clone());
+            assert_eq!(twice, once, "normalize not idempotent for {input}");
+        }
+        assert!(message_url_username("s", 42, None, None, None).is_none());
+        assert!(message_url_username("S", 42, Some(1), None, None).is_none());
+        assert!(bot_start_url("s", &BotStartKind::StartApp, "", Some("shopapp")).is_none());
+        // Query-form start links for user "s" remain representable.
+        assert!(bot_start_url("s", &BotStartKind::Start, "payload", None).is_some());
+        assert!(profile_url("s").is_some());
     }
 
     #[test]

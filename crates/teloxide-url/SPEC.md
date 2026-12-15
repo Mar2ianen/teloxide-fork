@@ -182,7 +182,11 @@ Invariants (enforced by unit + property tests):
   the WHATWG-normalized original); (c) `Reserved`/`Other` routes are only
   WHATWG-normalized, never rebuilt; (d) `tg://openmessage` DM peers have
   no `t.me` form and normalize to the original spelling; (e) the two
-  `user` URL spellings above.
+  `user` URL spellings above; (f) the username `s` in path forms —
+  `t.me/s/…` collides with the stripped `/s/` preview prefix (found by
+  cargo-fuzz, `S.t.me/S79`), so `message_url_username("s", …)` and the
+  direct-app `bot_start_url` form refuse to build it while query-form
+  and profile forms for `s` remain representable.
 
 ## Text extraction (`find` / `find_urls`)
 

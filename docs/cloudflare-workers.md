@@ -102,7 +102,9 @@ sqlx/redis/turso storage features.
 
 | Backend | CAS | Leases/fencing | Transactions | Workers status |
 |---|---|---|---|---|
-| `DurableObjectSqliteStorage` (SQLite DO) | yes, single-statement | **no** (`capabilities().leases == false`) | **no** | RUNTIME PASS in workerd probes (CAS, restart persistence); Emscripten-only (`cloudflare-sqlite-storage` feature) |
+| `DurableObjectSqliteStorage` (SQLite DO) | yes, single-statement | yes (persisted fencing counter, single-statement conditional upsert/renew/release) | yes* (buffered overlay, replayed at commit; see note) | RUNTIME PASS in workerd probes (CAS, leases incl. expiry/fencing across restart, tx commit/rollback); Emscripten-only (`cloudflare-sqlite-storage` feature) |
+
+\* Transactions are buffered, not engine-atomic: workerd's `SqlStorage.exec` rejects `BEGIN IMMEDIATE`, and the `transactionSync` API is not reachable from `open(SqlStorage)` with the current worker crate bindings. Operations run against a private overlay and replay at commit with conditional outcomes re-verified; on any replay failure the already-replayed prefix persists (no compensating rollback), unlike the InMem/SQLite backends. Prefer autocommit conditional operations (CAS/leases) unless you accept prefix semantics; true atomicity is a follow-up requiring a `Storage`-handle-based open and raw `transactionSync` bridging.
 | `InMemKvStorage` | yes | returns `Unsupported` on bare wasm | yes (snapshot) | COMPILES; native unit tests exist, wasm runtime UNVERIFIED — volatile, leases unsupported without a monotonic clock source |
 | `TursoKvStorage` | yes | yes | yes | COMPILES (wasm compile-checked in CI matrix, compile only); runtime requires a local file — **unsupported in Workers** |
 | SQLite/Postgres (sqlx) | yes | yes | yes | **UNSUPPORTED** (compile fails: mio/openssl; no TCP drivers in Workers) |
@@ -120,30 +122,75 @@ yet — dialogue state on Workers should go through your own DO-backed
   COMPILES; native unit tests exist, wasm (Workers) runtime UNVERIFIED
   (plain-wasm probe covers scope/storage paths).
 - OAuth2/PKCE core (`OAuthServer` over `KvStorage+VersionedStorage`):
-  contract-compatible with the DO SQLite backend; COMPILES with
-  `wasm-js` (WebCrypto entropy). Multi-record flows are best-effort,
-  not transactional.
+  RUNTIME PASS in workerd (full register -> authorize (PKCE S256) ->
+  exchange -> validate flow over `DurableObjectSqliteStorage` inside a
+  DO fetch handler; caller-supplied time, no token material returned).
+  COMPILES with `wasm-js` (WebCrypto entropy). Multi-record flows are
+  best-effort, not transactional.
 - OIDC: RS256 verification against consumer-supplied JWKS; no
   discovery fetch in-crate.
 - Axum adapter: returns a `Router` and never serves; its axum
-  dependency carries no `http1`/`tokio` server features, so it
-  compiles for wasm. Wire it behind your fetch handler with
-  `tower::ServiceExt::oneshot` (or serve natively).
-- RMCP adapter: compiles on wasm32-unknown-unknown
-  (`storage,wasm-js`); runtime on Workers is UNVERIFIED.
+  dependency carries no `http1`/`tokio` server features. RUNTIME PASS
+  in workerd via `tower::ServiceExt::oneshot` (discovery 200, unknown
+  route 404, missing identity extension 401).
+- RMCP adapter: RUNTIME PASS in workerd via tower oneshot against a
+  real `StreamableHttpService` behind the bearer gate (tokenless
+  initialize -> 401, minted bearer -> 200, protocol 2025-03-26).
+  This is a handshake-level probe, not MCP conformance certification.
 
 ## Application crates
+
+Runtime evidence below is from the experiment's components probe
+(`experiments/cloudflare-tokio/probe-components.cjs`, local workerd):
 
 - `teloxide-renderer`: COMPILES (inherits core); rich-text projection
   included in the extended profile and compile-checked in the CI
   wasm32-unknown-unknown matrix (as are the extended `teloxide`
   features above and `turso-storage`, compile only).
-- `teloxide-statistics`: COMPILES all features incl. `storage`.
-- `teloxide-moderation`: COMPILES; storage/Telegram effects are
-  injected ports by design — supply DO-backed ports.
+- `teloxide-statistics`: RUNTIME PASS (`StatsStore` over in-memory V2:
+  ingest, duplicate replay, author projections, cumulative returns;
+  DO-SQLite backend for statistics is not separately probed).
+- `teloxide-moderation`: RUNTIME PASS for the executor flow against a
+  hand-written stub store port and a recording Telegram port (no real
+  Telegram effect; supply DO-backed ports in production). COMPILES on
+  wasm32-unknown-unknown.
+- Drafter (`teloxide` feature): RUNTIME PASS in workerd with a
+  scripted backend inside `LocalSet` (worker runs via `spawn_local`);
+  Telegram wire backends are not exercised by the probe (they need a
+  Bot API fixture per backend family).
+- Outbound/Throttle: RUNTIME PASS (pollable `OutboundQueue` actor via
+  `spawn_local`: grant, capacity wait, shutdown; `ThrottleCompat`
+  actor plus a throttled fixture `sendMessage`).
 - `teloxide-macros`: host-side proc-macro; generated code uses no
   native-only APIs. Downstream wasm viability depends on the runtime
   crate compiling for the target.
+
+## dptree dependency
+
+The workspace currently pins registry `dptree = "0.5.1"`; the experiment
+and the starter pin the same version so handler types share one crate
+identity. The fork's 0.6.0 RC (PR #140 pin, rev `45d13c2`) has zero
+runtime dependencies and was verified to compile for both
+wasm32-unknown-unknown and wasm32-unknown-emscripten in a scratch
+crate, but PR #140 is not merged at this head. Switching only the
+experiment/starter to the fork would create two `dptree` crate
+identities whose `Handler` types do not unify with Teloxide's, so the
+cutover must happen atomically with Teloxide's own pin after #140
+lands, followed by a full rebuild and probe rerun.
+
+## Measurements (local workerd, this tree)
+
+- Experiment bundle (all probes linked): 7,259,756 B raw / 2,224,051 B
+  gzip; launch-to-first-response ~243 ms; dispatch fixture round trips
+  (50 samples) p50 1.68 ms / p95 4.29 ms / p99 6.76 ms.
+- Starter bundle: 3,420,676 B raw / 1,023,589 B gzip
+  (`wrangler deploy --dry-run`: 3507.18 KiB total upload / 1035.85 KiB
+  gzip), vs the earlier #759 experiment baseline of 3,493,405 B raw /
+  1,064,461 B gzip for the fixture-only bundle.
+- Numbers are local Miniflare/workerd fixtures on one machine, not
+  production Cloudflare measurements; whole-process RSS quoted by the
+  probes is not isolate memory. CPU time is not separately metered by
+  the probes (handler wall times only).
 
 ## Starter
 
@@ -225,9 +272,9 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 4. Replace file path uploads with memory/file-id/URL uploads, or
    upload via R2/KV first and reference by file id.
 5. Move dialogue/session state to a Durable Object SQLite backend
-   (`DurableObjectSqliteStorage`) or your own DO adapter; accept
-   that leases/transactions report `capabilities() == false` there
-   until implemented.
+   (`DurableObjectSqliteStorage`) or your own DO adapter; DO leases
+   are supported, DO transactions are buffered/non-atomic (see the
+   storage table note).
 6. Expect at-least-once Telegram delivery: deduplicate by
    `update_id` in the DO before dispatch (starter pattern, scoped to
    single-update deliveries — the starter rejects batch bodies with
@@ -261,11 +308,12 @@ before capacity planning; numbers above are a snapshot.
 
 - Typed internal-link TDLib oracle lane and full `teloxide-url`
   differential await #634 integration.
-- DO storage leases/transactions are unimplemented (capabilities
-  report false); dialogue-on-DO adapter does not exist yet.
-- Axum/RMCP adapter runtime on Workers is unverified (compile only).
+- DO storage transactions are buffered/non-atomic (see storage table
+  note); dialogue-on-DO adapter does not exist yet.
+- Drafter Telegram wire backends and Statistics-over-DO are not
+  exercised by the runtime probes (scripted backends / in-memory
+  storage only); RMCP evidence is a handshake probe, not conformance.
 - Cross-invocation Dispatcher ordering and long-lived background
   tasks have no Workers analogue; use DO alarms/Queues explicitly.
-- Measurements (bundle size, cold start, p50/p95) are local-workerd
-  fixtures, not production Cloudflare benchmarks; whole-process RSS
-  is not isolate memory.
+- Measurements are local-workerd fixtures, not production Cloudflare
+  benchmarks; whole-process RSS is not isolate memory.

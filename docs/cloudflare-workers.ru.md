@@ -100,7 +100,9 @@ sqlx/redis/turso storage-фичи.
 
 | Бэкенд | CAS | Leases/fencing | Транзакции | Статус на Workers |
 |---|---|---|---|---|
-| `DurableObjectSqliteStorage` (SQLite DO) | да, одним statement | **нет** (`capabilities().leases == false`) | **нет** | RUNTIME PASS в workerd-пробах (CAS, персистенс через рестарт); только Emscripten (`cloudflare-sqlite-storage`) |
+| `DurableObjectSqliteStorage` (SQLite DO) | да, одним statement | да (персистентный fencing-счётчик, conditional upsert/renew/release одним statement) | да* (буферизованные, replay при коммите; см. примечание) | RUNTIME PASS в workerd-пробах (CAS, leases с истечением/fencing через рестарт, tx commit/rollback); только Emscripten (`cloudflare-sqlite-storage`) |
+
+\* Транзакции буферизованные, не атомарные на уровне движка: workerd `SqlStorage.exec` отклоняет `BEGIN IMMEDIATE`, а `transactionSync` недоступен из `open(SqlStorage)` с текущими биндингами worker-крейта. Операции идут в приватный overlay и replay-ятся при коммите с перепроверкой conditional-исходов; при любом сбое replay уже replay-нутые операции сохраняются (компенсирующего отката нет), в отличие от InMem/SQLite бэкендов. Предпочитайте autocommit conditional-операции (CAS/leases), если не принимаете prefix-семантику; настоящая атомарность — follow-up с `Storage`-handle и raw-мостиком `transactionSync`.
 | `InMemKvStorage` | да | `Unsupported` на голом wasm | да (snapshot) | COMPILES; есть native unit-тесты, wasm-рантайм НЕ ПРОВЕРЕН — летуче, leases без монотонных часов неподдерживаемы |
 | `TursoKvStorage` | да | да | да | COMPILES (компиляция проверяется в CI-матрице, только компиляция); нужен локальный файл — **неподдерживаемо в Workers** |
 | SQLite/Postgres (sqlx) | да | да | да | **UNSUPPORTED** (не компилируется: mio/openssl; TCP-драйверов в Workers нет) |
@@ -118,17 +120,21 @@ wasm32-unknown-unknown; DO-адаптера диалогов пока нет —
   COMPILES; есть native unit-тесты, wasm-рантайм (Workers) НЕ ПРОВЕРЕН
   (plain-wasm проба покрывает scopes/storage-пути).
 - OAuth2/PKCE ядро (`OAuthServer` поверх `KvStorage+VersionedStorage`):
-  совместимо по контракту с DO SQLite бэкендом; COMPILES с `wasm-js`
-  (WebCrypto энтропия). Мульти-записные флоу — best-effort, не
-  транзакционны.
+  RUNTIME PASS в workerd (полный register → authorize (PKCE S256) →
+  exchange → validate поверх `DurableObjectSqliteStorage` внутри
+  DO fetch-хэндлера; время задаёт вызывающий, токены не возвращаются).
+  COMPILES с `wasm-js` (WebCrypto энтропия). Мульти-записные флоу —
+  best-effort, не транзакционны.
 - OIDC: верификация RS256 по JWKS от потребителя; discovery-fetch
   внутри крейта нет.
 - Axum-адаптер: возвращает `Router` и никогда не сервируется сам;
-  его axum зависимость без `http1`/`tokio` server-фич, поэтому
-  компилируется для wasm. Ставьте за fetch-хэндлер через
-  `tower::ServiceExt::oneshot` (или сервируйте нативно).
-- RMCP-адаптер: COMPILES на wasm32-unknown-unknown
-  (`storage,wasm-js`); рантайм в Workers НЕ ПРОВЕРЕН.
+  его axum зависимость без `http1`/`tokio` server-фич. RUNTIME PASS
+  в workerd через `tower::ServiceExt::oneshot` (discovery 200,
+  неизвестный роут 404, нет identity extension 401).
+- RMCP-адаптер: RUNTIME PASS в workerd через tower oneshot поверх
+  настоящего `StreamableHttpService` за bearer-гейтом (initialize
+  без токена → 401, с minted bearer → 200, протокол 2025-03-26).
+  Это handshake-проба, не сертификация MCP-conformance.
 
 ## Прикладные крейты
 
@@ -136,12 +142,51 @@ wasm32-unknown-unknown; DO-адаптера диалогов пока нет —
   projection входит в расширенный профиль и проверяется компиляцией
   в CI-матрице wasm32-unknown-unknown (как и расширенные фичи
   `teloxide` выше и `turso-storage`, только компиляция).
-- `teloxide-statistics`: COMPILES во всех фичах, включая `storage`.
-- `teloxide-moderation`: COMPILES; эффекты хранилища/Telegram —
-  инжектируемые порты по дизайну, подставляйте DO-backed порты.
+- `teloxide-statistics`: RUNTIME PASS (`StatsStore` поверх in-memory
+  V2: ingest, дедуп повторов, проекции по авторам, cumulative returns;
+  DO SQLite бэкенд для статистики отдельно не пробовался).
+- `teloxide-moderation`: RUNTIME PASS для executor-flow с рукописным
+  stub-стором и записывающим Telegram-портом (без реального эффекта;
+  в продакшене подставляйте DO-backed порты). COMPILES на
+  wasm32-unknown-unknown.
+- Drafter (фича `teloxide`): RUNTIME PASS в workerd со scripted
+  бэкендом внутри `LocalSet` (воркер через `spawn_local`); Telegram
+  wire-бэкенды пробой не упражняются (нужен Bot API фикстур на каждое
+  семейство бэкендов).
+- Outbound/Throttle: RUNTIME PASS (pollable `OutboundQueue` актор
+  через `spawn_local`: grant, ожидание по capacity, shutdown;
+  `ThrottleCompat` актор плюс throttled fixture `sendMessage`).
 - `teloxide-macros`: host-side proc-macro; генерируемый код не
   использует native-only API. Жизнеспособность downstream-wasm
   зависит от компиляции рантайм-крейта под цель.
+
+## Зависимость dptree
+
+Workspace сейчас пинит реестровый `dptree = "0.5.1"`; эксперимент и
+starter пинят ту же версию, чтобы типы хэндлеров делили одну
+идентичность крейта. Форк 0.6.0 RC (пин PR #140, rev `45d13c2`) не
+имеет рантайм-зависимостей и проверен компиляцией на
+wasm32-unknown-unknown и wasm32-unknown-emscripten в scratch-крейте,
+но PR #140 на этом HEAD не вли́т. Переключение только
+эксперимента/starter на форк создало бы две идентичности крейта
+`dptree`, чьи типы `Handler` не унифицируются с Teloxide, поэтому
+переход должен произойти атомарно с пином самого Teloxide после
+влития #140 с полной пересборкой и перезапуском проб.
+
+## Замеры (локальный workerd, это дерево)
+
+- Бандл эксперимента (все пробы связаны): 7 259 756 Б raw /
+  2 224 051 Б gzip; запуск до первого ответа ~243 мс; dispatch
+  fixture round trips (50 сэмплов) p50 1.68 мс / p95 4.29 мс /
+  p99 6.76 мс.
+- Бандл starter-а: 3 420 676 Б raw / 1 023 589 Б gzip
+  (`wrangler deploy --dry-run`: 3507.18 KiB total upload /
+  1035.85 KiB gzip) против раннего baseline #759 — 3 493 405 Б raw /
+  1 064 461 Б gzip для fixture-only бандла.
+- Числа — локальные Miniflare/workerd фикстуры на одной машине, не
+  продакшн-замеры Cloudflare; RSS всего процесса из проб — не память
+  изолята. CPU-время пробами отдельно не меряется (только wall time
+  хэндлеров).
 
 ## Starter
 
@@ -225,9 +270,9 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
 4. Загрузки по пути файла замените на memory/file-id/URL или сначала
    заливайте в R2/KV и ссылайтесь по file id.
 5. Состояние диалогов/сессий переносите в SQLite Durable Object
-   (`DurableObjectSqliteStorage`) или свой DO-адаптер; примите, что
-   leases/транзакции там честно сообщают `capabilities() == false`,
-   пока не реализованы.
+   (`DurableObjectSqliteStorage`) или свой DO-адаптер; DO leases
+   поддерживаются, DO транзакции буферизованные/неатомарные (см.
+   примечание в таблице хранилищ).
 6. Ожидайте at-least-once доставку от Telegram: дедуплицируйте по
    `update_id` в DO до диспатча (паттерн starter-а, в объёме доставок
    с одним апдейтом — starter отклоняет batch-тела с 400 и проверяет
@@ -261,10 +306,11 @@ Paid снимает дневной лимит запросов и поднима
 
 - TDLib oracle lane типизированных внутренних ссылок и полный
   дифференциал `teloxide-url` ждут интеграции #634.
-- Leases/транзакции DO-хранилища не реализованы (capabilities
-  честно false); DO-адаптера диалогов пока нет.
-- Рантайм axum/RMCP адаптеров в Workers не проверен (только
-  компиляция).
+- Транзакции DO-хранилища буферизованные/неатомарные (см. примечание
+  в таблице); DO-адаптера диалогов пока нет.
+- Wire-бэкенды Drafter и Statistics поверх DO в runtime-пробах не
+  упражнялись (scripted backends / in-memory storage); RMCP — только
+  handshake-проба, не conformance.
 - Меж-инвокационный порядок Dispatcher-а и долгоживущие фоновые
   задачи не имеют Workers-аналога; используйте DO alarms/Queues явно.
 - Замеры (размер бандла, холодный старт, p50/p95) — локальные

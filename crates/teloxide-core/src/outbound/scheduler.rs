@@ -338,7 +338,7 @@ enum WindowRef {
 struct Reservation {
     owner: Option<CandidateRef>,
     until: Instant,
-    queue: VecDeque<CandidateRef>,
+    queue: VecDeque<JobId>,
     stale: usize,
 }
 
@@ -960,16 +960,22 @@ impl SchedulerState {
             return;
         }
         let Some(reservation) = self.reservations.remove(window) else { return };
-        for reference in reservation.queue {
-            if let CandidateRef::Job(job_id) = reference {
-                if let Some(job) = self.jobs.get_mut(&job_id) {
-                    if job.parked_in.as_ref() == Some(window) {
-                        job.parked_in = None;
-                    }
-                }
+        for job in reservation.queue {
+            if let Some(reference) = self.take_parked_job(window, job) {
+                self.push_reference(reference, now);
             }
-            self.push_reference(reference, now);
         }
+    }
+
+    /// Take a specific job's reservation ticket. A later lane head must
+    /// become a fresh candidate instead of inheriting this FIFO position.
+    fn take_parked_job(&mut self, window: &WindowRef, id: JobId) -> Option<CandidateRef> {
+        let job = self.jobs.get_mut(&id)?;
+        if job.parked_in.as_ref() != Some(window) {
+            return None;
+        }
+        job.parked_in = None;
+        Some(job.meta.lane.map_or(CandidateRef::Job(id), CandidateRef::Lane))
     }
 
     /// Removes a job that has not been granted yet. All removal is lazy:
@@ -991,6 +997,7 @@ impl SchedulerState {
         let was_delayed = job_struct.not_before.is_some();
         let had_candidate_entry = job_struct.in_candidate_heap;
         let lane = job_struct.meta.lane;
+        let was_parked = job_struct.parked_in.is_some();
         if was_delayed {
             self.stale_delayed += 1;
         }
@@ -1061,6 +1068,11 @@ impl SchedulerState {
             // none, and counting them would inflate the trigger.
             None if had_candidate_entry => self.stale_candidates += 1,
             None => {}
+        }
+        if was_parked {
+            if let Some(lane) = lane {
+                self.push_lane_head_candidate(lane, now);
+            }
         }
     }
 
@@ -1232,10 +1244,9 @@ impl SchedulerState {
             }
             match lane_state.pending.first() {
                 Some(&(_, job_id)) => {
-                    let delayed = self
-                        .jobs
-                        .get(&job_id)
-                        .is_some_and(|job| job.not_before.is_some_and(|nb| nb > now));
+                    let delayed = self.jobs.get(&job_id).is_some_and(|job| {
+                        job.parked_in.is_some() || job.not_before.is_some_and(|nb| nb > now)
+                    });
                     (Some(job_id), delayed, lane_state.in_candidate_heap)
                 }
                 None => (None, false, lane_state.in_candidate_heap),
@@ -1491,50 +1502,18 @@ impl SchedulerState {
             .map(|(window, _)| window.clone())
             .collect();
         for window in expired {
-            let mut remove = false;
-            let head = {
-                let Some(reservation) = self.reservations.get_mut(&window) else { continue };
-                // drop parked references that no longer point at a live
-                // job; a lane reference stays valid as long as the lane
-                // has a live head (the wake-up below uses the current one)
-                while let Some(&reference) = reservation.queue.front() {
-                    if reference_alive(reference, &self.jobs, &self.lanes) {
-                        break;
-                    }
-                    reservation.queue.pop_front();
-                    reservation.stale = reservation.stale.saturating_sub(1);
-                }
-                match reservation.queue.pop_front() {
-                    Some(reference) => {
-                        if let CandidateRef::Job(job_id) = reference {
-                            if let Some(job) = self.jobs.get_mut(&job_id) {
-                                job.parked_in = None;
-                            }
-                        }
-                        Some(reference)
-                    }
-                    None => {
-                        remove = true;
-                        None
-                    }
-                }
-            };
-            if remove {
-                self.reservations.remove(&window);
-            } else if let Some(reference) = head {
-                let job = match reference {
-                    CandidateRef::Job(job) => Some(job),
-                    CandidateRef::Lane(lane) => self.lanes.get(&lane).and_then(|state| {
-                        state
-                            .pending
-                            .iter()
-                            .find_map(|&(_, job)| self.jobs.contains_key(&job).then_some(job))
-                    }),
+            while let Some(reservation) = self.reservations.get_mut(&window) {
+                let Some(id) = reservation.queue.pop_front() else {
+                    self.reservations.remove(&window);
+                    break;
                 };
-                if let Some(job) = job {
-                    promoted.push((window, reference, job));
+                if let Some(reference) = self.take_parked_job(&window, id) {
+                    self.push_reference(reference, now);
+                    promoted.push((window, reference, id));
+                    break;
                 }
-                self.push_reference(reference, now);
+                let reservation = self.reservations.get_mut(&window).expect("reservation exists");
+                reservation.stale = reservation.stale.saturating_sub(1);
             }
         }
         promoted
@@ -1577,9 +1556,12 @@ impl SchedulerState {
             let window = window.clone();
             let until = {
                 let Some(reservation) = self.reservations.get(&window) else { continue };
-                let Some(&head_ref) = reservation.queue.front() else { continue };
-                let Some(weight) = reference_weight(head_ref, &self.jobs, &self.lanes) else {
-                    continue; // dead parked candidate; dropped on promotion
+                let Some(weight) = reservation.queue.iter().find_map(|id| {
+                    let job = self.jobs.get(id)?;
+                    (job.parked_in.as_ref() == Some(&window)).then_some(job.meta.weight.get())
+                }) else {
+                    continue; // stale entries are accounted for on promotion or
+                              // compaction
                 };
                 match &window {
                     WindowRef::Global => self.global_windows.earliest_for(now, weight),
@@ -1794,39 +1776,28 @@ impl SchedulerState {
                         *w == window && *r == reference && *job == candidate.job
                     });
                     if let Some(reservation) = self.reservations.get_mut(&window) {
+                        if self.jobs[&candidate.job].parked_in.is_some() {
+                            continue;
+                        }
                         if was_promoted {
-                            // Keep the promoted job's FIFO position among
-                            // equals without jumping ahead of a strictly
-                            // higher-priority parked head.
+                            // Preserve the promoted job's FIFO position among
+                            // equals without jumping ahead of higher priority.
                             let priority =
                                 effective_priority(&self.jobs[&candidate.job], &self.aging, now);
-                            let index = reservation.queue.iter().position(|&queued| {
-                                let job = match queued {
-                                    CandidateRef::Job(id) => self.jobs.get(&id),
-                                    CandidateRef::Lane(lane) => {
-                                        self.lanes.get(&lane).and_then(|state| {
-                                            state
-                                                .pending
-                                                .iter()
-                                                .find_map(|&(_, id)| self.jobs.get(&id))
-                                        })
-                                    }
-                                };
-                                job.is_some_and(|job| {
-                                    effective_priority(job, &self.aging, now) <= priority
+                            let index = reservation.queue.iter().position(|id| {
+                                self.jobs.get(id).is_some_and(|job| {
+                                    job.parked_in.as_ref() == Some(&window)
+                                        && effective_priority(job, &self.aging, now) <= priority
                                 })
                             });
                             reservation
                                 .queue
-                                .insert(index.unwrap_or(reservation.queue.len()), reference);
+                                .insert(index.unwrap_or(reservation.queue.len()), candidate.job);
                         } else {
-                            reservation.queue.push_back(reference);
+                            reservation.queue.push_back(candidate.job);
                         }
-                        if let CandidateRef::Job(job_id) = reference {
-                            if let Some(job) = self.jobs.get_mut(&job_id) {
-                                job.parked_in = Some(window);
-                            }
-                        }
+                        self.jobs.get_mut(&candidate.job).expect("candidate exists").parked_in =
+                            Some(window);
                     } else {
                         // Defensive: no reservation found, keep the
                         // candidate alive by re-inserting it.
@@ -1845,13 +1816,13 @@ impl SchedulerState {
     /// latest-wins slot cannot grow a reservation queue without bound
     /// while the hold stays active.
     fn compact_reservations_if_needed(&mut self) {
-        for reservation in self.reservations.values_mut() {
+        for (window, reservation) in &mut self.reservations {
             if reservation.stale == 0 || reservation.stale * 2 < reservation.queue.len() {
                 continue;
             }
-            reservation
-                .queue
-                .retain(|&reference| reference_alive(reference, &self.jobs, &self.lanes));
+            reservation.queue.retain(|id| {
+                self.jobs.get(id).is_some_and(|job| job.parked_in.as_ref() == Some(window))
+            });
             reservation.stale = 0;
         }
     }
@@ -2371,9 +2342,11 @@ impl SchedulerState {
             self.rearm_reference(reference, now);
         }
         let reservations = std::mem::take(&mut self.reservations);
-        for (_, reservation) in reservations {
-            for reference in reservation.queue {
-                self.rearm_reference(reference, now);
+        for (window, reservation) in reservations {
+            for job in reservation.queue {
+                if let Some(reference) = self.take_parked_job(&window, job) {
+                    self.rearm_reference(reference, now);
+                }
             }
         }
     }
@@ -2578,6 +2551,7 @@ fn blocked_node_alive(
     }
 }
 
+#[cfg(test)]
 fn reference_alive(
     reference: CandidateRef,
     jobs: &HashMap<JobId, Job>,
@@ -2591,22 +2565,6 @@ fn reference_alive(
     }
 }
 
-/// The accounting weight of the job a reference points at: for a lane, the
-/// current head.
-fn reference_weight(
-    reference: CandidateRef,
-    jobs: &HashMap<JobId, Job>,
-    lanes: &HashMap<OutboundLaneKey, LaneState>,
-) -> Option<u32> {
-    match reference {
-        CandidateRef::Job(job_id) => jobs.get(&job_id).map(|job| job.meta.weight.get()),
-        CandidateRef::Lane(lane) => lanes
-            .get(&lane)
-            .and_then(|state| state.pending.first())
-            .and_then(|&(_, job_id)| jobs.get(&job_id))
-            .map(|job| job.meta.weight.get()),
-    }
-}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -6257,7 +6215,7 @@ mod tests {
         // Light parks behind the reservation.
         let light = enq(&mut s, 1, OutboundPriority::HIGHEST);
         assert!(s.grant_ready(t0).is_empty());
-        assert!(s.reservations[&target].queue.contains(&CandidateRef::Job(light)));
+        assert!(s.reservations[&target].queue.contains(&light));
 
         // Refund A just before the old deadline; Heavy is granted at
         // t0+59 and debits 3 units then. The post-grant rearm must
@@ -6423,9 +6381,9 @@ mod tests {
         assert!(s.grant_ready(t0).is_empty());
         assert_eq!(s.jobs[&h].parked_in, Some(WindowRef::Chat(OutboundChatKey::id(1))));
         let chat_queue = &s.reservations[&WindowRef::Chat(OutboundChatKey::id(1))].queue;
-        assert!(chat_queue.contains(&CandidateRef::Job(h)));
+        assert!(chat_queue.contains(&h));
         let own_queue = &s.reservations[&WindowRef::ClassGlobal(class_a)].queue;
-        assert!(!own_queue.contains(&CandidateRef::Job(h)));
+        assert!(!own_queue.contains(&h));
     }
 
     #[test]
@@ -6916,5 +6874,188 @@ mod tests {
         );
         assert_eq!(jobs(&s.grant_ready(t0)), vec![other]);
         let _ = b;
+    }
+
+    #[test]
+    fn cancelled_parked_lane_does_not_promote_its_newer_successor_ahead_of_peer() {
+        for other_chat in [1, 2] {
+            let mut s = scheduler(limits(1), aging());
+            let t0 = base();
+            let priority = OutboundPriority::NORMAL;
+            let origin = OutboundScope::Chat(OutboundChatKey::id(1));
+            let scope = OutboundScope::Chat(OutboundChatKey::id(other_chat));
+            let lane = Some(OutboundLaneKey(1));
+            let fill = fifo(&mut s, meta(origin.clone(), None, priority), t0);
+            assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+            let owner = fifo(&mut s, meta(origin, None, priority), t0);
+            assert!(s.grant_ready(t0).is_empty());
+            let head = fifo(&mut s, meta(scope.clone(), lane, priority), t0);
+            assert!(s.grant_ready(t0).is_empty());
+
+            let peer = fifo(&mut s, meta(scope.clone(), None, priority), t0);
+            let successor = fifo(&mut s, meta(scope, lane, priority), t0);
+            assert!(s.grant_ready(t0).is_empty());
+            s.cancel(head, t0);
+            for (tick, expected) in [(1, owner), (2, peer), (3, successor)] {
+                let actual = jobs(&s.grant_ready(t0 + Duration::from_secs(tick)));
+                assert_eq!(actual, vec![expected], "chat={other_chat}, tick={tick}");
+            }
+        }
+    }
+
+    #[test]
+    fn resetting_limits_releases_one_parked_ticket_without_duplicate_grants() {
+        let t0 = base();
+        let mut s = scheduler(limits(1), aging());
+        let scope = OutboundScope::Chat(OutboundChatKey::id(1));
+        let priority = OutboundPriority::NORMAL;
+        let fill = fifo(&mut s, meta(scope.clone(), None, priority), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+        let owner = fifo(&mut s, meta(scope.clone(), None, priority), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        let lane = Some(OutboundLaneKey(1));
+        let head = fifo(&mut s, meta(scope.clone(), lane, priority), t0);
+        let successor = fifo(&mut s, meta(scope, lane, priority), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(s.jobs[&head].parked_in, Some(WindowRef::Global));
+
+        s.set_limits(limits(3), t0).unwrap();
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![owner, head]);
+        assert!(s.grant_ready(t0).is_empty());
+        assert!(s.reservations.is_empty());
+        let next = t0 + Duration::from_secs(1);
+        s.complete(head, OutboundCompletion::Success, next, next);
+        assert_eq!(jobs(&s.grant_ready(next)), vec![successor]);
+        assert!(s.grant_ready(next).is_empty());
+    }
+
+    #[test]
+    fn cancelled_parked_lane_head_releases_successor_in_other_scope() {
+        let t0 = base();
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(2, Duration::from_secs(1))],
+                chat: vec![WindowLimit::new(1, Duration::from_secs(10))],
+            },
+            aging(),
+        );
+        let chat1 = OutboundScope::Chat(OutboundChatKey::id(1));
+        let chat2 = OutboundScope::Chat(OutboundChatKey::id(2));
+        let priority = OutboundPriority::NORMAL;
+        let lane = Some(OutboundLaneKey(17));
+        let fill = fifo(&mut s, meta(chat1.clone(), None, priority), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![fill]);
+        let _owner = fifo(&mut s, meta(chat1.clone(), None, priority), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        assert!(s.reservations.contains_key(&WindowRef::Chat(OutboundChatKey::id(1))));
+        assert!(!s.reservations.contains_key(&WindowRef::Global));
+        let head = fifo(&mut s, meta(chat1, lane, priority), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        let next = fifo(&mut s, meta(chat2, lane, priority), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        s.cancel(head, t0);
+        assert_eq!(
+            jobs(&s.grant_ready(t0)),
+            vec![next],
+            "chat 2 has remaining capacity; chat 1's hold must not delay it"
+        );
+    }
+
+    #[test]
+    fn exact_reservation_tickets_survive_lane_churn() {
+        // Exhaust all six-step traces from an already parked lane head.
+        // Ticks, cancellation, competing enqueues and limit changes exercise
+        // both the queue-to-job and the job-to-queue directions.
+        const ALPHABET: usize = 6;
+        const STEPS: u32 = 6;
+        for mut trace in 0..ALPHABET.pow(STEPS) {
+            let label = trace;
+            let mut s = scheduler(limits(1), aging());
+            let mut now = base();
+            let priority = OutboundPriority::NORMAL;
+            let chat = |id| OutboundScope::Chat(OutboundChatKey::id(id));
+            let lane = Some(OutboundLaneKey(1));
+            let filler = fifo(&mut s, meta(chat(1), None, priority), now);
+            assert_eq!(jobs(&s.grant_ready(now)), vec![filler]);
+            let owner = fifo(&mut s, meta(chat(1), None, priority), now);
+            assert!(s.grant_ready(now).is_empty());
+            let head = fifo(&mut s, meta(chat(1), lane, priority), now);
+            assert!(s.grant_ready(now).is_empty());
+            assert!(s.jobs[&head].parked_in.is_some());
+            let mut waiting = vec![owner, head];
+            let mut granted = std::collections::BTreeSet::from([filler]);
+            for step in 0..STEPS {
+                match trace % ALPHABET {
+                    0 => waiting.push(fifo(&mut s, meta(chat(1), lane, priority), now)),
+                    1 => waiting.push(fifo(&mut s, meta(chat(2), lane, priority), now)),
+                    2 => waiting.push(fifo(
+                        &mut s,
+                        meta(chat(1), None, OutboundPriority::CRITICAL),
+                        now,
+                    )),
+                    3 => {
+                        if let Some(job) =
+                            waiting.iter().copied().find(|job| s.jobs.contains_key(job))
+                        {
+                            s.cancel(job, now);
+                        }
+                    }
+                    4 => now += Duration::from_secs(1),
+                    _ => s.set_limits(limits(2), now).unwrap(),
+                }
+                trace /= ALPHABET;
+                for grant in s.grant_ready(now) {
+                    assert!(granted.insert(grant.job), "duplicate grant; {label}/{step}");
+                    s.complete(grant.job, OutboundCompletion::Success, now, now);
+                }
+
+                let mut live_tickets = std::collections::HashMap::new();
+                for (window, reservation) in &s.reservations {
+                    for &id in &reservation.queue {
+                        let Some(job) = s.jobs.get(&id) else { continue };
+                        assert_eq!(job.parked_in.as_ref(), Some(window), "{label}/{step}/{id:?}");
+                        assert!(live_tickets.insert(id, window).is_none(), "{label}/{step}/{id:?}");
+                        if let Some(lane) = job.meta.lane {
+                            let state = &s.lanes[&lane];
+                            assert_eq!(
+                                state
+                                    .pending
+                                    .iter()
+                                    .find(|(_, id)| s.jobs.contains_key(id))
+                                    .map(|&(_, id)| id),
+                                Some(id),
+                                "parked ticket must belong to the live lane head; {label}/{step}",
+                            );
+                        }
+                    }
+                }
+                for (&id, job) in &s.jobs {
+                    assert_eq!(
+                        live_tickets.get(&id).copied(),
+                        job.parked_in.as_ref(),
+                        "{label}/{step}/{id:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn each_reservation_queues_one_ticket_per_lane_under_repeated_enqueue() {
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let scope = OutboundScope::Chat(OutboundChatKey::id(1));
+        let priority = OutboundPriority::NORMAL;
+        let first = fifo(&mut s, meta(scope.clone(), None, priority), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![first]);
+        let _owner = fifo(&mut s, meta(scope.clone(), None, priority), t0);
+        assert!(s.grant_ready(t0).is_empty());
+        let lane = Some(OutboundLaneKey(17));
+        for _ in 0..256 {
+            let _waiting = fifo(&mut s, meta(scope.clone(), lane, priority), t0);
+            assert!(s.grant_ready(t0).is_empty());
+        }
+        let hold = &s.reservations[&WindowRef::Global];
+        assert_eq!(hold.queue.len(), 1, "same parked lane must not consume 256 queue slots");
     }
 }

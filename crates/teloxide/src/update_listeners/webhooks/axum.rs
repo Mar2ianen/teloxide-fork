@@ -90,12 +90,12 @@ fn validate_queue_capacity(capacity: usize) {
 ///
 /// Dropping this future while registration is pending releases the bound
 /// socket. It does not roll back a registration already processed by Telegram.
+/// Dropping the returned listener initiates shutdown and webhook cleanup.
 ///
 /// ## See also
 ///
 /// [`axum_to_router`] and [`axum_no_setup`] for lower-level versions of this
 /// function. This entry point uses [`DEFAULT_QUEUE_CAPACITY`]; see
-/// Dropping the returned listener initiates shutdown and webhook cleanup.
 /// [`axum_with_queue_capacity`] to override it.
 pub async fn axum<R>(
     bot: R,

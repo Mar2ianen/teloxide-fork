@@ -75,14 +75,9 @@ end
 return {0, current or false, ver}
 ";
 
-// Deadline comparisons below are canonical-decimal string
-// comparisons (longer digit string wins; equal lengths compare
-// lexicographically) — no Lua numbers involved.
 const LUA_ACQUIRE: &str = r"
-local deadline = redis.call('HGET', KEYS[1], 'deadline') or '0'
-local now_str = ARGV[1]
-local deadline_longer = #deadline > #now_str or (#deadline == #now_str and deadline > now_str)
-if deadline_longer then return 0 end
+local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
+if deadline > tonumber(ARGV[1]) then return 0 end
 redis.call('HINCRBY', KEYS[1], 'fencing', 1)
 redis.call('HSET', KEYS[1], 'deadline', ARGV[2])
 return redis.call('HGET', KEYS[1], 'fencing')
@@ -90,10 +85,8 @@ return redis.call('HGET', KEYS[1], 'fencing')
 
 const LUA_RENEW: &str = r"
 local fencing = redis.call('HGET', KEYS[1], 'fencing') or '0'
-local deadline = redis.call('HGET', KEYS[1], 'deadline') or '0'
-local now_str = ARGV[2]
-local deadline_after_now = #deadline > #now_str or (#deadline == #now_str and deadline > now_str)
-if fencing == ARGV[1] and deadline_after_now then
+local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
+if fencing == ARGV[1] and deadline > tonumber(ARGV[2]) then
   redis.call('HSET', KEYS[1], 'deadline', ARGV[3])
   return 1
 end
@@ -529,5 +522,34 @@ mod tests {
         );
         assert!(!storage.release(&stale).await.unwrap(), "stale fencing must not release");
         assert!(storage.release(&lease).await.unwrap());
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_version_overflow_does_not_change_the_value() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let k = key(&unique_scope("overflow"), "chat");
+        storage.put(k.clone(), b"original".to_vec()).await.unwrap();
+        {
+            let mut connection = storage.pool.get().await.unwrap();
+            let _: () = connection.hset(encode("v", &k), "ver", i64::MAX).await.unwrap();
+        }
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+        assert_eq!(version.counter_for(0, &k), Some(i64::MAX as u64));
+
+        assert!(storage.put(k.clone(), b"changed".to_vec()).await.is_err());
+        assert!(storage.remove(&k).await.is_err());
+        assert!(storage
+            .replace_if_version(&k, version.clone(), b"changed".to_vec())
+            .await
+            .is_err());
+        assert!(storage.remove_if_version(&k, version).await.is_err());
+        let Observed::Present { version, value } = storage.observe(&k).await.unwrap() else {
+            panic!("an overflow must not remove the record");
+        };
+        assert_eq!(value, b"original");
+        assert_eq!(version.counter_for(0, &k), Some(i64::MAX as u64));
     }
 }

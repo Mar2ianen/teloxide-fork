@@ -256,6 +256,16 @@ pub fn parse_telegram_link_with_config(
     if let Some(id) = parse_custom_emoji_uri(raw.trim()) {
         return Some(TelegramLink::CustomEmojiFallback { id });
     }
+    // Fragment is not part of the route (TDLib truncates at '#'): retry
+    // the strict spelling on the fragment-stripped input so that
+    // normalization stays idempotent (cargo-fuzz: `tg://emoji?id=09#x`).
+    let trimmed = raw.trim();
+    let stripped = trimmed.split('#').next().unwrap_or("");
+    if stripped.len() != trimmed.len() {
+        if let Some(id) = parse_custom_emoji_uri(stripped) {
+            return Some(TelegramLink::CustomEmojiFallback { id });
+        }
+    }
     let url = parse_url(raw)?;
     if url.scheme() == "tg" {
         return Some(parse_tg(&url));
@@ -1413,6 +1423,24 @@ mod tests {
         // Query-form start links for user "s" remain representable.
         assert!(bot_start_url("s", &BotStartKind::Start, "payload", None).is_some());
         assert!(profile_url("s").is_some());
+    }
+
+    #[test]
+    fn normalize_idempotent_for_emoji_fragment() {
+        // Fuzz regression (crash-fe7a4bac): fragment made the strict
+        // custom-emoji spelling fail on the first pass (Other fallback
+        // kept `09`), then succeed on the fragment-stripped second pass.
+        for input in ["tg://emoji?id=09#coS/t/\u{1}\u{0}\u{0}s", "tg://emoji?id=42#fragment"] {
+            let once = normalize_telegram_url(input).unwrap();
+            let twice = normalize_telegram_url(&once).unwrap();
+            assert_eq!(twice, once, "normalize not idempotent for {input}");
+        }
+        assert_eq!(
+            parse_telegram_link("tg://emoji?id=42#fragment"),
+            Some(TelegramLink::CustomEmojiFallback { id: 42 })
+        );
+        // The strict standalone parser stays strict about fragments.
+        assert_eq!(parse_custom_emoji_uri("tg://emoji?id=42#fragment"), None);
     }
 
     #[test]

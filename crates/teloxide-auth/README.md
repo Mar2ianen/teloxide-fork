@@ -33,6 +33,15 @@ Optional adapters sit on top of the core:
 
 The core itself remains transport- and database-independent.
 
+## Selecting a storage backend
+
+The OAuth core uses scoped byte KV and versioned CAS from Storage V2.
+It does not require the legacy dialogue trait, a SQL dialect, leases,
+or caller-controlled transactions. Use in-memory storage for disposable
+tests; deployments that need tokens and grants to survive restarts must
+use persistent storage. Replicas serving the same authorization server
+must observe the same storage namespace and atomic CAS semantics.
+
 ## WebAssembly
 
 On `wasm32-unknown-unknown`, the core builds with the `storage` feature

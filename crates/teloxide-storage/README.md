@@ -19,12 +19,37 @@ and lease operations return `StorageError::Unsupported`. On native and
 Emscripten, leases retain expiry and fencing through `std::time::Instant`.
 SQLite, PostgreSQL, Redis and Turso remain opt-in native backends.
 
+## Backend capabilities
+
+Storage V2 stores bytes behind validated, scoped keys; it is not an ORM,
+and enabling it does not migrate existing dialogue tables or codecs.
+Callers must choose a backend that supports the operations their workflow
+uses. A failed CAS reports the observed state instead of writing on stale
+versions. A lease is a claim with a fencing token, not a transaction.
+
+| V2 backend | Byte KV and CAS | Expiring leases | Caller-controlled transactions |
+| --- | --- | --- | --- |
+| In-memory, native and Emscripten | Yes | Yes | Yes |
+| In-memory, bare Wasm | Yes | No | Yes |
+| SQLite, PostgreSQL, Turso (native, opt-in) | Yes | Yes | Yes |
+| Redis (native, opt-in) | Yes | Yes | No |
+| SQLite-backed Cloudflare Durable Object | Yes | No | No |
+
+On a transaction conflict, restart the entire transaction. Do not retry
+just the failed statement. Persistent backends and serializers remain
+explicit choices; no portable consumer needs the native drivers by default.
+
 ## Cloudflare Workers
 
 The primary Teloxide Wasm target is `wasm32-unknown-emscripten` with
 Cloudflare Tokio. Bare Wasm is an additional portability profile.
 
-The [Teloxide Workers experiment](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio) uses SQLite-backed Durable
-Objects through the Workers SDK and checks persistence after a local
-workerd restart. It does not expose a `teloxide-storage` backend or test
-native SQLite/SQLx dialogue storage on Workers. It is not D1 support.
+On Emscripten, the experimental `cloudflare-sqlite-storage` feature
+exposes `DurableObjectSqliteStorage`. Open it once inside a SQLite-backed
+Durable Object, using `state.storage().sql()`, and share cloned handles within
+that object instance. Values and revisions persist across restarts, while
+CAS tokens must be read again after reopening. This is not D1, native
+SQLite/SQLx dialogue storage, or a cross-object transaction mechanism.
+
+The [Workers experiment](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio)
+checks the backend in local workerd, including persistence after a restart.

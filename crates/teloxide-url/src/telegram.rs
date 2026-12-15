@@ -1256,6 +1256,119 @@ mod tests {
     }
 
     #[test]
+    fn builders_more_roundtrips_and_rejections() {
+        // joinchat / invite spellings parse back to Invite.
+        assert_eq!(
+            parse_telegram_link(joinchat_url("AbC_123-xyz").unwrap().as_str()),
+            Some(TelegramLink::Invite { hash: "AbC_123-xyz".into() })
+        );
+        assert!(joinchat_url("").is_none());
+        assert!(joinchat_url("bad hash!").is_none());
+        assert!(invite_url("bad hash!").is_none());
+        // resolve/privatepost round-trips with thread+comment context.
+        assert_eq!(
+            parse_telegram_link(resolve_post_url("durov", 42, Some(3), Some(7)).unwrap().as_str()),
+            Some(TelegramLink::Message {
+                peer: TelegramPeer::Username("durov".into()),
+                message_id: 42,
+                topic_id: None,
+                comment_id: Some(7),
+                thread_id: Some(3),
+            })
+        );
+        assert!(resolve_post_url("durov", 0, None, None).is_none());
+        assert!(resolve_post_url("bad name", 1, None, None).is_none());
+        assert!(resolve_post_url("durov", 1, Some(0), None).is_none());
+        assert!(resolve_post_url("durov", 1, None, Some(-2)).is_none());
+        assert_eq!(
+            parse_telegram_link(privatepost_url(1932061163, 42, Some(3), Some(7)).unwrap().as_str()),
+            Some(TelegramLink::Message {
+                peer: TelegramPeer::ChatId(-1_001_932_061_163),
+                message_id: 42,
+                topic_id: None,
+                comment_id: Some(7),
+                thread_id: Some(3),
+            })
+        );
+        assert!(privatepost_url(0, 1, None, None).is_none());
+        assert!(privatepost_url(1_000_000_000_000, 1, None, None).is_none());
+        assert!(privatepost_url(5, 0, None, None).is_none());
+        assert!(privatepost_url(5, 1, Some(0), None).is_none());
+        // Story/share/time builders.
+        assert!(story_url("gnome_ru", 0).is_none());
+        assert!(story_url("bad name", 1).is_none());
+        assert!(story_url("gnome_ru", -1).is_none());
+        let share = share_url("https://example.org/a?b=c&d=e").unwrap();
+        assert_eq!(
+            parse_telegram_link(share.as_str()),
+            Some(TelegramLink::Share { url: Some("https://example.org/a?b=c&d=e".into()) })
+        );
+        assert!(share_url("").is_none());
+        assert!(share_url(&"x".repeat(crate::MAX_URL_BYTES + 1)).is_none());
+        assert_eq!(time_url(1_647_531_900, "wDT").unwrap().as_str(), "tg://time?unix=1647531900&format=wDT");
+        assert!(time_url(0, "wDT").is_none());
+        assert!(time_url(-5, "wDT").is_none());
+        assert!(time_url(5, "").is_none());
+        assert!(time_url(5, &"f".repeat(129)).is_none());
+        // Bot-start variant branches.
+        assert_eq!(
+            parse_telegram_link(bot_start_url("some_bot", &BotStartKind::StartGroup, "", None).unwrap().as_str()),
+            Some(TelegramLink::BotStart {
+                username: "some_bot".into(),
+                kind: BotStartKind::StartGroup,
+                payload: String::new(),
+                app: None,
+            })
+        );
+        assert!(matches!(
+            parse_telegram_link(bot_start_url("some_bot", &BotStartKind::StartChannel, "chan", None).unwrap().as_str()),
+            Some(TelegramLink::BotStart { kind: BotStartKind::StartChannel, .. })
+        ));
+        assert!(bot_start_url("some_bot", &BotStartKind::Start, "ok", Some("shopapp")).is_none());
+        assert!(bot_start_url("some_bot", &BotStartKind::StartApp, "ok", Some("ab")).is_none());
+        assert!(bot_start_url("some_bot", &BotStartKind::StartApp, "", None).is_none());
+        assert!(bot_start_url("some_bot", &BotStartKind::Start, &"p".repeat(65), None).is_none());
+        assert!(bot_start_url("some_bot", &BotStartKind::StartGroup, "ok", Some("shopapp")).is_none());
+        // DM openmessage has no t.me form: normalize falls back to the
+        // WHATWG-normalized original spelling.
+        assert_eq!(
+            normalize_telegram_url("tg://openmessage?user_id=777&message_id=5").as_deref(),
+            Some("tg://openmessage?user_id=777&message_id=5")
+        );
+        // Reserved/other normalization is idempotent on the original.
+        let reserved = "https://t.me/login?token=abc#frag";
+        assert_eq!(normalize_telegram_url(reserved).as_deref(), Some("https://t.me/login?token=abc"));
+    }
+
+    #[test]
+    fn email_and_parse_url_edges() {
+        use crate::{is_email_address, parse_url};
+        assert!(is_email_address("a@b.com"));
+        assert!(is_email_address("first.last+tag@sub.example.co.uk"));
+        assert!(!is_email_address("a@b.c"));
+        assert!(!is_email_address("a@b.toolongtld"));
+        assert!(!is_email_address("a@-b.com"));
+        assert!(!is_email_address("a@b-.com"));
+        assert!(!is_email_address("a@b..com"));
+        assert!(!is_email_address("@b.com"));
+        assert!(!is_email_address("a@"));
+        assert!(!is_email_address("a b@c.com"));
+        assert!(!is_email_address("a@b@c.com"));
+        assert!(!is_email_address(&format!("{}@b.com", "a".repeat(40))));
+        // Underscore is allowed in non-TLD domain labels (TDLib rule).
+        assert!(is_email_address("a@b_c.com"));
+        // parse_url scheme/length/whitespace policy.
+        assert!(parse_url("ftp://example.org").is_none());
+        assert!(parse_url("example.org/a b").is_none());
+        assert!(parse_url("").is_none());
+        assert!(parse_url(&format!("https://example.org/{}", "a".repeat(crate::MAX_URL_BYTES))).is_none());
+        assert!(parse_url("mailto:a@b.com").is_none());
+        assert!(parse_url("tg://user?id=1").is_some());
+        assert!(crate::parse_whatwg_url("ftp://example.org").is_ok());
+        assert!(crate::parse_whatwg_url("not a url").is_err());
+    }
+
+    #[test]
     fn username_validity_is_tdlib_link_domain() {
         assert!(is_valid_telegram_username("a"));
         assert!(is_valid_telegram_username("alice"));

@@ -61,7 +61,9 @@ are the complete list; anything else is a regression.
 - `parse_url`: trimmed, non-empty, ≤ 4096 bytes, no whitespace anywhere.
   Absolute inputs keep their scheme; scheme-less inputs gain `https://`.
   Accepted schemes: `http`/`https` (host required) and `tg` (host or path
-  required). Unknown schemes are **not** rewritten. Case-insensitive
+  required). Unknown schemes are **not** rewritten: a scheme-like prefix
+  (`mailto:`, `foo:`) is rejected instead of gaining an `https://` prefix
+  (host:port forms like `example.org:8080` keep the fallback). Case-insensitive
   scheme detection (`TG:` etc.) follows WHATWG normalization.
 - `normalize_url`: `parse_url` + fragment removal. Idempotent. Query
   order and percent-encoding are preserved as WHATWG parsing produces
@@ -280,6 +282,22 @@ the "fuzz hard locally, light in CI" policy):
   builder↔parser round-trips, normalization idempotence, span invariants,
   `utf16_range` boundary safety. Raise `PROPTEST_CASES` locally for
   intensive runs.
+- Miri: `cargo +nightly miri test -p teloxide-url --lib` passes locally
+  (20 tests) and runs in CI via `.github/workflows/url-leaf.yml`, which
+  also enforces the `linkify` dependency ban and generous absolute bench
+  thresholds (`FIND_MS`/`PARSE_MS`/`BUILDERS_MS` from
+  `examples/bench_parse.rs`, >10× local headroom), plus a daily 600 s
+  `teloxide_url` fuzz leg on schedule/dispatch.
+- Mutation testing (local, `cargo mutants -p teloxide-url`): 750 mutants
+  tested — 471 caught, 223 missed, 37 unviable, 19 timeouts (68% of
+  caught+missed). The missed set is concentrated in defensive/equivalent
+  branches (constant bounds, unreachable defaults, redundant validation
+  already implied by a later check); builder rejection branches covered
+  by the suites above were added from the first triage. A report-oriented
+  `mutants-teloxide-url` job in `deep-testing.yml` (same non-PR/master
+  gating as the existing mutant jobs) re-runs telegram/extract mutation
+  and uploads results; burning the equivalent-mutant tail down is
+  follow-up work, tracked here rather than hidden.
 
 Lane 2 disposition (typed internal links via
 `LinkManager::get_message_link_info`): the public entry point does not

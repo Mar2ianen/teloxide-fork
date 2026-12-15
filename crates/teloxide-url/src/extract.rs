@@ -93,6 +93,27 @@ pub fn parse_url(raw: &str) -> Option<Url> {
     if raw.is_empty() || raw.len() > MAX_URL_BYTES || raw.chars().any(char::is_whitespace) {
         return None;
     }
+    // A scheme-like prefix (`mailto:`, `foo:`) that is not http/https/tg
+    // must not be silently rewritten into an https URL; host:port forms
+    // (`example.org:8080`) keep the https fallback because a digit
+    // follows the colon.
+    let colon = raw.find(':');
+    let slash = raw.find(['/', '?', '#']).unwrap_or(usize::MAX);
+    if let Some(colon) = colon.filter(|c| *c < slash && *c > 0) {
+        let prefix = &raw[..colon];
+        let rest = &raw[colon + 1..];
+        let scheme_shaped = prefix.as_bytes()[0].is_ascii_alphabetic()
+            && prefix
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+        let port_like = rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit());
+        let allowed = prefix.eq_ignore_ascii_case("http")
+            || prefix.eq_ignore_ascii_case("https")
+            || prefix.eq_ignore_ascii_case("tg");
+        if scheme_shaped && !port_like && !allowed {
+            return None;
+        }
+    }
     let absolute =
         raw.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("tg:")) || raw.contains("://");
     let parsed = if absolute {

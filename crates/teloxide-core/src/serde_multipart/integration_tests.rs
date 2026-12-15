@@ -169,11 +169,11 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
     let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
 
     let expected_header = "filename=\"a\\\"b;ё🦀.txt\"";
-    assert!(
-        body.windows(expected_header.len()).any(|w| w == expected_header.as_bytes()),
-        "filename header must quote-escape the embedded quote: {:?}",
-        String::from_utf8_lossy(&body)
-    );
+    let header_count = body
+        .windows(expected_header.len())
+        .filter(|window| *window == expected_header.as_bytes())
+        .count();
+    assert_eq!(header_count, 2, "both file parts retain their original filename");
 
     let parts = multipart::raw_parts(&body, &boundary);
     let by_name: BTreeMap<&str, &[u8]> =

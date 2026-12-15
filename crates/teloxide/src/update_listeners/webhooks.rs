@@ -38,12 +38,15 @@ pub struct Options {
     /// Default - None.
     pub certificate: Option<InputFile>,
 
-    /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
-    /// throughput.
+    /// Maximum simultaneous connections for Telegram webhook delivery.
     ///
-    /// Default - None.
+    /// Telegram's hosted Bot API accepts 1–100 and defaults to 40; leaving
+    /// this field unset uses the server's default. The Local Bot API Server
+    /// supports up to 100,000, but the typed option remains `u8` (up to 255).
+    /// To use a higher value on a Local Bot API Server, register the webhook
+    /// separately via its `setWebhook` endpoint and construct an axum router
+    /// with `axum_no_setup`, providing the same secret token. The setup helpers
+    /// call `setWebhook` again, so do not use them in that configuration.
     pub max_connections: Option<u8>,
 
     /// Pass `true` to drop all pending updates.
@@ -91,10 +94,8 @@ impl Options {
         Self { certificate: Some(v), ..self }
     }
 
-    /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
-    /// throughput.
+    /// Configure the connection limit; see [`Options::max_connections`] for
+    /// the hosted and Local Bot API limits and the manual registration option.
     pub fn max_connections(self, v: u8) -> Self {
         Self { max_connections: Some(v), ..self }
     }

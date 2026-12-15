@@ -3,6 +3,8 @@
 #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
 use std::time::Duration;
 
+#[cfg(not(target_family = "wasm"))]
+pub use self::download::stream_local_file;
 pub use self::download::{download_file, download_file_stream, Download};
 
 pub(crate) use self::{

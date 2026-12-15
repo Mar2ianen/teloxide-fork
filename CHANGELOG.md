@@ -86,8 +86,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
   Outgoing AllowedUpdate remains strict and Copy.
 
-- [**BC**] FileMeta preserves missing size and uses an unsigned 64-bit size
-  when supplied, without normalizing an old explicit sentinel.
+- [**BC**] `FileMeta.size` is now `Option<u64>`, not `u32`. Handle a missing
+  size as `None` and wrap a supplied size in `Some`. Telegram's documented
+  52-bit file sizes fit exactly; an explicit old `u32::MAX` stays a number.
 - [**BC**] File paths preserve absence. Resolve a usable download path with
   File::download_path before invoking the transport.
 
@@ -344,6 +345,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## 0.21.0-rc.2 - 2026-11-23
 
 ### Added
+
+- Native applications can explicitly stream an already opened local file using
+  `teloxide::net::stream_local_file`. The existing Bot download stream keeps HTTP
+  streaming and its `reqwest::Error` contract. The helper doesn't resolve or open
+  paths from Bot API responses.
 
 - Support Telegram Bot API 10.5: `set_my_settings`, `BotFullInfo`, owner-invited `WriteAccessAllowed` events and expandable rich quotes containing blocks. See `docs/bot-api-10.5/README.md` for the official-source audit.
 - Forward `set_my_settings` through all request adaptors and classify it in the outbound scheduler.

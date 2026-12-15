@@ -7699,6 +7699,29 @@ mod tests {
     }
 
     #[test]
+    fn set_limits_rebuild_preserves_inflight_global_debit() {
+        // Mutation batch 2 (C3 survivor): rebuilding windows via
+        // set_limits must carry in-flight debits over — dropping the
+        // carry-over silently over-admits against the new limits.
+        let mut s = scheduler(limits(1), aging());
+        let t0 = base();
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+
+        s.set_limits(limits(1), t0).unwrap();
+
+        let y = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(
+            s.grant_ready(t0).is_empty(),
+            "carried-over in-flight debit must still block the window"
+        );
+        // Refund of the pre-rebuild grant still finds its debit after
+        // the rebuild, freeing the slot for y.
+        s.complete(x, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![y]);
+    }
+
+    #[test]
     fn set_limits_clears_lane_head_reservation_owner_backlink() {
         // Hunt H6: rearm_reference for Lane refs must clear the head
         // job's reservation_owner like the Job arm does (the whole

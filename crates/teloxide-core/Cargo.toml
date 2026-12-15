@@ -166,3 +166,7 @@ harness = false
 [[bench]]
 name = "utf16_entity_allocations"
 harness = false
+
+[[bench]]
+name = "rich_input_decode"
+harness = false

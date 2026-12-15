@@ -828,4 +828,114 @@ mod tests {
         assert!(matches!(already_waiting, SharedReadOutcome::Cancelled));
         assert!(matches!(late, SharedReadOutcome::Cancelled));
     }
+
+    #[tokio::test]
+    async fn shared_reader_preserves_zero_and_boundary_sizes() {
+        // #396: zero-length and exact chunk-boundary payloads were not
+        // pinned before. Every consumer (simultaneous and late) must see
+        // the exact bytes and the same retained outcome.
+        for size in [0_usize, 1023, 1024, 1025] {
+            let payload: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            let shared = Read::new(Arc::new(TakeCell::new(io::Cursor::new(payload.clone()))));
+            let (first, second) =
+                tokio::join!(shared.clone().shared_outcome(), shared.clone().shared_outcome());
+            let SharedReadOutcome::Ready(first) = first else { panic!("size {size}") };
+            let SharedReadOutcome::Ready(second) = second else { panic!("size {size}") };
+            let SharedReadOutcome::Ready(late) = shared.shared_outcome().await else {
+                panic!("size {size}")
+            };
+            assert!(Arc::ptr_eq(&first, &second), "size {size}");
+            assert!(Arc::ptr_eq(&first, &late), "size {size}");
+            assert_eq!(first.concat(), payload, "size {size}");
+        }
+    }
+
+    /// #396 measurement harness (not a correctness gate): reports chunk
+    /// count and median elapsed time of the production `shared_outcome`
+    /// for the current chunk size, over Cursor, short-read, and File
+    /// sources. Run explicitly:
+    /// `cargo test -p teloxide-core --lib shared_reader_chunk_matrix --
+    /// --ignored --nocapture`
+    ///
+    /// Measured outcome (2026-12-15, debug profile, median of 5):
+    /// chunks == 1 for every size (0..16 MiB) and reader. Under the
+    /// lockfile-pinned tokio 1.54.1 / bytes 1.12.2, `read_buf` polls via
+    /// `BytesMut::chunk_mut`, which reserves more capacity when full
+    /// (`remaining_mut` for `BytesMut` is not capacity-based), so the
+    /// buffer grows as one amortized `BytesMut` and the
+    /// freeze-at-capacity branch is effectively unreachable; `CHUNK`
+    /// is only the initial capacity. Note chunks == 1 does not mean one
+    /// allocation: geometric realloc copies (transient old+new peak)
+    /// happen during growth, and allocation counts / peak live bytes
+    /// were not instrumented here.
+    ///
+    /// Raw medians, CHUNK=1 KiB vs 16 KiB (debug; 1 MiB / 16 MiB):
+    /// cursor 17.9µs/3.43ms vs 35.9µs/3.88ms; short64
+    /// 1.03ms/20.4ms vs 2.12ms/19.2ms; file 405µs/3.77ms vs
+    /// 268µs/5.17ms — mixed, no consistent benefit, so the production
+    /// tuning is unchanged.
+    #[tokio::test]
+    #[ignore = "measurement harness for #396; run explicitly"]
+    async fn shared_reader_chunk_matrix() {
+        struct ShortReader2 {
+            data: Vec<u8>,
+            pos: usize,
+            max: usize,
+        }
+        impl AsyncRead for ShortReader2 {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                _: &mut task::Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                let remaining = &self.data[self.pos..];
+                let n = remaining.len().min(buf.remaining()).min(self.max);
+                buf.put_slice(&remaining[..n]);
+                self.pos += n;
+                Poll::Ready(Ok(()))
+            }
+        }
+        for size in [0_usize, 1023, 1024, 1025, 64 * 1024, 1024 * 1024, 16 * 1024 * 1024] {
+            let payload: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            for (label, make) in [("cursor", 0_usize), ("short64", 64), ("file", usize::MAX)] {
+                let mut samples = Vec::new();
+                let mut chunks = 0_usize;
+                for _ in 0..5 {
+                    let shared = if make == 0 {
+                        Read::new(Arc::new(TakeCell::new(io::Cursor::new(payload.clone()))))
+                    } else if make == usize::MAX {
+                        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                            .join("target/test-tmp-396");
+                        std::fs::create_dir_all(&dir).unwrap();
+                        let path = dir.join(format!("payload-{size}.bin"));
+                        std::fs::write(&path, &payload).unwrap();
+                        let file = tokio::fs::File::open(&path).await.unwrap();
+                        Read::new(Arc::new(TakeCell::new(file)))
+                    } else {
+                        Read::new(Arc::new(TakeCell::new(ShortReader2 {
+                            data: payload.clone(),
+                            pos: 0,
+                            max: make,
+                        })))
+                    };
+                    let started = std::time::Instant::now();
+                    let outcome = shared.shared_outcome().await;
+                    samples.push(started.elapsed().as_nanos());
+                    let SharedReadOutcome::Ready(chunks_arc) = outcome else {
+                        panic!("read failed")
+                    };
+                    chunks = chunks_arc.len();
+                    assert_eq!(chunks_arc.concat(), payload);
+                }
+                samples.sort_unstable();
+                eprintln!(
+                    "shared_chunk_matrix,size={size},reader={label},chunks={chunks},median_ns={}",
+                    samples[samples.len() / 2]
+                );
+            }
+        }
+        let _ = std::fs::remove_dir_all(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp-396"),
+        );
+    }
 }

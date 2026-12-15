@@ -98,20 +98,9 @@ fn parse_file_reference<E: de::Error>(value: String) -> Result<InputFile, E> {
     }
 }
 
-/// The source category of an [`InputFile`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum InputFileSourceKind {
-    /// A file read from an asynchronous reader.
-    Reader,
-    /// A file read from a local path.
-    Path,
-    /// Bytes held in memory.
-    Memory,
-    /// A URL that Telegram fetches.
-    Url,
-    /// A file already stored by Telegram.
-    FileId,
-}
+#[path = "input_file_policy.rs"]
+mod policy;
+pub(crate) use policy::InputFileSourceKind;
 
 impl PartialEq for InputFile {
     fn eq(&self, other: &Self) -> bool {
@@ -235,10 +224,7 @@ impl InputFile {
     /// Returns `true` if this file needs an attachment i.e. it's not a file_id
     /// or url that can be serialized without any additional multipart parts.
     pub(crate) fn needs_attach(&self) -> bool {
-        matches!(
-            self.source_kind(),
-            InputFileSourceKind::Reader | InputFileSourceKind::Path | InputFileSourceKind::Memory
-        )
+        self.source_kind().needs_attach()
     }
 
     #[cfg(test)]

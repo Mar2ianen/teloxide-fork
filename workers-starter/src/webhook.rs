@@ -192,7 +192,12 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
     if receipt.status_code() != 200 {
         return Response::error("receipt store unavailable", 503);
     }
-    let receipt_json: serde_json::Value = receipt.json().await?;
+    // The receipt is already claimed at this point; a malformed DO
+    // response must surface as a dispatch-style 502, not a framework 500.
+    let receipt_json: serde_json::Value = match receipt.json().await {
+        Ok(value) => value,
+        Err(_) => return Response::error("dispatch failed", 502),
+    };
     if receipt_json["duplicate"] == true {
         return Response::from_json(&serde_json::json!({ "duplicate": true }));
     }
@@ -247,7 +252,7 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
                     return Response::error("dispatch failed", 502);
                 }
                 if evidence.worker_failed || evidence.events.len() != count {
-                    return Response::error("Dispatcher did not drain every update", 500);
+                    return Response::error("dispatch failed", 502);
                 }
                 let events = std::mem::take(&mut evidence.events);
                 (events, evidence.bot_id)

@@ -73,7 +73,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `teloxide-auth`'s axum dependency no longer enables the transitive
   `http1`/`tokio` features (enable them in your own manifest if
   needed). `teloxide-core`'s native Tokio dependency gains the `rt`
-  feature; no new dependencies are added.
+  feature; it adds no new packages (teloxide-auth gains a direct `uuid`
+  declaration for wasm feature unification only).
 
 - [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
   `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and

@@ -625,6 +625,16 @@ pub trait LeaseStorage: Send + Sync + 'static {
 /// callers should always finish explicitly. A failed operation may doom
 /// the transaction (MVCC conflicts auto-roll-back in Turso); the caller
 /// retries the whole transaction, never a single statement.
+///
+/// Isolation is backend-defined (conformance hunt D7–D10): InMem and
+/// Turso MVCC read a begin-time snapshot and validate written keys at
+/// commit (disjoint writes merge); Postgres reads READ COMMITTED
+/// (each statement sees newly committed data and conditional
+/// operations re-evaluate against current rows); SQLite/Turso WAL
+/// `BEGIN IMMEDIATE` blocks concurrent writers and a second `begin()`
+/// until the transaction finishes. Callers must not depend on
+/// cross-backend identical conflict outcomes or read visibility
+/// inside a transaction.
 pub trait Transaction: Send + 'static {
     type Error: std::error::Error + Send + Sync + 'static;
 
@@ -1057,13 +1067,19 @@ impl LeaseStorage for InMemKvStorage {
 }
 
 /// Snapshot transaction for [`InMemKvStorage`]: operations run against a
-/// private copy taken at `begin()`; `commit()` swaps it in only if no
-/// intervening mutation happened (generation check), otherwise it fails
+/// private copy taken at `begin()`; `commit()` swaps it in when nothing
+/// intervened (generation fast path), otherwise it validates the
+/// transaction's written keys against the begin-time base (hunt D7:
+/// disjoint intervening writes merge instead of failing the whole
+/// commit, and an empty commit poisons nobody) and applies only the
+/// transaction's own writes. A written key changed underneath fails
 /// with [`StorageError::VersionConflict`] and nothing is applied.
 pub struct InMemTx {
     inner: Arc<InMemInner>,
     snapshot: Arc<Mutex<InMemSnapshot>>,
     base_generation: u64,
+    base_entries: std::collections::HashMap<ScopedKey, InMemEntry>,
+    base_leases: std::collections::HashMap<ScopedKey, InMemLease>,
     finished: Arc<AtomicBool>,
 }
 
@@ -1091,6 +1107,8 @@ impl TransactionalStorage for InMemKvStorage {
                     leases: state.leases.clone(),
                 })),
                 base_generation: state.generation,
+                base_entries: state.entries.clone(),
+                base_leases: state.leases.clone(),
                 finished: Arc::new(AtomicBool::new(false)),
             })
         })
@@ -1105,12 +1123,61 @@ impl Transaction for InMemTx {
             self.finished.store(true, Ordering::SeqCst);
             let mut snapshot = self.snapshot.lock().unwrap();
             let mut state = self.inner.state.lock().unwrap();
-            if state.generation != self.base_generation {
-                return Err(StorageError::VersionConflict);
+            if state.generation == self.base_generation {
+                state.entries = std::mem::take(&mut snapshot.entries);
+                state.leases = std::mem::take(&mut snapshot.leases);
+                state.generation += 1;
+                return Ok(());
             }
-            state.entries = std::mem::take(&mut snapshot.entries);
-            state.leases = std::mem::take(&mut snapshot.leases);
-            state.generation += 1;
+            // Per-key validation (hunt D7): intervening mutations to
+            // keys this transaction did not write merge cleanly; a
+            // written key whose live state left its begin-time base
+            // (version/value or lease fencing) conflicts. Entry and
+            // lease keys are never removed from the maps (deletes and
+            // releases are tombstones), so diffing the working copy
+            // against the base covers every write.
+            let entry_same = |a: Option<&InMemEntry>, b: Option<&InMemEntry>| match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => a.version == b.version && a.value == b.value,
+                _ => false,
+            };
+            let lease_same = |a: Option<&InMemLease>, b: Option<&InMemLease>| match (a, b) {
+                (None, None) => true,
+                (Some(a), Some(b)) => {
+                    a.fencing == b.fencing && a.deadline == b.deadline && a.released == b.released
+                }
+                _ => false,
+            };
+            let working_entries = std::mem::take(&mut snapshot.entries);
+            let mut dirty_entries: Vec<(ScopedKey, InMemEntry)> = Vec::new();
+            for (key, entry) in &working_entries {
+                if !entry_same(self.base_entries.get(key), Some(entry)) {
+                    if !entry_same(state.entries.get(key), self.base_entries.get(key)) {
+                        return Err(StorageError::VersionConflict);
+                    }
+                    dirty_entries.push((key.clone(), entry.clone()));
+                }
+            }
+            let working_leases = std::mem::take(&mut snapshot.leases);
+            let mut dirty_leases: Vec<(ScopedKey, InMemLease)> = Vec::new();
+            for (key, lease) in &working_leases {
+                if !lease_same(self.base_leases.get(key), Some(lease)) {
+                    if !lease_same(state.leases.get(key), self.base_leases.get(key)) {
+                        return Err(StorageError::VersionConflict);
+                    }
+                    dirty_leases.push((key.clone(), lease.clone()));
+                }
+            }
+            let applied_any = !dirty_entries.is_empty() || !dirty_leases.is_empty();
+            for (key, entry) in dirty_entries {
+                state.entries.insert(key, entry);
+            }
+            for (key, lease) in dirty_leases {
+                state.leases.insert(key, lease);
+            }
+            if applied_any {
+                state.generation += 1;
+            }
             Ok(())
         })
     }
@@ -1615,6 +1682,65 @@ mod tests {
         tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn tx_disjoint_external_put_does_not_conflict_commit() {
+        // Hunt D7: InMem commit validated a single global generation,
+        // so an intervening write to a DISJOINT key failed the commit
+        // (PG/Turso-MVCC disjoint writes commit fine). Validation must
+        // be per written key: disjoint external writes merge.
+        let storage = InMemKvStorage::new();
+        let k1 = key("dialogue", "chat-disjoint-1");
+        let k2 = key("dialogue", "chat-disjoint-2");
+        storage.put(k1.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k1.clone(), b"in-tx".to_vec()).await.unwrap();
+        storage.put(k2.clone(), b"outside".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k1).await.unwrap().as_deref(), Some(b"in-tx".as_slice()));
+        assert_eq!(storage.get(&k2).await.unwrap().as_deref(), Some(b"outside".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn empty_tx_commit_does_not_poison_sibling_tx() {
+        // Hunt D7: an empty commit bumped the global generation and
+        // poisoned every sibling transaction begun before it.
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-sibling");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        let tx_empty = storage.begin().await.unwrap();
+        let tx = storage.begin().await.unwrap();
+        tx_empty.commit().await.unwrap();
+        tx.put(k.clone(), b"sibling".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"sibling".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn tx_lease_disjoint_external_put_does_not_conflict_commit() {
+        // Hunt D7 lease arm: a lease taken inside the transaction
+        // merges at commit despite a disjoint intervening write, and
+        // the merged lease is live outside afterwards.
+        let storage = InMemKvStorage::new();
+        let lease_key = key("jobs", "job-tx-lease-disjoint");
+        let other = key("dialogue", "chat-disjoint-lease");
+        let tx = storage.begin().await.unwrap();
+        let lease = tx
+            .acquire(lease_key.clone(), Duration::from_secs(30))
+            .await
+            .unwrap()
+            .expect("tx acquires the lease");
+        storage.put(other.clone(), b"outside".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert!(
+            storage.acquire(lease_key.clone(), Duration::from_secs(30)).await.unwrap().is_none(),
+            "tx lease must be live after merged commit"
+        );
+        assert_eq!(storage.get(&other).await.unwrap().as_deref(), Some(b"outside".as_slice()));
+        assert!(storage.release(&lease).await.unwrap());
     }
 
     #[tokio::test]

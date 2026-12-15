@@ -189,6 +189,124 @@ async fn multipart_preserves_all_input_file_sources() {
     }
 }
 
+// Mixed permitted album (#137 review): every attach:// id in the
+// media JSON must resolve to the part carrying that slot's intended
+// bytes — LivePhoto media vs photo, Video media/thumbnail/cover —
+// while remote file_id/URL slots stay inline with no part. Exercised
+// through both the borrowed (to_form_ref/copy) and owned
+// (to_form/move) traversal paths.
+#[tokio::test]
+async fn media_group_mixed_album_attach_ids_map_to_intended_parts() {
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{
+            InputFile, InputMediaAudio, InputMediaDocument, InputMediaGroupItem,
+            InputMediaLivePhoto, InputMediaPhoto, InputMediaVideo,
+        },
+    };
+
+    fn album() -> SendMediaGroup {
+        SendMediaGroup::new(
+            ChatId(1),
+            vec![
+                InputMediaGroupItem::from(InputMediaPhoto::new(file(b"photo-bytes", "photo.bin"))),
+                InputMediaGroupItem::from(InputMediaLivePhoto::new(
+                    file(b"live-media-bytes", "live-video.bin"),
+                    file(b"live-photo-bytes", "live-photo.bin"),
+                )),
+                InputMediaGroupItem::from(
+                    InputMediaVideo::new(file(b"video-bytes", "video.bin"))
+                        .thumbnail(file(b"video-thumbnail-bytes", "video-thumb.bin"))
+                        .cover(file(b"video-cover-bytes", "video-cover.bin")),
+                ),
+                InputMediaGroupItem::from(
+                    InputMediaAudio::new(InputFile::file_id("remote-audio-id".into())).thumbnail(
+                        InputFile::url("https://example.com/audio-thumb.jpg".parse().unwrap()),
+                    ),
+                ),
+                InputMediaGroupItem::from(
+                    InputMediaDocument::new(file(b"document-bytes", "document.bin"))
+                        .thumbnail(InputFile::file_id("remote-doc-thumb".into())),
+                ),
+            ],
+        )
+    }
+
+    async fn wire_parts(form: reqwest::multipart::Form) -> Vec<(String, String, Vec<u8>)> {
+        let boundary = form.boundary().to_owned();
+        let mut request =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        raw_parts(&body, &boundary)
+    }
+
+    fn part_content<'a>(
+        parts: &'a [(String, String, Vec<u8>)],
+        reference: &Value,
+        slot: &str,
+    ) -> (&'a str, &'a [u8]) {
+        let id = reference
+            .as_str()
+            .unwrap_or_else(|| panic!("{slot} must be a string reference"))
+            .strip_prefix("attach://")
+            .unwrap_or_else(|| panic!("{slot} must be an attach:// reference, got {reference}"));
+        let part = parts
+            .iter()
+            .find(|(name, _, _)| name == id)
+            .unwrap_or_else(|| panic!("{slot}: no multipart part for attach id {id}"));
+        (part.1.as_str(), part.2.as_slice())
+    }
+
+    for owned_path in [false, true] {
+        let payload = album();
+        let form = if owned_path {
+            let mut owned = payload;
+            super::to_form(&mut owned).unwrap().await
+        } else {
+            to_form_ref(&payload).unwrap().await
+        };
+        let parts = wire_parts(form).await;
+        let media_part = parts.iter().find(|(name, _, _)| name == "media").expect("media part");
+        let media_json: Value = serde_json::from_slice(&media_part.2).unwrap();
+        let media = media_json.as_array().unwrap();
+        let kinds: Vec<&str> = media.iter().map(|entry| entry["type"].as_str().unwrap()).collect();
+        assert_eq!(kinds, ["photo", "live_photo", "video", "audio", "document"]);
+
+        // Intended contents per uploaded slot, keyed by JSON field path.
+        let expectations: [(&Value, &str, &[u8], &str); 7] = [
+            (&media[0]["media"], "photo.media", b"photo-bytes", "photo.bin"),
+            (&media[1]["media"], "live_photo.media", b"live-media-bytes", "live-video.bin"),
+            (&media[1]["photo"], "live_photo.photo", b"live-photo-bytes", "live-photo.bin"),
+            (&media[2]["media"], "video.media", b"video-bytes", "video.bin"),
+            (
+                &media[2]["thumbnail"],
+                "video.thumbnail",
+                b"video-thumbnail-bytes",
+                "video-thumb.bin",
+            ),
+            (&media[2]["cover"], "video.cover", b"video-cover-bytes", "video-cover.bin"),
+            (&media[4]["media"], "document.media", b"document-bytes", "document.bin"),
+        ];
+        for (reference, slot, expected_bytes, expected_name) in expectations {
+            let (filename, bytes) = part_content(&parts, reference, slot);
+            assert_eq!(bytes, expected_bytes, "{slot} maps to its intended part");
+            assert_eq!(filename, expected_name, "{slot} part filename");
+        }
+
+        // Remote slots stay inline and produce no parts.
+        assert_eq!(media[3]["media"], "remote-audio-id");
+        assert_eq!(media[3]["thumbnail"], "https://example.com/audio-thumb.jpg");
+        assert_eq!(media[4]["thumbnail"], "remote-doc-thumb");
+
+        // Exact correspondence: no orphan or duplicated file parts.
+        let mut attach_ids = Vec::new();
+        collect_attach_ids(&media_json, &mut attach_ids);
+        assert_eq!(attach_ids.len(), 7, "owned_path={owned_path}");
+        assert_attach_ids_match_parts(&attach_ids, &parts);
+        assert_eq!(file_parts(&parts).len(), 7, "owned_path={owned_path}");
+    }
+}
+
 // Exhaust the ordered product of all five InputFile sources at four media
 // positions, through both ownership paths. ASCII upload fixtures are used
 // here because multipart_parts explicitly decodes its test body as UTF-8.

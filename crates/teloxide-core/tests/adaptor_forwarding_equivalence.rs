@@ -41,6 +41,15 @@ fn canned_result(path: &str) -> Value {
         })
     } else if lower.ends_with("/answercallbackquery") {
         json!({ "ok": true, "result": true })
+    } else if lower.ends_with("/sendmediagroup") {
+        let message = json!({
+            "message_id": 9,
+            "date": 1569518829,
+            "chat": { "id": 7, "type": "private", "first_name": "Chat" },
+            "from": { "id": 123, "is_bot": true, "first_name": "Local Test" },
+            "text": "hi"
+        });
+        json!({ "ok": true, "result": [message.clone(), message.clone(), message.clone(), message.clone(), message] })
     } else {
         // sendMessage / sendPhoto: minimal message result.
         json!({
@@ -293,6 +302,82 @@ async fn erased_multipart_forwarding_preserves_parts() {
         assert_eq!(filename, "photo.jpg");
         assert_eq!(bytes, PHOTO, "uploaded file must be byte-exact");
     }
+}
+
+// #137 review: all five permitted media-group types compile and
+// serialize through the public Bot Requester API and through the
+// erased adaptor, with identical media kinds on the wire. Items are
+// built from the bare permitted types via Into<InputMediaGroupItem>,
+// exercising each From impl through the public entry points (and, for
+// erased, the concrete Vec<InputMediaGroupItem> signature).
+#[cfg(feature = "erased")]
+#[tokio::test]
+async fn send_media_group_all_permitted_types_direct_and_erased() {
+    use teloxide_core::{
+        requests::RequesterExt,
+        types::{
+            ChatId, InputFile, InputMediaAudio, InputMediaDocument, InputMediaGroupItem,
+            InputMediaLivePhoto, InputMediaPhoto, InputMediaVideo,
+        },
+    };
+
+    fn album() -> Vec<InputMediaGroupItem> {
+        vec![
+            InputMediaPhoto::new(InputFile::file_id("photo-id".into())).into(),
+            InputMediaLivePhoto::new(
+                InputFile::file_id("live-video-id".into()),
+                InputFile::file_id("live-photo-id".into()),
+            )
+            .into(),
+            InputMediaVideo::new(InputFile::file_id("video-id".into())).into(),
+            InputMediaAudio::new(InputFile::file_id("audio-id".into())).into(),
+            InputMediaDocument::new(InputFile::file_id("document-id".into())).into(),
+        ]
+    }
+
+    fn media_kinds(raw: &[u8]) -> Value {
+        assert!(request_path(raw).to_ascii_lowercase().ends_with("/sendmediagroup"));
+        let (head, body) = request_head_and_body(raw);
+        let content_type: mime::Mime = head
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find_map(|(name, value)| {
+                name.eq_ignore_ascii_case("content-type").then_some(value.trim())
+            })
+            .expect("Content-Type")
+            .parse()
+            .unwrap();
+        assert_eq!(content_type.essence_str(), "multipart/form-data");
+        let boundary = content_type.get_param(mime::BOUNDARY).expect("multipart boundary");
+        let parts = multipart::raw_parts(body, boundary.as_str());
+        let media_part = parts.iter().find(|p| p.0 == "media").expect("media part");
+        serde_json::from_slice(&media_part.2).expect("media JSON part")
+    }
+
+    let (url, rx, server) = spawn_server(2, false);
+    let bot = bot_at(url);
+    let direct = bot.send_media_group(ChatId(7), album()).await.unwrap();
+    let erased = RequesterExt::erase(bot.clone())
+        .send_media_group(teloxide_core::types::Recipient::from(ChatId(7)), album())
+        .await
+        .unwrap();
+    let raws = [recv_request(&rx), recv_request(&rx)];
+    server.join().unwrap();
+
+    assert_eq!(direct.len(), 5);
+    assert_eq!(direct, erased);
+
+    let medias: Vec<Value> = raws.iter().map(|raw| media_kinds(raw)).collect();
+    assert_eq!(medias[0], medias[1], "direct and erased media JSON must be identical");
+    let media = medias[0].as_array().unwrap();
+    let kinds: Vec<&str> = media.iter().map(|entry| entry["type"].as_str().unwrap()).collect();
+    assert_eq!(kinds, ["photo", "live_photo", "video", "audio", "document"]);
+    assert_eq!(media[0]["media"], "photo-id");
+    assert_eq!(media[1]["media"], "live-video-id");
+    assert_eq!(media[1]["photo"], "live-photo-id");
+    assert_eq!(media[2]["media"], "video-id");
+    assert_eq!(media[3]["media"], "audio-id");
+    assert_eq!(media[4]["media"], "document-id");
 }
 
 #[cfg(feature = "cache_me")]

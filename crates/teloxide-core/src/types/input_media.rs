@@ -1057,4 +1057,57 @@ mod tests {
         let live = InputMedia::LivePhoto(InputMediaLivePhoto::new(m, p));
         assert_eq!(ids(&live), expected);
     }
+
+    #[test]
+    fn variant_tags_match_pinned_ir_defaults() {
+        // Hunt (codegen IR wire differential): every InputMedia
+        // variant must serialize the `type` constant the pinned Bot
+        // API 10.5 IR declares for its element object (Animation ->
+        // "animation", LivePhoto -> "live_photo", ...), and the IR
+        // element set must match the enum's variant set exactly.
+        use crate::types::FileId;
+        let file = || InputFile::file_id(FileId("fixture-file-id".to_owned()));
+        let variants: Vec<(&str, InputMedia)> = vec![
+            ("InputMediaPhoto", InputMedia::Photo(InputMediaPhoto::new(file()))),
+            ("InputMediaVideo", InputMedia::Video(InputMediaVideo::new(file()))),
+            ("InputMediaAnimation", InputMedia::Animation(InputMediaAnimation::new(file()))),
+            ("InputMediaAudio", InputMedia::Audio(InputMediaAudio::new(file()))),
+            ("InputMediaDocument", InputMedia::Document(InputMediaDocument::new(file()))),
+            (
+                "InputMediaLivePhoto",
+                InputMedia::LivePhoto(InputMediaLivePhoto::new(file(), file())),
+            ),
+        ];
+        assert_eq!(variants.len(), 6);
+
+        let ir: serde_json::Value =
+            serde_json::from_str(include_str!("../codegen/bot_api_ir.json")).unwrap();
+        let objects = ir["objects"].as_array().unwrap();
+        let union = objects.iter().find(|o| o["name"] == "InputMedia").expect("InputMedia in IR");
+        let mut expected: std::collections::BTreeMap<&str, &str> =
+            std::collections::BTreeMap::new();
+        for element in union["elements"].as_array().unwrap() {
+            let name = element["name"].as_str().unwrap();
+            let object = objects.iter().find(|o| o["name"] == name).expect("element object in IR");
+            let type_field = object["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "type")
+                .expect("type field in IR element");
+            let default = type_field["type"]["default"].as_str().expect("type default in IR");
+            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+        }
+        assert_eq!(expected.len(), 6, "IR InputMedia element count changed");
+
+        for (element_name, media) in &variants {
+            let value = serde_json::to_value(media).unwrap();
+            let tag = value["type"].as_str().expect("serialized type tag");
+            assert_eq!(
+                Some(tag),
+                expected.get(*element_name).copied(),
+                "InputMedia::{element_name} tag must match pinned IR default"
+            );
+        }
+    }
 }

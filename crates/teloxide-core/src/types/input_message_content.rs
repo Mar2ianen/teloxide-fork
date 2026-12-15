@@ -796,8 +796,8 @@ mod tests {
         ];
         for mut content in cases {
             let before = serde_json::to_value(&content).unwrap();
-            content.copy_into(&mut |_| panic!("unexpected upload while copying"));
-            content.move_into(&mut |_| panic!("unexpected upload while moving"));
+            content.copy_into(false, &mut |_| panic!("unexpected upload while copying"));
+            content.move_into(false, &mut |_| panic!("unexpected upload while moving"));
             assert_eq!(serde_json::to_value(&content).unwrap(), before);
         }
     }
@@ -814,15 +814,15 @@ mod tests {
         let mut wrapped = InputMessageContent::Rich(direct.clone());
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        direct.copy_into(&mut |file| expected.push(file));
-        wrapped.copy_into(&mut |file| actual.push(file));
+        direct.copy_into(false, &mut |file| expected.push(file));
+        wrapped.copy_into(false, &mut |file| actual.push(file));
         assert_eq!(expected.len(), 2);
         assert_eq!(actual, expected);
 
         expected.clear();
         actual.clear();
-        direct.move_into(&mut |file| expected.push(file));
-        wrapped.move_into(&mut |file| actual.push(file));
+        direct.move_into(false, &mut |file| expected.push(file));
+        wrapped.move_into(false, &mut |file| actual.push(file));
         assert_eq!(expected.len(), 2);
         assert_eq!(actual, expected);
         assert_eq!(wrapped, InputMessageContent::Rich(direct));

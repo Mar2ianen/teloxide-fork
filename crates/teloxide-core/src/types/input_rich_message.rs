@@ -931,7 +931,7 @@ mod tests {
             .starts_with("attach://"));
 
         let mut files = Vec::new();
-        message.copy_into(&mut |file| files.push(file));
+        message.copy_into(false, &mut |file| files.push(file));
         assert_eq!(files.len(), 3);
     }
 
@@ -961,12 +961,12 @@ mod tests {
         }
 
         let mut copied = Vec::new();
-        rich_message().copy_into(&mut |file| copied.push(file));
+        rich_message().copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 3, "copy_into must descend into expandable quotes");
 
         let mut message = rich_message();
         let mut moved = Vec::new();
-        message.move_into(&mut |file| moved.push(file));
+        message.move_into(false, &mut |file| moved.push(file));
         assert_eq!(moved.len(), 3, "move_into must descend into expandable quotes");
     }
 
@@ -996,7 +996,7 @@ mod tests {
         let message =
             InputRichMessage::html(r#"<img src="tg://document?id=document">"#).media([media]);
         let mut files = Vec::new();
-        message.copy_into(&mut |file| files.push(file));
+        message.copy_into(false, &mut |file| files.push(file));
         assert_eq!(files.len(), 2);
     }
 

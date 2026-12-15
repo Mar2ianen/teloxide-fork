@@ -312,12 +312,12 @@ mod tests {
         ));
 
         let mut copied = Vec::new();
-        media.copy_into(&mut |file| copied.push(file));
+        media.copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 3);
 
         let mut media = media;
         let mut moved_count = 0;
-        media.move_into(&mut |_| moved_count += 1);
+        media.move_into(false, &mut |_| moved_count += 1);
         assert_eq!(moved_count, 3);
     }
 }

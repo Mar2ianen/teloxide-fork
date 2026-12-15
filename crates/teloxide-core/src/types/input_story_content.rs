@@ -97,12 +97,12 @@ mod tests {
         });
 
         let mut copied = Vec::new();
-        content.copy_into(&mut |file| copied.push(file));
+        content.copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 1);
 
         let mut content = content;
         let mut moved_count = 0;
-        content.move_into(&mut |_| moved_count += 1);
+        content.move_into(false, &mut |_| moved_count += 1);
         assert_eq!(moved_count, 1);
     }
 }

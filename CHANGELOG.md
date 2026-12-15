@@ -53,9 +53,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
+  `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and
+  `InputMediaVoiceNote` now use `u32` instead of `u16`. Convert typed
+  `u16` values with `u32::from`. Existing absent fields stay absent;
+  `InputPaidMediaVideo::duration` remains `Seconds`.
+
+- [**BC**] Drafter rejects active timer settings whose deadlines cannot be
+  represented, with `DraftConfigError::UnrepresentableDeadline`. Valid
+  durations have no fixed 24-hour limit. Very large preview retry delays no
+  longer cause overflow or an early retry, and refresh settings unused by
+  non-expiring backends are not evaluated.
+
 - Drafter terminal retries that cannot happen before the operation deadline
   now report the existing deadline error and finish cleanup, even when the
   server delay cannot be represented.
+
+- In-memory Outbox indexes ready requests and lease expiry, so claims no
+  longer scan retained terminal records. Claim ordering remains unchanged.
 
 - Outbound rejects unrepresentable rate-window durations without replacing
   the active limits. Huge RetryAfter deadlines no longer panic or release the

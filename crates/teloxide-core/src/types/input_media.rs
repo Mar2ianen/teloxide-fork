@@ -411,13 +411,13 @@ input_media_wire! {
         pub show_caption_above_media: bool => bool,
 
         /// Video width.
-        pub width: Option<u16> => Option<u16>,
+        pub width: Option<u32> => Option<u32>,
 
         /// Video height.
-        pub height: Option<u16> => Option<u16>,
+        pub height: Option<u32> => Option<u32>,
 
         /// Video duration.
-        pub duration: Option<u16> => Option<u16>,
+        pub duration: Option<u32> => Option<u32>,
 
         /// Pass `true`, if the uploaded video is suitable for streaming.
         pub supports_streaming: Option<bool> => Option<bool>,
@@ -493,17 +493,34 @@ impl InputMediaVideo {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    /// Set the video width in pixels.
+    ///
+    /// An existing typed `u16` must be widened explicitly:
+    ///
+    /// ```compile_fail,E0308
+    /// use teloxide_core::types::{InputFile, InputMediaVideo};
+    /// let old_width: u16 = 640;
+    /// let video = InputMediaVideo::new(InputFile::file_id("id".into()));
+    /// let _ = video.width(old_width);
+    /// ```
+    ///
+    /// ```
+    /// use teloxide_core::types::{InputFile, InputMediaVideo};
+    /// let old_width: u16 = 640;
+    /// let video = InputMediaVideo::new(InputFile::file_id("id".into()));
+    /// assert_eq!(video.width(u32::from(old_width)).width, Some(640_u32));
+    /// ```
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -560,13 +577,13 @@ input_media_wire! {
         pub show_caption_above_media: bool => bool,
 
         /// Animation width.
-        pub width: Option<u16> => Option<u16>,
+        pub width: Option<u32> => Option<u32>,
 
         /// Animation height.
-        pub height: Option<u16> => Option<u16>,
+        pub height: Option<u32> => Option<u32>,
 
         /// Animation duration.
-        pub duration: Option<u16> => Option<u16>,
+        pub duration: Option<u32> => Option<u32>,
 
         /// Pass `true` if the animation needs to be covered with a spoiler
         /// animation.
@@ -627,17 +644,17 @@ impl InputMediaAnimation {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -684,7 +701,7 @@ input_media_wire! {
         pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>,
 
         /// Duration of the audio in seconds.
-        pub duration: Option<u16> => Option<u16>,
+        pub duration: Option<u32> => Option<u32>,
 
         /// Performer of the audio.
         pub performer: Option<String> => Option<String>,
@@ -739,7 +756,7 @@ impl InputMediaAudio {
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -890,6 +907,21 @@ impl InputMedia {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_wire_helper_preserves_wide_and_missing_dimensions() {
+        let wire: WireInputMediaVideo =
+            serde_json::from_str(r#"{"media":"fixture","width":65536,"duration":4294967295}"#)
+                .unwrap();
+        let video = InputMediaVideo::from(wire);
+        assert_eq!(video.width, Some(65_536_u32));
+        assert_eq!(video.height, None);
+        assert_eq!(video.duration, Some(u32::MAX));
+        let encoded = serde_json::to_value(video).unwrap();
+        assert_eq!(encoded["width"], 65_536_u32);
+        assert_eq!(encoded["duration"], u32::MAX);
+        assert!(encoded.get("height").is_none());
+    }
 
     fn local_file() -> InputFile {
         InputFile::memory(vec![1_u8])

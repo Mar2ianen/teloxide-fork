@@ -708,9 +708,9 @@
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [
@@ -721,7 +721,8 @@
         ],
         "wire": [],
         "formal": []
-      }
+      },
+      "integration_pull_request": 785
     },
     {
       "id": "BC-021-19",
@@ -817,9 +818,9 @@
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
@@ -833,7 +834,8 @@
           "crates/teloxide-core/lean/Spec/OutboundScheduler.lean",
           "verification/utf16/expected-lean-axioms.toml"
         ]
-      }
+      },
+      "integration_pull_request": 785
     },
     {
       "id": "BC-021-22",
@@ -859,9 +861,9 @@
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "candidate",
-      "verification_status": "hosted_pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4",
       "evidence": {
         "compile_fail": [
           "crates/teloxide-core/src/outbound/outbox.rs"
@@ -874,7 +876,8 @@
         ],
         "wire": [],
         "formal": []
-      }
+      },
+      "integration_pull_request": 785
     },
     {
       "id": "BC-021-23",
@@ -892,7 +895,7 @@
       "compile_detection": "no",
       "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
       "migration": "Keep representable configs; document only meaningful rejection or fallback behavior.",
-      "constraints": "Distinguish gaps from existing fixes; prove liveness and cover pending cancellation. Terminal RetryAfter bound exercised; preview and configuration arithmetic remain separate.",
+      "constraints": "Distinguish gaps from existing fixes; prove liveness and cover pending cancellation. Terminal RetryAfter bound exercised; preview and configuration arithmetic remain separate. The terminal slice landed in #785 (f978b65); this is not full verification of entry 23.",
       "format_compatibility": {
         "json": "pending_verification",
         "ron": "pending_verification",

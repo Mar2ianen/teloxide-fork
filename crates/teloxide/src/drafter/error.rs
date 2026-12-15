@@ -32,9 +32,42 @@ impl fmt::Display for DraftPushError {
 impl std::error::Error for DraftPushError {}
 
 /// Errors found before a worker is spawned.
+///
+/// Exhaustive matches must handle an active timer horizon that the clock cannot
+/// represent, without treating it as a zero duration or a protocol TTL limit.
+///
+/// ```compile_fail,E0004
+/// use teloxide::drafter::DraftConfigError;
+/// fn field(error: DraftConfigError) -> Option<&'static str> {
+///     match error {
+///         DraftConfigError::ZeroDuration(field) => Some(field),
+///         DraftConfigError::RetryRange | DraftConfigError::RequestTimeoutNotBelowRefresh
+///         | DraftConfigError::RefreshIntervalTooLong => None,
+///     }
+/// }
+/// ```
+///
+/// ```
+/// use teloxide::drafter::DraftConfigError;
+/// fn field(error: DraftConfigError) -> Option<&'static str> {
+///     match error {
+///         DraftConfigError::ZeroDuration(field)
+///         | DraftConfigError::UnrepresentableDeadline(field) => Some(field),
+///         DraftConfigError::RetryRange
+///         | DraftConfigError::RequestTimeoutNotBelowRefresh
+///         | DraftConfigError::RefreshIntervalTooLong => None,
+///     }
+/// }
+/// assert_eq!(
+///     field(DraftConfigError::UnrepresentableDeadline("request_timeout")),
+///     Some("request_timeout")
+/// );
+/// ```
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DraftConfigError {
     ZeroDuration(&'static str),
+    /// An active timer deadline cannot be represented on this clock.
+    UnrepresentableDeadline(&'static str),
     RetryRange,
     RequestTimeoutNotBelowRefresh,
     RefreshIntervalTooLong,
@@ -44,6 +77,9 @@ impl fmt::Display for DraftConfigError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::ZeroDuration(name) => write!(f, "{name} must be greater than zero"),
+            Self::UnrepresentableDeadline(name) => {
+                write!(f, "{name} cannot be represented as a timer deadline")
+            }
             Self::RetryRange => f.write_str("retry_initial must not exceed retry_max"),
             Self::RequestTimeoutNotBelowRefresh => {
                 f.write_str("request_timeout must be below refresh_interval for expiring backends")

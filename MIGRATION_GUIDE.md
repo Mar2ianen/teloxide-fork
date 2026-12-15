@@ -10,6 +10,20 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — request media dimensions and durations
+
+The affected fields and builder setters now use `u32` rather than `u16`.
+For a typed `u16`, replace `video.width(old_width)` with
+`video.width(u32::from(old_width))`. For fields, use
+`video.width = old_optional_width.map(u32::from)`.
+
+This applies to width, height and duration on `InputMediaVideo` and
+`InputMediaAnimation`, duration on `InputMediaAudio` and
+`InputMediaVoiceNote`, and width and height on `InputPaidMediaVideo`.
+Paid video duration remains `Seconds`. Values in the old range still
+serialize as the same integers. Widening the Rust type does not promise
+Telegram accepts every dimension or duration.
+
 ### teloxide-core — webhook update tags are response-specific
 
 `WebhookInfo.allowed_updates` now holds `Option<Vec<ReportedUpdate>>`.
@@ -387,6 +401,16 @@ update leaves the previous limits active. The enum is already non-exhaustive;
 keep a wildcard arm if you match individual errors. Very large RetryAfter
 values fail closed at the representable horizon. Intermediate timer wake-ups
 recheck the deadline; they do not let traffic through early.
+
+#### Drafter timer configuration
+
+A coalescing interval, minimum update interval, request timeout, or terminal
+timeout that cannot be represented as an active timer deadline now fails before
+worker creation with
+`DraftStartError::InvalidConfig(DraftConfigError::UnrepresentableDeadline(field))`.
+Add an arm for `UnrepresentableDeadline` when matching `DraftConfigError`
+exhaustively. There is no new fixed duration cap. Unused refresh durations
+are ignored and preview retry delays are measured by elapsed time.
 
 #### Outbox timing errors
 

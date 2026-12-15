@@ -167,10 +167,10 @@ pub struct InputPaidMediaVideo {
     pub start_timestamp: Option<Seconds>,
 
     /// Video width.
-    pub width: Option<u16>,
+    pub width: Option<u32>,
 
     /// Video height.
-    pub height: Option<u16>,
+    pub height: Option<u32>,
 
     /// Video duration in seconds.
     pub duration: Option<Seconds>,
@@ -213,12 +213,12 @@ impl InputPaidMediaVideo {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }

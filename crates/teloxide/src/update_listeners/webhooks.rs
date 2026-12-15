@@ -172,12 +172,13 @@ where
 /// Generates a random string consisting of 32 characters (`a-z`, `A-Z`, `0-9`,
 /// `_` and `-`).
 fn gen_secret_token() -> String {
-    use rand::{distr::Uniform, Rng};
+    use rand::distr::{Distribution, Uniform};
     const CHARSET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
     const SECRET_LENGTH: usize = 32;
 
-    let random = rand::rng()
-        .sample_iter(Uniform::new(0, CHARSET.len()).unwrap())
+    let random = Uniform::new(0, CHARSET.len())
+        .unwrap()
+        .sample_iter(rand::rng())
         .map(|idx| CHARSET[idx] as char)
         .take(SECRET_LENGTH);
 
@@ -215,4 +216,16 @@ fn check_secret(bytes: &[u8]) -> Result<&[u8], &'static str> {
 /// [rfc#3216]: https://github.com/rust-lang/rfcs/pull/3216
 fn tuple_first_mut<A, B>(tuple: &mut (A, B)) -> &mut A {
     &mut tuple.0
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn generated_secret_keeps_bot_api_alphabet_and_length() {
+        for _ in 0..32 {
+            let token = super::gen_secret_token();
+            assert_eq!(token.len(), 32);
+            assert!(token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')));
+        }
+    }
 }

@@ -4309,6 +4309,7 @@ dependencies = [
  "futures",
  "jiff 0.2.46",
  "log",
+ "loom",
  "pin-project",
  "pretty_env_logger",
  "rand 0.10.5",

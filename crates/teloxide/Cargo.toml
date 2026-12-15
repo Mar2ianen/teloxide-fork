@@ -31,6 +31,10 @@ outbound = []
 # Opt-in injection of replied-to messages under a distinct dependency type.
 typed-reply-filter = []
 
+# (No `loom` cargo feature: the pilot is gated by the custom cfg
+# `teloxide_loom_pilot` instead, passed only for the single filtered
+# test invocation — see shutdown_token.rs.)
+
 # Optional runtime layers that are useful to applications but are not part of
 # the core Telegram transport.
 drafter = ["tokio/sync", "tokio/time", "tokio/macros"]
@@ -162,6 +166,10 @@ tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
 tokio = { version = "1.39", features = ["fs", "rt"] }
 
 [dev-dependencies]
+# Loom pilot (#379): test-only modeled mutex; gate is the custom cfg
+# `teloxide_loom_pilot` (see shutdown_token.rs), so production builds
+# never link it.
+loom = "0.7"
 # Serializer/sqlx crates moved to teloxide-storage; tests still use them directly.
 serde_cbor = "0.11"
 sqlx = { version = "0.9", default-features = false, features = ["sqlite", "postgres", "runtime-tokio", "tls-native-tls"] }
@@ -220,6 +228,7 @@ required-features = [
 unexpected_cfgs = { level = "warn", check-cfg = [
     'cfg(CI_POSTGRES)',
     'cfg(CI_REDIS)',
+    'cfg(teloxide_loom_pilot)',
 ] }
 
 [[example]]

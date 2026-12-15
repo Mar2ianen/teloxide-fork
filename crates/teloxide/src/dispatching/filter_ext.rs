@@ -61,7 +61,7 @@ mod private {
 // FIXME: rewrite this macro to allow the usage of functions returning small
 // values without borrowing
 macro_rules! define_message_ext {
-    ($(($func:ident, $fn_name:path) ,)* $( $(#[$w_attr:meta])* wrapped ($w_func:ident, $w_fn_name:path, $wrap:ident, $w_doc:expr) ,)*) => {
+    ($(($func:ident, $fn_name:path) ,)* $(consuming ($c_func:ident, $c_fn_name:path) ,)* $( $(#[$w_attr:meta])* wrapped ($w_func:ident, $w_fn_name:path, $wrap:ident, $w_doc:expr) ,)*) => {
         define_ext! {
             MessageFilterExt, Message =>
             $((
@@ -69,9 +69,14 @@ macro_rules! define_message_ext {
                 (|x| $fn_name(&x).map(ToOwned::to_owned)),
                 concat!("Applies the [`", stringify!($fn_name), "`] filter.")
             ),)*
+            $((
+                $c_func,
+                (|x| $c_fn_name(x)),
+                concat!("Applies the [`", stringify!($c_fn_name), "`] filter.")
+            ),)*
             $($(#[$w_attr])* (
                 $w_func,
-                (|x| $w_fn_name(&x).cloned().map($wrap)),
+                (|x| $w_fn_name(x).map($wrap)),
                 $w_doc
             ),)*
         }
@@ -105,7 +110,6 @@ define_message_ext! {
     (filter_migration_from, Message::migrate_from_chat_id),
     (filter_migration_to, Message::migrate_to_chat_id),
     (filter_forward_origin, Message::forward_origin),
-    (filter_reply_to_message, Message::reply_to_message),
     (filter_reply_to_story, Message::reply_to_story),
     // Rest variants of a MessageKind
     (filter_new_chat_members, Message::new_chat_members),
@@ -159,10 +163,14 @@ define_message_ext! {
     (filter_video_chat_ended, Message::video_chat_ended),
     (filter_video_chat_participants_invited, Message::video_chat_participants_invited),
     (filter_web_app_data, Message::web_app_data),
+    // Consuming projection: the filter receives an owned clone from
+    // dependency injection, so moving the reply out avoids a second
+    // deep clone of the nested message (#405 measurements).
+    consuming (filter_reply_to_message, Message::into_reply_to_message),
     #[cfg(feature = "typed-reply-filter")]
     wrapped (
         filter_reply_to_message_typed,
-        Message::reply_to_message,
+        Message::into_reply_to_message,
         ReplyToMessage,
         "Filters `Message`s that reply to another message and injects the replied message as \
          [`ReplyToMessage`], keeping the original message under `Message`."

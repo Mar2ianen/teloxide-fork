@@ -315,6 +315,53 @@ fn run_cases(
 }
 
 #[test]
+fn tdlib_markdown_underscore_delimiters_keep_text_and_entity_ranges() {
+    let mut batch = Batch::new(Format::MarkdownV2);
+    let text = "🦀_é中";
+    let len = text.encode_utf16().count();
+    let outer = [
+        Kind::Bold,
+        Kind::Strikethrough,
+        Kind::Spoiler,
+        Kind::TextLink { url: "https://example.com/".parse().unwrap() },
+    ];
+    for (first, second) in [
+        (Kind::Italic, Kind::Underline),
+        (Kind::Underline, Kind::Italic),
+        (Kind::Italic, Kind::Italic),
+    ] {
+        for ((start_a, len_a), (start_b, len_b)) in [
+            ((0, 3), (3, 2)),         // adjacent, same boundary
+            ((2, 1), (3, 2)),         // adjacent after a surrogate pair
+            ((0, len), (2, len - 2)), // nested with shared right edge
+            ((0, len), (0, 3)),       // nested with shared left edge
+            ((0, len), (0, len)),     // exact shared edges
+        ] {
+            let adjacent = start_a + len_a == start_b;
+            if first == second && !adjacent {
+                continue;
+            }
+            let a = MessageEntity::new(first.clone(), start_a, len_a);
+            let b = MessageEntity::new(second.clone(), start_b, len_b);
+            for enclosing in std::iter::once(None).chain(outer.iter().cloned().map(Some)) {
+                for (a, b) in [(a.clone(), b.clone()), (b.clone(), a.clone())] {
+                    let mut entities = Vec::new();
+                    if let Some(kind) = enclosing.clone() {
+                        entities.push(MessageEntity::new(kind, 0, len));
+                    }
+                    entities.extend([a, b]);
+                    assert_roundtrip(
+                        &mut batch,
+                        &FormattedText { text: text.to_owned(), entities },
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn tdlib_renderer_roundtrip_html() {
     run_cases(Format::Html, 128, 0x5444_4c49_4245_4e54, html_case());
 }

@@ -285,7 +285,7 @@ impl<'a> Renderer<'a> {
     ///
     /// If there are no tags, escape the text without computing UTF-16 offsets.
     #[must_use]
-    fn format(&self, writer: &TagWriter) -> String {
+    fn format<const MARKDOWN: bool>(&self, writer: &TagWriter) -> String {
         if self.tags.is_empty() {
             return (writer.escape_text_fn)(self.text);
         }
@@ -294,6 +294,20 @@ impl<'a> Renderer<'a> {
             String::with_capacity(self.text.len() + writer.get_extra_size_for_tags(&self.tags));
         let mut tags = self.tags.iter();
         let mut current_tag = tags.next();
+        let mut previous_underscore = false;
+        let write_tag = |tag: &Tag, buffer: &mut String, previous_underscore: &mut bool| {
+            if MARKDOWN {
+                let underscore = matches!(tag.kind, Kind::Italic | Kind::Underline);
+                if underscore && *previous_underscore {
+                    // TDLib greedily reads "__". An empty link separates
+                    // adjacent delimiters without visible text or a span,
+                    // including inside bold, spoiler or link labels.
+                    buffer.push_str("[]()");
+                }
+                *previous_underscore = underscore;
+            }
+            (writer.write_tag_fn)(tag, buffer);
+        };
 
         let mut prev_point = None;
 
@@ -301,7 +315,7 @@ impl<'a> Renderer<'a> {
             loop {
                 match current_tag {
                     Some(tag) if tag.offset == idx => {
-                        (writer.write_tag_fn)(tag, &mut buffer);
+                        write_tag(tag, &mut buffer, &mut previous_underscore);
                         current_tag = tags.next();
                     }
                     _ => break,
@@ -325,10 +339,11 @@ impl<'a> Renderer<'a> {
             };
 
             (writer.write_char_fn)(ch, &mut buffer);
+            previous_underscore = false;
         }
 
         for tag in current_tag.into_iter().chain(tags) {
-            (writer.write_tag_fn)(tag, &mut buffer);
+            write_tag(tag, &mut buffer, &mut previous_underscore);
         }
 
         buffer
@@ -338,14 +353,14 @@ impl<'a> Renderer<'a> {
     #[must_use]
     #[inline]
     pub fn as_html(&self) -> String {
-        self.format(&html::HTML)
+        self.format::<false>(&html::HTML)
     }
 
     /// Renders and returns the text as a **MarkdownV2-formatted** string.
     #[must_use]
     #[inline]
     pub fn as_markdown(&self) -> String {
-        self.format(&markdown::MARKDOWN)
+        self.format::<true>(&markdown::MARKDOWN)
     }
 }
 
@@ -384,7 +399,7 @@ mod test {
         let render = Renderer::new(text, &entities);
 
         assert_eq!(render.as_html(), "<b>Bold</b> <i>italic</i> <u>&lt;underline</u>_");
-        assert_eq!(render.as_markdown(), "*Bold* _\ritalic_\r __\r<underline__\r\\_");
+        assert_eq!(render.as_markdown(), "*Bold* _italic_ __<underline__\\_");
     }
 
     #[test]
@@ -442,7 +457,7 @@ mod test {
         let render = Renderer::new(text, &entities);
 
         assert_eq!(render.as_html(), "Some <b>bold <i>both</b> italics</i>");
-        assert_eq!(render.as_markdown(), "Some *bold _\rboth* italics_\r");
+        assert_eq!(render.as_markdown(), "Some *bold _both* italics_");
     }
 
     #[test]
@@ -490,7 +505,7 @@ mod test {
         );
         assert_eq!(
             render.as_markdown(),
-            "*Hi* _\rhow_\r __\rare__\r ~you~?\n*n**__\r~este~__\rd* [entities](https://t.me/) \
+            "*Hi* _how_ __are__ ~you~?\n*n**__~este~__d* [entities](https://t.me/) \
              [are](tg://user?id=1234567) `cool`\n**>Im in a Blockquote\\!\n**>Im in a multiline \
              Blockquote\\!\n>\n>Im in a multiline Blockquote\\!\n**>Im in an expandable \
              Blockquote\\!||\n**>Im in an expandable multiline Blockquote\\!\n>\n>Im in an \

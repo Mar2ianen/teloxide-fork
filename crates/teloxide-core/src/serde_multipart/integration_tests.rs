@@ -168,7 +168,7 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
     let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
 
-    let expected_header = format!("filename=\"a\\\"b;ё🦀.txt\"");
+    let expected_header = "filename=\"a\\\"b;ё🦀.txt\"";
     let header_occurrences =
         body.windows(expected_header.len()).filter(|w| *w == expected_header.as_bytes()).count();
     assert_eq!(

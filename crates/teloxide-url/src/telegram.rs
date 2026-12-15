@@ -1281,7 +1281,9 @@ mod tests {
         assert!(resolve_post_url("durov", 1, Some(0), None).is_none());
         assert!(resolve_post_url("durov", 1, None, Some(-2)).is_none());
         assert_eq!(
-            parse_telegram_link(privatepost_url(1932061163, 42, Some(3), Some(7)).unwrap().as_str()),
+            parse_telegram_link(
+                privatepost_url(1932061163, 42, Some(3), Some(7)).unwrap().as_str()
+            ),
             Some(TelegramLink::Message {
                 peer: TelegramPeer::ChatId(-1_001_932_061_163),
                 message_id: 42,
@@ -1305,14 +1307,19 @@ mod tests {
         );
         assert!(share_url("").is_none());
         assert!(share_url(&"x".repeat(crate::MAX_URL_BYTES + 1)).is_none());
-        assert_eq!(time_url(1_647_531_900, "wDT").unwrap().as_str(), "tg://time?unix=1647531900&format=wDT");
+        assert_eq!(
+            time_url(1_647_531_900, "wDT").unwrap().as_str(),
+            "tg://time?unix=1647531900&format=wDT"
+        );
         assert!(time_url(0, "wDT").is_none());
         assert!(time_url(-5, "wDT").is_none());
         assert!(time_url(5, "").is_none());
         assert!(time_url(5, &"f".repeat(129)).is_none());
         // Bot-start variant branches.
         assert_eq!(
-            parse_telegram_link(bot_start_url("some_bot", &BotStartKind::StartGroup, "", None).unwrap().as_str()),
+            parse_telegram_link(
+                bot_start_url("some_bot", &BotStartKind::StartGroup, "", None).unwrap().as_str()
+            ),
             Some(TelegramLink::BotStart {
                 username: "some_bot".into(),
                 kind: BotStartKind::StartGroup,
@@ -1321,14 +1328,20 @@ mod tests {
             })
         );
         assert!(matches!(
-            parse_telegram_link(bot_start_url("some_bot", &BotStartKind::StartChannel, "chan", None).unwrap().as_str()),
+            parse_telegram_link(
+                bot_start_url("some_bot", &BotStartKind::StartChannel, "chan", None)
+                    .unwrap()
+                    .as_str()
+            ),
             Some(TelegramLink::BotStart { kind: BotStartKind::StartChannel, .. })
         ));
         assert!(bot_start_url("some_bot", &BotStartKind::Start, "ok", Some("shopapp")).is_none());
         assert!(bot_start_url("some_bot", &BotStartKind::StartApp, "ok", Some("ab")).is_none());
         assert!(bot_start_url("some_bot", &BotStartKind::StartApp, "", None).is_none());
         assert!(bot_start_url("some_bot", &BotStartKind::Start, &"p".repeat(65), None).is_none());
-        assert!(bot_start_url("some_bot", &BotStartKind::StartGroup, "ok", Some("shopapp")).is_none());
+        assert!(
+            bot_start_url("some_bot", &BotStartKind::StartGroup, "ok", Some("shopapp")).is_none()
+        );
         // DM openmessage has no t.me form: normalize falls back to the
         // WHATWG-normalized original spelling.
         assert_eq!(
@@ -1337,7 +1350,10 @@ mod tests {
         );
         // Reserved/other normalization is idempotent on the original.
         let reserved = "https://t.me/login?token=abc#frag";
-        assert_eq!(normalize_telegram_url(reserved).as_deref(), Some("https://t.me/login?token=abc"));
+        assert_eq!(
+            normalize_telegram_url(reserved).as_deref(),
+            Some("https://t.me/login?token=abc")
+        );
     }
 
     #[test]
@@ -1361,7 +1377,8 @@ mod tests {
         assert!(parse_url("ftp://example.org").is_none());
         assert!(parse_url("example.org/a b").is_none());
         assert!(parse_url("").is_none());
-        assert!(parse_url(&format!("https://example.org/{}", "a".repeat(crate::MAX_URL_BYTES))).is_none());
+        assert!(parse_url(&format!("https://example.org/{}", "a".repeat(crate::MAX_URL_BYTES)))
+            .is_none());
         assert!(parse_url("mailto:a@b.com").is_none());
         assert!(parse_url("tg://user?id=1").is_some());
         assert!(crate::parse_whatwg_url("ftp://example.org").is_ok());

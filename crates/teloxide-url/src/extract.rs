@@ -103,9 +103,7 @@ pub fn parse_url(raw: &str) -> Option<Url> {
         let prefix = &raw[..colon];
         let rest = &raw[colon + 1..];
         let scheme_shaped = prefix.as_bytes()[0].is_ascii_alphabetic()
-            && prefix
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
+            && prefix.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'-' | b'.'));
         let port_like = rest.as_bytes().first().is_some_and(|b| b.is_ascii_digit());
         let allowed = prefix.eq_ignore_ascii_case("http")
             || prefix.eq_ignore_ascii_case("https")

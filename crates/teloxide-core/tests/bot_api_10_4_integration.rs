@@ -414,7 +414,7 @@ fn unique_gift_theme_and_external_widget_reply_decode() {
     repainted["gift"]["model"]["sticker"]["needs_repainting"] = json!(true);
     let _: ChatShareTheme = round_trip(repainted);
     let reply:ExternalReplyInfo=serde_json::from_value(json!({"origin":{"type":"user","date":0,"sender_user":{"id":7,"is_bot":false,"first_name":"User"}},"widget":{"html":"<p>Widget</p>"}})).unwrap();
-    assert!(matches!(reply.kind, ExternalReplyInfoKind::Widget(_)));
+    assert!(matches!(reply.kind, Some(ExternalReplyInfoKind::Widget(_))));
 }
 
 // Exercise the generated Payload::validate hooks, not just the common

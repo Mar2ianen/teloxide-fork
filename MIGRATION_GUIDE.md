@@ -10,6 +10,18 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — external reply content
+
+`ExternalReplyInfo::kind` is now `Option<ExternalReplyInfoKind>`. Match
+`Some(kind)` when the reply contains recognized content, and handle `None`
+for metadata-only or otherwise unrecognized replies. Additional top-level
+fields, if present, are accessible through `reply.api_kwargs.as_map()` and
+survive serialization as JSON values. For new struct literals use
+`api_kwargs: Default::default()`. An invalid recognized field returns a
+decode error; it is not treated as absent content. Legacy venue/location
+and animation/document pairs are accepted only when the companion matches
+the specific object, and serialization emits the specific object only.
+
 ### teloxide-core — request media dimensions and durations
 
 The affected fields and builder setters now use `u32` rather than `u16`.

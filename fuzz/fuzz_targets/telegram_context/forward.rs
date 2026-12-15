@@ -119,7 +119,7 @@ pub(super) fn check(data: &[u8]) {
         };
         assert_eq!(date.timestamp(), reply_date);
         assert_eq!(sender_user_name, &reply_sender);
-        assert!(matches!(&reply.kind, ExternalReplyInfoKind::Dice(value) if value.value == dice));
+        assert!(matches!(reply.kind.as_ref(), Some(ExternalReplyInfoKind::Dice(value)) if value.value == dice));
     } else {
         assert!(message.external_reply().is_none());
     }

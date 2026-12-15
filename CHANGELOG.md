@@ -206,6 +206,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- [**BC**] External replies without a recognized content field now decode.
+  `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
+  fields are preserved separately.
+
 - Release admitted shutdown waiters if the dispatch future is cancelled,
   without reporting that the workers drained (#208).
 - Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.

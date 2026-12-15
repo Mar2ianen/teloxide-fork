@@ -32,6 +32,11 @@ the identifier with `next_value::<UpdateId>()`, so the marker-shaped object is
 rejected in both the ordinary and `arbitrary_precision` configurations; the
 decoder does not parse or special-case private marker strings.
 
+The external-reply decoder also reads a top-level `message_id` as a typed
+identifier. Extra reply fields are separately preserved with public
+`serde_json::Value` semantics; a prior conversion to `Value` cannot recover
+the original shape of the identifier.
+
 This guarantee applies to the original JSON text, including polling responses.
 An already-normalized `serde_json::Value` cannot recover the original wire
 shape: with `arbitrary_precision`, `serde_json` normalizes

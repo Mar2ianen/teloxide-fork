@@ -2746,6 +2746,52 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn preview_retry_after_honors_full_finite_delay_across_checkpoints() {
+        let attempts = Arc::new(Mutex::new(0));
+        let abort_calls = Arc::new(Mutex::new(0));
+        let checkpoint = Duration::from_secs(24 * 60 * 60);
+        let retry_after = checkpoint + Duration::from_secs(12 * 60 * 60);
+        let backend = AlwaysRetryAfterBackend {
+            retry_after,
+            preview_attempts: Some(Arc::clone(&attempts)),
+            commit_attempts: Arc::new(Mutex::new(0)),
+            finish_attempts: Arc::new(Mutex::new(0)),
+            abort_calls: Arc::clone(&abort_calls),
+        };
+        let (drafter, sink) =
+            Drafter::snapshots(backend, NoopLimiter, DraftConfig::default()).unwrap();
+        sink.push("preview".to_owned()).unwrap();
+        tokio::time::advance(Duration::from_millis(100)).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(*attempts.lock().unwrap(), 1);
+
+        // A daily wake checks the remaining delay; it must not admit a
+        // new attempt. The one full interval after rejection still applies.
+        tokio::time::advance(checkpoint).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(*attempts.lock().unwrap(), 1);
+
+        let one_ms = Duration::from_millis(1);
+        tokio::time::advance(retry_after - checkpoint - one_ms).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(*attempts.lock().unwrap(), 1);
+        tokio::time::advance(one_ms).await;
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(*attempts.lock().unwrap(), 2);
+
+        tokio::time::timeout(Duration::from_secs(1), drafter.abort()).await.unwrap().unwrap();
+        assert_eq!(*abort_calls.lock().unwrap(), 1);
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn overflowing_preview_retry_stays_pending_and_can_be_aborted() {
         let attempts = Arc::new(Mutex::new(0));
         let abort_calls = Arc::new(Mutex::new(0));

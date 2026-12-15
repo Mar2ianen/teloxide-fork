@@ -122,20 +122,18 @@ fn marker_shaped_message_id_is_rejected_before_value_buffering() {
 }
 
 #[test]
-fn unknown_singleton_marker_extension_keeps_value_semantics() {
+fn unknown_singleton_number_marker_extension_keeps_its_object_shape() {
     let fields = r#","future_object":{"$serde_json::private::Number":"123.5"}"#;
     let wire = format!("{{{ORIGIN}{fields}}}");
     let reply: ExternalReplyInfo = serde_json::from_str(&wire).unwrap();
-    let expected: Value =
-        serde_json::from_str(r#"{"future_object":{"$serde_json::private::Number":"123.5"}}"#)
-            .expect("parse the extension on its own");
-
-    // Unknown extensions are not typed fields. Their representation matches
-    // serde_json's public `Value` semantics in both feature configurations;
-    // the typed `message_id` path above is what guards wire discriminators.
-    assert_eq!(reply.api_kwargs.as_map()["future_object"], expected["future_object"]);
+    let expected = Value::Object(
+        [("$serde_json::private::Number".to_owned(), Value::String("123.5".to_owned()))]
+            .into_iter()
+            .collect(),
+    );
+    assert_eq!(reply.api_kwargs.as_map()["future_object"], expected);
     let roundtrip = serde_json::to_value(&reply).unwrap();
-    assert_eq!(roundtrip["future_object"], expected["future_object"]);
+    assert_eq!(roundtrip["future_object"], expected);
 }
 
 #[test]

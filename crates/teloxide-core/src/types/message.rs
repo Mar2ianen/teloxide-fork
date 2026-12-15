@@ -293,6 +293,20 @@ impl<'de> Deserialize<'de> for MessageKind {
     where
         D: Deserializer<'de>,
     {
+        // Deserializing nested variants through an owned JSON value can
+        // use much more stack than the original wire depth suggests.
+        // Leave the wire contract unchanged; grow before each conversion.
+        stacker::maybe_grow(1024 * 1024, 4 * 1024 * 1024, || {
+            Self::deserialize_with_stack(deserializer)
+        })
+    }
+}
+
+impl MessageKind {
+    fn deserialize_with_stack<'de, D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
         let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
         let selected = classify_message_content(&value).map_err(de::Error::custom)?;
         let selected_field = selected.and_then(message_discriminator_field);

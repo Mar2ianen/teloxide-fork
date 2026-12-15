@@ -1,5 +1,6 @@
 //! Local round trip through Cloudflare's SQLite-backed Durable Object API.
-//! This is not D1 or SQLx; only a fixture receipt, not a generic dialogue store.
+//! This is not D1 or SQLx; only a fixture receipt, not a generic dialogue
+//! store.
 use serde::{Deserialize, Serialize};
 use worker::{durable_object, DurableObject, Env, Method, Request, Response, Result, State};
 
@@ -61,16 +62,14 @@ impl DurableObject for SqliteProbe {
 }
 
 pub async fn exercise(req: Request, env: Env) -> Result<Response> {
-    env.durable_object("PROBE_SQLITE")?
-        .get_by_name("roundtrip")?
-        .fetch_with_request(req)
-        .await
+    env.durable_object("PROBE_SQLITE")?.get_by_name("roundtrip")?.fetch_with_request(req).await
 }
 
 /// Persist the success marker for the actual Bot fixture in a separate object.
 pub async fn store_fixture_receipt(env: &Env) -> Result<u32> {
     let request = Request::new("https://telorite-probe.invalid/receipt", Method::Post)?;
-    let mut response = env.durable_object("PROBE_SQLITE")?
+    let mut response = env
+        .durable_object("PROBE_SQLITE")?
         .get_by_name("actual-bot-fixture")?
         .fetch_with_request(request)
         .await?;

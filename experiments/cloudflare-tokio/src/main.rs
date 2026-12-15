@@ -1,6 +1,8 @@
 //! Runtime and routing control, not a Telegram SDK or a production webhook.
-mod lease_probe;
 mod bot_probe;
+mod lease_probe;
+
+use teloxide::dptree;
 mod durable_storage_contract;
 mod fetch_probe;
 mod runtime;

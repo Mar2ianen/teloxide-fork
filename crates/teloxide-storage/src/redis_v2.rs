@@ -510,4 +510,42 @@ mod tests {
         assert!(!storage.renew(&first, Duration::from_secs(5)).await.unwrap());
         assert!(storage.release(&second).await.unwrap());
     }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_lease_release_semantics_match_sql_family() {
+        // Hunt D1/D2/D3 live twins (CI-executed; compile-verified
+        // locally): first fencing token is 1 like every backend,
+        // double-release of an unfenced token stays true while a
+        // fenced-out stale release is false, and a forged
+        // fencing-0 lease can never release a never-acquired key
+        // (LUA_RELEASE must require an existing fencing field).
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let scope = unique_scope("lease-release");
+        let lease_key = key(&scope, "job-1");
+
+        let forged = Lease::from_parts(
+            lease_key.clone(),
+            0,
+            std::time::Instant::now() + Duration::from_secs(30),
+        );
+        assert!(
+            !storage.release(&forged).await.unwrap(),
+            "forged fencing-0 lease must not release a never-acquired key"
+        );
+
+        let first =
+            storage.acquire(lease_key.clone(), Duration::from_secs(30)).await.unwrap().unwrap();
+        assert_eq!(first.fencing_token(), 1, "first fencing token must be 1");
+        assert!(storage.release(&first).await.unwrap());
+        assert!(storage.release(&first).await.unwrap(), "double-release stays true (D1)");
+
+        let second =
+            storage.acquire(lease_key.clone(), Duration::from_secs(30)).await.unwrap().unwrap();
+        assert!(second.fencing_token() > first.fencing_token());
+        assert!(!storage.release(&first).await.unwrap(), "stale release after reacquire");
+        assert!(!storage.renew(&first, Duration::from_secs(30)).await.unwrap());
+        assert!(storage.release(&second).await.unwrap());
+        assert!(storage.release(&second).await.unwrap());
+    }
 }

@@ -33,111 +33,14 @@ the seeded driver cannot reach it cold. The added white-box pin
 simulates the lost backlink between push and Blocked evaluation
 and kills the mutant; the branch is retained as documented
 defense-in-depth.
+Uncovered invariant classes (not mutated in this batch): fairness/
+ordering policy (priority comparison mutants), liveness/deadline
+computation (`next_deadline`, promotion thresholds), and budget
+conservation (consume/refund exactly-once, `set_limits` carry-over
+of window events). M6/M8 are killed only by the randomized driver
+(no deterministic pin); M10 only by the white-box stale counter.
 
-Raw data:
-
-```json
-[
- {
-  "mutant": "M1-promote-clear",
-  "cls": "BACK-FWD",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::expired_reservation_promotion_clears_lane_successor_backlink"
-  ]
- },
- {
-  "mutant": "M2-grant-guard",
-  "cls": "BACK-FWD",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::grant_transfer_skips_successor_when_forward_reservation_gone"
-  ]
- },
- {
-  "mutant": "M3-carrier-restore",
-  "cls": "FWD-BACK",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::lane_key_reuse_restores_reservation_carrier_backlink",
-   "outbound::scheduler::tests::randomized_ownership_invariants_wide_alphabet"
-  ]
- },
- {
-  "mutant": "M4-setlimits-wholesale-clear",
-  "cls": "BACK-FWD",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::set_limits_clears_recompute_candidate_owner_backlink"
-  ]
- },
- {
-  "mutant": "M5-blocked-restore-backlink",
-  "cls": "FWD-BACK",
-  "status": "SURVIVED",
-  "killed_by": []
- },
- {
-  "mutant": "M6-displaced-owner-clear",
-  "cls": "BACK-FWD",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::randomized_ownership_invariants_wide_alphabet"
-  ]
- },
- {
-  "mutant": "M7-parked-in-set",
-  "cls": "PARKED",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::reserved_candidate_parks_in_blocking_window_not_its_own_reservation",
-   "outbound::scheduler::tests::randomized_ownership_invariants_wide_alphabet",
-   "outbound::scheduler::tests::bounded_safety_liveness_full_alphabet",
-   "outbound::scheduler::tests::hot_latest_wins_under_reservation_keeps_parked_queue_bounded"
-  ]
- },
- {
-  "mutant": "M8-parked-in-clear-on-promote",
-  "cls": "PARKED",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::randomized_ownership_invariants_wide_alphabet"
-  ]
- },
- {
-  "mutant": "M9-queue-dedup",
-  "cls": "DEDUP",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::enqueue_to_parked_lane_does_not_duplicate_queue_entry",
-   "outbound::scheduler::tests::randomized_ownership_invariants_wide_alphabet"
-  ]
- },
- {
-  "mutant": "M10-lane-stale-increment",
-  "cls": "STALE",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::cancelled_last_lane_job_counts_reservation_stale"
-  ]
- },
- {
-  "mutant": "M11-reference-weight-live-head",
-  "cls": "WEIGHT",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::refund_recompute_wakes_live_lane_successor_behind_dead_head"
-  ]
- },
- {
-  "mutant": "M12-recompute-backlink",
-  "cls": "FWD-BACK",
-  "status": "KILLED",
-  "killed_by": [
-   "outbound::scheduler::tests::refund_successor_owner_backlink_releases_on_cancel",
-   "outbound::scheduler::tests::set_limits_clears_recompute_candidate_owner_backlink"
-  ]
- }
-]
-```
-
+Baseline hash note: the batch ran against the pre-pin scheduler.rs
+(prefix `8efff1b5`); the M5 pin was added afterwards and M5 was
+re-verified against the post-pin file (see score line). Review:
+HUNTMUT-fix-review.md.

@@ -7306,9 +7306,10 @@ mod tests {
         assert_eq!(jobs(&s.grant_ready(t0)), vec![p]);
         assert_eq!(s.jobs[&succ].reservation_owner.as_ref(), Some(&window));
 
-        // Completing P wakes the successor (carrier restore at push
-        // time repairs the backlink); simulate the backlink being
-        // lost after that push but before the Blocked evaluation.
+        // Completing P wakes the successor (its backlink is already
+        // set by grant transfer, so carrier-restore at push is a
+        // no-op in this trace); simulate the backlink being lost
+        // after that push but before the Blocked evaluation.
         s.complete(p, OutboundCompletion::Success, t0, t0);
         s.jobs.get_mut(&succ).unwrap().reservation_owner = None;
         assert_eq!(s.jobs[&succ].reservation_owner, None);

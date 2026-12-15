@@ -12,6 +12,9 @@ pub(crate) enum Error {
     /// Returned instead of panicking so custom `Payload`/`MultipartPayload`
     /// implementations fail before any transport call.
     UnsupportedShape(&'static str),
+    /// The current Fetch transport cannot take this attachment source.
+    #[allow(dead_code)] // Constructed only by the WASM transport and tests.
+    UnsupportedAttachmentSource,
     TopLevelNotStruct,
     Fmt(std::fmt::Error),
     Io(std::io::Error),
@@ -34,6 +37,9 @@ impl fmt::Display for Error {
             Self::UnsupportedShape(shape) => {
                 write!(f, "unsupported payload shape for multipart serialization: {shape}")
             }
+            Self::UnsupportedAttachmentSource => f.write_str(
+                "the WebAssembly Fetch transport requires InputFile::memory for uploads",
+            ),
             Self::TopLevelNotStruct => write!(f, "Multipart supports only structs at top level"),
             Self::Fmt(inner) => write!(f, "Formatting error: {inner}"),
             Self::Io(inner) => write!(f, "Io error: {inner}"),
@@ -61,6 +67,9 @@ impl From<Error> for RequestError {
     fn from(err: Error) -> Self {
         match err {
             Error::Io(ioerr) => RequestError::Io(Arc::new(ioerr)),
+            error @ Error::UnsupportedAttachmentSource => RequestError::Io(Arc::new(
+                std::io::Error::new(std::io::ErrorKind::Unsupported, error),
+            )),
 
             error => RequestError::Io(Arc::new(std::io::Error::new(
                 std::io::ErrorKind::InvalidData,
@@ -73,6 +82,15 @@ impl From<Error> for RequestError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unsupported_attachment_is_classified_without_changing_io_kind() {
+        let error = RequestError::from(Error::UnsupportedAttachmentSource);
+        assert!(error.is_multipart_serialization_error());
+        assert!(
+            matches!(error, RequestError::Io(io) if io.kind() == std::io::ErrorKind::Unsupported)
+        );
+    }
 
     #[test]
     fn serialization_errors_are_distinguished_from_file_io() {

@@ -48,6 +48,12 @@ impl CommandEnum {
 
         variants_only_attr![rename, hide, hide_aliases, aliases];
 
+        if let Some((separator, span)) = &command_separator {
+            if separator.is_empty() {
+                return Err(compile_error_at("`command_separator` must not be empty", *span));
+            }
+        }
+
         let mut parser = parser.map(|(p, _)| p).unwrap_or(ParserType::Default);
 
         match_separator(&mut parser, separator)?;

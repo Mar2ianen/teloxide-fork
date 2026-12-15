@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Expose active usernames in private and channel `ChatFullInfo`, alongside supergroups.
+
+- Add `Renderer::try_new` and `InvalidEntityRange` for checked UTF-16
+  entity endpoints and zero text-mention IDs; existing valid rendering is unchanged.
+
+- `DispatcherBuilder::try_worker_queue_size` and `PollingBuilder::validate` /
+  `try_build` reject invalid configuration with typed errors instead of a panic.
+  The existing setters and `build` retain their signatures and panic APIs.
+- `OnError::on_error_dyn` accepts a shared erased error handler without changing
+  the existing `OnError::on_error` signature.
+- `Update::chat_id_with_business` exposes business user-chat IDs without changing
+  default dispatcher distribution or dialogue keys.
 
 - The opt-in `command-cleanup` feature adds `cleanup_command_on_success`
   for terminal command handlers. It attempts to delete the original message
@@ -40,6 +52,80 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   replied-to message as `Message`.
 
 ### Changed
+
+- [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
+  `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and
+  `InputMediaVoiceNote` now use `u32` instead of `u16`. Convert typed
+  `u16` values with `u32::from`. Existing absent fields stay absent;
+  `InputPaidMediaVideo::duration` remains `Seconds`.
+
+- [**BC**] Drafter rejects active timer settings whose deadlines cannot be
+  represented, with `DraftConfigError::UnrepresentableDeadline`. Valid
+  durations have no fixed 24-hour limit. Very large preview retry delays no
+  longer cause overflow or an early retry, and refresh settings unused by
+  non-expiring backends are not evaluated.
+
+- Drafter terminal retries that cannot happen before the operation deadline
+  now report the existing deadline error and finish cleanup, even when the
+  server delay cannot be represented.
+
+- In-memory Outbox indexes ready requests and lease expiry, so claims no
+  longer scan retained terminal records. Claim ordering remains unchanged.
+
+- Outbound rejects unrepresentable rate-window durations without replacing
+  the active limits. Huge RetryAfter deadlines no longer panic or release the
+  penalty early; the timer rechecks without shortening the penalty.
+
+- [**BC**] Outbox rejects unrepresentable lease and retry deadlines with
+  typed errors instead of substituting an immediate deadline. Exhaustive
+  matches must handle the new error variants; no 1 ms lease minimum is added.
+- Guest query results receive the default parse mode at request construction
+  without requiring the inner request to implement `Clone`; a subsequently
+  replaced result is sent as configured by the caller.
+
+- [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
+  Outgoing AllowedUpdate remains strict and Copy.
+
+- [**BC**] `FileMeta.size` is now `Option<u64>`, not `u32`. Handle a missing
+  size as `None` and wrap a supplied size in `Some`. Telegram's documented
+  52-bit file sizes fit exactly; an explicit old `u32::MAX` stays a number.
+- [**BC**] File paths preserve absence. Resolve a usable download path with
+  File::download_path before invoking the transport.
+
+- [**BC**] Widen all three UserRating values to signed 64-bit integers.
+- [**BC**] ChatAdministratorRights requires story booleans and makes the
+  channel direct-message right optional.
+- [**BC**] StickerKind preserves Mask and CustomEmoji tags even when
+  their variant-specific fields are absent.
+
+- [**BC**] Serializing a negative suggested-post TON payout now fails, as
+  decoding one already did. The amount field stays `Option<i64>`.
+
+- [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
+  fraction equals explicit zero as a collection key; wire fields are unchanged.
+
+- [**BC**] Labeled price components now use signed 64-bit amounts. Discount
+  components can be negative; invoice totals and tip rules are unchanged.
+- [**BC**] Order details in pre-checkout and successful-payment objects now
+  use an option; absent details are no longer serialized as an empty object.
+- [**BC**] Remove unused generic parameters from the inline photo thumbnail
+  and location accuracy setters; drop any explicit type argument.
+- Outbound enqueue and settings updates share the same window applicability and weight checks.
+- Text and rich Drafter backends share status-preview cleanup without changing their API or behavior.
+- Outbound candidate-heap compaction ignores cancelled jobs without a candidate entry and resets its trigger on rebuild.
+- Drafter terminal outcomes carry their failure disposition in the outcome type; behavior is unchanged.
+- Outbound aging preserves the complete quantum and checks promotion wake-up arithmetic instead of truncating large durations.
+
+- Redis dialogue deletion uses one typed `DEL` instead of wrapping it in
+  a transaction; deleting a missing dialogue still returns `DialogueNotFound`.
+- `TraceStorage` logs read and removal attempts when their futures are
+  polled, not when created; unpolled futures emit no trace.
+
+- Traverse multipart media files without allocating a temporary collection;
+  the order and identity of attachment fields are unchanged.
+
+- Bound the renderer's shared blockquote newline index to the last quote.
+- Format DateTime tags without temporary timestamp strings.
 - `PostgresStorage` dialogue lookup now borrows the pool instead of
   cloning its `Arc` per read (internal only, no behavior change).
 - Refresh storage dependencies: `sqlx` 0.8 → 0.9 and `deadpool-redis` 0.22 → 0.23.
@@ -90,6 +176,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Cargo-renamed dependency and cannot be shadowed by a caller-local
   `teloxide` module.
 
+- `DispatcherBuilder::worker_queue_size` now panics on 0 or a size above
+  `tokio::sync::Semaphore::MAX_PERMITS` at configuration time, instead of
+  inside `mpsc::channel` when the first worker spawns.
+
+- `PollingBuilder::build` checks directly assigned `limit` values against
+  the same 1–100 range as the setter, before starting the polling stream.
+
 - [**BC**] `ChatAction` gains the `ChooseSticker` variant; exhaustive matches
   over it must handle the new case.
 - [**BC**] `MediaLivePhoto` now preserves the legacy top-level `photo` field.
@@ -112,6 +205,68 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- Multipart attachment traversal skips server-stored file IDs and URLs before
+  cloning or moving them. Public full file traversal still visits all files.
+- [**BC**] A chat administrator's channel-only direct-message right now
+  distinguishes omission from an explicit false.
+- Add an explicit opt-in dispatcher key for sharing queue order across
+  business-connection and ordinary chat updates; defaults are unchanged.
+
+- MarkdownV2 entity rendering no longer inserts visible carriage returns
+  for italics or underlines. Ambiguous adjacent delimiters use a separator
+  that preserves visible text and the original entity ranges.
+- Add an experimental, opt-in `rich-text-projection` feature for plain-text
+  views of rich messages and quotes with UTF-8/UTF-16 spans and loss diagnostics.
+
+- [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
+  out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
+
+- [**BC**] External replies without a recognized content field now decode.
+  `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
+  fields are preserved separately.
+
+- Release admitted shutdown waiters if the dispatch future is cancelled,
+  without reporting that the workers drained (#208).
+- Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
+- Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
+- Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.
+- Coalesce concurrent cold `getMe` calls per cache generation; an error or cancellation releases the slot without populating the cache.
+- Keep Drafter limiter deadlines usable after an unrepresentable delay, using a one-day overflow fallback without a partial admission.
+- Avoid the global in-memory dialogue lock while cloning snapshots; remove keys without leaving empty slots.
+- Preserve nested relative Bot API file paths component by component.
+- Keep absent private chat and optional regular sticker fields absent on re-serialization.
+- Drain idle Dispatcher workers concurrently and cancel owned joins when cleanup is abandoned.
+- Upload replacement stickers as multipart, including local files.
+- Diagnose ambiguous or unreachable command names and ignored attributes at derive time. Configured parsers also run for unit variants.
+- Preserve valid empty split fields while reporting zero arguments for failed whitespace-only input.
+- Reject incomplete multipart map entries with typed errors and preserve completed parts on recoverable serializer errors.
+- Match ordinary inline keyboard styles to the Bot API server, including ASCII case and the default style; leave Rich styles unchanged.
+- Validate reply-keyboard `request_users.max_quantity` (1–10) before sending.
+- Require the Bot API `date` field on every `MessageOrigin` variant; the explicit Unix epoch remains valid.
+- Canonicalize absent optional fields in `ChatPrivate`, `ChatShared` and `SharedUser` by omitting them on output.
+- Drop replaced or cleared Drafter previews outside the source mutex, preserving the rule that a closed source cannot reopen.
+- Keep dispatcher workers registered across a cancelled queue send.
+- Stop the optional Ctrl+C listener when its dispatcher is dropped.
+- Wake every independently polled `StopFlag` clone when its token stops, without retaining dropped waiters.
+- `TopicId` uses `i64` to cover the Bot API’s documented 52-bit direct-message topic IDs. Explicitly widen typed `i32` values at the constructor; see `MIGRATION_GUIDE.md`.
+- [**BC**] Drafter backends that edit ordinary previews now reject business
+  edit options and business or ephemeral preview send options at configuration
+  time, including legacy ephemeral fields. To apply those send options only
+  to a final message, set `final_send_options` on a status backend. Native
+  draft options and final-send payloads are unchanged.
+- Fix Outbound sequence rebasing when the candidate heap still contains stale entries.
+- Reclaim idle per-chat per-class Outbound rate windows.
+- Preserve bounded Outbound lane state until the last active permit completes.
+
+- Keep Telegram API errors with unknown response parameters on both response paths.
+- Release the throttle queue-full timestamp lock before invoking the callback factory.
+
+- Do not panic on an overflowing renderer entity range or a zero mention ID.
+- LLM time-marker recovery preserves UTF-8 boundaries and makes progress.
+
+- The `chat_member_updates` and `middlewares_fallible` examples declare the
+  `ctrlc_handler` feature they use, allowing minimal builds to skip them.
 - Drafter segment rotation no longer reopens a stopped preview source.
   Stop wins over an in-flight segment rotation in both preview modes (#352).
 - Redis dialogue reads release the pool connection before deserializing
@@ -210,6 +365,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## 0.21.0-rc.2 - 2026-11-23
 
 ### Added
+
+- Native applications can explicitly stream an already opened local file using
+  `teloxide::net::stream_local_file`. The existing Bot download stream keeps HTTP
+  streaming and its `reqwest::Error` contract. The helper doesn't resolve or open
+  paths from Bot API responses.
 
 - Support Telegram Bot API 10.5: `set_my_settings`, `BotFullInfo`, owner-invited `WriteAccessAllowed` events and expandable rich quotes containing blocks. See `docs/bot-api-10.5/README.md` for the official-source audit.
 - Forward `set_my_settings` through all request adaptors and classify it in the outbound scheduler.

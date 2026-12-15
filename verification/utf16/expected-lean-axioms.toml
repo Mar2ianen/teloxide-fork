@@ -577,3 +577,95 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_durable_object_admitted_revision.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.offset_characterization"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.shift_preserves_fifo"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.shift_fresh_after_live"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.dense_rank_preserves_fifo"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.dense_fresh_after_live"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.active_lane_never_retires"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.drained_lane_retires"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.retired_window_has_no_live_debt"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.live_entry_keeps_window"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_search_midpoint_progress"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_search_exits_at_max"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.deadline_recheck_does_not_expire"
+axioms = ["Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.OutboundScheduler.terminal_retry_at_deadline"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_shift_preserves_fifo"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_active_lane_retained"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_live_window_retained"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_shifted_sequence.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_retire_lane.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbound_retire_window.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.ordinary_iff_unaddressed"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.business_diagnostic_wins"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.DrafterPreviewAddress.legacy_and_modern_rejected_without_business"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_preview_address.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

@@ -120,7 +120,8 @@ impl WidgetDataEditPayload for crate::payloads::EditMessageWidgetDataInline {}
 /// separate identities and are accounted independently (spec §11.2).
 ///
 /// The representation is closed: identity is only created through
-/// [`OutboundChatKey::id`] and [`OutboundChatKey::username`], and the
+/// [`OutboundChatKey::id`], [`OutboundChatKey::user`], and
+/// [`OutboundChatKey::username`]. The
 /// username constructor canonicalizes, so `@Foo`, `foo` and `@FOO` always
 /// produce the same key — the invariant cannot be bypassed through a
 /// public API.
@@ -131,6 +132,8 @@ pub struct OutboundChatKey(OutboundChatKeyInner);
 pub(crate) enum OutboundChatKeyInner {
     /// A numeric chat identifier (the original signed `ChatId`).
     Id(i64),
+    /// An unsigned user identifier outside the signed chat domain.
+    WideUser(u64),
     /// A channel username addressed by `Recipient::ChannelUsername`,
     /// canonicalized to lower case without the leading `@`.
     Username(Arc<str>),
@@ -140,6 +143,15 @@ impl OutboundChatKey {
     /// A numeric chat identity (the original signed `ChatId`).
     pub const fn id(chat_id: i64) -> Self {
         Self(OutboundChatKeyInner::Id(chat_id))
+    }
+
+    /// A user identity. Representable users share the same scope as their
+    /// numeric chat ID; other user IDs keep a separate, exact identity.
+    pub fn user(user: crate::types::UserId) -> Self {
+        match crate::types::ChatId::try_from(user) {
+            Ok(chat) => Self::id(chat.0),
+            Err(_) => Self(OutboundChatKeyInner::WideUser(user.0)),
+        }
     }
 
     /// A channel-username identity. The username is canonicalized (single
@@ -161,7 +173,9 @@ impl OutboundChatKey {
             {
                 WindowChatKind::ChannelOrSupergroup
             }
-            OutboundChatKeyInner::Id(_) => WindowChatKind::NonChannel,
+            OutboundChatKeyInner::Id(_) | OutboundChatKeyInner::WideUser(_) => {
+                WindowChatKind::NonChannel
+            }
             OutboundChatKeyInner::Username(_) => WindowChatKind::ChannelOrSupergroup,
         }
     }
@@ -359,6 +373,9 @@ pub enum SchedulerConfigError {
     ZeroWindowCapacity,
     /// A window with zero duration never expires its history.
     ZeroWindowDuration,
+    /// A window duration whose deadline cannot be represented from the current
+    /// instant.
+    UnrepresentableWindowDuration,
     /// An aging quantum of zero would divide by zero.
     ZeroAgingQuantum,
     /// `max_boost` cannot lift a [`OutboundPriority::LOWEST`] job to
@@ -387,6 +404,9 @@ impl std::fmt::Display for SchedulerConfigError {
             Self::ZeroWindowDuration => {
                 f.write_str("outbound windows must have a positive duration")
             }
+            Self::UnrepresentableWindowDuration => f.write_str(
+                "outbound window duration is not representable from the current instant",
+            ),
             Self::ZeroAgingQuantum => f.write_str("outbound aging quantum must be positive"),
             Self::AgingCannotReachHighest { max_boost } => {
                 write!(f, "outbound aging max_boost {max_boost} cannot reach the highest priority")
@@ -448,6 +468,11 @@ pub enum OutboundCompletion {
 pub struct AgingPolicy {
     /// One full quantum of waiting raises the effective priority by one
     /// level.
+    ///
+    /// Aging arithmetic is checked (`u128` nanoseconds); a promotion
+    /// wake-up whose instant is not representable (centuries-scale
+    /// quanta) is simply not scheduled, instead of wrapping to a
+    /// premature promotion.
     pub quantum: Duration,
     /// Maximum number of levels the effective priority can be raised.
     ///
@@ -673,9 +698,11 @@ pub struct OutboundSnapshot {
 /// What the actor should do after a failed `grant_ready`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SchedulerWakeup {
-    /// `grant_ready` should be called again right away. A normal result
-    /// right after `grant_ready` is never `Immediate`: that would mean the
-    /// grant loop left an admissible job behind.
+    /// `grant_ready` should be called again right away. This occurs
+    /// when a grant pass rearms a reservation for an already-fitting
+    /// queued job (`until <= now`): the next promotion tick is due
+    /// immediately, so the wakeup is `Immediate` rather than a future
+    /// deadline (audit B3-D01).
     Immediate,
     /// The earliest moment at which something may become grantable.
     At(Instant),

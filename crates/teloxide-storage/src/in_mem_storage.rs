@@ -15,13 +15,18 @@ pub enum InMemStorageError {
 
 /// A dialogue storage based on [`std::collections::HashMap`].
 ///
+/// Reads capture the dialogue that is current during the lookup, then clone
+/// it outside the map lock. Replacing or removing a value never waits for a
+/// reader of that previous snapshot. Clones of the same snapshot are
+/// serialized.
+///
 /// ## Note
 /// All your dialogues will be lost after you restart your bot. If you need to
 /// store them somewhere on a drive, you should use e.g.
 /// [`super::SqliteStorage`] or implement your own.
 #[derive(Debug)]
 pub struct InMemStorage<D> {
-    map: Mutex<HashMap<ChatId, D>>,
+    map: Mutex<HashMap<ChatId, Arc<Mutex<D>>>>,
 }
 
 impl<S> InMemStorage<S> {
@@ -61,6 +66,7 @@ where
     {
         Box::pin(async move {
             // User-defined Drop should not run while holding the storage lock.
+            let dialogue = Arc::new(Mutex::new(dialogue));
             let replaced = self.map.lock().await.insert(chat_id, dialogue);
             drop(replaced);
             Ok(())
@@ -71,7 +77,13 @@ where
         self: Arc<Self>,
         chat_id: ChatId,
     ) -> BoxFuture<'static, Result<Option<D>, Self::Error>> {
-        Box::pin(async move { Ok(self.map.lock().await.get(&chat_id).map(ToOwned::to_owned)) })
+        Box::pin(async move {
+            let entry = self.map.lock().await.get(&chat_id).cloned();
+            match entry {
+                Some(entry) => Ok(Some(entry.lock().await.clone())),
+                None => Ok(None),
+            }
+        })
     }
 }
 
@@ -89,6 +101,7 @@ where
         D: Send + 'static,
     {
         Box::pin(async move {
+            let dialogue = Arc::new(Mutex::new(dialogue));
             let inserted = {
                 use std::collections::hash_map::Entry;
                 let mut map = self.map.lock().await;
@@ -132,7 +145,9 @@ mod tests {
             if let Some(storage) = self.storage.upgrade() {
                 let state = match storage.map.try_lock() {
                     Ok(map) => match map.get(&self.chat) {
-                        Some(current) => Observation::Present(current.revision),
+                        Some(current) => current.try_lock().map_or(Observation::Locked, |value| {
+                            Observation::Present(value.revision)
+                        }),
                         None => Observation::Removed,
                     },
                     Err(_) => Observation::Locked,
@@ -170,7 +185,8 @@ mod tests {
 
         assert_eq!(*old_drop.lock().unwrap(), Observation::Present(2));
         assert_eq!(*new_drop.lock().unwrap(), Observation::NotDropped);
-        assert!(Arc::ptr_eq(&storage.map.lock().await[&chat].observed, &new_drop));
+        let current = Arc::clone(&storage.map.lock().await[&chat]);
+        assert!(Arc::ptr_eq(&current.lock().await.observed, &new_drop));
     }
 
     #[tokio::test]
@@ -204,6 +220,38 @@ mod tests {
 
         assert_eq!(*rejected_drop.lock().unwrap(), Observation::Present(1));
         assert_eq!(*stored_drop.lock().unwrap(), Observation::NotDropped);
-        assert!(Arc::ptr_eq(&storage.map.lock().await[&chat].observed, &stored_drop));
+        let current = Arc::clone(&storage.map.lock().await[&chat]);
+        assert!(Arc::ptr_eq(&current.lock().await.observed, &stored_drop));
+    }
+
+    #[tokio::test]
+    async fn pending_read_does_not_block_replacement_and_keeps_its_snapshot() {
+        let storage = InMemStorage::new();
+        let chat = ChatId(1);
+        let other = ChatId(2);
+        Arc::clone(&storage).update_dialogue(chat, 1_u8).await.unwrap();
+        let old = Arc::clone(&storage.map.lock().await[&chat]);
+        let held = old.lock().await;
+        let read = Arc::clone(&storage).get_dialogue(chat);
+        tokio::pin!(read);
+        assert!(futures::poll!(read.as_mut()).is_pending());
+        assert!(storage.map.try_lock().is_ok(), "a pending clone must not lock the map");
+        Arc::clone(&storage).update_dialogue(other, 3).await.unwrap();
+        Arc::clone(&storage).update_dialogue(chat, 2).await.unwrap();
+        assert_eq!(Arc::clone(&storage).get_dialogue(chat).await.unwrap(), Some(2));
+        Arc::clone(&storage).remove_dialogue(chat).await.unwrap();
+        assert!(!storage.map.lock().await.contains_key(&chat));
+        drop(held);
+        assert_eq!(read.await.unwrap(), Some(1));
+        assert_eq!(storage.get_dialogue(other).await.unwrap(), Some(3));
+    }
+
+    #[tokio::test]
+    async fn snapshots_do_not_require_dialogue_to_be_sync() {
+        let chat = ChatId(1);
+        let storage = InMemStorage::new();
+        Arc::clone(&storage).update_dialogue(chat, std::cell::Cell::new(7)).await.unwrap();
+        let read = tokio::spawn(Arc::clone(&storage).get_dialogue(chat)).await.unwrap();
+        assert_eq!(read.unwrap().unwrap().get(), 7);
     }
 }

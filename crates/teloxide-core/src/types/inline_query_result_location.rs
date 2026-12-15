@@ -111,8 +111,22 @@ impl InlineQueryResultLocation {
         self
     }
 
+    /// Sets the result's horizontal accuracy.
+    ///
+    /// ```compile_fail,E0107
+    /// use teloxide_core::types::InlineQueryResultLocation;
+    /// fn old(value: InlineQueryResultLocation) -> InlineQueryResultLocation {
+    ///     value.horizontal_accuracy::<()>(10.5)
+    /// }
+    /// ```
+    /// ```
+    /// use teloxide_core::types::InlineQueryResultLocation;
+    /// fn migrated(value: InlineQueryResultLocation) -> InlineQueryResultLocation {
+    ///     value.horizontal_accuracy(10.5)
+    /// }
+    /// ```
     #[must_use]
-    pub fn horizontal_accuracy<S>(mut self, val: f64) -> Self {
+    pub fn horizontal_accuracy(mut self, val: f64) -> Self {
         self.horizontal_accuracy = Some(val);
         self
     }

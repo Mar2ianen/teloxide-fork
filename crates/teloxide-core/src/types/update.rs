@@ -93,7 +93,7 @@ impl<'de> Deserialize<'de> for Update {
 #[serde(transparent)]
 pub struct UpdateId(pub u32);
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum UpdateKind {
     // NB: When adding new variants, don't forget to update
     //     - `AllowedUpdate`
@@ -243,6 +243,100 @@ pub enum UpdateKind {
     /// need durable retention should consume updates through the polling API
     /// and persist them as [`StoredUpdate`] before dispatching.
     Malformed(QuarantinedUpdate),
+}
+
+/// Manual `Debug` (audit B1-D21): derived output would print the retained
+/// `Error` payload verbatim, which may carry passport/credential/payment
+/// fields. The `Error` variant is summarized by shape only (object field
+/// count / array length / scalar kind), mirroring the redacted `Debug`
+/// of `MessageApiKwargs` and `QuarantinedUpdate`. All other variants keep
+/// the derived tuple format.
+impl std::fmt::Debug for UpdateKind {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Error(value) => {
+                let summary = match value {
+                    serde_json::Value::Object(map) => format!("<object: {} fields>", map.len()),
+                    serde_json::Value::Array(items) => format!("<array: {} items>", items.len()),
+                    serde_json::Value::String(_) => "<string>".to_string(),
+                    serde_json::Value::Number(_) => "<number>".to_string(),
+                    serde_json::Value::Bool(_) => "<bool>".to_string(),
+                    serde_json::Value::Null => "<null>".to_string(),
+                };
+                formatter.debug_tuple("Error").field(&summary).finish()
+            }
+            Self::Message(value) => formatter.debug_tuple("Message").field(value).finish(),
+            Self::EditedMessage(value) => {
+                formatter.debug_tuple("EditedMessage").field(value).finish()
+            }
+            Self::ChannelPost(value) => formatter.debug_tuple("ChannelPost").field(value).finish(),
+            Self::EditedChannelPost(value) => {
+                formatter.debug_tuple("EditedChannelPost").field(value).finish()
+            }
+            Self::GuestMessage(value) => {
+                formatter.debug_tuple("GuestMessage").field(value).finish()
+            }
+            Self::BusinessConnection(value) => {
+                formatter.debug_tuple("BusinessConnection").field(value).finish()
+            }
+            Self::BusinessMessage(value) => {
+                formatter.debug_tuple("BusinessMessage").field(value).finish()
+            }
+            Self::EditedBusinessMessage(value) => {
+                formatter.debug_tuple("EditedBusinessMessage").field(value).finish()
+            }
+            Self::DeletedBusinessMessages(value) => {
+                formatter.debug_tuple("DeletedBusinessMessages").field(value).finish()
+            }
+            Self::ManagedBot(value) => formatter.debug_tuple("ManagedBot").field(value).finish(),
+            Self::Subscription(value) => {
+                formatter.debug_tuple("Subscription").field(value).finish()
+            }
+            Self::MessageReaction(value) => {
+                formatter.debug_tuple("MessageReaction").field(value).finish()
+            }
+            Self::MessageReactionCount(value) => {
+                formatter.debug_tuple("MessageReactionCount").field(value).finish()
+            }
+            Self::InlineQuery(value) => formatter.debug_tuple("InlineQuery").field(value).finish(),
+            Self::ChosenInlineResult(value) => {
+                formatter.debug_tuple("ChosenInlineResult").field(value).finish()
+            }
+            Self::CallbackQuery(value) => {
+                formatter.debug_tuple("CallbackQuery").field(value).finish()
+            }
+            Self::ShippingQuery(value) => {
+                formatter.debug_tuple("ShippingQuery").field(value).finish()
+            }
+            Self::PreCheckoutQuery(value) => {
+                formatter.debug_tuple("PreCheckoutQuery").field(value).finish()
+            }
+            Self::PurchasedPaidMedia(value) => {
+                formatter.debug_tuple("PurchasedPaidMedia").field(value).finish()
+            }
+            Self::Poll(value) => formatter.debug_tuple("Poll").field(value).finish(),
+            Self::PollAnswer(value) => formatter.debug_tuple("PollAnswer").field(value).finish(),
+            Self::MyChatMember(value) => {
+                formatter.debug_tuple("MyChatMember").field(value).finish()
+            }
+            Self::ChatMember(value) => formatter.debug_tuple("ChatMember").field(value).finish(),
+            Self::ChatJoinRequest(value) => {
+                formatter.debug_tuple("ChatJoinRequest").field(value).finish()
+            }
+            Self::ChatBoost(value) => formatter.debug_tuple("ChatBoost").field(value).finish(),
+            Self::RemovedChatBoost(value) => {
+                formatter.debug_tuple("RemovedChatBoost").field(value).finish()
+            }
+            Self::StoppedMessageGeneration(value) => {
+                formatter.debug_tuple("StoppedMessageGeneration").field(value).finish()
+            }
+            Self::WidgetQuery(value) => formatter.debug_tuple("WidgetQuery").field(value).finish(),
+            Self::SharedWidgetQuery(value) => {
+                formatter.debug_tuple("SharedWidgetQuery").field(value).finish()
+            }
+            Self::Malformed(value) => formatter.debug_tuple("Malformed").field(value).finish(),
+        }
+    }
 }
 
 /// Original wire JSON for a malformed update with a trustworthy identifier.
@@ -688,6 +782,24 @@ impl Update {
         };
 
         Some(chat)
+    }
+
+    /// Returns the chat ID, including the private user-chat ID of a business
+    /// connection.
+    ///
+    /// For other updates this is the ID from [`Update::chat`], if present. A
+    /// business user-chat ID that cannot be represented as a
+    /// [`crate::types::ChatId`] returns `None`. This accessor does not
+    /// change default dispatch or dialogue keys: the private chat ID is not
+    /// a business connection ID.
+    #[must_use]
+    pub fn chat_id_with_business(&self) -> Option<crate::types::ChatId> {
+        match &self.kind {
+            UpdateKind::BusinessConnection(connection) => {
+                i64::try_from(connection.user_chat_id.0).ok().map(crate::types::ChatId)
+            }
+            _ => self.chat().map(|chat| chat.id),
+        }
     }
 }
 
@@ -2014,5 +2126,24 @@ mod test {
 
         let join_self_link = join_with_link.replace("\"id\": 31", "\"id\": 30");
         assert_eq!(ids(&join_self_link), [UserId(30), UserId(30)]);
+    }
+
+    #[test]
+    fn error_kind_debug_redacts_payload() {
+        // Audit B1-D21: the derived Debug printed the full retained
+        // payload, which may carry passport/credential/payment fields.
+        let kind = UpdateKind::Error(serde_json::json!({
+            "passport_data": {"secret": "do-not-print-me"},
+            "payment": {"token": "also-secret"},
+        }));
+        let debug = format!("{kind:?}");
+        assert!(!debug.contains("do-not-print-me"), "{debug}");
+        assert!(!debug.contains("also-secret"), "{debug}");
+        assert!(debug.contains("2 fields"), "{debug}");
+
+        // Non-object shapes are summarized by type/length only.
+        let arr = format!("{:?}", UpdateKind::Error(serde_json::json!(["a", "b", "c"])));
+        assert!(arr.contains("3 items"), "{arr}");
+        assert!(!arr.contains("\"a\""), "{arr}");
     }
 }

@@ -61,13 +61,26 @@ pub struct Sticker {
     /// True, if the sticker must be repainted to a text color in messages, the
     /// color of the Telegram Premium badge in emoji status, white color on
     /// chat photos, or another appropriate color in other places
-    #[serde(default)]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub needs_repainting: bool,
 }
 
 /// Kind of a [`Sticker`] - regular, mask or custom emoji.
 ///
 /// Dataful version of [`StickerType`].
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::types::{CustomEmojiId, StickerKind};
+/// fn old(id: CustomEmojiId) -> StickerKind {
+///     StickerKind::CustomEmoji { custom_emoji_id: id }
+/// }
+/// ```
+/// ```
+/// use teloxide_core::types::{CustomEmojiId, StickerKind};
+/// fn migrated(id: CustomEmojiId) -> StickerKind {
+///     StickerKind::CustomEmoji { custom_emoji_id: Some(id) }
+/// }
+/// ```
 #[derive(Clone, Debug)]
 #[derive(PartialEq, Eq, Hash)]
 #[derive(Serialize, Deserialize)]
@@ -78,17 +91,28 @@ pub enum StickerKind {
     /// "Normal", raster, animated or video sticker.
     Regular {
         /// Premium animation for the sticker, if the sticker is premium.
+        #[serde(skip_serializing_if = "Option::is_none")]
         premium_animation: Option<File>,
     },
     /// Mask sticker.
     Mask {
         /// For mask stickers, the position where the mask should be placed.
-        mask_position: MaskPosition,
+        ///
+        /// Optional in the Bot API 10.5 `Sticker` table (variant-specific
+        /// description); absent values are preserved as `None` instead of
+        /// failing the whole sticker (#257).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        mask_position: Option<MaskPosition>,
     },
     /// Custom emoji sticker.
     CustomEmoji {
         /// A unique identifier of the custom emoji.
-        custom_emoji_id: CustomEmojiId,
+        ///
+        /// Optional in the Bot API 10.5 `Sticker` table (variant-specific
+        /// description); absent values are preserved as `None` instead of
+        /// failing the whole sticker (#257).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        custom_emoji_id: Option<CustomEmojiId>,
     },
 }
 
@@ -249,7 +273,7 @@ impl StickerKind {
     #[must_use]
     pub fn mask_position(&self) -> Option<MaskPosition> {
         if let Self::Mask { mask_position } = self {
-            Some(*mask_position)
+            *mask_position
         } else {
             None
         }
@@ -259,7 +283,7 @@ impl StickerKind {
     #[must_use]
     pub fn custom_emoji_id(&self) -> Option<&CustomEmojiId> {
         if let Self::CustomEmoji { custom_emoji_id } = self {
-            Some(custom_emoji_id)
+            custom_emoji_id.as_ref()
         } else {
             None
         }
@@ -403,8 +427,8 @@ mod tests {
         assert_eq!(sticker.mask_position().unwrap().point, MaskPoint::Forehead);
         assert_eq!(sticker.is_animated(), false);
         assert_eq!(sticker.is_video(), false);
-        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, 11028);
-        assert_eq!(sticker.file.size, 18290);
+        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, Some(11028));
+        assert_eq!(sticker.file.size, Some(18290));
         assert_eq!(sticker.width, 512);
         assert_eq!(sticker.height, 512);
 
@@ -443,8 +467,8 @@ mod tests {
         assert_eq!(sticker.premium_animation(), None);
         assert_eq!(sticker.is_animated(), false);
         assert_eq!(sticker.is_video(), false);
-        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, 4558);
-        assert_eq!(sticker.file.size, 25734);
+        assert_eq!(sticker.thumbnail.clone().unwrap().file.size, Some(4558));
+        assert_eq!(sticker.file.size, Some(25734));
         assert_eq!(sticker.width, 463);
         assert_eq!(sticker.height, 512);
         assert_eq!(sticker.set_name.as_deref(), Some("menhera2"));
@@ -476,7 +500,7 @@ mod tests {
         assert_eq!(sticker.is_video(), false);
         assert_eq!(sticker.thumbnail, None);
         assert_eq!(sticker.emoji, None);
-        assert_eq!(sticker.file.size, 25734);
+        assert_eq!(sticker.file.size, Some(25734));
         assert_eq!(sticker.width, 463);
         assert_eq!(sticker.height, 512);
         assert_eq!(sticker.set_name, None);
@@ -516,11 +540,109 @@ mod tests {
     }
 
     #[test]
+    fn regular_sticker_roundtrip_invents_no_fields() {
+        // #548: absent premium_animation / false needs_repainting stay
+        // absent on re-serialize.
+        let input = serde_json::json!({
+            "file_id": "f",
+            "file_unique_id": "u",
+            "width": 512,
+            "height": 512,
+            "is_animated": false,
+            "is_video": false,
+            "type": "regular"
+        });
+        let sticker: Sticker = serde_json::from_value(input.clone()).unwrap();
+        let encoded = serde_json::to_value(&sticker).unwrap();
+        assert!(encoded.get("premium_animation").is_none(), "{encoded}");
+        assert!(encoded.get("needs_repainting").is_none(), "{encoded}");
+        // (Full-object equality is not asserted: FileMeta deliberately
+        // synthesizes a `file_size` fallback when absent — documented
+        // sentinel behavior outside this issue's scope.)
+    }
+
+    #[test]
     fn inconsistent_sticker_format_flags_do_not_panic() {
         let json = r#"{"is_animated":true,"is_video":true}"#;
         let fmt_flags: StickerFormatFlags = serde_json::from_str(json).unwrap();
 
         assert_eq!(fmt_flags.try_format(), None);
         assert_eq!(fmt_flags.format(), StickerFormat::Video);
+    }
+    use super::*;
+    use crate::types::StickerSet;
+
+    fn sticker_json(kind_fragment: &str) -> String {
+        format!(
+            r#"{{"file_id":"fid","file_unique_id":"funiq","width":512,"height":512,{kind_fragment}}}"#
+        )
+    }
+
+    /// Bot API 10.5 marks `mask_position`/`custom_emoji_id` Optional
+    /// with variant-specific descriptions (frozen text in
+    /// `docs/bot-api-10.5/api.html.gz`, section "Sticker"). Absence
+    /// inside a matching variant must preserve the kind instead of
+    /// failing the whole sticker (#257).
+    #[test]
+    fn mask_kind_with_and_without_mask_position() {
+        let omitted: Sticker = serde_json::from_str(&sticker_json(r#""type":"mask""#)).unwrap();
+        assert_eq!(omitted.kind, StickerKind::Mask { mask_position: None });
+        assert_eq!(omitted.mask_position(), None);
+        assert!(omitted.is_mask());
+
+        let present_json = sticker_json(
+            r#""type":"mask","mask_position":{"point":"forehead","x_shift":0.5,"y_shift":-1.0,"scale":2.0}"#,
+        );
+        let present: Sticker = serde_json::from_str(&present_json).unwrap();
+        let position = present.mask_position().expect("mask position present");
+        assert_eq!(position.x_shift, 0.5);
+        assert_eq!(position.scale, 2.0);
+    }
+
+    #[test]
+    fn custom_emoji_kind_with_and_without_custom_emoji_id() {
+        let omitted: Sticker =
+            serde_json::from_str(&sticker_json(r#""type":"custom_emoji""#)).unwrap();
+        assert_eq!(omitted.kind, StickerKind::CustomEmoji { custom_emoji_id: None });
+        assert_eq!(omitted.custom_emoji_id(), None);
+        assert!(omitted.is_custom_emoji());
+
+        let present: Sticker = serde_json::from_str(&sticker_json(
+            r#""type":"custom_emoji","custom_emoji_id":"987654321""#,
+        ))
+        .unwrap();
+        assert_eq!(present.custom_emoji_id().map(|id| id.0.as_str()), Some("987654321"));
+    }
+
+    #[test]
+    fn absent_variant_fields_are_omitted_on_serialize() {
+        let mask = StickerKind::Mask { mask_position: None };
+        let value = serde_json::to_value(&mask).unwrap();
+        assert_eq!(value["type"], "mask");
+        assert!(!value.as_object().unwrap().contains_key("mask_position"));
+
+        let emoji = StickerKind::CustomEmoji { custom_emoji_id: None };
+        let value = serde_json::to_value(&emoji).unwrap();
+        assert_eq!(value["type"], "custom_emoji");
+        assert!(!value.as_object().unwrap().contains_key("custom_emoji_id"));
+    }
+
+    #[test]
+    fn regular_kind_unchanged() {
+        let sticker: Sticker = serde_json::from_str(&sticker_json(r#""type":"regular""#)).unwrap();
+        assert!(sticker.is_regular());
+        assert_eq!(sticker.kind, StickerKind::Regular { premium_animation: None });
+    }
+
+    #[test]
+    fn nested_sticker_set_with_omitted_variant_fields() {
+        let json = format!(
+            r#"{{"name":"masks","title":"Masks","sticker_type":"mask","stickers":[{}]}}"#,
+            sticker_json(r#""type":"mask""#)
+        );
+        let set: StickerSet = serde_json::from_str(&json).unwrap();
+        assert!(set.is_mask());
+        assert_eq!(set.stickers.len(), 1);
+        assert_eq!(set.stickers[0].kind, StickerKind::Mask { mask_position: None });
     }
 }

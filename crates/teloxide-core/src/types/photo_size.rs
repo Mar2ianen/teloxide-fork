@@ -35,7 +35,7 @@ mod tests {
             file: FileMeta {
                 id: FileId("id".to_owned()),
                 unique_id: FileUniqueId("".to_owned()),
-                size: 3452,
+                size: Some(3452),
             },
             width: 320,
             height: 320,

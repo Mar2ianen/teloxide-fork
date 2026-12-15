@@ -54,7 +54,7 @@ enum InnerFile {
     Read(Read),
     File(PathBuf),
     Bytes(bytes::Bytes),
-    Url(url::Url),
+    Url(Box<url::Url>),
     FileId(types::FileId),
 }
 
@@ -98,20 +98,9 @@ fn parse_file_reference<E: de::Error>(value: String) -> Result<InputFile, E> {
     }
 }
 
-/// The source category of an [`InputFile`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum InputFileSourceKind {
-    /// A file read from an asynchronous reader.
-    Reader,
-    /// A file read from a local path.
-    Path,
-    /// Bytes held in memory.
-    Memory,
-    /// A URL that Telegram fetches.
-    Url,
-    /// A file already stored by Telegram.
-    FileId,
-}
+#[path = "input_file_policy.rs"]
+mod policy;
+pub(crate) use policy::InputFileSourceKind;
 
 impl PartialEq for InputFile {
     fn eq(&self, other: &Self) -> bool {
@@ -146,7 +135,7 @@ impl InputFile {
     /// [`SendVoice`]: crate::payloads::SendVoice
     #[must_use]
     pub fn url(url: url::Url) -> Self {
-        Self::new(Url(url))
+        Self::new(Url(Box::new(url)))
     }
 
     /// Creates an `InputFile` from a file id.
@@ -235,10 +224,7 @@ impl InputFile {
     /// Returns `true` if this file needs an attachment i.e. it's not a file_id
     /// or url that can be serialized without any additional multipart parts.
     pub(crate) fn needs_attach(&self) -> bool {
-        matches!(
-            self.source_kind(),
-            InputFileSourceKind::Reader | InputFileSourceKind::Path | InputFileSourceKind::Memory
-        )
+        self.source_kind().needs_attach()
     }
 
     #[cfg(test)]
@@ -668,18 +654,22 @@ impl Decoder for BytesDecoder {
 /// with input-file-like things (`InputFile` itself, `Option<InputFile>`,
 /// `InputSticker`)
 pub(crate) trait InputFileLike {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile));
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile));
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
 }
 
 impl InputFileLike for InputFile {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        into(self.clone())
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        if !only_attachments || self.needs_attach() {
+            into(self.clone());
+        }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        into(self.take())
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        if !only_attachments || self.needs_attach() {
+            into(self.take());
+        }
     }
 }
 
@@ -687,15 +677,15 @@ impl<T> InputFileLike for Option<T>
 where
     T: InputFileLike,
 {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
-            this.copy_into(into)
+            this.copy_into(only_attachments, into)
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
-            this.move_into(into)
+            this.move_into(only_attachments, into)
         }
     }
 }
@@ -704,26 +694,26 @@ impl<T> InputFileLike for Vec<T>
 where
     T: InputFileLike,
 {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for value in self {
-            value.copy_into(into);
+            value.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for value in self {
-            value.move_into(into);
+            value.move_into(only_attachments, into);
         }
     }
 }
 
 impl InputFileLike for InputSticker {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.copy_into(into)
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.copy_into(only_attachments, into)
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.move_into(into)
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.move_into(only_attachments, into)
     }
 }
 
@@ -837,5 +827,407 @@ mod tests {
             .expect("shared file outcomes must not remain pending");
         assert!(matches!(already_waiting, SharedReadOutcome::Cancelled));
         assert!(matches!(late, SharedReadOutcome::Cancelled));
+    }
+
+    #[tokio::test]
+    async fn shared_reader_preserves_zero_and_boundary_sizes() {
+        // #396: zero-length and exact chunk-boundary payloads were not
+        // pinned before. Every consumer (simultaneous and late) must see
+        // the exact bytes and the same retained outcome.
+        for size in [0_usize, 1023, 1024, 1025] {
+            let payload: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            let shared = Read::new(Arc::new(TakeCell::new(io::Cursor::new(payload.clone()))));
+            let (first, second) =
+                tokio::join!(shared.clone().shared_outcome(), shared.clone().shared_outcome());
+            let SharedReadOutcome::Ready(first) = first else { panic!("size {size}") };
+            let SharedReadOutcome::Ready(second) = second else { panic!("size {size}") };
+            let SharedReadOutcome::Ready(late) = shared.shared_outcome().await else {
+                panic!("size {size}")
+            };
+            assert!(Arc::ptr_eq(&first, &second), "size {size}");
+            assert!(Arc::ptr_eq(&first, &late), "size {size}");
+            assert_eq!(first.concat(), payload, "size {size}");
+        }
+    }
+
+    /// #396 measurement harness (not a correctness gate): reports chunk
+    /// count and median elapsed times (median of 5) of
+    /// - `shared_first`: production `shared_outcome` (first/shared read),
+    /// - `shared_replay`: a second `shared_outcome` on a clone after the
+    ///   terminal outcome is published (watch `wait_for` + outcome clone),
+    /// - `shared_late`: a further late clone, same replay path,
+    /// - `exclusive_stream`: single-owner `InputFile::into_part` streaming path
+    ///   (`FramedRead` + `BytesDecoder`, as in
+    ///   `reader_parts_preserve_binary_bytes_in_reqwest`), drained frame by
+    ///   frame without retaining payload bytes in this harness.
+    /// over Cursor, short-read (64 B/poll), and File sources, plus a
+    /// gated-duplex TTFB probe (see below). Run explicitly:
+    /// `cargo test -p teloxide-core --release --lib shared_reader_chunk_matrix
+    /// -- --ignored --nocapture`
+    ///
+    /// Measured outcome (2026-12-15, debug profile, median of 5):
+    /// chunks == 1 for every size (0..16 MiB) and reader. Under the
+    /// lockfile-pinned tokio 1.54.1 / bytes 1.12.2, `read_buf` polls via
+    /// `BytesMut::chunk_mut`, which reserves more capacity when full
+    /// (`remaining_mut` for `BytesMut` is not capacity-based), so the
+    /// buffer grows as one amortized `BytesMut` and the
+    /// freeze-at-capacity branch is effectively unreachable; `CHUNK`
+    /// is only the initial capacity. Note chunks == 1 does not mean one
+    /// allocation: geometric realloc copies (transient old+new peak)
+    /// happen during growth, and allocation counts / peak live bytes
+    /// were not instrumented here.
+    ///
+    /// Raw medians, CHUNK=1 KiB vs 16 KiB (debug; 1 MiB / 16 MiB):
+    /// cursor 17.9µs/3.43ms vs 35.9µs/3.88ms; short64
+    /// 1.03ms/20.4ms vs 2.12ms/19.2ms; file 405µs/3.77ms vs
+    /// 268µs/5.17ms — mixed, no consistent benefit, so the production
+    /// tuning is unchanged.
+    ///
+    /// Release profile (2026-12-15, this machine, median of 5, growth
+    /// model as committed; chunks == 1 at every size/reader):
+    ///
+    /// size | shared_first cursor/short64/file | exclusive_stream
+    /// cursor/short64/file 0 | 260ns/271ns/9.24µs | 2.56µs/2.00µs/12.9µs
+    /// 1023 | 291ns/391ns/16.0µs | 2.08µs/3.25µs/19.2µs
+    /// 1024 | 331ns/662ns/15.8µs | 2.06µs/3.18µs/19.2µs
+    /// 1025 | 390ns/481ns/23.1µs | 1.95µs/3.22µs/19.3µs
+    /// 64KiB | 3.81µs/7.60µs/74.7µs | 3.87µs/82.0µs/84.1µs
+    /// 1MiB | 27.2µs/109.7µs/226.9µs | 46.5µs/1.289ms/1.252ms
+    /// 16MiB | 7.82ms/9.81ms/6.44ms | 1.63ms/22.28ms/10.43ms
+    ///
+    /// Exclusive streaming retained bytes in the shared sense are 0 by
+    /// construction (no `SharedReadOutcome` is produced; see `run_once`),
+    /// but note exclusive_stream includes reqwest multipart framing and
+    /// harness frame draining, so it is not directly comparable to
+    /// shared_first as a pure read cost; for short64 it is slower at
+    /// every size (per-64B frames through `FramedRead`).
+    ///
+    /// Replay/late (`shared_replay`/`shared_late`, same
+    /// `wait_for` + `SharedReadOutcome::clone` path, i.e. an `Arc` clone
+    /// of `Arc<Vec<Bytes>>`): replay medians 120–140ns at ≤64KiB,
+    /// 140–271ns at 1MiB, 1.34–1.87µs at 16MiB. Late medians match
+    /// replay at ≤1MiB (0.30–0.33µs cursor/short64, ~1.0–1.5µs file) but
+    /// were elevated and highly variable at 16MiB for cursor/short64 in
+    /// growth runs (0.17–2.8ms across runs; file ~4µs; the candidate run
+    /// below showed 1.2µs at 16MiB cursor). The identical code path
+    /// measuring ~2µs immediately before it (`shared_replay`) shows this
+    /// is post-streaming harness/scheduling noise at 16MiB, not the cost
+    /// of cloning the outcome `Arc`; do not quote late@16MiB as replay
+    /// cost.
+    ///
+    /// Bounded-chunking candidate (temporary production change to a fixed
+    /// `[0u8; 16*1024]` scratch filled via `read()`, measured in release,
+    /// then REVERTED before commit; production is unchanged):
+    /// shared_first medians cursor/short64/file — 0: 551ns/501ns/8.98µs;
+    /// 1023: 661ns/1.42µs/10.8µs; 1024: 621ns/1.17µs/11.2µs;
+    /// 1025: 631ns/1.32µs/10.8µs; 64KiB: 2.77µs/50.1µs/30.0µs;
+    /// 1MiB: 30.8µs/512.6µs/701µs; 16MiB: 2.49ms/12.71ms/13.86ms.
+    /// Chunk counts were ceil(size/16KiB) for Cursor/File (4/64/1024 at
+    /// 64KiB/1MiB/16MiB) but ceil(size/64) for short64 (one chunk per
+    /// `read()` return: 1024/16384/262144), because `read()` returns
+    /// after a short poll without filling the scratch buffer. Verdict:
+    /// mixed, not a decisive win — faster for Cursor at 64KiB/16MiB,
+    /// slower for File at 1MiB/16MiB (226.9µs→701µs and 6.4ms→13.9ms vs the
+    /// growth run above; separate runs, warm variance is large) and
+    /// slower at every size ≥64KiB for short64, with chunk-count
+    /// explosion there. A bounded variant that accumulates short reads
+    /// until 16KiB before freezing was NOT measured; see residual below.
+    ///
+    /// Allocations/peaks (analytic from the pinned bytes 1.12.2 source,
+    /// not instrumented here; only chunk counts and times above were
+    /// measured): `BytesMut::chunk_mut` calls `reserve(64)` only when
+    /// full, and the Vec-backed `reserve_inner` delegates to
+    /// `Vec::reserve`, whose geometric growth doubles capacity
+    /// (1KiB, 2KiB, 4KiB, …). Growth model: data realloc count ≈
+    /// ceil(log2(size/1024)) for size>1024 (1MiB: 10, 16MiB: 14), plus
+    /// one extra EOF-probe realloc when size exactly equals the final
+    /// capacity (exact powers of two ≥1024: 1MiB→11, 16MiB→15 total);
+    /// total realloc copy work <2×size. Transient peak during a realloc
+    /// is old+new = 3C where C is the largest power of two < size
+    /// (C>size/2), i.e. in (1.5×size, 3×size), and exactly 3×size for
+    /// the EOF-probe realloc at exact powers of two. Retained after
+    /// `freeze`: live len = size in one chunk, but allocation capacity
+    /// is the final power-of-two capacity in [size, 2×size) (2×size when
+    /// the EOF probe doubled an exact-power size). Bounded candidate:
+    /// retained live = size, transient peak ≈ size+16KiB scratch, no
+    /// realloc copies, at the cost of one allocation per chunk (exact
+    /// `copy_from_slice` size, analytic) — which for short64 means
+    /// ceil(size/64) allocations/chunks retained.
+    ///
+    /// TTFB (full-buffering contract, unchanged): in shared mode the
+    /// first body byte is emitted only after the terminal outcome,
+    /// because `into_part` awaits `shared_outcome` before constructing
+    /// the body; the gated-duplex probe in this harness confirms it on
+    /// every run (`shared_ready_before_eof=false` with a full 4KiB
+    /// already buffered and the writer still open), so shared TTFB ≥
+    /// the full shared_first read time in the table above. Exclusive
+    /// mode constructs its `Part` without reading and emitted its first
+    /// content frame before EOF in the same probe
+    /// (`exclusive_ready_before_eof=true`,
+    /// `exclusive_first_content_frame_before_eof=true`); no numeric
+    /// exclusive TTFB median is claimed (first-poll readiness only).
+    ///
+    /// Disposition: production unchanged (candidate reverted before
+    /// commit). Residuals explicit: (1) growth-model peak/retained
+    /// capacity and realloc counts are analytic from the bytes source,
+    /// not allocator-instrumented; (2) an accumulate-until-16KiB bounded
+    /// variant (which would fix the short64 chunk explosion) was not
+    /// measured — the measured candidate is the literal `read()` loop;
+    /// (3) exclusive TTFB is readiness-only, no median; (4) all numbers
+    /// are single-machine medians-of-5 with large run-to-run variance
+    /// at 16MiB/File, so cross-run ratios (candidate vs growth) are
+    /// indicative, not precise.
+    #[tokio::test]
+    #[ignore = "measurement harness for #396; run explicitly"]
+    async fn shared_reader_chunk_matrix() {
+        use http_body_util::BodyExt as _;
+
+        struct ShortReader2 {
+            data: Vec<u8>,
+            pos: usize,
+            max: usize,
+        }
+        impl AsyncRead for ShortReader2 {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                _: &mut task::Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                let remaining = &self.data[self.pos..];
+                let n = remaining.len().min(buf.remaining()).min(self.max);
+                buf.put_slice(&remaining[..n]);
+                self.pos += n;
+                Poll::Ready(Ok(()))
+            }
+        }
+
+        fn median(samples: &[u128]) -> u128 {
+            let mut sorted = samples.to_vec();
+            sorted.sort_unstable();
+            sorted[sorted.len() / 2]
+        }
+
+        // One repetition over all four phases for a fresh reader of type `R`.
+        // Returns (shared_first, shared_replay, shared_late, exclusive, chunks).
+        async fn run_once<R>(
+            client: &reqwest::Client,
+            make: impl Fn() -> R,
+            payload: &[u8],
+        ) -> (u128, u128, u128, u128, usize)
+        where
+            R: AsyncRead + Send + Unpin + 'static,
+        {
+            use http_body_util::BodyExt as _;
+            let shared = Read::new(Arc::new(TakeCell::new(make())));
+            let replay = shared.clone();
+            let late = shared.clone();
+
+            let started = std::time::Instant::now();
+            let outcome = shared.shared_outcome().await;
+            let shared_ns = started.elapsed().as_nanos();
+            let SharedReadOutcome::Ready(first) = outcome else { panic!("shared read failed") };
+            let chunks = first.len();
+
+            let started = std::time::Instant::now();
+            let outcome = replay.shared_outcome().await;
+            let replay_ns = started.elapsed().as_nanos();
+            let SharedReadOutcome::Ready(second) = outcome else { panic!("replay failed") };
+            assert!(Arc::ptr_eq(&first, &second), "replay must clone the retained Arc");
+
+            let started = std::time::Instant::now();
+            let outcome = late.shared_outcome().await;
+            let late_ns = started.elapsed().as_nanos();
+            let SharedReadOutcome::Ready(late_arc) = outcome else { panic!("late failed") };
+            assert!(Arc::ptr_eq(&first, &late_arc), "late clone must clone the retained Arc");
+            // Content verification last: `concat` copies the whole payload
+            // and would pollute the replay/late timings above.
+            assert_eq!(first.concat(), payload);
+
+            // Exclusive single-owner path: `Read::into_part` takes the
+            // exclusive branch and wraps the reader in `FramedRead`; no
+            // `SharedReadOutcome` (and no `Arc<Vec<Bytes>>`) is produced,
+            // so bytes retained by this path after draining are 0 by
+            // construction (asserted structurally here: the value driven
+            // below is a streaming `Part` body, frames are dropped as
+            // they arrive, and only a byte count is kept).
+            let started = std::time::Instant::now();
+            let part = InputFile::read(make())
+                .file_name("bench.bin")
+                .into_part()
+                .expect("reader has a part")
+                .await;
+            let mut request = client
+                .post("http://localhost.invalid")
+                .multipart(reqwest::multipart::Form::new().part("file", part))
+                .build()
+                .unwrap();
+            let mut body = request.body_mut().take().expect("request body");
+            let mut streamed = 0_usize;
+            while let Some(frame) = body.frame().await {
+                let frame = frame.expect("body frame");
+                if let Ok(data) = frame.into_data() {
+                    streamed += data.len();
+                }
+            }
+            let exclusive_ns = started.elapsed().as_nanos();
+            assert!(streamed >= payload.len(), "exclusive stream shorter than payload");
+
+            (shared_ns, replay_ns, late_ns, exclusive_ns, chunks)
+        }
+
+        let client = reqwest::Client::new();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp-396");
+        std::fs::create_dir_all(&dir).unwrap();
+
+        for size in [0_usize, 1023, 1024, 1025, 64 * 1024, 1024 * 1024, 16 * 1024 * 1024] {
+            let payload: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+            let path = dir.join(format!("payload-{size}.bin"));
+            std::fs::write(&path, &payload).unwrap();
+            for label in ["cursor", "short64", "file"] {
+                let (mut shared_s, mut replay_s, mut late_s, mut exclusive_s) =
+                    (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+                let mut chunks = 0_usize;
+                for _ in 0..5 {
+                    let path = path.clone();
+                    let payload_ref: &[u8] = &payload;
+                    let (shared_ns, replay_ns, late_ns, exclusive_ns, n) = match label {
+                        "cursor" => {
+                            run_once(&client, || io::Cursor::new(payload_ref.to_vec()), payload_ref)
+                                .await
+                        }
+                        "short64" => {
+                            run_once(
+                                &client,
+                                || ShortReader2 { data: payload_ref.to_vec(), pos: 0, max: 64 },
+                                payload_ref,
+                            )
+                            .await
+                        }
+                        _ => {
+                            run_once(
+                                &client,
+                                || tokio::fs::File::from_std(std::fs::File::open(&path).unwrap()),
+                                &payload,
+                            )
+                            .await
+                        }
+                    };
+                    shared_s.push(shared_ns);
+                    replay_s.push(replay_ns);
+                    late_s.push(late_ns);
+                    exclusive_s.push(exclusive_ns);
+                    chunks = n;
+                }
+                for (phase, samples) in [
+                    ("shared_first", &shared_s),
+                    ("shared_replay", &replay_s),
+                    ("shared_late", &late_s),
+                    ("exclusive_stream", &exclusive_s),
+                ] {
+                    eprintln!(
+                        "shared_chunk_matrix,size={size},reader={label},phase={phase},\
+                         chunks={chunks},median_ns={}",
+                        median(samples)
+                    );
+                }
+            }
+        }
+
+        // TTFB probe (documented full-buffering contract): with the writer
+        // still open after a full 4 KiB payload is buffered in the duplex,
+        // the shared `into_part` future must stay pending (no `Part`, hence
+        // no body frame at all) until EOF publishes the terminal outcome,
+        // while the exclusive `into_part` is ready immediately and its
+        // first content frame is emitted before EOF.
+        {
+            let payload: Vec<u8> = (0..4096).map(|i| (i % 251) as u8).collect();
+
+            let (reader, mut writer) = tokio::io::duplex(8192);
+            writer.write_all(&payload).await.unwrap();
+            let shared_file = InputFile::read(reader).file_name("gated.bin");
+            let keepalive = shared_file.clone();
+            let mut shared_fut = Box::pin(shared_file.into_part().expect("reader part"));
+            let shared_ready_before_eof = poll_fn(|cx| match shared_fut.as_mut().poll(cx) {
+                Poll::Ready(_) => Poll::Ready(true),
+                Poll::Pending => Poll::Ready(false),
+            })
+            .await;
+            assert!(!shared_ready_before_eof, "shared part must wait for the terminal outcome");
+            writer.shutdown().await.unwrap();
+            let part = shared_fut.await;
+            let mut request = client
+                .post("http://localhost.invalid")
+                .multipart(reqwest::multipart::Form::new().part("file", part))
+                .build()
+                .unwrap();
+            let mut body = request.body_mut().take().unwrap();
+            let mut seen = Vec::new();
+            while let Some(frame) = body.frame().await {
+                if let Ok(data) = frame.expect("frame").into_data() {
+                    seen.extend_from_slice(&data);
+                }
+            }
+            assert_eq!(seen.windows(payload.len()).filter(|w| *w == payload.as_slice()).count(), 1);
+            drop(keepalive);
+
+            let (reader, mut writer) = tokio::io::duplex(8192);
+            writer.write_all(&payload).await.unwrap();
+            let mut exclusive_fut =
+                Box::pin(InputFile::read(reader).file_name("gated.bin").into_part().unwrap());
+            // Capture the part from this single poll: awaiting the future
+            // again afterwards would poll a completed future.
+            let exclusive_part = poll_fn(|cx| match exclusive_fut.as_mut().poll(cx) {
+                Poll::Ready(part) => Poll::Ready(Some(part)),
+                Poll::Pending => Poll::Ready(None),
+            })
+            .await;
+            let exclusive_ready_before_eof = exclusive_part.is_some();
+            assert!(exclusive_ready_before_eof, "exclusive part is constructed without reading");
+            let part = exclusive_part.expect("ready checked above");
+            let mut request = client
+                .post("http://localhost.invalid")
+                .multipart(reqwest::multipart::Form::new().part("file", part))
+                .build()
+                .unwrap();
+            let mut body = request.body_mut().take().unwrap();
+            let mut seen = Vec::new();
+            loop {
+                // Single poll of the next frame: `None` here means the
+                // stream is pending on the still-open writer, not ended.
+                let mut frame_fut = Box::pin(body.frame());
+                let polled = poll_fn(|cx| match frame_fut.as_mut().poll(cx) {
+                    Poll::Ready(v) => Poll::Ready(Some(v)),
+                    Poll::Pending => Poll::Ready(None),
+                })
+                .await;
+                match polled {
+                    Some(Some(frame)) => {
+                        if let Ok(data) = frame.expect("frame").into_data() {
+                            seen.extend_from_slice(&data);
+                        }
+                    }
+                    _ => break,
+                }
+                // Stop once the (single) payload copy has been emitted:
+                // pending-on-open-writer is the pre-EOF observation.
+                if seen.windows(payload.len()).any(|w| w == payload.as_slice()) {
+                    break;
+                }
+            }
+            let exclusive_first_frame_before_eof =
+                seen.windows(payload.len()).any(|w| w == payload.as_slice());
+            assert!(exclusive_first_frame_before_eof, "exclusive content streamed before EOF");
+            writer.shutdown().await.unwrap();
+            drop(body);
+
+            eprintln!(
+                "shared_chunk_matrix,phase=ttfb_probe,\
+                 shared_ready_before_eof={shared_ready_before_eof},\
+                 exclusive_ready_before_eof={exclusive_ready_before_eof},\
+                 exclusive_first_content_frame_before_eof={exclusive_first_frame_before_eof}"
+            );
+        }
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

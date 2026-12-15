@@ -147,12 +147,41 @@ async fn axum_stops_gracefully_without_incoming_requests() {
     // that the spawned server has released it after running the delete future.
     assert!(timeout(DEADLINE, updates.next())
         .await
-        .expect("spawned webhook server did not release its router")
+        .expect("spawned webhook stream did not release its router")
         .is_none());
 
     api_stop.send(()).unwrap();
     timeout(DEADLINE, api_task).await.unwrap().unwrap().unwrap();
     assert_eq!(calls.set.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.delete.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.unexpected.load(Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn dropping_axum_listener_runs_delete_webhook() {
+    // Hunt H16: dropping the high-level listener without an explicit
+    // stop() must still shut the spawned server down (delete_webhook
+    // observed) instead of leaking the socket and registration.
+    let (bot, calls, api_stop, api_task) = mock_bot_api().await;
+    let opts =
+        Options::new("127.0.0.1:0".parse().unwrap(), "https://example.org/tg".parse().unwrap());
+    let listener = timeout(DEADLINE, webhooks::axum(bot, opts))
+        .await
+        .expect("registering the webhook timed out")
+        .expect("mock setWebhook must succeed");
+    assert_eq!(calls.set.load(Ordering::Relaxed), 1);
+    assert_eq!(calls.delete.load(Ordering::Relaxed), 0);
+
+    drop(listener);
+
+    let deadline = std::time::Instant::now() + DEADLINE;
+    while calls.delete.load(Ordering::Relaxed) == 0 {
+        assert!(std::time::Instant::now() < deadline, "deleteWebhook must run after listener drop");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    api_stop.send(()).unwrap();
+    timeout(DEADLINE, api_task).await.unwrap().unwrap().unwrap();
     assert_eq!(calls.delete.load(Ordering::Relaxed), 1);
     assert_eq!(calls.unexpected.load(Ordering::Relaxed), 0);
 }

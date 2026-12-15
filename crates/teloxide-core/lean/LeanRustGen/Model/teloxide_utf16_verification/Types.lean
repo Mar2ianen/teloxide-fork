@@ -35,6 +35,14 @@ inductive dispatcher_worker_owner.WorkerEnd where
 | Joined : dispatcher_worker_owner.WorkerEnd
 | Abandoned : dispatcher_worker_owner.WorkerEnd
 
+/-- [teloxide_utf16_verification::drafter_preview_address_policy::PreviewAddress]
+    Source: 'src/drafter_preview_address_policy.rs', lines 3:0-7:1 -/
+@[discriminant isize]
+inductive drafter_preview_address_policy.PreviewAddress where
+| Ordinary : drafter_preview_address_policy.PreviewAddress
+| Business : drafter_preview_address_policy.PreviewAddress
+| Ephemeral : drafter_preview_address_policy.PreviewAddress
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode]
     Source: 'src/ephemeral_address_policy.rs', lines 2:0-7:1 -/
 @[discriminant isize]

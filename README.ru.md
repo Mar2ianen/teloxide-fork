@@ -2,7 +2,7 @@
 
 [English](README.md) · **Русский**
 
-[Teloxide](https://github.com/teloxide/teloxide) — фреймворк для разработки Telegram-ботов на Rust. Этот репозиторий — поддерживаемый форк, нацеленный на актуальную поддержку Telegram Bot API, совместимость и качество реализации.
+[Teloxide](https://github.com/teloxide/teloxide) — фреймворк для разработки Telegram-ботов на Rust. Этот репозиторий — форк Telorite, нацеленный на актуальную поддержку Telegram Bot API, совместимость и качество реализации.
 
 ## Возможности
 
@@ -12,7 +12,9 @@
 - Дополнительные runtime-компоненты и возможности включаются явно через features.
 - Проверка корректности UTF-16 offsets и других формализованных правил с использованием Lean/Aeneas; границы доказательств описаны в документации. Это не заявление о формальной верификации всей библиотеки.
 
-## Установка и примеры
+[Telorite](https://github.com/Telorite) · [CI](https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml) · [English](README.md) · [Покрытие Bot API 10.5](docs/bot-api-10.5/README.md) · [MIT](LICENSE)
+
+## Быстрый старт
 
 Полная инструкция по установке, примеры ботов, список features и дополнительные материалы находятся в [английском README](README.md). Используйте фактически выпущенный тег нужного крейта и его release notes. Версии форка и upstream не обязательно совпадают; наличие Git-тега не гарантирует публикацию на crates.io.
 

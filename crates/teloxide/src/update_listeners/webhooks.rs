@@ -38,12 +38,15 @@ pub struct Options {
     /// Default - None.
     pub certificate: Option<InputFile>,
 
-    /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
-    /// throughput.
+    /// Maximum simultaneous connections for Telegram webhook delivery.
     ///
-    /// Default - None.
+    /// Telegram's hosted Bot API accepts 1–100 and defaults to 40; leaving
+    /// this field unset uses the server's default. The Local Bot API Server
+    /// supports up to 100,000, but the typed option remains `u8` (up to 255).
+    /// To use a higher value on a Local Bot API Server, register the webhook
+    /// separately via its `setWebhook` endpoint and construct an axum router
+    /// with `axum_no_setup`, providing the same secret token. The setup helpers
+    /// call `setWebhook` again, so do not use them in that configuration.
     pub max_connections: Option<u8>,
 
     /// Pass `true` to drop all pending updates.
@@ -91,10 +94,8 @@ impl Options {
         Self { certificate: Some(v), ..self }
     }
 
-    /// Maximum allowed number of simultaneous HTTPS connections to the webhook
-    /// for update delivery, 1-100. Defaults to 40. Use lower values to limit
-    /// the load on your bot's server, and higher values to increase your bot's
-    /// throughput.
+    /// Configure the connection limit; see [`Options::max_connections`] for
+    /// the hosted and Local Bot API limits and the manual registration option.
     pub fn max_connections(self, v: u8) -> Self {
         Self { max_connections: Some(v), ..self }
     }
@@ -171,12 +172,13 @@ where
 /// Generates a random string consisting of 32 characters (`a-z`, `A-Z`, `0-9`,
 /// `_` and `-`).
 fn gen_secret_token() -> String {
-    use rand::{distr::Uniform, Rng};
+    use rand::distr::{Distribution, Uniform};
     const CHARSET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-";
     const SECRET_LENGTH: usize = 32;
 
-    let random = rand::rng()
-        .sample_iter(Uniform::new(0, CHARSET.len()).unwrap())
+    let random = Uniform::new(0, CHARSET.len())
+        .unwrap()
+        .sample_iter(rand::rng())
         .map(|idx| CHARSET[idx] as char)
         .take(SECRET_LENGTH);
 
@@ -214,4 +216,16 @@ fn check_secret(bytes: &[u8]) -> Result<&[u8], &'static str> {
 /// [rfc#3216]: https://github.com/rust-lang/rfcs/pull/3216
 fn tuple_first_mut<A, B>(tuple: &mut (A, B)) -> &mut A {
     &mut tuple.0
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn generated_secret_keeps_bot_api_alphabet_and_length() {
+        for _ in 0..32 {
+            let token = super::gen_secret_token();
+            assert_eq!(token.len(), 32);
+            assert!(token.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-')));
+        }
+    }
 }

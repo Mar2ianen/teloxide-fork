@@ -26,8 +26,20 @@ fn text() -> impl Strategy<Value = String> {
 }
 
 fn link() -> impl Strategy<Value = Kind> {
-    (0u16..1000).prop_map(|id| Kind::TextLink {
-        url: format!("https://example.com/{id}?left=%29&right=2").parse().unwrap(),
+    // Hunt R07: whitespace/control/backtick/paren variants exercise the
+    // destination normalization both renderers and TDLib must agree on
+    // (the expected URL is the `Url`-parsed form; raw-markup cases below
+    // cover the unencoded emission shape differentially).
+    (0u16..1000, 0u8..6).prop_map(|(id, variant)| {
+        let raw = match variant {
+            0 => format!("https://example.com/{id}?left=%29&right=2"),
+            1 => format!("https://example.com/{id} a?x=1 2"),
+            2 => format!("https://example.com/a\t{id}b?x=\u{1}"),
+            3 => format!("https://example.com/a`b({id})"),
+            4 => format!("tg://emoji?id=a b`c({id}d)"),
+            _ => format!("https://example.com/{id}/p q?r=(s)"),
+        };
+        Kind::TextLink { url: raw.parse().unwrap() }
     })
 }
 
@@ -112,9 +124,15 @@ enum MarkdownRun {
 fn markdown_case() -> impl Strategy<Value = FormattedText> {
     use MarkdownRun as Run;
 
-    let url = (0u16..1000).prop_map(|id| Kind::TextLink {
+    let url = (0u16..1000, 0u8..3).prop_map(|(id, variant)| {
         // Raw ) exercises escaping inside the link destination, not just label escaping.
-        url: format!("https://example.com/{id}?left=)&right=%29").parse().unwrap(),
+        // Variants 1-2 add space/paren URL shapes (normalized by Url parse).
+        let raw = match variant {
+            0 => format!("https://example.com/{id}?left=)&right=%29"),
+            1 => format!("https://example.com/{id} a?left=)&right=2"),
+            _ => format!("https://example.com/a`b({id})?left=)&right=2"),
+        };
+        Kind::TextLink { url: raw.parse().unwrap() }
     });
     let inner = prop_oneof![Just(Kind::Strikethrough), Just(Kind::Spoiler), url.clone()];
     (
@@ -314,6 +332,93 @@ fn run_cases(
     result.expect("semantic round-trip");
 }
 
+fn boundary_case() -> impl Strategy<Value = FormattedText> {
+    let snippet = prop::collection::vec(
+        prop::sample::select(vec![
+            "🙂", "я", "e\u{301}", "x", "_", "*", "`", "|", "\\", ")", ".", "#",
+        ]),
+        1..8,
+    )
+    .prop_map(|v| v.concat());
+    (snippet.clone(), snippet.clone(), snippet, 0usize..5, 1usize..5, 0u8..5, any::<bool>())
+        .prop_map(|(a, b, c, x, step, layout, spaced)| {
+            let kinds =
+                [Kind::Bold, Kind::Italic, Kind::Underline, Kind::Strikethrough, Kind::Spoiler];
+            let y = (x + step) % kinds.len();
+            let separator = if spaced { " " } else { "" };
+            let text = format!("🦀{a}{separator}{b}{separator}{c}");
+            let a0 = 2;
+            let a1 = a0 + a.encode_utf16().count();
+            let b0 = a1 + separator.len();
+            let b1 = b0 + b.encode_utf16().count();
+            let c1 = b1 + separator.len() + c.encode_utf16().count();
+            let (left, right) = match layout {
+                0 => ((a0, a1), (b0, b1)),
+                1 => ((a0, c1), (a0, b1)),
+                2 => ((a0, c1), (b0, c1)),
+                3 => ((a0, c1), (a0, c1)),
+                _ => ((a0, c1), (b0, b1)),
+            };
+            let entities = vec![
+                MessageEntity::new(kinds[x].clone(), left.0, left.1 - left.0),
+                MessageEntity::new(kinds[y].clone(), right.0, right.1 - right.0),
+            ];
+            FormattedText { text, entities }
+        })
+}
+
+#[test]
+fn tdlib_markdown_generated_inline_boundaries() {
+    run_cases(Format::MarkdownV2, 1024, 0x756_0697, boundary_case());
+}
+
+#[test]
+fn tdlib_markdown_underscore_delimiters_keep_text_and_entity_ranges() {
+    let mut batch = Batch::new(Format::MarkdownV2);
+    let text = "🦀_é中";
+    let len = text.encode_utf16().count();
+    let outer = [
+        Kind::Bold,
+        Kind::Strikethrough,
+        Kind::Spoiler,
+        Kind::TextLink { url: "https://example.com/".parse().unwrap() },
+    ];
+    for (first, second) in [
+        (Kind::Italic, Kind::Underline),
+        (Kind::Underline, Kind::Italic),
+        (Kind::Italic, Kind::Italic),
+    ] {
+        for ((start_a, len_a), (start_b, len_b)) in [
+            ((0, 3), (3, 2)),         // adjacent, same boundary
+            ((2, 1), (3, 2)),         // adjacent after a surrogate pair
+            ((0, len), (2, len - 2)), // nested with shared right edge
+            ((0, len), (0, 3)),       // nested with shared left edge
+            ((0, len), (0, len)),     // exact shared edges
+        ] {
+            let adjacent = start_a + len_a == start_b;
+            if first == second && !adjacent {
+                continue;
+            }
+            let a = MessageEntity::new(first.clone(), start_a, len_a);
+            let b = MessageEntity::new(second.clone(), start_b, len_b);
+            for enclosing in std::iter::once(None).chain(outer.iter().cloned().map(Some)) {
+                for (a, b) in [(a.clone(), b.clone()), (b.clone(), a.clone())] {
+                    let mut entities = Vec::new();
+                    if let Some(kind) = enclosing.clone() {
+                        entities.push(MessageEntity::new(kind, 0, len));
+                    }
+                    entities.extend([a, b]);
+                    assert_roundtrip(
+                        &mut batch,
+                        &FormattedText { text: text.to_owned(), entities },
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn tdlib_renderer_roundtrip_html() {
     run_cases(Format::Html, 128, 0x5444_4c49_4245_4e54, html_case());
@@ -444,6 +549,81 @@ fn tdlib_renderer_roundtrip_html_pre() {
         .unwrap_or_else(|error| panic!("HTML: {error:?}; rendered = {rendered:?}"));
     assert_eq!(actual.0, text, "HTML: rendered = {rendered:?}");
     assert_eq!(actual.1, expected, "HTML: rendered = {rendered:?}");
+}
+
+#[test]
+fn tdlib_html_attribute_whitespace_and_controls() {
+    // Hunt R07 executed-differential cases: raw markup in exactly the
+    // shape the standalone HTML helpers emit (quoted attribute values
+    // with space/control/backtick/`(` verbatim; write_attribute escapes
+    // only & < > "). Expected payloads are derived from the pinned
+    // TDLib rev f10611ee rules: parse_html copies quoted attribute
+    // values verbatim (decoding HTML entities), then
+    // LinkManager::get_checked_link -> parse_url percent-encodes query
+    // bytes <= 0x20 (uppercase %XX), trims trailing whitespace of the
+    // query, keeps other bytes verbatim, and drops the entity when the
+    // host part is invalid (space in host).
+    let mut batch = Batch::new(Format::Html);
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            r#"<a href="https://example.com/a b">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a%20b"],
+        ),
+        (
+            "<a href=\"https://example.com/?x=1\t2\">x</a>",
+            "x",
+            &["text_link 0 1 https://example.com/?x=1%092"],
+        ),
+        (
+            "<a href=\"https://example.com/a\u{1}b\">x</a>",
+            "x",
+            &["text_link 0 1 https://example.com/a%01b"],
+        ),
+        (
+            r#"<a href="https://example.com/a`b">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a`b"],
+        ),
+        (
+            r#"<a href="https://example.com/a(b)">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a(b)"],
+        ),
+        (
+            r#"<a href="https://example.com/a ">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a"],
+        ),
+        (
+            "<a href=\"https://example.com/a\nb\">x</a>",
+            "x",
+            &["text_link 0 1 https://example.com/a%0Ab"],
+        ),
+        // Space in the host segment: checked link is empty, entity dropped,
+        // label text preserved (both emission paths converge here).
+        (r#"<a href="https://e x.com/">x</a>"#, "x", &[]),
+    ];
+    for (markup, text, rows) in cases {
+        let (actual_text, actual_entities) = batch
+            .request(markup)
+            .unwrap_or_else(|error| panic!("HTML attr case {markup:?}: {error:?}"));
+        let mut expected =
+            rows.iter().map(|row| Entity::from_row(row).unwrap()).collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(actual_text, *text, "markup = {markup:?}");
+        assert_eq!(actual_entities, expected, "markup = {markup:?}");
+    }
+    // Pre language containing a space round-trips through the class
+    // attribute remainder (parse_html takes everything after
+    // "language-" verbatim, no token split).
+    assert_payload_rows(
+        &mut batch,
+        "code",
+        &[MessageEntity::pre(Some("a b".into()), 0, 4)],
+        &["pre 0 4 a b"],
+    );
+    batch.finish().unwrap();
 }
 
 fn assert_payload_rows(batch: &mut Batch, text: &str, entities: &[MessageEntity], rows: &[&str]) {
@@ -578,6 +758,51 @@ fn tdlib_renderer_roundtrip_multiline() {
             .unwrap_or_else(|error| panic!("{format:?}: {error:?}; rendered = {rendered:?}"));
         assert_eq!(actual.0, text, "{format:?}: rendered = {rendered:?}");
         assert_eq!(actual.1, expected, "{format:?}: rendered = {rendered:?}");
+    }
+}
+
+#[test]
+fn tdlib_renderer_roundtrip_blockquotes() {
+    // TDLib includes the LF that ends a MarkdownV2 quote in its parsed span
+    // (upstream fixture `">*abcd*\n"`), but not the LF after an HTML closing tag.
+    // Specify the raw ranges for each format; compare the visible text exactly.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        let before_blank_line = match format {
+            Format::MarkdownV2 => "blockquote 9 15",
+            Format::Html => "blockquote 9 14",
+        };
+        let adjacent = match format {
+            Format::MarkdownV2 => ["blockquote 0 9", "expandable_blockquote 9 9"],
+            Format::Html => ["blockquote 0 8", "expandable_blockquote 9 8"],
+        };
+        assert_payload_rows(
+            &mut batch,
+            "🦀before\nquote🪐\nsecond\n\nafter",
+            &[MessageEntity::new(Kind::Blockquote, 9, 14), MessageEntity::bold(14, 2)],
+            &[before_blank_line, "bold 14 2"],
+        );
+        assert_payload_rows(
+            &mut batch,
+            "🦀\nopen 🪐\nmore",
+            &[MessageEntity::new(Kind::ExpandableBlockquote, 3, 12)],
+            &["expandable_blockquote 3 12"],
+        );
+        assert_payload_rows(
+            &mut batch,
+            "normal🦀\nexpand🪐\nend",
+            &[
+                MessageEntity::new(Kind::Blockquote, 0, 8),
+                MessageEntity::new(Kind::ExpandableBlockquote, 9, 8),
+            ],
+            &adjacent,
+        );
+        assert_payload_rows(
+            &mut batch,
+            "one🦀\n\nthree🪐",
+            &[MessageEntity::new(Kind::Blockquote, 0, 14)],
+            &["blockquote 0 14"],
+        );
     }
 }
 

@@ -9,6 +9,14 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "drafter_preview_address_policy.rs": (
+        "../../../crates/teloxide/src/drafter/preview_address_policy.rs",
+        "crates/teloxide/src/drafter/preview_address_policy.rs",
+    ),
+    "outbound_scheduler_policy.rs": (
+        "../../../crates/teloxide-core/src/outbound/scheduler/policy.rs",
+        "crates/teloxide-core/src/outbound/scheduler/policy.rs",
+    ),
     "cloudflare_sqlite_cas_policy.rs": (
         "../../../crates/teloxide-storage/src/cloudflare_sqlite_cas_policy.rs",
         "crates/teloxide-storage/src/cloudflare_sqlite_cas_policy.rs",

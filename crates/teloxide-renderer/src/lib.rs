@@ -10,3 +10,6 @@
 pub mod html;
 pub mod markdown;
 pub mod render;
+
+#[cfg(feature = "rich-text-projection")]
+pub mod rich_text_projection;

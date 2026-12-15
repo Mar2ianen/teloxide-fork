@@ -393,12 +393,28 @@ fn malformed_widget_input_never_falls_back_to_another_message_shape() {
 
 #[test]
 fn unique_gift_theme_and_external_widget_reply_decode() {
-    let sticker = json!({"file_id":"file","file_unique_id":"unique","type":"regular","width":1,"height":1,"is_animated":false,"is_video":false,"file_size":1,"needs_repainting":false,"premium_animation":null});
+    let sticker = json!({"file_id":"file","file_unique_id":"unique","type":"regular","width":1,"height":1,"is_animated":false,"is_video":false,"file_size":1});
     let gift = json!({"base_name":"Gift","gift_id":"gift-1","name":"Gift-1","number":1,"model":{"name":"Model","sticker":sticker,"rarity_per_mille":1},"symbol":{"name":"Symbol","sticker":sticker,"rarity_per_mille":1},"backdrop":{"name":"Backdrop","rarity_per_mille":1,"colors":{"center_color":1,"edge_color":2,"symbol_color":3,"text_color":4}}});
-    let theme: ChatShareTheme = round_trip(json!({"type":"unique_gift","gift":gift}));
+    let canonical = json!({"type":"unique_gift","gift":gift});
+    let theme: ChatShareTheme = round_trip(canonical.clone());
     assert!(matches!(theme, ChatShareTheme::UniqueGift(_)));
+
+    // Explicit old defaults remain valid input, but canonical output omits
+    // them on both nested stickers. All other fields must still round-trip.
+    let mut legacy = canonical.clone();
+    for component in ["model", "symbol"] {
+        let sticker = &mut legacy["gift"][component]["sticker"];
+        sticker["needs_repainting"] = json!(false);
+        sticker["premium_animation"] = Value::Null;
+    }
+    let decoded: ChatShareTheme = serde_json::from_value(legacy).unwrap();
+    assert_eq!(serde_json::to_value(decoded).unwrap(), canonical);
+
+    let mut repainted = canonical;
+    repainted["gift"]["model"]["sticker"]["needs_repainting"] = json!(true);
+    let _: ChatShareTheme = round_trip(repainted);
     let reply:ExternalReplyInfo=serde_json::from_value(json!({"origin":{"type":"user","date":0,"sender_user":{"id":7,"is_bot":false,"first_name":"User"}},"widget":{"html":"<p>Widget</p>"}})).unwrap();
-    assert!(matches!(reply.kind, ExternalReplyInfoKind::Widget(_)));
+    assert!(matches!(reply.kind, Some(ExternalReplyInfoKind::Widget(_))));
 }
 
 // Exercise the generated Payload::validate hooks, not just the common
@@ -712,5 +728,63 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
         if expected_mode.is_none() {
             assert_eq!(multipart_field(&request, "explanation_entities"), Some("[]"));
         }
+    }
+}
+
+#[tokio::test]
+async fn guest_default_preserves_explicit_fields_on_both_send_paths() {
+    for capture_by_ref in [false, true] {
+        for (explicit, expected) in [
+            (json!({}), Some("HTML")),
+            (json!({"entities":[]}), None),
+            (json!({"entities":[{"type":"bold","offset":0,"length":4}]}), None),
+            (json!({"parse_mode":"MarkdownV2"}), Some("MarkdownV2")),
+        ] {
+            let mut content = explicit;
+            content["message_text"] = json!("text");
+            let build = |bot: Bot| {
+                let result = serde_json::from_value(json!({
+                    "type":"article","id":"query-result","title":"title",
+                    "input_message_content":content
+                }))
+                .unwrap();
+                bot.parse_mode(ParseMode::Html).answer_guest_query("guest-id", result)
+            };
+            let request =
+                if capture_by_ref { capture_send_ref(build).await } else { capture(build).await };
+            let result: Value =
+                serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+            assert_eq!(result["input_message_content"]["parse_mode"].as_str(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn guest_result_replacement_is_not_rewritten_at_send_time() {
+    use teloxide_core::requests::HasPayload as _;
+
+    for capture_by_ref in [false, true] {
+        let build = |bot: Bot| {
+            let result = |id, content| {
+                serde_json::from_value(json!({
+                    "type":"article","id":id,"title":"title","input_message_content":content
+                }))
+                .unwrap()
+            };
+            let mut request = bot.parse_mode(ParseMode::Html).answer_guest_query(
+                "guest-id",
+                result("original", json!({"message_text":"original"})),
+            );
+            request.payload_mut().result =
+                result("replacement", json!({"message_text":"text","entities":[]}));
+            request
+        };
+        let request =
+            if capture_by_ref { capture_send_ref(build).await } else { capture(build).await };
+        let result: Value =
+            serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+        assert_eq!(result["id"], "replacement");
+        assert_eq!(result["input_message_content"]["entities"], json!([]));
+        assert!(result["input_message_content"].get("parse_mode").is_none());
     }
 }

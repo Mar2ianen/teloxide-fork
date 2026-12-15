@@ -1,4 +1,4 @@
-use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+use serde::{de, de::Error, Deserialize, Deserializer, Serialize, Serializer};
 
 use crate::types::{
     CustomEmojiId, KeyboardButtonPollType, KeyboardButtonRequestChat,
@@ -12,7 +12,7 @@ use crate::types::{
 ///
 /// [The official docs](https://core.telegram.org/bots/api#keyboardbutton).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct KeyboardButton {
     /// Text of the button. If none of the optional fields are used, it will
@@ -38,6 +38,117 @@ pub struct KeyboardButton {
     /// case variants, `"default"`, and the empty string. This does not
     /// change the string on the wire or restrict what may be decoded.
     pub style: Option<String>,
+}
+
+impl<'de> Deserialize<'de> for KeyboardButton {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        // Decode recognized request fields directly. A flattened Option would
+        // discard malformed requests, and a JSON intermediary would change
+        // the accepted representations on other Serde backends.
+        struct KeyboardButtonVisitor;
+
+        impl<'de> de::Visitor<'de> for KeyboardButtonVisitor {
+            type Value = KeyboardButton;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a keyboard button object")
+            }
+
+            fn visit_map<A>(self, mut map: A) -> Result<Self::Value, A::Error>
+            where
+                A: de::MapAccess<'de>,
+            {
+                let mut text: Option<String> = None;
+                let mut icon_custom_emoji_id = None;
+                let mut style = None;
+                let mut request = None;
+
+                while let Some(key) = map.next_key::<String>()? {
+                    match key.as_str() {
+                        "text" => {
+                            if text.is_some() {
+                                return Err(de::Error::duplicate_field("text"));
+                            }
+                            text = Some(map.next_value()?);
+                        }
+                        "icon_custom_emoji_id" => {
+                            if icon_custom_emoji_id.is_some() {
+                                return Err(de::Error::duplicate_field("icon_custom_emoji_id"));
+                            }
+                            icon_custom_emoji_id = Some(map.next_value::<Option<CustomEmojiId>>()?);
+                        }
+                        "style" => {
+                            if style.is_some() {
+                                return Err(de::Error::duplicate_field("style"));
+                            }
+                            style = Some(map.next_value::<Option<String>>()?);
+                        }
+                        "request_contact"
+                        | "request_location"
+                        | "request_chat"
+                        | "request_users"
+                        | "request_managed_bot"
+                        | "request_poll"
+                        | "web_app" => {
+                            if request.is_some() {
+                                return Err(de::Error::custom(
+                                    "keyboard button request fields are mutually exclusive and \
+                                     may not be repeated",
+                                ));
+                            }
+                            // The shared serializer uses Option fields, which are
+                            // explicit in RON even though JSON emits a bare value.
+                            request = match key.as_str() {
+                                "request_contact" => map
+                                    .next_value::<Option<True>>()?
+                                    .map(|True| ButtonRequest::Contact),
+                                "request_location" => map
+                                    .next_value::<Option<True>>()?
+                                    .map(|True| ButtonRequest::Location),
+                                "request_chat" => {
+                                    map.next_value::<Option<_>>()?.map(ButtonRequest::RequestChat)
+                                }
+                                "request_users" => {
+                                    map.next_value::<Option<_>>()?.map(ButtonRequest::RequestUsers)
+                                }
+                                "request_managed_bot" => map
+                                    .next_value::<Option<_>>()?
+                                    .map(ButtonRequest::RequestManagedBot),
+                                "request_poll" => {
+                                    map.next_value::<Option<_>>()?.map(ButtonRequest::Poll)
+                                }
+                                "web_app" => {
+                                    map.next_value::<Option<_>>()?.map(ButtonRequest::WebApp)
+                                }
+                                _ => unreachable!("checked request field"),
+                            };
+                            if request.is_none() {
+                                return Err(de::Error::custom(
+                                    "keyboard button request field cannot be null",
+                                ));
+                            }
+                        }
+                        _ => {
+                            let _ = map.next_value::<de::IgnoredAny>()?;
+                        }
+                    }
+                }
+
+                let text = text.ok_or_else(|| de::Error::missing_field("text"))?;
+                Ok(KeyboardButton {
+                    text,
+                    request,
+                    icon_custom_emoji_id: icon_custom_emoji_id.flatten(),
+                    style: style.flatten(),
+                })
+            }
+        }
+
+        deserializer.deserialize_map(KeyboardButtonVisitor)
+    }
 }
 
 impl KeyboardButton {
@@ -314,5 +425,83 @@ mod tests {
         };
         let actual = serde_json::from_str(json).unwrap();
         assert_eq!(expected, actual);
+    }
+
+    #[test]
+    fn malformed_request_payloads_error_instead_of_dropping_request() {
+        // #546: presence of any `request_*` key routes through
+        // ButtonRequest validation; errors must surface, not degrade
+        // silently to `request = None`.
+        for json in [
+            // Mutually exclusive variants.
+            r#"{"text":"hi","request_contact":true,"request_location":true}"#,
+            // Type error inside request_chat (chat_is_channel missing,
+            // chat_id mistyped) — invalid either way.
+            r#"{"text":"hi","request_chat":{"chat_id":"bad","request_id":1}}"#,
+            // Type error inside request_poll.
+            r#"{"text":"hi","request_poll":{"type":42}}"#,
+            // request_contact must be `true` when present.
+            r#"{"text":"hi","request_contact":false}"#,
+        ] {
+            assert!(serde_json::from_str::<KeyboardButton>(json).is_err(), "must error: {json}");
+        }
+    }
+
+    #[test]
+    fn absent_request_still_decodes_as_none() {
+        let button: KeyboardButton = serde_json::from_str(r#"{"text":"hi"}"#).unwrap();
+        assert_eq!(button.request, None);
+    }
+
+    #[test]
+    fn duplicate_request_keys_error() {
+        assert!(serde_json::from_str::<KeyboardButton>(
+            r#"{"text":"hi","request_contact":true,"request_contact":true}"#
+        )
+        .is_err());
+    }
+
+    #[test]
+    fn wellformed_request_variants_roundtrip() {
+        for json in [
+            r#"{"text":"hi","request_contact":true}"#,
+            r#"{"text":"hi","request_location":true}"#,
+            r#"{"text":"hi","request_chat":{"request_id":1,"chat_is_channel":true}}"#,
+            r#"{"text":"hi","request_poll":{"type":"quiz"}}"#,
+            r#"{"text":"hi","request_users":{"request_id":1}}"#,
+            r#"{"text":"hi","request_managed_bot":{"request_id":1}}"#,
+            r#"{"text":"hi","web_app":{"url":"https://example.com/"}}"#,
+        ] {
+            let expected: serde_json::Value = serde_json::from_str(json).unwrap();
+            let button: KeyboardButton = serde_json::from_value(expected.clone()).unwrap();
+            assert!(button.request.is_some(), "{json}");
+            assert_eq!(serde_json::to_value(&button).unwrap(), expected, "{json}");
+        }
+    }
+    #[test]
+    fn typed_requests_preserve_ron_round_trip() {
+        for button in [
+            KeyboardButton::new("contact").request(ButtonRequest::Contact),
+            KeyboardButton::new("poll").request(ButtonRequest::Poll(KeyboardButtonPollType::Quiz)),
+            KeyboardButton::new("plain"),
+        ] {
+            let encoded = ron::to_string(&button).unwrap();
+            assert_eq!(ron::from_str::<KeyboardButton>(&encoded).unwrap(), button, "{encoded}");
+        }
+    }
+
+    #[test]
+    fn null_optional_metadata_is_distinct_from_a_null_request() {
+        let button: KeyboardButton =
+            serde_json::from_str(r#"{"text":"x","style":null,"icon_custom_emoji_id":null}"#)
+                .unwrap();
+        assert_eq!(button, KeyboardButton::new("x"));
+        for json in [
+            r#"{"text":"x","style":null,"style":"primary"}"#,
+            r#"{"text":"x","request_contact":null}"#,
+            r#"{"text":"x","request_poll":null}"#,
+        ] {
+            assert!(serde_json::from_str::<KeyboardButton>(json).is_err(), "{json}");
+        }
     }
 }

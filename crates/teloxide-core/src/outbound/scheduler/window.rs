@@ -9,6 +9,14 @@ use super::{JobId, OutboundClassWindowLimit, WindowChatKind, WindowLimit};
 
 pub(super) type WindowEvent = (Instant, u32, Option<JobId>);
 
+/// Canonical chat-window applicability (#353): a chat window applies
+/// to a chat when it is kind-agnostic or targets the chat's kind.
+/// Used by window-set construction and by weight-fit validation so
+/// the runtime debit selection and the preflight policy cannot drift.
+pub(super) fn chat_window_applies(limit_kind: WindowChatKind, chat_kind: WindowChatKind) -> bool {
+    limit_kind == WindowChatKind::Any || limit_kind == chat_kind
+}
+
 /// Sliding window with weighted entries. The budget is debited at grant time
 /// and refunded only for an explicitly confirmed local no-op.
 struct RollingWindow {
@@ -37,7 +45,7 @@ impl RollingWindow {
 
     fn is_idle(&mut self, now: Instant) -> bool {
         self.prune(now);
-        self.history.is_empty()
+        super::policy::retire_window(self.history.len())
     }
 
     fn can_consume(&mut self, now: Instant, weight: u32) -> bool {
@@ -90,7 +98,7 @@ impl RollingWindow {
         for &(at, w, _job) in &self.history {
             remaining -= u64::from(w);
             if remaining + u64::from(weight) <= u64::from(self.capacity) {
-                return Some(at + self.window);
+                return at.checked_add(self.window);
             }
         }
         None
@@ -107,7 +115,7 @@ impl WindowSet {
         Self {
             windows: limits
                 .iter()
-                .filter(|limit| limit.kind == WindowChatKind::Any || limit.kind == kind)
+                .filter(|limit| chat_window_applies(limit.kind, kind))
                 .copied()
                 .map(RollingWindow::new)
                 .collect(),
@@ -204,5 +212,28 @@ impl WindowSet {
             .iter()
             .map(|window| window.earliest_for(now, weight))
             .try_fold(now, |acc, t| Some(acc.max(t?)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn earliest_for_overflow_is_none_never_not_a_panic_or_reset() {
+        // Normal path: budget frees exactly one window after the grant.
+        let mut window = RollingWindow::new(WindowLimit::new(1, Duration::from_secs(60)));
+        let t0 = Instant::now();
+        window.consume(t0, 1, JobId(0));
+        assert_eq!(window.earliest_for(t0, 1), Some(t0 + Duration::from_secs(60)));
+
+        // Overflow path: `at + window` is unrepresentable — previously
+        // `at + window` panicked. It now reports "never" (callers map
+        // to BlockedForever) instead of resetting the budget. (The
+        // scheduler's config validation rejects such windows up front;
+        // this pins the runtime path regardless.)
+        let mut window = RollingWindow::new(WindowLimit::new(1, Duration::MAX));
+        window.consume(t0, 1, JobId(1));
+        assert_eq!(window.earliest_for(t0, 1), None);
     }
 }

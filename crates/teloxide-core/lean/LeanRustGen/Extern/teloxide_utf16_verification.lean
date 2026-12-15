@@ -124,3 +124,15 @@ def teloxide_utf16_verification.model_dispatcher_worker_release.rs : type_of% @t
 
 @[extern "rs:crate::model_durable_object_admitted_revision(_,_,_,_)"]
 def teloxide_utf16_verification.model_durable_object_admitted_revision.rs : type_of% @teloxide_utf16_verification.model_durable_object_admitted_revision := @teloxide_utf16_verification.model_durable_object_admitted_revision
+
+@[extern "rs:crate::model_outbound_shifted_sequence(_,_)"]
+def teloxide_utf16_verification.model_outbound_shifted_sequence.rs : type_of% @teloxide_utf16_verification.model_outbound_shifted_sequence := @teloxide_utf16_verification.model_outbound_shifted_sequence
+
+@[extern "rs:crate::model_outbound_retire_lane(_,_)"]
+def teloxide_utf16_verification.model_outbound_retire_lane.rs : type_of% @teloxide_utf16_verification.model_outbound_retire_lane := @teloxide_utf16_verification.model_outbound_retire_lane
+
+@[extern "rs:crate::model_outbound_retire_window(_)"]
+def teloxide_utf16_verification.model_outbound_retire_window.rs : type_of% @teloxide_utf16_verification.model_outbound_retire_window := @teloxide_utf16_verification.model_outbound_retire_window
+
+@[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
+def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_address := @teloxide_utf16_verification.model_drafter_preview_address

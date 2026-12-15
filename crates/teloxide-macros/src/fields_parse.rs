@@ -55,7 +55,15 @@ pub(crate) fn impl_parse_args(
     bindings: &ParserBindings,
 ) -> proc_macro2::TokenStream {
     match fields {
-        Fields::Unit => self_variant,
+        Fields::Unit => match parser {
+            ParserType::Default => self_variant,
+            _ => {
+                let get_arguments =
+                    create_parser(parser, std::iter::empty::<&Type>(), crate_path, bindings);
+                let arguments = &bindings.arguments;
+                quote! { { #get_arguments let _ = #arguments; #self_variant } }
+            }
+        },
         Fields::Unnamed(fields) => {
             impl_parse_args_unnamed(fields, self_variant, parser, crate_path, bindings)
         }
@@ -123,8 +131,8 @@ fn create_parser<'a>(
                 let ty = types.next().unwrap();
                 quote! {
                     (
-                        |#input: ::std::string::String| {
-                            let #result = <#ty>::from_str(&#input)
+                        |#input: &::std::primitive::str| {
+                            let #result = <#ty>::from_str(#input)
                                 .map_err(::std::convert::Into::into)
                                 .map_err(#crate_path::utils::command::ParseError::IncorrectFormat)?;
 
@@ -146,8 +154,14 @@ fn create_parser<'a>(
         ParserType::Custom(path) => quote! { #path },
     };
 
+    // Default/Split parsers borrow the argument slice; only the
+    // documented custom-parser contract `fn(String)` allocates, here.
+    let call_args = match parser_type {
+        ParserType::Custom(_) => quote! { #args.to_owned() },
+        ParserType::Default | ParserType::Split { .. } => quote! { #args },
+    };
     quote! {
-        let #arguments = #function_to_parse(#args)?;
+        let #arguments = #function_to_parse(#call_args)?;
     }
 }
 
@@ -159,6 +173,17 @@ fn parser_with_separator<'a>(
 ) -> proc_macro2::TokenStream {
     let ParserBindings { input, split, value, result, .. } = bindings;
     let expected = types.len();
+    let whitespace_separator = !separator.is_empty() && separator.trim().is_empty();
+    let zero_arguments = if whitespace_separator {
+        quote! { #input.trim().is_empty() }
+    } else {
+        quote! { #input.is_empty() }
+    };
+    let accept_empty_unit = if expected == 0 {
+        quote! { if #zero_arguments { return ::std::result::Result::Ok(()); } }
+    } else {
+        quote! {}
+    };
     let res = {
         let found = 0usize..;
         quote! {
@@ -184,7 +209,7 @@ fn parser_with_separator<'a>(
 
     let parse = quote! {
         (
-            |#input: ::std::string::String| {
+            |#input: &::std::primitive::str| {
                 let mut #split = #input.split(#separator);
 
                 let #result = #res;
@@ -205,8 +230,9 @@ fn parser_with_separator<'a>(
     // FromStr (including through aliases) can legitimately accept "".
     quote! {
         (
-            |#input: ::std::string::String| {
-                let #value = #input.is_empty();
+            |#input: &::std::primitive::str| {
+                #accept_empty_unit
+                let #value = #zero_arguments;
                 let #result = #parse(#input);
                 if #value {
                     #result.map_err(|_| #crate_path::utils::command::ParseError::TooFewArguments {

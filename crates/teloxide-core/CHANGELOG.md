@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   adapter above the leaf. Invalid wire usernames now yield `None` from
   `User::tme_url`/`Message::url_of` instead of a fabricated link or a
   parse panic; public signatures and wire formats are unchanged.
+- Add borrowed `TransactionPartnerUserKind` accessors alongside the existing
+  owned getters; the owned getters still clone their payloads.
 
 - Expose `VideoChatEnded::duration`, returning the video chat duration as
   `Seconds`; the field itself stays private.
@@ -46,6 +48,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve the legacy top-level `photo` field on `MediaLivePhoto`.
 
 ### Changed
+
+- Outbound rejects unrepresentable rate-window durations without replacing
+  the active limits. Huge RetryAfter deadlines no longer panic or release the
+  penalty early; the timer rechecks without shortening the penalty.
+
+- [**BC**] Outbox rejects unrepresentable lease and retry deadlines with
+  typed errors instead of substituting an immediate deadline. Exhaustive
+  matches must handle the new error variants; no 1 ms lease minimum is added.
+- Guest query results receive the default parse mode at request construction
+  without requiring the inner request to implement `Clone`; a subsequently
+  replaced result is sent as configured by the caller.
+
+- [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
+  Outgoing AllowedUpdate remains strict and Copy.
+
+- [**BC**] `FileMeta.size` is now `Option<u64>`, not `u32`. Handle a missing
+  size as `None` and wrap a supplied size in `Some`. Telegram's documented
+  52-bit file sizes fit exactly; an explicit old `u32::MAX` stays a number.
+- [**BC**] File paths preserve absence. Resolve a usable download path with
+  File::download_path before invoking the transport.
+
+- [**BC**] Widen all three UserRating values to signed 64-bit integers.
+- [**BC**] ChatAdministratorRights requires story booleans and makes the
+  channel direct-message right optional.
+- [**BC**] StickerKind preserves Mask and CustomEmoji tags even when
+  their variant-specific fields are absent.
+
+- [**BC**] Serializing a negative suggested-post TON payout now fails, as
+  decoding one already did. The amount field stays `Option<i64>`.
+
+- [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
+  fraction equals explicit zero as a collection key; wire fields are unchanged.
+
+- [**BC**] Labeled price components now use signed 64-bit amounts. Discount
+  components can be negative; invoice totals and tip rules are unchanged.
+- [**BC**] Order details in pre-checkout and successful-payment objects now
+  use an option; absent details are no longer serialized as an empty object.
+- [**BC**] Remove unused generic parameters from the inline photo thumbnail
+  and location accuracy setters; drop any explicit type argument.
 - Raise MSRV from Rust 1.85 to 1.88; cap `takecell <0.1.2` and
   `uuid <1.27` (newer releases require Rust 1.96/1.89) so fresh
   downstream resolution stays within the declared MSRV (#120).
@@ -60,6 +101,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] Add `completed_by_chat` to `ChecklistTask`; direct struct literals
   must initialize the new field (use `None` when the task was not completed
   by a chat).
+
+- Recognize all three known getUpdates conflict descriptions:
+  `Conflict: terminated by setWebhook request` gains the additive
+  `ApiError::TerminatedBySetWebhook` variant, and the full
+  webhook-active Conflict form classifies as the existing
+  `ApiError::CantGetUpdates` (legacy short form kept as its Display).
 
 - [**BC**] Add `MessageKind::Unknown` and `MessageCommon::api_kwargs`; exhaustive
   matches and `MessageCommon` struct literals must account for the new API.
@@ -76,6 +123,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   content and updates, before extension-field ownership is assigned.
 
 ### Fixed
+
+- [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
+  out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
+
+- [**BC**] External replies without a recognized content field now decode.
+  `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
+  fields are preserved separately.
+- `TopicId` uses `i64` to cover the Bot API’s documented 52-bit direct-message topic IDs. Explicitly widen typed `i32` values at the constructor; see `MIGRATION_GUIDE.md`.
 
 - `KeyboardButtonPollType` now decodes the documented omitted `type`
   discriminator and unrecognized type strings as `Any`, matching the pinned

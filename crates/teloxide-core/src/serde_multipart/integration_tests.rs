@@ -141,6 +141,97 @@ async fn send_poll_attach_ids_match_multipart_file_parts() {
 }
 
 #[tokio::test]
+async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
+    // Hunt (multipart wire differential): binary payloads containing
+    // header-like CRLF pairs, NUL/non-UTF8 bytes and a trailing CRLF
+    // survive byte-exactly, and two files sharing one filename (with
+    // quote/semicolon/non-ASCII) still get distinct attach ids whose
+    // parts map back in JSON order. The filename header bytes carry
+    // the quote backslash-escaped by the multipart encoder.
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaPhoto},
+    };
+    let binary: &[u8] = b"\xff\x00binary\r\n\r\ninside\r\n--not-a-boundary\r\ntrailing\r\n";
+    let second: &[u8] = b"second file\xff";
+    let filename = "a\"b;ё🦀.txt";
+    let payload = SendMediaGroup::new(
+        ChatId(1),
+        [
+            InputMedia::Photo(InputMediaPhoto::new(InputFile::memory(binary).file_name(filename))),
+            InputMedia::Photo(InputMediaPhoto::new(InputFile::memory(second).file_name(filename))),
+        ],
+    );
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+
+    let expected_header = "filename=\"a\\\"b;ё🦀.txt\"";
+    let header_count = body
+        .windows(expected_header.len())
+        .filter(|window| *window == expected_header.as_bytes())
+        .count();
+    assert_eq!(header_count, 2, "both file parts retain their original filename");
+
+    let parts = multipart::raw_parts(&body, &boundary);
+    let by_name: BTreeMap<&str, &[u8]> =
+        parts.iter().map(|(name, _, contents)| (name.as_str(), contents.as_slice())).collect();
+    let media: Value = serde_json::from_slice(by_name["media"]).unwrap();
+    let entries = media.as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let mut ids = BTreeSet::new();
+    for (entry, expected) in entries.iter().zip([binary, second]) {
+        let id = entry["media"].as_str().unwrap().strip_prefix("attach://").unwrap();
+        assert!(ids.insert(id.to_owned()), "duplicate attach id");
+        assert_eq!(by_name[id], expected, "part contents for {id}");
+    }
+    assert_eq!(by_name.len(), 2 + ids.len(), "chat_id + media + one part per file");
+}
+
+#[tokio::test]
+async fn edit_message_media_thumbnail_attach_ids_match_file_parts() {
+    // Hunt (multipart wire differential): EditMessageMedia carries a
+    // single media OBJECT (not array) whose main file and thumbnail
+    // attach:// references must both resolve to multipart parts with
+    // byte-exact contents.
+    use crate::{
+        payloads::EditMessageMedia,
+        types::{InputMedia, InputMediaVideo, MessageId},
+    };
+    let payload = EditMessageMedia::new(
+        ChatId(1),
+        MessageId(42),
+        InputMedia::Video(
+            InputMediaVideo::new(file(b"video-bytes", "clip.mp4"))
+                .thumbnail(file(b"thumb-bytes", "thumb.jpg")),
+        ),
+    );
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart::raw_parts(&body, &boundary);
+    let by_name: BTreeMap<&str, &[u8]> =
+        parts.iter().map(|(name, _, contents)| (name.as_str(), contents.as_slice())).collect();
+
+    let media: Value = serde_json::from_slice(by_name["media"]).unwrap();
+    assert!(media.is_object(), "edit media is a single object: {media}");
+    let media_id = media["media"].as_str().unwrap().strip_prefix("attach://").unwrap();
+    let thumb_id = media["thumbnail"].as_str().unwrap().strip_prefix("attach://").unwrap();
+    assert_ne!(media_id, thumb_id);
+    assert_eq!(by_name[media_id], b"video-bytes");
+    assert_eq!(by_name[thumb_id], b"thumb-bytes");
+    assert_eq!(
+        by_name.len(),
+        5,
+        "chat_id + message_id + media JSON parts plus exactly the two file parts"
+    );
+}
+
+#[tokio::test]
 async fn multipart_preserves_all_input_file_sources() {
     use crate::{
         payloads::SendMediaGroup,
@@ -526,6 +617,100 @@ async fn failing_custom_key_returns_public_multipart_error() {
         assert!(error.is_multipart_serialization_error());
         assert!(error.to_string().contains("fixture key error"));
     }
+}
+
+#[test]
+fn unfinished_top_level_map_entries_return_typed_errors() {
+    use serde::{ser::SerializeMap as _, Serialize, Serializer};
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    struct ManualMap(&'static str);
+
+    impl Serialize for ManualMap {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(2))?;
+            match self.0 {
+                "pending" => {
+                    map.serialize_key(&"k")?;
+                    map.end()
+                }
+                "second-key" => {
+                    map.serialize_key(&"k1")?;
+                    map.serialize_key(&"k2")?;
+                    map.serialize_value(&"v")?;
+                    map.end()
+                }
+                "value-first" => {
+                    map.serialize_value(&"v")?;
+                    map.end()
+                }
+                _ => {
+                    map.serialize_entry(&"k1", &"v1")?;
+                    map.serialize_entry(&"k2", &"v2")?;
+                    map.end()
+                }
+            }
+        }
+    }
+
+    impl Payload for ManualMap {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for ManualMap {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    for mode in ["pending", "second-key", "value-first"] {
+        assert!(
+            matches!(to_form_ref(&ManualMap(mode)), Err(super::error::Error::UnsupportedShape(_))),
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn manual_map_payload_serializes_ordered_entries() {
+    use serde::{ser::SerializeMap as _, Serialize, Serializer};
+
+    use crate::requests::{MultipartPayload, Payload};
+
+    struct ManualMap;
+
+    impl Serialize for ManualMap {
+        fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+            let mut map = serializer.serialize_map(Some(2))?;
+            map.serialize_entry(&"k1", &"v1")?;
+            map.serialize_entry(&"k2", &"v2")?;
+            map.end()
+        }
+    }
+
+    impl Payload for ManualMap {
+        const NAME: &'static str = "test";
+        type Output = bool;
+    }
+
+    impl MultipartPayload for ManualMap {
+        fn copy_files(&self, _: &mut dyn FnMut(InputFile)) {}
+        fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
+    }
+
+    let form = to_form_ref(&ManualMap).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+    assert_eq!(parts["k1"], b"v1");
+    assert_eq!(parts["k2"], b"v2");
+    let wire = std::str::from_utf8(&body).unwrap();
+    let first = wire.find("name=\"k1\"").unwrap();
+    let second = wire.find("name=\"k2\"").unwrap();
+    assert!(first < second, "{wire}");
 }
 
 #[tokio::test]

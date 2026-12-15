@@ -82,52 +82,52 @@ impl InlineQueryResult {
 }
 
 impl InputFileLike for InlineQueryResult {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::CachedAudio(v) => v.input_message_content.copy_into(into),
-            Self::CachedDocument(v) => v.input_message_content.copy_into(into),
-            Self::CachedGif(v) => v.input_message_content.copy_into(into),
-            Self::CachedMpeg4Gif(v) => v.input_message_content.copy_into(into),
-            Self::CachedPhoto(v) => v.input_message_content.copy_into(into),
-            Self::CachedSticker(v) => v.input_message_content.copy_into(into),
-            Self::CachedVideo(v) => v.input_message_content.copy_into(into),
-            Self::CachedVoice(v) => v.input_message_content.copy_into(into),
-            Self::Article(v) => v.input_message_content.copy_into(into),
-            Self::Audio(v) => v.input_message_content.copy_into(into),
-            Self::Contact(v) => v.input_message_content.copy_into(into),
-            Self::Document(v) => v.input_message_content.copy_into(into),
-            Self::Gif(v) => v.input_message_content.copy_into(into),
-            Self::Location(v) => v.input_message_content.copy_into(into),
-            Self::Mpeg4Gif(v) => v.input_message_content.copy_into(into),
-            Self::Photo(v) => v.input_message_content.copy_into(into),
-            Self::Venue(v) => v.input_message_content.copy_into(into),
-            Self::Video(v) => v.input_message_content.copy_into(into),
-            Self::Voice(v) => v.input_message_content.copy_into(into),
+            Self::CachedAudio(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::CachedDocument(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::CachedGif(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::CachedMpeg4Gif(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::CachedPhoto(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::CachedSticker(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::CachedVideo(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::CachedVoice(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Article(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Audio(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Contact(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Document(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Gif(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Location(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Mpeg4Gif(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Photo(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Venue(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Video(v) => v.input_message_content.copy_into(only_attachments, into),
+            Self::Voice(v) => v.input_message_content.copy_into(only_attachments, into),
             Self::Game(_) => {}
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::CachedAudio(v) => v.input_message_content.move_into(into),
-            Self::CachedDocument(v) => v.input_message_content.move_into(into),
-            Self::CachedGif(v) => v.input_message_content.move_into(into),
-            Self::CachedMpeg4Gif(v) => v.input_message_content.move_into(into),
-            Self::CachedPhoto(v) => v.input_message_content.move_into(into),
-            Self::CachedSticker(v) => v.input_message_content.move_into(into),
-            Self::CachedVideo(v) => v.input_message_content.move_into(into),
-            Self::CachedVoice(v) => v.input_message_content.move_into(into),
-            Self::Article(v) => v.input_message_content.move_into(into),
-            Self::Audio(v) => v.input_message_content.move_into(into),
-            Self::Contact(v) => v.input_message_content.move_into(into),
-            Self::Document(v) => v.input_message_content.move_into(into),
-            Self::Gif(v) => v.input_message_content.move_into(into),
-            Self::Location(v) => v.input_message_content.move_into(into),
-            Self::Mpeg4Gif(v) => v.input_message_content.move_into(into),
-            Self::Photo(v) => v.input_message_content.move_into(into),
-            Self::Venue(v) => v.input_message_content.move_into(into),
-            Self::Video(v) => v.input_message_content.move_into(into),
-            Self::Voice(v) => v.input_message_content.move_into(into),
+            Self::CachedAudio(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedDocument(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedGif(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedMpeg4Gif(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedPhoto(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedSticker(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedVideo(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::CachedVoice(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Article(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Audio(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Contact(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Document(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Gif(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Location(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Mpeg4Gif(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Photo(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Venue(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Video(v) => v.input_message_content.move_into(only_attachments, into),
+            Self::Voice(v) => v.input_message_content.move_into(only_attachments, into),
             Self::Game(_) => {}
         }
     }
@@ -140,56 +140,56 @@ mod raw {
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum AudioKind {
-        Cached(InlineQueryResultCachedAudio),
-        NonCached(InlineQueryResultAudio),
+        Cached(Box<InlineQueryResultCachedAudio>),
+        NonCached(Box<InlineQueryResultAudio>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum DocumentKind {
-        Cached(InlineQueryResultCachedDocument),
-        NonCached(InlineQueryResultDocument),
+        Cached(Box<InlineQueryResultCachedDocument>),
+        NonCached(Box<InlineQueryResultDocument>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum GifKind {
-        Cached(InlineQueryResultCachedGif),
-        NonCached(InlineQueryResultGif),
+        Cached(Box<InlineQueryResultCachedGif>),
+        NonCached(Box<InlineQueryResultGif>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum Mpeg4GifKind {
-        Cached(InlineQueryResultCachedMpeg4Gif),
-        NonCached(InlineQueryResultMpeg4Gif),
+        Cached(Box<InlineQueryResultCachedMpeg4Gif>),
+        NonCached(Box<InlineQueryResultMpeg4Gif>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum PhotoKind {
-        Cached(InlineQueryResultCachedPhoto),
-        NonCached(InlineQueryResultPhoto),
+        Cached(Box<InlineQueryResultCachedPhoto>),
+        NonCached(Box<InlineQueryResultPhoto>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum VideoKind {
-        Cached(InlineQueryResultCachedVideo),
-        NonCached(InlineQueryResultVideo),
+        Cached(Box<InlineQueryResultCachedVideo>),
+        NonCached(Box<InlineQueryResultVideo>),
     }
 
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
     pub(super) enum VoiceKind {
-        Cached(InlineQueryResultCachedVoice),
-        NonCached(InlineQueryResultVoice),
+        Cached(Box<InlineQueryResultCachedVoice>),
+        NonCached(Box<InlineQueryResultVoice>),
     }
 
     #[derive(Serialize, Deserialize)]
@@ -223,46 +223,46 @@ mod raw {
         fn from(raw: InlineQueryResult) -> Self {
             match raw {
                 InlineQueryResult::Audio(AudioKind::Cached(audio)) => {
-                    super::InlineQueryResult::CachedAudio(audio)
+                    super::InlineQueryResult::CachedAudio(*audio)
                 }
                 InlineQueryResult::Audio(AudioKind::NonCached(audio)) => {
-                    super::InlineQueryResult::Audio(audio)
+                    super::InlineQueryResult::Audio(*audio)
                 }
                 InlineQueryResult::Document(DocumentKind::Cached(document)) => {
-                    super::InlineQueryResult::CachedDocument(document)
+                    super::InlineQueryResult::CachedDocument(*document)
                 }
                 InlineQueryResult::Document(DocumentKind::NonCached(document)) => {
-                    super::InlineQueryResult::Document(document)
+                    super::InlineQueryResult::Document(*document)
                 }
                 InlineQueryResult::Gif(GifKind::Cached(gif)) => {
-                    super::InlineQueryResult::CachedGif(gif)
+                    super::InlineQueryResult::CachedGif(*gif)
                 }
                 InlineQueryResult::Gif(GifKind::NonCached(gif)) => {
-                    super::InlineQueryResult::Gif(gif)
+                    super::InlineQueryResult::Gif(*gif)
                 }
                 InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::Cached(gif)) => {
-                    super::InlineQueryResult::CachedMpeg4Gif(gif)
+                    super::InlineQueryResult::CachedMpeg4Gif(*gif)
                 }
                 InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::NonCached(gif)) => {
-                    super::InlineQueryResult::Mpeg4Gif(gif)
+                    super::InlineQueryResult::Mpeg4Gif(*gif)
                 }
                 InlineQueryResult::Photo(PhotoKind::Cached(photo)) => {
-                    super::InlineQueryResult::CachedPhoto(photo)
+                    super::InlineQueryResult::CachedPhoto(*photo)
                 }
                 InlineQueryResult::Photo(PhotoKind::NonCached(photo)) => {
-                    super::InlineQueryResult::Photo(photo)
+                    super::InlineQueryResult::Photo(*photo)
                 }
                 InlineQueryResult::Video(VideoKind::Cached(video)) => {
-                    super::InlineQueryResult::CachedVideo(video)
+                    super::InlineQueryResult::CachedVideo(*video)
                 }
                 InlineQueryResult::Video(VideoKind::NonCached(video)) => {
-                    super::InlineQueryResult::Video(video)
+                    super::InlineQueryResult::Video(*video)
                 }
                 InlineQueryResult::Voice(VoiceKind::Cached(voice)) => {
-                    super::InlineQueryResult::CachedVoice(voice)
+                    super::InlineQueryResult::CachedVoice(*voice)
                 }
                 InlineQueryResult::Voice(VoiceKind::NonCached(voice)) => {
-                    super::InlineQueryResult::Voice(voice)
+                    super::InlineQueryResult::Voice(*voice)
                 }
 
                 InlineQueryResult::CachedSticker(sticker) => {
@@ -284,46 +284,46 @@ mod raw {
         fn from(raw: super::InlineQueryResult) -> Self {
             match raw {
                 super::InlineQueryResult::CachedAudio(audio) => {
-                    InlineQueryResult::Audio(AudioKind::Cached(audio))
+                    InlineQueryResult::Audio(AudioKind::Cached(Box::new(audio)))
                 }
                 super::InlineQueryResult::Audio(audio) => {
-                    InlineQueryResult::Audio(AudioKind::NonCached(audio))
+                    InlineQueryResult::Audio(AudioKind::NonCached(Box::new(audio)))
                 }
                 super::InlineQueryResult::CachedDocument(document) => {
-                    InlineQueryResult::Document(DocumentKind::Cached(document))
+                    InlineQueryResult::Document(DocumentKind::Cached(Box::new(document)))
                 }
                 super::InlineQueryResult::Document(document) => {
-                    InlineQueryResult::Document(DocumentKind::NonCached(document))
+                    InlineQueryResult::Document(DocumentKind::NonCached(Box::new(document)))
                 }
                 super::InlineQueryResult::CachedGif(gif) => {
-                    InlineQueryResult::Gif(GifKind::Cached(gif))
+                    InlineQueryResult::Gif(GifKind::Cached(Box::new(gif)))
                 }
                 super::InlineQueryResult::Gif(gif) => {
-                    InlineQueryResult::Gif(GifKind::NonCached(gif))
+                    InlineQueryResult::Gif(GifKind::NonCached(Box::new(gif)))
                 }
                 super::InlineQueryResult::CachedMpeg4Gif(gif) => {
-                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::Cached(gif))
+                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::Cached(Box::new(gif)))
                 }
                 super::InlineQueryResult::Mpeg4Gif(gif) => {
-                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::NonCached(gif))
+                    InlineQueryResult::Mpeg4Gif(Mpeg4GifKind::NonCached(Box::new(gif)))
                 }
                 super::InlineQueryResult::CachedPhoto(photo) => {
-                    InlineQueryResult::Photo(PhotoKind::Cached(photo))
+                    InlineQueryResult::Photo(PhotoKind::Cached(Box::new(photo)))
                 }
                 super::InlineQueryResult::Photo(photo) => {
-                    InlineQueryResult::Photo(PhotoKind::NonCached(photo))
+                    InlineQueryResult::Photo(PhotoKind::NonCached(Box::new(photo)))
                 }
                 super::InlineQueryResult::CachedVideo(video) => {
-                    InlineQueryResult::Video(VideoKind::Cached(video))
+                    InlineQueryResult::Video(VideoKind::Cached(Box::new(video)))
                 }
                 super::InlineQueryResult::Video(video) => {
-                    InlineQueryResult::Video(VideoKind::NonCached(video))
+                    InlineQueryResult::Video(VideoKind::NonCached(Box::new(video)))
                 }
                 super::InlineQueryResult::CachedVoice(voice) => {
-                    InlineQueryResult::Voice(VoiceKind::Cached(voice))
+                    InlineQueryResult::Voice(VoiceKind::Cached(Box::new(voice)))
                 }
                 super::InlineQueryResult::Voice(voice) => {
-                    InlineQueryResult::Voice(VoiceKind::NonCached(voice))
+                    InlineQueryResult::Voice(VoiceKind::NonCached(Box::new(voice)))
                 }
 
                 super::InlineQueryResult::CachedSticker(sticker) => {
@@ -1519,5 +1519,192 @@ mod tests {
         assert_eq!(expected_json, actual_json);
         let decoded: InlineQueryResult = serde_json::from_str(&actual_json).unwrap();
         assert_eq!(structure, decoded);
+    }
+    #[test]
+    fn inline_result_setters_without_generic_params_chain() {
+        // `thumbnail_url` and `horizontal_accuracy` used to declare an
+        // unconstrained `<S>` that ordinary calls could not infer.
+        let photo = InlineQueryResultPhoto::new(
+            "id",
+            "http://photo_url/".parse().unwrap(),
+            "http://thumbnail_url/".parse().unwrap(),
+        )
+        .thumbnail_url("http://thumb_url/".parse().unwrap());
+        assert_eq!(photo.thumbnail_url.to_string(), "http://thumb_url/");
+
+        let location =
+            InlineQueryResultLocation::new("id", "title", 55.75, 37.6173).horizontal_accuracy(10.5);
+        assert_eq!(location.horizontal_accuracy, Some(10.5));
+    }
+
+    #[test]
+    fn variant_tags_match_pinned_ir_defaults() {
+        // Hunt (codegen IR wire differential): all 20 InlineQueryResult
+        // variants serialize the `type` constant their pinned Bot API
+        // 10.5 IR element object declares. Cached/non-cached pairs
+        // share wire tags, so 20 elements collapse to 13 distinct
+        // tags. Each serialized form must also deserialize back and
+        // re-serialize to the same tag.
+        use crate::types::FileId;
+
+        let fid = || FileId("fixture".to_owned());
+        let url = || "https://example.com/x".parse::<Url>().unwrap();
+        let mime = || "video/mp4".parse::<Mime>().unwrap();
+        let variants: Vec<(&str, InlineQueryResult)> = vec![
+            (
+                "InlineQueryResultCachedAudio",
+                InlineQueryResult::CachedAudio(InlineQueryResultCachedAudio::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedDocument",
+                InlineQueryResult::CachedDocument(InlineQueryResultCachedDocument::new(
+                    "1",
+                    "t",
+                    fid(),
+                )),
+            ),
+            (
+                "InlineQueryResultCachedGif",
+                InlineQueryResult::CachedGif(InlineQueryResultCachedGif::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedMpeg4Gif",
+                InlineQueryResult::CachedMpeg4Gif(InlineQueryResultCachedMpeg4Gif::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedPhoto",
+                InlineQueryResult::CachedPhoto(InlineQueryResultCachedPhoto::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedSticker",
+                InlineQueryResult::CachedSticker(InlineQueryResultCachedSticker::new("1", fid())),
+            ),
+            (
+                "InlineQueryResultCachedVideo",
+                InlineQueryResult::CachedVideo(InlineQueryResultCachedVideo::new("1", fid(), "t")),
+            ),
+            (
+                "InlineQueryResultCachedVoice",
+                InlineQueryResult::CachedVoice(InlineQueryResultCachedVoice::new("1", fid(), "t")),
+            ),
+            (
+                "InlineQueryResultArticle",
+                InlineQueryResult::Article(InlineQueryResultArticle::new(
+                    "1",
+                    "t",
+                    InputMessageContent::Text(InputMessageContentText::new("x")),
+                )),
+            ),
+            (
+                "InlineQueryResultAudio",
+                InlineQueryResult::Audio(InlineQueryResultAudio::new("1", url(), "t")),
+            ),
+            (
+                "InlineQueryResultContact",
+                InlineQueryResult::Contact(InlineQueryResultContact::new("1", "phone", "first")),
+            ),
+            (
+                "InlineQueryResultGame",
+                InlineQueryResult::Game(InlineQueryResultGame::new("1", "game")),
+            ),
+            (
+                "InlineQueryResultDocument",
+                InlineQueryResult::Document(InlineQueryResultDocument {
+                    id: "1".to_owned(),
+                    title: "t".to_owned(),
+                    caption: None,
+                    parse_mode: None,
+                    caption_entities: None,
+                    document_url: url(),
+                    mime_type: mime(),
+                    description: None,
+                    reply_markup: None,
+                    input_message_content: None,
+                    thumbnail_url: None,
+                    thumbnail_width: None,
+                    thumbnail_height: None,
+                }),
+            ),
+            (
+                "InlineQueryResultGif",
+                InlineQueryResult::Gif(InlineQueryResultGif::new("1", url(), url())),
+            ),
+            (
+                "InlineQueryResultLocation",
+                InlineQueryResult::Location(InlineQueryResultLocation::new("1", "t", 0.0, 0.0)),
+            ),
+            (
+                "InlineQueryResultMpeg4Gif",
+                InlineQueryResult::Mpeg4Gif(InlineQueryResultMpeg4Gif::new("1", url(), url())),
+            ),
+            (
+                "InlineQueryResultPhoto",
+                InlineQueryResult::Photo(InlineQueryResultPhoto::new("1", url(), url())),
+            ),
+            (
+                "InlineQueryResultVenue",
+                InlineQueryResult::Venue(InlineQueryResultVenue::new("1", 0.0, 0.0, "t", "addr")),
+            ),
+            (
+                "InlineQueryResultVideo",
+                InlineQueryResult::Video(InlineQueryResultVideo::new(
+                    "1",
+                    url(),
+                    mime(),
+                    url(),
+                    "t",
+                )),
+            ),
+            (
+                "InlineQueryResultVoice",
+                InlineQueryResult::Voice(InlineQueryResultVoice::new("1", url(), "t")),
+            ),
+        ];
+        assert_eq!(variants.len(), 20);
+
+        let ir: serde_json::Value =
+            serde_json::from_str(include_str!("../codegen/bot_api_ir.json")).unwrap();
+        let objects = ir["objects"].as_array().unwrap();
+        let union = objects.iter().find(|o| o["name"] == "InlineQueryResult").expect("union in IR");
+        let mut expected: std::collections::BTreeMap<&str, &str> =
+            std::collections::BTreeMap::new();
+        for element in union["elements"].as_array().unwrap() {
+            let name = element["name"].as_str().unwrap();
+            let object = objects.iter().find(|o| o["name"] == name).expect("element object in IR");
+            let type_field = object["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "type")
+                .expect("type field in IR element");
+            let default = type_field["type"]["default"].as_str().expect("type default in IR");
+            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+        }
+        assert_eq!(expected.len(), 20, "IR InlineQueryResult element count changed");
+
+        let mut actual_tags = std::collections::BTreeSet::new();
+        for (element_name, result) in &variants {
+            let value = serde_json::to_value(result).unwrap();
+            let tag = value["type"].as_str().expect("serialized type tag").to_owned();
+            assert_eq!(
+                Some(tag.as_str()),
+                expected.get(*element_name).copied(),
+                "{element_name} tag must match pinned IR default"
+            );
+            actual_tags.insert(tag.clone());
+            let back: InlineQueryResult = serde_json::from_value(value).unwrap();
+            let value2 = serde_json::to_value(&back).unwrap();
+            assert_eq!(
+                value2["type"].as_str().unwrap(),
+                tag.as_str(),
+                "{element_name} round-trip tag changed"
+            );
+        }
+        let expected_tags: std::collections::BTreeSet<&str> = expected.values().copied().collect();
+        assert_eq!(actual_tags.len(), 13, "20 IR elements must collapse to 13 wire tags");
+        assert_eq!(
+            actual_tags.iter().map(String::as_str).collect::<std::collections::BTreeSet<_>>(),
+            expected_tags
+        );
     }
 }

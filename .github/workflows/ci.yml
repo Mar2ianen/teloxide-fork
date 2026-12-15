@@ -234,6 +234,8 @@ jobs:
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p teloxide-storage --lib \
             --no-default-features --features full,turso-storage v2
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide-storage \
+            --no-default-features --features full,turso-storage --test statistics_conformance
 
       - name: Test opt-in Star transaction pagination at MSRV
         if: ${{ matrix.rust == 'msrv' }}
@@ -258,6 +260,14 @@ jobs:
         if: ${{ matrix.rust == 'stable' }}
         run: |
           cargo +${{ matrix.toolchain }} test --locked -p teloxide --features full,update-queue-limit --lib dispatching::dispatcher::tests
+
+      - name: Test opt-in rich text projection
+        if: ${{ matrix.rust == 'stable' }}
+        run: |
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide-renderer \
+            --features rich-text-projection --lib rich_text_projection::tests
+          cargo +${{ matrix.toolchain }} test --locked -p teloxide \
+            --no-default-features --features rich-text-projection --test rich_text_projection_opt_in
 
       - name: Test documentation tests
         if: ${{ matrix.rust != 'msrv' }}
@@ -288,7 +298,7 @@ jobs:
           cargo +stable check --locked --examples --features full
 
       - name: Check all targets, including unit-test fixtures
-        run: cargo +stable check --locked --workspace --all-targets --features full
+        run: cargo +stable check --locked --workspace --all-targets --features full,update-queue-limit
 
       # TODO: prolly move it to a separate step?
       - name: Check with no default features

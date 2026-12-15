@@ -293,6 +293,20 @@ impl<'de> Deserialize<'de> for MessageKind {
     where
         D: Deserializer<'de>,
     {
+        // Deserializing nested variants through an owned JSON value can
+        // use much more stack than the original wire depth suggests.
+        // Leave the wire contract unchanged; grow before each conversion.
+        stacker::maybe_grow(1024 * 1024, 4 * 1024 * 1024, || {
+            Self::deserialize_with_stack(deserializer)
+        })
+    }
+}
+
+impl MessageKind {
+    fn deserialize_with_stack<'de, D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
         let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
         let selected = classify_message_content(&value).map_err(de::Error::custom)?;
         let selected_field = selected.and_then(message_discriminator_field);
@@ -2271,6 +2285,23 @@ mod getters {
             }
         }
 
+        /// Consuming counterpart of
+        /// [`reply_to_message`](Self::reply_to_message):
+        /// moves the replied message out of this owned message instead of
+        /// cloning it. Used by the dispatcher's filter projections, which
+        /// receive an owned clone from dependency injection.
+        #[doc(hidden)]
+        #[must_use]
+        pub fn into_reply_to_message(self) -> Option<Message> {
+            match self.kind {
+                Common(mut common) => common.reply_to_message.take().map(|reply| *reply),
+                Unknown(mut content) => {
+                    content.metadata.reply_to_message.take().map(|reply| *reply)
+                }
+                _ => None,
+            }
+        }
+
         #[must_use]
         pub fn edit_date(&self) -> Option<&DateTime<Utc>> {
             match &self.kind {
@@ -3932,6 +3963,64 @@ mod tests {
             assert!(current.eq(legacy));
             assert_eq!(message.mentioned_users().map(|u| u.id.0).collect::<Vec<_>>(), wanted);
         }
+    }
+
+    #[test]
+    fn into_reply_to_message_matches_borrowed_getter() {
+        // Direct equivalence (independent of the dispatcher): the consuming
+        // projection must return exactly `reply_to_message().cloned()` for
+        // every MessageKind branch it handles, including the
+        // Unknown-metadata branch and kinds with no reply field at all.
+        use serde_json::json;
+        let chat = json!({ "id": 1, "type": "private", "first_name": "Tester" });
+        let text_msg = |id: i32, reply: Option<Value>| {
+            let mut msg = json!({
+                "message_id": id, "date": 1569518829, "chat": chat, "text": "x"
+            });
+            if let Some(reply) = reply {
+                msg["reply_to_message"] = reply;
+            }
+            msg
+        };
+        let decode = |value: Value| -> Message { serde_json::from_value(value).unwrap() };
+
+        // Common with a reply.
+        let common = decode(text_msg(100, Some(text_msg(50, None))));
+        assert!(matches!(common.kind, MessageKind::Common(_)));
+        let expected = common.reply_to_message().cloned();
+        assert_eq!(expected.as_ref().map(|m| m.id.0), Some(50));
+        assert_eq!(common.into_reply_to_message(), expected);
+
+        // Nested reply (depth >= 2): the moved reply keeps its own reply.
+        let nested = decode(text_msg(100, Some(text_msg(50, Some(text_msg(10, None))))));
+        let expected = nested.reply_to_message().cloned();
+        assert_eq!(expected.as_ref().and_then(|m| m.reply_to_message()).map(|m| m.id.0), Some(10));
+        assert_eq!(nested.into_reply_to_message(), expected);
+
+        // Unknown-metadata carrying a reply (unrecognized content field).
+        let mut unknown_json = text_msg(100, Some(text_msg(50, None)));
+        unknown_json.as_object_mut().unwrap().remove("text");
+        unknown_json["some_future_content"] = json!({ "x": 1 });
+        let unknown = decode(unknown_json);
+        assert!(matches!(unknown.kind, MessageKind::Unknown(_)), "{:?}", unknown.kind);
+        let expected = unknown.reply_to_message().cloned();
+        assert_eq!(expected.as_ref().map(|m| m.id.0), Some(50));
+        assert_eq!(unknown.into_reply_to_message(), expected);
+
+        // Service/pinned message without a reply: neither getter nor the
+        // consuming projection yields a message (the pinned message itself
+        // is metadata, not `reply_to_message`).
+        let pinned = decode(json!({
+            "message_id": 100, "date": 1569518829, "chat": chat,
+            "pinned_message": text_msg(50, None),
+        }));
+        assert!(matches!(pinned.kind, MessageKind::Pinned(_)), "{:?}", pinned.kind);
+        assert_eq!(pinned.reply_to_message(), None);
+        assert_eq!(pinned.into_reply_to_message(), None);
+
+        // Plain Common message without a reply.
+        let plain = decode(text_msg(100, None));
+        assert_eq!(plain.reply_to_message().cloned(), plain.into_reply_to_message());
     }
 
     fn collect_top_level_message_fields(

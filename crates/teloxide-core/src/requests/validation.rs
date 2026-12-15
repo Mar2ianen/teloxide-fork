@@ -1,5 +1,7 @@
 use std::fmt;
 
+mod native_keyboard_style;
+
 /// A segment in a [`RequestFieldPath`].
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum RequestFieldPathSegment {
@@ -862,31 +864,10 @@ pub(crate) fn validate_edit_message_text_inline(
     validate_rich_message_at(rich_message, RichMessageContext::EditInline, &mut path)
 }
 
-const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary"];
-const REPLY_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
-
 #[derive(Clone, Copy)]
 enum NativeKeyboardLayout {
     Inline,
     Reply,
-}
-
-impl NativeKeyboardLayout {
-    fn styles(self) -> &'static [&'static str] {
-        match self {
-            Self::Inline => NATIVE_BUTTON_STYLES,
-            Self::Reply => REPLY_BUTTON_STYLES,
-        }
-    }
-
-    fn accepts_style(self, style: &str) -> bool {
-        match self {
-            Self::Inline => self.styles().contains(&style),
-            // Preserve ordinary reply-keyboard requests accepted by the server:
-            // ASCII case is ignored, and "" and "default" select default style.
-            Self::Reply => self.styles().iter().any(|allowed| allowed.eq_ignore_ascii_case(style)),
-        }
-    }
 }
 
 fn validate_native_keyboard_styles<B>(
@@ -897,7 +878,7 @@ fn validate_native_keyboard_styles<B>(
 ) -> Result<(), RequestValidationError> {
     for (row_index, row) in keyboard.iter().enumerate() {
         for (button_index, button) in row.iter().enumerate() {
-            if style_of(button).is_some_and(|style| !layout.accepts_style(style)) {
+            if style_of(button).is_some_and(|style| !native_keyboard_style::accepts(style)) {
                 let mut path = RequestFieldPath::field(field);
                 match layout {
                     NativeKeyboardLayout::Reply => path.push_field("keyboard"),
@@ -908,7 +889,9 @@ fn validate_native_keyboard_styles<B>(
                 path.push_field("style");
                 return Err(RequestValidationError::InvalidValue {
                     path,
-                    reason: InvalidValueReason::MustBeOneOf(layout.styles()),
+                    reason: InvalidValueReason::MustBeOneOf(
+                        native_keyboard_style::NATIVE_BUTTON_STYLES,
+                    ),
                 });
             }
         }
@@ -961,12 +944,38 @@ pub(crate) fn validate_reply_markup(
 
     match markup {
         ReplyMarkup::InlineKeyboard(markup) => validate_inline_keyboard_markup(markup, field),
-        ReplyMarkup::Keyboard(markup) => validate_native_keyboard_styles(
-            &markup.keyboard,
-            field,
-            NativeKeyboardLayout::Reply,
-            |button| button.style.as_deref(),
-        ),
+        ReplyMarkup::Keyboard(markup) => {
+            validate_native_keyboard_styles(
+                &markup.keyboard,
+                field,
+                NativeKeyboardLayout::Reply,
+                |button| button.style.as_deref(),
+            )?;
+            // The setter asserts this range, but the public field and wire
+            // decoding bypass it; enforce the documented 1..=10 contract at
+            // the outbound validation boundary (incoming stays open).
+            for (row_index, row) in markup.keyboard.iter().enumerate() {
+                for (button_index, button) in row.iter().enumerate() {
+                    if let Some(crate::types::ButtonRequest::RequestUsers(request_users)) =
+                        &button.request
+                    {
+                        if !(1..=10).contains(&request_users.max_quantity) {
+                            let mut path = RequestFieldPath::field(field);
+                            path.push_field("keyboard");
+                            path.push_index(row_index);
+                            path.push_index(button_index);
+                            path.push_field("request_users");
+                            path.push_field("max_quantity");
+                            return Err(RequestValidationError::InvalidValue {
+                                path,
+                                reason: InvalidValueReason::MustBeInRange { min: 1, max: 10 },
+                            });
+                        }
+                    }
+                }
+            }
+            Ok(())
+        }
         ReplyMarkup::KeyboardRemove(_) | ReplyMarkup::ForceReply(_) => Ok(()),
     }
 }
@@ -1291,7 +1300,7 @@ mod tests {
 
     #[test]
     fn ephemeral_text_edit_requires_text_or_rich_message() {
-        let empty = EditEphemeralMessageText::new(UserId(1), UserId(2), 3);
+        let empty = EditEphemeralMessageText::new(crate::types::ChatId(1), UserId(2), 3);
         assert!(matches!(
             Validate::validate(&empty),
             Err(RequestValidationError::InvalidValue {
@@ -1300,7 +1309,7 @@ mod tests {
             })
         ));
 
-        let rich_only = EditEphemeralMessageText::new(UserId(1), UserId(2), 3)
+        let rich_only = EditEphemeralMessageText::new(crate::types::ChatId(1), UserId(2), 3)
             .rich_message(InputRichMessage::html("<b>rich</b>"));
         assert_eq!(Validate::validate(&rich_only), Ok(()));
     }
@@ -1339,8 +1348,11 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_rich_payload_is_rejected_before_dispatch() {
-        let result =
-            Bot::new("token").send_rich_message(thinking_message()).chat_id(UserId(1)).send().await;
+        let result = Bot::new("token")
+            .send_rich_message(thinking_message())
+            .chat_id(crate::types::ChatId(1))
+            .send()
+            .await;
 
         assert!(matches!(
             result,
@@ -1621,7 +1633,7 @@ mod tests {
 
     #[test]
     fn inline_keyboard_styles_are_validated_before_dispatch() {
-        let mut payload = SendMessage::new("text").chat_id(UserId(1));
+        let mut payload = SendMessage::new("text").chat_id(crate::types::ChatId(1));
         payload.reply_markup =
             Some(ReplyMarkup::inline_kb([[
                 InlineKeyboardButton::callback("button", "callback").style("link")
@@ -1731,7 +1743,9 @@ mod tests {
     fn rich_payload_hooks_use_their_declared_contexts() {
         let thinking = thinking_message();
         assert!(matches!(
-            Payload::validate(&SendRichMessage::new(thinking.clone()).chat_id(UserId(1))),
+            Payload::validate(
+                &SendRichMessage::new(thinking.clone()).chat_id(crate::types::ChatId(1))
+            ),
             Err(RequestValidationError::UnsupportedInContext {
                 context: RichMessageContext::Send,
                 ..
@@ -1740,7 +1754,7 @@ mod tests {
         assert_eq!(Payload::validate(&SendRichMessageDraft::new(UserId(1), 1, thinking)), Ok(()));
         assert!(matches!(
             Payload::validate(&EditMessageText::rich(
-                UserId(1),
+                crate::types::ChatId(1),
                 crate::types::MessageId(1),
                 thinking_message(),
             )),

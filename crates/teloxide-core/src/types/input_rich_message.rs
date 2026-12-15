@@ -259,14 +259,14 @@ impl InputRichMessage {
 }
 
 impl InputFileLike for InputRichMessage {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.files().for_each(|file| file.copy_into(into));
-        self.blocks.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.files().for_each(|file| file.copy_into(only_attachments, into));
+        self.blocks.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.files_mut().for_each(|file| file.move_into(into));
-        self.blocks.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.files_mut().for_each(|file| file.move_into(only_attachments, into));
+        self.blocks.move_into(only_attachments, into);
     }
 }
 
@@ -312,55 +312,29 @@ rich_tagged_input! {
 
 impl InputRichMessageMediaContent {
     fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-        match self {
-            Self::Photo(media) => files.push(&media.media),
-            Self::Audio(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Document(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
-            }
-            Self::VoiceNote(media) => files.push(&media.media),
-        }
-        files.into_iter()
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&media.media, None, None),
+            Self::Audio(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Document(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Animation(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Video(media) => (&media.media, media.thumbnail.as_ref(), media.cover.as_ref()),
+            Self::VoiceNote(media) => (&media.media, None, None),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 
     fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-        match self {
-            Self::Photo(media) => files.push(&mut media.media),
-            Self::Audio(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Document(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&mut media.media, None, None),
+            Self::Audio(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Document(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Animation(media) => (&mut media.media, media.thumbnail.as_mut(), None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (&mut media.media, media.thumbnail.as_mut(), media.cover.as_mut())
             }
-            Self::VoiceNote(media) => files.push(&mut media.media),
-        }
-        files.into_iter()
+            Self::VoiceNote(media) => (&mut media.media, None, None),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 }
 
@@ -375,7 +349,7 @@ rich_wire_struct! {
         pub parse_mode: Option<ParseMode> => Option<ParseMode> => rich_identity;
         pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>
             => rich_identity;
-        pub duration: Option<u16> => Option<u16> => rich_identity;
+        pub duration: Option<u32> => Option<u32> => rich_identity;
     }
 }
 
@@ -399,19 +373,19 @@ impl InputMediaVoiceNote {
         self
     }
 
-    pub const fn duration(mut self, duration: u16) -> Self {
+    pub const fn duration(mut self, duration: u32) -> Self {
         self.duration = Some(duration);
         self
     }
 }
 
 impl InputFileLike for InputMediaVoiceNote {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
     }
 }
 
@@ -451,21 +425,21 @@ rich_tagged_input! {
 }
 
 impl InputFileLike for InputRichBlock {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::List(value) => value.items.copy_into(into),
-            Self::Blockquote(value) => value.blocks.copy_into(into),
-            Self::ExpandableBlockquote(value) => value.blocks.copy_into(into),
-            Self::Collage(value) => value.blocks.copy_into(into),
-            Self::Slideshow(value) => value.blocks.copy_into(into),
-            Self::Details(value) => value.blocks.copy_into(into),
+            Self::List(value) => value.items.copy_into(only_attachments, into),
+            Self::Blockquote(value) => value.blocks.copy_into(only_attachments, into),
+            Self::ExpandableBlockquote(value) => value.blocks.copy_into(only_attachments, into),
+            Self::Collage(value) => value.blocks.copy_into(only_attachments, into),
+            Self::Slideshow(value) => value.blocks.copy_into(only_attachments, into),
+            Self::Details(value) => value.blocks.copy_into(only_attachments, into),
             Self::Buttons(_) => {}
-            Self::Document(value) => value.document.copy_into(into),
-            Self::Animation(value) => value.animation.copy_into(into),
-            Self::Audio(value) => value.audio.copy_into(into),
-            Self::Photo(value) => value.photo.copy_into(into),
-            Self::Video(value) => value.video.copy_into(into),
-            Self::VoiceNote(value) => value.voice_note.copy_into(into),
+            Self::Document(value) => value.document.copy_into(only_attachments, into),
+            Self::Animation(value) => value.animation.copy_into(only_attachments, into),
+            Self::Audio(value) => value.audio.copy_into(only_attachments, into),
+            Self::Photo(value) => value.photo.copy_into(only_attachments, into),
+            Self::Video(value) => value.video.copy_into(only_attachments, into),
+            Self::VoiceNote(value) => value.voice_note.copy_into(only_attachments, into),
             Self::Paragraph(_)
             | Self::Heading(_)
             | Self::Pre(_)
@@ -480,21 +454,21 @@ impl InputFileLike for InputRichBlock {
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::List(value) => value.items.move_into(into),
-            Self::Blockquote(value) => value.blocks.move_into(into),
-            Self::ExpandableBlockquote(value) => value.blocks.move_into(into),
-            Self::Collage(value) => value.blocks.move_into(into),
-            Self::Slideshow(value) => value.blocks.move_into(into),
-            Self::Details(value) => value.blocks.move_into(into),
+            Self::List(value) => value.items.move_into(only_attachments, into),
+            Self::Blockquote(value) => value.blocks.move_into(only_attachments, into),
+            Self::ExpandableBlockquote(value) => value.blocks.move_into(only_attachments, into),
+            Self::Collage(value) => value.blocks.move_into(only_attachments, into),
+            Self::Slideshow(value) => value.blocks.move_into(only_attachments, into),
+            Self::Details(value) => value.blocks.move_into(only_attachments, into),
             Self::Buttons(_) => {}
-            Self::Document(value) => value.document.move_into(into),
-            Self::Animation(value) => value.animation.move_into(into),
-            Self::Audio(value) => value.audio.move_into(into),
-            Self::Photo(value) => value.photo.move_into(into),
-            Self::Video(value) => value.video.move_into(into),
-            Self::VoiceNote(value) => value.voice_note.move_into(into),
+            Self::Document(value) => value.document.move_into(only_attachments, into),
+            Self::Animation(value) => value.animation.move_into(only_attachments, into),
+            Self::Audio(value) => value.audio.move_into(only_attachments, into),
+            Self::Photo(value) => value.photo.move_into(only_attachments, into),
+            Self::Video(value) => value.video.move_into(only_attachments, into),
+            Self::VoiceNote(value) => value.voice_note.move_into(only_attachments, into),
             Self::Paragraph(_)
             | Self::Heading(_)
             | Self::Pre(_)
@@ -603,12 +577,12 @@ rich_wire_struct! {
 }
 
 impl InputFileLike for InputRichBlockListItem {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.blocks.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.blocks.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.blocks.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.blocks.move_into(only_attachments, into);
     }
 }
 
@@ -806,12 +780,12 @@ impl InputRichMessageContent {
 }
 
 impl InputFileLike for InputRichMessageContent {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.rich_message.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.rich_message.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.rich_message.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.rich_message.move_into(only_attachments, into);
     }
 }
 
@@ -957,7 +931,7 @@ mod tests {
             .starts_with("attach://"));
 
         let mut files = Vec::new();
-        message.copy_into(&mut |file| files.push(file));
+        message.copy_into(false, &mut |file| files.push(file));
         assert_eq!(files.len(), 3);
     }
 
@@ -987,12 +961,12 @@ mod tests {
         }
 
         let mut copied = Vec::new();
-        rich_message().copy_into(&mut |file| copied.push(file));
+        rich_message().copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 3, "copy_into must descend into expandable quotes");
 
         let mut message = rich_message();
         let mut moved = Vec::new();
-        message.move_into(&mut |file| moved.push(file));
+        message.move_into(false, &mut |file| moved.push(file));
         assert_eq!(moved.len(), 3, "move_into must descend into expandable quotes");
     }
 
@@ -1022,7 +996,7 @@ mod tests {
         let message =
             InputRichMessage::html(r#"<img src="tg://document?id=document">"#).media([media]);
         let mut files = Vec::new();
-        message.copy_into(&mut |file| files.push(file));
+        message.copy_into(false, &mut |file| files.push(file));
         assert_eq!(files.len(), 2);
     }
 
@@ -1036,5 +1010,28 @@ mod tests {
             .unwrap();
             assert_eq!(value.draft_id, 42);
         }
+    }
+
+    #[test]
+    fn rich_media_content_files_visit_distinct_files_in_field_order() {
+        let (m, t, c) = (
+            InputFile::memory(vec![1_u8]).file_name("m"),
+            InputFile::memory(vec![2_u8]).file_name("t"),
+            InputFile::memory(vec![3_u8]).file_name("c"),
+        );
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut content =
+            InputRichMessageMediaContent::Video(InputMediaVideo::new(m).thumbnail(t).cover(c));
+        assert_eq!(content.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+        *content.files_mut().nth(1).unwrap() = InputFile::file_id("changed".into());
+        let after: Vec<_> = content.files().map(|f| f.id().to_owned()).collect();
+        assert_eq!(after[0], expected[0]);
+        assert_ne!(after[1], expected[1]);
+        assert_eq!(after[2], expected[2]);
+
+        let voice_file = InputFile::memory(vec![4_u8]).file_name("v");
+        let expected = vec![voice_file.id().to_owned()];
+        let voice = InputRichMessageMediaContent::VoiceNote(InputMediaVoiceNote::new(voice_file));
+        assert_eq!(voice.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
     }
 }

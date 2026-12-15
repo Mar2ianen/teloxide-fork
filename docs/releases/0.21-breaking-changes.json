@@ -1,0 +1,1369 @@
+{
+  "schema_version": 1,
+  "release": "0.21",
+  "inventory_scope": "29 maintainer decisions plus already-integrated decisions explicitly carried forward. The previous-release API comparison and migration-guide reconciliation must classify any other changes before release.",
+  "approved_on": "2026-12-14",
+  "tracker": "https://github.com/Mar2ianen/teloxide-fork/issues/357",
+  "entries": [
+    {
+      "id": "BC-021-01",
+      "pull_requests": [
+        94,
+        689
+      ],
+      "affected_api": "FileMeta.size; FileMeta consumers; PassportFile separately",
+      "old_contract": "u32, missing size conflated with u32::MAX",
+      "new_contract": "Option<u64>; preserve missing versus zero; never reinterpret an archived u32::MAX as None",
+      "reason": "Bot API range and presence; use #94 as the baseline and compare #689",
+      "categories": [
+        "source",
+        "wire",
+        "persistence"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "size: old_u32 → size: Some(u64::from(old_u32)); handle None separately",
+      "constraints": "Check PassportFile against the pinned server serializer, all three formats and archived values; no duplicate port. Current schema gate remains untouched and retains its pre-existing size exemption; narrowing it requires separate approval.",
+      "format_compatibility": {
+        "json": "preserve_existing_values_and_omit_none",
+        "ron": "flat_map_round_trip_restored_legacy_bare_values_use_some_or_explicit_implicit_some_import",
+        "cbor": "preserve_existing_values_and_omit_none",
+        "persistence": "keep_ambiguous_historical_payload_values_literal"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide-core/src/types/file.rs",
+          "crates/teloxide-core/tests/file_path_wire.rs",
+          "crates/teloxide/tests/file_path_cbor.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-02",
+      "pull_requests": [
+        98
+      ],
+      "affected_api": "File.path; download methods and adaptors",
+      "old_contract": "String; absence represented by a sentinel",
+      "new_contract": "Option<String>; typed missing-path error",
+      "reason": "Represent Bot API field absence exactly",
+      "categories": [
+        "source",
+        "wire",
+        "persistence",
+        "behavioral"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
+      "migration": "Use file.download_path()? instead of &file.path at transport call sites; FileDownloadPathError distinguishes absent and empty.",
+      "constraints": "Exercise all download methods and adaptors. Schema changes require separate approval.",
+      "format_compatibility": {
+        "json": "preserve_existing_values_and_omit_none",
+        "ron": "flat_map_round_trip_restored_legacy_bare_values_use_some_or_explicit_implicit_some_import",
+        "cbor": "preserve_existing_values_and_omit_none",
+        "persistence": "keep_ambiguous_historical_payload_values_literal"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/file.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/tests/bot_api_10_5_mock.rs",
+          "crates/teloxide-core/tests/file_path_wire.rs"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/file.rs",
+          "crates/teloxide-core/tests/file_path_wire.rs",
+          "crates/teloxide/tests/file_path_cbor.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-03",
+      "pull_requests": [
+        698
+      ],
+      "affected_api": "LabeledPrice.amount; new; amount setter",
+      "old_contract": "u32 component",
+      "new_contract": "i64 component; negative discounts allowed",
+      "reason": "Bot API/TDLib signed component domain",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "LabeledPrice::new(label, i64::from(cents)); use a negative i64 for discounts.",
+      "constraints": "Check pinned converters; validate invoice totals independently of components.",
+      "format_compatibility": {
+        "json": "old_nonnegative_integers_unchanged",
+        "ron": "old_nonnegative_integers_unchanged",
+        "cbor": "old_nonnegative_integers_unchanged",
+        "persistence": "older_readers_cannot_read_new_negative_values"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "96bdec1618b3f6d2d3d66bcad734634a4d125ecc",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/label_price.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/label_price.rs"
+        ],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide/tests/bc_021_payments.rs",
+          "crates/teloxide-core/tests/bc_021_payments_ron.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 783
+    },
+    {
+      "id": "BC-021-04",
+      "pull_requests": [
+        709
+      ],
+      "affected_api": "Invoice and payment totals; SendInvoice/CreateInvoiceLink tips; input invoice; Requester adaptors",
+      "old_contract": "u32 amounts and tips",
+      "new_contract": "Widen only confirmed domains; signed int53 where applicable; keep invalid negative totals and tips rejected",
+      "reason": "Bot API/TDLib range conformance",
+      "categories": [
+        "source",
+        "wire",
+        "behavioral"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
+      "migration": "Convert existing typed amounts with i64::from for confirmed widened fields; retain nonnegative validation for outgoing tips.",
+      "constraints": "Inventory inbound/outbound independently; generated payload/Requester updates require separate approval.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-05",
+      "pull_requests": [
+        710
+      ],
+      "affected_api": "PreCheckoutQuery.order_info; SuccessfulPayment.order_info",
+      "old_contract": "OrderInfo always present in Rust",
+      "new_contract": "Option<OrderInfo>; missing distinct from a present empty object",
+      "reason": "Bot API optionality; avoid invented data",
+      "categories": [
+        "source",
+        "wire",
+        "persistence"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Read with order_info.as_ref(); initialize with Some(info) or None.",
+      "constraints": "Round-trip absent/empty/populated; old historical synthesized empty object cannot establish presence.",
+      "format_compatibility": {
+        "json": "absent_or_null_is_none_empty_object_is_some",
+        "ron": "explicit_some_required_for_saved_bare_field",
+        "cbor": "absent_is_none_empty_map_is_some",
+        "persistence": "legacy_empty_object_has_ambiguous_origins_preserve_presence"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "96bdec1618b3f6d2d3d66bcad734634a4d125ecc",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/pre_checkout_query.rs",
+          "crates/teloxide-core/src/types/successful_payment.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/pre_checkout_query.rs",
+          "crates/teloxide-core/src/types/successful_payment.rs"
+        ],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide/tests/bc_021_payments.rs",
+          "crates/teloxide-core/tests/bc_021_payments_ron.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 783
+    },
+    {
+      "id": "BC-021-06",
+      "pull_requests": [
+        699
+      ],
+      "affected_api": "StarAmount Eq, Ord, Hash",
+      "old_contract": "Structural equality/order/hash; absent fractional field differs from explicit zero",
+      "new_contract": "Exact numeric fixed-point equality/order/hash; retain stored wire representation",
+      "reason": "Numeric contract and collection consistency",
+      "categories": [
+        "behavioral"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Eq, Ord and Hash use the same Rust trait signatures. Existing maps/sets compile but merge keys that differ only by a missing or zero fraction.",
+      "migration": "Audit HashMap/HashSet/BTreeMap/BTreeSet keys; use an explicit structural key when representation is part of identity.",
+      "constraints": "No natural compiler signal for standard trait semantics; check signed boundaries, no floats, wire retention, all four collections, and Eq/Ord/Hash laws. Pinned TDLib uses int53 for the integer component; do not silently widen the existing public i32 in this behavioral patch. Track width separately.",
+      "format_compatibility": {
+        "json": "unchanged_fields_no_canonicalization",
+        "ron": "unchanged_fields_no_canonicalization",
+        "cbor": "unchanged_fields_no_canonicalization",
+        "persistence": "unchanged_fields_no_canonicalization"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [
+          "crates/teloxide-core/src/types/star_amount.rs"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/star_amount.rs",
+          "crates/teloxide/tests/bc_021_stars_cbor.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-07",
+      "pull_requests": [
+        648
+      ],
+      "affected_api": "SuggestedPostPaid.amount serialization",
+      "old_contract": "Option<i64> permits signed values in the Rust field",
+      "new_contract": "Keep Option<i64>; reject negative wire sum if pinned protocol confirms",
+      "reason": "Match verified payout domain, no new type change",
+      "categories": [
+        "wire",
+        "behavioral"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Rust retains Option<i64>; invalid manually constructed payouts now fail at the serializer boundary.",
+      "migration": "Keep the type; validate a nonnegative amount before emitting an event.",
+      "constraints": "No signature change; confirm pinned source before adding validation.",
+      "format_compatibility": {
+        "json": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts",
+        "ron": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts",
+        "cbor": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts",
+        "persistence": "reject_negative_serialize_preserve_none_zero_and_wide_valid_amounts"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide-core/src/types/suggested_post_paid.rs",
+          "crates/teloxide/tests/bc_021_stars_cbor.rs",
+          "crates/teloxide/tests/suggested_post_paid_cbor.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-08",
+      "pull_requests": [
+        654
+      ],
+      "affected_api": "UserId to ChatId; Recipient; Into; Requester; routing",
+      "old_contract": "Infallible conversion can silently alias or misclassify extreme values",
+      "new_contract": "Remove defective From; typed TryFrom<UserId>; fallible propagation where necessary; no wrapping, truncation or saturation",
+      "reason": "Preserve identifier identity",
+      "categories": [
+        "source",
+        "behavioral"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "ChatId::try_from(user_id)? instead of user_id.into() where the old conversion was unchecked.",
+      "constraints": "Audit transitive conversion, blanket TryFrom conflict and Telegram domain; prove distinct valid IDs remain distinct.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-09",
+      "pull_requests": [
+        690
+      ],
+      "affected_api": "SetGameScore.chat_id; Requester; payload and adaptors",
+      "old_contract": "u32",
+      "new_contract": "ChatId with signed and wide IDs",
+      "reason": "Bot API chat identity",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Pass ChatId(raw_i64) rather than a u32 variable.",
+      "constraints": "Required for 0.21; concrete generator/payload changes need separate approval.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-10",
+      "pull_requests": [
+        688
+      ],
+      "affected_api": "UserRating.rating; current_level_rating; next_level_rating",
+      "old_contract": "u32, u32, Option<u32>",
+      "new_contract": "i64, i64, Option<i64>",
+      "reason": "Correct all three after checking pinned TDLib/Bot API",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Use i64::from(old_rating); map the optional value through i64::from.",
+      "constraints": "Do not require a production failure once reference domain is established.",
+      "format_compatibility": {
+        "json": "keeps_old_integers_and_omission_new_wide_values_require_new_reader",
+        "ron": "keeps_old_integers_and_omission_new_wide_values_require_new_reader",
+        "cbor": "keeps_old_integers_and_omission_new_wide_values_require_new_reader",
+        "persistence": "keeps_old_integers_and_omission_new_wide_values_require_new_reader"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/managed_bot.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/managed_bot.rs"
+        ],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide-core/src/types/managed_bot.rs",
+          "crates/teloxide/tests/bc_021_record_types.rs",
+          "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-11",
+      "pull_requests": [
+        687
+      ],
+      "affected_api": "InputMedia/InputPaidMedia/InputRichMessage dimensions and durations; setters",
+      "old_contract": "u16 for selected fields",
+      "new_contract": "u32 in the corresponding fields and setters; consistent domain across APIs",
+      "reason": "Insufficient or inconsistent representation",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Use u32::from(old_width) for a typed u16 at widened setters.",
+      "constraints": "Pinned Bot API 10.5 specifies optional Integer without a per-field bound; align with existing u32 send payloads, not a promise of server acceptance throughout that range. Paid video duration stays Seconds.",
+      "format_compatibility": {
+        "json": "existing_integers_and_omission_preserved; widened_nonnegative_values_covered",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "1e0895ab03a8420e6e2fe73a3f03fb3c48ac0f5d",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/input_media.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/input_media.rs"
+        ],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide-core/src/types/input_media.rs",
+          "crates/teloxide-core/tests/media_request_dimensions.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 786
+    },
+    {
+      "id": "BC-021-12",
+      "pull_requests": [
+        655
+      ],
+      "affected_api": "ChatAdministratorRights story fields and can_manage_direct_messages; ChatMember conversions",
+      "old_contract": "Story fields Option<bool>; can_manage_direct_messages bool",
+      "new_contract": "Story fields bool; can_manage_direct_messages Option<bool>",
+      "reason": "Pinned Bot API optionality",
+      "categories": [
+        "source",
+        "wire",
+        "persistence"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Initialize story rights with bool and direct-message right with Some(v) or None.",
+      "constraints": "Verify pinned source; map old absent story fields to false only where safe; never claim historical recovery.",
+      "format_compatibility": {
+        "json": "story_fields_required_direct_messages_optional",
+        "ron": "explicit_legacy_option_wrappers_must_migrate",
+        "cbor": "story_fields_required_direct_messages_optional",
+        "persistence": "do_not_infer_old_absent_story_rights_without_an_explicit_policy"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/chat_administrator_rights.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/chat_administrator_rights.rs"
+        ],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide-core/src/types/chat_administrator_rights.rs",
+          "crates/teloxide/tests/bc_021_record_types.rs",
+          "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-13",
+      "pull_requests": [
+        669
+      ],
+      "affected_api": "StickerKind::Mask.mask_position; CustomEmoji.custom_emoji_id; accessors",
+      "old_contract": "Variant data required",
+      "new_contract": "Optional data within the known variants; keep the tag",
+      "reason": "Preserve semantic variant when optional data is absent",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Match the variant first and inspect the nested Option rather than assuming a payload.",
+      "constraints": "Test accessors and exhaustive patterns; malformed known values are not Unknown.",
+      "format_compatibility": {
+        "json": "preserve_tag_on_omission",
+        "ron": "wrap_older_bare_option_payloads_in_some",
+        "cbor": "preserve_tag_on_omission",
+        "persistence": "old_readers_may_reject_known_variants_with_missing_data"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/sticker.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/sticker.rs"
+        ],
+        "behavioral": [],
+        "wire": [
+          "crates/teloxide-core/src/types/sticker.rs",
+          "crates/teloxide/tests/bc_021_record_types.rs",
+          "crates/teloxide-core/tests/bc_021_record_types_ron.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-14",
+      "pull_requests": [
+        96
+      ],
+      "affected_api": "ExternalReplyInfo.kind; api_kwargs",
+      "old_contract": "kind required; metadata-only cannot be represented",
+      "new_contract": "Optional kind and preserve unknown fields in api_kwargs",
+      "reason": "Lossless metadata-only replies",
+      "categories": [
+        "source",
+        "wire",
+        "persistence"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Handle info.kind.as_ref() as optional; keep extension fields when rebuilding.",
+      "constraints": "Check round-trips and recognized/extension-key collisions.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-15",
+      "pull_requests": [
+        657
+      ],
+      "affected_api": "PollType; Poll/Update decoding",
+      "old_contract": "Closed enum",
+      "new_contract": "Unknown(String) preserves a new tag",
+      "reason": "Forward-compatible intake without dropping an update",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "Add an Unknown(tag) match arm; stop assuming Copy if the existing build relies on it.",
+      "constraints": "Test exhaustive matches, supported formats and malformed known data.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-16",
+      "pull_requests": [
+        666
+      ],
+      "affected_api": "AllowedUpdate; getWebhookInfo response; outgoing allowlist",
+      "old_contract": "Closed shared representation",
+      "new_contract": "WebhookInfo uses ReportedUpdate with exact string storage; outgoing AllowedUpdate stays strict and Copy",
+      "reason": "Forward compatibility without replaying unknown tags",
+      "categories": [
+        "source",
+        "wire",
+        "behavioral"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
+      "migration": "Convert the complete report with tags.iter().map(ReportedUpdate::known).collect::<Option<Vec<_>>>(); handle an unknown tag explicitly.",
+      "constraints": "Keep request strict; verify Copy, exhaustive matches and round-trip of response tags.",
+      "format_compatibility": {
+        "json": "same_string_wire_for_known_tags_preserve_unknown",
+        "ron": "quote_legacy_bare_unit_tags_in_reports_only",
+        "cbor": "same_string_wire_for_known_tags_preserve_unknown",
+        "persistence": "keep_tags_in_reports_without_automatically_reusing_as_subscriptions"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "0935526ef06cf8c8568fb4d6f0a9350cdce1e726",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/webhook_info.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/webhook_info.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/types/webhook_info.rs"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/webhook_info.rs",
+          "crates/teloxide/tests/bc_021_reported_tags.rs"
+        ],
+        "formal": []
+      },
+      "integration_pull_request": 784
+    },
+    {
+      "id": "BC-021-17",
+      "pull_requests": [
+        712
+      ],
+      "affected_api": "InlineQueryResultPhoto::thumbnail_url; InlineQueryResultLocation::horizontal_accuracy",
+      "old_contract": "Unused unconstrained generic parameter blocks type inference",
+      "new_contract": "Remove the generic without renaming setters",
+      "reason": "Restore ordinary method calls",
+      "categories": [
+        "source"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
+      "migration": "horizontal_accuracy::<()>(10.5) → horizontal_accuracy(10.5); likewise thumbnail_url.",
+      "constraints": "Compile-fail old turbofish and compile-pass ordinary method calls.",
+      "format_compatibility": {
+        "json": "unchanged_no_wire_changes",
+        "ron": "unchanged_no_wire_changes",
+        "cbor": "unchanged_no_wire_changes",
+        "persistence": "unchanged_no_wire_changes"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "96bdec1618b3f6d2d3d66bcad734634a4d125ecc",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/inline_query_result_location.rs",
+          "crates/teloxide-core/src/types/inline_query_result_photo.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/inline_query_result_location.rs",
+          "crates/teloxide-core/src/types/inline_query_result_photo.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/types/inline_query_result.rs"
+        ],
+        "wire": [],
+        "formal": []
+      },
+      "integration_pull_request": 783
+    },
+    {
+      "id": "BC-021-18",
+      "pull_requests": [
+        735
+      ],
+      "affected_api": "DefaultParseMode; custom Requester::AnswerGuestQuery",
+      "old_contract": "Non-Clone custom requesters supported; guest defaulting incomplete",
+      "new_contract": "Keep non-Clone support; set default without cloning whole request; explicit opt-in if needed",
+      "reason": "Do not expose incidental implementation bounds",
+      "categories": [
+        "behavioral"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
+      "migration": "No new Clone requirement; preserve explicit parse mode and entity lists.",
+      "constraints": "Try payload construction/send boundary; no Checklist duplicate; add non-Clone compile-pass regression.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4",
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [
+          "crates/teloxide-core/src/adaptors/throttle_compat/tests.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/tests/bot_api_10_4_integration.rs"
+        ],
+        "wire": [],
+        "formal": []
+      },
+      "integration_pull_request": 785
+    },
+    {
+      "id": "BC-021-19",
+      "pull_requests": [
+        702
+      ],
+      "affected_api": "Download::download_file_stream; explicit local-stream API",
+      "old_contract": "HTTP stream and reqwest::Error",
+      "new_contract": "Keep HTTP and error unchanged; separate opt-in for trusted local file streaming",
+      "reason": "Explicit local filesystem capability; support remote Local Bot API deployment",
+      "categories": [
+        "runtime",
+        "feature"
+      ],
+      "compile_detection": "not_applicable",
+      "compile_detection_note": "No incompatibility accepted in the existing interface at this stage.",
+      "migration": "Keep existing call sites; explicitly select a trusted local streaming path when available.",
+      "constraints": "Review filesystem containment and symlinks, mount namespace/platform constraints and WASM exclusion; no automatic reads from a response path.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "433b53a7951fd169fd56e4904aa94f2924ce24ea",
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [
+          "crates/teloxide-core/tests/local_file_stream.rs"
+        ],
+        "wire": [],
+        "formal": []
+      },
+      "integration_pull_request": 787
+    },
+    {
+      "id": "BC-021-20",
+      "pull_requests": [
+        91,
+        312
+      ],
+      "affected_api": "InputMessageContent; InlineQueryResult; nested Rich/media DTOs",
+      "old_contract": "Untagged selection; some conflicting objects accepted",
+      "new_contract": "Rich variant; deterministic discriminants; strict chosen variant; preserve old valid JSON/RON/CBOR",
+      "reason": "Unambiguous typed decoding",
+      "categories": [
+        "source",
+        "wire",
+        "persistence"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
+      "migration": "Add a Rich match arm; use only the selected variant's distinguishing fields in serialized input.",
+      "constraints": "Merge one implementation; optional null/missing and shared fields remain valid where applicable; compare all shapes with pinned schema.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-21",
+      "pull_requests": [
+        675
+      ],
+      "affected_api": "SchedulerConfigError; Outbound rolling windows and RetryAfter",
+      "old_contract": "Unrepresentable deadlines may overflow",
+      "new_contract": "Typed configuration rejection; fail-safe server delay, preserve rate-limit budget and recovery",
+      "reason": "Safety and liveness of rate limiting",
+      "categories": [
+        "source",
+        "behavioral",
+        "runtime"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "The public enum was already non-exhaustive. Existing matches with a wildcard remain valid; configuration rejection is behavioral.",
+      "migration": "Handle the new precise error if needed; configure representable windows and expose recovery diagnostics.",
+      "constraints": "Verify cancellation, recovery and budget; update source-linked formal/executable oracles. The audited Nat model covers midpoint, saturation, and recheck ordering; the released Rust and Tokio behavior is tested separately.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4",
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [
+          "crates/teloxide-core/src/outbound/actor.rs",
+          "crates/teloxide-core/src/outbound/scheduler.rs",
+          "crates/teloxide-core/src/outbound/scheduler/window.rs"
+        ],
+        "wire": [],
+        "formal": [
+          "crates/teloxide-core/lean/Spec/OutboundScheduler.lean",
+          "verification/utf16/expected-lean-axioms.toml"
+        ]
+      },
+      "integration_pull_request": 785
+    },
+    {
+      "id": "BC-021-22",
+      "pull_requests": [
+        676
+      ],
+      "affected_api": "Outbox worker, storage lease/retry errors; backend contracts",
+      "old_contract": "Unrepresentable timing can be shortened or immediately expired",
+      "new_contract": "Reject before mutation, typed errors; no 1 ms minimum until proven",
+      "reason": "Lease exclusivity and fencing",
+      "categories": [
+        "source",
+        "behavioral",
+        "runtime"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
+      "migration": "Handle timing validation failures instead of depending on automatic retry or expiration.",
+      "constraints": "Cross-backend precision, no unwrap_or(now), preserving exclusivity/fencing; do not conflate millisecond minimum with overflow validation.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/outbound/outbox.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/outbound/outbox.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/outbound/outbox.rs",
+          "crates/teloxide-core/src/outbound/outbox.rs: ready_and_expiry_indexes_track_every_transition",
+          "crates/teloxide-core/src/outbound/outbox.rs: claim_order_and_limit_follow_ready_index_not_insertion_order",
+          "crates/teloxide-core/benches/outbox_claim_index.rs: #394 measurements (pre-index parent 45c00326b^ vs indexed; empty_poll 100k retained 220us->80ns median)"
+        ],
+        "wire": [],
+        "formal": []
+      },
+      "integration_pull_request": 785
+    },
+    {
+      "id": "BC-021-23",
+      "pull_requests": [
+        678
+      ],
+      "affected_api": "Drafter config and machine deadlines",
+      "old_contract": "Representable working durations accepted; remaining arithmetic needs audit",
+      "new_contract": "No arbitrary 24-hour limit; robust terminal/RetryAfter deadlines and cancellation",
+      "reason": "Avoid overflow without narrowing valid configs",
+      "categories": [
+        "behavioral",
+        "runtime"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
+      "migration": "Keep representable configs; document only meaningful rejection or fallback behavior.",
+      "constraints": "Distinguish gaps from existing fixes; prove liveness and cover pending cancellation. Terminal RetryAfter bound exercised; preview and configuration arithmetic remain separate. The terminal slice landed in #785 (f978b65); this is not full verification of entry 23.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [
+          "crates/teloxide/src/drafter/machine.rs"
+        ],
+        "wire": [],
+        "formal": [
+          "crates/teloxide-core/lean/Spec/OutboundScheduler.lean"
+        ]
+      }
+    },
+    {
+      "id": "BC-021-24",
+      "pull_requests": [
+        653,
+        734
+      ],
+      "affected_api": "Message recursive operations on native/WASM",
+      "old_contract": "Platform-dependent capacity; unbounded operations under review",
+      "new_contract": "One measured, documented recursion limit; stack growth only as implementation aid",
+      "reason": "Bound resource use without process abort",
+      "categories": [
+        "wire",
+        "behavioral",
+        "runtime"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
+      "migration": "Reject data deeper than the documented limit; do not rely on native-only acceptance.",
+      "constraints": "Measure time, stack and memory; all paths, Deserialize/Serialize/Clone/Drop; equal native/WASM contract; choose value only with evidence.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-25",
+      "pull_requests": [
+        715,
+        719,
+        720,
+        722,
+        723,
+        724,
+        725,
+        718
+      ],
+      "affected_api": "Public Message/RichBlockKind/InlineQueryResult/PollMedia/chat/gift/transaction; internal enums independently",
+      "old_contract": "Current public layouts and shapes",
+      "new_contract": "No bulk boxing. Targeted public changes only with material measured benefit",
+      "reason": "Performance must justify source break and allocation costs",
+      "categories": [
+        "source",
+        "runtime"
+      ],
+      "compile_detection": "not_applicable",
+      "compile_detection_note": "No incompatibility accepted in the existing interface at this stage.",
+      "migration": "No public migration now. If approved after evidence, add Box constructors and borrow/deref examples case by case.",
+      "constraints": "Order: Message, RichBlockKind, inline results, PollMedia, chat/gift/transaction. Measure RSS/peak, size/stack, allocations count/bytes, throughput, p50/p95/p99, Clone/Drop across representative distribution and native/WASM.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "measurement_required",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-26",
+      "pull_requests": [
+        692
+      ],
+      "affected_api": "SetWebhook.max_connections and webhook options",
+      "old_contract": "u8",
+      "new_contract": "Keep u8; document practical limitation and supported workaround",
+      "reason": "No evidenced need for a wider public field",
+      "categories": [
+        "not_a_break"
+      ],
+      "compile_detection": "not_applicable",
+      "compile_detection_note": "No incompatibility accepted in the existing interface at this stage.",
+      "migration": "Use supported Local Bot API configuration/workaround; Rust API unchanged.",
+      "constraints": "Revisit only with a real workload or measured need; verify official limits before describing.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "retained",
+      "verification_status": "hosted_verified",
+      "merge_commit": "433b53a7951fd169fd56e4904aa94f2924ce24ea",
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [
+          "crates/teloxide/src/update_listeners/webhooks.rs",
+          "crates/teloxide/src/update_listeners/webhooks/axum.rs",
+          "docs/bot-api-10.5/api.html.gz"
+        ],
+        "wire": [],
+        "formal": []
+      },
+      "integration_pull_request": 787
+    },
+    {
+      "id": "BC-021-27",
+      "pull_requests": [
+        662
+      ],
+      "affected_api": "MessageEntityKind; renderer; outgoing requests; schema gate",
+      "old_contract": "Unknown entity handling differs across layers",
+      "new_contract": "Persist tag/offset/length/extras; preserve visible text; do not replay automatically",
+      "reason": "Lossless forward intake with strict output",
+      "categories": [
+        "source",
+        "wire",
+        "persistence",
+        "behavioral"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
+      "migration": "Handle unknown in downstream matches; explicitly map recognized outbound entities.",
+      "constraints": "Require storage round-trip, renderer text parity, explicit raw if needed; generator/schema changes held for separate approval.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-28",
+      "pull_requests": [
+        636
+      ],
+      "affected_api": "Turso dependency and Storage V2 backend",
+      "old_contract": "Current dependency",
+      "new_contract": "Pinned fork allowed for integration only; return to upstream before release",
+      "reason": "Temporary staging for upstream patches, not supplier switch",
+      "categories": [
+        "feature",
+        "persistence",
+        "runtime"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
+      "migration": "No public Storage API migration solely for a dependency revision.",
+      "constraints": "Release blocker until upstream has required patches or separate exception; test DB files, WAL/MVCC, concurrency, migration/crash recovery, MSRV, WASM and publishing.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "temporary_integration_only",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-29",
+      "pull_requests": [],
+      "affected_api": "teloxide/teloxide-core default TLS features",
+      "old_contract": "native-tls default",
+      "new_contract": "Rustls default for native, native-tls opt-in; Workers host TLS unchanged",
+      "reason": "Maintainer default backend decision; separate PR",
+      "categories": [
+        "feature",
+        "behavioral",
+        "runtime"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
+      "migration": "Opt in to native-tls explicitly when an application depends on it; check resolved feature graph.",
+      "constraints": "Test no defaults, both TLS features, actual backend selection, system/custom CAs and proxies.",
+      "format_compatibility": {
+        "json": "pending_verification",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-L01",
+      "pull_requests": [
+        691
+      ],
+      "affected_api": "TopicId",
+      "old_contract": "i32",
+      "new_contract": "i64",
+      "reason": "Previously approved and integrated; do not port again.",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Changed field type or shape is rejected at affected explicit call sites.",
+      "migration": "TopicId(i64::from(old_id)); ThreadId is unchanged.",
+      "constraints": "Reconcile existing tests and release comparison before publication. Persistence (separate follow-up, NOT verified): no persisted TopicId fixture was found in teloxide storage/dialogue tests and none was added here; storage round-trip of a persisted TopicId remains an explicit audit exclusion and follow-up, not a verified pass. This entry stays verification_status=pending until that follow-up or a maintainer disposition closes it. Decode does not validate the 52-bit bound (representability only; see topic_id_decode_does_not_validate_52_bit_bound).",
+      "format_compatibility": {
+        "json": "exact integer preserved across the 52-bit domain; old i32-range values unchanged",
+        "ron": "wide 52-bit value round-trips (wide_topic_id_round_trips_through_ron)",
+        "cbor": "wide 52-bit value round-trips via serde_cbor in the facade crate (bc_021_topic_id_cbor.rs)",
+        "persistence": "not verified - no persisted TopicId fixture audited in storage/dialogue tests; separate follow-up required (transparent i64), audit exclusion, verification_status remains pending"
+      },
+      "integration_status": "landed",
+      "verification_status": "pending",
+      "merge_commit": "49a703ee787cf95091976ffa2a435ad460828979",
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: TopicId doctest compile_fail,E0308 with i32 argument"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: TopicId doctest with TopicId(i64::from(old_id))"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: topic_id_covers_52_bit_domain",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_round_trips_through_ron",
+          "crates/teloxide/tests/bc_021_topic_id_cbor.rs: wide_topic_id_round_trips_through_cbor"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_in_containing_message",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_inside_update",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_serializes_in_generated_payloads",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_serializes_in_all_topic_bearing_payloads (payload inventory derived at runtime from bot_api_ir.json direct_messages_topic_id methods, cross-checked against schema_overrides.json RawTy TopicId count)",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: topic_id_decode_does_not_validate_52_bit_bound (2^52 and i64 extremes decode; representability not validation)"
+        ],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-L02",
+      "pull_requests": [
+        419
+      ],
+      "affected_api": "SuggestedPostPaid::amount",
+      "old_contract": "Option<u32>",
+      "new_contract": "Option<i64>",
+      "reason": "Previously approved and integrated; do not port again.",
+      "categories": [
+        "source"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Changed field type or shape is rejected at affected explicit call sites.",
+      "migration": "Map the old optional value through i64::from.",
+      "constraints": "Reconcile existing tests and release comparison before publication.",
+      "format_compatibility": {
+        "json": "audit_existing_evidence",
+        "ron": "audit_existing_evidence",
+        "cbor": "audit_existing_evidence",
+        "persistence": "audit_existing_evidence"
+      },
+      "integration_status": "landed",
+      "verification_status": "evidence_reconciliation_pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-L03",
+      "pull_requests": [
+        419
+      ],
+      "affected_api": "ChecklistTask::completed_by_chat",
+      "old_contract": "Field absent",
+      "new_contract": "Option<Chat> field",
+      "reason": "Previously approved and integrated; do not port again.",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Changed field type or shape is rejected at affected explicit call sites.",
+      "migration": "Initialize completed_by_chat: None when no chat is supplied.",
+      "constraints": "Reconcile existing tests and release comparison before publication.",
+      "format_compatibility": {
+        "json": "audit_existing_evidence",
+        "ron": "audit_existing_evidence",
+        "cbor": "audit_existing_evidence",
+        "persistence": "audit_existing_evidence"
+      },
+      "integration_status": "landed",
+      "verification_status": "evidence_reconciliation_pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-L04",
+      "pull_requests": [
+        766
+      ],
+      "affected_api": "OnError",
+      "old_contract": "Existing handler contract",
+      "new_contract": "Supports a shared trait object without requiring downstream trait implementation changes",
+      "reason": "Previously approved and integrated; do not port again.",
+      "categories": [
+        "not_a_break"
+      ],
+      "compile_detection": "not_applicable",
+      "compile_detection_note": "Existing API still compiles; apply the documented behavior.",
+      "migration": "Existing manual ErrorHandler impls stay unchanged.",
+      "constraints": "Reconcile existing tests and release comparison before publication.",
+      "format_compatibility": {
+        "json": "audit_existing_evidence",
+        "ron": "audit_existing_evidence",
+        "cbor": "audit_existing_evidence",
+        "persistence": "audit_existing_evidence"
+      },
+      "integration_status": "landed",
+      "verification_status": "evidence_reconciliation_pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-L05",
+      "pull_requests": [
+        766
+      ],
+      "affected_api": "BusinessConnection",
+      "old_contract": "No explicit chat identity on update",
+      "new_contract": "Explicit chat identity without default queue/dialogue coalescing",
+      "reason": "Previously approved and integrated; do not port again.",
+      "categories": [
+        "behavioral"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Existing API still compiles; apply the documented behavior.",
+      "migration": "Do not infer that the business connection shares private-dialogue state.",
+      "constraints": "Reconcile existing tests and release comparison before publication.",
+      "format_compatibility": {
+        "json": "audit_existing_evidence",
+        "ron": "audit_existing_evidence",
+        "cbor": "audit_existing_evidence",
+        "persistence": "audit_existing_evidence"
+      },
+      "integration_status": "landed",
+      "verification_status": "evidence_reconciliation_pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    },
+    {
+      "id": "BC-021-L06",
+      "pull_requests": [
+        781
+      ],
+      "affected_api": "Dispatcher shutdown on task cancellation",
+      "old_contract": "Admitted waiter could remain pending",
+      "new_contract": "Cancelled cycle releases admitted waiters without claiming a drain",
+      "reason": "Previously approved and integrated; do not port again.",
+      "categories": [
+        "behavioral",
+        "runtime"
+      ],
+      "compile_detection": "no",
+      "compile_detection_note": "Existing API still compiles; apply the documented behavior.",
+      "migration": "On task cancellation, drop the terminal dispatcher and create a fresh one.",
+      "constraints": "Reconcile existing tests and release comparison before publication.",
+      "format_compatibility": {
+        "json": "audit_existing_evidence",
+        "ron": "audit_existing_evidence",
+        "cbor": "audit_existing_evidence",
+        "persistence": "audit_existing_evidence"
+      },
+      "integration_status": "landed",
+      "verification_status": "evidence_reconciliation_pending",
+      "merge_commit": "5b7553e22fbf10ab34180d515d4255afb465efab",
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [],
+        "behavioral": [],
+        "wire": [],
+        "formal": []
+      }
+    }
+  ]
+}

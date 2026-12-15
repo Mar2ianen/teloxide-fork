@@ -92,92 +92,92 @@ pub enum InputMedia {
 }
 
 impl InputFileLike for InputMedia {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Photo(media) => media.copy_into(into),
-            Self::Video(media) => media.copy_into(into),
-            Self::Animation(media) => media.copy_into(into),
-            Self::Audio(media) => media.copy_into(into),
-            Self::Document(media) => media.copy_into(into),
+            Self::Photo(media) => media.copy_into(only_attachments, into),
+            Self::Video(media) => media.copy_into(only_attachments, into),
+            Self::Animation(media) => media.copy_into(only_attachments, into),
+            Self::Audio(media) => media.copy_into(only_attachments, into),
+            Self::Document(media) => media.copy_into(only_attachments, into),
             Self::LivePhoto(media) => {
-                media.media.copy_into(into);
-                media.photo.copy_into(into);
+                media.media.copy_into(only_attachments, into);
+                media.photo.copy_into(only_attachments, into);
             }
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Photo(media) => media.move_into(into),
-            Self::Video(media) => media.move_into(into),
-            Self::Animation(media) => media.move_into(into),
-            Self::Audio(media) => media.move_into(into),
-            Self::Document(media) => media.move_into(into),
+            Self::Photo(media) => media.move_into(only_attachments, into),
+            Self::Video(media) => media.move_into(only_attachments, into),
+            Self::Animation(media) => media.move_into(only_attachments, into),
+            Self::Audio(media) => media.move_into(only_attachments, into),
+            Self::Document(media) => media.move_into(only_attachments, into),
             Self::LivePhoto(media) => {
-                media.media.move_into(into);
-                media.photo.move_into(into);
+                media.media.move_into(only_attachments, into);
+                media.photo.move_into(only_attachments, into);
             }
         }
     }
 }
 
 impl InputFileLike for InputMediaPhoto {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaVideo {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
-        self.cover.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
+        self.cover.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
-        self.cover.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
+        self.cover.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaAnimation {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaAudio {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaDocument {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
     }
 }
 
@@ -411,13 +411,13 @@ input_media_wire! {
         pub show_caption_above_media: bool => bool,
 
         /// Video width.
-        pub width: Option<u16> => Option<u16>,
+        pub width: Option<u32> => Option<u32>,
 
         /// Video height.
-        pub height: Option<u16> => Option<u16>,
+        pub height: Option<u32> => Option<u32>,
 
         /// Video duration.
-        pub duration: Option<u16> => Option<u16>,
+        pub duration: Option<u32> => Option<u32>,
 
         /// Pass `true`, if the uploaded video is suitable for streaming.
         pub supports_streaming: Option<bool> => Option<bool>,
@@ -493,17 +493,34 @@ impl InputMediaVideo {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    /// Set the video width in pixels.
+    ///
+    /// An existing typed `u16` must be widened explicitly:
+    ///
+    /// ```compile_fail,E0308
+    /// use teloxide_core::types::{InputFile, InputMediaVideo};
+    /// let old_width: u16 = 640;
+    /// let video = InputMediaVideo::new(InputFile::file_id("id".into()));
+    /// let _ = video.width(old_width);
+    /// ```
+    ///
+    /// ```
+    /// use teloxide_core::types::{InputFile, InputMediaVideo};
+    /// let old_width: u16 = 640;
+    /// let video = InputMediaVideo::new(InputFile::file_id("id".into()));
+    /// assert_eq!(video.width(u32::from(old_width)).width, Some(640_u32));
+    /// ```
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -560,13 +577,13 @@ input_media_wire! {
         pub show_caption_above_media: bool => bool,
 
         /// Animation width.
-        pub width: Option<u16> => Option<u16>,
+        pub width: Option<u32> => Option<u32>,
 
         /// Animation height.
-        pub height: Option<u16> => Option<u16>,
+        pub height: Option<u32> => Option<u32>,
 
         /// Animation duration.
-        pub duration: Option<u16> => Option<u16>,
+        pub duration: Option<u32> => Option<u32>,
 
         /// Pass `true` if the animation needs to be covered with a spoiler
         /// animation.
@@ -627,17 +644,17 @@ impl InputMediaAnimation {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -684,7 +701,7 @@ input_media_wire! {
         pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>,
 
         /// Duration of the audio in seconds.
-        pub duration: Option<u16> => Option<u16>,
+        pub duration: Option<u32> => Option<u32>,
 
         /// Performer of the audio.
         pub performer: Option<String> => Option<String>,
@@ -739,7 +756,7 @@ impl InputMediaAudio {
         self
     }
 
-    pub const fn duration(mut self, val: u16) -> Self {
+    pub const fn duration(mut self, val: u32) -> Self {
         self.duration = Some(val);
         self
     }
@@ -860,72 +877,51 @@ impl From<InputMedia> for InputFile {
 impl InputMedia {
     /// Returns an iterator of all files in this input media.
     pub(crate) fn files(&self) -> impl Iterator<Item = &InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Photo(media) => files.push(&media.media),
-            Self::LivePhoto(media) => {
-                files.push(&media.media);
-                files.push(&media.photo);
-            }
-            Self::Document(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Audio(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Animation(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-            }
-            Self::Video(media) => {
-                files.push(&media.media);
-                files.extend(media.thumbnail.iter());
-                files.extend(media.cover.iter());
-            }
-        }
-
-        files.into_iter()
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&media.media, None, None),
+            Self::LivePhoto(media) => (&media.media, Some(&media.photo), None),
+            Self::Document(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Audio(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Animation(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Video(media) => (&media.media, media.thumbnail.as_ref(), media.cover.as_ref()),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 
     /// Returns an iterator of all mutable files in this input media.
     pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
-        let mut files = Vec::new();
-
-        match self {
-            Self::Photo(media) => files.push(&mut media.media),
-            Self::LivePhoto(media) => {
-                files.push(&mut media.media);
-                files.push(&mut media.photo);
-            }
-            Self::Document(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Audio(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
-            Self::Animation(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-            }
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&mut media.media, None, None),
+            Self::LivePhoto(media) => (&mut media.media, Some(&mut media.photo), None),
+            Self::Document(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Audio(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Animation(media) => (&mut media.media, media.thumbnail.as_mut(), None),
             Self::Video(media) => {
-                files.push(&mut media.media);
-                files.extend(media.thumbnail.iter_mut());
-                files.extend(media.cover.iter_mut());
+                (&mut media.media, media.thumbnail.as_mut(), media.cover.as_mut())
             }
-        }
-
-        files.into_iter()
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn video_wire_helper_preserves_wide_and_missing_dimensions() {
+        let wire: WireInputMediaVideo =
+            serde_json::from_str(r#"{"media":"fixture","width":65536,"duration":4294967295}"#)
+                .unwrap();
+        let video = InputMediaVideo::from(wire);
+        assert_eq!(video.width, Some(65_536_u32));
+        assert_eq!(video.height, None);
+        assert_eq!(video.duration, Some(u32::MAX));
+        let encoded = serde_json::to_value(video).unwrap();
+        assert_eq!(encoded["width"], 65_536_u32);
+        assert_eq!(encoded["duration"], u32::MAX);
+        assert!(encoded.get("height").is_none());
+    }
 
     fn local_file() -> InputFile {
         InputFile::memory(vec![1_u8])
@@ -939,6 +935,25 @@ mod tests {
 
         assert_eq!(video.files().count(), 3);
         assert_eq!(video.files_mut().count(), 3);
+    }
+
+    #[test]
+    fn files_counts_omit_absent_thumbnail_and_cover() {
+        let mut video = InputMedia::Video(InputMediaVideo::new(local_file()));
+        assert_eq!(video.files().count(), 1);
+        assert_eq!(video.files_mut().count(), 1);
+
+        let mut video = InputMedia::Video(InputMediaVideo::new(local_file()).cover(local_file()));
+        assert_eq!(video.files().count(), 2);
+        assert_eq!(video.files_mut().count(), 2);
+
+        let mut document = InputMedia::Document(InputMediaDocument::new(local_file()));
+        assert_eq!(document.files().count(), 1);
+        assert_eq!(document.files_mut().count(), 1);
+
+        let mut photo = InputMedia::Photo(InputMediaPhoto::new(local_file()));
+        assert_eq!(photo.files().count(), 1);
+        assert_eq!(photo.files_mut().count(), 1);
     }
 
     #[test]
@@ -1041,5 +1056,90 @@ mod tests {
 
         let actual_json = serde_json::to_string(&video).unwrap();
         assert_eq!(expected_json, actual_json);
+    }
+
+    #[test]
+    fn files_visit_distinct_files_in_field_order() {
+        fn named(name: &str) -> InputFile {
+            InputFile::memory(vec![1_u8]).file_name(name.to_owned())
+        }
+        let (m, t, c) = (named("m"), named("t"), named("c"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut video = InputMedia::Video(InputMediaVideo::new(m).thumbnail(t).cover(c));
+        let ids =
+            |media: &InputMedia| media.files().map(|file| file.id().to_owned()).collect::<Vec<_>>();
+        assert_eq!(ids(&video), expected);
+        assert_eq!(video.files_mut().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+
+        // Mutable traversal reaches the same slots: replacing the second
+        // file changes only the thumbnail identity.
+        *video.files_mut().nth(1).unwrap() = InputFile::file_id("changed".into());
+        let after = ids(&video);
+        assert_eq!(after[0], expected[0]);
+        assert_ne!(after[1], expected[1]);
+        assert_eq!(after[2], expected[2]);
+
+        let (m, t) = (named("m"), named("t"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned()];
+        let document = InputMedia::Document(InputMediaDocument::new(m).thumbnail(t));
+        assert_eq!(ids(&document), expected);
+
+        let (m, p) = (named("m"), named("p"));
+        let expected = vec![m.id().to_owned(), p.id().to_owned()];
+        let live = InputMedia::LivePhoto(InputMediaLivePhoto::new(m, p));
+        assert_eq!(ids(&live), expected);
+    }
+
+    #[test]
+    fn variant_tags_match_pinned_ir_defaults() {
+        // Hunt (codegen IR wire differential): every InputMedia
+        // variant must serialize the `type` constant the pinned Bot
+        // API 10.5 IR declares for its element object (Animation ->
+        // "animation", LivePhoto -> "live_photo", ...), and the IR
+        // element set must match the enum's variant set exactly.
+        use crate::types::FileId;
+        let file = || InputFile::file_id(FileId("fixture-file-id".to_owned()));
+        let variants: Vec<(&str, InputMedia)> = vec![
+            ("InputMediaPhoto", InputMedia::Photo(InputMediaPhoto::new(file()))),
+            ("InputMediaVideo", InputMedia::Video(InputMediaVideo::new(file()))),
+            ("InputMediaAnimation", InputMedia::Animation(InputMediaAnimation::new(file()))),
+            ("InputMediaAudio", InputMedia::Audio(InputMediaAudio::new(file()))),
+            ("InputMediaDocument", InputMedia::Document(InputMediaDocument::new(file()))),
+            (
+                "InputMediaLivePhoto",
+                InputMedia::LivePhoto(InputMediaLivePhoto::new(file(), file())),
+            ),
+        ];
+        assert_eq!(variants.len(), 6);
+
+        let ir: serde_json::Value =
+            serde_json::from_str(include_str!("../codegen/bot_api_ir.json")).unwrap();
+        let objects = ir["objects"].as_array().unwrap();
+        let union = objects.iter().find(|o| o["name"] == "InputMedia").expect("InputMedia in IR");
+        let mut expected: std::collections::BTreeMap<&str, &str> =
+            std::collections::BTreeMap::new();
+        for element in union["elements"].as_array().unwrap() {
+            let name = element["name"].as_str().unwrap();
+            let object = objects.iter().find(|o| o["name"] == name).expect("element object in IR");
+            let type_field = object["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "type")
+                .expect("type field in IR element");
+            let default = type_field["type"]["default"].as_str().expect("type default in IR");
+            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+        }
+        assert_eq!(expected.len(), 6, "IR InputMedia element count changed");
+
+        for (element_name, media) in &variants {
+            let value = serde_json::to_value(media).unwrap();
+            let tag = value["type"].as_str().expect("serialized type tag");
+            assert_eq!(
+                Some(tag),
+                expected.get(*element_name).copied(),
+                "InputMedia::{element_name} tag must match pinned IR default"
+            );
+        }
     }
 }

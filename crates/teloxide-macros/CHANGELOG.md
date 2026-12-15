@@ -6,7 +6,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+### Changed
+
+- Borrow command arguments for built-in parsers; custom parsers still receive an owned `String`.
+
 ### Fixed
+- Reject ambiguous command names, unreachable aliases and inert attributes during derive.
+- Honor configured parsers on unit commands; retain the historical lenient default.
+- Count whitespace-only input as zero arguments if a whitespace split fails, without rewriting valid explicit empty fields.
+- Diagnose the missing direct dependency when the derive is imported only transitively.
 
 - Non-literal `#[doc = ...]` expressions (`include_str!`, `concat!`, …) on
   `BotCommands` enums/variants are now ignored instead of failing the

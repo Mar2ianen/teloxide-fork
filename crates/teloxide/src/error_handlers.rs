@@ -59,6 +59,17 @@ pub trait OnError<E> {
         Eh: ErrorHandler<E> + Send + Sync,
         Arc<Eh>: 'a;
 
+    /// Handles errors with an erased handler, including one shared with a
+    /// dispatcher.
+    #[must_use = "Futures are lazy and do nothing unless polled with .await"]
+    fn on_error_dyn<'a>(self, eh: Arc<dyn ErrorHandler<E> + Send + Sync + 'a>) -> BoxFuture<'a, ()>
+    where
+        Self: Sized + 'a,
+        E: 'a,
+    {
+        self.on_error(Arc::new(SharedErrorHandler(eh)))
+    }
+
     /// A shortcut for `.on_error(LoggingErrorHandler::new())`.
     #[must_use = "Futures are lazy and do nothing unless polled with .await"]
     fn log_on_error<'a>(self) -> BoxFuture<'a, ()>
@@ -67,6 +78,14 @@ pub trait OnError<E> {
         E: Debug,
     {
         self.on_error(LoggingErrorHandler::new())
+    }
+}
+
+struct SharedErrorHandler<'a, E>(Arc<dyn ErrorHandler<E> + Send + Sync + 'a>);
+
+impl<E> ErrorHandler<E> for SharedErrorHandler<'_, E> {
+    fn handle_error(self: Arc<Self>, error: E) -> BoxFuture<'static, ()> {
+        Arc::clone(&self.0).handle_error(error)
     }
 }
 

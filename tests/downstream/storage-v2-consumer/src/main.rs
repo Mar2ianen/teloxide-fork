@@ -3,7 +3,9 @@
 //! Consumes `teloxide-storage` and `teloxide-auth` from outside the
 //! workspace: exercises V2 CAS/leases on InMem and SQLite backends, the
 //! legacy dialogue facade through `teloxide`, and a full OAuth code flow
-//! (register → authorize → exchange → refresh) over the InMem backend.
+//! (register → authorize → exchange → refresh → revoke) over the InMem backend.
+//! Scope and audience checks use only the public OAuth API, with no MCP
+//! transport.
 
 use std::sync::Arc;
 
@@ -11,9 +13,9 @@ use teloxide::dispatching::dialogue::{InMemStorage, SqliteStorage, Storage};
 use teloxide::types::ChatId;
 use teloxide_auth::oauth::{
     AuthorizeRequest, CodeExchangeRequest, OAuthConfig, OAuthServer, RefreshRequest,
-    RegisterClientRequest,
+    RegisterClientRequest, RevokeRequest,
 };
-use teloxide_auth::AuthenticatedIdentity;
+use teloxide_auth::{AuthenticatedIdentity, OAuthError};
 use teloxide_storage::v2::{
     ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, LeaseStorage, Observed,
     Scope, ScopedKey, Transaction, TransactionalStorage, VersionedStorage,
@@ -135,6 +137,7 @@ async fn oauth_full_flow() {
         )
         .await
         .unwrap();
+    let resource = "urn:fixture:tools";
     let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
     let challenge = {
         use base64::Engine as _;
@@ -157,7 +160,7 @@ async fn oauth_full_flow() {
                 state: None,
                 code_challenge: challenge,
                 code_challenge_method: "S256".to_owned(),
-                resource: Some("mcp".to_owned()),
+                resource: Some(resource.to_owned()),
             },
             &identity,
             1_700_000_010,
@@ -178,21 +181,62 @@ async fn oauth_full_flow() {
         .await
         .unwrap();
     let validated = server
-        .validate_access(&pair.access_token, Some("read"), Some("mcp"), 1_700_000_030)
+        .validate_access(&pair.access_token, Some("read"), Some(resource), 1_700_000_030)
         .await
         .unwrap();
     assert_eq!(validated.principal.id.subject, "42");
+    for wrong_resource in [None, Some("urn:fixture:other")] {
+        assert!(matches!(
+            server
+                .validate_access(&pair.access_token, Some("read"), wrong_resource, 1_700_000_030)
+                .await,
+            Err(OAuthError::InvalidGrant)
+        ));
+    }
+    assert!(matches!(
+        server
+            .validate_access(&pair.access_token, Some("write"), Some(resource), 1_700_000_030)
+            .await,
+        Err(OAuthError::InvalidScope)
+    ));
     let pair2 = server
         .refresh(
             RefreshRequest {
                 refresh_token: pair.refresh_token.unwrap(),
-                client_id: client.client_id,
+                client_id: client.client_id.clone(),
                 client_secret: None,
             },
             1_700_000_040,
         )
         .await
         .unwrap();
-    assert_ne!(pair2.access_token, pair.access_token);
+    assert!(pair2.access_token != pair.access_token);
+    assert!(matches!(
+        server
+            .validate_access(&pair.access_token, Some("read"), Some(resource), 1_700_000_050)
+            .await,
+        Err(OAuthError::InvalidGrant)
+    ));
+    assert!(server
+        .validate_access(&pair2.access_token, Some("read"), Some(resource), 1_700_000_050)
+        .await
+        .is_ok());
+    server
+        .revoke(
+            RevokeRequest {
+                token: pair2.access_token.clone(),
+                client_id: client.client_id,
+                client_secret: None,
+            },
+            1_700_000_060,
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        server
+            .validate_access(&pair2.access_token, Some("read"), Some(resource), 1_700_000_070)
+            .await,
+        Err(OAuthError::InvalidGrant)
+    ));
     let _ = Arc::new(());
 }

@@ -18,15 +18,15 @@ pub enum InputPaidMedia {
 }
 
 impl InputFileLike for InputPaidMedia {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files() {
-            file.copy_into(into);
+            file.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files_mut() {
-            file.move_into(into);
+            file.move_into(only_attachments, into);
         }
     }
 }
@@ -167,10 +167,10 @@ pub struct InputPaidMediaVideo {
     pub start_timestamp: Option<Seconds>,
 
     /// Video width.
-    pub width: Option<u16>,
+    pub width: Option<u32>,
 
     /// Video height.
-    pub height: Option<u16>,
+    pub height: Option<u32>,
 
     /// Video duration in seconds.
     pub duration: Option<Seconds>,
@@ -213,12 +213,12 @@ impl InputPaidMediaVideo {
         self
     }
 
-    pub const fn width(mut self, val: u16) -> Self {
+    pub const fn width(mut self, val: u32) -> Self {
         self.width = Some(val);
         self
     }
 
-    pub const fn height(mut self, val: u16) -> Self {
+    pub const fn height(mut self, val: u32) -> Self {
         self.height = Some(val);
         self
     }
@@ -312,12 +312,12 @@ mod tests {
         ));
 
         let mut copied = Vec::new();
-        media.copy_into(&mut |file| copied.push(file));
+        media.copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 3);
 
         let mut media = media;
         let mut moved_count = 0;
-        media.move_into(&mut |_| moved_count += 1);
+        media.move_into(false, &mut |_| moved_count += 1);
         assert_eq!(moved_count, 3);
     }
 }

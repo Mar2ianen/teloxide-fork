@@ -45,6 +45,68 @@
 //! assert_eq!(args, vec!["3", "hours"]);
 //! ```
 //!
+//! Conflicting or unreachable command routes are rejected by the derive:
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(rename = "same")] First, #[command(rename = "same")] Second }
+//! ```
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(alias = "second")] First, #[command(rename = "second")] Second }
+//! ```
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(rename = "first")] First, #[command(alias = "first", hide)] Second }
+//! ```
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Ambiguous { #[command(alias = "same")] First, #[command(alias = "same")] Second }
+//! ```
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(command_separator = "|")]
+//! enum Unreachable { #[command(alias = "a|b")] Variant }
+//! ```
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Unreachable { #[command(alias = "a@b")] Variant }
+//! ```
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(command_separator = "")]
+//! enum Unreachable { Variant }
+//! ```
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! enum Unreachable { #[command(rename = "")] Variant }
+//! ```
+//!
+//! `#[command(...)]` on a field, and empty `#[command()]`, are
+//! rejected instead of being silently ignored (#536):
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { Variant(#[command(rename = "zzz")] String) }
+//! ```
+//!
+//! ```compile_fail
+//! use teloxide::utils::command::BotCommands;
+//! #[derive(BotCommands)]
+//! #[command(rename_rule = "lowercase")]
+//! enum Bad { #[command()] Empty }
+//! ```
+//!
 //! See [examples/admin] as a more complicated examples.
 //!
 //! [examples/admin]: https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/admin.rs

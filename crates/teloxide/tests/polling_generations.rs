@@ -9,7 +9,11 @@
 
 mod support;
 
-use std::{io::Write, time::Duration};
+use std::{
+    io::Write,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 
 use futures::StreamExt;
 use serde_json::{json, Value};
@@ -25,6 +29,10 @@ enum Action {
     Updates(Vec<u32>),
     /// Respond with an explicit Telegram API error (400).
     ApiError,
+    /// Respond with the given HTTP status and an `ok:false` envelope
+    /// carrying that `error_code` (used to exercise the core 5xx delay
+    /// inside a polling cycle).
+    Status(u16),
     /// Close the connection without any response (ambiguous transport
     /// outcome: the request may or may not have been applied).
     DropConnection,
@@ -68,14 +76,28 @@ impl Exchange {
 }
 
 async fn serve(listener: TcpListener, exchanges: Vec<Exchange>) {
+    serve_inner(listener, exchanges, None).await;
+}
+
+/// Like [`serve`], but records the arrival instant of every request
+/// (after it is fully read) into `arrivals` when provided.
+async fn serve_inner(
+    listener: TcpListener,
+    exchanges: Vec<Exchange>,
+    arrivals: Option<Arc<Mutex<Vec<Instant>>>>,
+) {
     let mut held_connections = Vec::new();
     for (index, exchange) in exchanges.into_iter().enumerate() {
         let (socket, _) = listener.accept().await.unwrap();
         let mut socket = socket.into_std().unwrap();
         socket.set_nonblocking(false).unwrap();
+        let arrivals = arrivals.clone();
         let held = tokio::task::spawn_blocking(move || {
             socket.set_write_timeout(Some(Duration::from_secs(2))).unwrap();
             let raw = read_http_request(&mut socket);
+            if let Some(arrivals) = &arrivals {
+                arrivals.lock().unwrap().push(Instant::now());
+            }
             let (head, body) = std::str::from_utf8(&raw).unwrap().split_once("\r\n\r\n").unwrap();
             assert!(head.starts_with("POST /bot123:offline/GetUpdates "), "{head}");
             let body: Value = serde_json::from_str(body).unwrap();
@@ -103,6 +125,20 @@ async fn serve(listener: TcpListener, exchanges: Vec<Exchange>) {
                     write!(
                         socket,
                         "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    )
+                    .unwrap();
+                }
+                Action::Status(status) => {
+                    let reason = match status {
+                        400 => "Bad Request",
+                        500 => "Internal Server Error",
+                        _ => "Status",
+                    };
+                    let response = json!({"ok": false, "error_code": status, "description": "offline fixture"}).to_string();
+                    write!(
+                        socket,
+                        "HTTP/1.1 {status} {reason}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
                         response.len()
                     )
                     .unwrap();
@@ -162,6 +198,37 @@ async fn watermark_resumes_at_last_issued_plus_one_across_generations() {
             assert_eq!(stream2.next().await.unwrap().unwrap().id.0, 12);
             token2.stop();
             assert!(stream2.next().await.is_none(), "graceful stop ends the stream");
+        });
+    })
+    .await
+    .expect("scripted request sequence completes");
+}
+
+#[tokio::test]
+async fn repoll_after_graceful_none_does_not_reissue_ack_request() {
+    // Hunt (dispatcher scout candidate 2): after a graceful stop the
+    // stream returns None; termination must be sticky like the
+    // stopping-error arm (force_stop). Re-polling must return None
+    // immediately without issuing another acknowledgement request
+    // (the scripted server has no third exchange to serve).
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap().to_string();
+    let mut polling = build_polling(addr, false);
+
+    let exchanges = vec![Exchange::new(0, &[10]), Exchange::graceful(11, &[])];
+
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(serve(listener, exchanges), async {
+            let token = polling.stop_token();
+            let mut stream = Box::pin(polling.as_stream());
+            assert_eq!(stream.next().await.unwrap().unwrap().id.0, 10);
+            token.stop();
+            assert!(stream.next().await.is_none(), "graceful stop ends the stream");
+            let repoll = tokio::time::timeout(Duration::from_secs(2), stream.next()).await;
+            assert!(
+                matches!(repoll, Ok(None)),
+                "re-poll after None must be an immediate sticky None, got {repoll:?}"
+            );
         });
     })
     .await
@@ -443,4 +510,65 @@ async fn configured_timeout_uses_whole_seconds_on_the_wire() {
             });
         }
     }
+}
+
+/// #273 composition measurement (D1): with the *default* polling
+/// backoff, the inter-arrival gap between the failed `getUpdates`
+/// request and its polling retry is ~1s after a 400 (polling backoff
+/// only) and ~11s after a 500 (core 10s `DELAY_ON_SERVER_ERROR` inside
+/// the call, then the same 1s polling backoff). Real clock, ~12s
+/// total; run explicitly with `--ignored`.
+#[tokio::test]
+#[ignore = "real-clock polling 5xx composition measurement (#273 D1); run explicitly"]
+async fn polling_5xx_stacks_core_delay_and_polling_backoff() {
+    let mut deltas = Vec::new();
+    for status in [400_u16, 500_u16] {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap().to_string();
+        let url = format!("http://{addr}").parse().unwrap();
+        // Default backoff strategy (first step 1s): do not override.
+        let mut polling = Polling::builder(Bot::new("123:offline").set_api_url(url)).build();
+        let arrivals = Arc::new(Mutex::new(Vec::new()));
+        let exchanges = vec![
+            Exchange {
+                offset: 0,
+                graceful: false,
+                expected_timeout: None,
+                action: Action::Status(status),
+            },
+            Exchange::new(0, &[91]),
+            Exchange::graceful(92, &[]),
+        ];
+        tokio::time::timeout(Duration::from_secs(40), async {
+            tokio::join!(serve_inner(listener, exchanges, Some(Arc::clone(&arrivals))), async {
+                let stop = polling.stop_token();
+                let mut stream = Box::pin(polling.as_stream());
+                assert!(stream.next().await.unwrap().is_err(), "status {status} errors");
+                assert_eq!(stream.next().await.unwrap().unwrap().id.0, 91);
+                stop.stop();
+                assert!(stream.next().await.is_none());
+            });
+        })
+        .await
+        .unwrap_or_else(|_| panic!("status {status} composition run completes"));
+        let arrivals = arrivals.lock().unwrap();
+        assert_eq!(arrivals.len(), 3, "status {status}: request, retry, graceful stop");
+        let delta = arrivals[1] - arrivals[0];
+        eprintln!("status {status}: retry inter-arrival delta={delta:?}");
+        deltas.push(delta);
+    }
+    let [after_400, after_500] = deltas.as_slice() else { panic!("expected two measured deltas") };
+    assert!(
+        *after_400 >= Duration::from_millis(900) && *after_400 < Duration::from_secs(5),
+        "400 retry waits only the first polling backoff (~1s), got {after_400:?}"
+    );
+    assert!(
+        *after_500 >= Duration::from_millis(10_900) && *after_500 < Duration::from_secs(17),
+        "500 retry stacks core 10s + polling backoff (~11s), got {after_500:?}"
+    );
+    assert!(
+        *after_500 > *after_400 + Duration::from_secs(9),
+        "500 must add the core 10s on top of the identical polling backoff: 400={after_400:?} \
+         500={after_500:?}"
+    );
 }

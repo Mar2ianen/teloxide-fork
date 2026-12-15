@@ -567,7 +567,8 @@ where
             if let Some(bytes) = self.storage.get(&key).await? {
                 let day_record: StoredDayCounts = decode(&bytes)?;
                 for (emoji, count) in day_record.counts {
-                    *totals.entry(emoji).or_insert(0) += count;
+                    let total = totals.entry(emoji).or_insert(0);
+                    *total = total.saturating_add(count);
                 }
             }
         }
@@ -698,6 +699,21 @@ mod tests {
         assert_eq!(window.get("❤️"), None);
         let window = store.reaction_additions_in_window(10, 12).await.unwrap();
         assert_eq!(window.get("❤️"), Some(&1));
+    }
+
+    #[tokio::test]
+    async fn reaction_window_saturates_instead_of_wrapping_or_panicking() {
+        let store = store();
+        for (day, count) in [(10, u64::MAX), (11, 1)] {
+            let item = StoredDayCounts {
+                counts: BTreeMap::from([("👍".into(), count)]),
+                applied: BTreeSet::new(),
+            };
+            let key = store.key(format!("rx-day:{day}")).unwrap();
+            store.storage.put(key, encode(&item).unwrap()).await.unwrap();
+        }
+        let totals = store.reaction_additions_in_window(10, 11).await.unwrap();
+        assert_eq!(totals["👍"], u64::MAX);
     }
 
     #[tokio::test]

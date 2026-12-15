@@ -844,3 +844,74 @@ pub fn model_durable_object_admitted_revision(
 ) -> Option<i64> {
     cloudflare_sqlite_cas_policy::admitted_revision(same_handle, same_scope, same_key, revision)
 }
+
+#[path = "outbound_scheduler_policy.rs"]
+mod outbound_scheduler_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.OutboundScheduler"])]
+    pub mod outbound_scheduler_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def shiftedSequence (sequence minimum : U64) : Option U64 :=
+      if h : sequence.val - minimum.val < 2 ^ 64 then
+        if minimum.val ≤ sequence.val then
+          some (U64.ofNatCore (sequence.val - minimum.val) h)
+        else none
+      else none
+
+    def retireLane (pendingEmpty : Bool) (activePermits : Usize) : Bool :=
+      Teloxide.OutboundScheduler.laneRetirable pendingEmpty activePermits.val
+
+    def retireWindow (remainingDebits : Usize) : Bool :=
+      Teloxide.OutboundScheduler.windowRetirable remainingDebits.val
+    "#
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::shifted_sequence)]
+pub fn model_outbound_shifted_sequence(sequence: u64, minimum: u64) -> Option<u64> {
+    outbound_scheduler_policy::shifted_sequence(sequence, minimum)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::retire_lane)]
+pub fn model_outbound_retire_lane(pending_empty: bool, active_permits: usize) -> bool {
+    outbound_scheduler_policy::retire_lane(pending_empty, active_permits)
+}
+
+#[lean_rust::model(refines = outbound_scheduler_spec::retire_window)]
+pub fn model_outbound_retire_window(remaining_debits: usize) -> bool {
+    outbound_scheduler_policy::retire_window(remaining_debits)
+}
+
+#[path = "drafter_preview_address_policy.rs"]
+mod drafter_preview_address_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterPreviewAddress"])]
+    pub mod drafter_preview_address_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def routeCode (business modern receiver callback : Bool) : U8 :=
+      match Teloxide.DrafterPreviewAddress.route business [modern, receiver, callback] with
+      | .ordinary => 0#u8
+      | .business => 1#u8
+      | .ephemeral => 2#u8
+    "#
+}
+
+#[lean_rust::model(refines = drafter_preview_address_spec::route_code)]
+pub fn model_drafter_preview_address(
+    business: bool,
+    modern: bool,
+    receiver: bool,
+    callback: bool,
+) -> u8 {
+    use drafter_preview_address_policy::{classify_preview_address, PreviewAddress};
+    match classify_preview_address(business, modern, receiver, callback) {
+        PreviewAddress::Ordinary => 0,
+        PreviewAddress::Business => 1,
+        PreviewAddress::Ephemeral => 2,
+    }
+}

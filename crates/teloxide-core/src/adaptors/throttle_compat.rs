@@ -421,16 +421,29 @@ impl<B> ThrottleCompat<B> {
 /// the backlog bound as the pending count (the previous worker contract fires
 /// when `queue.len() == capacity` and passes the length).
 fn notify_queue_full(state: &Arc<CompatState>) {
-    let mut last = state.last_queue_full.lock().unwrap();
-    // The previous worker contract fires when `elapsed() > QUEUE_FULL_DELAY`; the
-    // boundary is kept identical.
-    if last.elapsed() <= QUEUE_FULL_DELAY {
-        return;
+    // Claim the rate-limit slot atomically, then release the timestamp
+    // lock before invoking the user callback factory: the factory (and
+    // the spawn) must never run while the timestamp mutex is held, so a
+    // slow factory cannot block the timestamp check.
+    // The separate callback mutex still serializes `FnMut` invocation,
+    // and the at-most-once interval is preserved because the claim is
+    // committed under the timestamp lock before the callback runs.
+    let claimed = {
+        let mut last = state.last_queue_full.lock().unwrap();
+        // The previous worker contract fires when `elapsed() > QUEUE_FULL_DELAY`; the
+        // boundary is kept identical.
+        if last.elapsed() <= QUEUE_FULL_DELAY {
+            false
+        } else {
+            *last = Instant::now();
+            true
+        }
+    };
+    if claimed {
+        let pending = state.queue_capacity;
+        let future = (state.on_queue_full.lock().unwrap())(pending);
+        tokio::spawn(future);
     }
-    *last = Instant::now();
-    let pending = state.queue_capacity;
-    let future = (state.on_queue_full.lock().unwrap())(pending);
-    tokio::spawn(future);
 }
 
 /// Whether a GLOBAL freeze is active right now (the previous worker contract
@@ -450,7 +463,7 @@ fn freeze_active(state: &CompatState) -> bool {
 /// produce a window in which the monitor thinks the freeze is over while
 /// the scheduler still holds the global penalty.
 fn record_freeze_at(state: &CompatState, observed_at: tokio::time::Instant, duration: Duration) {
-    let until = observed_at + duration;
+    let until = crate::outbound::saturating_add(observed_at, duration, |at, d| at.checked_add(d));
     let mut freeze = state.freeze_until.lock().unwrap();
     if freeze.is_none_or(|old| until > old) {
         *freeze = Some(until);
@@ -482,7 +495,10 @@ async fn saturation_monitor(state: Arc<CompatState>) {
         let now = tokio::time::Instant::now();
         let freeze_until = *state.freeze_until.lock().unwrap();
         let wake = match freeze_until {
-            Some(until) if until > now => until + Duration::from_millis(1),
+            Some(until) if until > now => {
+                let target = until.checked_add(Duration::from_millis(1)).unwrap_or(until);
+                crate::outbound::timer_recheck_at(now, target)
+            }
             _ => now + SATURATION_CHECK_PERIOD,
         };
         tokio::time::sleep_until(wake).await;

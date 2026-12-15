@@ -5,6 +5,227 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 [Release 0.21 migration tracker](https://github.com/Mar2ianen/teloxide-fork/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
 
+For the approved 0.21 contracts not yet integrated, see the
+[API decision record](docs/releases/0.21-api-decisions.md) and its
+[machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
+An approval is not evidence that the implementation is merged or verified.
+
+### teloxide-core — administrator direct-message permission
+
+`Administrator.can_manage_direct_messages` is now `Option<bool>`, matching
+the channel-only wire field and distinguishing omission from explicit false.
+Use `permission.unwrap_or(false)` when testing whether the permission was
+granted, or `Some(value)` for a new struct literal. Saved story and welcome
+flags that were omitted still decode as false; no historical permissions
+are inferred.
+
+### teloxide-core — checked UserId conversion
+
+Replace `let chat: ChatId = user_id.into()` with
+`let chat = ChatId::try_from(user_id)?`. Instead of passing a `UserId`
+directly to a requester method that expects `Into<Recipient>`, pass
+`Recipient::try_from(user_id)?` (or the checked `ChatId`). Handle
+`UserIdOutOfChatRange` at the caller; do not cast or saturate the ID.
+Actual `ChatId` and channel username arguments are unchanged. A valid
+conversion preserves the exact integer, including the documented Bot API
+range, without rejecting future IDs that still fit a signed 64-bit integer.
+Requests whose payload field already takes `UserId` are unchanged. Their
+outbound scheduling retains a distinct identity even beyond `i64::MAX`.
+Native drafter backends must also be able to send a final message. Direct
+`NativeTextBackend::new` and `NativeRichBackend::new` callers now handle their
+`Result`; the already-fallible `TelegramDrafter` constructors report an
+unsupported target before any preview is sent.
+
+### teloxide-core — external reply content
+
+`ExternalReplyInfo::kind` is now `Option<ExternalReplyInfoKind>`. Match
+`Some(kind)` when the reply contains recognized content, and handle `None`
+for metadata-only or otherwise unrecognized replies. Additional top-level
+fields, if present, are accessible through `reply.api_kwargs.as_map()` and
+survive serialization as JSON values. For new struct literals use
+`api_kwargs: Default::default()`. An invalid recognized field returns a
+decode error; it is not treated as absent content. Legacy venue/location
+and animation/document pairs are accepted only when the companion matches
+the specific object, and serialization emits the specific object only.
+
+### teloxide-core — request media dimensions and durations
+
+The affected fields and builder setters now use `u32` rather than `u16`.
+For a typed `u16`, replace `video.width(old_width)` with
+`video.width(u32::from(old_width))`. For fields, use
+`video.width = old_optional_width.map(u32::from)`.
+
+This applies to width, height and duration on `InputMediaVideo` and
+`InputMediaAnimation`, duration on `InputMediaAudio` and
+`InputMediaVoiceNote`, and width and height on `InputPaidMediaVideo`.
+Paid video duration remains `Seconds`. Values in the old range still
+serialize as the same integers. Widening the Rust type does not promise
+Telegram accepts every dimension or duration.
+
+### teloxide-core — webhook update tags are response-specific
+
+`WebhookInfo.allowed_updates` now holds `Option<Vec<ReportedUpdate>>`.
+A report keeps unfamiliar tags verbatim for storage. `AllowedUpdate` is
+still the strict, `Copy` type for outgoing requests. Before reusing a report
+as a subscription, explicitly convert every tag, for example with
+`tags.iter().map(ReportedUpdate::known).collect::<Option<Vec<_>>>()`.
+Handle a failed conversion rather than dropping tags and inadvertently
+sending an empty allowlist with a wider meaning.
+
+Known JSON and CBOR tags keep their string representation. In saved RON
+webhook **responses**, convert bare unit tags such as `[message]` to
+quoted strings such as `["message"]`. When importing the full RON response,
+use `ron::extensions::Extensions::IMPLICIT_SOME` for the pre-existing
+bare URL representation. RON representations of outgoing
+`AllowedUpdate` values are unchanged. See [#666](https://github.com/Mar2ianen/teloxide-fork/pull/666).
+
+### teloxide-core — optional file size and path
+
+`FileMeta.size` is now `Option<u64>`. Replace a typed assignment such as
+`let size: u32 = file.size;` with `let size: Option<u64> = file.size;`
+and distinguish `None` from `Some(0)`. Treat an old explicitly stored
+`u32::MAX` as a number; an archive cannot tell whether it was a fallback
+or a real size. `PassportFile` also preserves absence because the
+[pinned Passport serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L450-L457)
+delegates to the [shared file serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L18746-L18758),
+which omits a zero backing size.
+
+`File.path` is now `Option<String>`. Instead of
+`bot.download_file(&file.path, &mut dst).await?`, use
+`bot.download_file(file.download_path()?, &mut dst).await?`. The path
+accessor reports missing or empty data before the transport is called.
+The stream interface can use the same accessor and retains its previous
+error type. The accessor does not select or enable a local filesystem backend.
+
+JSON and CBOR preserve existing populated values. On JSON input, null
+and absent fields both become `None`; output omits `None`. An explicit
+empty path remains `Some("")`, not a missing path.
+The old flattened `File` RON serializer wrote string map keys that its
+derived reader could not read. The new reader accepts that map. For old bare
+optional values in saved RON, wrap them with `Some(...)` or use RON's
+`Extensions::IMPLICIT_SOME` explicitly when importing that archive.
+See [#94](https://github.com/Mar2ianen/teloxide-fork/pull/94)
+and [#98](https://github.com/Mar2ianen/teloxide-fork/pull/98).
+
+### teloxide-core — ratings, administrator rights and sticker variants
+
+- **UserRating (#688):** the three numeric rating fields now use `i64` or
+  `Option<i64>`. Replace `rating: old_u32` with `rating: i64::from(old_u32)`,
+  and convert an optional threshold with `next.map(i64::from)`. At max level
+  the next threshold still stays absent. See the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl#L3078-L3084)
+  and [Bot API serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L1473-L1480).
+- **ChatAdministratorRights (#655):** the story fields now require `bool`;
+  use `can_post_stories: false` instead of `Some(false)`. Use
+  `can_manage_direct_messages: Some(value)` for a known right or `None`
+  for one not supplied. Migrate missing story rights to false only if a
+  restrictive default is appropriate for the old data, not as history
+  recovery. The separate `ChatMember` compatibility policy is unchanged.
+  See the [pinned Bot API serializer](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L18826-L18831).
+- **StickerKind (#669):** constructing a Mask or CustomEmoji with data
+  now requires wrapping the data in `Some(...)`; a missing field is
+  `None` with the original tag. Accessors keep their previous signatures.
+  For example, use `StickerKind::CustomEmoji { custom_emoji_id: Some(id) }`
+  instead of `StickerKind::CustomEmoji { custom_emoji_id: id }`.
+
+Older RON with explicit `Some(...)` must unwrap the story booleans and
+wrap the fields that became optional (channel direct-message right, mask
+position and custom emoji ID). JSON and CBOR keep the same scalar/object
+shape for populated fields; the presence rules above still apply.
+
+### teloxide-core — suggested-post TON payout validation
+
+Serializing `SuggestedPostPaid { amount: Some(negative), .. }` now returns
+an error rather than emitting data that the decoder rejects. There is no
+Rust type change and therefore no compiler signal. Validate manually
+constructed amounts before storing or emitting them. Do not silently clamp
+a negative amount to zero: omitted and zero remain distinct.
+
+Pinned TDLib constructs a payout with
+[`allow_negative = false`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L11973-L11982);
+[`TonAmount`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/TonAmount.cpp#L23-L29)
+does not represent a negative payout on that path. This patch does not change
+currency rules or introduce a new maximum. See [#648](https://github.com/Mar2ianen/teloxide-fork/pull/648).
+
+### teloxide-core — StarAmount collection keys
+
+`StarAmount` equality, ordering and hashing now compare exact nanostars.
+An absent fraction and an explicit zero identify the same numeric key in
+`HashMap`, `HashSet`, `BTreeMap` and `BTreeSet`. A negative fraction under
+zero sorts below zero. This change cannot naturally produce a compiler
+diagnostic because the standard trait signatures are unchanged.
+
+If a key needs to distinguish representation, use the stored tuple
+`(amount.amount, amount.nanostar_amount)` instead of `amount`. JSON, RON and
+CBOR still preserve the fields as stored. The change does not widen or validate
+the serialized fields. See [#699](https://github.com/Mar2ianen/teloxide-fork/pull/699).
+
+### teloxide-core — signed price components
+
+Before: `LabeledPrice::new("Product", cents)` for `cents: u32`.
+After: `LabeledPrice::new("Product", i64::from(cents))`. The amount field
+and setter also use `i64`. Negative components represent discounts; the
+Bot API still validates invoice totals independently. Existing nonnegative wire
+integers remain valid. See the [pinned Bot API converter](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L11198-L11212)
+and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl#L5491-L5494).
+The Rust representation does not expand the server's amount limits.
+See [#698](https://github.com/Mar2ianen/teloxide-fork/pull/698).
+
+### teloxide-core — optional order details
+
+Before: `let info: OrderInfo = payment.order_info;`
+After: `let info: Option<OrderInfo> = payment.order_info;` or borrow with
+`payment.order_info.as_ref()`. Construct with `Some(info)` when present.
+This applies to both `SuccessfulPayment` and `PreCheckoutQuery`.
+Omitted and JSON null decode as `None`; an empty object remains present.
+JSON and CBOR use the same object when present. New RON writes use explicit
+`Some(...)`. For persisted old RON, migrate the bare `order_info: (...)`
+to `order_info: Some((...))`; omission still represents lack of details.
+A historical empty object written by the old default cannot identify whether
+Telegram originally sent it. Preserve it as present rather than guessing.
+See [#710](https://github.com/Mar2ianen/teloxide-fork/pull/710).
+
+### teloxide-core — inline result setters
+
+Use `result.horizontal_accuracy(10.5)` instead of
+`result.horizontal_accuracy::<()>(10.5)`. Remove the explicit type argument
+from `thumbnail_url` the same way. The call now infers normally and the wire
+format is unchanged. See [#712](https://github.com/Mar2ianen/teloxide-fork/pull/712).
+
+### teloxide — cancelling a Dispatcher task
+
+Dropping an active dispatch future releases already admitted shutdown waiters.
+In this case a resolved waiter records the end of the dispatch cycle, not a
+graceful drain. Drop the cancelled dispatcher to abort any outstanding workers
+and construct a new one; a completed graceful cycle can still be restarted.
+See [#781](https://github.com/Mar2ianen/teloxide-fork/pull/781).
+
+### teloxide-core — replacing a sticker
+
+`Bot::replace_sticker_in_set` now uses multipart even when the file is remote.
+Inferred call sites keep working. If an annotation names `JsonRequest<ReplaceStickerInSet>`,
+use `MultipartRequest<ReplaceStickerInSet>` instead, or `B::ReplaceStickerInSet`
+for a requester type parameter `B`.
+
+### teloxide — command attributes and unit parsers
+
+`BotCommands` derivation rejects routes with the same effective prefixed name
+across variants, unreachable names/aliases, empty `command()` and field-level
+`command` attributes. Rename the conflicting route or remove inert attributes.
+An alias repeated within a variant is shown only once. An empty argument
+`separator` remains a valid choice; an empty `command_separator` is rejected.
+An explicitly configured (incl. inherited) parser now runs for unit variants;
+use `parse_with = "default"` on an individual unit variant to keep lenient
+argument handling there. An already working explicit empty field still parses.
+
+### teloxide-core — direct-message `TopicId` width
+
+The tuple field of `TopicId` is now `i64`, matching the documented 52-bit
+Bot API identifier domain. Untyped integer literals and existing valid JSON
+keep their meaning. For a variable typed as `i32`, use
+`TopicId(i64::from(old_id))` instead of `TopicId(old_id)`; use `i64` when
+reading `topic_id.0`. `ThreadId` is unchanged. See
+[#691](https://github.com/Mar2ianen/teloxide-fork/pull/691).
+
 ### teloxide-core — exhaustive chat actions
 
 `ChatAction::ChooseSticker` represents the Telegram Bot API action
@@ -12,6 +233,16 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 match `ChatAction`, with the same handling you use for other action values if
 your application does not distinguish it. Existing variants keep their wire
 names. See [#296](https://github.com/Mar2ianen/teloxide-fork/pull/296).
+
+### teloxide — addressing ordinary Drafter previews
+
+Status and edit-in-place backends use ordinary edit/delete requests for
+temporary messages. Their preview configuration now rejects business and
+ephemeral routing, including legacy receiver or callback fields. If only
+the final send needs different routing, give the status backend ordinary
+`preview_send_options` and specify the remaining fields in
+`final_send_options`. Native draft backends keep their separate draft and
+final-send options. See [#760](https://github.com/Mar2ianen/teloxide-fork/pull/760).
 
 ### teloxide — command headers and renderer equality
 
@@ -199,6 +430,47 @@ overflowed, out-of-bounds, and surrogate-splitting ranges.
 The existing `MessageEntityRef::parse` remains best-effort: it skips ranges
 that cannot be mapped and retains its historical empty-entity behavior. Use
 `parse_checked` when malformed input must be reported rather than ignored.
+
+#### Outbound window deadlines
+
+`SchedulerConfigError::UnrepresentableWindowDuration` reports a rolling window
+whose deadline cannot be represented from the current clock. An invalid runtime
+update leaves the previous limits active. The enum is already non-exhaustive;
+keep a wildcard arm if you match individual errors. Very large RetryAfter
+values fail closed at the representable horizon. Intermediate timer wake-ups
+recheck the deadline; they do not let traffic through early.
+
+#### Drafter timer configuration
+
+A coalescing interval, minimum update interval, request timeout, or terminal
+timeout that cannot be represented as an active timer deadline now fails before
+worker creation with
+`DraftStartError::InvalidConfig(DraftConfigError::UnrepresentableDeadline(field))`.
+Add an arm for `UnrepresentableDeadline` when matching `DraftConfigError`
+exhaustively. There is no new fixed duration cap. Unused refresh durations
+are ignored and preview retry delays are measured by elapsed time.
+
+#### Outbox timing errors
+
+Handle `OutboxWorkerError::InvalidRetryDelay` and
+`InMemoryOutboxError::InvalidLeaseDuration` when matching all variants.
+A lease must be positive and its expiry must be representable. Positive
+sub-millisecond leases are still accepted where representable; timer
+scheduling does not guarantee a wake before every such expiry. An overflowing
+retry delay is no longer shortened to an immediate retry.
+
+```rust
+use teloxide_core::outbound::{InMemoryOutboxError, OutboxWorkerError};
+
+fn invalid_timing(error: &OutboxWorkerError<InMemoryOutboxError>) -> bool {
+    match error {
+        OutboxWorkerError::InvalidLeaseDuration | OutboxWorkerError::InvalidRetryDelay => true,
+        OutboxWorkerError::Store(error) => {
+            matches!(error, InMemoryOutboxError::InvalidLeaseDuration)
+        }
+    }
+}
+```
 
 ## 0.21.0-rc.2 - 2026-11-23
 

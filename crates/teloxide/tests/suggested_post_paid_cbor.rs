@@ -32,9 +32,14 @@ fn cbor_preserves_omission_zero_and_wide_amounts() {
 }
 
 #[test]
-fn cbor_rejects_a_manually_encoded_negative_on_decode() {
-    let encoded = serde_cbor::to_vec(&ton(Some(-1))).unwrap();
-    assert_eq!(serde_cbor::from_slice::<Value>(&encoded).unwrap(), expected_wire(Some(-1)));
-    let error = serde_cbor::from_slice::<SuggestedPostPaid>(&encoded).unwrap_err();
-    assert!(error.to_string().contains("paid amount cannot be negative"), "{error}");
+fn cbor_rejects_negative_amounts_on_encode_and_decode() {
+    // Feed the decoder an independently constructed invalid wire value.
+    // The production encoder now rejects the same amount before writing it.
+    let wire = expected_wire(Some(-1));
+    let encoded = serde_cbor::to_vec(&wire).unwrap();
+    assert_eq!(serde_cbor::from_slice::<Value>(&encoded).unwrap(), wire);
+    let decode_error = serde_cbor::from_slice::<SuggestedPostPaid>(&encoded).unwrap_err();
+    assert!(decode_error.to_string().contains("paid amount cannot be negative"), "{decode_error}");
+    let encode_error = serde_cbor::to_vec(&ton(Some(-1))).unwrap_err();
+    assert!(encode_error.to_string().contains("paid amount cannot be negative"), "{encode_error}");
 }

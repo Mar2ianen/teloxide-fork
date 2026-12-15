@@ -1,6 +1,9 @@
 name: Compare aggregate CI runner startup
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - ".github/workflows/compare-slim-ci-gate.yml"
 permissions: {}
 jobs:
   compare:

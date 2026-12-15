@@ -7272,6 +7272,65 @@ mod tests {
     }
 
     #[test]
+    fn blocked_arm_restores_owner_backlink_on_equal_until() {
+        // Mutation-batch M5 survivor pin (white-box): the Blocked-arm
+        // `else if owner == reference` restore is defense-in-depth —
+        // every production assignment path currently sets the backlink
+        // before re-blocking, so the seeded driver cannot reach it
+        // with a missing backlink. Simulate the missing backlink
+        // directly and pin the restore contract: re-blocking on the
+        // owned window with an equal `until` must restore it (a
+        // cancel could otherwise never release the hold).
+        let mut s = scheduler(
+            OutboundLimits {
+                global: vec![WindowLimit::new(1, Duration::from_secs(60))],
+                chat: vec![],
+            },
+            aging(),
+        );
+        let t0 = base();
+        let lane_key = OutboundLaneKey(7);
+        let lane_meta = || meta(OutboundScope::Global, Some(lane_key), OutboundPriority::NORMAL);
+        let window = WindowRef::Global;
+
+        let x = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![x]);
+        let p = ordered_fifo(&mut s, lane_meta(), t0);
+        let succ = ordered_fifo(&mut s, lane_meta(), t0);
+        assert!(s.grant_ready(t0).is_empty()); // P(lane) reserves Global
+        assert_eq!(s.jobs[&p].reservation_owner.as_ref(), Some(&window));
+
+        // Refund grants P; grant-time transfer sets the successor's
+        // backlink while the FWD reservation stays active.
+        s.complete(x, OutboundCompletion::NoRequest, t0, t0);
+        assert_eq!(jobs(&s.grant_ready(t0)), vec![p]);
+        assert_eq!(s.jobs[&succ].reservation_owner.as_ref(), Some(&window));
+
+        // Completing P wakes the successor (carrier restore at push
+        // time repairs the backlink); simulate the backlink being
+        // lost after that push but before the Blocked evaluation.
+        s.complete(p, OutboundCompletion::Success, t0, t0);
+        s.jobs.get_mut(&succ).unwrap().reservation_owner = None;
+        assert_eq!(s.jobs[&succ].reservation_owner, None);
+
+        // The successor re-blocks on Global with until equal to the
+        // existing reservation deadline: the assignment guard skips
+        // (owner already this lane), so only the restore branch can
+        // repair the backlink.
+        assert!(s.grant_ready(t0).is_empty());
+        assert_eq!(
+            s.reservations[&window].owner,
+            Some(CandidateRef::Lane(lane_key)),
+            "FWD ownership must stay with the lane"
+        );
+        assert_eq!(
+            s.jobs[&succ].reservation_owner.as_ref(),
+            Some(&window),
+            "Blocked-arm restore must repair the lane owner's backlink"
+        );
+    }
+
+    #[test]
     fn lane_owner_backlink_survives_head_grant_and_reblock() {
         // Hunt H1 (natural grant path, no manual owner manipulation):
         // lane head A owns the Global reservation; A is granted and

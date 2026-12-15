@@ -141,6 +141,97 @@ async fn send_poll_attach_ids_match_multipart_file_parts() {
 }
 
 #[tokio::test]
+async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
+    // Hunt (multipart wire differential): binary payloads containing
+    // header-like CRLF pairs, NUL/non-UTF8 bytes and a trailing CRLF
+    // survive byte-exactly, and two files sharing one filename (with
+    // quote/semicolon/non-ASCII) still get distinct attach ids whose
+    // parts map back in JSON order. The filename header bytes carry
+    // the quote backslash-escaped by the multipart encoder.
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaPhoto},
+    };
+    let binary: &[u8] = b"\xff\x00binary\r\n\r\ninside\r\n--not-a-boundary\r\ntrailing\r\n";
+    let second: &[u8] = b"second file\xff";
+    let filename = "a\"b;ё🦀.txt";
+    let payload = SendMediaGroup::new(
+        ChatId(1),
+        [
+            InputMedia::Photo(InputMediaPhoto::new(InputFile::memory(binary).file_name(filename))),
+            InputMedia::Photo(InputMediaPhoto::new(InputFile::memory(second).file_name(filename))),
+        ],
+    );
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+
+    let expected_header = format!("filename=\"a\\\"b;ё🦀.txt\"");
+    assert!(
+        body.windows(expected_header.len()).any(|w| w == expected_header.as_bytes()),
+        "filename header must quote-escape the embedded quote: {:?}",
+        String::from_utf8_lossy(&body)
+    );
+
+    let parts = multipart::raw_parts(&body, &boundary);
+    let by_name: BTreeMap<&str, &[u8]> =
+        parts.iter().map(|(name, _, contents)| (name.as_str(), contents.as_slice())).collect();
+    let media: Value = serde_json::from_slice(by_name["media"]).unwrap();
+    let entries = media.as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let mut ids = BTreeSet::new();
+    for (entry, expected) in entries.iter().zip([binary, second]) {
+        let id = entry["media"].as_str().unwrap().strip_prefix("attach://").unwrap();
+        assert!(ids.insert(id.to_owned()), "duplicate attach id");
+        assert_eq!(by_name[id], expected, "part contents for {id}");
+    }
+    assert_eq!(by_name.len(), 2 + ids.len(), "chat_id + media + one part per file");
+}
+
+#[tokio::test]
+async fn edit_message_media_thumbnail_attach_ids_match_file_parts() {
+    // Hunt (multipart wire differential): EditMessageMedia carries a
+    // single media OBJECT (not array) whose main file and thumbnail
+    // attach:// references must both resolve to multipart parts with
+    // byte-exact contents.
+    use crate::{
+        payloads::EditMessageMedia,
+        types::{InputMedia, InputMediaVideo, MessageId},
+    };
+    let payload = EditMessageMedia::new(
+        ChatId(1),
+        MessageId(42),
+        InputMedia::Video(
+            InputMediaVideo::new(file(b"video-bytes", "clip.mp4"))
+                .thumbnail(file(b"thumb-bytes", "thumb.jpg")),
+        ),
+    );
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart::raw_parts(&body, &boundary);
+    let by_name: BTreeMap<&str, &[u8]> =
+        parts.iter().map(|(name, _, contents)| (name.as_str(), contents.as_slice())).collect();
+
+    let media: Value = serde_json::from_slice(by_name["media"]).unwrap();
+    assert!(media.is_object(), "edit media is a single object: {media}");
+    let media_id = media["media"].as_str().unwrap().strip_prefix("attach://").unwrap();
+    let thumb_id = media["thumbnail"].as_str().unwrap().strip_prefix("attach://").unwrap();
+    assert_ne!(media_id, thumb_id);
+    assert_eq!(by_name[media_id], b"video-bytes");
+    assert_eq!(by_name[thumb_id], b"thumb-bytes");
+    assert_eq!(
+        by_name.len(),
+        5,
+        "chat_id + message_id + media JSON parts plus exactly the two file parts"
+    );
+}
+
+#[tokio::test]
 async fn multipart_preserves_all_input_file_sources() {
     use crate::{
         payloads::SendMediaGroup,

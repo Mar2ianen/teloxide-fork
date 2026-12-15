@@ -186,7 +186,7 @@ manifests.
 - Experiment bundle (all probes linked): 7,231,924 B raw / 2,222,002 B
   gzip; launch-to-first-response ~248 ms; dispatch fixture round trips
   (50 samples) p50 1.53 ms / p95 3.88 ms / p99 5.23 ms.
-- Starter bundle: 3,420,423 B raw / 1,022,995 B gzip
+- Starter bundle: 3,420,423 B raw / 1,022,995 B gzip (file size; `gzip -c`)
   (`wrangler deploy --dry-run`: 3506.93 KiB total upload / 1035.44 KiB
   gzip), vs the earlier #759 experiment baseline of 3,493,405 B raw /
   1,064,461 B gzip for the fixture-only bundle.

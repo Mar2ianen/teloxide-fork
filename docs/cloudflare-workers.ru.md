@@ -182,7 +182,7 @@ scratch-крейте. После влития #815 в интеграционну
   2 222 002 Б gzip; запуск до первого ответа ~248 мс; dispatch
   fixture round trips (50 сэмплов) p50 1.53 мс / p95 3.88 мс /
   p99 5.23 мс.
-- Бандл starter-а: 3 420 423 Б raw / 1 022 995 Б gzip
+- Бандл starter-а: 3 420 423 Б raw / 1 022 995 Б gzip (размер файла; `gzip -c`)
   (`wrangler deploy --dry-run`: 3506.93 KiB total upload /
   1035.44 KiB gzip) против раннего baseline #759 — 3 493 405 Б raw /
   1 064 461 Б gzip для fixture-only бандла.

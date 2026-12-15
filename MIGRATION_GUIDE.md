@@ -226,6 +226,19 @@ keep their meaning. For a variable typed as `i32`, use
 reading `topic_id.0`. `ThreadId` is unchanged. See
 [#691](https://github.com/Mar2ianen/teloxide-fork/pull/691).
 
+### teloxide-core — `sendMediaGroup` media items are a restricted union
+
+`send_media_group` now takes `InputMediaGroupItem` values (photo, live
+photo, video, audio, document) instead of the general `InputMedia`
+union, because `sendMediaGroup` does not accept animations. The wire
+format of permitted items is unchanged. Construct items from the
+concrete types (`InputMediaGroupItem::from(InputMediaPhoto::new(..))`
+or the `Photo(..)` variant) or convert a dynamic `InputMedia` with
+`InputMediaGroupItem::try_from(..)`, handling the `Animation` error
+case. `InputMediaGroupItem` still converts back into `InputMedia`.
+See [#137](https://github.com/Mar2ianen/teloxide-fork/issues/137)
+(BC-021-32).
+
 ### teloxide-core — exhaustive chat actions
 
 `ChatAction::ChooseSticker` represents the Telegram Bot API action

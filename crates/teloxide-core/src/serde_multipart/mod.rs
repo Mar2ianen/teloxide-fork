@@ -126,8 +126,8 @@ mod tests {
     use crate::{
         payloads::{self, setters::*},
         types::{
-            ChatId, InputFile, InputMedia, InputMediaAnimation, InputMediaAudio,
-            InputMediaDocument, InputMediaPhoto, InputMediaVideo, InputSticker, MessageEntity,
+            ChatId, InputFile, InputMediaAudio, InputMediaDocument, InputMediaGroupItem,
+            InputMediaLivePhoto, InputMediaPhoto, InputMediaVideo, InputSticker, MessageEntity,
             MessageEntityKind, ParseMode, StickerFormat, UserId,
         },
     };
@@ -214,29 +214,26 @@ mod tests {
         to_form_ref(&payloads::SendMediaGroup::new(
             ChatId(0),
             [
-                InputMedia::Photo(
+                InputMediaGroupItem::Photo(
                     InputMediaPhoto::new(InputFile::file("../../media/teloxide-core-logo.png"))
                         .caption(CAPTION)
                         .parse_mode(ParseMode::MarkdownV2)
                         .caption_entities(entities()),
                 ),
-                InputMedia::Video(
+                InputMediaGroupItem::Video(
                     InputMediaVideo::new(InputFile::file_id("17".into())).supports_streaming(true),
                 ),
-                InputMedia::Animation(
-                    InputMediaAnimation::new(InputFile::read(
-                        File::open("../../media/example.gif").await.unwrap(),
-                    ))
-                    .thumbnail(InputFile::read(
+                InputMediaGroupItem::LivePhoto(InputMediaLivePhoto::new(
+                    InputFile::read(File::open("../../media/example.gif").await.unwrap()),
+                    InputFile::read(
                         File::open("../../media/teloxide-core-logo.png").await.unwrap(),
-                    ))
-                    .duration(17),
-                ),
-                InputMedia::Audio(
+                    ),
+                )),
+                InputMediaGroupItem::Audio(
                     InputMediaAudio::new(InputFile::url("https://example.com".parse().unwrap()))
                         .performer("a"),
                 ),
-                InputMedia::Document(InputMediaDocument::new(InputFile::memory(
+                InputMediaGroupItem::Document(InputMediaDocument::new(InputFile::memory(
                     &b"Hello world!"[..],
                 ))),
             ],

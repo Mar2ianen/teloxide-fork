@@ -597,9 +597,9 @@ async fn default_parse_mode_visits_each_media_caption_independently() {
         bot.parse_mode(ParseMode::Html).send_media_group(
             ChatId(7),
             [
-                InputMedia::Photo(photo().caption_entities(Vec::<MessageEntity>::new())),
-                InputMedia::Photo(photo()),
-                InputMedia::Photo(
+                InputMediaGroupItem::Photo(photo().caption_entities(Vec::<MessageEntity>::new())),
+                InputMediaGroupItem::Photo(photo()),
+                InputMediaGroupItem::Photo(
                     photo()
                         .caption_entities([MessageEntity::bold(0, 7)])
                         .parse_mode(ParseMode::MarkdownV2),

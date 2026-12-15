@@ -1148,6 +1148,48 @@
       }
     },
     {
+      "id": "BC-021-32",
+      "pull_requests": [],
+      "affected_api": "SendMediaGroup media parameter (payload field, Requester::send_media_group, Bot::send_media_group, adaptors incl. erased)",
+      "old_contract": "Vec<InputMedia> — the general union, including Animation which sendMediaGroup rejects server-side",
+      "new_contract": "Vec<InputMediaGroupItem> — restricted union of Photo, LivePhoto, Video, Audio, Document",
+      "reason": "The Bot API sendMediaGroup union excludes Animation; the old signature let invalid albums type-check (issue #137).",
+      "categories": [
+        "source"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Passing Vec<InputMedia> or an Animation item is a type error at the call site; concrete permitted types convert via From, dynamic collections via TryFrom per item.",
+      "migration": "Replace InputMedia::Photo(x) etc. with InputMediaGroupItem::Photo(x) or the concrete x (From). For Vec<InputMedia> collections, map with InputMediaGroupItem::try_from and handle the Animation error case explicitly. From<InputMediaGroupItem> for InputMedia remains available.",
+      "constraints": "Wire JSON for permitted items is unchanged (same tags and fields, unit-pinned). No 2-10 length or homogeneous audio/document runtime validation was added; those remain a separate decision. Multipart traversal is preserved: LivePhoto media+photo is exercised by the group multipart test, and Video thumbnail+cover plus Audio/Document thumbnails are pinned by unit traversal tests (media_group_item_files_visit_live_photo_media_and_photo_in_order).",
+      "format_compatibility": {
+        "json": "permitted items serialize byte-identically to the corresponding InputMedia variants",
+        "ron": "pending_verification",
+        "cbor": "pending_verification",
+        "persistence": "pending_verification"
+      },
+      "integration_status": "pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/input_media.rs: InputMediaGroupItem doctest compile_fail,E0271 passing InputMedia::Animation to SendMediaGroup::new"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/input_media.rs: InputMediaGroupItem doctest From<InputMediaPhoto> and back to InputMedia",
+          "crates/teloxide-core/src/types/input_media.rs: media_group_item_wire_matches_permitted_input_media_variants (From for all 5 permitted concrete types, TryFrom and back-conversion)"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/types/input_media.rs: media_group_item_try_from_rejects_animation_without_losing_it",
+          "crates/teloxide-core/src/types/input_media.rs: media_group_item_files_visit_live_photo_media_and_photo_in_order",
+          "crates/teloxide-core/src/serde_multipart/mod.rs: test_send_media_group (mixed permitted album incl. LivePhoto)"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/input_media.rs: media_group_item_wire_matches_permitted_input_media_variants"
+        ],
+        "formal": []
+      }
+    },
+    {
       "id": "BC-021-L01",
       "pull_requests": [
         691

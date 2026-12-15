@@ -2038,7 +2038,7 @@
     },
     "media": {
      "ArrayOf": {
-      "RawTy": "InputMedia"
+      "RawTy": "InputMediaGroupItem"
      }
     },
     "message_effect_id": {

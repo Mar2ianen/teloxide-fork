@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `send_media_group` takes the restricted `InputMediaGroupItem`
+  union (photo, live photo, video, audio, document) instead of the
+  general `InputMedia`, which also allowed animations that
+  `sendMediaGroup` rejects. Wire format of permitted items is
+  unchanged. See `MIGRATION_GUIDE.md` (BC-021-32).
+
 - [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
   `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and
   `InputMediaVoiceNote` now use `u32` instead of `u16`. Convert typed

@@ -91,6 +91,168 @@ pub enum InputMedia {
     LivePhoto(InputMediaLivePhoto),
 }
 
+/// A media item that may be sent as part of a media group via
+/// `sendMediaGroup`.
+///
+/// The general [`InputMedia`] union also includes `Animation`, which
+/// `sendMediaGroup` does not accept, so media-group items use this
+/// restricted union instead. The wire format of the permitted items is
+/// identical to the corresponding [`InputMedia`] variants.
+///
+/// Animation cannot enter a media group:
+///
+/// ```compile_fail,E0271
+/// use teloxide_core::payloads::SendMediaGroup;
+/// use teloxide_core::types::{ChatId, InputFile, InputMedia, InputMediaAnimation};
+/// let _group = SendMediaGroup::new(
+///     ChatId(1),
+///     [InputMedia::Animation(InputMediaAnimation::new(InputFile::url(
+///         "https://example.com/a.gif".parse().unwrap(),
+///     )))],
+/// );
+/// ```
+///
+/// Every permitted type converts into a group item, and a group item
+/// converts back into the general [`InputMedia`] without loss:
+///
+/// ```
+/// use teloxide_core::types::{InputFile, InputMedia, InputMediaGroupItem, InputMediaPhoto};
+/// let item = InputMediaGroupItem::from(InputMediaPhoto::new(InputFile::file_id("id".into())));
+/// assert_eq!(
+///     InputMedia::from(item),
+///     InputMedia::Photo(InputMediaPhoto::new(InputFile::file_id("id".into())))
+/// );
+/// ```
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(tag = "type")]
+#[serde(rename_all = "snake_case")]
+pub enum InputMediaGroupItem {
+    Photo(InputMediaPhoto),
+    LivePhoto(InputMediaLivePhoto),
+    Video(InputMediaVideo),
+    Audio(InputMediaAudio),
+    Document(InputMediaDocument),
+}
+
+impl From<InputMediaPhoto> for InputMediaGroupItem {
+    fn from(media: InputMediaPhoto) -> Self {
+        Self::Photo(media)
+    }
+}
+
+impl From<InputMediaLivePhoto> for InputMediaGroupItem {
+    fn from(media: InputMediaLivePhoto) -> Self {
+        Self::LivePhoto(media)
+    }
+}
+
+impl From<InputMediaVideo> for InputMediaGroupItem {
+    fn from(media: InputMediaVideo) -> Self {
+        Self::Video(media)
+    }
+}
+
+impl From<InputMediaAudio> for InputMediaGroupItem {
+    fn from(media: InputMediaAudio) -> Self {
+        Self::Audio(media)
+    }
+}
+
+impl From<InputMediaDocument> for InputMediaGroupItem {
+    fn from(media: InputMediaDocument) -> Self {
+        Self::Document(media)
+    }
+}
+
+impl From<InputMediaGroupItem> for InputMedia {
+    fn from(item: InputMediaGroupItem) -> Self {
+        match item {
+            InputMediaGroupItem::Photo(media) => Self::Photo(media),
+            InputMediaGroupItem::LivePhoto(media) => Self::LivePhoto(media),
+            InputMediaGroupItem::Video(media) => Self::Video(media),
+            InputMediaGroupItem::Audio(media) => Self::Audio(media),
+            InputMediaGroupItem::Document(media) => Self::Document(media),
+        }
+    }
+}
+
+/// Converts a general [`InputMedia`] into a media-group item.
+///
+/// Returns the original value back as the error for `Animation`, which
+/// `sendMediaGroup` does not accept. No value is silently dropped or
+/// reinterpreted.
+impl TryFrom<InputMedia> for InputMediaGroupItem {
+    type Error = InputMedia;
+
+    fn try_from(media: InputMedia) -> Result<Self, Self::Error> {
+        match media {
+            InputMedia::Photo(media) => Ok(Self::Photo(media)),
+            InputMedia::LivePhoto(media) => Ok(Self::LivePhoto(media)),
+            InputMedia::Video(media) => Ok(Self::Video(media)),
+            InputMedia::Audio(media) => Ok(Self::Audio(media)),
+            InputMedia::Document(media) => Ok(Self::Document(media)),
+            InputMedia::Animation(_) => Err(media),
+        }
+    }
+}
+
+impl InputFileLike for InputMediaGroupItem {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Photo(media) => media.copy_into(only_attachments, into),
+            Self::LivePhoto(media) => {
+                media.media.copy_into(only_attachments, into);
+                media.photo.copy_into(only_attachments, into);
+            }
+            Self::Video(media) => media.copy_into(only_attachments, into),
+            Self::Audio(media) => media.copy_into(only_attachments, into),
+            Self::Document(media) => media.copy_into(only_attachments, into),
+        }
+    }
+
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        match self {
+            Self::Photo(media) => media.move_into(only_attachments, into),
+            Self::LivePhoto(media) => {
+                media.media.move_into(only_attachments, into);
+                media.photo.move_into(only_attachments, into);
+            }
+            Self::Video(media) => media.move_into(only_attachments, into),
+            Self::Audio(media) => media.move_into(only_attachments, into),
+            Self::Document(media) => media.move_into(only_attachments, into),
+        }
+    }
+}
+
+impl InputMediaGroupItem {
+    /// Returns an iterator of all files in this media-group item.
+    pub(crate) fn files(&self) -> impl Iterator<Item = &InputFile> {
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&media.media, None, None),
+            Self::LivePhoto(media) => (&media.media, Some(&media.photo), None),
+            Self::Document(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Audio(media) => (&media.media, media.thumbnail.as_ref(), None),
+            Self::Video(media) => (&media.media, media.thumbnail.as_ref(), media.cover.as_ref()),
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
+    }
+
+    /// Returns an iterator of all mutable files in this media-group item.
+    pub(crate) fn files_mut(&mut self) -> impl Iterator<Item = &mut InputFile> {
+        let (media, thumbnail, cover) = match self {
+            Self::Photo(media) => (&mut media.media, None, None),
+            Self::LivePhoto(media) => (&mut media.media, Some(&mut media.photo), None),
+            Self::Document(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Audio(media) => (&mut media.media, media.thumbnail.as_mut(), None),
+            Self::Video(media) => {
+                (&mut media.media, media.thumbnail.as_mut(), media.cover.as_mut())
+            }
+        };
+        std::iter::once(media).chain(thumbnail).chain(cover)
+    }
+}
+
 impl InputFileLike for InputMedia {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
@@ -1088,5 +1250,86 @@ mod tests {
         let expected = vec![m.id().to_owned(), p.id().to_owned()];
         let live = InputMedia::LivePhoto(InputMediaLivePhoto::new(m, p));
         assert_eq!(ids(&live), expected);
+    }
+
+    #[test]
+    fn media_group_item_wire_matches_permitted_input_media_variants() {
+        let file = || InputFile::file_id("123456".into());
+        let pairs: Vec<(InputMedia, InputMediaGroupItem)> = vec![
+            (
+                InputMedia::Photo(InputMediaPhoto::new(file())),
+                InputMediaGroupItem::from(InputMediaPhoto::new(file())),
+            ),
+            (
+                InputMedia::LivePhoto(InputMediaLivePhoto::new(file(), file())),
+                InputMediaGroupItem::from(InputMediaLivePhoto::new(file(), file())),
+            ),
+            (
+                InputMedia::Video(InputMediaVideo::new(file())),
+                InputMediaGroupItem::from(InputMediaVideo::new(file())),
+            ),
+            (
+                InputMedia::Audio(InputMediaAudio::new(file())),
+                InputMediaGroupItem::from(InputMediaAudio::new(file())),
+            ),
+            (
+                InputMedia::Document(InputMediaDocument::new(file())),
+                InputMediaGroupItem::from(InputMediaDocument::new(file())),
+            ),
+        ];
+        assert_eq!(pairs.len(), 5);
+        for (general, item) in pairs {
+            assert_eq!(
+                serde_json::to_string(&item).unwrap(),
+                serde_json::to_string(&general).unwrap(),
+                "wire shape must be identical for permitted items"
+            );
+            // Lossless back-conversion into the general union.
+            assert_eq!(InputMedia::from(item.clone()), general);
+            // Fallible conversion of permitted variants succeeds.
+            assert_eq!(InputMediaGroupItem::try_from(general).unwrap(), item);
+        }
+    }
+
+    #[test]
+    fn media_group_item_try_from_rejects_animation_without_losing_it() {
+        let animation =
+            InputMedia::Animation(InputMediaAnimation::new(InputFile::file_id("123456".into())));
+        let returned = InputMediaGroupItem::try_from(animation.clone())
+            .expect_err("Animation is not a permitted media-group item");
+        assert_eq!(returned, animation, "the original value comes back intact");
+    }
+
+    #[test]
+    fn media_group_item_files_visit_live_photo_media_and_photo_in_order() {
+        fn named(name: &str) -> InputFile {
+            InputFile::memory(vec![1_u8]).file_name(name.to_owned())
+        }
+        let (m, p) = (named("m"), named("p"));
+        let expected = vec![m.id().to_owned(), p.id().to_owned()];
+        let mut item = InputMediaGroupItem::from(InputMediaLivePhoto::new(m, p));
+        assert_eq!(item.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+        assert_eq!(item.files_mut().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+
+        let video = InputMediaGroupItem::from(InputMediaVideo::new(named("m")));
+        assert_eq!(video.files().count(), 1);
+
+        // Video thumbnail+cover and Audio/Document thumbnails are visited
+        // in field order, mirroring InputMedia traversal.
+        let (m, t, c) = (named("m"), named("t"), named("c"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned(), c.id().to_owned()];
+        let mut video = InputMediaGroupItem::from(InputMediaVideo::new(m).thumbnail(t).cover(c));
+        assert_eq!(video.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+        assert_eq!(video.files_mut().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+
+        let (m, t) = (named("m"), named("t"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned()];
+        let audio = InputMediaGroupItem::from(InputMediaAudio::new(m).thumbnail(t));
+        assert_eq!(audio.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
+
+        let (m, t) = (named("m"), named("t"));
+        let expected = vec![m.id().to_owned(), t.id().to_owned()];
+        let document = InputMediaGroupItem::from(InputMediaDocument::new(m).thumbnail(t));
+        assert_eq!(document.files().map(|f| f.id().to_owned()).collect::<Vec<_>>(), expected);
     }
 }

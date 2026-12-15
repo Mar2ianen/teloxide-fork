@@ -1531,6 +1531,80 @@ mod tests {
     }
 
     #[test]
+    fn kind_tags_match_pinned_ir_enumeration() {
+        // Hunt (codegen IR wire differential): every explicit
+        // MessageEntityKind variant must serialize the serde tag the
+        // pinned Bot API 10.5 IR enumerates for MessageEntity.type
+        // (22 tags). `Unknown` is the serde(other) catch-all and has
+        // no tag of its own, so it is excluded by construction.
+        let user = User {
+            id: UserId(1),
+            is_bot: false,
+            first_name: "fixture".to_owned(),
+            last_name: None,
+            username: None,
+            language_code: None,
+            is_premium: false,
+            added_to_attachment_menu: false,
+        };
+        let kinds: Vec<MessageEntityKind> = vec![
+            Mention,
+            Hashtag,
+            Cashtag,
+            BotCommand,
+            Url,
+            Email,
+            PhoneNumber,
+            TonAddress,
+            BankCardNumber,
+            Bold,
+            Blockquote,
+            ExpandableBlockquote,
+            Italic,
+            Underline,
+            Strikethrough,
+            Spoiler,
+            Code,
+            Pre { language: None },
+            TextLink { url: "https://example.com/".parse().unwrap() },
+            TextMention { user },
+            CustomEmoji { custom_emoji_id: CustomEmojiId("1".to_owned()) },
+            DateTime { unix_time: Some(0), date_time_format: None },
+        ];
+        assert_eq!(kinds.len(), 22);
+        let mut tags = std::collections::BTreeSet::new();
+        for kind in kinds {
+            let value = serde_json::to_value(MessageEntity::new(kind, 0, 1)).unwrap();
+            assert!(value.get("offset").is_some() && value.get("length").is_some(), "{value}");
+            let tag = value["type"].as_str().expect("tag is a string").to_owned();
+            assert!(tags.insert(tag), "duplicate serialized tag");
+        }
+
+        let ir: serde_json::Value =
+            serde_json::from_str(include_str!("../codegen/bot_api_ir.json")).unwrap();
+        let object = ir["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["name"] == "MessageEntity")
+            .expect("MessageEntity object in IR");
+        let type_field = object["fields"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["name"] == "type")
+            .expect("type field in IR");
+        let expected: std::collections::BTreeSet<&str> = type_field["type"]["one_of"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| v.as_str().unwrap())
+            .collect();
+        let actual: std::collections::BTreeSet<&str> = tags.iter().map(String::as_str).collect();
+        assert_eq!(actual, expected, "MessageEntityKind tags must match the pinned IR enumeration");
+    }
+
+    #[test]
     fn builder_helpers_override_fields() {
         let entity = MessageEntity::new(MessageEntityKind::Bold, 1, 2)
             .kind(MessageEntityKind::Italic)

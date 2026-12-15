@@ -20,7 +20,7 @@ type names match. If an application needs a separate dptree dependency,
 use the same URL and revision as Teloxide:
 
 ```toml
-dptree = { git = "https://github.com/Telorite/dptree.git", rev = "27669275bdf7095386c383784fd368d273edc3f8" }
+dptree = { git = "https://github.com/Telorite/dptree.git", rev = "62de4ec39a14eb919355474d2f5ff0550579ceb1" }
 ```
 
 Check manually composed handlers for unreachable continuations and for

@@ -89,7 +89,7 @@ the candidate from the immutable Git tag and document its exact revision.
 
 A GitHub source distribution can pin
 [dptree 0.6.0](https://github.com/Telorite/dptree/releases/tag/v0.6.0)
-by full Git revision. The fork is Git-only (`publish = false`) and
+by the full commit ID of its stable tag, `62de4ec39a14eb919355474d2f5ff0550579ceb1`. The fork is Git-only (`publish = false`) and
 there is no matching registry package. A versionless Git dependency
 blocks creation of a registry-publishable Teloxide crate; a successful
 `cargo package --list` is only a file-list check. Do not add a dummy

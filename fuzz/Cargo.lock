@@ -202,7 +202,7 @@ dependencies = [
 [[package]]
 name = "dptree"
 version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=27669275bdf7095386c383784fd368d273edc3f8#27669275bdf7095386c383784fd368d273edc3f8"
+source = "git+https://github.com/Telorite/dptree.git?rev=62de4ec39a14eb919355474d2f5ff0550579ceb1#62de4ec39a14eb919355474d2f5ff0550579ceb1"
 
 [[package]]
 name = "dyn-clone"

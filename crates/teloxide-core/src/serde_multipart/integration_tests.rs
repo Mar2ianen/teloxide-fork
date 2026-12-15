@@ -169,9 +169,12 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
     let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
 
     let expected_header = format!("filename=\"a\\\"b;ё🦀.txt\"");
-    assert!(
-        body.windows(expected_header.len()).any(|w| w == expected_header.as_bytes()),
-        "filename header must quote-escape the embedded quote: {:?}",
+    let header_occurrences =
+        body.windows(expected_header.len()).filter(|w| *w == expected_header.as_bytes()).count();
+    assert_eq!(
+        header_occurrences,
+        2,
+        "both file parts must quote-escape the embedded quote: {:?}",
         String::from_utf8_lossy(&body)
     );
 

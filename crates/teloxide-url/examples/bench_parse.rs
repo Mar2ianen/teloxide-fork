@@ -30,7 +30,9 @@ fn main() {
             acc += find(s).len();
         }
     }
+    let find_ms = t.elapsed().as_millis();
     println!("find: {:?} total over {}x{} inputs (acc={acc})", t.elapsed(), N, all.len());
+    println!("FIND_MS={find_ms}");
 
     let t = Instant::now();
     let mut acc = 0usize;
@@ -39,7 +41,9 @@ fn main() {
             acc += usize::from(parse_telegram_link(s).is_some());
         }
     }
+    let parse_ms = t.elapsed().as_millis();
     println!("parse_telegram_link: {:?} (acc={acc})", t.elapsed());
+    println!("PARSE_MS={parse_ms}");
 
     let t = Instant::now();
     let mut acc = 0usize;
@@ -47,5 +51,7 @@ fn main() {
         acc += usize::from(profile_url("alice").is_some());
         acc += usize::from(private_message_url(i, 42, None, Some(7), None).is_some());
     }
+    let builders_ms = t.elapsed().as_millis();
     println!("builders: {:?} for 200k builds (acc={acc})", t.elapsed());
+    println!("BUILDERS_MS={builders_ms}");
 }

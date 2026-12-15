@@ -564,6 +564,7 @@ dependencies = [
  "sha2",
  "subtle",
  "teloxide-storage",
+ "teloxide-url",
  "url",
 ]
 
@@ -576,6 +577,13 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "teloxide-url"
+version = "0.1.0"
+dependencies = [
+ "url",
 ]
 
 [[package]]

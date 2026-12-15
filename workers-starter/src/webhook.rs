@@ -13,6 +13,7 @@ use futures_util::{stream, Stream, StreamExt};
 use sha2::{Digest, Sha256};
 use teloxide::{
     dispatching::{UpdateHandler, WorkerError},
+    dptree,
     error_handlers::IgnoringErrorHandler,
     payloads::SendMessageSetters,
     prelude::*,

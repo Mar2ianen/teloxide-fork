@@ -18,11 +18,14 @@
 // implementation of Telegram semantics.
 //
 // Lane 2 (typed internal links) is NOT exposed here: get_link_info and
-// parse_t_me_link_query are private, and the public parse_internal_link /
-// get_message_link_info drag the full DialogManager/Global/Scheduler link
-// closure into the oracle binary. That seam needs an upstream-supported
-// entry point or a full-library link; until then lane 2 stays unsupported
-// (see GOAL #417 report).
+// parse_t_me_link_query are private, and the public parse_internal_link
+// drags the full DialogManager/Global/Scheduler link closure into the
+// oracle binary. A 2026-12-15 probe of the one cheaper public seam,
+// LinkManager::get_message_link_info (already in the linked LinkManager
+// TU), also failed to link: via get_link_info it pulls in
+// td::Scheduler::context() and td::Global::get_option_string(...).
+// See corpus-417.README.md; lane 2 stays unsupported until an
+// upstream-supported entry point or a full-library link exists.
 using Reply = std::pair<int, std::string>;
 
 inline unsigned date_flags(const td::FormattedDate& date) {
@@ -161,7 +164,7 @@ inline Reply primitive_request(const std::string& request) {
         std::ostringstream out;
         using Type = td::MessageEntity::Type;
         for (auto &e : entities) {
-            const char *kind = "other";
+            std::string kind;
             switch (e.type) {
                 case Type::Mention: kind = "mention"; break;
                 case Type::Hashtag: kind = "hashtag"; break;
@@ -173,7 +176,13 @@ inline Reply primitive_request(const std::string& request) {
                 case Type::PhoneNumber: kind = "phone"; break;
                 case Type::TonAddress: kind = "ton_address"; break;
                 case Type::MediaTimestamp: kind = "media_timestamp"; break;
-                default: kind = "other"; break;
+                // Preserve the identity of any type this probe does not name
+                // (e.g. a future find_entities kind) instead of silently
+                // collapsing distinct types into one "other" bucket. The
+                // integer is the upstream MessageEntity::Type enumerator.
+                default:
+                    kind = "other_" + std::to_string(static_cast<int>(e.type));
+                    break;
             }
             out << kind << ' ' << e.offset << ' ' << e.length;
             if (e.type == Type::MediaTimestamp) {

@@ -19,7 +19,9 @@
 //! (1), cancellation (dropped flush + stop during gated preview) (1),
 //! and transient-Unknown delivery certainty (1). Total explored
 //! traces: 48 + 14 = 62. At pushes=0 only terminal-shape invariants
-//! are exercised.
+//! are exercised. Hand-built synthetic checker probes (feeding
+//! mutated traces straight to `check()`) are not counted as explored
+//! traces.
 //! Reductions: consecutive pushes before a flush collapse to the latest
 //! revision (latest-wins is the documented snapshot semantics); time is
 //! collapsed to "advance past coalesce + retry delays". Completeness
@@ -44,9 +46,11 @@
 //! step after *each* successful commit and after *each* successful
 //! finish. This oracle's backend therefore always reports cleanup
 //! possible and does not consume the offer, so the encoded contract
-//! is: cleanup count == number of successful deliveries (commit +
-//! finish) in the trace — 2 for commit+finish, 1 for a lone finish or
-//! a commit followed by stop, 0 when no delivery succeeded. This
+//! is: every Cleanup journal entry immediately follows the Commit or
+//! Finish entry it cleans up after, cleanups-after-Commit == Commit
+//! count and cleanups-after-Finish == Finish count — 2 for
+//! commit+finish, 1 for a lone finish or a commit followed by stop,
+//! 0 when no delivery succeeded. This
 //! assumes a backend that reports cleanup possible after each delivery
 //! has a cleanup target per delivery; a backend that wants at most
 //! one cleanup overall must report possible only once (the previous
@@ -68,7 +72,7 @@ use teloxide::drafter::{
     DrafterRateLimitKey, DrafterRateLimitScope, DrafterRateLimiter, DrafterRequestClass,
     PreviewAck,
 };
-use teloxide_core::types::MessageId;
+use teloxide_core::types::{ChatId, MessageId};
 use tokio::sync::Notify;
 
 // ---------- scripted error + classification (backend-supplied) ----------
@@ -390,10 +394,21 @@ struct Trace {
     terminal: Terminal,
     /// Snapshot mode only: the last preview must be the latest push.
     latest_expected: Option<String>,
-    /// Number of successful deliveries (commit/finish) after which the
-    /// machine must run success cleanup exactly once each. Encodes the
-    /// probed cleanup-per-delivery contract (see file header).
-    expected_cleanups: usize,
+    /// Whether the machine must run success cleanup exactly once per
+    /// successful delivery (commit/finish), immediately after that
+    /// delivery. Encodes the probed cleanup-per-delivery contract
+    /// (see file header): every real runner's backend always reports
+    /// cleanup possible, so this is `true`. The missing-cleanup
+    /// control keeps it `true` while scripting
+    /// `cleanup_possible == false` at the backend.
+    cleanup_expected: bool,
+    /// Payload every Commit/Finish journal entry must carry, when the
+    /// trace claims one. Enumerated runners hand `"final"` to both
+    /// commit and finish. Segment-rotation traces hand segment
+    /// payloads (`"seg"`/`"seg1"`) to commit, so they set `None` and
+    /// assert their finish payload bespoke instead of claiming a
+    /// uniform terminal payload.
+    expected_terminal_payload: Option<String>,
     mode: TraceMode,
     /// The trace is expected to end with previews disabled (preview
     /// timeout on a first edit-in-place preview), so zero
@@ -406,6 +421,11 @@ enum Terminal {
     CommitFinish,
     Abort,
     Stopped,
+    /// Finish without any commit — used only by the duplicate-finish
+    /// defective control (a lone `finish()` call, duplicated by the
+    /// fake). Shape: at least one Finish, no Commit, no Abort;
+    /// duplicate detection is the separate `finishes > 1` invariant.
+    FinishOnly,
 }
 
 /// Encodes the documented contract. Returns the first violated invariant.
@@ -549,35 +569,109 @@ fn check(trace: &Trace) -> Result<(), String> {
         }
     }
 
-    // I3: cleanup exactly once per successful delivery the machine
-    // cleans up after (see header contract), and only after a
-    // confirmed delivery. Missing cleanup leaks the preview resource;
-    // surplus cleanup duplicates a delivery side effect. Checked
-    // before terminal shape so a missing-cleanup control reports the
-    // cleanup defect rather than a shape mismatch.
-    let cleanups = count(JournalKind::Cleanup);
-    if cleanups != trace.expected_cleanups {
+    // I3: terminal counts shared by the invariants below.
+    let (commits, finishes, aborts) =
+        (count(JournalKind::Commit), count(JournalKind::Finish), count(JournalKind::Abort));
+
+    // I3a: a FinishAmbiguousFail is never legal inside an enumerated
+    // terminal trace, whatever the terminal shape: the ambiguous-finish
+    // contract (Unknown certainty, not retried, no abort fall-through)
+    // is covered by its bespoke test, not via check(). Checked first
+    // among the terminal invariants so no enumerated shape can mask it.
+    let ambiguous_finishes = count(JournalKind::FinishAmbiguousFail);
+    if ambiguous_finishes != 0 {
         return Err(format!(
-            "cleanup count {cleanups} != expected {} (one per successful delivery), journal={:?}",
-            trace.expected_cleanups,
+            "FinishAmbiguousFail forbidden in enumerated terminal traces: \
+             count={ambiguous_finishes} (ambiguous finish is covered by its bespoke test, not via \
+             check()), journal={:?}",
             JournalEntry::kinds(journal)
         ));
     }
-    for (cleanup_pos, _) in
-        journal.iter().enumerate().filter(|(_, e)| e.kind == JournalKind::Cleanup)
-    {
-        let delivered_before = journal[..cleanup_pos]
-            .iter()
-            .any(|e| matches!(e.kind, JournalKind::Finish | JournalKind::Commit));
-        if !delivered_before {
-            return Err("cleanup before any confirmed delivery".to_owned());
+
+    // I3b: at-most-once successful deliveries/abort, reported before
+    // cleanup counts and terminal shape so a duplicated delivery is
+    // named as the duplicate it is.
+    if commits > 1 {
+        return Err(format!("duplicate successful Commit count {commits}"));
+    }
+    if finishes > 1 {
+        return Err(format!("duplicate successful Finish count {finishes}"));
+    }
+    if aborts > 1 {
+        return Err(format!("duplicate abort count {aborts}"));
+    }
+
+    // I3c: terminal payload linkage — every Commit/Finish journal
+    // entry must carry the payload the trace claims was handed to the
+    // terminal call (`expected_terminal_payload`, `"final"` for all
+    // enumerated runners).
+    if let Some(expected_payload) = &trace.expected_terminal_payload {
+        for entry in
+            journal.iter().filter(|e| matches!(e.kind, JournalKind::Commit | JournalKind::Finish))
+        {
+            if entry.payload.as_deref() != Some(expected_payload.as_str()) {
+                return Err(format!(
+                    "terminal payload linkage: {:?} entry payload {:?} != expected terminal \
+                     payload {expected_payload:?}",
+                    entry.kind, entry.payload
+                ));
+            }
         }
     }
 
+    // I3d: cleanup adjacency + exact-once-per-delivery (see header
+    // contract). Every Cleanup entry must immediately follow the
+    // Commit/Finish entry it cleans up after (consecutive journal
+    // entries), and — when the trace's backend contract reports
+    // cleanup possible (`cleanup_expected`, always true for the real
+    // runners) — cleanups-after-Commit must equal the Commit count
+    // and cleanups-after-Finish must equal the Finish count. Missing
+    // cleanup leaks the preview resource; surplus cleanup duplicates
+    // a delivery side effect. Checked before terminal shape so the
+    // missing-cleanup control reports the cleanup mismatch rather
+    // than a shape mismatch.
+    let mut cleanups_after_commit = 0_usize;
+    let mut cleanups_after_finish = 0_usize;
+    for (pos, _) in journal.iter().enumerate().filter(|(_, e)| e.kind == JournalKind::Cleanup) {
+        match pos.checked_sub(1).and_then(|prev| journal.get(prev)).map(|e| e.kind) {
+            Some(JournalKind::Commit) => cleanups_after_commit += 1,
+            Some(JournalKind::Finish) => cleanups_after_finish += 1,
+            other => {
+                return Err(format!(
+                    "Cleanup at journal[{pos}] does not immediately follow a Commit/Finish entry \
+                     (previous={other:?}), journal={:?}",
+                    JournalEntry::kinds(journal)
+                ));
+            }
+        }
+    }
+    if trace.cleanup_expected {
+        if cleanups_after_commit != commits {
+            return Err(format!(
+                "cleanup after Commit count {cleanups_after_commit} != Commit deliveries \
+                 {commits} (exactly one cleanup per successful delivery), journal={:?}",
+                JournalEntry::kinds(journal)
+            ));
+        }
+        if cleanups_after_finish != finishes {
+            return Err(format!(
+                "cleanup after Finish count {cleanups_after_finish} != Finish deliveries \
+                 {finishes} (exactly one cleanup per successful delivery), journal={:?}",
+                JournalEntry::kinds(journal)
+            ));
+        }
+    } else if cleanups_after_commit + cleanups_after_finish != 0 {
+        return Err(format!(
+            "cleanup ran although cleanup not expected: after-Commit={cleanups_after_commit} \
+             after-Finish={cleanups_after_finish}, journal={:?}",
+            JournalEntry::kinds(journal)
+        ));
+    }
+
     // I4: terminal-shape exclusivity. CommitFinish forbids Abort;
-    // Stopped forbids Finish; Abort forbids both deliveries.
-    let (commits, finishes, aborts) =
-        (count(JournalKind::Commit), count(JournalKind::Finish), count(JournalKind::Abort));
+    // Stopped forbids Finish; Abort forbids both deliveries;
+    // FinishOnly (duplicate-finish control) forbids Commit/Abort and
+    // requires at least one Finish (duplicates caught by I3b).
     match trace.terminal {
         Terminal::CommitFinish => {
             if aborts != 0 {
@@ -602,18 +696,71 @@ fn check(trace: &Trace) -> Result<(), String> {
                 return Err(format!("stopped trace shape violated: {journal:?}"));
             }
         }
-    }
-    if commits > 1 {
-        return Err("duplicate successful commit".to_owned());
-    }
-    if finishes > 1 {
-        return Err("duplicate successful finish".to_owned());
-    }
-    if aborts > 1 {
-        return Err("duplicate abort".to_owned());
+        Terminal::FinishOnly => {
+            if commits != 0 || aborts != 0 || finishes == 0 {
+                return Err(format!(
+                    "finish-only trace shape violated (need Finish>=1, no Commit/Abort): \
+                     {journal:?}"
+                ));
+            }
+        }
     }
 
-    // I5: forbidden-after-terminal (journal causal order).
+    // I5a: observer after-Abort ordering. After the observer Abort
+    // event, no FinalSuccess, SegmentCommit, PreviewStart or
+    // PreviewSuccess may be reported (WorkerStop legitimately follows
+    // it — worker shutdown — and remains allowed). Only observer
+    // event kinds are constrained here: the machine records Abort
+    // *before* calling `backend.abort()`, so the journal Abort entry
+    // legitimately follows the observer Abort event; journal entries
+    // are never forbidden by cross-stream observer order.
+    if let Some(abort_pos) = trace.events.iter().position(|e| e.kind == DrafterEventKind::Abort) {
+        if let Some(bad) = trace.events[abort_pos + 1..].iter().find(|e| {
+            matches!(
+                e.kind,
+                DrafterEventKind::FinalSuccess
+                    | DrafterEventKind::SegmentCommit
+                    | DrafterEventKind::PreviewStart
+                    | DrafterEventKind::PreviewSuccess
+            )
+        }) {
+            return Err(format!(
+                "observer {:?} event after observer Abort (events={:?})",
+                bad.kind,
+                trace.events.iter().map(|e| e.kind).collect::<Vec<_>>()
+            ));
+        }
+    }
+
+    // I5b: observer/journal terminal bijection — every successful
+    // Commit/Finish journal entry must be reported exactly once as
+    // SegmentCommit/FinalSuccess, and vice versa, and likewise every
+    // journal Abort must be reported exactly once as an observer Abort
+    // (1 for Abort/Stopped shapes, 0 for CommitFinish/FinishOnly).
+    // Reported after I5a so a terminal event after Abort is named as
+    // the ordering violation it is, not merely a count mismatch.
+    let observer_commits =
+        trace.events.iter().filter(|e| e.kind == DrafterEventKind::SegmentCommit).count();
+    if observer_commits != commits {
+        return Err(format!(
+            "observer SegmentCommit count {observer_commits} != journal Commit count {commits}"
+        ));
+    }
+    let observer_finishes =
+        trace.events.iter().filter(|e| e.kind == DrafterEventKind::FinalSuccess).count();
+    if observer_finishes != finishes {
+        return Err(format!(
+            "observer FinalSuccess count {observer_finishes} != journal Finish count {finishes}"
+        ));
+    }
+    let observer_aborts = trace.events.iter().filter(|e| e.kind == DrafterEventKind::Abort).count();
+    if observer_aborts != aborts {
+        return Err(format!(
+            "observer Abort count {observer_aborts} != journal Abort count {aborts}"
+        ));
+    }
+
+    // I6: forbidden-after-terminal (journal causal order).
     // After Abort: nothing at all — no preview attempt, commit, finish
     // (successful or ambiguous), or cleanup.
     if let Some(abort_pos) = position(JournalKind::Abort) {
@@ -635,7 +782,7 @@ fn check(trace: &Trace) -> Result<(), String> {
     }
     // After a successful Finish: no preview, commit, abort, or further
     // finish attempt. Cleanup is the sole legal follower, and its
-    // exact count is enforced by I3.
+    // adjacency/counts are enforced by I3d.
     if let Some(finish_pos) = position(JournalKind::Finish) {
         if journal[finish_pos + 1..].iter().any(|e| {
             matches!(
@@ -653,26 +800,7 @@ fn check(trace: &Trace) -> Result<(), String> {
             return Err("backend entry after successful finish".to_owned());
         }
     }
-    // Observer-level: no preview lifecycle after the Abort event.
-    if let Some(abort_pos) = trace.events.iter().position(|e| e.kind == DrafterEventKind::Abort) {
-        if trace.events[abort_pos + 1..].iter().any(|e| {
-            matches!(e.kind, DrafterEventKind::PreviewStart | DrafterEventKind::PreviewSuccess)
-        }) {
-            return Err("preview lifecycle event after observer Abort".to_owned());
-        }
-    }
-
     Ok(())
-}
-
-/// Expected success-cleanups for a runner trace: one per successful
-/// delivery the machine performs (commit and/or finish).
-fn expected_cleanups(terminal: Terminal) -> usize {
-    match terminal {
-        Terminal::CommitFinish => 2,
-        Terminal::Abort => 0,
-        Terminal::Stopped => 1,
-    }
 }
 
 fn config() -> DraftConfig {
@@ -740,7 +868,8 @@ fn make_trace(
         max_revision_pushed,
         terminal,
         latest_expected,
-        expected_cleanups: expected_cleanups(terminal),
+        cleanup_expected: true,
+        expected_terminal_payload: Some("final".to_owned()),
         mode,
         allow_no_preview_success: false,
     }
@@ -818,6 +947,9 @@ async fn run_snapshot_trace(
             ));
             assert!(matches!(sink.update("late".to_owned()), Err(DraftPushError::Closed)));
         }
+        // FinishOnly labels the duplicate-finish defective control
+        // only; it is never run through this runner.
+        Terminal::FinishOnly => unreachable!("FinishOnly is a control label, not a runner trace"),
     }
 
     make_trace(
@@ -877,6 +1009,7 @@ async fn run_accumulator_trace(
             drafter.finish("final".to_owned()).await.unwrap();
         }
         Terminal::Abort | Terminal::Stopped => drafter.abort().await.unwrap(),
+        Terminal::FinishOnly => unreachable!("FinishOnly is a control label, not a runner trace"),
     }
     make_trace(
         &journal,
@@ -990,7 +1123,7 @@ async fn oracle_sequential_pushes_deliver_increasing_revisions() {
         drafter.commit_segment("seg".to_owned()).await.unwrap();
         drafter.finish("final".to_owned()).await.unwrap();
 
-        let trace = make_trace(
+        let mut trace = make_trace(
             &journal,
             &previews,
             &observer,
@@ -1001,7 +1134,20 @@ async fn oracle_sequential_pushes_deliver_increasing_revisions() {
             Some("p1".to_owned()),
             TraceMode::Snapshot,
         );
+        // This trace's commit carries the segment payload "seg", not
+        // the terminal "final", so it claims no uniform terminal
+        // payload; the finish payload is asserted bespoke below.
+        trace.expected_terminal_payload = None;
         check(&trace).unwrap();
+        assert_eq!(
+            trace
+                .journal
+                .iter()
+                .find(|e| e.kind == JournalKind::Finish)
+                .and_then(|e| e.payload.as_deref()),
+            Some("final"),
+            "finish must carry the terminal payload"
+        );
         let revisions: Vec<u64> = trace
             .events
             .iter()
@@ -1048,7 +1194,7 @@ async fn oracle_segment_rotation_reopens_and_previews_again() {
     drafter.finish("final".to_owned()).await.unwrap();
 
     assert_eq!(clone_previews(&previews), vec!["p0".to_owned(), "next".to_owned()]);
-    let trace = make_trace(
+    let mut trace = make_trace(
         &journal,
         &previews,
         &observer,
@@ -1059,7 +1205,20 @@ async fn oracle_segment_rotation_reopens_and_previews_again() {
         Some("next".to_owned()),
         TraceMode::Snapshot,
     );
+    // This trace's commit carries the segment payload "seg1", not the
+    // terminal "final", so it claims no uniform terminal payload; the
+    // finish payload is asserted bespoke below.
+    trace.expected_terminal_payload = None;
     check(&trace).unwrap();
+    assert_eq!(
+        trace
+            .journal
+            .iter()
+            .find(|e| e.kind == JournalKind::Finish)
+            .and_then(|e| e.payload.as_deref()),
+        Some("final"),
+        "finish must carry the terminal payload"
+    );
     let journal = journal_of(&journal);
     assert_eq!(journal.iter().filter(|e| e.kind == JournalKind::Commit).count(), 1);
     assert_eq!(journal.iter().filter(|e| e.kind == JournalKind::Finish).count(), 1);
@@ -1455,23 +1614,25 @@ async fn oracle_checker_rejects_defective_backends() {
     tokio::time::advance(Duration::from_millis(25)).await;
     wait_for_preview(&journal).await;
     drafter.finish("final".to_owned()).await.unwrap();
-    let mut trace = make_trace(
+    // Honestly labelled FinishOnly: a lone finish() call was made (no
+    // commit), so the Finish>=1 shape holds and rejection is justified
+    // by duplicate detection (Finish count 2), not by a commits!=1
+    // shape mismatch under a mislabelled CommitFinish terminal.
+    let trace = make_trace(
         &journal,
         &previews,
         &observer,
         1,
         vec!["p0".to_owned()],
         1,
-        Terminal::CommitFinish,
+        Terminal::FinishOnly,
         Some("p0".to_owned()),
         TraceMode::Snapshot,
     );
-    // One finish call was made (hence one cleanup); the duplicated
-    // journal Finish is the defect.
-    trace.expected_cleanups = 1;
+    let err = check(&trace).expect_err("duplicate finish must trip the checker");
     assert!(
-        check(&trace).is_err(),
-        "duplicate finish must trip the checker: {:?}",
+        err.contains("duplicate") && err.contains("Finish"),
+        "expected duplicate-Finish failure, got: {err} (journal={:?})",
         JournalEntry::kinds(&trace.journal)
     );
 
@@ -1504,7 +1665,7 @@ async fn oracle_checker_rejects_defective_backends() {
     // And the checker itself must reject this trace for staleness —
     // the payload assertion above alone would be a bespoke check
     // outside the oracle.
-    let mut trace = make_trace(
+    let trace = make_trace(
         &journal,
         &previews,
         &observer,
@@ -1515,17 +1676,18 @@ async fn oracle_checker_rejects_defective_backends() {
         Some("p1".to_owned()),
         TraceMode::Snapshot,
     );
-    trace.expected_cleanups = 1;
     let err = check(&trace).expect_err("stale preview must trip the checker");
     assert!(err.contains("stale preview"), "expected staleness failure, got: {err}");
 
-    // Missing cleanup: the backend never offers cleanup
-    // (`cleanup_possible == false`) although a preview message exists
-    // and a delivery succeeded. The trace encodes the cleanup the
-    // contract owes after that delivery, so the checker must reject
-    // the trace that the machine (correctly following the backend's
-    // missing offer) produced — missing cleanup is a defect, not a
-    // vacuous pass.
+    // Missing-cleanup control — an expectation-vs-offer demonstration,
+    // NOT a machine defect: the trace expects the cleanup owed after
+    // the successful finish (`cleanup_expected` stays true, the
+    // contract this oracle encodes), while the scripted backend
+    // reports `cleanup_possible == false`, so the machine — correctly
+    // following the backend's missing offer — runs no cleanup. The
+    // checker rejects the trace because cleanups-after-Finish (0) !=
+    // Finish count (1): the count expectation tracks the backend
+    // offer, it does not accuse the machine of misbehaviour.
     let journal = Arc::new(Mutex::new(Vec::new()));
     let previews = Arc::new(Mutex::new(Vec::new()));
     let mut backend = JournalBackend::new(Arc::clone(&journal), Arc::clone(&previews));
@@ -1545,9 +1707,9 @@ async fn oracle_checker_rejects_defective_backends() {
     assert_eq!(
         journal_of(&journal).iter().filter(|e| e.kind == JournalKind::Cleanup).count(),
         0,
-        "defective backend must exhibit the missing cleanup for this control to mean anything"
+        "scripted backend must exhibit the missing cleanup offer for this control to mean anything"
     );
-    let mut trace = make_trace(
+    let trace = make_trace(
         &journal,
         &previews,
         &observer,
@@ -1558,7 +1720,198 @@ async fn oracle_checker_rejects_defective_backends() {
         Some("p0".to_owned()),
         TraceMode::Snapshot,
     );
-    trace.expected_cleanups = 1;
     let err = check(&trace).expect_err("missing cleanup must trip the checker");
     assert!(err.contains("cleanup"), "expected cleanup failure, got: {err}");
+}
+
+// ---------- synthetic checker probes (hand-built traces) ----------
+
+fn synthetic_journal(kind: JournalKind, payload: Option<&str>) -> JournalEntry {
+    JournalEntry { kind, payload: payload.map(str::to_owned), elapsed_ms: 0 }
+}
+
+fn synthetic_event(kind: DrafterEventKind, revision: Option<DraftRevision>) -> DrafterEvent {
+    DrafterEvent {
+        instance_id: 1,
+        kind,
+        mode: DrafterMode::EditInPlace,
+        chat_id: ChatId(1),
+        segment: 0,
+        revision,
+        from_revision: None,
+        to_revision: None,
+        operation: None,
+        draft_id: None,
+        preview_message_id: Some(MessageId(1)),
+    }
+}
+
+/// Synthetic probes for the round-3 checker holes: each mutation of a
+/// known-good hand-built trace must be rejected by `check()` for the
+/// named invariant. The unmutated bases pass first, so a rejection
+/// cannot be vacuous (an always-failing checker would fail the bases).
+#[test]
+fn oracle_checker_rejects_synthetic_terminal_holes() {
+    let commit_finish = || Trace {
+        journal: vec![
+            synthetic_journal(JournalKind::PreviewOk, Some("p0")),
+            synthetic_journal(JournalKind::Commit, Some("final")),
+            synthetic_journal(JournalKind::Cleanup, None),
+            synthetic_journal(JournalKind::Finish, Some("final")),
+            synthetic_journal(JournalKind::Cleanup, None),
+        ],
+        previews: vec!["p0".to_owned()],
+        events: vec![
+            synthetic_event(DrafterEventKind::PreviewStart, None),
+            synthetic_event(DrafterEventKind::PreviewSuccess, Some(DraftRevision(1))),
+            synthetic_event(DrafterEventKind::SegmentCommit, None),
+            synthetic_event(DrafterEventKind::FinalSuccess, None),
+        ],
+        error_events: Vec::new(),
+        pushes: 1,
+        pushed_payloads: vec!["p0".to_owned()],
+        max_revision_pushed: 1,
+        terminal: Terminal::CommitFinish,
+        latest_expected: Some("p0".to_owned()),
+        cleanup_expected: true,
+        expected_terminal_payload: Some("final".to_owned()),
+        mode: TraceMode::Snapshot,
+        allow_no_preview_success: false,
+    };
+    check(&commit_finish()).expect("synthetic commit+finish base trace must pass");
+
+    // Hole 1: FinishAmbiguousFail is forbidden in every enumerated
+    // terminal shape (count must be 0), not only after a terminal entry.
+    for terminal in
+        [Terminal::CommitFinish, Terminal::Abort, Terminal::Stopped, Terminal::FinishOnly]
+    {
+        let mut trace = commit_finish();
+        trace.terminal = terminal;
+        trace.journal.insert(1, synthetic_journal(JournalKind::FinishAmbiguousFail, Some("final")));
+        let err = check(&trace).expect_err("ambiguous finish must be rejected");
+        assert!(
+            err.contains("FinishAmbiguousFail"),
+            "expected FinishAmbiguousFail failure for {terminal:?}, got: {err}"
+        );
+    }
+
+    // Hole 2a: observer/journal terminal bijection.
+    let mut trace = commit_finish();
+    trace.events.retain(|e| e.kind != DrafterEventKind::FinalSuccess);
+    let err = check(&trace).expect_err("unreported Finish must be rejected");
+    assert!(err.contains("FinalSuccess"), "expected FinalSuccess bijection failure, got: {err}");
+
+    let mut trace = commit_finish();
+    trace.events.retain(|e| e.kind != DrafterEventKind::SegmentCommit);
+    let err = check(&trace).expect_err("unreported Commit must be rejected");
+    assert!(err.contains("SegmentCommit"), "expected SegmentCommit bijection failure, got: {err}");
+
+    // Hole 2b: no FinalSuccess/SegmentCommit/PreviewStart/PreviewSuccess
+    // after the observer Abort event (WorkerStop after Abort is legal
+    // and present in the passing base).
+    let abort_trace = || Trace {
+        journal: vec![
+            synthetic_journal(JournalKind::PreviewOk, Some("p0")),
+            synthetic_journal(JournalKind::Abort, None),
+        ],
+        previews: vec!["p0".to_owned()],
+        events: vec![
+            synthetic_event(DrafterEventKind::PreviewStart, None),
+            synthetic_event(DrafterEventKind::PreviewSuccess, Some(DraftRevision(1))),
+            synthetic_event(DrafterEventKind::Abort, None),
+            synthetic_event(DrafterEventKind::WorkerStop, None),
+        ],
+        error_events: Vec::new(),
+        pushes: 1,
+        pushed_payloads: vec!["p0".to_owned()],
+        max_revision_pushed: 1,
+        terminal: Terminal::Abort,
+        latest_expected: Some("p0".to_owned()),
+        cleanup_expected: true,
+        expected_terminal_payload: Some("final".to_owned()),
+        mode: TraceMode::Snapshot,
+        allow_no_preview_success: false,
+    };
+    check(&abort_trace()).expect("synthetic abort base (WorkerStop after Abort) must pass");
+
+    // Hole 2c: observer Abort count must biject with journal Abort
+    // count (1 here). Zero observer Aborts (unreported abort) and two
+    // observer Aborts (duplicated report) are both rejected; the
+    // unmutated bases above (Abort with one, CommitFinish with zero)
+    // still pass, so the rejection is not vacuous.
+    let mut trace = abort_trace();
+    trace.events.retain(|e| e.kind != DrafterEventKind::Abort);
+    let err = check(&trace).expect_err("unreported Abort must be rejected");
+    assert!(err.contains("observer Abort count"), "expected Abort bijection failure, got: {err}");
+
+    let mut trace = abort_trace();
+    let abort_pos = trace.events.iter().position(|e| e.kind == DrafterEventKind::Abort).unwrap();
+    trace.events.insert(abort_pos + 1, synthetic_event(DrafterEventKind::Abort, None));
+    let err = check(&trace).expect_err("duplicated observer Abort must be rejected");
+    assert!(err.contains("observer Abort count"), "expected Abort bijection failure, got: {err}");
+
+    for kind in [
+        DrafterEventKind::FinalSuccess,
+        DrafterEventKind::SegmentCommit,
+        DrafterEventKind::PreviewStart,
+    ] {
+        let mut trace = abort_trace();
+        let abort_pos =
+            trace.events.iter().position(|e| e.kind == DrafterEventKind::Abort).unwrap();
+        trace.events.insert(abort_pos + 1, synthetic_event(kind, None));
+        let err = check(&trace).expect_err("terminal/preview event after Abort must be rejected");
+        assert!(
+            err.contains("after observer Abort"),
+            "expected after-Abort failure for {kind:?}, got: {err}"
+        );
+    }
+    // PreviewSuccess after Abort, built so the earlier preview
+    // invariants (revision order, journal bijection, payload indices)
+    // hold and only the after-Abort ordering is violated.
+    let mut trace = abort_trace();
+    trace.journal.insert(1, synthetic_journal(JournalKind::PreviewOk, Some("p1")));
+    trace.previews.push("p1".to_owned());
+    trace.pushed_payloads.push("p1".to_owned());
+    trace.max_revision_pushed = 2;
+    trace.latest_expected = Some("p1".to_owned());
+    let abort_pos = trace.events.iter().position(|e| e.kind == DrafterEventKind::Abort).unwrap();
+    trace.events.insert(
+        abort_pos + 1,
+        synthetic_event(DrafterEventKind::PreviewSuccess, Some(DraftRevision(2))),
+    );
+    let err = check(&trace).expect_err("PreviewSuccess after Abort must be rejected");
+    assert!(err.contains("after observer Abort"), "expected after-Abort failure, got: {err}");
+
+    // Hole 3a: Cleanup must immediately follow its Commit/Finish entry.
+    let mut trace = commit_finish();
+    let cleanup = trace.journal.remove(2); // cleanup after Commit
+    trace.journal.insert(1, cleanup); // ...moved to after PreviewOk
+    let err = check(&trace).expect_err("non-adjacent cleanup must be rejected");
+    assert!(
+        err.contains("Cleanup") && err.contains("immediately follow"),
+        "expected cleanup-adjacency failure, got: {err}"
+    );
+
+    // Hole 3b: exactly one cleanup per delivery, per delivery kind.
+    let mut trace = commit_finish();
+    trace.journal.remove(4); // drop cleanup after Finish
+    let err = check(&trace).expect_err("missing cleanup after Finish must be rejected");
+    assert!(err.contains("cleanup after Finish"), "expected per-kind cleanup failure, got: {err}");
+
+    let mut trace = commit_finish();
+    trace.journal.remove(2); // drop cleanup after Commit
+    let err = check(&trace).expect_err("missing cleanup after Commit must be rejected");
+    assert!(err.contains("cleanup after Commit"), "expected per-kind cleanup failure, got: {err}");
+
+    // Hole 4: Commit/Finish entries must carry the expected terminal
+    // payload ("final").
+    for pos in [1_usize, 3_usize] {
+        let mut trace = commit_finish();
+        trace.journal[pos].payload = Some("wrong".to_owned());
+        let err = check(&trace).expect_err("wrong terminal payload must be rejected");
+        assert!(
+            err.contains("terminal payload"),
+            "expected terminal-payload failure at journal[{pos}], got: {err}"
+        );
+    }
 }

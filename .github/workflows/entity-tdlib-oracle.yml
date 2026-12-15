@@ -85,6 +85,11 @@ jobs:
           cargo +1.94.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \
             --features tdlib-oracle -- --nocapture
 
+      - name: Replay the frozen TDLib entity corpus
+        run: |
+          python3 fuzz/entity-proptest/tdlib-oracle/oracle_diff.py --self-test
+          python3 fuzz/entity-proptest/tdlib-oracle/oracle_diff.py "$TDLIB_MARKDOWN_ORACLE"
+
       - name: Run pinned Bot API converter fixtures
         run: |
           cargo +1.94.0 test --locked --manifest-path fuzz/entity-proptest/Cargo.toml \

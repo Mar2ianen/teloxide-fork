@@ -244,6 +244,34 @@ keep their meaning. For a variable typed as `i32`, use
 reading `topic_id.0`. `ThreadId` is unchanged. See
 [#691](https://github.com/Mar2ianen/teloxide-fork/pull/691).
 
+### teloxide-core — Telegram Passport element dispatch and unspecified-error type
+
+`EncryptedPassportElement` is now dispatched by its wire `type`
+discriminator instead of untagged first-match. Serialization emits
+`type`; unknown or missing `type` is an error rather than silently
+becoming `personal_details`. Consequences for existing code:
+
+- Match `EncryptedPassportElementKind::TemporaryRegistration` (renamed
+  from `EncryptedPassportElement`) for `temporary_registration` elements.
+- `selfie` on passport, driver-license, identity-card and
+  internal-passport elements is now `Option<PassportFile>`: construct
+  with `Some(file)` or `None`, and handle `None` when reading it.
+- Persisted tag-less payloads from older versions cannot be classified
+  unambiguously; they now fail to decode instead of being guessed.
+  There is no lossless recovery for them. (RON decode of this type was
+  already broken on the previous version for every variant — the
+  `flatten` shape does not round-trip through RON — and remains so;
+  this is separate from the tag change.)
+
+For `PassportElementErrorUnspecified`, the `type` field now names one
+of the 13 passport elements (`PassportElementType`, also reachable as
+`PassportElementErrorUnspecifiedType`) instead of an error source such
+as `data_field` or `selfie`. Replace source-named variants with the
+corresponding element variant; old wire values are rejected, not
+aliased. See [#234](https://github.com/Mar2ianen/teloxide-fork/issues/234)
+and [#241](https://github.com/Mar2ianen/teloxide-fork/issues/241)
+(BC-021-30, BC-021-31).
+
 ### teloxide-core — exhaustive chat actions
 
 `ChatAction::ChooseSticker` represents the Telegram Bot API action

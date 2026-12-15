@@ -10,6 +10,24 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide — pinned dptree fork
+
+Teloxide's dispatcher uses the exact Git revision of dptree
+`0.6.0-rc.2`, without enabling tagged dependencies. Prefer
+`use teloxide::dptree;` for handler construction. A direct registry
+dependency on dptree 0.5.1 produces different Rust types even when the
+type names match. If an application needs a separate dptree dependency,
+use the same URL and revision as Teloxide:
+
+```toml
+dptree = { git = "https://github.com/Telorite/dptree.git", rev = "8c577b6f19f4041fbdf882ff67b4548bf774d1e1" }
+```
+
+Check manually composed handlers for unreachable continuations and for
+the fork's construction-time composition limit. Do not rely on the
+iteration order of maps keyed by dptree `Type`: it now follows `TypeId`
+instead of display labels.
+
 ### teloxide-core — administrator direct-message permission
 
 `Administrator.can_manage_direct_messages` is now `Option<bool>`, matching

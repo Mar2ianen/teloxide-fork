@@ -133,7 +133,7 @@ teloxide-macros = { path = "../teloxide-macros", version = "0.11.2-rc.1", option
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 
-dptree = "0.5.1"
+dptree = { git = "https://github.com/Telorite/dptree.git", rev = "8c577b6f19f4041fbdf882ff67b4548bf774d1e1" }
 
 tokio-stream = "0.1.8"
 

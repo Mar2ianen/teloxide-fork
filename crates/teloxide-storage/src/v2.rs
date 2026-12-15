@@ -1720,6 +1720,33 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tx_slow_path_conflict_applies_nothing_atomically() {
+        // Hunt D7 review note: on the slow (per-key) path, a conflict
+        // on any written key must apply NOTHING — including writes to
+        // keys that would have validated cleanly.
+        let storage = InMemKvStorage::new();
+        let k1 = key("dialogue", "chat-atomic-1");
+        let k2 = key("dialogue", "chat-atomic-2");
+        storage.put(k1.clone(), b"base-1".to_vec()).await.unwrap();
+        storage.put(k2.clone(), b"base-2".to_vec()).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.put(k1.clone(), b"tx-1".to_vec()).await.unwrap();
+        tx.put(k2.clone(), b"tx-2".to_vec()).await.unwrap();
+        storage.put(k2.clone(), b"outside-2".to_vec()).await.unwrap();
+        assert!(
+            matches!(tx.commit().await, Err(StorageError::VersionConflict)),
+            "written key changed underneath must conflict"
+        );
+        assert_eq!(
+            storage.get(&k1).await.unwrap().as_deref(),
+            Some(b"base-1".as_slice()),
+            "conflicting commit must not partially apply k1"
+        );
+        assert_eq!(storage.get(&k2).await.unwrap().as_deref(), Some(b"outside-2".as_slice()));
+    }
+
+    #[tokio::test]
     async fn tx_lease_disjoint_external_put_does_not_conflict_commit() {
         // Hunt D7 lease arm: a lease taken inside the transaction
         // merges at commit despite a disjoint intervening write, and

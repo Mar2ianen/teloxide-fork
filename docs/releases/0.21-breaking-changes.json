@@ -1163,12 +1163,12 @@
       "compile_detection": "yes",
       "compile_detection_note": "Changed field type or shape is rejected at affected explicit call sites.",
       "migration": "TopicId(i64::from(old_id)); ThreadId is unchanged.",
-      "constraints": "Reconcile existing tests and release comparison before publication. Persistence: no persisted TopicId fixture was audited; that remains an explicit audit exclusion (transparent i64), not a verified pass.",
+      "constraints": "Reconcile existing tests and release comparison before publication. Persistence (separate follow-up, NOT verified): no persisted TopicId fixture was found in teloxide storage/dialogue tests and none was added here; storage round-trip of a persisted TopicId remains an explicit audit exclusion and follow-up, not a verified pass. This entry stays verification_status=pending until that follow-up or a maintainer disposition closes it. Decode does not validate the 52-bit bound (representability only; see topic_id_decode_does_not_validate_52_bit_bound).",
       "format_compatibility": {
         "json": "exact integer preserved across the 52-bit domain; old i32-range values unchanged",
         "ron": "wide 52-bit value round-trips (wide_topic_id_round_trips_through_ron)",
         "cbor": "wide 52-bit value round-trips via serde_cbor in the facade crate (bc_021_topic_id_cbor.rs)",
-        "persistence": "audit_existing_evidence"
+        "persistence": "not verified - no persisted TopicId fixture audited in storage/dialogue tests; separate follow-up required (transparent i64), audit exclusion, verification_status remains pending"
       },
       "integration_status": "landed",
       "verification_status": "pending",
@@ -1189,7 +1189,8 @@
           "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_in_containing_message",
           "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_inside_update",
           "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_serializes_in_generated_payloads",
-          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_serializes_in_all_topic_bearing_payloads (22 payloads)"
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_serializes_in_all_topic_bearing_payloads (payload inventory derived at runtime from bot_api_ir.json direct_messages_topic_id methods, cross-checked against schema_overrides.json RawTy TopicId count)",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: topic_id_decode_does_not_validate_52_bit_bound (2^52 and i64 extremes decode; representability not validation)"
         ],
         "formal": []
       }

@@ -22,7 +22,7 @@ in the corpus, so that mapping does not affect the numbers).
 
 | classification | count | meaning |
 | --- | ---: | --- |
-| `agree` | 40 | identical entity sets |
+| `agree` | 40 | identical entity multisets (multiplicity-preserving) |
 | `bot_command-recipient-span` | 6 | TDLib includes the `@recipient` suffix in the `bot_command` span; teloxide-url emits only the command |
 | `missing-email-kind` | 2 | TDLib emits an `email` entity; teloxide-url has no email kind (one case also emits a partial `url` instead) |
 | `mention-validity-policy` | 1 | TDLib emits a `mention` teloxide-url rejects |
@@ -57,9 +57,28 @@ python3 fuzz/entity-proptest/tdlib-oracle/oracle_diff.py /path/to/render-oracle
 ```
 
 It also verifies each stored `classification` is `agree` iff the stored
-`tdlib`/`teloxide_url` sets are equal. **Residual:** the differential vs
-teloxide-url is not in CI until #634 lands teloxide-url in this tree; until
-then the `teloxide_url` column is frozen evidence.
+`tdlib`/`teloxide_url` entity multisets are equal. Both comparisons are
+multiplicity-preserving (`collections.Counter` over
+`(kind, offset_utf16, length_utf16)` tuples, never sets), so a duplicated
+or dropped entity fails even when the underlying sets match. Before the
+oracle is consulted, the corpus is validated: an empty corpus (0
+records), duplicate fixture ids, malformed records (missing/wrong-typed
+`id`/`input`/`tdlib`/`teloxide_url`/`classification`, or entity entries
+that are not `{kind, offset_utf16, length_utf16}` objects /
+`[kind, offset, length]` triples with non-negative integer
+offset/length), and unknown classification labels all exit nonzero.
+Negative controls (duplicate entity, missing entity, empty corpus,
+duplicate id, malformed record) plus a known-good control run without an
+oracle binary via the pure validation/comparison functions:
+
+```sh
+python3 fuzz/entity-proptest/tdlib-oracle/oracle_diff.py --self-test
+# SELF-TEST PASS
+```
+
+**Residual:** the differential vs teloxide-url is not in CI until #634
+lands teloxide-url in this tree; until then the `teloxide_url` column is
+frozen evidence.
 
 ## Unknown entity types
 

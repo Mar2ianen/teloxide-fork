@@ -28,21 +28,21 @@ pub enum InputMessageContent {
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum LegacyInputMessageContent {
-    Text(InputMessageContentText),
+    Text(Box<InputMessageContentText>),
     Location(InputMessageContentLocation),
-    Venue(InputMessageContentVenue),
-    Contact(InputMessageContentContact),
-    Invoice(InputMessageContentInvoice),
+    Venue(Box<InputMessageContentVenue>),
+    Contact(Box<InputMessageContentContact>),
+    Invoice(Box<InputMessageContentInvoice>),
 }
 
 impl From<LegacyInputMessageContent> for InputMessageContent {
     fn from(value: LegacyInputMessageContent) -> Self {
         match value {
-            LegacyInputMessageContent::Text(value) => Self::Text(value),
+            LegacyInputMessageContent::Text(value) => Self::Text(*value),
             LegacyInputMessageContent::Location(value) => Self::Location(value),
-            LegacyInputMessageContent::Venue(value) => Self::Venue(value),
-            LegacyInputMessageContent::Contact(value) => Self::Contact(value),
-            LegacyInputMessageContent::Invoice(value) => Self::Invoice(value),
+            LegacyInputMessageContent::Venue(value) => Self::Venue(*value),
+            LegacyInputMessageContent::Contact(value) => Self::Contact(*value),
+            LegacyInputMessageContent::Invoice(value) => Self::Invoice(*value),
         }
     }
 }

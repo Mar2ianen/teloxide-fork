@@ -91,7 +91,8 @@
 //!        - User is provided by the (1)
 //!        - String is provided by the (2)
 //!     */
-//!     let _ = bot.send_message(format!("Hi! You sent: {message_text}")).chat_id(user.id).await?;
+//!     let chat_id = ChatId::try_from(user.id)?;
+//!     let _ = bot.send_message(format!("Hi! You sent: {message_text}")).chat_id(chat_id).await?;
 //!     Ok(())
 //! }
 //! ```

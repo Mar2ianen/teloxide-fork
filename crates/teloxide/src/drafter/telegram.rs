@@ -13,7 +13,7 @@ use teloxide_core::{
         BusinessConnectionId, CallbackQueryId, ChatId, EffectId, EphemeralMessageParameters,
         InlineKeyboardMarkup, InputRichMessage, LinkPreviewOptions, Message, MessageEntity,
         MessageId, ParseMode, ReplyMarkup, ReplyParameters, SuggestedPostParameters, ThreadId,
-        TopicId, UserId,
+        TopicId, UserId, UserIdOutOfChatRange,
     },
     Bot,
 };
@@ -698,6 +698,7 @@ async fn edit_rich_text(
 pub struct NativeTextBackend<R> {
     bot: R,
     chat_id: UserId,
+    final_chat_id: ChatId,
     draft_id: DraftId,
     send_options: TelegramSendOptions,
     draft_options: TelegramDraftOptions,
@@ -705,16 +706,34 @@ pub struct NativeTextBackend<R> {
 }
 
 impl<R> NativeTextBackend<R> {
-    #[must_use]
-    pub fn new(bot: R, chat_id: UserId) -> Self {
-        Self {
+    /// Fails before creating a draft if its target cannot also receive
+    /// the final message through the signed chat-ID interface.
+    ///
+    /// ```compile_fail,E0308
+    /// use teloxide::{drafter::NativeTextBackend, types::UserId};
+    /// let _: NativeTextBackend<()> = NativeTextBackend::new((), UserId(42));
+    /// ```
+    ///
+    /// ```
+    /// use teloxide::{
+    ///     drafter::NativeTextBackend,
+    ///     types::{UserId, UserIdOutOfChatRange},
+    /// };
+    /// # fn main() -> Result<(), UserIdOutOfChatRange> {
+    /// let _: NativeTextBackend<()> = NativeTextBackend::new((), UserId(42))?;
+    /// # Ok(()) }
+    /// ```
+    pub fn new(bot: R, chat_id: UserId) -> Result<Self, UserIdOutOfChatRange> {
+        let final_chat_id = ChatId::try_from(chat_id)?;
+        Ok(Self {
             bot,
             chat_id,
+            final_chat_id,
             draft_id: DraftId::next(),
             send_options: TelegramSendOptions::default(),
             draft_options: TelegramDraftOptions::default(),
             request_context: None,
-        }
+        })
     }
 
     #[must_use]
@@ -773,7 +792,7 @@ where
     }
 
     fn rate_limit_key(&self) -> DrafterRateLimitKey {
-        DrafterRateLimitKey { chat_id: self.chat_id.into() }
+        DrafterRateLimitKey { chat_id: self.final_chat_id }
     }
 
     fn draft_id(&self) -> Option<DraftId> {
@@ -801,7 +820,7 @@ where
         let mut context = self.request_context.take();
         let result = send_text(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -817,7 +836,7 @@ where
         let mut context = self.request_context.take();
         send_text(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -855,6 +874,7 @@ where
 pub struct NativeRichBackend<R> {
     bot: R,
     chat_id: UserId,
+    final_chat_id: ChatId,
     draft_id: DraftId,
     send_options: TelegramSendOptions,
     draft_options: TelegramDraftOptions,
@@ -862,16 +882,19 @@ pub struct NativeRichBackend<R> {
 }
 
 impl<R> NativeRichBackend<R> {
-    #[must_use]
-    pub fn new(bot: R, chat_id: UserId) -> Self {
-        Self {
+    /// Fails before creating a draft if its target cannot also receive
+    /// the final message through the signed chat-ID interface.
+    pub fn new(bot: R, chat_id: UserId) -> Result<Self, UserIdOutOfChatRange> {
+        let final_chat_id = ChatId::try_from(chat_id)?;
+        Ok(Self {
             bot,
             chat_id,
+            final_chat_id,
             draft_id: DraftId::next(),
             send_options: TelegramSendOptions::default(),
             draft_options: TelegramDraftOptions::default(),
             request_context: None,
-        }
+        })
     }
 
     #[must_use]
@@ -930,7 +953,7 @@ where
     }
 
     fn rate_limit_key(&self) -> DrafterRateLimitKey {
-        DrafterRateLimitKey { chat_id: self.chat_id.into() }
+        DrafterRateLimitKey { chat_id: self.final_chat_id }
     }
 
     fn draft_id(&self) -> Option<DraftId> {
@@ -961,7 +984,7 @@ where
         let mut context = self.request_context.take();
         let result = send_rich(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -980,7 +1003,7 @@ where
         let mut context = self.request_context.take();
         send_rich(
             &self.bot,
-            self.chat_id.into(),
+            self.final_chat_id,
             final_payload.clone(),
             &self.send_options,
             &mut context,
@@ -2199,6 +2222,10 @@ impl TelegramDrafterPolicy {
     }
 }
 
+fn native_target_out_of_range(_: UserIdOutOfChatRange) -> DraftStartError {
+    DraftStartError::UnsupportedTarget("native draft user identifier does not fit in a chat ID")
+}
+
 /// Small constructor facade for the standard Telegram backends.
 pub struct TelegramDrafter;
 
@@ -2215,7 +2242,11 @@ impl TelegramDrafter {
         R::SendMessage: Send,
         L: super::DrafterRateLimiter,
     {
-        Drafter::snapshots(NativeTextBackend::new(bot, chat_id), limiter, config)
+        Drafter::snapshots(
+            NativeTextBackend::new(bot, chat_id).map_err(native_target_out_of_range)?,
+            limiter,
+            config,
+        )
     }
 
     /// Native text drafter with explicit send and draft options.
@@ -2235,6 +2266,7 @@ impl TelegramDrafter {
     {
         Drafter::snapshots(
             NativeTextBackend::new(bot, chat_id)
+                .map_err(native_target_out_of_range)?
                 .send_options(send_options)
                 .draft_options(draft_options),
             limiter,
@@ -2254,7 +2286,11 @@ impl TelegramDrafter {
         R::SendRichMessage: Send,
         L: super::DrafterRateLimiter,
     {
-        Drafter::snapshots(NativeRichBackend::new(bot, chat_id), limiter, config)
+        Drafter::snapshots(
+            NativeRichBackend::new(bot, chat_id).map_err(native_target_out_of_range)?,
+            limiter,
+            config,
+        )
     }
 
     /// Native rich-message drafter with explicit send and draft options.
@@ -2274,6 +2310,7 @@ impl TelegramDrafter {
     {
         Drafter::snapshots(
             NativeRichBackend::new(bot, chat_id)
+                .map_err(native_target_out_of_range)?
                 .send_options(send_options)
                 .draft_options(draft_options),
             limiter,
@@ -2916,6 +2953,41 @@ mod tests {
 
         assert_eq!(disposition.delivery, DeliveryCertainty::NotAttempted);
         assert_eq!(disposition.class, DrafterErrorClass::InvalidPayload);
+    }
+
+    #[test]
+    fn native_drafters_reject_unrepresentable_final_targets_before_start() {
+        let over = UserId((i64::MAX as u64) + 1);
+        assert!(
+            matches!(NativeTextBackend::new((), over), Err(UserIdOutOfChatRange(id)) if id == over)
+        );
+        assert!(
+            matches!(NativeRichBackend::new((), over), Err(UserIdOutOfChatRange(id)) if id == over)
+        );
+        assert!(matches!(
+            TelegramDrafter::native_text(
+                Bot::new("token"),
+                over,
+                DraftConfig::default(),
+                InProcessRateLimiter::default()
+            ),
+            Err(DraftStartError::UnsupportedTarget(_))
+        ));
+        assert!(matches!(
+            TelegramDrafter::native_rich(
+                Bot::new("token"),
+                over,
+                DraftConfig::default(),
+                InProcessRateLimiter::default()
+            ),
+            Err(DraftStartError::UnsupportedTarget(_))
+        ));
+        let at_max = UserId(i64::MAX as u64);
+        let text = NativeTextBackend::new(Bot::new("token"), at_max).unwrap();
+        let rich = NativeRichBackend::new(Bot::new("token"), at_max).unwrap();
+        let expected = DrafterRateLimitKey { chat_id: ChatId(i64::MAX) };
+        assert_eq!(text.rate_limit_key(), expected);
+        assert_eq!(rich.rate_limit_key(), expected);
     }
 
     #[test]

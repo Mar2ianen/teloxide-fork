@@ -1,11 +1,11 @@
 use teloxide_core::{
     payloads::{SendMessage, SendMessageSetters},
     requests::{InvalidValueReason, Payload, RequestValidationError},
-    types::{InlineKeyboardButton, KeyboardButton, ReplyMarkup, UserId},
+    types::{InlineKeyboardButton, KeyboardButton, ReplyMarkup},
 };
 
 fn payload(markup: ReplyMarkup) -> SendMessage {
-    SendMessage::new("text").chat_id(UserId(1)).reply_markup(markup)
+    SendMessage::new("text").chat_id(teloxide_core::types::ChatId(1)).reply_markup(markup)
 }
 
 fn button(style: &str) -> KeyboardButton {
@@ -185,7 +185,7 @@ fn reply_markup_without_buttons_is_unaffected() {
         let serialized = serde_json::to_value(payload).unwrap();
         assert_eq!(serialized["reply_markup"][key], true);
     }
-    let payload = SendMessage::new("text").chat_id(UserId(1));
+    let payload = SendMessage::new("text").chat_id(teloxide_core::types::ChatId(1));
     assert!(Payload::validate(&payload).is_ok());
     assert!(serde_json::to_value(payload).unwrap().get("reply_markup").is_none());
 }

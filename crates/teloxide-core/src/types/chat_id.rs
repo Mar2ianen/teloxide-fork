@@ -79,28 +79,50 @@ impl ChatId {
     }
 }
 
-impl From<UserId> for ChatId {
-    fn from(UserId(id): UserId) -> Self {
-        Self(id as _)
+/// A user identifier cannot be represented as a signed chat identifier.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("user identifier {0} does not fit in a chat identifier")]
+pub struct UserIdOutOfChatRange(pub UserId);
+
+impl TryFrom<UserId> for ChatId {
+    type Error = UserIdOutOfChatRange;
+
+    /// Convert without changing the user identifier. Values above `i64::MAX`
+    /// cannot be represented; this conversion does not validate membership in
+    /// Telegram's currently assigned ID range.
+    ///
+    /// ```compile_fail,E0277
+    /// use teloxide_core::types::{ChatId, UserId};
+    /// let _: ChatId = UserId(42).into();
+    /// ```
+    ///
+    /// ```
+    /// use teloxide_core::types::{ChatId, UserId, UserIdOutOfChatRange};
+    /// # fn main() -> Result<(), UserIdOutOfChatRange> {
+    /// let chat = ChatId::try_from(UserId(42))?;
+    /// assert_eq!(chat.as_user(), Some(UserId(42)));
+    /// # Ok(()) }
+    /// ```
+    fn try_from(user: UserId) -> Result<Self, Self::Error> {
+        i64::try_from(user.0).map(Self).map_err(|_| UserIdOutOfChatRange(user))
     }
 }
 
 impl PartialEq<UserId> for ChatId {
     fn eq(&self, other: &UserId) -> bool {
-        self.is_user() && *self == ChatId::from(*other)
+        self.as_user() == Some(*other)
     }
 }
 
+#[cfg(test)]
 impl BareChatId {
-    /// Converts bare chat id back to normal bot API [`ChatId`].
-    #[allow(unused)]
-    pub(crate) fn to_bot_api(self) -> ChatId {
+    fn to_bot_api(self) -> Option<ChatId> {
         use BareChatId::*;
 
         match self {
-            User(UserId(id)) => ChatId(id as _),
-            Group(id) => ChatId(-(id as i64)),
-            Channel(id) => ChatId(MAX_MARKED_CHANNEL_ID - (id as i64)),
+            User(user) => ChatId::try_from(user).ok(),
+            Group(id) => i64::try_from(id).ok()?.checked_neg().map(ChatId),
+            Channel(id) => MAX_MARKED_CHANNEL_ID.checked_sub(i64::try_from(id).ok()?).map(ChatId),
         }
     }
 }
@@ -144,9 +166,9 @@ mod tests {
         fn assert_identity(x: u64) {
             use BareChatId::*;
 
-            assert_eq!(User(UserId(x)), User(UserId(x)).to_bot_api().to_bare());
-            assert_eq!(Group(x), Group(x).to_bot_api().to_bare());
-            assert_eq!(Channel(x), Channel(x).to_bot_api().to_bare());
+            assert_eq!(User(UserId(x)), User(UserId(x)).to_bot_api().unwrap().to_bare());
+            assert_eq!(Group(x), Group(x).to_bot_api().unwrap().to_bare());
+            assert_eq!(Channel(x), Channel(x).to_bot_api().unwrap().to_bare());
         }
 
         // Somewhat random numbers
@@ -241,7 +263,7 @@ mod tests {
         // representative ids of every class, not only `< 2^40`.
         for id in [5298363099, -1, -999_999_999_999, -1_000_000_000_000, -1_997_852_516_352] {
             let chat = ChatId(id);
-            assert_eq!(chat.to_bare().to_bot_api(), chat, "{id} must roundtrip");
+            assert_eq!(chat.to_bare().to_bot_api(), Some(chat), "{id} must roundtrip");
         }
     }
 }

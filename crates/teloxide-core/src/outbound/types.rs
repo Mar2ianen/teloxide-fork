@@ -120,7 +120,8 @@ impl WidgetDataEditPayload for crate::payloads::EditMessageWidgetDataInline {}
 /// separate identities and are accounted independently (spec §11.2).
 ///
 /// The representation is closed: identity is only created through
-/// [`OutboundChatKey::id`] and [`OutboundChatKey::username`], and the
+/// [`OutboundChatKey::id`], [`OutboundChatKey::user`], and
+/// [`OutboundChatKey::username`]. The
 /// username constructor canonicalizes, so `@Foo`, `foo` and `@FOO` always
 /// produce the same key — the invariant cannot be bypassed through a
 /// public API.
@@ -131,6 +132,8 @@ pub struct OutboundChatKey(OutboundChatKeyInner);
 pub(crate) enum OutboundChatKeyInner {
     /// A numeric chat identifier (the original signed `ChatId`).
     Id(i64),
+    /// An unsigned user identifier outside the signed chat domain.
+    WideUser(u64),
     /// A channel username addressed by `Recipient::ChannelUsername`,
     /// canonicalized to lower case without the leading `@`.
     Username(Arc<str>),
@@ -140,6 +143,15 @@ impl OutboundChatKey {
     /// A numeric chat identity (the original signed `ChatId`).
     pub const fn id(chat_id: i64) -> Self {
         Self(OutboundChatKeyInner::Id(chat_id))
+    }
+
+    /// A user identity. Representable users share the same scope as their
+    /// numeric chat ID; other user IDs keep a separate, exact identity.
+    pub fn user(user: crate::types::UserId) -> Self {
+        match crate::types::ChatId::try_from(user) {
+            Ok(chat) => Self::id(chat.0),
+            Err(_) => Self(OutboundChatKeyInner::WideUser(user.0)),
+        }
     }
 
     /// A channel-username identity. The username is canonicalized (single
@@ -161,7 +173,9 @@ impl OutboundChatKey {
             {
                 WindowChatKind::ChannelOrSupergroup
             }
-            OutboundChatKeyInner::Id(_) => WindowChatKind::NonChannel,
+            OutboundChatKeyInner::Id(_) | OutboundChatKeyInner::WideUser(_) => {
+                WindowChatKind::NonChannel
+            }
             OutboundChatKeyInner::Username(_) => WindowChatKind::ChannelOrSupergroup,
         }
     }

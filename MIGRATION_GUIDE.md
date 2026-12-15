@@ -10,6 +10,23 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — checked UserId conversion
+
+Replace `let chat: ChatId = user_id.into()` with
+`let chat = ChatId::try_from(user_id)?`. Instead of passing a `UserId`
+directly to a requester method that expects `Into<Recipient>`, pass
+`Recipient::try_from(user_id)?` (or the checked `ChatId`). Handle
+`UserIdOutOfChatRange` at the caller; do not cast or saturate the ID.
+Actual `ChatId` and channel username arguments are unchanged. A valid
+conversion preserves the exact integer, including the documented Bot API
+range, without rejecting future IDs that still fit a signed 64-bit integer.
+Requests whose payload field already takes `UserId` are unchanged. Their
+outbound scheduling retains a distinct identity even beyond `i64::MAX`.
+Native drafter backends must also be able to send a final message. Direct
+`NativeTextBackend::new` and `NativeRichBackend::new` callers now handle their
+`Result`; the already-fallible `TelegramDrafter` constructors report an
+unsupported target before any preview is sent.
+
 ### teloxide-core — external reply content
 
 `ExternalReplyInfo::kind` is now `Option<ExternalReplyInfoKind>`. Match

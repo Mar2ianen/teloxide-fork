@@ -31,7 +31,7 @@ pub(crate) fn chat_id_scope(chat_id: ChatId) -> OutboundScope {
 /// ...). Users get their own per-id scope, so per-user windows and
 /// penalties apply to exactly one user.
 pub(crate) fn user_id_scope(user_id: UserId) -> OutboundScope {
-    OutboundScope::Chat(OutboundChatKey::id(user_id.0 as i64))
+    OutboundScope::Chat(OutboundChatKey::user(user_id))
 }
 
 /// Scope of the draft-payload `chat_id: UserId` field (`send_message_draft`
@@ -117,6 +117,30 @@ mod tests {
         },
         types::EphemeralMessageParameters,
     };
+
+    #[test]
+    fn wide_user_scopes_do_not_alias_numeric_chats_or_usernames() {
+        use crate::outbound::WindowChatKind;
+
+        let edge = i64::MAX as u64;
+        for id in [0, 7, (1 << 52) - 1, edge] {
+            assert_eq!(
+                user_id_scope(UserId(id)),
+                chat_id_scope(ChatId::try_from(UserId(id)).unwrap())
+            );
+        }
+        let mut keys = std::collections::HashSet::new();
+        for id in [edge + 1, edge + 2, u64::MAX - 1, u64::MAX] {
+            let key = OutboundChatKey::user(UserId(id));
+            assert_eq!(key.window_chat_kind(), WindowChatKind::NonChannel);
+            assert!(keys.insert(key.clone()));
+            assert_ne!(key, OutboundChatKey::id(i64::MAX));
+            assert_ne!(key, OutboundChatKey::id(i64::MIN));
+            assert_ne!(key, OutboundChatKey::id(-1));
+            assert_ne!(key, OutboundChatKey::username(format!("user:{id}")));
+            assert_eq!(draft_chat_id_scope(&UserId(id)), OutboundScope::Chat(key));
+        }
+    }
 
     #[test]
     fn ephemeral_validation_and_scope_match_previous_rules() {

@@ -206,6 +206,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
+  out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
+
 - [**BC**] External replies without a recognized content field now decode.
   `ExternalReplyInfo::kind` is optional, and unrecognized top-level reply
   fields are preserved separately.

@@ -1304,7 +1304,7 @@ mod tests {
 
     #[test]
     fn ephemeral_text_edit_requires_text_or_rich_message() {
-        let empty = EditEphemeralMessageText::new(UserId(1), UserId(2), 3);
+        let empty = EditEphemeralMessageText::new(crate::types::ChatId(1), UserId(2), 3);
         assert!(matches!(
             Validate::validate(&empty),
             Err(RequestValidationError::InvalidValue {
@@ -1313,7 +1313,7 @@ mod tests {
             })
         ));
 
-        let rich_only = EditEphemeralMessageText::new(UserId(1), UserId(2), 3)
+        let rich_only = EditEphemeralMessageText::new(crate::types::ChatId(1), UserId(2), 3)
             .rich_message(InputRichMessage::html("<b>rich</b>"));
         assert_eq!(Validate::validate(&rich_only), Ok(()));
     }
@@ -1352,8 +1352,11 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_rich_payload_is_rejected_before_dispatch() {
-        let result =
-            Bot::new("token").send_rich_message(thinking_message()).chat_id(UserId(1)).send().await;
+        let result = Bot::new("token")
+            .send_rich_message(thinking_message())
+            .chat_id(crate::types::ChatId(1))
+            .send()
+            .await;
 
         assert!(matches!(
             result,
@@ -1634,7 +1637,7 @@ mod tests {
 
     #[test]
     fn inline_keyboard_styles_are_validated_before_dispatch() {
-        let mut payload = SendMessage::new("text").chat_id(UserId(1));
+        let mut payload = SendMessage::new("text").chat_id(crate::types::ChatId(1));
         payload.reply_markup =
             Some(ReplyMarkup::inline_kb([[
                 InlineKeyboardButton::callback("button", "callback").style("link")
@@ -1744,7 +1747,9 @@ mod tests {
     fn rich_payload_hooks_use_their_declared_contexts() {
         let thinking = thinking_message();
         assert!(matches!(
-            Payload::validate(&SendRichMessage::new(thinking.clone()).chat_id(UserId(1))),
+            Payload::validate(
+                &SendRichMessage::new(thinking.clone()).chat_id(crate::types::ChatId(1))
+            ),
             Err(RequestValidationError::UnsupportedInContext {
                 context: RichMessageContext::Send,
                 ..
@@ -1753,7 +1758,7 @@ mod tests {
         assert_eq!(Payload::validate(&SendRichMessageDraft::new(UserId(1), 1, thinking)), Ok(()));
         assert!(matches!(
             Payload::validate(&EditMessageText::rich(
-                UserId(1),
+                crate::types::ChatId(1),
                 crate::types::MessageId(1),
                 thinking_message(),
             )),

@@ -73,7 +73,18 @@ fn type_ir(ty: &Type) -> Result<Value, Diagnostic> {
             // prose. Both present violates the provider invariant
             // (const => default.is_none()) and fails closed.
             match (*const_value, *default) {
-                (Some(c), None) => Ok(json!({"kind": "bool", "const": c})),
+                // Only the `True` cell produces a const; anything
+                // else has no lowering (schema_from_ir maps only
+                // const:true) and must fail here, not at validation.
+                (Some(true), None) => Ok(json!({"kind": "bool", "const": true})),
+                (Some(c), None) => Err(Diagnostic::new(
+                    "E_BOOL_CONST_VALUE",
+                    String::new(),
+                    format!(
+                        "bool const {c} has no lowering; only const:true is produced by the True \
+                         type cell"
+                    ),
+                )),
                 (None, Some(d)) => Ok(json!({"kind": "bool", "default": d})),
                 (None, None) => Ok(json!({"kind": "bool"})),
                 (Some(c), Some(d)) => Err(Diagnostic::new(
@@ -351,6 +362,20 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
         }
     }
     if map.get("kind").and_then(Value::as_str) == Some("string") {
+        // Negative length bounds are diagnosed, not read as absent
+        // (as_u64 would silently turn them into None and diverge
+        // from tba-schema's i64 handling).
+        for key in ["min_len", "max_len"] {
+            if let Some(n) = map.get(key).and_then(Value::as_i64) {
+                if n < 0 {
+                    errors.push(Diagnostic::new(
+                        "E_RANGE_NEGATIVE",
+                        path,
+                        format!("string {key} {n} is negative"),
+                    ));
+                }
+            }
+        }
         let min_len = map.get("min_len").and_then(Value::as_u64);
         let max_len = map.get("max_len").and_then(Value::as_u64);
         if let (Some(min_len), Some(max_len)) = (min_len, max_len) {

@@ -122,6 +122,27 @@ fn unicode_ambiguous_length_is_not_out_of_range() {
 }
 
 #[test]
+fn bool_const_false_alone_is_rejected_by_validator() {
+    // Mirrors type_ir: only const:true has a lowering; const:false
+    // must not round-trip build -> validate -> schema_from_ir.
+    let (errors, _) = validate_ir(&ir_with_string_type(json!({
+        "kind": "bool", "const": false
+    })));
+    let codes: Vec<&str> = errors.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"E_BOOL_CONST_VALUE"), "codes: {codes:?}");
+}
+
+#[test]
+fn negative_length_bounds_are_diagnosed_not_ignored() {
+    let (errors, _) = validate_ir(&ir_with_string_type(json!({
+        "kind": "string", "const": "a", "default": null,
+        "min_len": -1, "max_len": null, "one_of": []
+    })));
+    let codes: Vec<&str> = errors.iter().map(|d| d.code).collect();
+    assert!(codes.contains(&"E_RANGE_NEGATIVE"), "codes: {codes:?}");
+}
+
+#[test]
 fn bool_node_with_both_const_and_default_is_rejected() {
     let (errors, _) = validate_ir(&ir_with_string_type(json!({
         "kind": "bool", "const": true, "default": false

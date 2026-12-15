@@ -285,5 +285,10 @@ async fn set_my_settings_true_literal_over_mock_transport() {
         bot.set_my_settings().supports_inline_queries(true)
     })
     .await;
-    assert!(result.is_err(), "false must not decode as True: {result:?}");
+    // The failure is a JSON decode error (`True` visitor rejects
+    // `false`), not a transport/API error envelope.
+    assert!(
+        matches!(result, Err(RequestError::InvalidJson { .. })),
+        "false must fail True decoding as InvalidJson: {result:?}"
+    );
 }

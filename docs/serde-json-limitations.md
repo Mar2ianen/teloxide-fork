@@ -18,12 +18,15 @@ user object keys, and are not a supported grammar for application code.
 The duplicate-key visitor builds JSON values directly from Serde's public
 visitor API so unknown content containing marker-like keys is not fed back
 through `serde_json::Value`'s private `RawValue` handling. Arbitrary-precision
-number reconstruction is delegated to `serde_json::Number`; this necessarily
-inherits its feature-dependent treatment of a singleton object matching the
-private `Number` representation. The implementation does not parse or
-hard-code private marker strings. If exact preservation of such an object is
-required, existing Serde/serde_json APIs do not provide a stable distinction
-from the arbitrary-precision number representation.
+number reconstruction is delegated to `serde_json::Number`. The current
+pinned JSON text reader delivers a genuine arbitrary-precision number through
+an owned string visit inside the number map. Textual object strings use
+borrowed or temporary string visits, including escaped strings and reader input.
+The duplicate-key buffer distinguishes those visits so literal singleton
+objects stay objects on that path. Other formats and Serde intermediates may
+present owned strings for both cases; this is not a general Serde guarantee.
+Already-normalized JSON values cannot recover the original token shape.
+The buffer does not parse or hard-code the private marker strings.
 
 `Update::id` requires a `u32`-compatible number and rejects ordinary JSON
 strings, floats, negative values, out-of-range integers, and objects matching
@@ -33,9 +36,9 @@ rejected in both the ordinary and `arbitrary_precision` configurations; the
 decoder does not parse or special-case private marker strings.
 
 The external-reply decoder also reads a top-level `message_id` as a typed
-identifier. Extra reply fields are separately preserved with public
-`serde_json::Value` semantics; a prior conversion to `Value` cannot recover
-the original shape of the identifier.
+identifier. Extra reply fields read from JSON text use the duplicate-key buffer, including
+the distinction above. A prior conversion to `Value` cannot recover the original
+shape of the identifier.
 
 This guarantee applies to the original JSON text, including polling responses.
 An already-normalized `serde_json::Value` cannot recover the original wire

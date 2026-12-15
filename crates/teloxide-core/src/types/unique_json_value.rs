@@ -114,7 +114,9 @@ impl<'de> Deserialize<'de> for UniqueJsonValue {
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor { human_readable: true }).map(Self)
+        deserializer
+            .deserialize_any(UniqueValueVisitor { human_readable: true, owned_string: None })
+            .map(Self)
     }
 }
 
@@ -127,15 +129,18 @@ impl<'de> Deserialize<'de> for UniqueBinaryJsonValue {
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor { human_readable: false }).map(Self)
+        deserializer
+            .deserialize_any(UniqueValueVisitor { human_readable: false, owned_string: None })
+            .map(Self)
     }
 }
 
-struct UniqueValueVisitor {
+struct UniqueValueVisitor<'a> {
     human_readable: bool,
+    owned_string: Option<&'a std::cell::Cell<bool>>,
 }
 
-impl<'de> Visitor<'de> for UniqueValueVisitor {
+impl<'de> Visitor<'de> for UniqueValueVisitor<'_> {
     type Value = Value;
 
     fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -177,6 +182,9 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     }
 
     fn visit_string<E>(self, value: String) -> Result<Self::Value, E> {
+        if let Some(owned) = self.owned_string {
+            owned.set(true);
+        }
         Ok(Value::String(value))
     }
 
@@ -188,7 +196,8 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     where
         D: Deserializer<'de>,
     {
-        UniqueValueSeed { human_readable: self.human_readable }.deserialize(deserializer)
+        UniqueValueSeed { human_readable: self.human_readable, owned_string: self.owned_string }
+            .deserialize(deserializer)
     }
 
     fn visit_unit<E>(self) -> Result<Self::Value, E> {
@@ -200,9 +209,10 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: SeqAccess<'de>,
     {
         let mut values = Vec::new();
-        while let Some(value) =
-            sequence.next_element_seed(UniqueValueSeed { human_readable: self.human_readable })?
-        {
+        while let Some(value) = sequence.next_element_seed(UniqueValueSeed {
+            human_readable: self.human_readable,
+            owned_string: None,
+        })? {
             values.push(value);
         }
         Ok(Value::Array(values))
@@ -213,21 +223,30 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
         A: MapAccess<'de>,
     {
         let mut values = serde_json::Map::new();
+        let first_owned = std::cell::Cell::new(false);
         while let Some(key) = object.next_key::<String>()? {
             if values.contains_key(&key) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }
-            let value =
-                object.next_value_seed(UniqueValueSeed { human_readable: self.human_readable })?;
+            let value = object.next_value_seed(UniqueValueSeed {
+                human_readable: self.human_readable,
+                owned_string: (self.human_readable && values.is_empty()).then_some(&first_owned),
+            })?;
             values.insert(key, value);
         }
 
-        // Delegate number reconstruction to serde_json instead of spelling
-        // or interpreting its private arbitrary-precision marker here.
-        if crate::types::message_policy::should_attempt_json_number_reconstruction(
-            self.human_readable,
-            values.len(),
-        ) {
+        // In the pinned serde_json's generic visitor, genuine AP numeric
+        // tokens expose an owned string while JSON text (including escaped
+        // and reader-backed strings) is delivered borrowed or via visit_str.
+        // This is a distinction at that decoder boundary, not a Serde-wide
+        // guarantee: an already owned Value may have lost token provenance.
+        // Delegate checking and reconstruction to serde_json as before.
+        if first_owned.get()
+            && crate::types::message_policy::should_attempt_json_number_reconstruction(
+                self.human_readable,
+                values.len(),
+            )
+        {
             if let Ok(number) = Number::deserialize(&values) {
                 return Ok(Value::Number(number));
             }
@@ -237,18 +256,22 @@ impl<'de> Visitor<'de> for UniqueValueVisitor {
     }
 }
 
-struct UniqueValueSeed {
+struct UniqueValueSeed<'a> {
     human_readable: bool,
+    owned_string: Option<&'a std::cell::Cell<bool>>,
 }
 
-impl<'de> DeserializeSeed<'de> for UniqueValueSeed {
+impl<'de> DeserializeSeed<'de> for UniqueValueSeed<'_> {
     type Value = Value;
 
     fn deserialize<D>(self, deserializer: D) -> Result<Self::Value, D::Error>
     where
         D: Deserializer<'de>,
     {
-        deserializer.deserialize_any(UniqueValueVisitor { human_readable: self.human_readable })
+        deserializer.deserialize_any(UniqueValueVisitor {
+            human_readable: self.human_readable,
+            owned_string: self.owned_string,
+        })
     }
 }
 
@@ -301,11 +324,26 @@ mod tests {
             assert_eq!(serde_json::from_str::<UniqueJsonValue>(wire).unwrap().0, expected);
         }
 
-        let singleton = r#"{"$serde_json::private::Number":"123.5"}"#;
-        assert_eq!(
-            serde_json::from_str::<UniqueJsonValue>(singleton).unwrap().0,
-            serde_json::from_str::<Value>(singleton).unwrap()
+        let expected = Value::Object(
+            [("$serde_json::private::Number".to_owned(), Value::String("123.5".to_owned()))]
+                .into_iter()
+                .collect(),
         );
+        for wire in [
+            r#"{"$serde_json::private::Number":"123.5"}"#,
+            r#"{"$serde_json::private::Number":"\u003123.5"}"#,
+            r#"{"\u0024serde_json::private::Number":"123.5"}"#,
+        ] {
+            assert_eq!(serde_json::from_str::<UniqueJsonValue>(wire).unwrap().0, expected);
+            assert_eq!(
+                serde_json::from_slice::<UniqueJsonValue>(wire.as_bytes()).unwrap().0,
+                expected
+            );
+            assert_eq!(
+                serde_json::from_reader::<_, UniqueJsonValue>(wire.as_bytes()).unwrap().0,
+                expected
+            );
+        }
     }
 
     #[test]

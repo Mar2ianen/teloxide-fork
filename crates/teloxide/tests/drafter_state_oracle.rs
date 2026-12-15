@@ -734,9 +734,11 @@ fn check(trace: &Trace) -> Result<(), String> {
 
     // I5b: observer/journal terminal bijection — every successful
     // Commit/Finish journal entry must be reported exactly once as
-    // SegmentCommit/FinalSuccess, and vice versa. Reported after I5a
-    // so a terminal event after Abort is named as the ordering
-    // violation it is, not merely a count mismatch.
+    // SegmentCommit/FinalSuccess, and vice versa, and likewise every
+    // journal Abort must be reported exactly once as an observer Abort
+    // (1 for Abort/Stopped shapes, 0 for CommitFinish/FinishOnly).
+    // Reported after I5a so a terminal event after Abort is named as
+    // the ordering violation it is, not merely a count mismatch.
     let observer_commits =
         trace.events.iter().filter(|e| e.kind == DrafterEventKind::SegmentCommit).count();
     if observer_commits != commits {
@@ -749,6 +751,12 @@ fn check(trace: &Trace) -> Result<(), String> {
     if observer_finishes != finishes {
         return Err(format!(
             "observer FinalSuccess count {observer_finishes} != journal Finish count {finishes}"
+        ));
+    }
+    let observer_aborts = trace.events.iter().filter(|e| e.kind == DrafterEventKind::Abort).count();
+    if observer_aborts != aborts {
+        return Err(format!(
+            "observer Abort count {observer_aborts} != journal Abort count {aborts}"
         ));
     }
 
@@ -1825,6 +1833,23 @@ fn oracle_checker_rejects_synthetic_terminal_holes() {
         allow_no_preview_success: false,
     };
     check(&abort_trace()).expect("synthetic abort base (WorkerStop after Abort) must pass");
+
+    // Hole 2c: observer Abort count must biject with journal Abort
+    // count (1 here). Zero observer Aborts (unreported abort) and two
+    // observer Aborts (duplicated report) are both rejected; the
+    // unmutated bases above (Abort with one, CommitFinish with zero)
+    // still pass, so the rejection is not vacuous.
+    let mut trace = abort_trace();
+    trace.events.retain(|e| e.kind != DrafterEventKind::Abort);
+    let err = check(&trace).expect_err("unreported Abort must be rejected");
+    assert!(err.contains("observer Abort count"), "expected Abort bijection failure, got: {err}");
+
+    let mut trace = abort_trace();
+    let abort_pos = trace.events.iter().position(|e| e.kind == DrafterEventKind::Abort).unwrap();
+    trace.events.insert(abort_pos + 1, synthetic_event(DrafterEventKind::Abort, None));
+    let err = check(&trace).expect_err("duplicated observer Abort must be rejected");
+    assert!(err.contains("observer Abort count"), "expected Abort bijection failure, got: {err}");
+
     for kind in [
         DrafterEventKind::FinalSuccess,
         DrafterEventKind::SegmentCommit,

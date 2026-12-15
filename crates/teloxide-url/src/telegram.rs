@@ -2,7 +2,7 @@
 //!
 //! Rules follow pinned TDLib `LinkManager` (`td/telegram/LinkManager.cpp` /
 //! `misc.cpp` at `f10611ee1f03f91ddae8185483a1ccfd3d664668`) and
-//! https://core.telegram.org/api/links: fragment truncation, userinfo and
+//! <https://core.telegram.org/api/links>: fragment truncation, userinfo and
 //! non-default port rejection, `t.me` subdomain normalization preserving
 //! path/query, `/s/` preview-prefix stripping, configured `me_url_prefix`
 //! hosts, and the `tg://` route table. See `SPEC.md` at the crate root for

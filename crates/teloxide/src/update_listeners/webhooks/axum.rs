@@ -147,8 +147,15 @@ where
     R: Requester + Send + 'static,
     <R as Requester>::DeleteWebhook: Send,
 {
+    // The high-level `axum()` path keeps the plain receiver stream:
+    // its EOF is produced by the spawned server's graceful shutdown
+    // (after the delete-webhook future), which existing lifecycle
+    // tests pin. Stop-aware termination is for the caller-served
+    // routers (`axum_no_setup` / `axum_to_router` without graceful
+    // shutdown wiring), where nothing else would ever close the
+    // sender and Dispatcher shutdown would hang (hunt candidate 1).
     let (mut update_listener, stop_flag, app) =
-        axum_to_router_with_queue_capacity(bot, options, capacity).await?;
+        axum_to_router_inner(bot, options, capacity, false).await?;
     let stop_token = update_listener.stop_token();
     let drop_stop_token = stop_token.clone();
 
@@ -236,8 +243,24 @@ where
 /// `1..=tokio::sync::Semaphore::MAX_PERMITS`.
 pub async fn axum_to_router_with_queue_capacity<R>(
     bot: R,
+    options: Options,
+    capacity: usize,
+) -> Result<
+    (impl UpdateListener<Err = Infallible>, impl Future<Output = ()> + Send, axum::Router),
+    R::Err,
+>
+where
+    R: Requester + Send,
+    <R as Requester>::DeleteWebhook: Send,
+{
+    axum_to_router_inner(bot, options, capacity, true).await
+}
+
+async fn axum_to_router_inner<R>(
+    bot: R,
     mut options: Options,
     capacity: usize,
+    terminate_on_stop: bool,
 ) -> Result<
     (impl UpdateListener<Err = Infallible>, impl Future<Output = ()> + Send, axum::Router),
     R::Err,
@@ -252,7 +275,7 @@ where
     validate_queue_capacity(capacity);
     setup_webhook(&bot, &mut options).await?;
 
-    let (listener, stop_flag, router) = axum_no_setup_with_queue_capacity(options, capacity);
+    let (listener, stop_flag, router) = axum_no_setup_inner(options, capacity, terminate_on_stop);
 
     let stop_flag = stop_flag.then(move |()| async move {
         // This assignment is needed to not require `R: Sync` since without it `&bot`
@@ -346,6 +369,14 @@ pub fn axum_no_setup_with_queue_capacity(
     options: Options,
     capacity: usize,
 ) -> (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router) {
+    axum_no_setup_inner(options, capacity, true)
+}
+
+fn axum_no_setup_inner(
+    options: Options,
+    capacity: usize,
+    terminate_on_stop: bool,
+) -> (impl UpdateListener<Err = Infallible>, impl Future<Output = ()>, axum::Router) {
     use crate::{
         stop::{mk_stop_token, StopToken},
         update_listeners::{webhooks::tuple_first_mut, StatefulListener},
@@ -422,16 +453,25 @@ pub fn axum_no_setup_with_queue_capacity(
 
     let (stop_token, stop_flag) = mk_stop_token();
 
+    let closable_tx = ClosableSender::new(tx);
     let app = axum::Router::new()
         .route(&options.path, post(telegram_request))
         .layer(TraceLayer::new_for_http())
         .with_state(WebhookState {
-            tx: ClosableSender::new(tx),
+            tx: closable_tx.clone(),
             flag: stop_flag.clone(),
             secret: options.secret_token,
         });
 
-    let stream = ReceiverStream::new(rx);
+    let stream = if terminate_on_stop {
+        WebhookStream::StopAware(StopAwareReceiverStream {
+            inner: ReceiverStream::new(rx),
+            flag: stop_flag.clone(),
+            sender: closable_tx,
+        })
+    } else {
+        WebhookStream::Plain(ReceiverStream::new(rx))
+    };
 
     // FIXME: this should support `hint_allowed_updates()`
     let listener = StatefulListener::new(
@@ -505,6 +545,68 @@ impl<T> ClosableSender<T> {
 
     fn close(&mut self) {
         self.origin.write().unwrap().take();
+    }
+}
+
+/// Update stream for caller-served routers (`axum_no_setup` /
+/// `axum_to_router`): when the stop token fires, the stream closes
+/// the sender side (mirroring the handler's post-stop close) and
+/// drains already-buffered updates before returning `None`, so
+/// Dispatcher shutdown completes without requiring a further POST
+/// to trigger the close (hunt candidate 1). The high-level `axum()`
+/// path uses the plain variant, whose EOF still comes from the
+/// spawned server's graceful shutdown (after delete-webhook).
+enum WebhookStream {
+    Plain(tokio_stream::wrappers::ReceiverStream<Result<Update, Infallible>>),
+    StopAware(StopAwareReceiverStream),
+}
+
+struct StopAwareReceiverStream {
+    inner: tokio_stream::wrappers::ReceiverStream<Result<Update, Infallible>>,
+    flag: StopFlag,
+    sender: ClosableSender<Result<Update, Infallible>>,
+}
+
+impl futures::Stream for WebhookStream {
+    type Item = Result<Update, Infallible>;
+
+    fn poll_next(
+        self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        match self.get_mut() {
+            WebhookStream::Plain(inner) => std::pin::Pin::new(inner).poll_next(cx),
+            WebhookStream::StopAware(inner) => std::pin::Pin::new(inner).poll_next(cx),
+        }
+    }
+}
+
+impl futures::Stream for StopAwareReceiverStream {
+    type Item = Result<Update, Infallible>;
+
+    fn poll_next(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<Self::Item>> {
+        let this = self.as_mut().get_mut();
+        if this.flag.is_stopped() {
+            this.sender.close();
+            return std::pin::Pin::new(&mut this.inner).poll_next(cx);
+        }
+        match std::pin::Pin::new(&mut this.inner).poll_next(cx) {
+            std::task::Poll::Ready(item) => std::task::Poll::Ready(item),
+            std::task::Poll::Pending => {
+                match std::pin::Pin::new(&mut this.flag).poll(cx) {
+                    // Stop fired while parking: close and drain in the
+                    // same poll so the stop wakeup is never lost.
+                    std::task::Poll::Ready(()) => {
+                        this.sender.close();
+                        std::pin::Pin::new(&mut this.inner).poll_next(cx)
+                    }
+                    std::task::Poll::Pending => std::task::Poll::Pending,
+                }
+            }
+        }
     }
 }
 

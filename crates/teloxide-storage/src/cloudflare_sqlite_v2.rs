@@ -115,9 +115,17 @@ fn all_capabilities() -> Capabilities {
 /// replay against SQLite only at commit, in order, with conditional
 /// outcomes re-verified (a mismatch fails the commit with
 /// [`StorageError::VersionConflict`]). Rollback and drop discard the buffer
-/// with no database effects at all. Because replay is a sequence of
-/// statements rather than one engine transaction, an object crash in the
-/// middle of commit replay can leave a prefix of the writes applied; the
+/// with no database effects at all. Replay failure is not atomic either:
+/// on **any** commit-replay failure — a conditional mismatch
+/// (`VersionConflict`) or a backend error part-way through replay — the
+/// operations already replayed persist; there is no compensating
+/// rollback of that prefix. This differs from the in-memory and SQLite
+/// backends, where a commit conflict applies nothing. The
+/// `transactions: true` capability therefore claims only this buffered,
+/// non-atomic replay semantics, not engine-transaction atomicity or
+/// all-or-nothing commit. Because replay is a sequence of statements
+/// rather than one engine transaction, an object crash in the middle of
+/// commit replay likewise can leave a prefix of the writes applied; the
 /// single-threaded input gate serializes handlers, so no other handler can
 /// interleave between `begin` and `commit` within one handler execution.
 ///
@@ -639,6 +647,29 @@ impl Transaction for DurableObjectTx {
                         }
                     }
                     TxOp::LeaseAcquire { key, now_ms, deadline_ms, fencing } => {
+                        // Pre-check before the acquire statement, race-free
+                        // because this loop has no awaits and the DO input
+                        // gate serializes handlers, so the read and the
+                        // statement are atomic w.r.t. other handlers here.
+                        // The acquire was recorded against an absent row
+                        // (`fencing == 1`) or an expired row (`deadline_ms`
+                        // <= recorded `now_ms`) with fencing `fencing - 1`;
+                        // earlier replayed ops on this key preserve that
+                        // expectation, so require exactly that of the DB
+                        // row. On mismatch fail WITHOUT applying: the bare
+                        // statement would consume the intervening lease
+                        // (bumped fencing, new deadline) before the
+                        // mismatch was noticed.
+                        let eligible = match lease_row(sql, key)? {
+                            None => *fencing == 1,
+                            Some(current) => {
+                                Some(current.fencing) == fencing.checked_sub(1)
+                                    && current.deadline_ms <= *now_ms
+                            }
+                        };
+                        if !eligible {
+                            return Err(StorageError::VersionConflict);
+                        }
                         if lease_acquire_at(sql, key, *now_ms, *deadline_ms)? != Some(*fencing) {
                             return Err(StorageError::VersionConflict);
                         }

@@ -242,6 +242,7 @@ pub fn literal(object: &str, field: &crate::Field) -> Option<Literal> {
         field.description.as_str(),
     ) {
         ("BotFullInfo", "is_bot", Type::Bool { .. }, "Always True") => Some(Literal::Bool(true)),
+        (_, _, Type::Bool { const_value: Some(value), .. }, _) => Some(Literal::Bool(*value)),
         (
             "InaccessibleMessage",
             "date",

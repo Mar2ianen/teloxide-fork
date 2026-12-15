@@ -81,6 +81,8 @@ enum Kind {
         const_value: Option<String>,
     },
     Bool {
+        #[serde(rename = "const", skip_serializing_if = "Option::is_none")]
+        const_value: Option<bool>,
         #[serde(skip_serializing_if = "Option::is_none")]
         default: Option<bool>,
     },
@@ -129,7 +131,7 @@ impl From<crate::Type> for KindWrapper {
                 enumeration: one_of,
                 const_value,
             },
-            Type::Bool { default } => Kind::Bool { default },
+            Type::Bool { const_value, default } => Kind::Bool { const_value, default },
             Type::Float => Kind::Float,
             Type::Or(types) => Kind::AnyOf {
                 any_of: types.into_iter().map(KindWrapper::from).collect(),

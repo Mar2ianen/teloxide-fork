@@ -3,8 +3,11 @@
 `provider/` in this directory is a byte copy of
 `research/dom-provider/provider/` at
 [Mar2ianen/tba-schema](https://github.com/Mar2ianen/tba-schema)
-`feat/cpp-provider@a1e776c1953def6c9c133ea3cc270a2699b8a252`
-(synced 2026-12-15; `src/` plus `Cargo.toml`/`Cargo.lock`).
+`feat/codegen-strict-ir-envelope@03477de92df1297c9a25dac544feccc6d50682b6`
+(synced 2026-12-15; `src/` plus `Cargo.toml`/`Cargo.lock` and the
+`bool_const_default`/`split_text_nodes` tests). The provider type now
+separates bool const from default (`Type::Bool { const_value, default }`);
+the previous sync point was `feat/cpp-provider@a1e776c`.
 
 Previous snapshot: `fix/dom-heading-whitespace@09f643c1b655b458aa41efe49843263a2f2e7d22`
 (provider Git tree `c5f6fe667b46aa4c1598a609ccbbf1e225d17274`),
@@ -33,14 +36,21 @@ snapshot: `ir-builder check` builds the IR twice byte-identically and
 passes validation and lowering spot-checks; the regenerated golden
 (`expected-ir.json`, copied byte-identically to
 `crates/teloxide-core/src/codegen/bot_api_ir.json`) has SHA-256
-`8489505c7d02e04b86092b1e87e2ccd849e3bed5d1cd2a0cee8b952d49c95fb8`.
-Semantic delta vs the previous golden: string `const` discriminators
-now carried as `const` instead of `default` (184 fields, values
-unchanged), integer/string bounds and `one_of` sets extracted in
-places the old provider missed, `RichText` union gains its `String`
-and `Array<RichText>` elements, and `MultipartReference` rules move
-with the synced `field_rules`. Bool nodes are unchanged
-(`const: true` still separates `True` cells from prose defaults).
+`30d052307b46c0056b4ceaa55d59c473d6a2d8ec21b0d5e1d747d05e5e339609`.
+Semantic delta vs the `fix/dom-heading-whitespace` golden: string
+`const` discriminators now carried as `const` instead of `default`
+(184 fields, values unchanged), integer/string bounds and `one_of`
+sets extracted in places the old provider missed, `RichText` union
+gains its `String` and `Array<RichText>` elements, and
+`MultipartReference` rules move with the synced `field_rules`.
+Delta vs the intermediate `a1e776c` sync (golden `8489505c…`): bool
+nodes are consumed from the provider's separate const/default slots
+(no prose re-parsing in ir-builder), which removes two incorrect
+unconditional defaults the old prose-substring rule produced —
+`sendPoll.allows_revoting` and
+`promoteChatMember.can_restrict_members` are *conditional* defaults
+(provider diagnostic `unresolved-conditional`), so they now carry
+no structured default. All other 597 bool nodes are unchanged.
 All 26 teloxide-core codegen tests pass on the regenerated IR with
 no generated-file churn, so the public Rust API is unchanged by the
 source switch.

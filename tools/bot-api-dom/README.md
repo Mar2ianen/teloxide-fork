@@ -15,8 +15,8 @@ those are teloxide-mirror debt, listed in
 - `provider/` — pinned snapshot of the first-party Rust DOM provider
   (html5ever DOM adapter + extractor/parser/semantics). Source of truth is
   [Mar2ianen/tba-schema](https://github.com/Mar2ianen/tba-schema) branch
-  `feat/cpp-provider`, commit
-  `a1e776c1953def6c9c133ea3cc270a2699b8a252` (synced 2026-12-15), directory
+  `feat/codegen-strict-ir-envelope`, commit
+  `03477de92df1297c9a25dac544feccc6d50682b6` (synced 2026-12-15), directory
   `research/dom-provider/provider/`. See `PROVENANCE.md` in this directory
   for provenance and reconstruction history. This is a research snapshot;
   P0-07 in tba-schema is still open and no production-parser approval is
@@ -56,17 +56,17 @@ cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
 
 ## Bool representation (B012)
 
-The provider merges a `True` type cell and a prose default into one
-`Bool { default }`. The IR separates them: a `True` cell becomes
+The provider carries the two facts in separate slots
+(`Bool { const_value, default }`): a `True` type cell becomes
 `{"kind":"bool","const":true}` (presence stays in `required`), a prose
-default becomes `"default"`. The synced provider now extracts prose
-defaults itself, so equal marker/prose signals are a prose default
-and only mismatched signals are an error (`E_BOOL_AMBIGUOUS`).
+default becomes `"default"`, and a bool node carrying both slots is
+an error (`E_BOOL_AMBIGUOUS`). The IR builder consumes the slots
+directly and never re-parses prose to reconstruct provenance.
 Trailing `…, defaults to X` clauses (e.g. `sendPoll.is_anonymous`,
-`sendPoll.allows_multiple_answers`, `sendPoll.allows_revoting`,
-`promoteChatMember.can_restrict_members`) are extracted by the
-provider and land as `"default"`; the IR builder's prose rule remains
-as a fallback for clauses the provider still misses. See
+`sendPoll.allows_multiple_answers`) are extracted by the provider and
+land as `"default"`; clauses that are conditional
+(`sendPoll.allows_revoting`, `promoteChatMember.can_restrict_members`)
+carry no structured default. See
 `Bool`-representation notes in `ir-builder/src/lib.rs` and
 `COMPLETENESS.md`.
 

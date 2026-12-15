@@ -319,6 +319,14 @@ pub enum Type {
         const_value: Option<String>,
     },
     Bool {
+        /// Literal value from a `True` type cell: when present (and
+        /// the field is present) the value is exactly this. Distinct
+        /// from `default`, which only fills absence. Invariant:
+        /// `const_value.is_some()` implies `default.is_none()` —
+        /// prose defaults conflicting/agreeing with a const are
+        /// diagnosed/dropped at facts-application time, never merged
+        /// into the const slot.
+        const_value: Option<bool>,
         default: Option<bool>,
     },
     Float,
@@ -1427,6 +1435,37 @@ fn extract_clause_facts(
 
 
 
+/// Combine a bool type's const/default slots with a prose default
+/// extracted from the description. A `True`-cell const is never
+/// overwritten by prose: a conflicting prose default is diagnosed
+/// (`conflicting-const`) and dropped keeping the const; an agreeing
+/// prose default is redundant and dropped keeping the const. This
+/// replaces the old `parsed.or(default)` merge, which destroyed the
+/// const marker before any downstream check could see it.
+fn bool_with_prose_default(
+    const_value: Option<bool>,
+    default: Option<bool>,
+    parsed: Option<bool>,
+    diagnostics: &mut Vec<SemanticDiagnostic>,
+) -> Type {
+    match (const_value, parsed) {
+        (Some(c), Some(p)) if p != c => {
+            diagnostics.push(SemanticDiagnostic {
+                kind: "conflicting-const",
+                field: String::new(),
+                owner: String::new(),
+                message: format!(
+                    "bool const {c} conflicts with prose default {p}; keeping const"
+                ),
+            });
+            Type::Bool { const_value: Some(c), default: None }
+        }
+        (Some(c), _) => Type::Bool { const_value: Some(c), default: None },
+        (None, Some(p)) => Type::Bool { const_value: None, default: Some(p) },
+        (None, None) => Type::Bool { const_value: None, default },
+    }
+}
+
 fn apply_facts_to_type(
     ty: Type,
     facts: &ClauseFacts,
@@ -1534,13 +1573,13 @@ fn apply_facts_to_type(
                 consumed,
             )
         }
-        Type::Bool { default } => {
+        Type::Bool { const_value, default } => {
             let parsed = facts
                 .default
                 .as_deref()
                 .and_then(|d| d.to_lowercase().parse().ok());
             (
-                Type::Bool { default: parsed.or(default) },
+                bool_with_prose_default(const_value, default, parsed, diagnostics),
                 parsed.is_some()
                     && min.is_none()
                     && max.is_none()
@@ -1751,9 +1790,10 @@ impl Type {
                 one_of: vec![],
                 const_value: None,
             },
-            "Boolean" => Self::Bool { default: None },
+            "Boolean" => Self::Bool { const_value: None, default: None },
             "True" => Self::Bool {
-                default: Some(true),
+                const_value: Some(true),
+                default: None,
             },
             "Float" | "Float number" => Self::Float,
             _ => {
@@ -1978,6 +2018,7 @@ impl Type {
                 }
             }
             Type::Bool {
+                const_value: type_const,
                 default: type_default,
             } => {
                 if min.is_some() || max.is_some() {
@@ -1990,13 +2031,11 @@ impl Type {
                                 .to_string(),
                     });
                 }
-                Type::Bool {
-                    default: facts
-                        .default
-                        .as_deref()
-                        .and_then(|d| d.to_lowercase().parse().ok())
-                        .or(type_default),
-                }
+                let parsed = facts
+                    .default
+                    .as_deref()
+                    .and_then(|d| d.to_lowercase().parse().ok());
+                bool_with_prose_default(type_const, type_default, parsed, &mut diagnostics)
             }
             Type::String {
                 default: type_default,
@@ -2435,6 +2474,83 @@ mod tests {
                 }
             ])
         )
+    }
+
+    #[test]
+    fn bool_const_and_default_stay_separate() {
+        // True cell, no prose: const only.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(Some(true), None, None, &mut diags),
+            Type::Bool { const_value: Some(true), default: None }
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // True cell + agreeing prose default: const is not lost.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(Some(true), None, Some(true), &mut diags),
+            Type::Bool { const_value: Some(true), default: None }
+        );
+        assert!(diags.is_empty(), "agreeing prose must not diagnose: {diags:?}");
+        // True cell + conflicting prose default: diagnosed, const kept.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(Some(true), None, Some(false), &mut diags),
+            Type::Bool { const_value: Some(true), default: None }
+        );
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].kind, "conflicting-const");
+        assert!(
+            diags[0].message.contains("conflicts with prose default false"),
+            "{diags:?}"
+        );
+        // Boolean cell (no const) + prose default: default only.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(None, None, Some(true), &mut diags),
+            Type::Bool { const_value: None, default: Some(true) }
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+        // Boolean cell, no prose default anywhere: both stay empty.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(None, None, None, &mut diags),
+            Type::Bool { const_value: None, default: None }
+        );
+        assert!(diags.is_empty(), "{diags:?}");
+    }
+
+    #[test]
+    fn bool_type_cells_keep_const_separate_from_default() {
+        assert_eq!(
+            Type::new("True"),
+            Type::Bool { const_value: Some(true), default: None }
+        );
+        assert_eq!(
+            Type::new("Boolean"),
+            Type::Bool { const_value: None, default: None }
+        );
+        // Nested bool const survives Array/Or cell construction.
+        assert_eq!(
+            Type::new("Array of True"),
+            Type::Array(Box::new(Type::Bool {
+                const_value: Some(true),
+                default: None
+            }))
+        );
+        assert_eq!(
+            Type::new("True or String"),
+            Type::Or(vec![
+                Type::Bool { const_value: Some(true), default: None },
+                Type::String {
+                    default: None,
+                    min_len: None,
+                    max_len: None,
+                    one_of: vec![],
+                    const_value: None,
+                }
+            ])
+        );
     }
 
     #[test]

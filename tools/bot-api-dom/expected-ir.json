@@ -6732,7 +6732,6 @@
           "name": "allows_revoting",
           "required": false,
           "type": {
-            "default": false,
             "kind": "bool",
             "rules": []
           }
@@ -8447,7 +8446,6 @@
           "name": "can_restrict_members",
           "required": false,
           "type": {
-            "default": true,
             "kind": "bool",
             "rules": []
           }
@@ -57548,7 +57546,7 @@
   "source": {
     "api_version": "10.5.0",
     "html_sha256": "2d8be93c21e827d3c9fba747a31f50ed83587a452ede07172f6a25321552bcb1",
-    "provider_ref": "Mar2ianen/tba-schema feat/cpp-provider@a1e776c1953def6c9c133ea3cc270a2699b8a252",
+    "provider_ref": "Mar2ianen/tba-schema feat/codegen-strict-ir-envelope@03477de92df1297c9a25dac544feccc6d50682b6",
     "recent_changes": {
       "day": 22,
       "month": 11,

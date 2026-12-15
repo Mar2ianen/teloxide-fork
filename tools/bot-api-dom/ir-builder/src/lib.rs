@@ -1,13 +1,12 @@
 //! Neutral IR over the pinned DOM provider (`tba-parser`).
 //!
-//! The provider's `Type::Bool { default: Some(true) }` conflates two
-//! different documented facts: an HTTP-wire type cell of exactly `True`
-//! (the field, when present, is always `true`) and a `Boolean` field whose
-//! prose says it defaults to a value. The IR keeps them apart per B012
-//! (tba-schema `docs/p0-07-decision-draft.ru.md`): a `True` cell becomes
-//! `{"kind":"bool","const":true}` with `required` carried separately, and
-//! only a prose default becomes `"default"`. The one ambiguous combination
-//! (both signals claim the same boolean) is a hard error, never a guess.
+//! The provider carries the two bool facts in separate slots
+//! (`Type::Bool { const_value, default }`, B012): a `True` type cell
+//! becomes `{"kind":"bool","const":true}` with `required` carried
+//! separately, and only a prose default becomes `"default"`. The IR
+//! builder consumes those slots directly — it never reconstructs a
+//! fact's provenance by re-parsing description prose. A bool node
+//! carrying both slots is a hard error (`E_BOOL_AMBIGUOUS`).
 //!
 //! The IR is provider-neutral JSON: no Teloxide type names, no Rust shapes.
 //! Provider-derived prose heuristics (`field_rules`) are carried as named
@@ -27,7 +26,7 @@ pub const PINNED_HTML_SHA256: &str =
 
 /// tba-schema branch/commit carrying the pinned provider snapshot.
 pub const PROVIDER_REF: &str =
-    "Mar2ianen/tba-schema feat/cpp-provider@a1e776c1953def6c9c133ea3cc270a2699b8a252";
+    "Mar2ianen/tba-schema feat/codegen-strict-ir-envelope@03477de92df1297c9a25dac544feccc6d50682b6";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -52,18 +51,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn description_mentions_default(description: &str) -> Option<bool> {
-    let lower = description.to_ascii_lowercase();
-    if lower.contains("defaults to true") {
-        Some(true)
-    } else if lower.contains("defaults to false") {
-        Some(false)
-    } else {
-        None
-    }
-}
-
-fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagnostic> {
+fn type_ir(ty: &Type) -> Result<Value, Diagnostic> {
     match ty {
         Type::Integer { default, min, max, one_of } => Ok(json!({
             "kind": "integer",
@@ -80,55 +68,32 @@ fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagn
             "one_of": one_of,
             "const": const_value,
         })),
-        Type::Bool { default } => {
-            // At top level the provider merges a prose default with the
-            // `True`-cell marker into the same `default` slot. The
-            // synced provider now extracts prose defaults itself
-            // (`apply_facts_to_type`), so a present prose claim in the
-            // description explains a `Some` value: equal marker and
-            // prose signals are a prose default, not a literal.
-            // Only a `Some(true)` with no prose claim is a `True`
-            // type cell. Mismatched signals still fail closed.
-            let prose_default =
-                if top_level { description_mentions_default(description) } else { None };
-            match (*default, prose_default) {
-                (Some(true), None) => Ok(json!({"kind": "bool", "const": true})),
-                // `Some(false)` can never come from a `True` type cell; it is
-                // always the provider's prose-default extraction.
-                (Some(false), None) | (Some(false), Some(false)) => {
-                    Ok(json!({"kind": "bool", "default": false}))
-                }
-                (Some(value), Some(prose)) if value == prose => {
-                    Ok(json!({"kind": "bool", "default": value}))
-                }
-                (Some(value), Some(prose)) => Err(Diagnostic::new(
+        Type::Bool { const_value, default } => {
+            // Slots are consumed directly, never reconstructed from
+            // prose. Both present violates the provider invariant
+            // (const => default.is_none()) and fails closed.
+            match (*const_value, *default) {
+                (Some(c), None) => Ok(json!({"kind": "bool", "const": c})),
+                (None, Some(d)) => Ok(json!({"kind": "bool", "default": d})),
+                (None, None) => Ok(json!({"kind": "bool"})),
+                (Some(c), Some(d)) => Err(Diagnostic::new(
                     "E_BOOL_AMBIGUOUS",
                     String::new(),
                     format!(
-                        "bool carries both a {value} marker and a prose default of {prose}; \
-                         cannot tell a literal from a default"
+                        "bool carries both const {c} and default {d}; a literal and a prose \
+                         default cannot be merged"
                     ),
                 )),
-                // The provider's sentence patterns miss trailing
-                // "…, defaults to X" clauses (sendPoll.is_anonymous and
-                // friends). The description reaching the IR is already
-                // provider-extracted text; applying this one narrow prose
-                // rule to it is explicit and enumerated in COMPLETENESS.md.
-                (None, Some(prose)) => Ok(json!({"kind": "bool", "default": prose})),
-                (None, None) => Ok(json!({"kind": "bool"})),
             }
         }
         Type::Float => Ok(json!({"kind": "float"})),
         Type::Or(types) => {
-            let items = types
-                .iter()
-                .map(|t| type_ir(t, description, false))
-                .collect::<Result<Vec<_>, _>>()?;
+            let items = types.iter().map(|t| type_ir(t)).collect::<Result<Vec<_>, _>>()?;
             Ok(json!({"kind": "or", "items": items}))
         }
         Type::Array(inner) => Ok(json!({
             "kind": "array",
-            "items": type_ir(inner, description, false)?,
+            "items": type_ir(inner)?,
         })),
         Type::Object(name) => Ok(json!({"kind": "reference", "name": name})),
     }
@@ -146,7 +111,7 @@ fn field_ir(
     description_md: &str,
     links: &[(String, String)],
 ) -> Result<Value, Diagnostic> {
-    let mut ty = type_ir(kind, description, true).map_err(|mut d| {
+    let mut ty = type_ir(kind).map_err(|mut d| {
         if d.path.is_empty() {
             d.path = format!("/{name}");
         }
@@ -199,7 +164,7 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             ObjectData::Elements(items) => {
                 let mut out = Vec::new();
                 for item in items {
-                    out.push(type_ir(item, "", false)?);
+                    out.push(type_ir(item)?);
                 }
                 ("elements", Vec::new(), out)
             }
@@ -241,13 +206,12 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
                 })?,
             );
         }
-        let return_type =
-            type_ir(&method.return_type, &method.description, true).map_err(|mut d| {
-                if d.path.is_empty() {
-                    d.path = format!("/methods/{}/return_type", method.name);
-                }
-                d
-            })?;
+        let return_type = type_ir(&method.return_type).map_err(|mut d| {
+            if d.path.is_empty() {
+                d.path = format!("/methods/{}/return_type", method.name);
+            }
+            d
+        })?;
         methods.push(json!({
             "name": method.name,
             "description": method.description,
@@ -323,6 +287,18 @@ fn collect_refs(ty: &Value, path: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
+/// True only when `s` is outside the length bounds under *every*
+/// candidate unit (Unicode scalars, UTF-16 code units, UTF-8 bytes).
+/// Identical semantics to tba-schema's `string_len_definitely_outside`
+/// (`src/contract.rs`): the IR does not pin the unit of
+/// `min_len`/`max_len`, the three measures disagree on non-ASCII text
+/// (e.g. U+1F600 measures 1/2/4), and a narrow interval between
+/// measures (e.g. `min_len == max_len == 3` above) fits no unit.
+fn string_len_definitely_outside(s: &str, min_len: Option<u64>, max_len: Option<u64>) -> bool {
+    let measures = [s.chars().count() as u64, s.encode_utf16().count() as u64, s.len() as u64];
+    measures.iter().all(|n| min_len.is_some_and(|lo| *n < lo) || max_len.is_some_and(|hi| *n > hi))
+}
+
 fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
     let Value::Object(map) = ty else { return };
     let has_const = map.get("const").is_some_and(|v| !v.is_null());
@@ -389,7 +365,7 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
         // `const` is a literal definition, not a default: it must not
         // contradict a default, fall outside the enum set, or be
         // outside the length bounds under every candidate unit
-        // (scalars above max_len, or bytes below min_len).
+        // (see `string_len_definitely_outside`, unified with tba-schema).
         if let Some(c) = map.get("const").and_then(Value::as_str) {
             if let Some(d) = map.get("default").and_then(Value::as_str) {
                 if d != c {
@@ -409,9 +385,7 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
                     ));
                 }
             }
-            let scalars = c.chars().count() as u64;
-            let bytes = c.len() as u64;
-            if max_len.is_some_and(|hi| scalars > hi) || min_len.is_some_and(|lo| bytes < lo) {
+            if string_len_definitely_outside(c, min_len, max_len) {
                 errors.push(Diagnostic::new(
                     "E_STRING_CONST_OUT_OF_RANGE",
                     path,

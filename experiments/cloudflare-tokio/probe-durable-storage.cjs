@@ -55,7 +55,25 @@ const { Miniflare } = localRequire("miniflare");
       assert.equal(response.status, 200, text);
       return JSON.parse(text);
     };
-    assert.equal(await request("contract"), true);
+    const contract = await request("contract");
+    assert.equal(contract.leases, true);
+    assert.equal(contract.transactions, true);
+    assert.equal(contract.tx_rollback_discarded, true);
+    assert.equal(contract.tx_commit_applied, true);
+    assert.equal(contract.tx_cas_mismatch_stays_usable, true);
+    assert.equal(contract.tx_nested_begin_conflict, true);
+    assert.equal(contract.tx_lease, true);
+    const fencing = [
+      contract.lease_fencing_first,
+      contract.lease_fencing_second,
+      contract.lease_fencing_third,
+      contract.lease_fencing_fourth,
+    ];
+    assert.ok(fencing.every((value) => Number.isSafeInteger(value) && value > 0), fencing);
+    assert.ok(
+      fencing.every((value, index) => index === 0 || value > fencing[index - 1]),
+      `fencing must strictly increase: ${fencing}`,
+    );
     assert.equal(await request("prepare"), true);
     const race = await Promise.all([request("first"), request("second")]);
     assert.deepEqual(race.toSorted(), [false, true]);
@@ -66,7 +84,20 @@ const { Miniflare } = localRequire("miniflare");
     mf = start();
     assert.deepEqual(await request("persisted", "GET"), [0, 128, 255, 42]);
     assert.deepEqual(await request("race", "GET"), winner);
-    console.log(JSON.stringify({ storage_v2: "Durable Object", cas_winners: 1, persisted_after_restart: true }));
+    const afterRestart = await request("lease-after-restart", "GET");
+    assert.ok(
+      Number.isSafeInteger(afterRestart.fencing)
+        && afterRestart.fencing > contract.lease_fencing_fourth,
+      `fencing must survive restart: ${JSON.stringify(afterRestart)} vs ${contract.lease_fencing_fourth}`,
+    );
+    console.log(JSON.stringify({
+      storage_v2: "Durable Object",
+      cas_winners: 1,
+      persisted_after_restart: true,
+      leases: true,
+      transactions: true,
+      lease_fencing: [...fencing, afterRestart.fencing],
+    }));
   } finally {
     await mf?.dispose();
     await rm(persistence, { recursive: true, force: true });

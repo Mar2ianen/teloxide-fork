@@ -10,6 +10,15 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — administrator direct-message permission
+
+`Administrator.can_manage_direct_messages` is now `Option<bool>`, matching
+the channel-only wire field and distinguishing omission from explicit false.
+Use `permission.unwrap_or(false)` when testing whether the permission was
+granted, or `Some(value)` for a new struct literal. Saved story and welcome
+flags that were omitted still decode as false; no historical permissions
+are inferred.
+
 ### teloxide-core — checked UserId conversion
 
 Replace `let chat: ChatId = user_id.into()` with

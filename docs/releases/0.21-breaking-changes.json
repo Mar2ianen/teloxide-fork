@@ -883,7 +883,10 @@
           "crates/teloxide-core/src/outbound/outbox.rs"
         ],
         "behavioral": [
-          "crates/teloxide-core/src/outbound/outbox.rs"
+          "crates/teloxide-core/src/outbound/outbox.rs",
+          "crates/teloxide-core/src/outbound/outbox.rs: ready_and_expiry_indexes_track_every_transition",
+          "crates/teloxide-core/src/outbound/outbox.rs: claim_order_and_limit_follow_ready_index_not_insertion_order",
+          "crates/teloxide-core/benches/outbox_claim_index.rs: #394 measurements (pre-index parent 45c00326b^ vs indexed; empty_poll 100k retained 220us->80ns median)"
         ],
         "wire": [],
         "formal": []

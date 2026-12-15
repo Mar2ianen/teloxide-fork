@@ -346,8 +346,8 @@ where
 ///
 /// This function returns a future that is resolved when `.stop()` is called on
 /// a stop token of the update listener. Note that even if the future is not
-/// used, after `.stop()` is called, update listener will not produce new
-/// updates.
+/// used, after `.stop()` is called, the listener drains updates already
+/// queued and then ends. The router can keep serving other routes.
 ///
 /// ## See also
 ///
@@ -591,6 +591,7 @@ impl futures::Stream for StopAwareReceiverStream {
         let this = self.as_mut().get_mut();
         if this.flag.is_stopped() {
             this.sender.close();
+            this.inner.close();
             return std::pin::Pin::new(&mut this.inner).poll_next(cx);
         }
         match std::pin::Pin::new(&mut this.inner).poll_next(cx) {
@@ -601,6 +602,7 @@ impl futures::Stream for StopAwareReceiverStream {
                     // same poll so the stop wakeup is never lost.
                     std::task::Poll::Ready(()) => {
                         this.sender.close();
+                        this.inner.close();
                         std::pin::Pin::new(&mut this.inner).poll_next(cx)
                     }
                     std::task::Poll::Pending => std::task::Poll::Pending,

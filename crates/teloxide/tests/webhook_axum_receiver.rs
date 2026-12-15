@@ -106,7 +106,7 @@ async fn stream_terminates_on_stop_without_further_requests() {
 
     let stop = listener.stop_token();
     let mut updates = std::pin::pin!(listener.as_stream());
-    let (address, _server) = spawn_router(router).await;
+    let (address, server) = spawn_router(router).await;
     let url = format!("http://{address}/tg");
     let client = reqwest::Client::new();
 
@@ -144,4 +144,33 @@ async fn stream_terminates_on_stop_without_further_requests() {
         .await
         .expect("stream must terminate on stop without any further POST");
     assert!(end.is_none(), "stream must end after draining on stop");
+
+    let response = client
+        .post(&url)
+        .body(r#"{"update_id":7,"future_update_kind":true}"#)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), reqwest::StatusCode::SERVICE_UNAVAILABLE);
+    server.abort();
+}
+
+#[tokio::test]
+async fn idle_webhook_stream_wakes_when_stopped() {
+    let (mut listener, _stop_flag, _router) = webhooks::axum_no_setup(Options::new(
+        "127.0.0.1:0".parse().unwrap(),
+        "https://example.org/tg".parse().unwrap(),
+    ));
+
+    let stop = listener.stop_token();
+    let mut updates = std::pin::pin!(listener.as_stream());
+    let mut next = std::pin::pin!(updates.next());
+    assert!(futures::poll!(&mut next).is_pending());
+    let stop_after_waiter_parks = async move { stop.stop() };
+    let (end, ()) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        tokio::join!(next, stop_after_waiter_parks)
+    })
+    .await
+    .expect("stopping an empty listener must wake its pending reader");
+    assert!(end.is_none());
 }

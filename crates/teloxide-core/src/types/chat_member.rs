@@ -930,7 +930,7 @@ mod tests {
                     can_pin_messages: false,
                     can_manage_topics: false,
                     can_manage_tags: false,
-                    can_manage_direct_messages: false,
+                    can_manage_direct_messages: Some(false),
                     can_send_welcome_messages: false,
                     can_promote_members: false,
                 }),

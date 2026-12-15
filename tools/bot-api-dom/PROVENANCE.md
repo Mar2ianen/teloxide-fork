@@ -3,7 +3,7 @@
 `provider/` in this directory is a byte copy of
 `research/dom-provider/provider/` at
 [Mar2ianen/tba-schema](https://github.com/Mar2ianen/tba-schema)
-`feat/codegen-strict-ir-envelope@03477de92df1297c9a25dac544feccc6d50682b6`
+`feat/codegen-strict-ir-envelope@800f2b4d1416b89db48a8dc1f52e68873ebf8ae3`
 (synced 2026-12-15; `src/` plus `Cargo.toml`/`Cargo.lock` and the
 `bool_const_default`/`split_text_nodes` tests). The provider type now
 separates bool const from default (`Type::Bool { const_value, default }`);
@@ -36,7 +36,7 @@ snapshot: `ir-builder check` builds the IR twice byte-identically and
 passes validation and lowering spot-checks; the regenerated golden
 (`expected-ir.json`, copied byte-identically to
 `crates/teloxide-core/src/codegen/bot_api_ir.json`) has SHA-256
-`30d052307b46c0056b4ceaa55d59c473d6a2d8ec21b0d5e1d747d05e5e339609`.
+`8c461a418b2787dafb9e5bc6f4d680b3702e3e1b3054d14acacb24e7b90e27a5`.
 Semantic delta vs the `fix/dom-heading-whitespace` golden: string
 `const` discriminators now carried as `const` instead of `default`
 (184 fields, values unchanged), integer/string bounds and `one_of`

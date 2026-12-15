@@ -1435,20 +1435,65 @@ fn extract_clause_facts(
 
 
 
-/// Combine a bool type's const/default slots with a prose default
+/// Combine a bool type's const/default slots with prose facts
 /// extracted from the description. A `True`-cell const is never
-/// overwritten by prose: a conflicting prose default is diagnosed
-/// (`conflicting-const`) and dropped keeping the const; an agreeing
-/// prose default is redundant and dropped keeping the const. This
-/// replaces the old `parsed.or(default)` merge, which destroyed the
-/// const marker before any downstream check could see it.
+/// overwritten by prose: a conflicting prose default or prose
+/// const is diagnosed (`conflicting-const`) and dropped keeping
+/// the const; an agreeing prose fact is redundant and dropped
+/// keeping the const. A prose const (`always "false"` clauses,
+/// carried in `facts.const_value`) on a plain `Boolean` cell is
+/// *not* promoted to the const slot: clause-level extraction
+/// cannot distinguish unconditional prose consts from conditional
+/// ones ("Always True for supergroups", "Always False, unless
+/// ..."), so promoting it would invent unconditional literals.
+/// It is diagnosed (`facts-on-unsupported-type`) and kept as
+/// prose instead of vanishing silently.
 fn bool_with_prose_default(
     const_value: Option<bool>,
     default: Option<bool>,
     parsed: Option<bool>,
+    prose_const: Option<&str>,
     diagnostics: &mut Vec<SemanticDiagnostic>,
 ) -> Type {
-    match (const_value, parsed) {
+    let prose_const_bool =
+        prose_const.and_then(|s| s.to_lowercase().parse::<bool>().ok());
+    if prose_const.is_some() && prose_const_bool.is_none() && const_value.is_none() {
+        diagnostics.push(SemanticDiagnostic {
+            kind: "facts-on-unsupported-type",
+            field: String::new(),
+            owner: String::new(),
+            message: format!(
+                "prose const {prose_const:?} is not a bool literal; kept as prose"
+            ),
+        });
+    }
+    let effective_const = match (const_value, prose_const_bool) {
+        (Some(c), Some(p)) if p != c => {
+            diagnostics.push(SemanticDiagnostic {
+                kind: "conflicting-const",
+                field: String::new(),
+                owner: String::new(),
+                message: format!(
+                    "bool const {c} conflicts with prose const {p}; keeping const"
+                ),
+            });
+            Some(c)
+        }
+        (Some(c), _) => Some(c),
+        (None, Some(p)) => {
+            diagnostics.push(SemanticDiagnostic {
+                kind: "facts-on-unsupported-type",
+                field: String::new(),
+                owner: String::new(),
+                message: format!(
+                    "prose const {p} on bool type is not carried as a structured const; kept as prose"
+                ),
+            });
+            None
+        }
+        (None, None) => None,
+    };
+    match (effective_const, parsed) {
         (Some(c), Some(p)) if p != c => {
             diagnostics.push(SemanticDiagnostic {
                 kind: "conflicting-const",
@@ -1578,26 +1623,55 @@ fn apply_facts_to_type(
                 .default
                 .as_deref()
                 .and_then(|d| d.to_lowercase().parse().ok());
+            let prose_const_bool = facts
+                .const_value
+                .as_deref()
+                .and_then(|s| s.to_lowercase().parse::<bool>().ok());
             (
-                bool_with_prose_default(const_value, default, parsed, diagnostics),
-                parsed.is_some()
+                bool_with_prose_default(
+                    const_value,
+                    default,
+                    parsed,
+                    facts.const_value.as_deref(),
+                    diagnostics,
+                ),
+                (parsed.is_some() || prose_const_bool.is_some())
                     && min.is_none()
                     && max.is_none()
-                    && facts.const_value.is_none()
+                    && (facts.const_value.is_none() || prose_const_bool.is_some())
                     && facts.enum_strings.is_empty(),
             )
         }
         Type::Or(types) => {
             let has_integer = types.iter().any(|t| matches!(t, Type::Integer { .. }));
+            let has_bool = types.iter().any(|t| matches!(t, Type::Bool { .. }));
             let mut consumed_any = false;
             let out = types
                 .into_iter()
                 .map(|branch| {
                     let suppress =
                         has_integer && matches!(branch, Type::String { .. });
+                    // A bool-shaped default ("true"/"false") belongs to
+                    // the Bool branch; sharing the same ClauseFacts with
+                    // a String sibling would invent a string default
+                    // "true" that the docs never stated.
+                    let mut cloned_facts;
+                    let branch_facts = if has_bool
+                        && matches!(branch, Type::String { .. })
+                        && facts
+                            .default
+                            .as_deref()
+                            .is_some_and(|d| matches!(d.to_lowercase().as_str(), "true" | "false"))
+                    {
+                        cloned_facts = facts.clone();
+                        cloned_facts.default = None;
+                        &cloned_facts
+                    } else {
+                        facts
+                    };
                     let (ty, consumed) = apply_facts_to_type(
                         branch,
-                        facts,
+                        branch_facts,
                         min,
                         max,
                         plain_description,
@@ -1793,6 +1867,10 @@ impl Type {
             "Boolean" => Self::Bool { const_value: None, default: None },
             "True" => Self::Bool {
                 const_value: Some(true),
+                default: None,
+            },
+            "False" => Self::Bool {
+                const_value: Some(false),
                 default: None,
             },
             "Float" | "Float number" => Self::Float,
@@ -2035,7 +2113,13 @@ impl Type {
                     .default
                     .as_deref()
                     .and_then(|d| d.to_lowercase().parse().ok());
-                bool_with_prose_default(type_const, type_default, parsed, &mut diagnostics)
+                bool_with_prose_default(
+                    type_const,
+                    type_default,
+                    parsed,
+                    facts.const_value.as_deref(),
+                    &mut diagnostics,
+                )
             }
             Type::String {
                 default: type_default,
@@ -2481,21 +2565,21 @@ mod tests {
         // True cell, no prose: const only.
         let mut diags = Vec::new();
         assert_eq!(
-            bool_with_prose_default(Some(true), None, None, &mut diags),
+            bool_with_prose_default(Some(true), None, None, None, &mut diags),
             Type::Bool { const_value: Some(true), default: None }
         );
         assert!(diags.is_empty(), "{diags:?}");
         // True cell + agreeing prose default: const is not lost.
         let mut diags = Vec::new();
         assert_eq!(
-            bool_with_prose_default(Some(true), None, Some(true), &mut diags),
+            bool_with_prose_default(Some(true), None, Some(true), None, &mut diags),
             Type::Bool { const_value: Some(true), default: None }
         );
         assert!(diags.is_empty(), "agreeing prose must not diagnose: {diags:?}");
         // True cell + conflicting prose default: diagnosed, const kept.
         let mut diags = Vec::new();
         assert_eq!(
-            bool_with_prose_default(Some(true), None, Some(false), &mut diags),
+            bool_with_prose_default(Some(true), None, Some(false), None, &mut diags),
             Type::Bool { const_value: Some(true), default: None }
         );
         assert_eq!(diags.len(), 1, "{diags:?}");
@@ -2507,17 +2591,48 @@ mod tests {
         // Boolean cell (no const) + prose default: default only.
         let mut diags = Vec::new();
         assert_eq!(
-            bool_with_prose_default(None, None, Some(true), &mut diags),
+            bool_with_prose_default(None, None, Some(true), None, &mut diags),
             Type::Bool { const_value: None, default: Some(true) }
         );
         assert!(diags.is_empty(), "{diags:?}");
         // Boolean cell, no prose default anywhere: both stay empty.
         let mut diags = Vec::new();
         assert_eq!(
-            bool_with_prose_default(None, None, None, &mut diags),
+            bool_with_prose_default(None, None, None, None, &mut diags),
             Type::Bool { const_value: None, default: None }
         );
         assert!(diags.is_empty(), "{diags:?}");
+        // Boolean cell + prose const ("always false"): diagnosed
+        // as unsupported-type and kept as prose (conditional prose
+        // consts cannot be distinguished at clause level), never
+        // silently dropped and never promoted to an unconditional const.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(None, None, None, Some("false"), &mut diags),
+            Type::Bool { const_value: None, default: None }
+        );
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].kind, "facts-on-unsupported-type");
+        // True cell + conflicting prose const: diagnosed, cell const kept.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(Some(true), None, None, Some("false"), &mut diags),
+            Type::Bool { const_value: Some(true), default: None }
+        );
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].kind, "conflicting-const");
+        assert!(
+            diags[0].message.contains("conflicts with prose const false"),
+            "{diags:?}"
+        );
+        // Boolean cell + unparseable prose const: diagnosed, dropped.
+        let mut diags = Vec::new();
+        assert_eq!(
+            bool_with_prose_default(None, None, None, Some("banana"), &mut diags),
+            Type::Bool { const_value: None, default: None }
+        );
+        assert_eq!(diags.len(), 1, "{diags:?}");
+        assert_eq!(diags[0].kind, "facts-on-unsupported-type");
     }
 
     #[test]
@@ -2529,6 +2644,10 @@ mod tests {
         assert_eq!(
             Type::new("Boolean"),
             Type::Bool { const_value: None, default: None }
+        );
+        assert_eq!(
+            Type::new("False"),
+            Type::Bool { const_value: Some(false), default: None }
         );
         // Nested bool const survives Array/Or cell construction.
         assert_eq!(

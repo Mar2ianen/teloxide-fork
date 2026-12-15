@@ -26,7 +26,7 @@ pub const PINNED_HTML_SHA256: &str =
 
 /// tba-schema branch/commit carrying the pinned provider snapshot.
 pub const PROVIDER_REF: &str =
-    "Mar2ianen/tba-schema feat/codegen-strict-ir-envelope@03477de92df1297c9a25dac544feccc6d50682b6";
+    "Mar2ianen/tba-schema feat/codegen-strict-ir-envelope@800f2b4d1416b89db48a8dc1f52e68873ebf8ae3";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {

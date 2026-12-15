@@ -16,7 +16,7 @@ those are teloxide-mirror debt, listed in
   (html5ever DOM adapter + extractor/parser/semantics). Source of truth is
   [Mar2ianen/tba-schema](https://github.com/Mar2ianen/tba-schema) branch
   `feat/codegen-strict-ir-envelope`, commit
-  `03477de92df1297c9a25dac544feccc6d50682b6` (synced 2026-12-15), directory
+  `800f2b4d1416b89db48a8dc1f52e68873ebf8ae3` (synced 2026-12-15), directory
   `research/dom-provider/provider/`. See `PROVENANCE.md` in this directory
   for provenance and reconstruction history. This is a research snapshot;
   P0-07 in tba-schema is still open and no production-parser approval is

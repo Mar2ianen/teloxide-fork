@@ -113,6 +113,69 @@ fn nested_bool_const_survives_array_and_or() {
 }
 
 #[test]
+fn boolean_with_prose_const_is_diagnosed_not_promoted() {
+    // "Always «false»" prose on a Boolean cell: clause extraction
+    // cannot prove unconditionality (cf. conditional pinned cases
+    // "Always True for supergroups"), so it is diagnosed and kept
+    // as prose — never silently dropped, never promoted.
+    let (kind, diags) =
+        flag_kind(&doc_with_field("Boolean", "Optional. Always \u{201c}false\u{201d}."));
+    assert_eq!(kind, Type::Bool { const_value: None, default: None });
+    assert!(
+        diags.iter().any(|k| k == "facts-on-unsupported-type"),
+        "diagnostics: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn true_cell_with_conflicting_prose_const_keeps_cell_const() {
+    let (kind, diags) =
+        flag_kind(&doc_with_field("True", "Optional. Always \u{201c}false\u{201d}."));
+    assert_eq!(kind, Type::Bool { const_value: Some(true), default: None });
+    assert!(
+        diags.iter().any(|k| k == "conflicting-const"),
+        "conflict must be diagnosed: {:?}",
+        diags
+    );
+}
+
+#[test]
+fn conditional_prose_const_stays_plain_bool() {
+    // "Always true for supergroups" is conditional on the chat
+    // kind (cf. banChatMember.revoke_messages in the pinned IR):
+    // it must not become an unconditional const.
+    let (kind, _) = flag_kind(&doc_with_field(
+        "Boolean",
+        "Optional. Always \u{201c}true\u{201d} for supergroups and channels.",
+    ));
+    assert_eq!(kind, Type::Bool { const_value: None, default: None });
+}
+
+#[test]
+fn or_string_branch_does_not_inherit_bool_default() {
+    // The bool-shaped prose default belongs to the Bool branch only;
+    // the String branch must not gain a spurious "true" default.
+    let (kind, _) = flag_kind(&doc_with_field(
+        "Boolean or String",
+        "Optional. A flag or text. Defaults to true.",
+    ));
+    assert_eq!(
+        kind,
+        Type::Or(vec![
+            Type::Bool { const_value: None, default: Some(true) },
+            Type::String {
+                default: None,
+                min_len: None,
+                max_len: None,
+                one_of: vec![],
+                const_value: None,
+            },
+        ])
+    );
+}
+
+#[test]
 fn metamorphic_comment_split_inside_default_word_preserves_meaning() {
     let plain = doc_with_field("Boolean", "Optional. A flag. Defaults to true.");
     let split = doc_with_field("Boolean", "Optional. A flag. Defaults to tr<!--split-->ue.");

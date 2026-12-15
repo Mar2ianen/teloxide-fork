@@ -33,8 +33,13 @@ fn pinned_docs_are_consumable_without_serialization() {
     assert!(is_bot.required);
     use tba_parser::semantics::{literal, Literal};
     assert_eq!(literal("BotFullInfo", is_bot), Some(Literal::Bool(true)));
-    assert_eq!(literal("User", is_bot), None);
+    // A bool const is a type-level fact, independent of the owning
+    // object (mirroring the string-const arm): the same field shape
+    // under another owner still carries the literal.
+    assert_eq!(literal("User", is_bot), Some(Literal::Bool(true)));
+    // But a prose default is not a literal: default-only bool -> None.
     let mut default_only = is_bot.clone();
+    default_only.kind = Type::Bool { const_value: None, default: Some(true) };
     default_only.description = "Defaults to True".to_owned();
     assert_eq!(literal("BotFullInfo", &default_only), None);
     let inaccessible = schema

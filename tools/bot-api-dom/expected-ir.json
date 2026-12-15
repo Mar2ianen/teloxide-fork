@@ -57546,7 +57546,7 @@
   "source": {
     "api_version": "10.5.0",
     "html_sha256": "2d8be93c21e827d3c9fba747a31f50ed83587a452ede07172f6a25321552bcb1",
-    "provider_ref": "Mar2ianen/tba-schema feat/codegen-strict-ir-envelope@03477de92df1297c9a25dac544feccc6d50682b6",
+    "provider_ref": "Mar2ianen/tba-schema feat/codegen-strict-ir-envelope@800f2b4d1416b89db48a8dc1f52e68873ebf8ae3",
     "recent_changes": {
       "day": 22,
       "month": 11,

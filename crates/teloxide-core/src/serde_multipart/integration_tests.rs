@@ -11,12 +11,13 @@ use serde_json::Value;
 
 use super::to_form_ref;
 use crate::{
-    payloads::{EditStory, PostStory, SendPaidMedia, SendPoll},
+    payloads::{EditEphemeralMessageText, EditStory, PostStory, SendPaidMedia, SendPoll},
     types::{
         BusinessConnectionId, ChatId, InputFile, InputMediaAnimation, InputMediaLivePhoto,
-        InputMediaSticker, InputMediaVideo, InputPaidMedia, InputPaidMediaVideo, InputPollMedia,
-        InputPollOption, InputPollOptionMedia, InputStoryContent, InputStoryContentPhoto,
-        InputStoryContentVideo, Seconds, StoryId,
+        InputMediaPhoto, InputMediaSticker, InputMediaVideo, InputPaidMedia, InputPaidMediaVideo,
+        InputPollMedia, InputPollOption, InputPollOptionMedia, InputRichBlock, InputRichBlockPhoto,
+        InputRichMessage, InputStoryContent, InputStoryContentPhoto, InputStoryContentVideo,
+        Seconds, StoryId, UserId,
     },
 };
 
@@ -368,6 +369,48 @@ async fn edit_story_attach_id_matches_multipart_file_part() {
         .collect();
     assert_eq!(attach_ids.len(), 1);
     assert_eq!(attach_ids.into_iter().collect::<BTreeSet<_>>(), files);
+}
+
+// Regression: `editEphemeralMessageText` must be multipart on
+// `rich_message`, otherwise a local upload leaks into the JSON body as an
+// `attach://` reference with no corresponding file part.
+#[tokio::test]
+async fn edit_ephemeral_message_text_uploads_rich_media_as_multipart() {
+    let mut payload = EditEphemeralMessageText::new(ChatId(1), UserId(2), 42);
+    payload.rich_message =
+        Some(InputRichMessage::blocks([InputRichBlock::Photo(InputRichBlockPhoto {
+            photo: InputMediaPhoto::new(file(b"ephemeral-photo", "photo.jpg")),
+            caption: None,
+        })]));
+
+    let form = to_form_ref(&payload).unwrap().await;
+    let boundary = form.boundary().to_owned();
+    let mut request =
+        Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+    let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+    let parts = multipart_parts(&body, &boundary);
+
+    let rich_message: Value =
+        serde_json::from_slice(parts.get("rich_message").expect("missing rich_message part"))
+            .unwrap();
+    let mut attach_ids = Vec::new();
+    collect_attach_ids(&rich_message, &mut attach_ids);
+    assert_eq!(attach_ids.len(), 1, "one attach:// reference expected: {rich_message}");
+
+    let file_parts: BTreeMap<&String, &Vec<u8>> = parts
+        .iter()
+        .filter(|(name, _)| {
+            !matches!(
+                name.as_str(),
+                "chat_id" | "receiver_user_id" | "ephemeral_message_id" | "rich_message"
+            )
+        })
+        .collect();
+    assert_eq!(file_parts.len(), 1, "exactly one file part expected");
+    assert_eq!(
+        file_parts.get(&attach_ids[0]).map(|bytes| bytes.as_slice()),
+        Some(&b"ephemeral-photo"[..])
+    );
 }
 
 #[tokio::test]
@@ -839,19 +882,16 @@ async fn clone_after_id_initialization_shares_attachment_identity() {
     // An explicit filename override does not change identity.
     let clone = file.clone().file_name("other.bin");
     let (ids, parts) = media_group_wire(vec![file, clone]).await;
-    assert_attach_ids_match_parts(&ids, &parts);
     assert_eq!(ids.len(), 2);
     assert_eq!(ids[0], ids[1], "post-init clones share the attachment id");
+    // Both JSON slots reference the same id, so exactly one part is emitted
+    // under that name (the first visited occurrence wins, including its
+    // filename); the second reference reuses it.
     let files = file_parts(&parts);
-    assert_eq!(files.len(), 2);
-    // Two parts under the shared name, with identical content (shared
-    // identity can only arise from a shared inner source) but the
-    // respective filename metadata.
-    assert_eq!(files[0].0, files[1].0);
-    assert_eq!(files[0].2, files[1].2);
-    let mut filenames: Vec<&str> = files.iter().map(|part| part.1.as_str()).collect();
-    filenames.sort_unstable();
-    assert_eq!(filenames, ["a.bin", "other.bin"]);
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].0, ids[0]);
+    assert_eq!(files[0].1, "a.bin");
+    assert_eq!(files[0].2, b"same-bytes");
 }
 
 #[tokio::test]

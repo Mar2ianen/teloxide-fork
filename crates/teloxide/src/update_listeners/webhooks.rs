@@ -79,7 +79,13 @@ impl Options {
     /// Specify a custom routing path. This can be useful when the server is
     /// behind a reverse proxy. By default, the path will be taken from the
     /// public URL.
+    ///
+    /// ## Panics
+    ///
+    /// If `path` does not start with `/` (axum route paths must).
+    #[track_caller]
     pub fn path(self, path: String) -> Self {
+        assert!(path.starts_with('/'), "webhook path must start with `/`, got {path:?}");
         Self { path, ..self }
     }
 
@@ -135,6 +141,7 @@ impl Options {
 pub use self::axum::{
     axum, axum_no_setup, axum_no_setup_with_queue_capacity, axum_to_router,
     axum_to_router_with_queue_capacity, axum_with_queue_capacity, DEFAULT_QUEUE_CAPACITY,
+    WEBHOOK_BODY_LIMIT,
 };
 
 #[cfg(feature = "webhooks-axum")]
@@ -142,9 +149,41 @@ mod axum;
 
 // TODO: add different implementation (for example: warp)
 
+/// Validates webhook options at listener setup points, catching invalid
+/// values assigned directly to the public fields (which bypass the
+/// validating setters).
+///
+/// ## Panics
+///
+/// If a configured `secret_token` fails the same rules as
+/// [`Options::secret_token`] (such a secret could never match: the header
+/// extractor rejects invalid formats with `400`), or if `path` does not
+/// start with `/` (axum would panic on the route with a cryptic message).
+#[track_caller]
+pub(crate) fn validate_webhook_options(options: &Options) {
+    if let Some(secret) = &options.secret_token {
+        if let Err(reason) = check_secret(secret.as_bytes()) {
+            panic!("Invalid secret token configured for webhooks: {reason}");
+        }
+    }
+    assert!(
+        options.path.starts_with('/'),
+        "webhook path must start with `/`, got {:?}",
+        options.path
+    );
+}
+
 /// Calls `set_webhook` with arguments from `options`.
 ///
 /// Note: this takes out `certificate`.
+///
+/// `allowed_updates` is deliberately left unset (`None`): the `set_webhook`
+/// payload omits the field, so Telegram keeps whatever setting it already
+/// has for this bot. The dispatcher's `allowed_updates` hint is not
+/// applied by the webhook listeners (see the `hint_allowed_updates`
+/// handling in `axum_no_setup_with_queue_capacity`, which warns when a
+/// hint is discarded); set `allowed_updates` explicitly via your own
+/// `set_webhook` call if you need Telegram-side filtering.
 async fn setup_webhook<R>(bot: R, options: &mut Options) -> Result<(), R::Err>
 where
     R: Requester,
@@ -162,6 +201,9 @@ where
     req.payload_mut().max_connections = max_connections;
     req.payload_mut().drop_pending_updates = Some(drop_pending_updates);
     req.payload_mut().secret_token = Some(secret);
+    // Not applying the dispatcher hint: omit the field so Telegram keeps
+    // its previous `allowed_updates` setting (documented above).
+    req.payload_mut().allowed_updates = None;
 
     req.send().await?;
 

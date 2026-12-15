@@ -29,8 +29,9 @@ use std::{
 use futures::future::BoxFuture;
 
 use crate::v2::{
-    add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome,
-    KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    add_duration, deadline_unix_ms, now_unix_ms, remote_lease_guard, Capabilities,
+    ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey,
+    StorageError, Version, VersionedStorage, REMOTE_BACKEND_LEASES,
 };
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -115,7 +116,9 @@ impl TursoKvStorage {
         let mut attempt = 0;
         loop {
             let conn = self.db.connect().map_err(backend_err)?;
-            let _ = conn.busy_timeout(BUSY_TIMEOUT);
+            if let Err(err) = conn.busy_timeout(BUSY_TIMEOUT) {
+                log::warn!("failed to set busy timeout: {err}");
+            }
             match f(conn).await {
                 Ok(value) => return Ok(value),
                 Err(err) if is_conflict(&err) && attempt + 1 < MAX_ATTEMPTS => {
@@ -165,7 +168,7 @@ impl KvStorage for TursoKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: REMOTE_BACKEND_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -244,6 +247,10 @@ impl KvStorage for TursoKvStorage {
 
 impl VersionedStorage for TursoKvStorage {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let scope = key.scope().as_str().to_owned();
@@ -413,6 +420,10 @@ impl VersionedStorage for TursoKvStorage {
 impl LeaseStorage for TursoKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -420,6 +431,9 @@ impl LeaseStorage for TursoKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             this.with_conn(|conn| {
                 let key = key.clone();
                 async move {
@@ -461,6 +475,9 @@ impl LeaseStorage for TursoKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             this.with_conn(|conn| {
                 let lease = lease.clone();
                 async move {
@@ -488,6 +505,9 @@ impl LeaseStorage for TursoKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             this.with_conn(|conn| {
                 let lease = lease.clone();
                 async move {
@@ -536,7 +556,9 @@ impl TursoKvStorage {
         let mut last_err: Option<StorageError> = None;
         for attempt in 0..MAX_ATTEMPTS {
             let conn = self.db.connect().map_err(backend_err)?;
-            let _ = conn.busy_timeout(BUSY_TIMEOUT);
+            if let Err(err) = conn.busy_timeout(BUSY_TIMEOUT) {
+                log::warn!("failed to set busy timeout: {err}");
+            }
             match conn.execute(begin_sql, ()).await {
                 Ok(_) => return Ok(TursoTx { conn }),
                 Err(err) => {
@@ -556,6 +578,10 @@ impl TursoKvStorage {
 impl crate::v2::TransactionalStorage for TursoKvStorage {
     type Error = StorageError;
     type Tx = TursoTx;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn begin(&self) -> BoxFuture<'static, Result<TursoTx, StorageError>> {
         let this = self.clone_handle();
@@ -591,7 +617,7 @@ impl KvStorage for TursoTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: REMOTE_BACKEND_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -650,6 +676,10 @@ impl KvStorage for TursoTx {
 
 impl VersionedStorage for TursoTx {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let conn = self.conn.clone();
@@ -778,6 +808,10 @@ impl VersionedStorage for TursoTx {
 impl LeaseStorage for TursoTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -785,6 +819,9 @@ impl LeaseStorage for TursoTx {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let conn = self.conn.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(ttl);
             let mut rows = conn
@@ -821,6 +858,9 @@ impl LeaseStorage for TursoTx {
         let conn = self.conn.clone();
         let lease = lease.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let updated = conn
                 .execute(
                     "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? \
@@ -843,6 +883,9 @@ impl LeaseStorage for TursoTx {
         let conn = self.conn.clone();
         let lease = lease.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let updated = conn
                 .execute(
                     "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = ? \

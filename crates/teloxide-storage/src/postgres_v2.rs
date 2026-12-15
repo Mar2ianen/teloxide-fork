@@ -18,8 +18,9 @@ use sqlx::{
 };
 
 use crate::v2::{
-    add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome,
-    KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    add_duration, deadline_unix_ms, now_unix_ms, remote_lease_guard, Capabilities,
+    ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey,
+    StorageError, Version, VersionedStorage, REMOTE_BACKEND_LEASES,
 };
 
 /// PostgreSQL-backed V2 storage (KV + versioned CAS + leases).
@@ -85,7 +86,7 @@ impl KvStorage for PostgresKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: REMOTE_BACKEND_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -145,6 +146,10 @@ impl KvStorage for PostgresKvStorage {
 
 impl VersionedStorage for PostgresKvStorage {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let pool = self.pool.clone();
@@ -322,6 +327,10 @@ impl VersionedStorage for PostgresKvStorage {
 impl LeaseStorage for PostgresKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -329,6 +338,9 @@ impl LeaseStorage for PostgresKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(ttl);
             let row = sqlx::query(
@@ -347,7 +359,11 @@ impl LeaseStorage for PostgresKvStorage {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing as u64, Instant::now() + ttl)
+                Lease::from_parts(
+                    key.clone(),
+                    fencing.max(0) as u64,
+                    add_duration(Instant::now(), ttl),
+                )
             });
             Ok(lease)
         })
@@ -362,6 +378,9 @@ impl LeaseStorage for PostgresKvStorage {
         let key = lease.key().clone();
         let fencing = lease.fencing_token();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
                  key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
@@ -383,6 +402,9 @@ impl LeaseStorage for PostgresKvStorage {
         let key = lease.key().clone();
         let fencing = lease.fencing_token();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = $1 AND \
                  key = $2 AND fencing = $3",
@@ -415,6 +437,10 @@ impl PostgresKvStorage {
 impl crate::v2::TransactionalStorage for PostgresKvStorage {
     type Error = StorageError;
     type Tx = PgTx;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn begin(&self) -> BoxFuture<'static, Result<PgTx, StorageError>> {
         let pool = self.pool.clone();
@@ -449,7 +475,7 @@ impl KvStorage for PgTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: REMOTE_BACKEND_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -510,6 +536,10 @@ impl KvStorage for PgTx {
 
 impl VersionedStorage for PgTx {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let conn = self.conn.clone();
@@ -694,6 +724,10 @@ impl VersionedStorage for PgTx {
 impl LeaseStorage for PgTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -701,6 +735,9 @@ impl LeaseStorage for PgTx {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let conn = self.conn.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let mut guard = conn.lock().await;
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(ttl);
@@ -738,6 +775,9 @@ impl LeaseStorage for PgTx {
         let conn = self.conn.clone();
         let lease = lease.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let mut guard = conn.lock().await;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
@@ -759,6 +799,9 @@ impl LeaseStorage for PgTx {
         let conn = self.conn.clone();
         let lease = lease.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let mut guard = conn.lock().await;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = $1 AND \

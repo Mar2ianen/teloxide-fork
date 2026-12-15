@@ -14,7 +14,6 @@ use dptree::di::DependencyMap;
 use either::Either;
 use futures::{
     future::{self, BoxFuture},
-    stream::FuturesUnordered,
     FutureExt as _, StreamExt as _,
 };
 use tokio::sync::mpsc::error::SendError;
@@ -35,6 +34,7 @@ use std::{
         atomic::{AtomicBool, AtomicU32, Ordering},
         Arc,
     },
+    time::Duration,
 };
 
 /// The builder for [`Dispatcher`].
@@ -49,10 +49,19 @@ pub struct DispatcherBuilder<R, Err, Key> {
     error_handler: Arc<dyn ErrorHandler<Err> + Send + Sync>,
     worker_error_handler: Arc<dyn ErrorHandler<WorkerError> + Send + Sync>,
     ctrlc_handler: bool,
+    shutdown_timeout: Option<Duration>,
     distribution_f: fn(&Update) -> Option<Key>,
     worker_queue_size: usize,
     #[cfg(feature = "update-queue-limit")]
     update_queue_limit: Option<usize>,
+}
+
+#[track_caller]
+fn validate_worker_queue_size(size: usize) {
+    assert!(
+        (1..=tokio::sync::Semaphore::MAX_PERMITS).contains(&size),
+        "worker queue size must be in 1..=tokio::sync::Semaphore::MAX_PERMITS, got {size}"
+    );
 }
 
 impl<R, Err, Key> DispatcherBuilder<R, Err, Key>
@@ -133,9 +142,44 @@ where
     /// Specifies size of the queue for workers.
     ///
     /// By default it's 64.
+    ///
+    /// ## Panics
+    ///
+    /// Panics if `size` is 0 or exceeds `tokio::sync::Semaphore::MAX_PERMITS`:
+    /// the worker channel is backed by a semaphore and would reject such a
+    /// capacity (with a far less clear message) when a worker is spawned.
+    #[track_caller]
     #[must_use]
     pub fn worker_queue_size(self, size: usize) -> Self {
+        validate_worker_queue_size(size);
         Self { worker_queue_size: size, ..self }
+    }
+
+    /// Bounds graceful shutdown with a timeout.
+    ///
+    /// By default there is no timeout: shutdown drains the update listener
+    /// and waits for every worker to finish its queued handlers, however
+    /// long that takes (the historical behavior).
+    ///
+    /// When a timeout is set, each shutdown phase is bounded separately:
+    ///
+    /// - the listener drain after a stop request stops taking new updates once
+    ///   the deadline passes;
+    /// - joining the workers aborts any worker still running past the deadline
+    ///   and proceeds without it.
+    ///
+    /// A second termination signal (see `enable_ctrlc_handler`) received
+    /// while shutdown is already in progress likewise forces the worker
+    /// join to abort remaining workers, even without a timeout.
+    ///
+    /// Note: an update already being admitted (waiting for the global
+    /// update-queue limit or for space in a full worker channel) is not
+    /// interrupted by the timeout; admission is not cancelled mid-send.
+    ///
+    /// A timeout of zero aborts workers immediately at the join phase.
+    #[must_use]
+    pub fn shutdown_timeout(self, timeout: Duration) -> Self {
+        Self { shutdown_timeout: Some(timeout), ..self }
     }
 
     /// Specifies a global limit on the number of updates that are queued in
@@ -284,6 +328,7 @@ where
             error_handler,
             worker_error_handler,
             ctrlc_handler,
+            shutdown_timeout,
             distribution_f: _,
             worker_queue_size,
             #[cfg(feature = "update-queue-limit")]
@@ -298,6 +343,7 @@ where
             error_handler,
             worker_error_handler,
             ctrlc_handler,
+            shutdown_timeout,
             distribution_f: f,
             worker_queue_size,
             #[cfg(feature = "update-queue-limit")]
@@ -324,7 +370,10 @@ where
             #[cfg(feature = "update-queue-limit")]
             update_queue_limit,
             ctrlc_handler,
+            shutdown_timeout,
         } = self;
+
+        validate_worker_queue_size(worker_queue_size);
 
         dptree::type_check(
             handler.sig(),
@@ -349,6 +398,8 @@ where
             #[cfg(test)]
             worker_factory: None,
             state: ShutdownToken::new(),
+            shutdown_timeout,
+            force_shutdown: Arc::new(AtomicBool::new(false)),
             distribution_f,
             worker_queue_size,
             #[cfg(feature = "update-queue-limit")]
@@ -416,6 +467,12 @@ pub struct Dispatcher<R, Err, Key> {
     worker_factory: Option<fn(WorkerDeps<Err>) -> Worker>,
 
     state: ShutdownToken,
+
+    shutdown_timeout: Option<Duration>,
+    /// Set by the signal handler on a second termination signal received
+    /// while a shutdown is already in progress; the worker join observes
+    /// it and aborts remaining workers.
+    force_shutdown: Arc<AtomicBool>,
 }
 
 /// An update together with the permit that counts it against the global
@@ -443,6 +500,43 @@ struct Worker {
 // TODO: it is allowed to return message as response on telegram request in
 // webhooks, so we can allow this too. See more there: https://core.telegram.org/bots/api#making-requests-when-getting-updates
 
+/// The payload-free name of an update kind, for redacted logging.
+fn update_kind_name(kind: &UpdateKind) -> &'static str {
+    match kind {
+        UpdateKind::Message(_) => "message",
+        UpdateKind::EditedMessage(_) => "edited_message",
+        UpdateKind::ChannelPost(_) => "channel_post",
+        UpdateKind::EditedChannelPost(_) => "edited_channel_post",
+        UpdateKind::GuestMessage(_) => "guest_message",
+        UpdateKind::BusinessConnection(_) => "business_connection",
+        UpdateKind::BusinessMessage(_) => "business_message",
+        UpdateKind::EditedBusinessMessage(_) => "edited_business_message",
+        UpdateKind::DeletedBusinessMessages(_) => "deleted_business_messages",
+        UpdateKind::ManagedBot(_) => "managed_bot",
+        UpdateKind::Subscription(_) => "subscription",
+        UpdateKind::MessageReaction(_) => "message_reaction",
+        UpdateKind::MessageReactionCount(_) => "message_reaction_count",
+        UpdateKind::InlineQuery(_) => "inline_query",
+        UpdateKind::ChosenInlineResult(_) => "chosen_inline_result",
+        UpdateKind::CallbackQuery(_) => "callback_query",
+        UpdateKind::ShippingQuery(_) => "shipping_query",
+        UpdateKind::PreCheckoutQuery(_) => "pre_checkout_query",
+        UpdateKind::PurchasedPaidMedia(_) => "purchased_paid_media",
+        UpdateKind::Poll(_) => "poll",
+        UpdateKind::PollAnswer(_) => "poll_answer",
+        UpdateKind::MyChatMember(_) => "my_chat_member",
+        UpdateKind::ChatMember(_) => "chat_member",
+        UpdateKind::ChatJoinRequest(_) => "chat_join_request",
+        UpdateKind::ChatBoost(_) => "chat_boost",
+        UpdateKind::RemovedChatBoost(_) => "removed_chat_boost",
+        UpdateKind::StoppedMessageGeneration(_) => "stopped_message_generation",
+        UpdateKind::WidgetQuery(_) => "widget_query",
+        UpdateKind::SharedWidgetQuery(_) => "shared_widget_query",
+        UpdateKind::Error(_) => "error",
+        UpdateKind::Malformed(_) => "malformed",
+    }
+}
+
 /// A handler that processes updates from Telegram.
 pub type UpdateHandler<Err> = dptree::Handler<'static, Result<(), Err>, DpHandlerDescription>;
 
@@ -466,12 +560,17 @@ where
             dependencies: DependencyMap::new(),
             handler: Arc::new(handler),
             default_handler: Arc::new(|upd| {
-                log::warn!("Unhandled update: {upd:?}");
+                log::warn!(
+                    "Unhandled update {:?} (kind: {}; payload omitted from logs)",
+                    upd.id,
+                    update_kind_name(&upd.kind)
+                );
                 Box::pin(async {})
             }),
             error_handler: LoggingErrorHandler::new(),
             worker_error_handler: LoggingErrorHandler::new(),
             ctrlc_handler: false,
+            shutdown_timeout: None,
             worker_queue_size: DEFAULT_WORKER_QUEUE_SIZE,
             #[cfg(feature = "update-queue-limit")]
             update_queue_limit: None,
@@ -544,6 +643,13 @@ where
     /// and drop it on cancellation. Dispatcher workers normally drain before
     /// return; dropping their owning handles on cancellation schedules an
     /// abort for any outstanding Dispatcher tasks.
+    ///
+    /// Cancellation note (all targets): if this future is dropped mid-run,
+    /// a drop guard resets the lifecycle to idle so the Dispatcher can be
+    /// reused, but it does not abort workers. On native targets the worker
+    /// `JoinHandle`s are detached on drop, so outstanding handlers keep
+    /// running until their channel closes; on Emscripten with `workers`,
+    /// dropping a handle aborts its task (see `WorkerHandle`).
     pub async fn try_dispatch_with_listener<'a, UListener, Eh>(
         &'a mut self,
         mut update_listener: UListener,
@@ -581,6 +687,12 @@ where
         UListener::Err: Debug,
     {
         self.state.start_dispatching();
+        self.force_shutdown.store(false, Ordering::Relaxed);
+        // RAII guard: if this future is cancelled (dropped) or unwinds
+        // mid-run, lifecycle is reset to idle so the Dispatcher is not
+        // permanently bricked in `Running`/`ShuttingDown`. Disarmed on the
+        // normal path, where `done()` is called explicitly below.
+        let mut done_guard = DispatchDoneGuard { state: Some(self.state.clone()) };
 
         let stream = update_listener.as_stream();
         tokio::pin!(stream);
@@ -600,7 +712,41 @@ where
                 // observation is level-triggered, so re-selecting it would
                 // resolve immediately on every remaining iteration and spin
                 // this loop hot.
-                while let Some(upd) = stream.next().await {
+                //
+                // With a shutdown timeout, the drain is bounded by a
+                // deadline (checked between updates and while waiting for
+                // the next one); a second signal forces an immediate break.
+                // An update already being admitted in `process_update` is
+                // not interrupted (see `shutdown_timeout` docs).
+                let deadline = self.shutdown_timeout.map(|d| tokio::time::Instant::now() + d);
+                loop {
+                    if self.force_shutdown.load(Ordering::Relaxed) {
+                        log::warn!(
+                            "Second termination signal received during listener drain; stopping \
+                             the drain"
+                        );
+                        break;
+                    }
+                    if deadline.is_some_and(|dl| tokio::time::Instant::now() >= dl) {
+                        log::warn!(
+                            "Shutdown timeout reached during listener drain; stopping the drain"
+                        );
+                        break;
+                    }
+                    let next = match deadline {
+                        Some(dl) => match tokio::time::timeout_at(dl, stream.next()).await {
+                            Ok(next) => next,
+                            Err(_) => {
+                                log::warn!(
+                                    "Shutdown timeout reached during listener drain; stopping the \
+                                     drain"
+                                );
+                                break;
+                            }
+                        },
+                        None => stream.next().await,
+                    };
+                    let Some(upd) = next else { break };
                     self.process_update(upd, &update_listener_error_handler).await;
                     self.remove_inactive_workers_if_needed().await;
                 }
@@ -626,6 +772,7 @@ where
 
         self.await_workers_shutdown().await;
 
+        done_guard.disarm();
         self.state.done();
     }
 
@@ -925,26 +1072,86 @@ where
 
     /// Awaits the termination of all workers, logging abnormal terminations
     /// instead of panicking.
+    ///
+    /// With a shutdown timeout (or a forced shutdown from a second
+    /// termination signal), workers still running past the deadline are
+    /// aborted and the join proceeds without them.
     async fn await_workers_shutdown(&mut self) {
-        let handles = self
+        let mut handles: Vec<WorkerHandle> = self
             .workers
             .drain()
             .map(|(_chat_id, worker)| worker.handle)
             .chain(self.default_worker.take().map(|worker| worker.handle))
-            .collect::<FuturesUnordered<_>>();
+            .collect();
 
-        handles
-            .for_each(|result| async {
-                match worker_termination_from_result(result) {
-                    WorkerTermination::Finished => {}
-                    termination => {
-                        log::error!(
-                            "A worker task ended abnormally during shutdown: {termination}"
-                        );
+        if handles.is_empty() {
+            return;
+        }
+
+        enum Outcome {
+            Joined,
+            TimedOut,
+            Forced,
+        }
+
+        let force = Arc::clone(&self.force_shutdown);
+        let timeout = self.shutdown_timeout;
+        let outcome = {
+            let join = async {
+                for handle in handles.iter_mut() {
+                    match worker_termination_from_result(handle.await) {
+                        WorkerTermination::Finished => {}
+                        termination => {
+                            log::error!(
+                                "A worker task ended abnormally during shutdown: {termination}"
+                            );
+                        }
                     }
                 }
-            })
-            .await;
+            };
+            tokio::pin!(join);
+
+            let timeout_fut = async move {
+                match timeout {
+                    Some(duration) => tokio::time::sleep(duration).await,
+                    None => std::future::pending::<()>().await,
+                }
+            };
+            tokio::pin!(timeout_fut);
+
+            let force_fut = async move {
+                while !force.load(Ordering::Relaxed) {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            };
+            tokio::pin!(force_fut);
+
+            tokio::select! {
+                _ = &mut join => Outcome::Joined,
+                _ = &mut timeout_fut => Outcome::TimedOut,
+                _ = &mut force_fut => Outcome::Forced,
+            }
+        };
+
+        match outcome {
+            Outcome::Joined => {}
+            Outcome::TimedOut => {
+                log::error!(
+                    "Shutdown timeout reached with {} worker(s) still running; aborting them",
+                    handles.len()
+                );
+                abort_worker_handles(&mut handles);
+                reap_aborted_workers(&mut handles).await;
+            }
+            Outcome::Forced => {
+                log::warn!(
+                    "Forced shutdown with {} worker(s) still running; aborting them",
+                    handles.len()
+                );
+                abort_worker_handles(&mut handles);
+                reap_aborted_workers(&mut handles).await;
+            }
+        }
     }
 
     /// Returns a shutdown token, which can later be used to
@@ -958,23 +1165,85 @@ impl<R, Err, Key> Dispatcher<R, Err, Key> {
     #[cfg(feature = "ctrlc_handler")]
     fn setup_ctrlc_handler_inner(&mut self) {
         let token = self.state.clone();
+        let force_shutdown = Arc::clone(&self.force_shutdown);
         tokio::spawn(async move {
-            loop {
-                tokio::signal::ctrl_c().await.expect("Failed to listen for ^C");
+            #[cfg(unix)]
+            {
+                use tokio::signal::unix::{signal, SignalKind};
 
-                match token.shutdown() {
-                    Ok(f) => {
-                        log::info!("^C received, trying to shutdown the dispatcher...");
-                        f.await;
-                        log::info!("dispatcher is shutdown...");
+                let mut sigint = match signal(SignalKind::interrupt()) {
+                    Ok(sigint) => sigint,
+                    Err(err) => {
+                        log::error!("Failed to listen for SIGINT: {err}");
+                        return;
                     }
-                    Err(_) => {
-                        log::info!("^C received, the dispatcher isn't running, ignoring the signal")
+                };
+                let mut sigterm = match signal(SignalKind::terminate()) {
+                    Ok(sigterm) => sigterm,
+                    Err(err) => {
+                        log::error!("Failed to listen for SIGTERM: {err}");
+                        return;
+                    }
+                };
+
+                loop {
+                    let kind = tokio::select! {
+                        _ = sigint.recv() => "SIGINT",
+                        _ = sigterm.recv() => "SIGTERM",
+                    };
+                    handle_shutdown_signal(&token, &force_shutdown, kind).await;
+                }
+            }
+            #[cfg(not(unix))]
+            {
+                loop {
+                    match tokio::signal::ctrl_c().await {
+                        Ok(()) => handle_shutdown_signal(&token, &force_shutdown, "SIGINT").await,
+                        Err(err) => {
+                            log::error!("Failed to listen for ^C: {err}");
+                            return;
+                        }
                     }
                 }
             }
         });
     }
+}
+
+/// Handles one termination signal. The first signal while running initiates
+/// shutdown and spawns the wait for its completion (never awaited inline,
+/// so the signal loop stays responsive). A further signal while shutdown
+/// is already in progress forces worker abortion via `force_shutdown`.
+#[cfg(feature = "ctrlc_handler")]
+async fn handle_shutdown_signal(
+    token: &ShutdownToken,
+    force_shutdown: &Arc<AtomicBool>,
+    kind: &'static str,
+) {
+    if token.is_shutting_down() {
+        force_shutdown.store(true, Ordering::Relaxed);
+        log::warn!(
+            "{kind} received while shutdown is already in progress; forcing worker abortion"
+        );
+        return;
+    }
+
+    // The completion future borrows the token it was created from (see
+    // `ShutdownToken::shutdown`), so the spawned waiter must own a
+    // token clone and initiate the shutdown from inside the task.
+    let owned = token.clone();
+    tokio::spawn(async move {
+        match owned.shutdown() {
+            Ok(f) => {
+                log::info!("{kind} received, trying to shutdown the dispatcher...");
+                f.await;
+                log::info!("dispatcher is shutdown...");
+            }
+            Err(_) => {
+                log::info!("{kind} received, the dispatcher isn't running, ignoring the signal")
+            }
+        }
+    });
 }
 
 /// The handler-related dependencies shared by dispatcher workers.
@@ -1228,6 +1497,33 @@ async fn report_worker_error(
     }
 }
 
+/// RAII guard resetting the dispatch lifecycle to idle if the dispatch
+/// future is dropped (cancelled) or unwinds mid-run, so a cancelled
+/// dispatch does not brick the Dispatcher in a non-idle phase
+/// (`ShutdownToken::start_dispatching` panics unless idle). Disarmed on
+/// the normal path to avoid a double `done()`.
+///
+/// The guard only resets lifecycle state; it does not abort workers.
+/// Detached native workers keep running after cancellation until their
+/// channels close (see the note on `try_dispatch_with_listener`).
+struct DispatchDoneGuard {
+    state: Option<ShutdownToken>,
+}
+
+impl DispatchDoneGuard {
+    fn disarm(&mut self) {
+        self.state = None;
+    }
+}
+
+impl Drop for DispatchDoneGuard {
+    fn drop(&mut self) {
+        if let Some(state) = self.state.take() {
+            state.done();
+        }
+    }
+}
+
 /// An RAII guard tracking the number of worker tasks currently processing an
 /// update. The counter is decremented on drop, including during unwinding.
 struct ActiveWorkerGuard {
@@ -1354,6 +1650,33 @@ async fn await_worker_termination(
     handle: impl Future<Output = Result<(), tokio::task::JoinError>>,
 ) -> WorkerTermination {
     worker_termination_from_result(handle.await)
+}
+
+/// Aborts every worker handle: native `JoinHandle::abort`, or, on
+/// Emscripten with `workers`, releasing the handle as abandoned (which
+/// aborts the underlying task; the handle must not be polled afterwards).
+fn abort_worker_handles(handles: &mut [WorkerHandle]) {
+    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    for handle in handles.iter_mut() {
+        handle.release(workers_owner::WorkerEnd::Abandoned);
+    }
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    for handle in handles.iter_mut() {
+        handle.abort();
+    }
+}
+
+/// Awaits aborted native workers so their tasks actually unwind (releasing
+/// permits and dropping handlers) instead of being merely detached. On
+/// Emscripten the handles were already released by `abort_worker_handles`
+/// and must not be polled; dropping them schedules the abort.
+async fn reap_aborted_workers(handles: &mut [WorkerHandle]) {
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    for handle in handles.iter_mut() {
+        let _ = handle.await;
+    }
+    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    let _ = handles;
 }
 
 /// Classifies the outcome of an awaited worker task.
@@ -1805,6 +2128,62 @@ mod tests {
         dispatcher.await_workers_shutdown().await;
 
         assert!(policy_errors.lock().expect("test mutex is not poisoned").is_empty());
+    }
+
+    #[tokio::test]
+    async fn shutdown_timeout_aborts_hung_worker() {
+        let started = Arc::new(AtomicBool::new(false));
+        let release = Arc::new(Notify::new());
+
+        let mut dispatcher = Dispatcher::builder(
+            Bot::new("test"),
+            blocking_handler(Arc::clone(&started), Arc::clone(&release)),
+        )
+        .shutdown_timeout(Duration::from_millis(50))
+        .build();
+
+        let listener_error_handler = Arc::new(|error: Infallible| async move { match error {} });
+
+        dispatcher.process_update::<Infallible, _>(Ok(update(1)), &listener_error_handler).await;
+        wait_until(|| started.load(Ordering::Relaxed)).await;
+
+        // The handler never completes (`release` is never notified): only
+        // the shutdown deadline can end the join, by aborting the worker.
+        tokio::time::timeout(Duration::from_secs(5), dispatcher.await_workers_shutdown())
+            .await
+            .expect("shutdown must complete via the timeout abort");
+
+        assert!(dispatcher.workers.is_empty());
+        assert!(dispatcher.default_worker.is_none());
+    }
+
+    #[test]
+    fn dispatch_done_guard_resets_lifecycle_on_drop() {
+        let token = ShutdownToken::new();
+        token.start_dispatching();
+
+        {
+            let _guard = DispatchDoneGuard { state: Some(token.clone()) };
+            // Guard dropped here without disarm: lifecycle must reset.
+        }
+
+        // Would panic ("expected Idle") if the guard had not reset.
+        token.start_dispatching();
+        token.done();
+    }
+
+    #[test]
+    #[should_panic(expected = "worker queue size")]
+    fn worker_queue_size_zero_is_rejected() {
+        let _ = Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), dptree::entry())
+            .worker_queue_size(0);
+    }
+
+    #[test]
+    #[should_panic(expected = "worker queue size")]
+    fn worker_queue_size_above_max_permits_is_rejected() {
+        let _ = Dispatcher::<_, Infallible, _>::builder(Bot::new("test"), dptree::entry())
+            .worker_queue_size(tokio::sync::Semaphore::MAX_PERMITS + 1);
     }
 
     #[tokio::test]

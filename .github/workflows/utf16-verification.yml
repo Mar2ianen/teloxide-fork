@@ -4,7 +4,8 @@ on:
   pull_request:
     branches: [master, next]
   push:
-    branches: [next]
+    branches: [master, next]
+  merge_group:
   schedule:
     - cron: "47 3 * * 0"
   workflow_dispatch:
@@ -107,10 +108,25 @@ jobs:
           test -x "$tool_dir/bin/lean-rust"
           test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
           "$tool_dir/bin/lean-rust" --version
+      # No hard-coded toolchain version in this workflow: the channel is
+      # resolved from the repository-root rust-toolchain.toml (the pinned
+      # dtolnay action requires a `toolchain:` input, so it is derived
+      # dynamically rather than duplicated here). Update that file when
+      # the pinned nightly changes. The Aeneas extraction above/below
+      # still runs under the nix flake.
+      - name: Resolve Rust toolchain from rust-toolchain.toml
+        if: steps.formal-inputs.outputs.skip != 'true'
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          echo "Resolved Rust toolchain from rust-toolchain.toml: $channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         if: steps.formal-inputs.outputs.skip != 'true'
         with:
-          toolchain: nightly-2025-06-12
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
       # Reuse only pinned third-party Lake dependencies. Current project proofs,
       # generated evidence, Rust targets and the executable oracle are rebuilt.
       - name: Restore pinned Lake dependencies
@@ -174,7 +190,7 @@ jobs:
       - name: Exhaustive Unicode scalar-space verification
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |
-          cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full --lib \
+          cargo test --locked -p teloxide-core --features full --lib \
             -- --ignored types::message_entity::tests::exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges
       - name: Multi-seed deep Lean differential
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
@@ -183,7 +199,7 @@ jobs:
           TELOXIDE_UTF16_SEEDS: "0x55544631365f4c4e,0x0123456789abcdef,0xfeedfacecafebeef"
           TELOXIDE_UTF16_LEAN_ORACLE: ${{ github.workspace }}/verification/utf16/oracle/.lake/build/bin/utf16Oracle
         run: |
-          cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full \
+          cargo test --locked -p teloxide-core --features full \
             --test utf16_lean_differential -- --ignored
       - name: Upload minimized UTF-16 differential failures
         if: failure()

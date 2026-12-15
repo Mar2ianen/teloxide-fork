@@ -708,7 +708,11 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
         .await;
         assert_eq!(multipart_field(&request, "explanation_parse_mode"), expected_mode);
         assert!(multipart_field(&request, "question_parse_mode").is_none());
-        assert!(multipart_field(&request, "description_parse_mode").is_none());
+        // `description` is visited independently of `explanation` (like
+        // the checklist fields): no explicit description entities/mode
+        // are set here, so the adaptor default applies in both rounds.
+        // Only the question is skipped (custom-emoji-only parsing).
+        assert_eq!(multipart_field(&request, "description_parse_mode"), Some("HTML"));
         if expected_mode.is_none() {
             assert_eq!(multipart_field(&request, "explanation_entities"), Some("[]"));
         }

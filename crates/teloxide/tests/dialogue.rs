@@ -317,21 +317,19 @@ async fn child_env_scenario() {
             assert!(!logs.contains("MARKER-PAYLOAD"), "error payload leaked into logs: {logs}");
             assert_eq!(storage.stored(), Some(State(5)));
         }
-        // Any other value panics; the panic is caught through a spawned task
-        // inside the child.
+        // Any other (invalid) value warns and falls back to the unset
+        // log-and-skip behavior instead of panicking: the handler does
+        // not run and the update is dropped.
         "bogus" => {
             assert_eq!(std::env::var(ENV).ok().as_deref(), Some("bogus"));
             let storage = Arc::new(FakeStorage::<State> {
                 fail_get: AtomicBool::new(true),
                 ..Default::default()
             });
-            let handler = enter_handler::<State>(Arc::default());
-            let joined = tokio::spawn(async move {
-                handler.dispatch(dptree::deps![Upd(ChatId(42)), storage]).await
-            })
-            .await;
-            let err = joined.expect_err("the handler must panic");
-            assert!(err.is_panic(), "expected a panic, got {err:?}");
+            let seen: Seen<State> = Arc::default();
+            let result = dispatch_enter(storage, seen.clone()).await;
+            assert!(result.is_continue(), "the handler must not run");
+            assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
         }
         other => panic!("unknown scenario {other}"),
     }

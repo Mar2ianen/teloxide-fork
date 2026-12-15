@@ -67,21 +67,14 @@ where
         Box::pin(async move {
             let mut conn = self.pool.get().await?;
 
-            let deleted_rows_count =
-                redis::pipe().atomic().del(chat_id).query_async(&mut conn).await?;
+            // Typed DEL: an unexpected reply shape surfaces as a
+            // `RedisError` via `?` instead of panicking.
+            let deleted_rows_count: usize = conn.del(chat_id).await?;
 
-            if let redis::Value::Array(values) = deleted_rows_count {
-                // False positive
-                #[allow(clippy::collapsible_match)]
-                if let redis::Value::Int(deleted_rows_count) = values[0] {
-                    match deleted_rows_count {
-                        0 => return Err(RedisStorageError::DialogueNotFound),
-                        _ => return Ok(()),
-                    }
-                }
+            match deleted_rows_count {
+                0 => Err(RedisStorageError::DialogueNotFound),
+                _ => Ok(()),
             }
-
-            unreachable!("Must return redis::Value::Bulk(redis::Value::Int(_))");
         })
     }
 
@@ -116,6 +109,10 @@ where
                 )),
             }
         })
+    }
+
+    fn is_decode_error(&self, error: &Self::Error) -> bool {
+        matches!(error, RedisStorageError::SerdeError(_))
     }
 }
 

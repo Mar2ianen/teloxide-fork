@@ -78,8 +78,14 @@ fn finish_form(
     ))]
     {
         let mut form = form;
+        let mut seen = std::collections::HashSet::new();
         for file in attachments {
             let id = file.id().to_owned();
+            // One part per attachment id: repeated references to the same
+            // file in the JSON payload reuse the first part.
+            if !seen.insert(id.clone()) {
+                continue;
+            }
             if let Some(part) = file.into_fetch_part()? {
                 form = form.part(id, part);
             }
@@ -106,8 +112,15 @@ fn finish_form(
     )
 )))]
 async fn append_attachments(mut form: Form, attachments: Vec<InputFile>) -> Form {
+    let mut seen = std::collections::HashSet::new();
     for file in attachments {
         let id = file.id().to_owned();
+        // One part per attachment id: repeated references to the same file
+        // in the JSON payload reuse the first part (keeps the wire
+        // invariant of exactly one part per `attach://` id).
+        if !seen.insert(id.clone()) {
+            continue;
+        }
         if let Some(part) = file.into_part() {
             form = form.part(id, part.await);
         }

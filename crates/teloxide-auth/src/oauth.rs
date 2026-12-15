@@ -422,6 +422,12 @@ where
         }
     }
 
+    /// Best-effort removal of records this call inserted during failed
+    /// multi-record setup. Errors are deliberately swallowed: this crate
+    /// has no logging dependency, and the caller returns the original
+    /// setup error, which is the actionable failure. A leftover record is
+    /// inert (lookup by unguessable ids/hashes) and bounded by the
+    /// consumer's storage retention duty (see README).
     async fn remove_keys(&self, keys: Vec<ScopedKey>) {
         for k in keys {
             let _ = self.storage.remove(&k).await;
@@ -770,6 +776,13 @@ where
     /// (`Ready { code }`); later polls report
     /// [`BotAuthorizationStatus::Consumed`]. The plaintext code exists only
     /// in the winning call's return value.
+    ///
+    /// Limitation: a missing `confirm-lookup` record reports `Pending`
+    /// (it also covers a poll racing `begin_bot_authorization`, which
+    /// inserts the lookup last). The pending record carries no expiry
+    /// timestamp, so an orphaned flow whose lookup was never written (or
+    /// was pruned) polls as `Pending` until the consumer's storage
+    /// retention removes it; adding expiry would need a schema change.
     pub async fn bot_authorization_result(
         &self,
         authorize_id: &str,
@@ -886,6 +899,12 @@ where
     }
 
     /// Authorization-code grant exchange (grant_type=authorization_code).
+    ///
+    /// The code is CAS-consumed (burned) *before* the token pair is
+    /// minted, so a replayed code can never mint a second pair. This is
+    /// deliberately fail-closed: if minting then fails (e.g. a storage
+    /// error), the code stays consumed and the user must re-authorize —
+    /// the alternative (mint-then-burn) would reopen code replay.
     pub async fn exchange_code(
         &self,
         req: CodeExchangeRequest,
@@ -976,6 +995,16 @@ where
     /// is a plain `invalid_grant`. Rotation also revokes the superseded
     /// access token, and no refresh can extend past the family's
     /// absolute expiry.
+    ///
+    /// Fail-closed revocation: if revoking the superseded access
+    /// token(s) fails, the storage error is returned *before* any new
+    /// pair is minted, so a pair is never handed out while the old access
+    /// token may still be valid. The rotation CAS has already been
+    /// applied at that point, so the presented refresh token is dead
+    /// (`replaced_by` set, successor never minted): a retry inside the
+    /// grace window is a plain `invalid_grant`, and a retry after it is
+    /// reuse theft, which revokes the family. Fail-closed beats leaving
+    /// the superseded access token silently valid.
     pub async fn refresh(
         &self,
         req: RefreshRequest,
@@ -1037,7 +1066,12 @@ where
             match self.storage.replace_if_version(&key, version, encode(&rotated)?).await? {
                 ConditionalOutcome::Applied => {
                     // Rotation kills the superseded access token too.
-                    self.revoke_family_access_tokens(&family.token_hashes).await;
+                    // Fail closed: propagate any revocation error BEFORE
+                    // minting, so no new pair is handed out while the
+                    // superseded access token may remain unrevoked. The
+                    // rotation CAS above already applied, so the old
+                    // refresh token is dead either way (see fn doc).
+                    self.revoke_family_access_tokens(&family.token_hashes).await?;
                     let identity = AuthenticatedIdentity {
                         provider: record.provider.clone(),
                         subject: record.subject.clone(),
@@ -1064,10 +1098,23 @@ where
         Err(OAuthError::Storage(StorageError::VersionConflict))
     }
 
-    async fn revoke_family_access_tokens(&self, hashes: &[String]) {
+    /// Revokes every access token in `hashes`, attempting all of them
+    /// even if some fail. Returns the first error encountered, so the
+    /// caller can fail closed instead of minting over an unrevoked
+    /// superseded access token.
+    async fn revoke_family_access_tokens(&self, hashes: &[String]) -> Result<(), OAuthError> {
+        let mut first_err: Option<OAuthError> = None;
         for hash in hashes {
-            let Ok(key) = self.key(format!("tok:{hash}")) else { continue };
-            let _ = self
+            let key = match self.key(format!("tok:{hash}")) {
+                Ok(key) => key,
+                Err(err) => {
+                    if first_err.is_none() {
+                        first_err = Some(err);
+                    }
+                    continue;
+                }
+            };
+            if let Err(err) = self
                 .cas_loop(&key, TokenRecord::placeholder(), |tok| {
                     if tok.kind == TokenKind::Access && !tok.revoked {
                         tok.revoked = true;
@@ -1076,7 +1123,16 @@ where
                         false
                     }
                 })
-                .await;
+                .await
+            {
+                if first_err.is_none() {
+                    first_err = Some(err);
+                }
+            }
+        }
+        match first_err {
+            Some(err) => Err(err),
+            None => Ok(()),
         }
     }
 
@@ -1097,15 +1153,33 @@ where
         // Resolve the family expiry first: new families get the absolute
         // cap; existing families keep theirs (a revoked/expired family
         // mints nothing).
-        let family_expires = match self.family_record(&family_id).await? {
+        let (family_expires, existing_hashes) = match self.family_record(&family_id).await? {
             Some(family) => {
                 if family.revoked || family.expires_at_unix <= now_unix {
                     return Err(OAuthError::InvalidGrant);
                 }
-                family.expires_at_unix
+                (family.expires_at_unix, family.token_hashes)
             }
-            None => now_unix.saturating_add(self.config.family_ttl_seconds),
+            None => (now_unix.saturating_add(self.config.family_ttl_seconds), Vec::new()),
         };
+        // Bounded best-effort prune of the family hash list (otherwise it
+        // grows by two hashes per mint for the family's whole life):
+        // hashes whose records are positively revoked or expired are
+        // dropped in the family CAS below. Absent/unreadable/malformed
+        // records are kept — pruning must never brick a mint (nor drop a
+        // hash whose record a concurrent mint has not inserted yet), and
+        // keeping a hash only costs list space until the next mint.
+        // Reads happen once, before the CAS; the closure filters by set.
+        let mut stale_hashes: Vec<String> = Vec::new();
+        for hash in &existing_hashes {
+            let Ok(key) = self.key(format!("tok:{hash}")) else { continue };
+            match self.get_record::<TokenRecord>(&key).await {
+                Ok(Some(rec)) if rec.revoked || rec.expires_at_unix <= now_unix => {
+                    stale_hashes.push(hash.clone())
+                }
+                _ => {}
+            }
+        }
         let access_hash = sha256_hex(access_token.as_bytes());
         let access_expires =
             (now_unix.saturating_add(self.config.access_ttl_seconds)).min(family_expires);
@@ -1143,6 +1217,9 @@ where
             |fam| {
                 if fam.revoked {
                     return false;
+                }
+                if !stale_hashes.is_empty() {
+                    fam.token_hashes.retain(|h| !stale_hashes.contains(h));
                 }
                 fam.token_hashes.push(access_hash.clone());
                 if let Some((_, hash, _)) = &refresh_pair {
@@ -1659,6 +1736,281 @@ mod tests {
                 .await,
             Err(OAuthError::InvalidGrant)
         ));
+    }
+
+    /// Storage wrapper that fails `replace_if_version` for one chosen key
+    /// suffix while enabled, delegating everything else to the in-memory
+    /// backend. Lets a test fail exactly the superseded-access-token
+    /// revocation CAS during refresh rotation (the rotation CAS on the
+    /// refresh token itself still succeeds).
+    struct FailReplaceStorage {
+        inner: Arc<InMemKvStorage>,
+        blocked_key: Arc<std::sync::Mutex<Option<String>>>,
+    }
+
+    impl FailReplaceStorage {
+        fn new(inner: Arc<InMemKvStorage>) -> Arc<Self> {
+            Arc::new(Self { inner, blocked_key: Arc::new(std::sync::Mutex::new(None)) })
+        }
+
+        fn block_key(&self, suffix: String) {
+            *self.blocked_key.lock().unwrap() = Some(suffix);
+        }
+
+        fn unblock(&self) {
+            *self.blocked_key.lock().unwrap() = None;
+        }
+    }
+
+    impl KvStorage for FailReplaceStorage {
+        type Error = StorageError;
+
+        fn capabilities(&self) -> teloxide_storage::v2::Capabilities {
+            <InMemKvStorage as KvStorage>::capabilities(&self.inner)
+        }
+
+        fn get(
+            &self,
+            key: &ScopedKey,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Option<Vec<u8>>, StorageError>> + Send>,
+        > {
+            self.inner.get(key)
+        }
+
+        fn put(
+            &self,
+            key: ScopedKey,
+            value: Vec<u8>,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StorageError>> + Send>>
+        {
+            self.inner.put(key, value)
+        }
+
+        fn remove(
+            &self,
+            key: &ScopedKey,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), StorageError>> + Send>>
+        {
+            self.inner.remove(key)
+        }
+    }
+
+    impl VersionedStorage for FailReplaceStorage {
+        type Error = StorageError;
+
+        fn observe(
+            &self,
+            key: &ScopedKey,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<Observed, StorageError>> + Send>,
+        > {
+            self.inner.observe(key)
+        }
+
+        fn insert_if_absent(
+            &self,
+            key: ScopedKey,
+            value: Vec<u8>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<InsertOutcome, StorageError>> + Send>,
+        > {
+            self.inner.insert_if_absent(key, value)
+        }
+
+        fn replace_if_version(
+            &self,
+            key: &ScopedKey,
+            expected: teloxide_storage::v2::Version,
+            value: Vec<u8>,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<ConditionalOutcome, StorageError>> + Send>,
+        > {
+            let inner = Arc::clone(&self.inner);
+            let blocked_key = Arc::clone(&self.blocked_key);
+            let key = key.clone();
+            Box::pin(async move {
+                if blocked_key.lock().unwrap().as_deref() == Some(key.key()) {
+                    return Err(StorageError::Backend(Box::new(std::io::Error::other(
+                        "injected replace failure",
+                    ))));
+                }
+                inner.replace_if_version(&key, expected, value).await
+            })
+        }
+
+        fn remove_if_version(
+            &self,
+            key: &ScopedKey,
+            expected: teloxide_storage::v2::Version,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<ConditionalOutcome, StorageError>> + Send>,
+        > {
+            self.inner.remove_if_version(key, expected)
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_fails_closed_when_superseded_access_revocation_fails() {
+        let wrapper = FailReplaceStorage::new(InMemKvStorage::new());
+        let srv = OAuthServer::new(
+            Arc::clone(&wrapper),
+            Scope::new("oauth-test").unwrap(),
+            OAuthConfig {
+                issuer: "https://auth.example.com".to_owned(),
+                supported_scopes: vec!["read".to_owned(), "write".to_owned()],
+                ..Default::default()
+            },
+        );
+        let client = srv
+            .register_client(
+                RegisterClientRequest {
+                    redirect_uris: vec!["https://app.example.com/cb".to_owned()],
+                    grant_types: vec!["authorization_code".to_owned(), "refresh_token".to_owned()],
+                    scopes: "read write".to_owned(),
+                    confidential: true,
+                },
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                authorize_req(&client.client_id, verifier, Some("mcp")),
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_100,
+            )
+            .await
+            .unwrap();
+        let old_access = pair.access_token.clone();
+        let old_refresh = pair.refresh_token.clone().unwrap();
+
+        // Fail only the revocation CAS for the superseded access token.
+        wrapper.block_key(format!("tok:{}", sha256_hex(old_access.as_bytes())));
+        let err = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: old_refresh.clone(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_300,
+            )
+            .await
+            .unwrap_err();
+        // The error must surface (not be swallowed), and no successor
+        // pair may be minted over the unrevoked access token.
+        assert!(matches!(err, OAuthError::Storage(_)), "{err:?}");
+        let old_key = srv.key(format!("tok:{}", sha256_hex(old_refresh.as_bytes()))).unwrap();
+        let old_rec: TokenRecord = srv.get_record(&old_key).await.unwrap().unwrap();
+        assert!(old_rec.revoked && old_rec.replaced_by.is_some(), "rotation CAS applied");
+        let succ_key = srv.key(format!("tok:{}", old_rec.replaced_by.clone().unwrap())).unwrap();
+        assert!(
+            srv.get_record::<TokenRecord>(&succ_key).await.unwrap().is_none(),
+            "no successor token may be minted when revocation fails"
+        );
+
+        wrapper.unblock();
+        // Retry inside the grace window: plain invalid_grant, still no mint.
+        let grace_err = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: old_refresh.clone(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_310,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(grace_err, OAuthError::InvalidGrant), "{grace_err:?}");
+        // Retry after the grace window is reuse theft: the family
+        // (including the still-unrevoked old access token) is revoked.
+        let reuse_err = srv
+            .refresh(
+                RefreshRequest {
+                    refresh_token: old_refresh,
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret),
+                },
+                1_700_000_400,
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(reuse_err, OAuthError::RefreshTokenReuse), "{reuse_err:?}");
+        assert!(matches!(
+            srv.validate_access(&old_access, Some("read"), Some("mcp"), 1_700_000_410).await,
+            Err(OAuthError::InvalidGrant)
+        ));
+    }
+
+    #[tokio::test]
+    async fn family_hash_list_is_pruned_on_mint() {
+        let srv = server();
+        let client = registered(&srv).await;
+        let secret = client.client_secret.clone().unwrap();
+        let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        let code = srv
+            .authorize(
+                authorize_req(&client.client_id, verifier, Some("mcp")),
+                &identity(),
+                1_700_000_000,
+            )
+            .await
+            .unwrap();
+        let mut pair = srv
+            .exchange_code(
+                CodeExchangeRequest {
+                    code,
+                    redirect_uri: "https://app.example.com/cb".to_owned(),
+                    code_verifier: verifier.to_owned(),
+                    client_id: client.client_id.clone(),
+                    client_secret: Some(secret.clone()),
+                },
+                1_700_000_010,
+            )
+            .await
+            .unwrap();
+        // Three rotations: superseded (revoked) pairs must be pruned from
+        // the family list at each mint instead of accumulating forever.
+        for step in 0..3 {
+            pair = srv
+                .refresh(
+                    RefreshRequest {
+                        refresh_token: pair.refresh_token.clone().unwrap(),
+                        client_id: client.client_id.clone(),
+                        client_secret: Some(secret.clone()),
+                    },
+                    1_700_000_020 + step * 10,
+                )
+                .await
+                .unwrap();
+        }
+        let refresh_key = srv
+            .key(format!("tok:{}", sha256_hex(pair.refresh_token.as_ref().unwrap().as_bytes())))
+            .unwrap();
+        let current: TokenRecord = srv.get_record(&refresh_key).await.unwrap().unwrap();
+        let family = srv.family_record(&current.family_id).await.unwrap().unwrap();
+        assert_eq!(family.token_hashes.len(), 2, "only the live pair stays listed");
+        assert!(family.token_hashes.contains(&sha256_hex(pair.access_token.as_bytes())));
+        assert!(family
+            .token_hashes
+            .contains(&sha256_hex(pair.refresh_token.as_ref().unwrap().as_bytes())));
     }
 
     #[tokio::test]

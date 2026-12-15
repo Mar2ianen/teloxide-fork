@@ -54,7 +54,7 @@ use teloxide_storage::v2::{
     VersionedStorage,
 };
 
-use crate::engagement::{CumulativeReturn, day_index_for};
+use crate::engagement::{day_index_for, CumulativeReturn};
 
 /// Consumer-supplied reporting-day boundary: UTC offset of the reporting
 /// timezone plus the local second-of-day at which a reporting day starts.
@@ -567,7 +567,8 @@ where
             if let Some(bytes) = self.storage.get(&key).await? {
                 let day_record: StoredDayCounts = decode(&bytes)?;
                 for (emoji, count) in day_record.counts {
-                    *totals.entry(emoji).or_insert(0) += count;
+                    let total = totals.entry(emoji).or_insert(0);
+                    *total = total.saturating_add(count);
                 }
             }
         }

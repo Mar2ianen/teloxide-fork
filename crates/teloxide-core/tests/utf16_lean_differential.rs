@@ -68,7 +68,10 @@ fn kind_strategy() -> impl Strategy<Value = MessageEntityKind> {
         Just(MessageEntityKind::Bold),
         Just(MessageEntityKind::Italic),
         Just(MessageEntityKind::Code),
-        Just(MessageEntityKind::Unknown),
+        Just(MessageEntityKind::Unknown {
+            type_: "some_future_kind".to_owned(),
+            data: serde_json::Map::new(),
+        }),
         Just(MessageEntityKind::Pre { language: Some("lean".to_owned()) }),
         Just(text_link),
         Just(text_mention),

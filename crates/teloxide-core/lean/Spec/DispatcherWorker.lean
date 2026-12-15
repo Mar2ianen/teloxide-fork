@@ -34,8 +34,11 @@ abbrev Handoff {α : Type} (transfer : Option α → Option α) : Prop :=
   ∀ owned, transfer owned = owned
 
 /-- The same terminal guarantee survives an arbitrary ownership-preserving
-handoff. The hypothesis is an explicit embedding obligation, not a theorem
-that Rust's Dispatcher or a Tokio channel implements it. -/
+handoff. `release_after_handoff` assumes its `preserves : Handoff transfer`
+hypothesis: the conclusion is conditional on that hypothesis, which is an
+explicit embedding obligation, not a theorem that Rust's Dispatcher or a
+Tokio channel implements it. No production handoff is proved here to satisfy
+`Handoff`. -/
 @[utf16_audit]
 theorem release_after_handoff {α : Type} {transfer : Option α → Option α}
     (preserves : Handoff transfer) (owned : Option α) (joined : Bool) :

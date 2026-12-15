@@ -20,6 +20,10 @@ use crate::{
 const DELAY_ON_SERVER_ERROR: Duration = Duration::from_secs(10);
 const RESPONSE_DESERIALIZATION_RED_ZONE: usize = 2 * 1024 * 1024;
 const RESPONSE_DESERIALIZATION_STACK_SIZE: usize = 8 * 1024 * 1024;
+/// Upper bound for a materialized Telegram JSON response body. File
+/// downloads stream separately and never pass through here; metadata
+/// responses (including `getUpdates` batches) fit comfortably in this.
+const MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 
 pub async fn request_multipart<T>(
     client: &Client,
@@ -132,11 +136,50 @@ async fn execute_for_text(client: &Client, request: reqwest::Request) -> Respons
     })?
 }
 
-async fn response_text(response: Response) -> ResponseResult<String> {
+async fn response_text(mut response: Response) -> ResponseResult<String> {
     if response.status().is_server_error() {
         tokio::time::sleep(DELAY_ON_SERVER_ERROR).await;
     }
-    Ok(response.text().await?)
+    if response.content_length().is_some_and(|len| len > MAX_RESPONSE_BYTES as u64) {
+        return Err(response_too_large_error());
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await? {
+        append_response_chunk(&mut bytes, &chunk)?;
+    }
+    String::from_utf8(bytes).map_err(|error| {
+        RequestError::Io(Arc::new(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("response body is not valid UTF-8: {error}"),
+        )))
+    })
+}
+
+fn response_too_large_error() -> RequestError {
+    RequestError::Io(Arc::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        format!("response body exceeds {MAX_RESPONSE_BYTES} bytes"),
+    )))
+}
+
+/// Appends one streamed chunk, rejecting the response as soon as the
+/// running total would exceed [`MAX_RESPONSE_BYTES`] instead of
+/// materializing an unbounded body first.
+fn append_response_chunk(bytes: &mut Vec<u8>, chunk: &[u8]) -> ResponseResult<()> {
+    append_response_chunk_limited(bytes, chunk, MAX_RESPONSE_BYTES)
+}
+
+fn append_response_chunk_limited(
+    bytes: &mut Vec<u8>,
+    chunk: &[u8],
+    max_bytes: usize,
+) -> ResponseResult<()> {
+    if chunk.len() > max_bytes.saturating_sub(bytes.len()) {
+        return Err(response_too_large_error());
+    }
+    bytes.extend_from_slice(chunk);
+    Ok(())
 }
 
 fn deserialize_response<T>(text: String) -> Result<T, RequestError>
@@ -249,6 +292,27 @@ mod tests {
     };
 
     const SMALL_THREAD_STACK_SIZE: usize = 1024 * 1024;
+
+    #[test]
+    fn response_chunks_are_capped_before_materializing_the_body() {
+        use crate::net::request::append_response_chunk_limited;
+
+        let mut bytes = Vec::new();
+        append_response_chunk_limited(&mut bytes, b"ab", 4).unwrap();
+        append_response_chunk_limited(&mut bytes, b"cd", 4).unwrap();
+        assert_eq!(bytes, b"abcd");
+
+        // The chunk that crosses the cap is rejected without being appended.
+        assert!(matches!(
+            append_response_chunk_limited(&mut bytes, b"e", 4),
+            Err(RequestError::Io(_))
+        ));
+        assert_eq!(bytes, b"abcd");
+
+        let mut empty = Vec::new();
+        assert!(append_response_chunk_limited(&mut empty, b"toolong", 4).is_err());
+        assert!(empty.is_empty());
+    }
 
     #[test]
     fn smoke_ok() {

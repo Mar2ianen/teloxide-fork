@@ -40,7 +40,31 @@ impl HandlerDescription for DpHandlerDescription {
     }
 
     fn merge_branch(&self, other: &Self) -> Self {
-        Self { allowed: self.allowed.merge_branch(&other.allowed) }
+        // dptree's `InterestSet::merge_branch` computes
+        // `observed = l.observed ∪ (l.filtered ∩ r.observed)`: the right
+        // branch is only credited with kinds the left side's filter lets
+        // through. That matches chain semantics, but branch semantics in
+        // dptree are "try the next branch when the left one does not
+        // consume the event" (a filter returning `None`/`Continue` falls
+        // through to the following branch), so the right branch IS
+        // reachable with kinds outside `l.filtered` — e.g. a tree headed
+        // by `filter_message()` with a `filter_callback_query` branch.
+        // For `allowed_updates` an over-approximation is safe (it only
+        // widens the hint sent to Telegram), so credit both sides:
+        // `observed = l.observed ∪ r.observed`. The `filtered` field
+        // keeps dptree's branch value (`l.filtered` unchanged: whatever
+        // the left side lets through is what a handler chained after
+        // this branch can still observe).
+        let mut observed = self.allowed.observed.clone();
+        observed.extend(other.allowed.observed.iter().copied());
+        Self { allowed: InterestSet { observed, filtered: self.allowed.filtered.clone() } }
+    }
+
+    fn endpoint() -> Self {
+        // InterestSet's endpoint observes everything and lets nothing
+        // pass through — unlike the trait default (`user_defined`, which
+        // also lets everything pass, corrupting later chain merges).
+        Self { allowed: HandlerDescription::endpoint() }
     }
 }
 
@@ -212,6 +236,31 @@ mod tests {
             }
         }
     }
+    // Filter-headed branch: the right branch is reachable even though the
+    // head filter (`filter_message`) does not let callback queries
+    // through, because a miss continues to the next branch. The hint must
+    // therefore include CallbackQuery as well as Message (dptree's
+    // `merge_branch` drops it).
+    #[test]
+    fn filter_headed_branch_includes_right_branch_kinds() {
+        use crate::{
+            dispatching::UpdateFilterExt,
+            types::{AllowedUpdate, Update},
+        };
+        let handler = Update::filter_message()
+            .branch(dptree::entry().endpoint(|| async {}))
+            .branch(Update::filter_callback_query().endpoint(|| async {}));
+        let observed = handler.description().allowed_updates();
+        assert!(
+            observed.contains(&AllowedUpdate::Message),
+            "Message missing from hint: {observed:?}"
+        );
+        assert!(
+            observed.contains(&AllowedUpdate::CallbackQuery),
+            "CallbackQuery missing from hint: {observed:?}"
+        );
+    }
+
     #[test]
     fn widget_filters_subscribe_to_both_query_kinds() {
         use crate::{

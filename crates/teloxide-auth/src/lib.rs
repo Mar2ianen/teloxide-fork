@@ -7,7 +7,10 @@
 //! `storage` feature provides an OAuth2 authorization-server core
 //! (registration, code+PKCE, rotation/revocation, resource-bound tokens)
 //! over `teloxide-storage` V2 contracts. The core is transport- and
-//! database-independent.
+//! database-independent. On bare `wasm32-unknown-unknown`, token minting
+//! additionally requires the opt-in `wasm-js` feature (Web Crypto
+//! entropy); without it the first mint panics at runtime — see
+//! [`random_token`].
 
 pub mod error;
 pub mod identity;

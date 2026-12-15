@@ -213,8 +213,9 @@ impl InputFile {
     /// made earlier initialize independently. A filename override does not
     /// reset an existing id. Identity is not content equality: cloned paths
     /// are opened separately, and filenames can differ for the same id.
-    /// The current serializer emits a part per visited upload, including
-    /// repeated names. This is not a guarantee of server interpretation.
+    /// Multipart serialization emits exactly one part per id (the first
+    /// visited occurrence wins); repeated `attach://` references to the
+    /// same id share that part.
     pub(crate) fn id(&self) -> &str {
         let random = || Arc::from(&*uuid::Uuid::new_v4().as_simple().encode_lower(&mut [0; 32]));
         self.id.get_or_init(random)

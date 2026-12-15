@@ -332,11 +332,16 @@ impl<'a> MessageEntityRef<'a> {
     }
 }
 
-#[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+// Manual `Serialize`/`Deserialize` impls below (unknown tags must preserve
+// their fields, which derived internally-tagged serde cannot); the
+// `tag`/`rename_all` attributes are retained for `schemars` only, hence
+// the `cfg_attr(test, ...)` gating (`serde` attributes are rejected
+// without a serde derive in non-test builds).
+#[cfg_attr(test, serde_with::skip_serializing_none)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-#[serde(tag = "type")]
+#[cfg_attr(test, serde(rename_all = "snake_case"))]
+#[cfg_attr(test, serde(tag = "type"))]
 pub enum MessageEntityKind {
     Mention,
     Hashtag,
@@ -376,9 +381,207 @@ pub enum MessageEntityKind {
     /// Unknown entity kind from a newer Telegram Bot API version.
     ///
     /// Forward-compatibility fallback: a new `type` tag no longer fails the
-    /// whole message deserialization.
-    #[serde(other)]
-    Unknown,
+    /// whole message deserialization, and its remaining fields are
+    /// preserved so re-serialization round-trips them. `type_` is the
+    /// original `type` tag; `data` holds every other kind field.
+    /// `offset`/`length` are not part of `data`: they live on the
+    /// enclosing [`MessageEntity`].
+    Unknown {
+        type_: String,
+        #[cfg_attr(test, serde(flatten))]
+        data: serde_json::Map<String, serde_json::Value>,
+    },
+}
+
+impl MessageEntityKind {
+    /// Creates an unknown-kind entity preserving `data` (all fields other
+    /// than `type`, `offset`, and `length`) verbatim.
+    #[must_use]
+    pub fn unknown(
+        type_: impl Into<String>,
+        data: serde_json::Map<String, serde_json::Value>,
+    ) -> Self {
+        Self::Unknown { type_: type_.into(), data }
+    }
+}
+
+/// The entity kinds known to this Bot API version, with the derived
+/// internally-tagged codec. [`MessageEntityKind`]'s manual impl delegates
+/// to this for known tags so wire behavior (including skipped `None`
+/// fields) is unchanged; unknown tags never reach it.
+#[serde_with::skip_serializing_none]
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+#[serde(tag = "type")]
+enum KnownMessageEntityKind {
+    Mention,
+    Hashtag,
+    Cashtag,
+    BotCommand,
+    Url,
+    Email,
+    PhoneNumber,
+    TonAddress,
+    BankCardNumber,
+    Bold,
+    Blockquote,
+    ExpandableBlockquote,
+    Italic,
+    Underline,
+    Strikethrough,
+    Spoiler,
+    Code,
+    Pre { language: Option<String> },
+    TextLink { url: reqwest::Url },
+    TextMention { user: User },
+    CustomEmoji { custom_emoji_id: CustomEmojiId },
+    DateTime { unix_time: Option<i64>, date_time_format: Option<String> },
+}
+
+impl From<KnownMessageEntityKind> for MessageEntityKind {
+    fn from(kind: KnownMessageEntityKind) -> Self {
+        match kind {
+            KnownMessageEntityKind::Mention => Self::Mention,
+            KnownMessageEntityKind::Hashtag => Self::Hashtag,
+            KnownMessageEntityKind::Cashtag => Self::Cashtag,
+            KnownMessageEntityKind::BotCommand => Self::BotCommand,
+            KnownMessageEntityKind::Url => Self::Url,
+            KnownMessageEntityKind::Email => Self::Email,
+            KnownMessageEntityKind::PhoneNumber => Self::PhoneNumber,
+            KnownMessageEntityKind::TonAddress => Self::TonAddress,
+            KnownMessageEntityKind::BankCardNumber => Self::BankCardNumber,
+            KnownMessageEntityKind::Bold => Self::Bold,
+            KnownMessageEntityKind::Blockquote => Self::Blockquote,
+            KnownMessageEntityKind::ExpandableBlockquote => Self::ExpandableBlockquote,
+            KnownMessageEntityKind::Italic => Self::Italic,
+            KnownMessageEntityKind::Underline => Self::Underline,
+            KnownMessageEntityKind::Strikethrough => Self::Strikethrough,
+            KnownMessageEntityKind::Spoiler => Self::Spoiler,
+            KnownMessageEntityKind::Code => Self::Code,
+            KnownMessageEntityKind::Pre { language } => Self::Pre { language },
+            KnownMessageEntityKind::TextLink { url } => Self::TextLink { url },
+            KnownMessageEntityKind::TextMention { user } => Self::TextMention { user },
+            KnownMessageEntityKind::CustomEmoji { custom_emoji_id } => {
+                Self::CustomEmoji { custom_emoji_id }
+            }
+            KnownMessageEntityKind::DateTime { unix_time, date_time_format } => {
+                Self::DateTime { unix_time, date_time_format }
+            }
+        }
+    }
+}
+
+fn is_known_message_entity_type(type_name: &str) -> bool {
+    matches!(
+        type_name,
+        "mention"
+            | "hashtag"
+            | "cashtag"
+            | "bot_command"
+            | "url"
+            | "email"
+            | "phone_number"
+            | "ton_address"
+            | "bank_card_number"
+            | "bold"
+            | "blockquote"
+            | "expandable_blockquote"
+            | "italic"
+            | "underline"
+            | "strikethrough"
+            | "spoiler"
+            | "code"
+            | "pre"
+            | "text_link"
+            | "text_mention"
+            | "custom_emoji"
+            | "date_time"
+    )
+}
+
+impl Serialize for MessageEntityKind {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        match self {
+            Self::Unknown { type_, data } => {
+                let mut object = data.clone();
+                object.insert("type".to_owned(), serde_json::Value::String(type_.clone()));
+                serde_json::Value::Object(object).serialize(serializer)
+            }
+            Self::Mention => KnownMessageEntityKind::Mention.serialize(serializer),
+            Self::Hashtag => KnownMessageEntityKind::Hashtag.serialize(serializer),
+            Self::Cashtag => KnownMessageEntityKind::Cashtag.serialize(serializer),
+            Self::BotCommand => KnownMessageEntityKind::BotCommand.serialize(serializer),
+            Self::Url => KnownMessageEntityKind::Url.serialize(serializer),
+            Self::Email => KnownMessageEntityKind::Email.serialize(serializer),
+            Self::PhoneNumber => KnownMessageEntityKind::PhoneNumber.serialize(serializer),
+            Self::TonAddress => KnownMessageEntityKind::TonAddress.serialize(serializer),
+            Self::BankCardNumber => KnownMessageEntityKind::BankCardNumber.serialize(serializer),
+            Self::Bold => KnownMessageEntityKind::Bold.serialize(serializer),
+            Self::Blockquote => KnownMessageEntityKind::Blockquote.serialize(serializer),
+            Self::ExpandableBlockquote => {
+                KnownMessageEntityKind::ExpandableBlockquote.serialize(serializer)
+            }
+            Self::Italic => KnownMessageEntityKind::Italic.serialize(serializer),
+            Self::Underline => KnownMessageEntityKind::Underline.serialize(serializer),
+            Self::Strikethrough => KnownMessageEntityKind::Strikethrough.serialize(serializer),
+            Self::Spoiler => KnownMessageEntityKind::Spoiler.serialize(serializer),
+            Self::Code => KnownMessageEntityKind::Code.serialize(serializer),
+            Self::Pre { language } => {
+                KnownMessageEntityKind::Pre { language: language.clone() }.serialize(serializer)
+            }
+            Self::TextLink { url } => {
+                KnownMessageEntityKind::TextLink { url: url.clone() }.serialize(serializer)
+            }
+            Self::TextMention { user } => {
+                KnownMessageEntityKind::TextMention { user: user.clone() }.serialize(serializer)
+            }
+            Self::CustomEmoji { custom_emoji_id } => {
+                KnownMessageEntityKind::CustomEmoji { custom_emoji_id: custom_emoji_id.clone() }
+                    .serialize(serializer)
+            }
+            Self::DateTime { unix_time, date_time_format } => KnownMessageEntityKind::DateTime {
+                unix_time: *unix_time,
+                date_time_format: date_time_format.clone(),
+            }
+            .serialize(serializer),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for MessageEntityKind {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let value = serde_json::Value::deserialize(deserializer)?;
+        let serde_json::Value::Object(mut object) = value else {
+            return Err(serde::de::Error::custom("message entity kind must be an object"));
+        };
+        let type_name = object
+            .get("type")
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned)
+            .ok_or_else(|| serde::de::Error::missing_field("type"))?;
+
+        if is_known_message_entity_type(&type_name) {
+            let known =
+                serde_json::from_value::<KnownMessageEntityKind>(serde_json::Value::Object(object))
+                    .map_err(serde::de::Error::custom)?;
+            return Ok(known.into());
+        }
+
+        object.remove("type");
+        // `offset`/`length` belong to the enclosing `MessageEntity`, never
+        // to the kind (known kinds drop them at this layer too); stripping
+        // them here keeps re-serialization from duplicating the outer
+        // fields when this kind is flattened into a `MessageEntity`.
+        object.remove("offset");
+        object.remove("length");
+        Ok(Self::Unknown { type_: type_name, data: object })
+    }
 }
 
 #[cfg(test)]
@@ -452,7 +655,7 @@ mod tests {
             Just(Bold),
             Just(Italic),
             Just(Code),
-            Just(Unknown),
+            Just(Unknown { type_: "some_future_kind".to_owned(), data: serde_json::Map::new() }),
             Just(Pre { language: Some("rust".to_owned()) }),
             Just(TextLink {
                 url: "https://example.com/property".parse().expect("static URL is valid"),
@@ -1191,10 +1394,42 @@ mod tests {
         use serde_json::from_str;
 
         assert_eq!(
-            MessageEntity { kind: MessageEntityKind::Unknown, offset: 0, length: 1 },
+            MessageEntity {
+                kind: MessageEntityKind::Unknown {
+                    type_: "some_future_kind".to_owned(),
+                    data: serde_json::Map::new(),
+                },
+                offset: 0,
+                length: 1,
+            },
             from_str::<MessageEntity>(r#"{"type": "some_future_kind", "offset": 0, "length": 1}"#)
                 .unwrap()
         );
+    }
+
+    #[test]
+    fn unknown_entity_kind_preserves_fields_and_round_trips() {
+        use serde_json::from_str;
+
+        let json = r#"{"type":"some_future_kind","url":"https://example.com/x","custom_emoji_id":"1","offset":3,"length":5}"#;
+        let entity: MessageEntity = from_str(json).unwrap();
+
+        let MessageEntityKind::Unknown { type_, data } = &entity.kind else {
+            panic!("expected Unknown kind, got {:?}", entity.kind);
+        };
+        assert_eq!(type_, "some_future_kind");
+        assert_eq!(data.get("url"), Some(&serde_json::json!("https://example.com/x")));
+        assert_eq!(data.get("custom_emoji_id"), Some(&serde_json::json!("1")));
+        // `type`/`offset`/`length` live outside `data` (on the kind tag and
+        // the enclosing entity respectively).
+        assert!(!data.contains_key("type"));
+        assert!(!data.contains_key("offset"));
+        assert!(!data.contains_key("length"));
+        assert_eq!((entity.offset, entity.length), (3, 5));
+
+        let expected: serde_json::Value = from_str(json).unwrap();
+        assert_eq!(serde_json::to_value(&entity).unwrap(), expected);
+        assert_eq!(serde_json::from_str::<MessageEntity>(&expected.to_string()).unwrap(), entity);
     }
 
     #[test]

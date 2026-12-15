@@ -8,6 +8,7 @@ use crate::types::{
 };
 
 impl_payload! {
+    @[multipart = rich_message]
     @[validate = crate::requests::validation::validate_edit_ephemeral_message_text]
     /// Use this method to edit an ephemeral text or rich message. Note that it is not guaranteed that the user will receive the message edit event, especially if they are offline. On success, True is returned.
     #[derive(Debug, Clone, Serialize)]

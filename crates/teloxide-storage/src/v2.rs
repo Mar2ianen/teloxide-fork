@@ -44,7 +44,23 @@ use futures::future::BoxFuture;
 pub(crate) fn now_unix_ms() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_millis() as i64)
+        .map_or(0, |d| i64::try_from(d.as_millis()).unwrap_or(i64::MAX))
+}
+
+/// Saturating `now_ms + ttl` in milliseconds: absurd TTLs cap at
+/// `i64::MAX` instead of truncating into the past.
+#[cfg(any(
+    test,
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls",
+    feature = "redis-storage",
+    feature = "turso-storage"
+))]
+pub(crate) fn saturating_deadline_ms(now_ms: i64, ttl: Duration) -> i64 {
+    let ttl_ms = i64::try_from(ttl.as_millis()).unwrap_or(i64::MAX);
+    now_ms.saturating_add(ttl_ms)
 }
 
 #[cfg(any(
@@ -56,7 +72,7 @@ pub(crate) fn now_unix_ms() -> i64 {
     feature = "turso-storage"
 ))]
 pub(crate) fn deadline_unix_ms(ttl: Duration) -> i64 {
-    now_unix_ms() + ttl.as_millis() as i64
+    saturating_deadline_ms(now_unix_ms(), ttl)
 }
 
 pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {
@@ -301,8 +317,11 @@ pub trait KvStorage: Send + Sync + 'static {
 pub trait VersionedStorage: Send + Sync + 'static {
     type Error: std::error::Error + Send + Sync + 'static;
 
+    /// Conservative default: claim nothing. Implementations should
+    /// override by deriving from their `KvStorage::capabilities` so
+    /// every trait view of one backend agrees.
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, ..Default::default() }
+        Capabilities::default()
     }
 
     #[must_use = "Futures are lazy and do nothing unless polled with .await"]
@@ -369,8 +388,10 @@ impl Lease {
 pub trait LeaseStorage: Send + Sync + 'static {
     type Error: std::error::Error + Send + Sync + 'static;
 
+    /// Conservative default: claim nothing; see
+    /// [`VersionedStorage::capabilities`].
     fn capabilities(&self) -> Capabilities {
-        Capabilities { leases: true, ..Default::default() }
+        Capabilities::default()
     }
 
     /// Acquires the lease iff it is free or expired. `None` = held by another
@@ -417,8 +438,10 @@ pub trait TransactionalStorage: Send + Sync + 'static {
     type Error: std::error::Error + Send + Sync + 'static;
     type Tx: Transaction<Error = Self::Error>;
 
+    /// Conservative default: claim nothing; see
+    /// [`VersionedStorage::capabilities`].
     fn capabilities(&self) -> Capabilities {
-        Capabilities { transactions: true, ..Default::default() }
+        Capabilities::default()
     }
 
     #[must_use = "Futures are lazy and do nothing unless polled with .await"]
@@ -604,6 +627,40 @@ mod inmem_lease_policy;
 const IN_MEM_LEASES: bool =
     inmem_lease_policy::admits_leases(cfg!(target_family = "wasm"), cfg!(target_os = "unknown"));
 
+/// Whether remote backends may run lease operations on this target.
+/// Lease acquisition calls `Instant::now`/`SystemTime::now`, which panic
+/// on bare `wasm32-unknown-unknown` (the same seam as the in-memory
+/// backend). The native drivers behind the remote/SQLite backends likely
+/// do not compile for bare Wasm at all; this guard keeps the capability
+/// report honest if they ever do, with native behaviour unchanged.
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls",
+    feature = "redis-storage",
+    feature = "turso-storage"
+))]
+pub(crate) const REMOTE_BACKEND_LEASES: bool = IN_MEM_LEASES;
+
+/// Early `Unsupported` for lease operations on targets without a usable
+/// std clock; `None` on targets that have one.
+#[cfg(any(
+    feature = "sqlite-storage-nativetls",
+    feature = "sqlite-storage-rustls",
+    feature = "postgres-storage-nativetls",
+    feature = "postgres-storage-rustls",
+    feature = "redis-storage",
+    feature = "turso-storage"
+))]
+pub(crate) fn remote_lease_guard() -> Option<StorageError> {
+    if REMOTE_BACKEND_LEASES {
+        None
+    } else {
+        Some(StorageError::Unsupported("leases require a std clock on this target"))
+    }
+}
+
 fn in_mem_lease_operation<T>(
     operation: impl FnOnce() -> Result<T, StorageError> + Send + 'static,
 ) -> BoxFuture<'static, Result<T, StorageError>> {
@@ -696,6 +753,10 @@ impl KvStorage for InMemKvStorage {
 impl VersionedStorage for InMemKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
@@ -768,7 +829,7 @@ impl LeaseStorage for InMemKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { leases: IN_MEM_LEASES, ..Default::default() }
+        KvStorage::capabilities(self)
     }
 
     fn acquire(
@@ -831,6 +892,10 @@ pub struct InMemTx {
 impl TransactionalStorage for InMemKvStorage {
     type Error = StorageError;
     type Tx = InMemTx;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn begin(&self) -> BoxFuture<'static, Result<InMemTx, StorageError>> {
         let inner = Arc::clone(&self.inner);
@@ -909,6 +974,10 @@ impl KvStorage for InMemTx {
 impl VersionedStorage for InMemTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let snapshot = Arc::clone(&self.snapshot);
         let instance_id = self.inner.instance_id;
@@ -966,7 +1035,7 @@ impl LeaseStorage for InMemTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { leases: IN_MEM_LEASES, ..Default::default() }
+        KvStorage::capabilities(self)
     }
 
     fn acquire(
@@ -1189,7 +1258,70 @@ mod tests {
     #[test]
     fn inmem_capabilities_are_honest() {
         let caps = KvStorage::capabilities(&*InMemKvStorage::new());
-        assert!(caps.versioned_cas && caps.leases && caps.transactions);
+        assert!(caps.versioned_cas && caps.transactions);
+        assert_eq!(caps.leases, IN_MEM_LEASES);
+    }
+
+    #[test]
+    fn saturating_deadline_ms_caps_at_i64_max() {
+        // `Duration::MAX` must not wrap into the past.
+        assert_eq!(saturating_deadline_ms(1_700_000_000_000, Duration::MAX), i64::MAX);
+        assert_eq!(saturating_deadline_ms(i64::MAX - 5, Duration::from_secs(60)), i64::MAX);
+        let now_ms = 1_700_000_000_000;
+        assert_eq!(saturating_deadline_ms(now_ms, Duration::ZERO), now_ms);
+        assert_eq!(saturating_deadline_ms(now_ms, Duration::from_millis(1500)), now_ms + 1500);
+    }
+
+    #[cfg(any(
+        feature = "sqlite-storage-nativetls",
+        feature = "sqlite-storage-rustls",
+        feature = "postgres-storage-nativetls",
+        feature = "postgres-storage-rustls",
+        feature = "redis-storage",
+        feature = "turso-storage"
+    ))]
+    #[test]
+    fn deadline_unix_ms_huge_ttl_does_not_go_to_past() {
+        let deadline = deadline_unix_ms(Duration::MAX);
+        assert_eq!(deadline, i64::MAX);
+        assert!(deadline >= now_unix_ms());
+    }
+
+    #[test]
+    fn add_duration_huge_ttl_does_not_panic_and_stays_in_future() {
+        let now = Instant::now();
+        let deadline = add_duration(now, Duration::MAX);
+        assert!(deadline >= now);
+        // The lease construction used by backends on acquisition.
+        let lease = Lease::from_parts(
+            key("jobs", "huge-ttl"),
+            1,
+            add_duration(Instant::now(), Duration::MAX),
+        );
+        assert!(lease.expires_at() >= Instant::now());
+    }
+
+    #[tokio::test]
+    async fn huge_ttl_inmem_lease_does_not_panic() {
+        if !IN_MEM_LEASES {
+            return;
+        }
+        let storage = InMemKvStorage::new();
+        let k = key("jobs", "huge-ttl");
+        let lease = storage.acquire(k.clone(), Duration::MAX).await.unwrap().unwrap();
+        assert!(lease.expires_at() >= Instant::now());
+        assert!(storage.acquire(k.clone(), Duration::MAX).await.unwrap().is_none());
+        assert!(storage.renew(&lease, Duration::MAX).await.unwrap());
+        assert!(storage.release(&lease).await.unwrap());
+    }
+
+    #[test]
+    fn inmem_trait_capability_views_agree() {
+        let storage = InMemKvStorage::new();
+        let kv = KvStorage::capabilities(&*storage);
+        assert_eq!(VersionedStorage::capabilities(&*storage), kv);
+        assert_eq!(LeaseStorage::capabilities(&*storage), kv);
+        assert_eq!(TransactionalStorage::capabilities(&*storage), kv);
     }
 
     #[tokio::test]

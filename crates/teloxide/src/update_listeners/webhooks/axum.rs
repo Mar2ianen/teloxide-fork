@@ -9,13 +9,42 @@ use tokio::sync::mpsc;
 use crate::{
     requests::Requester,
     stop::StopFlag,
-    types::{QuarantinedUpdate, Update, UpdateKind},
+    types::{AllowedUpdate, QuarantinedUpdate, Update, UpdateKind},
     update_listeners::{webhooks::Options, UpdateListener},
 };
 
 /// Default maximum number of accepted updates waiting in the Axum webhook
 /// queue.
 pub const DEFAULT_QUEUE_CAPACITY: usize = 256;
+
+/// Maximum accepted webhook request body size, in bytes (2 MiB).
+///
+/// This is the same value axum applies by default to its body extractors;
+/// it is set explicitly here so the bound is visible in code and cannot
+/// silently change with an axum default. Bodies larger than this are
+/// rejected before decoding.
+pub const WEBHOOK_BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+/// Constant-time equality for webhook secrets.
+///
+/// Folds XOR differences over the longer input (including a length
+/// difference and a presence difference) instead of short-circuiting on
+/// the first mismatching byte, so the comparison does not leak the
+/// position of the first difference through timing. `None` matches only
+/// `None`.
+fn secret_matches(header: Option<&[u8]>, configured: Option<&[u8]>) -> bool {
+    let header_bytes = header.unwrap_or(&[]);
+    let configured_bytes = configured.unwrap_or(&[]);
+    let mut diff = (header.is_some() ^ configured.is_some()) as usize
+        | (header_bytes.len() ^ configured_bytes.len());
+    let max_len = header_bytes.len().max(configured_bytes.len());
+    for i in 0..max_len {
+        let a = header_bytes.get(i).copied().unwrap_or(0);
+        let b = configured_bytes.get(i).copied().unwrap_or(0);
+        diff |= (a ^ b) as usize;
+    }
+    diff == 0
+}
 
 fn validate_queue_capacity(capacity: usize) {
     assert!(
@@ -40,9 +69,18 @@ fn validate_queue_capacity(capacity: usize) {
 /// ## Panics
 ///
 /// If binding to the [address] fails. This is checked before the webhook is
-/// registered, so a failed bind leaves the registration untouched.
+/// registered, so a failed bind leaves the registration untouched. Also
+/// panics if `options` carry an invalid `secret_token` or a `path`
+/// without a leading `/` (assigned directly to the public fields).
 ///
 /// [address]: Options::address
+///
+/// ## Note on `allowed_updates`
+///
+/// The dispatcher's `allowed_updates` hint is not applied by this
+/// listener (a warning is logged when a hint is discarded): the
+/// `set_webhook` call made here omits `allowed_updates`, so Telegram
+/// keeps its previous setting for this bot.
 ///
 /// ## Fails
 ///
@@ -86,6 +124,7 @@ where
     <R as Requester>::DeleteWebhook: Send,
 {
     validate_queue_capacity(capacity);
+    crate::update_listeners::webhooks::validate_webhook_options(&options);
     let Options { address, .. } = options;
 
     // Bind *before* registering the webhook: otherwise, on a bind failure,
@@ -210,6 +249,7 @@ where
     use futures::FutureExt;
 
     validate_queue_capacity(capacity);
+    crate::update_listeners::webhooks::validate_webhook_options(&options);
     setup_webhook(&bot, &mut options).await?;
 
     let (listener, stop_flag, router) = axum_no_setup_with_queue_capacity(options, capacity);
@@ -315,6 +355,7 @@ pub fn axum_no_setup_with_queue_capacity(
     use tower_http::trace::TraceLayer;
 
     validate_queue_capacity(capacity);
+    crate::update_listeners::webhooks::validate_webhook_options(&options);
     let (tx, rx): (UpdateSender, _) = mpsc::channel(capacity);
 
     async fn telegram_request(
@@ -322,8 +363,7 @@ pub fn axum_no_setup_with_queue_capacity(
         secret_header: XTelegramBotApiSecretToken,
         input: String,
     ) -> impl IntoResponse {
-        // FIXME: use constant time comparison here
-        if secret_header.0.as_deref() != secret.as_deref().map(str::as_bytes) {
+        if !secret_matches(secret_header.0.as_deref(), secret.as_deref().map(str::as_bytes)) {
             return StatusCode::UNAUTHORIZED;
         }
 
@@ -384,6 +424,10 @@ pub fn axum_no_setup_with_queue_capacity(
 
     let app = axum::Router::new()
         .route(&options.path, post(telegram_request))
+        // Explicit body bound (axum's default is the same 2 MiB; see
+        // `WEBHOOK_BODY_LIMIT`): oversized bodies are rejected with 413
+        // before the handler decodes them.
+        .layer(axum::extract::DefaultBodyLimit::max(WEBHOOK_BODY_LIMIT))
         .layer(TraceLayer::new_for_http())
         .with_state(WebhookState {
             tx: ClosableSender::new(tx),
@@ -393,11 +437,24 @@ pub fn axum_no_setup_with_queue_capacity(
 
     let stream = ReceiverStream::new(rx);
 
-    // FIXME: this should support `hint_allowed_updates()`
-    let listener = StatefulListener::new(
+    // `hint_allowed_updates` is intentionally not plumbed to a new
+    // `set_webhook` call: by the time the dispatcher hints, this listener
+    // may have no bot handle at all (`axum_no_setup`), and re-registering
+    // would need the original webhook parameters (certificate included).
+    // Instead of silently discarding the hint, warn that Telegram keeps
+    // its previous `allowed_updates` setting.
+    let listener = StatefulListener::new_with_hints(
         (stream, stop_token),
         tuple_first_mut,
         |state: &mut (_, StopToken)| state.1.clone(),
+        Some(|_state: &mut (_, StopToken), hint: &mut dyn Iterator<Item = AllowedUpdate>| {
+            let hinted: Vec<AllowedUpdate> = hint.collect();
+            log::warn!(
+                "Webhook listener ignoring `allowed_updates` hint {hinted:?}: Telegram keeps its \
+                 previous `allowed_updates` setting for this bot; call `set_webhook` with \
+                 explicit `allowed_updates` to filter server-side"
+            );
+        }),
     );
 
     (listener, stop_flag, app)
@@ -660,6 +717,52 @@ mod tests {
                 "unquarantinable update reached listener: {body}"
             );
         }
+    }
+
+    #[test]
+    fn secret_matches_covers_presence_content_and_length() {
+        assert!(secret_matches(None, None));
+        assert!(secret_matches(Some(b"abc"), Some(b"abc")));
+        assert!(!secret_matches(Some(b"abc"), Some(b"abd")));
+        assert!(!secret_matches(Some(b"abc"), Some(b"ab")));
+        assert!(!secret_matches(Some(b"ab"), Some(b"abc")));
+        assert!(!secret_matches(None, Some(b"abc")));
+        assert!(!secret_matches(Some(b"abc"), None));
+        assert!(!secret_matches(Some(b""), Some(b"a")));
+    }
+
+    #[test]
+    fn webhook_options_validation_rejects_invalid_secret_and_path() {
+        use crate::update_listeners::webhooks::validate_webhook_options;
+
+        let base = || {
+            Options::new(
+                "127.0.0.1:8080".parse().unwrap(),
+                "https://example.com/telegram".parse().unwrap(),
+            )
+        };
+
+        validate_webhook_options(&base());
+
+        // Direct public-field assignment bypasses the validating setter;
+        // setup validation must still catch it.
+        let mut bad_secret = base();
+        bad_secret.secret_token = Some("not valid!".into());
+        assert!(
+            std::panic::catch_unwind(|| validate_webhook_options(&bad_secret)).is_err(),
+            "invalid secret assigned via field must be rejected at setup"
+        );
+
+        let mut empty_secret = base();
+        empty_secret.secret_token = Some(String::new());
+        assert!(std::panic::catch_unwind(|| validate_webhook_options(&empty_secret)).is_err());
+
+        let mut bad_path = base();
+        bad_path.path = "telegram".into();
+        assert!(
+            std::panic::catch_unwind(|| validate_webhook_options(&bad_path)).is_err(),
+            "path without leading `/` must be rejected at setup"
+        );
     }
 
     #[test]

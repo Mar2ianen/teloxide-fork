@@ -72,8 +72,7 @@ where
     /// If `limit` is 0 or greater than 100.
     #[track_caller]
     pub fn limit(self, limit: u8) -> Self {
-        assert_ne!(limit, 0, "limit can't be 0");
-        assert!(limit <= 100, "maximum limit is 100, can't set limit to `{limit}`");
+        validate_polling_limit(limit);
 
         Self { limit: Some(limit), ..self }
     }
@@ -134,13 +133,17 @@ where
     /// # Panics
     ///
     /// If the whole-second part of the configured timeout exceeds
-    /// `u32::MAX`, including when the public field was set directly.
+    /// `u32::MAX`, including when the public field was set directly. Also
+    /// panics if a directly-assigned `limit` field is outside `1..=100`.
     #[track_caller]
     pub fn build(self) -> Polling<R> {
         let Self { bot, timeout, limit, allowed_updates, drop_pending_updates, backoff_strategy } =
             self;
         if let Some(timeout) = timeout {
             validate_polling_timeout(timeout);
+        }
+        if let Some(limit) = limit {
+            validate_polling_limit(limit);
         }
         let (token, flag) = mk_stop_token();
         let polling = Polling {
@@ -149,7 +152,7 @@ where
             limit,
             allowed_updates,
             drop_pending_updates,
-            flag: Some(flag),
+            flag,
             token,
             last_issued_offset: 0,
             initial_drop_done: false,
@@ -176,6 +179,12 @@ where
         Polling::builder(bot).timeout(Duration::from_secs(10)).delete_webhook().await.build();
 
     assert_update_listener(polling)
+}
+
+#[track_caller]
+fn validate_polling_limit(limit: u8) {
+    assert_ne!(limit, 0, "limit can't be 0");
+    assert!(limit <= 100, "maximum limit is 100, can't set limit to `{limit}`");
 }
 
 #[track_caller]
@@ -232,10 +241,13 @@ where
 /// [`Polling`] value: polling then resumes at `last issued update id + 1`
 /// (updates still buffered in a dropped stream were never acknowledged
 /// and will be delivered again), and the one-time initial
-/// [`drop_pending_updates`] drop is not repeated. Obtain a fresh stop
-/// token via [`UpdateListener::stop_token`] for each stream generation —
-/// a token from an earlier generation does not stop a later stream
-/// (#214).
+/// [`drop_pending_updates`] drop is not repeated.
+///
+/// [`UpdateListener::stop_token`] returns a token for the current stop
+/// flag generation — the same flag the live (or next) stream uses —
+/// whether it is called before or after `as_stream`. Once that flag has
+/// been stopped, the next `stop_token()` call prepares a fresh flag for
+/// the next stream, so a stopped generation is not resurrected (#214).
 ///
 /// [`drop_pending_updates`]: PollingBuilder::drop_pending_updates
 /// [`UpdateListener::stop_token`]: UpdateListener::stop_token
@@ -298,7 +310,7 @@ pub struct Polling<B: Requester> {
     limit: Option<u8>,
     allowed_updates: Option<Vec<AllowedUpdate>>,
     drop_pending_updates: bool,
-    flag: Option<StopFlag>,
+    flag: StopFlag,
     token: StopToken,
     /// Watermark: `last issued update id + 1` across stream generations.
     /// Advanced only when an update is actually yielded to the consumer
@@ -332,21 +344,22 @@ where
         }
     }
 
-    /// Prepares the stop token/flag pair for the next stream generation
-    /// if none is currently prepared (#214).
+    /// Prepares a fresh stop token/flag pair for the next stream
+    /// generation once the current flag has been stopped (#214).
     ///
-    /// `as_stream` *consumes* the prepared pair; `stop_token` after a
-    /// stream was dropped (or before the first stream) prepares the
-    /// next pair. Tokens from earlier generations hold that generation's
-    /// flag and therefore cannot stop a later stream — generation
-    /// isolation by construction, with no panic path.
-    fn reinit_stop_flag_if_needed(&mut self) {
-        if self.flag.is_some() {
-            return;
+    /// The current pair is shared between `Polling`, every token issued
+    /// for it, and the live stream (`as_stream` clones the flag instead
+    /// of consuming it), so `stop_token()` returns a token for the live
+    /// stream even when called after `as_stream`. Once the shared flag
+    /// is stopped, the next `stop_token()` call rolls over to a fresh
+    /// pair for the next generation; the stopped generation's stream
+    /// keeps its own (stopped) flag clone and winds down.
+    fn fresh_stop_pair_if_stopped(&mut self) {
+        if self.flag.is_stopped() {
+            let (token, flag) = mk_stop_token();
+            self.token = token;
+            self.flag = flag;
         }
-        let (token, flag) = mk_stop_token();
-        self.token = token;
-        self.flag = Some(flag);
     }
 }
 
@@ -392,7 +405,7 @@ impl<B: Requester + Send + 'static> UpdateListener for Polling<B> {
     type Err = B::Err;
 
     fn stop_token(&mut self) -> StopToken {
-        self.reinit_stop_flag_if_needed();
+        self.fresh_stop_pair_if_stopped();
         self.token.clone()
     }
 
@@ -413,14 +426,14 @@ impl<'a, B: Requester + Send + 'a> AsUpdateStream<'a> for Polling<B> {
         let timeout = self.timeout.map(|t| u32::try_from(t.as_secs()).unwrap_or(u32::MAX));
         let allowed_updates = self.allowed_updates.clone();
 
-        self.reinit_stop_flag_if_needed();
-
-        // Consume the prepared pair for this generation. A token obtained
-        // earlier for this same pair remains valid for this stream; tokens
-        // from previous generations hold their own flags and cannot stop
-        // this stream. Callers who want to stop the new generation must
-        // obtain its token via `stop_token` again (#214).
-        let flag = self.flag.take().unwrap();
+        // Share the current generation's flag with the stream instead of
+        // consuming it: a token obtained via `stop_token()` before *or
+        // after* `as_stream` targets this live stream. If the current
+        // flag was already stopped (e.g. a pre-stream token was fired),
+        // the stream winds down immediately, as before; callers obtain a
+        // fresh generation by calling `stop_token()` again after a stop
+        // (#214).
+        let flag = self.flag.clone();
         PollingStream {
             polling: self,
             in_flight_initial_drop: false,
@@ -526,7 +539,22 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                             seconds.duration()
                         }
                         None => {
-                            let delay = (this.polling.backoff_strategy)(*this.error_count);
+                            // A panicking user backoff strategy must not
+                            // terminate the stream: contain it and fall
+                            // back to the default exponential strategy for
+                            // this attempt.
+                            let error_count = *this.error_count;
+                            let delay =
+                                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                    (this.polling.backoff_strategy)(error_count)
+                                }))
+                                .unwrap_or_else(|_| {
+                                    log::error!(
+                                        "The polling backoff strategy panicked; falling back to \
+                                         the default exponential backoff"
+                                    );
+                                    exponential_backoff_strategy(error_count)
+                                });
                             *this.error_count = this.error_count.saturating_add(1);
                             log::trace!("current error count: {}", *this.error_count);
                             delay
@@ -605,6 +633,45 @@ fn huge_polling_timeout_is_rejected_by_build_via_field() {
     let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
     builder.timeout = Some(Duration::from_secs(u64::from(u32::MAX) + 1));
     let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "limit can't be 0")]
+fn zero_limit_is_rejected_by_build_via_field() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(0);
+    let _ = builder.build();
+}
+
+#[test]
+#[should_panic(expected = "maximum limit is 100")]
+fn too_large_limit_is_rejected_by_build_via_field() {
+    let mut builder = Polling::builder(crate::Bot::new("TOKEN"));
+    builder.limit = Some(101);
+    let _ = builder.build();
+}
+
+/// Regression: `stop_token()` must target the live stream's flag even
+/// when the stream was created first (#214 generation handling). The
+/// stream is dropped before `stop_token()` only because it holds
+/// `&mut Polling`; the retained flag clone proves both share one flag.
+#[test]
+fn stop_token_after_as_stream_targets_the_stream_flag() {
+    let mut polling = Polling::builder(crate::Bot::new("TOKEN")).build();
+
+    let stream = polling.as_stream();
+    let stream_flag = stream.flag.clone();
+    drop(stream);
+
+    assert!(!stream_flag.is_stopped());
+    polling.stop_token().stop();
+    assert!(stream_flag.is_stopped(), "stop_token() must stop the live stream's flag");
+
+    // After a stop, the next stop_token() prepares a fresh generation.
+    let fresh = polling.stop_token();
+    assert!(!polling.flag.is_stopped(), "a stopped generation must not be resurrected");
+    fresh.stop();
+    assert!(polling.flag.is_stopped());
 }
 
 #[test]

@@ -18,8 +18,9 @@ use futures::future::BoxFuture;
 use redis::AsyncCommands;
 
 use crate::v2::{
-    add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome,
-    KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    add_duration, deadline_unix_ms, now_unix_ms, remote_lease_guard, Capabilities,
+    ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey,
+    StorageError, Version, VersionedStorage, REMOTE_BACKEND_LEASES,
 };
 
 const LUA_INSERT_IF_ABSENT: &str = r"
@@ -180,7 +181,7 @@ impl KvStorage for RedisKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: false }
+        Capabilities { versioned_cas: true, leases: REMOTE_BACKEND_LEASES, transactions: false }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -213,6 +214,10 @@ impl KvStorage for RedisKvStorage {
 
 impl VersionedStorage for RedisKvStorage {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let pool = self.pool.clone();
@@ -328,6 +333,10 @@ impl VersionedStorage for RedisKvStorage {
 impl LeaseStorage for RedisKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -335,6 +344,9 @@ impl LeaseStorage for RedisKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(ttl);
             let outcome = this
@@ -346,7 +358,11 @@ impl LeaseStorage for RedisKvStorage {
                 .await?;
             let fencing = lua_int(&outcome[0]).unwrap_or(0);
             let lease = (fencing > 0).then(|| {
-                Lease::from_parts(key.clone(), fencing as u64, add_duration(Instant::now(), ttl))
+                Lease::from_parts(
+                    key.clone(),
+                    fencing.max(0) as u64,
+                    add_duration(Instant::now(), ttl),
+                )
             });
             Ok(lease)
         })
@@ -360,6 +376,9 @@ impl LeaseStorage for RedisKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let outcome = this
                 .eval(
                     LUA_RENEW,
@@ -379,6 +398,9 @@ impl LeaseStorage for RedisKvStorage {
         let lease = lease.clone();
         let this = self.clone_handle();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let outcome = this
                 .eval(
                     LUA_RELEASE,

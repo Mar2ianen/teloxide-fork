@@ -34,10 +34,118 @@ ENV_UNTAGGED_THEOREM = re.compile(
     r"(?P<name>[A-Za-z0-9_.]+)"
 )
 ENV_NO_SOURCE_RANGE = re.compile(r"UTF16_ENV_NO_SOURCE_RANGE (?P<name>[A-Za-z0-9_.]+)")
+# A theorem/lemma declaration at the start of a line (optionally `private`).
+# Attribute lines such as `@[utf16_audit]` precede the declaration on their
+# own line, so the declaration keyword itself is still at line start.
+THEOREM_DECLARATION = re.compile(r"^(?:private\s+)?(?:theorem|lemma)\b", re.MULTILINE)
+IMPORT_COMMAND = re.compile(r"^\s*import\s+(?P<module>[A-Za-z0-9_.]+)", re.MULTILINE)
+AUDITED_MODULES = re.compile(
+    r"utf16AuditSourceModules\b.*?#\[(?P<modules>.*?)\]", re.DOTALL
+)
+AUDITED_MODULE_NAME = re.compile(r"`([A-Za-z0-9_.]+)")
 
 
 def fail(message: str) -> None:
     raise SystemExit(f"UTF-16 Lean axiom audit: {message}")
+
+
+def parse_audited_modules(audit_source: str) -> set[str]:
+    """Return the module names hard-coded in `utf16AuditSourceModules`."""
+    match = AUDITED_MODULES.search(audit_source)
+    if match is None:
+        fail(
+            "cannot parse the utf16AuditSourceModules list in "
+            f"{AUDIT_FILE}: definition or bracketed module list not found"
+        )
+    modules = AUDITED_MODULE_NAME.findall(match.group("modules"))
+    if not modules:
+        fail(f"utf16AuditSourceModules in {AUDIT_FILE} is empty")
+    return set(modules)
+
+
+def import_closure(
+    direct_imports: list[str], module_sources: dict[str, str]
+) -> set[str]:
+    """Transitive import closure of the audit file.
+
+    Imports are followed through every Lean module under `lean/`, not only
+    `Spec/` and `Proofs/`: e.g. `Spec.DurableObjectCas` reaches the audit
+    environment through `LeanRustGen.Obligation...`, which every
+    `Proofs.*` module imports, and `Spec.AeneasLookup` likewise.
+    """
+    closure: set[str] = set()
+    pending = list(direct_imports)
+    while pending:
+        module = pending.pop()
+        if module in closure:
+            continue
+        closure.add(module)
+        source = module_sources.get(module)
+        if source is not None:
+            pending.extend(IMPORT_COMMAND.findall(source))
+    return closure
+
+
+def check_audit_module_coverage(
+    audit_source: str, lean_dir: Path = LEAN_DIR
+) -> None:
+    """Reject theorem-bearing modules outside the axiom audit.
+
+    `utf16TheoremEnvironmentMarker` in AxiomAudit.lean silently returns
+    `none` for declarations whose defining module is not in
+    `utf16AuditSourceModules`, and the marker comparison in `main` can
+    therefore never see theorems from a module that was never listed (or
+    never imported into the audit environment). Close that escape hatch
+    here: every `Spec/*.lean` / `Proofs/*.lean` file declaring a
+    theorem/lemma at line start must be both imported (transitively) by
+    AxiomAudit.lean and listed in `utf16AuditSourceModules`.
+    Theorem-free modules (today e.g. Spec/EphemeralAddress.lean and
+    Spec/MarkdownLink.lean) are not required, since they emit no markers.
+    """
+    audited = parse_audited_modules(audit_source)
+
+    theorem_modules: list[tuple[str, Path]] = []
+    for subtree in ("Spec", "Proofs"):
+        for path in sorted((lean_dir / subtree).glob("*.lean")):
+            try:
+                source = path.read_text(encoding="utf-8")
+            except OSError as error:
+                fail(f"cannot read {path}: {error}")
+            if THEOREM_DECLARATION.search(source):
+                theorem_modules.append((f"{subtree}.{path.stem}", path))
+
+    module_sources: dict[str, str] = {}
+    for path in lean_dir.rglob("*.lean"):
+        module = ".".join(path.relative_to(lean_dir).with_suffix("").parts)
+        try:
+            module_sources[module] = path.read_text(encoding="utf-8")
+        except OSError as error:
+            fail(f"cannot read {path}: {error}")
+    closure = import_closure(IMPORT_COMMAND.findall(audit_source), module_sources)
+
+    violations: list[str] = []
+    for module, path in theorem_modules:
+        reasons: list[str] = []
+        if module not in audited:
+            reasons.append("not listed in utf16AuditSourceModules")
+        if module not in closure:
+            reasons.append("not in the transitive import closure of AxiomAudit.lean")
+        if reasons:
+            try:
+                display = str(path.relative_to(ROOT))
+            except ValueError:
+                display = str(path)
+            violations.append(f"{display} ({module}): {'; '.join(reasons)}")
+    if violations:
+        fail(
+            "theorem-bearing Lean modules escape the axiom audit "
+            "(the environment marker silently returns none for unlisted "
+            "modules):\n" + "\n".join(violations) + "\n"
+            "Import each module from Proofs/AxiomAudit.lean (directly or "
+            "transitively), add it to utf16AuditSourceModules there, and "
+            "review its theorems against "
+            "verification/utf16/expected-lean-axioms.toml."
+        )
 
 
 def run_lean_audit() -> str:
@@ -86,6 +194,9 @@ def main() -> None:
     expected_private = sorted(manifest.get("transitively_audited_private_theorems", []))
 
     audit_source = AUDIT_FILE.read_text(encoding="utf-8")
+    # Before comparing emitted markers, ensure no theorem-bearing module
+    # is invisible to the marker scan because it is unlisted/unimported.
+    check_audit_module_coverage(audit_source)
     audit_names = AUDIT_COMMAND.findall(audit_source)
     if sorted(audit_names) != sorted(expected_names):
         fail(

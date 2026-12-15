@@ -12,6 +12,14 @@ an atomic conditional UPDATE within one object, and an error (without a write)
 on INTEGER exhaustion in the STRICT table. No out-of-band writes, table drops,
 or point-in-time restores are modeled. These assumptions are exercised by
 workerd conformance and are not proved by the Rust admission refinement.
+
+The production SQL strings in `crates/teloxide-storage/src/cloudflare_sqlite_v2.rs`
+(the `CREATE`/`READ`/`PUT`/`REMOVE`/`INSERT_IF_ABSENT`/`REPLACE_IF_VERSION`
+statements and their bindings) are likewise NOT extracted or proved here; this
+specification models the SQL contract, not those strings. The `.exhausted`
+outcome of `conditionalWrite` also has no production counterpart in that
+adapter: on INTEGER overflow the statement fails and production surfaces
+`StorageError::Backend` instead of returning an exhausted result.
 -/
 
 def eligible (handle scope key : Bool) (revision : Int) : Prop :=

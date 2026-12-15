@@ -699,6 +699,9 @@
    "tg_doc": "https://core.telegram.org/bots/api#editephemeralmessagereplymarkup"
   },
   "editEphemeralMessageText": {
+   "multipart": [
+    "rich_message"
+   ],
    "param_ty": {
     "chat_id": {
      "RawTy": "Recipient"

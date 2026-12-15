@@ -22,9 +22,9 @@ use sqlx::{
 use crate::{
     sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
-        add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
-        InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
-        VersionedStorage,
+        add_duration, deadline_unix_ms, now_unix_ms, remote_lease_guard, Capabilities,
+        ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey,
+        StorageError, Version, VersionedStorage, REMOTE_BACKEND_LEASES,
     },
 };
 
@@ -91,7 +91,7 @@ impl KvStorage for SqliteKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: REMOTE_BACKEND_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -151,6 +151,10 @@ impl KvStorage for SqliteKvStorage {
 
 impl VersionedStorage for SqliteKvStorage {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let pool = self.pool.clone();
@@ -339,6 +343,10 @@ impl VersionedStorage for SqliteKvStorage {
 impl LeaseStorage for SqliteKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -346,6 +354,9 @@ impl LeaseStorage for SqliteKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(ttl);
             let row = sqlx::query(
@@ -364,7 +375,11 @@ impl LeaseStorage for SqliteKvStorage {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing as u64, Instant::now() + ttl)
+                Lease::from_parts(
+                    key.clone(),
+                    fencing.max(0) as u64,
+                    add_duration(Instant::now(), ttl),
+                )
             });
             Ok(lease)
         })
@@ -379,6 +394,9 @@ impl LeaseStorage for SqliteKvStorage {
         let key = lease.key().clone();
         let fencing = lease.fencing_token();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
@@ -400,6 +418,9 @@ impl LeaseStorage for SqliteKvStorage {
         let key = lease.key().clone();
         let fencing = lease.fencing_token();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = ? AND \
                  key = ? AND fencing = ?",
@@ -451,6 +472,10 @@ impl crate::v2::TransactionalStorage for SqliteKvStorage {
     type Error = StorageError;
     type Tx = SqliteTx;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn begin(&self) -> BoxFuture<'static, Result<SqliteTx, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
@@ -485,7 +510,7 @@ impl KvStorage for SqliteTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: REMOTE_BACKEND_LEASES, transactions: true }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -546,6 +571,10 @@ impl KvStorage for SqliteTx {
 
 impl VersionedStorage for SqliteTx {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let conn = self.conn.clone();
@@ -727,6 +756,10 @@ impl VersionedStorage for SqliteTx {
 impl LeaseStorage for SqliteTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -734,6 +767,9 @@ impl LeaseStorage for SqliteTx {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let conn = self.conn.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let mut guard = conn.lock().await;
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(ttl);
@@ -771,6 +807,9 @@ impl LeaseStorage for SqliteTx {
         let conn = self.conn.clone();
         let lease = lease.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let mut guard = conn.lock().await;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
@@ -792,6 +831,9 @@ impl LeaseStorage for SqliteTx {
         let conn = self.conn.clone();
         let lease = lease.clone();
         Box::pin(async move {
+            if let Some(err) = remote_lease_guard() {
+                return Err(err);
+            }
             let mut guard = conn.lock().await;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = ? AND \
@@ -875,6 +917,20 @@ mod tests {
         assert!(!storage.renew(&first, Duration::from_secs(5)).await.unwrap());
         assert!(!storage.release(&first).await.unwrap());
         assert!(storage.release(&second).await.unwrap());
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_huge_ttl_lease_does_not_panic_or_expire() {
+        let path = temp_db_path("lease-huge-ttl");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "job-huge");
+        let first = storage.acquire(k.clone(), Duration::MAX).await.unwrap().unwrap();
+        // Deadline saturated instead of wrapping into the past: held.
+        assert!(storage.acquire(k.clone(), Duration::MAX).await.unwrap().is_none());
+        assert!(storage.renew(&first, Duration::MAX).await.unwrap());
+        assert!(storage.release(&first).await.unwrap());
         drop(storage);
         let _ = std::fs::remove_file(&path);
     }

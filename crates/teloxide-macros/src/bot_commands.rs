@@ -3,12 +3,13 @@ use crate::{
     command_enum::CommandEnum,
     command_name::registration_name,
     compile_error,
+    error::compile_error_at,
     fields_parse::{impl_parse_args, ParserBindings},
     unzip::Unzip,
     Result,
 };
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
@@ -86,6 +87,10 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
         })
         .collect::<Result<Unzip<Vec<_>, Vec<_>>>>()?;
 
+    let variant_spans: Vec<Span> =
+        data_enum.variants.iter().map(|variant| variant.ident.span()).collect();
+    validate_unique_command_names(&var_info, &variant_spans)?;
+
     let type_name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     let fn_descriptions = impl_descriptions(&var_info, &command_enum, &crate_path);
@@ -110,6 +115,56 @@ pub(crate) fn bot_commands_impl(input: DeriveInput) -> Result<TokenStream> {
     };
 
     Ok(trait_impl)
+}
+
+/// Rejects command names and aliases that would shadow each other in the
+/// generated `parse` match (name arms are emitted before alias guards, so a
+/// duplicated key silently makes the later arm unreachable), as well as
+/// duplicate `bot_commands()` registrations (Telegram rejects a command
+/// list containing duplicate names wholesale). `variant_spans` must align
+/// with `infos`; alias duplicates are reported at the alias span.
+fn validate_unique_command_names(infos: &[Command], variant_spans: &[Span]) -> Result<()> {
+    let mut parse_keys: BTreeMap<String, Span> = BTreeMap::new();
+    let mut registrations: BTreeMap<String, Span> = BTreeMap::new();
+
+    for (command, variant_span) in infos.iter().zip(variant_spans) {
+        let mut keys = vec![(command.get_prefixed_command(), *variant_span)];
+        if let Some((_, alias_span)) = &command.aliases {
+            keys.extend(
+                command
+                    .get_prefixed_aliases()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|alias| (alias, *alias_span)),
+            );
+        }
+        for (key, span) in keys {
+            if parse_keys.insert(key.clone(), span).is_some() {
+                return Err(compile_error_at(
+                    &format!(
+                        "duplicate command `{key}`: command names and aliases must be unique \
+                         across variants"
+                    ),
+                    span,
+                ));
+            }
+        }
+
+        if command.description_is_enabled() {
+            let name = registration_name(&command.prefix, command.name.clone());
+            if registrations.insert(name.clone(), *variant_span).is_some() {
+                return Err(compile_error_at(
+                    &format!(
+                        "duplicate command name `{name}`: `bot_commands()` would register this \
+                         name more than once"
+                    ),
+                    *variant_span,
+                ));
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn impl_commands(infos: &[Command], crate_path: &TokenStream) -> TokenStream {
@@ -226,5 +281,70 @@ fn get_enum_data(input: &DeriveInput) -> Result<&syn::DataEnum> {
     match &input.data {
         syn::Data::Enum(data) => Ok(data),
         _ => Err(compile_error("`BotCommands` is only allowed for enums")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fields_parse::ParserType;
+
+    fn command(name: &str, prefix: &str, aliases: &[&str], hidden: bool) -> Command {
+        Command {
+            prefix: prefix.to_owned(),
+            description: None,
+            name: name.to_owned(),
+            aliases: (!aliases.is_empty()).then(|| {
+                (aliases.iter().map(|alias| (*alias).to_owned()).collect(), Span::call_site())
+            }),
+            parser: ParserType::Default,
+            hidden,
+            hidden_aliases: false,
+        }
+    }
+
+    fn validate(infos: &[Command]) -> Result<()> {
+        let spans = vec![Span::call_site(); infos.len()];
+        validate_unique_command_names(infos, &spans)
+    }
+
+    #[test]
+    fn unique_names_and_aliases_are_accepted() {
+        let infos = [
+            command("help", "/", &["h"], false),
+            command("start", "/", &[], false),
+            // Same bare name with a different prefix parses distinctly and
+            // is hidden, so it is not registered a second time.
+            command("help", "!", &[], true),
+        ];
+        assert!(validate(&infos).is_ok());
+    }
+
+    #[test]
+    fn alias_shadowing_another_command_name_is_rejected() {
+        let infos = [command("help", "/", &[], false), command("start", "/", &["help"], false)];
+        let error = validate(&infos).unwrap_err();
+        assert!(format!("{error:?}").contains("duplicate command `/help`"));
+    }
+
+    #[test]
+    fn duplicate_alias_within_one_variant_is_rejected() {
+        let infos = [command("help", "/", &["h", "h"], false)];
+        assert!(validate(&infos).is_err());
+    }
+
+    #[test]
+    fn duplicate_command_names_are_rejected() {
+        let infos = [command("help", "/", &[], false), command("help", "/", &[], false)];
+        assert!(validate(&infos).is_err());
+    }
+
+    #[test]
+    fn duplicate_registration_names_with_different_prefixes_are_rejected() {
+        // Parse keys (`/help` vs `!help`) differ, but both visible variants
+        // would register the bare name `help` with Telegram.
+        let infos = [command("help", "/", &[], false), command("help", "!", &[], false)];
+        let error = validate(&infos).unwrap_err();
+        assert!(format!("{error:?}").contains("duplicate command name `help`"));
     }
 }

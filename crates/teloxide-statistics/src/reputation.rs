@@ -187,24 +187,18 @@ mod tests {
 
     #[test]
     fn loader_rejects_mismatch_and_nonfinite() {
-        assert!(
-            ReputationModel::load(
-                r#"{"version":"v","features":["a"],"weights":[],"intercept":0.0}"#
-            )
-            .is_err()
-        );
-        assert!(
-            ReputationModel::load(
-                r#"{"version":"","features":["a"],"weights":[1.0],"intercept":0.0}"#
-            )
-            .is_err()
-        );
-        assert!(
-            ReputationModel::load(
-                r#"{"version":"v","features":["a"],"weights":[1.0],"intercept":0.0,"extra":1}"#
-            )
-            .is_err()
-        );
+        assert!(ReputationModel::load(
+            r#"{"version":"v","features":["a"],"weights":[],"intercept":0.0}"#
+        )
+        .is_err());
+        assert!(ReputationModel::load(
+            r#"{"version":"","features":["a"],"weights":[1.0],"intercept":0.0}"#
+        )
+        .is_err());
+        assert!(ReputationModel::load(
+            r#"{"version":"v","features":["a"],"weights":[1.0],"intercept":0.0,"extra":1}"#
+        )
+        .is_err());
     }
 
     #[test]

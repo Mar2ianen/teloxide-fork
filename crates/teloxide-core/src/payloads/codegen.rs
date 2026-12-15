@@ -1724,4 +1724,42 @@ mod multipart_dedup_tests {
 
         assert_eq!(multipart_input_file_fields(&method), Some(vec!["media"]));
     }
+
+    /// `bot/api.rs` is hand-maintained, so a payload that declares
+    /// multipart fields (schema `multipart` list, auto-detected leaf
+    /// file types, or a hand-written `MultipartPayload` impl) can drift
+    /// to a `JsonRequest` binding — local uploads then leak into the
+    /// JSON body as unresolved `attach://` references (the
+    /// `editEphemeralMessageText`/`editEphemeralMessageMedia`/
+    /// `replaceStickerInSet` bugs). Pin the binding to the payload.
+    #[test]
+    fn multipart_payloads_use_multipart_requests_in_bot_api() {
+        let root = project_root();
+        let api_raw = std::fs::read_to_string(root.join("src/bot/api.rs"))
+            .expect("bot/api.rs must be readable from the test");
+        // Type bindings may wrap across lines; compare whitespace-free.
+        let api: String = api_raw.split_whitespace().collect::<Vec<_>>().join(" ");
+        let manual_impls = std::fs::read_to_string(root.join("src/requests/multipart_payload.rs"))
+            .expect("multipart_payload.rs must be readable from the test");
+        let manual_names: HashSet<&str> = manual_impls
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("impl MultipartPayload for payloads::"))
+            .map(|rest| rest.trim_end_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_'))
+            .collect();
+
+        let schema = schema::get();
+        for method in &schema.methods {
+            let payload_name = &method.names.1;
+            let is_multipart = multipart_input_file_fields(method).is_some()
+                || manual_names.contains(payload_name.as_str());
+            if is_multipart {
+                let needle = format!("type {payload_name} = MultipartRequest<");
+                assert!(
+                    api.contains(&needle),
+                    "{payload_name} is a multipart payload but is not bound to MultipartRequest \
+                     in bot/api.rs"
+                );
+            }
+        }
+    }
 }

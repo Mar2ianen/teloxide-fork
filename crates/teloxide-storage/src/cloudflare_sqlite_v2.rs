@@ -210,6 +210,10 @@ impl KvStorage for DurableObjectSqliteStorage {
 impl VersionedStorage for DurableObjectSqliteStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        Capabilities { versioned_cas: true, leases: false, transactions: false }
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, Self::Error>> {
         let (this, key) = (self.clone(), key.clone());
         Box::pin(async move {

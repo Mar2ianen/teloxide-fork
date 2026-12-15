@@ -1354,7 +1354,7 @@ impl Requester for Bot {
         Self::DeleteStickerFromSet::new(self.clone(), payloads::DeleteStickerFromSet::new(sticker))
     }
 
-    type ReplaceStickerInSet = JsonRequest<payloads::ReplaceStickerInSet>;
+    type ReplaceStickerInSet = MultipartRequest<payloads::ReplaceStickerInSet>;
 
     fn replace_sticker_in_set<N, O>(
         &self,
@@ -2185,7 +2185,7 @@ impl Requester for Bot {
         )
     }
 
-    type EditEphemeralMessageText = JsonRequest<payloads::EditEphemeralMessageText>;
+    type EditEphemeralMessageText = MultipartRequest<payloads::EditEphemeralMessageText>;
 
     fn edit_ephemeral_message_text<C>(
         &self,
@@ -2206,7 +2206,7 @@ impl Requester for Bot {
         )
     }
 
-    type EditEphemeralMessageMedia = JsonRequest<payloads::EditEphemeralMessageMedia>;
+    type EditEphemeralMessageMedia = MultipartRequest<payloads::EditEphemeralMessageMedia>;
 
     fn edit_ephemeral_message_media<C>(
         &self,

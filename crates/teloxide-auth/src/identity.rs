@@ -102,6 +102,12 @@ pub trait Authorizer {
 
 /// Random identifier/code material from OS-seeded randomness, base64url
 /// without padding. Used for client ids, codes, and tokens.
+///
+/// Bare `wasm32-unknown-unknown` has no OS randomness: enable the
+/// crate's opt-in `wasm-js` feature (Web Crypto via `getrandom`'s
+/// `wasm_js` backend) there, otherwise the first mint panics at runtime
+/// when `rand` finds no entropy source. Native/Emscripten targets use
+/// `rand`'s platform backends and need no feature.
 pub fn random_token(num_bytes: usize) -> String {
     use base64::Engine as _;
     let bytes: Vec<u8> = (0..num_bytes).map(|_| rand::random::<u8>()).collect();

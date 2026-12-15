@@ -1,7 +1,7 @@
 [package]
 name = "teloxide-statistics"
 version = "0.2.0"
-edition = "2024"
+edition.workspace = true
 rust-version.workspace = true
 license = "MIT"
 description = "Independent chat statistics core for Telegram community bots: reaction sentiment, engagement math, retention cohorts, shared formatting helpers"

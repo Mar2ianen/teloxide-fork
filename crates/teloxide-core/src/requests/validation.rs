@@ -784,6 +784,14 @@ fn validate_file(
     context: RichMessageContext,
     path: &RequestFieldPath,
 ) -> Result<(), RequestValidationError> {
+    // Enumerated by payload transport: `SendRichMessage`, `EditMessageText`,
+    // `EditEphemeralMessageText`, `AnswerInlineQuery`, `AnswerGuestQuery`,
+    // `AnswerWebAppQuery`, and `SavePreparedInlineMessage` are all
+    // `MultipartRequest`s, so direct uploads are legal there. The remaining
+    // contexts are JSON requests: drafts accept only reusable file IDs, and
+    // inline edits (also JSON-only) accept file IDs and URLs. Keeping the
+    // match exhaustive makes a future context fail to compile here until
+    // its transport is classified.
     let allowed = match context {
         RichMessageContext::Draft => {
             matches!(file.source_kind(), crate::types::InputFileSourceKind::FileId)
@@ -792,7 +800,12 @@ fn validate_file(
             file.source_kind(),
             crate::types::InputFileSourceKind::FileId | crate::types::InputFileSourceKind::Url
         ),
-        _ => true,
+        RichMessageContext::Send
+        | RichMessageContext::Edit
+        | RichMessageContext::EphemeralEdit
+        | RichMessageContext::InlineResult
+        | RichMessageContext::GuestResult
+        | RichMessageContext::PreparedMessage => true,
     };
     if !allowed {
         return Err(RequestValidationError::DirectUploadNotAllowed { path: path.clone() });
@@ -1506,6 +1519,40 @@ mod tests {
             Err(RequestValidationError::DirectUploadNotAllowed { path })
                 if path.to_string() == "rich_message.blocks[0].photo.media"
         ));
+    }
+
+    #[test]
+    fn multipart_contexts_accept_direct_uploads_and_json_contexts_reject_them() {
+        let upload = || {
+            InputRichMessage::blocks([InputRichBlock::Photo(InputRichBlockPhoto {
+                photo: InputMediaPhoto::new(InputFile::memory("photo")),
+                caption: None,
+            })])
+        };
+        // Contexts whose payloads are `MultipartRequest`s (including
+        // `EphemeralEdit` since `editEphemeralMessageText` became multipart
+        // on `rich_message`) may upload directly.
+        for context in [
+            RichMessageContext::Send,
+            RichMessageContext::Edit,
+            RichMessageContext::EphemeralEdit,
+            RichMessageContext::InlineResult,
+            RichMessageContext::GuestResult,
+            RichMessageContext::PreparedMessage,
+        ] {
+            assert_eq!(upload().validate_with(&context), Ok(()), "{context:?}");
+        }
+        // JSON-only contexts reject direct uploads (file-id/URL handling for
+        // Draft and EditInline is covered by the dedicated tests above).
+        for context in [RichMessageContext::Draft, RichMessageContext::EditInline] {
+            assert!(
+                matches!(
+                    upload().validate_with(&context),
+                    Err(RequestValidationError::DirectUploadNotAllowed { .. })
+                ),
+                "{context:?}"
+            );
+        }
     }
 
     #[test]

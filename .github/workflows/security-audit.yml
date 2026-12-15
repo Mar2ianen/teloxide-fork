@@ -1,0 +1,51 @@
+name: Security audit
+
+on:
+  pull_request:
+    branches: [master, next]
+  push:
+    branches: [master, next]
+  schedule:
+    - cron: "23 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cargo-audit:
+    name: cargo audit
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # Resolve the channel from rust-toolchain.toml instead of duplicating
+      # a version here (the pinned dtolnay action requires `toolchain:`).
+      - name: Resolve Rust toolchain from rust-toolchain.toml
+        id: rust-toolchain-file
+        shell: bash
+        run: |
+          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
+          test -n "$channel"
+          echo "Resolved Rust toolchain from rust-toolchain.toml: $channel"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: Install Rust ${{ steps.rust-toolchain-file.outputs.channel }}
+        uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: ${{ steps.rust-toolchain-file.outputs.channel }}
+      - name: Install cargo-audit
+        run: cargo install cargo-audit --locked
+      # Real gate (no continue-on-error): plain `cargo audit` fails on
+      # vulnerability advisories in Cargo.lock. Unmaintained-crate warnings
+      # are reported but allowed by cargo-audit's default settings until
+      # their dispositions are resolved (tracked in issue #120); do not add
+      # `--deny warnings` or blanket ignores here to silence them.
+      - name: Audit Cargo.lock against the RustSec advisory database
+        run: cargo audit --file Cargo.lock

@@ -376,7 +376,6 @@ mod tests {
             v.verify_id_token(&token, Some("wrong"), NOW),
             Err(AuthError::WrongAudience)
         ));
-        assert!(matches!(v.verify_id_token(&token, None, NOW), Ok(_) | Err(_)));
         // No expected nonce: nonce claim is simply not consulted.
         assert!(v.verify_id_token(&token, None, NOW).is_ok());
     }

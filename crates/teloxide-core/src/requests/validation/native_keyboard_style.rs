@@ -36,7 +36,7 @@ mod tests {
                 assert_eq!(accepts(&text), expected(&text));
             }
             for at in 0..=word.len() {
-                for byte in 0..=127 {
+                for byte in 0_u8..=127 {
                     let mut text = word.to_owned();
                     text.insert(at, byte as char);
                     assert_eq!(accepts(&text), expected(&text), "{text:?}");

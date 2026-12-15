@@ -191,6 +191,45 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  mutants-teloxide-url:
+    if: github.event_name != 'pull_request' || github.base_ref == 'master'
+    runs-on: ubuntu-latest
+    # Leaf mutation run is report-oriented until the missed set is burned
+    # down (see crates/teloxide-url/SPEC.md); artifacts always upload.
+    timeout-minutes: 120
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: stable
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+          components: rustfmt
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: Select pinned rustfmt for mutation baseline
+        run: echo "RUSTFMT=$(rustup which --toolchain nightly-2025-06-12 rustfmt)" >> "$GITHUB_ENV"
+      - name: Install mutation runner
+        run: cargo +stable install cargo-mutants --locked
+      - name: Mutate teloxide-url telegram classification and builders
+        run: |
+          cargo +stable mutants -p teloxide-url --file crates/teloxide-url/src/telegram.rs --timeout 120 -- --lib --tests
+      - name: Mutate teloxide-url extraction scanner
+        run: |
+          cargo +stable mutants -p teloxide-url --file crates/teloxide-url/src/extract.rs --timeout 120 -- --lib --tests
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: mutation-results-teloxide-url
+          path: mutants.out/
+          if-no-files-found: ignore
+          retention-days: 14
+
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 35
@@ -224,6 +263,12 @@ jobs:
           mkdir -p target/telegram-context-inputs
           cp -a seeds/telegram_context/. target/telegram-context-inputs/
           cargo +nightly fuzz run telegram_context target/telegram-context-inputs -- -max_total_time=40 -max_len=512
+      - name: Fuzz teloxide-url parsing and extraction (bounded CI leg)
+        working-directory: fuzz
+        run: |
+          mkdir -p target/teloxide-url-inputs
+          cp -a seeds/teloxide_url/. target/teloxide-url-inputs/
+          cargo +nightly fuzz run teloxide_url target/teloxide-url-inputs -- -max_total_time=45 -max_len=4096
       - name: Fuzz quote rendering with UTF-16 spans
         working-directory: fuzz
         run: |

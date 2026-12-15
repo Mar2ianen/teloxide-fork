@@ -12,6 +12,7 @@ libfuzzer-sys = "0.4"
 serde_json = "1"
 teloxide = { path = "../crates/teloxide", default-features = false, optional = true }
 teloxide-core = { path = "../crates/teloxide-core", default-features = false }
+teloxide-url = { path = "../crates/teloxide-url" }
 
 [features]
 renderer = ["dep:teloxide"]
@@ -40,6 +41,13 @@ bench = false
 [[bin]]
 name = "telegram_context"
 path = "fuzz_targets/telegram_context.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "teloxide_url"
+path = "fuzz_targets/teloxide_url.rs"
 test = false
 doc = false
 bench = false

@@ -64,7 +64,7 @@ impl Serializer for InputFileUnserializer {
             "File" => Ok(InputFile::File(value.serialize(StringUnserializer)?.into())),
             "Url" => {
                 let value = value.serialize(StringUnserializer)?;
-                reqwest::Url::parse(&value)
+                teloxide_url::parse_whatwg_url(&value)
                     .map(InputFile::Url)
                     .map_err(|error| UnserializerError::Custom(error.to_string()))
             }

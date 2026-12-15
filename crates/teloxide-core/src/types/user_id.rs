@@ -16,7 +16,11 @@ impl UserId {
     /// `tg://user/?id=<...>`.
     #[must_use]
     pub fn url(self) -> reqwest::Url {
-        reqwest::Url::parse(&format!("tg://user/?id={self}")).unwrap()
+        // Delegates to the teloxide-url leaf (#215); the zero fallback keeps
+        // the historical total signature for the degenerate UserId(0),
+        // which the leaf rightly refuses to represent.
+        teloxide_url::user_id_url(self.0)
+            .unwrap_or_else(|| reqwest::Url::parse("tg://user/?id=0").expect("static url"))
     }
 
     /// Returns `true` if this is the id of the special user used by telegram

@@ -212,6 +212,7 @@ pub(crate) use unique_json_value::UniqueJsonValue;
 pub use unit_false::*;
 pub use unit_true::*;
 pub use update::*;
+pub use url_extraction::{extract_from_message, extract_text_entities};
 pub use user::*;
 pub use user_chat_boosts::*;
 pub use user_profile_photos::*;
@@ -402,6 +403,7 @@ mod unit_false;
 mod unit_true;
 mod update;
 mod update_policy;
+mod url_extraction;
 mod user;
 mod user_chat_boosts;
 mod user_profile_photos;
@@ -577,7 +579,7 @@ pub(crate) mod option_url_from_string {
         match Option::<String>::deserialize(deserializer)? {
             None => Ok(None),
             Some(raw) if raw.is_empty() => Ok(None),
-            Some(raw) => Url::parse(&raw).map(Some).map_err(de::Error::custom),
+            Some(raw) => teloxide_url::parse_whatwg_url(&raw).map(Some).map_err(de::Error::custom),
         }
     }
 

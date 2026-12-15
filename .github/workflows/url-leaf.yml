@@ -1,0 +1,144 @@
+name: teloxide-url leaf gates
+
+# Lightweight CI for the teloxide-url leaf (#215): the PR legs stay bounded
+# (dependency ban, miri on leaf lib tests, bench regression threshold).
+# Intensive fuzzing runs locally and on the daily schedule below with a
+# longer budget; the weekly deep-testing workflow additionally runs a
+# short fuzz leg on every PR.
+
+on:
+  pull_request:
+    branches: [next, master]
+    paths:
+      - ".github/workflows/url-leaf.yml"
+      - "crates/teloxide-url/**"
+      - "crates/teloxide-core/src/types/url_extraction.rs"
+      - "crates/teloxide-core/Cargo.toml"
+      - "crates/teloxide-renderer/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "fuzz/fuzz_targets/teloxide_url.rs"
+  push:
+    branches: [next]
+    paths:
+      - ".github/workflows/url-leaf.yml"
+      - "crates/teloxide-url/**"
+      - "crates/teloxide-core/src/types/url_extraction.rs"
+      - "crates/teloxide-core/Cargo.toml"
+      - "crates/teloxide-renderer/**"
+      - "Cargo.lock"
+      - "Cargo.toml"
+      - "fuzz/fuzz_targets/teloxide_url.rs"
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: url-leaf-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linkify-ban:
+    name: linkify dependency ban
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: linkify must not be a dependency anywhere
+        run: |
+          set -euo pipefail
+          if grep -n 'name = "linkify"' Cargo.lock; then
+            echo "::error::linkify found in Cargo.lock"; exit 1
+          fi
+          if grep -rnE '^[[:space:]]*linkify[[:space:]]*=' Cargo.toml crates/*/Cargo.toml fuzz/Cargo.toml; then
+            echo "::error::linkify found in a manifest"; exit 1
+          fi
+          echo "linkify absent from lockfile and manifests"
+
+  miri:
+    name: miri (teloxide-url lib)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Install nightly Rust with miri
+        run: |
+          rustup toolchain install nightly --component miri --component rust-src --profile minimal
+          rustup override set nightly
+      - name: Run leaf lib tests under miri
+        env:
+          # Outside the checkout: miri's sysroot build must not live
+          # inside the workspace directory tree.
+          TMPDIR: ${{ runner.temp }}/miri-tmp
+        run: |
+          mkdir -p "$TMPDIR"
+          cargo miri test -p teloxide-url --lib
+
+  bench-threshold:
+    name: bench regression threshold
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # v1
+        with:
+          toolchain: 1.94.0
+      - name: Run leaf bench and enforce generous absolute thresholds
+        run: |
+          set -euo pipefail
+          out="$(cargo run --release -q -p teloxide-url --example bench_parse)"
+          echo "$out"
+          check() {
+            local key="$1" limit="$2"
+            local value
+            value="$(echo "$out" | sed -n "s/^${key}=//p")"
+            test -n "$value"
+            echo "${key}=${value}ms limit=${limit}ms"
+            test "$value" -le "$limit"
+          }
+          # Local reference (2026-12-15, this machine): FIND_MS≈210,
+          # PARSE_MS≈30, BUILDERS_MS≈60. Limits leave >10x headroom for
+          # shared CI runners while still catching order-of-magnitude
+          # regressions; tighten only with fresh measurements.
+          check FIND_MS 5000
+          check PARSE_MS 2000
+          check BUILDERS_MS 2000
+
+  fuzz-nightly:
+    name: teloxide_url fuzz (nightly)
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c # v1
+        with:
+          toolchain: nightly
+          components: rust-src
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+      - name: Fuzz teloxide-url for 600 seconds
+        working-directory: fuzz
+        run: |
+          mkdir -p target/teloxide-url-inputs
+          cp -a seeds/teloxide_url/. target/teloxide-url-inputs/
+          cargo +nightly fuzz run teloxide_url target/teloxide-url-inputs -- -max_total_time=600 -max_len=4096
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: teloxide-url-fuzz-reproducers
+          path: fuzz/artifacts/
+          if-no-files-found: ignore
+          retention-days: 30

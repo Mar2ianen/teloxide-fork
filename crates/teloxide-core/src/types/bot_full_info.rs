@@ -97,7 +97,11 @@ impl BotFullInfo {
     /// Returns an URL that links to this bot in the form of `t.me/<...>`.
     #[must_use]
     pub fn tme_url(&self) -> reqwest::Url {
-        format!("https://t.me/{}", self.username()).parse().unwrap()
+        // Delegates to the teloxide-url leaf (#215). Bots must have valid
+        // usernames (see `username()`), so the expect mirrors the previous
+        // parse unwrap on the same invariant.
+        teloxide_url::profile_url(self.username())
+            .expect("BotFullInfo username must be a valid Telegram username")
     }
 }
 

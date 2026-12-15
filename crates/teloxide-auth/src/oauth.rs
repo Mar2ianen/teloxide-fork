@@ -341,7 +341,7 @@ fn validate_redirect_uri(uri: &str) -> Result<(), OAuthError> {
     if uri.len() > 2048 {
         return Err(OAuthError::InvalidRequest("redirect_uri is too long"));
     }
-    let parsed = url::Url::parse(uri)
+    let parsed = teloxide_url::parse_whatwg_url(uri)
         .map_err(|_| OAuthError::InvalidRequest("redirect_uri must be an absolute URI"))?;
     if parsed.fragment().is_some() {
         return Err(OAuthError::InvalidRequest("redirect_uri must not contain a fragment"));

@@ -1245,6 +1245,7 @@ dependencies = [
  "teloxide-macros",
  "teloxide-renderer",
  "teloxide-storage",
+ "teloxide-url",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -1274,6 +1275,7 @@ dependencies = [
  "stacker",
  "take_mut",
  "takecell",
+ "teloxide-url",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -1297,6 +1299,7 @@ name = "teloxide-renderer"
 version = "0.1.0"
 dependencies = [
  "teloxide-core",
+ "teloxide-url",
 ]
 
 [[package]]
@@ -1310,6 +1313,13 @@ dependencies = [
  "teloxide-core",
  "thiserror",
  "tokio",
+]
+
+[[package]]
+name = "teloxide-url"
+version = "0.1.0"
+dependencies = [
+ "url",
 ]
 
 [[package]]

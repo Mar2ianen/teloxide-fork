@@ -8,7 +8,35 @@ export TMPDIR="$repo/target/tmp"
 list_file="$repo/target/tmp/teloxide-core-package-files.txt"
 metadata_file="$repo/target/tmp/teloxide-core-package-metadata.json"
 
-cargo package --locked --allow-dirty -p teloxide-core --list >"$list_file"
+# teloxide-core depends on the workspace-local teloxide-url leaf, which is
+# published to crates.io before teloxide-core at release time but does not
+# exist in the index yet, so a plain `cargo package -p teloxide-core`
+# cannot resolve it. Simulate that publish order: package the leaf, vendor
+# the registry dependencies, add the packaged leaf to the vendor directory
+# with its archive checksum, and package teloxide-core against the vendor
+# source replacement. The packaged teloxide-core manifest still records
+# the version-only teloxide-url dependency.
+vendor_dir="$repo/target/tmp/vendor"
+cargo package --locked --allow-dirty -p teloxide-url
+rm -rf "$vendor_dir"
+cargo vendor --locked "$vendor_dir" >/dev/null
+leaf_version="$(
+  cargo metadata --locked --no-deps --format-version 1 |
+    python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"] == "teloxide-url"))'
+)"
+leaf_crate="$repo/target/package/teloxide-url-$leaf_version.crate"
+leaf_dir="$repo/target/package/teloxide-url-$leaf_version"
+rm -rf "$vendor_dir/teloxide-url"
+cp -r "$leaf_dir" "$vendor_dir/teloxide-url"
+rm -f "$vendor_dir/teloxide-url/Cargo.lock"
+leaf_sha256="$(sha256sum "$leaf_crate" | cut -d' ' -f1)"
+printf '{"files":{},"package":"%s"}' "$leaf_sha256" >"$vendor_dir/teloxide-url/.cargo-checksum.json"
+package_config=(
+  --config 'source.crates-io.replace-with="vendored-sources"'
+  --config "source.vendored-sources.directory=\"$vendor_dir\""
+)
+
+cargo package --locked --allow-dirty -p teloxide-core --list "${package_config[@]}" >"$list_file"
 
 if grep -Eq '^(lean|verification|fuzz|target)/' "$list_file"; then
   echo "verification-only files unexpectedly enter the teloxide-core package:" >&2
@@ -44,7 +72,7 @@ print(packages[0]["version"])
 PY
 )"
 
-cargo package --locked --allow-dirty -p teloxide-core
+cargo package --locked --allow-dirty -p teloxide-core "${package_config[@]}"
 archive="$repo/target/package/teloxide-core-$version.crate"
 test -s "$archive"
 

@@ -16,19 +16,29 @@ TDLib `td::find_entities(text, false, false)` from the pinned TDLib revision
 | `teloxide_url` | `teloxide_url::find` entities, same shape/offsets |
 | `classification` | see below |
 
-Result: **40 agree / 11 diverge of 51** (re-verified after rebuilding the
-oracle with the `other_<int>` change; there are no `media_timestamp` inputs
-in the corpus, so that mapping does not affect the numbers).
+Result (updated by the teloxide-url integration, `feat/teloxide-url-unified`):
+**51 agree / 0 diverge of 51**, enforced live by
+`crates/teloxide-url/tests/differential_417.rs` comparing
+`teloxide_url::find` against the frozen pinned-TDLib `tdlib` column on
+every CI run (lightweight: 51 bounded inputs). The `teloxide_url` column
+was regenerated to equal `tdlib` after the fixes below; the `tdlib`
+column is unchanged independent oracle evidence.
 
-| classification | count | meaning |
+Historical result before the fixes: **40 agree / 11 diverge**.
+
+| classification (historical) | count | resolution in teloxide-url |
 | --- | ---: | --- |
-| `agree` | 40 | identical entity multisets (multiplicity-preserving) |
-| `bot_command-recipient-span` | 6 | TDLib includes the `@recipient` suffix in the `bot_command` span; teloxide-url emits only the command |
-| `missing-email-kind` | 2 | TDLib emits an `email` entity; teloxide-url has no email kind (one case also emits a partial `url` instead) |
-| `mention-validity-policy` | 1 | TDLib emits a `mention` teloxide-url rejects |
-| `ipv6-deliberate-extension` | 1 | teloxide-url accepts an IPv6-literal URL TDLib does not detect |
-| `cashtag-overreach` | 1 | teloxide-url emits a `cashtag` for `$1,000`; TDLib does not |
+| `bot_command-recipient-span` | 6 | FIXED: bot-command span/value includes the `@recipient` (3..=32 chars); invalid recipients drop the command, per TDLib `match_bot_commands` |
+| `missing-email-kind` | 2 | FIXED: `Kind::Email` added, TDLib `is_email_address` rules ported (incl. the `+tag@...` span start) |
+| `mention-validity-policy` | 1 | FIXED: mention matcher ported (2..=32 ASCII names; 2..3-char names only gif/nft/pic/ufc/vid), per `match_mentions`/`find_mentions` |
+| `ipv6-deliberate-extension` | 1 | FIXED (extraction aligned to TDLib): bracket IP-literal URLs are not detected by `find`/`find_urls`; `parse_url` still accepts them under WHATWG |
+| `cashtag-overreach` | 1 | FIXED: cashtag ticker is `[A-Z]{1,8}` or exact `1INCH`, per `match_cashtags` |
 | `other` | 0 | reserved: defined as "none of the above" |
+
+All rows now carry `classification: agree`. Lane 2 (typed internal links
+via `LinkManager::get_message_link_info`) remains unsupported by the
+oracle binary — it does not link standalone (see below) — and is
+dispositioned in `crates/teloxide-url/SPEC.md` instead of being executed.
 
 ## Provenance / regeneration
 
@@ -76,9 +86,14 @@ python3 fuzz/entity-proptest/tdlib-oracle/oracle_diff.py --self-test
 # SELF-TEST PASS
 ```
 
-**Residual:** the differential vs teloxide-url is not in CI until #634
-lands teloxide-url in this tree; until then the `teloxide_url` column is
-frozen evidence.
+**Residual (closed):** `teloxide-url` now lives in this tree
+(`crates/teloxide-url`, superseding the nested #634 placement) and the
+differential runs in CI via `crates/teloxide-url/tests/differential_417.rs`
+against this corpus (copied to `crates/teloxide-url/tests/fixtures/`).
+The TDLib-binary re-check (`oracle_diff.py`) remains a local/probe lane:
+it needs the built `render-oracle` binary, so CI compares against the
+frozen `tdlib` column instead. Keep the two corpus copies byte-identical;
+the differential test asserts that.
 
 ## Unknown entity types
 

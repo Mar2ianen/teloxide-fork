@@ -18,6 +18,7 @@ rich-text-projection = []
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.
 teloxide-core = { path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+teloxide-url = { path = "../teloxide-url", version = "0.1.0" }
 
 [dev-dependencies]
 # Used only by moved unit tests.

@@ -77,7 +77,8 @@ pub fn link(url: &str, text: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn user_mention(user_id: UserId, text: &str) -> String {
-    link(format!("tg://user?id={user_id}").as_str(), text)
+    // Destination spelling owned by the teloxide-url leaf (#215).
+    link(format!("{}{user_id}", teloxide_url::TG_USER_MENTION_PREFIX).as_str(), text)
 }
 
 /// Formats the code block.

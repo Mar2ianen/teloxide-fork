@@ -158,6 +158,10 @@ pub mod utils;
 #[doc(inline)]
 pub use teloxide_core::*;
 
+/// Canonical Telegram URL semantics (leaf crate, #215).
+#[doc(inline)]
+pub use teloxide_url;
+
 #[cfg(feature = "macros")]
 pub use teloxide_macros as macros;
 

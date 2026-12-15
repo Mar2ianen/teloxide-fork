@@ -12,7 +12,7 @@ pub static HTML: TagWriter = TagWriter {
     pre_no_lang: SimpleTag::new("<pre>", "</pre>"),
     pre: ComplexTag::new("<pre><code class=\"language-", "\">", "</code></pre>"),
     text_link: ComplexTag::new("<a href=\"", "\">", "</a>"),
-    text_mention: ComplexTag::new("<a href=\"tg://user?id=", "\">", "</a>"),
+    text_mention: ComplexTag::new(teloxide_url::TG_USER_MENTION_HTML_PREFIX, "\">", "</a>"),
     custom_emoji: ComplexTag::new("<tg-emoji emoji-id=\"", "\">", "</tg-emoji>"),
     write_tag_fn: write_tag,
     write_char_fn: crate::html::write_escaped_text_char,

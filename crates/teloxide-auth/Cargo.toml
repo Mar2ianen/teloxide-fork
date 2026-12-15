@@ -38,6 +38,7 @@ subtle = "2"
 base64 = "0.23"
 rand = "0.10"
 url = "2"
+teloxide-url = { path = "../teloxide-url", version = "0.1.0" }
 teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false, optional = true }
 rsa = { version = "0.10", features = ["pkcs1v15"], optional = true }
 axum = { version = "0.8", features = ["json", "http1", "tokio"], optional = true }

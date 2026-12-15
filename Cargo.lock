@@ -4311,6 +4311,7 @@ dependencies = [
  "teloxide-macros",
  "teloxide-renderer",
  "teloxide-storage",
+ "teloxide-url",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -4336,6 +4337,7 @@ dependencies = [
  "sha2",
  "subtle",
  "teloxide-storage",
+ "teloxide-url",
  "tokio",
  "tower",
  "url",
@@ -4374,6 +4376,7 @@ dependencies = [
  "stacker",
  "take_mut",
  "takecell",
+ "teloxide-url",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -4411,6 +4414,7 @@ version = "0.1.0"
 dependencies = [
  "serde_json",
  "teloxide-core",
+ "teloxide-url",
  "url",
 ]
 
@@ -4422,6 +4426,7 @@ dependencies = [
  "serde",
  "serde_json",
  "teloxide-storage",
+ "teloxide-url",
  "tokio",
 ]
 
@@ -4445,6 +4450,15 @@ dependencies = [
  "tokio",
  "turso",
  "worker",
+]
+
+[[package]]
+name = "teloxide-url"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

@@ -1,5 +1,6 @@
 use jiff::Timestamp;
 use teloxide_core::types::InputRichMessage;
+#[cfg(test)]
 use url::Url;
 
 use super::{
@@ -583,7 +584,8 @@ fn render_fragment(
                     Frontend::Markdown => {
                         result.compiled.push_str("![");
                         result.compiled.push_str(&escape_markdown_label(&normalized.fallback_text));
-                        result.compiled.push_str("](tg://time?unix=");
+                        result.compiled.push_str("](");
+                        result.compiled.push_str(teloxide_url::TG_TIME_PREFIX);
                         result.compiled.push_str(&normalized.unix_time.to_string());
                         result.compiled.push_str("&format=");
                         result.compiled.push_str(normalized.format.wire_value());
@@ -675,7 +677,8 @@ fn render_fragment(
                             Frontend::Markdown => {
                                 result.compiled.push_str("![");
                                 result.compiled.push_str(&escape_markdown_label(fallback));
-                                result.compiled.push_str("](tg://emoji?id=");
+                                result.compiled.push_str("](");
+                                result.compiled.push_str(teloxide_url::TG_CUSTOM_EMOJI_PREFIX);
                                 result.compiled.push_str(&custom_emoji_id.0);
                                 result.compiled.push(')');
                             }
@@ -774,7 +777,7 @@ fn resolve_link(
                         "literal URI scheme is not allowed",
                     );
                 }
-                if Url::parse(value).is_err() {
+                if teloxide_url::parse_whatwg_url(value).is_err() {
                     return invalid_literal_link(
                         policies,
                         source,
@@ -786,7 +789,7 @@ fn resolve_link(
                 value.clone()
             } else {
                 let candidate = format!("https://{value}");
-                if Url::parse(&candidate).is_err() {
+                if teloxide_url::parse_whatwg_url(&candidate).is_err() {
                     return invalid_literal_link(
                         policies,
                         source,

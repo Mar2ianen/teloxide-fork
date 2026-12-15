@@ -1,0 +1,28 @@
+[package]
+name = "teloxide-url"
+version = "0.1.0"
+description = "Canonical Telegram URL semantics: WHATWG parsing, Telegram deep-link classification/builders, and bounded text extraction"
+rust-version.workspace = true
+edition.workspace = true
+license.workspace = true
+homepage.workspace = true
+repository.workspace = true
+documentation = "https://docs.rs/teloxide-url/"
+readme = "README.md"
+keywords = ["telegram", "url", "deep-link", "whatwg"]
+categories = ["web-programming", "parser-implementations"]
+
+# Leaf crate by design (#215): no dependency on teloxide-core or the teloxide
+# facade. Typed entity / RichMessage adapters live above this leaf (in
+# teloxide-core, which owns those types). Generic URL syntax is delegated to
+# the WHATWG `url` crate; there is deliberately no `linkify` dependency.
+[dependencies]
+url = "2.5"
+
+[dev-dependencies]
+proptest = "1"
+serde_json = "1"
+
+[lib]
+name = "teloxide_url"
+path = "src/lib.rs"

@@ -995,5 +995,27 @@ mod tests {
                 "ChatMemberKind::{element_name} status must match pinned IR default"
             );
         }
+
+        // The standalone ChatMemberStatus enum carries the same six
+        // tags as its own serde renames; pin them against the same IR
+        // defaults so the two enums cannot drift apart (review note
+        // N1: a rename mutant there previously survived).
+        let statuses = [
+            ChatMemberStatus::Owner,
+            ChatMemberStatus::Administrator,
+            ChatMemberStatus::Member,
+            ChatMemberStatus::Restricted,
+            ChatMemberStatus::Left,
+            ChatMemberStatus::Banned,
+        ];
+        for ((element_name, _), status_kind) in variants.iter().zip(statuses) {
+            let value = serde_json::to_value(status_kind).unwrap();
+            let status = value.as_str().expect("serialized status tag");
+            assert_eq!(
+                Some(status),
+                expected.get(*element_name).copied(),
+                "ChatMemberStatus for {element_name} must match pinned IR default"
+            );
+        }
     }
 }

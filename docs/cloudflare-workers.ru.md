@@ -46,7 +46,7 @@ teloxide = { version = "0.21", default-features = false, features = [
   "workers", "drafter", "macros", "throttle", "typed-reply-filter",
   "update-queue-limit", "rich-text-projection",
 ] }
-teloxide-core = { version = "0.17", features = ["full"] }  # throttle, erased, cache-me, trace_adaptor
+teloxide-core = { version = "0.17", default-features = false, features = ["full"] }  # throttle, erased, cache-me, trace_adaptor
 teloxide-statistics = { version = "0.2", features = ["storage"] }
 teloxide-auth = { version = "0.1", features = ["storage", "oidc", "wasm-js", "axum-adapter"] }
 ```
@@ -101,8 +101,8 @@ sqlx/redis/turso storage-фичи.
 | Бэкенд | CAS | Leases/fencing | Транзакции | Статус на Workers |
 |---|---|---|---|---|
 | `DurableObjectSqliteStorage` (SQLite DO) | да, одним statement | **нет** (`capabilities().leases == false`) | **нет** | RUNTIME PASS в workerd-пробах (CAS, персистенс через рестарт); только Emscripten (`cloudflare-sqlite-storage`) |
-| `InMemKvStorage` | да | `Unsupported` на голом wasm | да (snapshot) | COMPILES; летуче, leases без монотонных часов неподдерживаемы |
-| `TursoKvStorage` | да | да | да | COMPILES; нужен локальный файл — **неподдерживаемо в Workers** |
+| `InMemKvStorage` | да | `Unsupported` на голом wasm | да (snapshot) | COMPILES; есть native unit-тесты, wasm-рантайм НЕ ПРОВЕРЕН — летуче, leases без монотонных часов неподдерживаемы |
+| `TursoKvStorage` | да | да | да | COMPILES (компиляция проверяется в CI-матрице, только компиляция); нужен локальный файл — **неподдерживаемо в Workers** |
 | SQLite/Postgres (sqlx) | да | да | да | **UNSUPPORTED** (не компилируется: mio/openssl; TCP-драйверов в Workers нет) |
 | `RedisKvStorage` | да | да (Lua) | нет | **UNSUPPORTED** (mio; TCP-пул) |
 | D1 | — | — | — | **ОТСУТСТВУЕТ** (реализации нет) |
@@ -115,7 +115,8 @@ wasm32-unknown-unknown; DO-адаптера диалогов пока нет —
 ## Auth
 
 - Верификация Telegram Login Widget / Mini App: чистые HMAC/SHA-256,
-  COMPILES (plain-wasm проба покрывает scopes/storage-пути).
+  COMPILES; есть native unit-тесты, wasm-рантайм (Workers) НЕ ПРОВЕРЕН
+  (plain-wasm проба покрывает scopes/storage-пути).
 - OAuth2/PKCE ядро (`OAuthServer` поверх `KvStorage+VersionedStorage`):
   совместимо по контракту с DO SQLite бэкендом; COMPILES с `wasm-js`
   (WebCrypto энтропия). Мульти-записные флоу — best-effort, не
@@ -132,7 +133,9 @@ wasm32-unknown-unknown; DO-адаптера диалогов пока нет —
 ## Прикладные крейты
 
 - `teloxide-renderer`: COMPILES (наследует core); rich-text
-  projection входит в расширенный профиль.
+  projection входит в расширенный профиль и проверяется компиляцией
+  в CI-матрице wasm32-unknown-unknown (как и расширенные фичи
+  `teloxide` выше и `turso-storage`, только компиляция).
 - `teloxide-statistics`: COMPILES во всех фичах, включая `storage`.
 - `teloxide-moderation`: COMPILES; эффекты хранилища/Telegram —
   инжектируемые порты по дизайну, подставляйте DO-backed порты.
@@ -142,16 +145,35 @@ wasm32-unknown-unknown; DO-адаптера диалогов пока нет —
 
 ## Starter
 
-`workers-starter/` — минимальная production-форма Worker-а: проверка
-webhook-секрета, идемпотентность по Durable Object receipt
-(диспатч не более одного раза на `update_id`, переживает рестарты),
-конечный Dispatcher listener на запрос, Bot-ответ через host Fetch.
+`workers-starter/` — минимальная production-форма Worker-а, отдаёт
+только `POST /webhook`: обязательная проверка webhook-секрета
+(fail-closed — незаданный/пустой `WEBHOOK_SECRET` отклоняет каждую
+доставку с 503 до чтения тела и до claim-а receipt; неверный секрет —
+401), идемпотентность по Durable Object receipt (для доставок с одним
+апдейтом диспатч не более одного раза на `update_id`, переживает
+рестарты; тела с несколькими апдейтами отклоняются с 400, а
+отсутствующий `TELEGRAM_BOT_TOKEN` — 503, проверяемый до claim-а
+receipt), конечный Dispatcher listener на запрос, Bot-ответ через
+host Fetch. Ошибка диспатча после claim-а receipt возвращает 502, а
+повторы тогда читаются как дубликаты.
+
+Receipt-ы starter-ом не чистятся никогда: каждый принятый `update_id`
+остаётся строкой в единственном глобальном Durable Object
+`ReceiptStore` (один горячий объект на весь трафик). Production-
+деплою нужна политика pruning/retention (например DO alarms,
+удаляющие receipt-ы старше окна ретраев Telegram), прежде чем это
+вырастет безгранично.
+
+Из корня репозитория:
 
 ```sh
 cd experiments/cloudflare-tokio && bash setup-workers.sh   # закреплённый тулчейн, один раз
-cd ../../workers-starter
-bash build-starter.sh                                     # -> build/index.js
-node probe-starter.cjs                                    # локальная workerd-проба
+cd ../..
+bash workers-starter/build-starter.sh                     # -> workers-starter/build/index.js
+mkdir -p workers-starter/target/tmp
+MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio \
+  TMPDIR=$PWD/workers-starter/target/tmp \
+  node workers-starter/probe-starter.cjs workers-starter/build/index.js
 wrangler secret put TELEGRAM_BOT_TOKEN
 wrangler secret put WEBHOOK_SECRET
 wrangler deploy
@@ -184,7 +206,9 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
    leases/транзакции там честно сообщают `capabilities() == false`,
    пока не реализованы.
 6. Ожидайте at-least-once доставку от Telegram: дедуплицируйте по
-   `update_id` в DO до диспатча (паттерн starter-а), быстро
+   `update_id` в DO до диспатча (паттерн starter-а, в объёме доставок
+   с одним апдейтом — starter отклоняет batch-тела с 400 и проверяет
+   конфиг вроде `TELEGRAM_BOT_TOKEN` до claim-а receipt), быстро
    подтверждайте после durable acceptance и относитесь к ошибке
    диспатча после acceptance как к задаче на сверку (starter
    сохраняет receipt и возвращает 502; повторы тогда читаются как

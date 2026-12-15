@@ -14,7 +14,7 @@ evidence levels:
 
 ## Targets and toolchains
 
-| Target | Toolchain | Chemical state |
+| Target | Toolchain | Status |
 |---|---|---|
 | `wasm32-unknown-emscripten` + Cloudflare-patched Tokio | beta-2026-12-05 (commit `a9eafdc71`), Emscripten 7.0.0 via worker-build, Tokio `1.54.1-cf.emscripten@139555e3`, patched Reqwest 0.13.5 Fetch adapter | **RUNTIME PASS** in local workerd (Miniflare): Bot/Dispatcher fixtures, SQLite DO probes, concurrent Fetch/TCP barriers |
 | `wasm32-unknown-unknown` | repo-pinned nightly-2026-04-01 | **COMPILES** for the minimal and extended profiles below; plain Node probe PASS for storage/auth logic only. HTTP runtime is **UNVERIFIED** (no stock HTTP backend in this environment; use the Emscripten lane for Workers) |
@@ -47,7 +47,7 @@ teloxide = { version = "0.21", default-features = false, features = [
   "workers", "drafter", "macros", "throttle", "typed-reply-filter",
   "update-queue-limit", "rich-text-projection",
 ] }
-teloxide-core = { version = "0.17", features = ["full"] }  # throttle, erased, cache-me, trace_adaptor
+teloxide-core = { version = "0.17", default-features = false, features = ["full"] }  # throttle, erased, cache-me, trace_adaptor
 teloxide-statistics = { version = "0.2", features = ["storage"] }
 teloxide-auth = { version = "0.1", features = ["storage", "oidc", "wasm-js", "axum-adapter"] }
 ```
@@ -103,8 +103,8 @@ sqlx/redis/turso storage features.
 | Backend | CAS | Leases/fencing | Transactions | Workers status |
 |---|---|---|---|---|
 | `DurableObjectSqliteStorage` (SQLite DO) | yes, single-statement | **no** (`capabilities().leases == false`) | **no** | RUNTIME PASS in workerd probes (CAS, restart persistence); Emscripten-only (`cloudflare-sqlite-storage` feature) |
-| `InMemKvStorage` | yes | returns `Unsupported` on bare wasm | yes (snapshot) | COMPILES/RUNTIME: volatile, leases unsupported without a monotonic clock source |
-| `TursoKvStorage` | yes | yes | yes | COMPILES; runtime requires a local file — **unsupported in Workers** |
+| `InMemKvStorage` | yes | returns `Unsupported` on bare wasm | yes (snapshot) | COMPILES; native unit tests exist, wasm runtime UNVERIFIED — volatile, leases unsupported without a monotonic clock source |
+| `TursoKvStorage` | yes | yes | yes | COMPILES (wasm compile-checked in CI matrix, compile only); runtime requires a local file — **unsupported in Workers** |
 | SQLite/Postgres (sqlx) | yes | yes | yes | **UNSUPPORTED** (compile fails: mio/openssl; no TCP drivers in Workers) |
 | `RedisKvStorage` | yes | yes (Lua) | no | **UNSUPPORTED** (compile fails: mio; TCP pool) |
 | D1 | — | — | — | **ABSENT** (no implementation) |
@@ -117,7 +117,8 @@ yet — dialogue state on Workers should go through your own DO-backed
 ## Auth
 
 - Telegram Login Widget / Mini App verification: pure HMAC/SHA-256,
-  COMPILES/RUNTIME (plain-wasm probe covers scope/storage paths).
+  COMPILES; native unit tests exist, wasm (Workers) runtime UNVERIFIED
+  (plain-wasm probe covers scope/storage paths).
 - OAuth2/PKCE core (`OAuthServer` over `KvStorage+VersionedStorage`):
   contract-compatible with the DO SQLite backend; COMPILES with
   `wasm-js` (WebCrypto entropy). Multi-record flows are best-effort,
@@ -134,7 +135,9 @@ yet — dialogue state on Workers should go through your own DO-backed
 ## Application crates
 
 - `teloxide-renderer`: COMPILES (inherits core); rich-text projection
-  included in the extended profile.
+  included in the extended profile and compile-checked in the CI
+  wasm32-unknown-unknown matrix (as are the extended `teloxide`
+  features above and `turso-storage`, compile only).
 - `teloxide-statistics`: COMPILES all features incl. `storage`.
 - `teloxide-moderation`: COMPILES; storage/Telegram effects are
   injected ports by design — supply DO-backed ports.
@@ -144,16 +147,34 @@ yet — dialogue state on Workers should go through your own DO-backed
 
 ## Starter
 
-`workers-starter/` is a minimal production-shaped Worker:
-webhook secret check, Durable Object receipt idempotency
-(at-most-once dispatch per `update_id`, survives restarts), finite
-Dispatcher listener per request, Bot reply via host Fetch.
+`workers-starter/` is a minimal production-shaped Worker serving only
+`POST /webhook`: required webhook secret check (fail-closed — an
+unset/empty `WEBHOOK_SECRET` rejects every delivery with 503 before
+the body is read or a receipt is claimed; a wrong secret is 401),
+Durable Object receipt idempotency (for single-update deliveries, at
+most once per `update_id`, survives restarts; batch bodies with more
+than one update are rejected with 400, and a missing
+`TELEGRAM_BOT_TOKEN` is a 503 checked before the receipt is claimed),
+finite Dispatcher listener per request, Bot reply via host Fetch.
+A dispatch failure after the receipt is claimed returns 502, and
+retries then read as duplicates.
+
+Receipts are never pruned by the starter: every accepted `update_id`
+stays as a row in the single global `ReceiptStore` Durable Object (one
+hot object for all traffic). Production deployments need a
+pruning/retention policy (e.g. DO alarms deleting receipts older than
+Telegram's retry window) before this grows unbounded.
+
+From the repository root:
 
 ```sh
 cd experiments/cloudflare-tokio && bash setup-workers.sh   # pinned tooling, once
-cd ../../workers-starter
-bash build-starter.sh                                     # -> build/index.js
-node probe-starter.cjs                                    # local workerd probe
+cd ../..
+bash workers-starter/build-starter.sh                     # -> workers-starter/build/index.js
+mkdir -p workers-starter/target/tmp
+MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio \
+  TMPDIR=$PWD/workers-starter/target/tmp \
+  node workers-starter/probe-starter.cjs workers-starter/build/index.js
 wrangler secret put TELEGRAM_BOT_TOKEN
 wrangler secret put WEBHOOK_SECRET
 wrangler deploy
@@ -185,11 +206,14 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
    that leases/transactions report `capabilities() == false` there
    until implemented.
 6. Expect at-least-once Telegram delivery: deduplicate by
-   `update_id` in the DO before dispatch (starter pattern), return
-   200 quickly after durable acceptance, and treat dispatch failure
-   after acceptance as a job to reconcile (the starter keeps the
-   receipt and returns 502; retries then read as duplicates —
-   choose ack-first vs dispatch-first semantics consciously).
+   `update_id` in the DO before dispatch (starter pattern, scoped to
+   single-update deliveries — the starter rejects batch bodies with
+   400 and checks config such as `TELEGRAM_BOT_TOKEN` before claiming
+   any receipt), return 200 quickly after durable acceptance, and
+   treat dispatch failure after acceptance as a job to reconcile (the
+   starter keeps the receipt and returns 502; retries then read as
+   duplicates — choose ack-first vs dispatch-first semantics
+   consciously).
 7. Ordering: the receipt DO serializes acceptance; per-chat handler
    ordering is only guaranteed within one invocation's Dispatcher.
    Cross-invocation ordering needs a DO queue/session design.

@@ -16,6 +16,8 @@ on:
       - crates/teloxide-core/src/serde_multipart/**
       - crates/teloxide-macros/src/**
       - crates/teloxide-renderer/src/**
+      - crates/teloxide-statistics/**
+      - crates/teloxide-moderation/**
       - crates/teloxide-storage/**
       - crates/teloxide-auth/**
       - experiments/.gitignore
@@ -104,7 +106,13 @@ jobs:
           cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
             -p teloxide --no-default-features --features workers,drafter,macros
           cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide --no-default-features --features workers,drafter,macros,throttle,typed-reply-filter,update-queue-limit,rich-text-projection
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
             -p teloxide-storage --features dialogue,atomic-dialogue-storage,cbor-serializer,bincode-serializer
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-storage --features turso-storage
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-renderer --features rich-text-projection
           cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
             -p teloxide-auth --features storage,oidc,wasm-js,axum-adapter,rmcp-adapter
           cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \

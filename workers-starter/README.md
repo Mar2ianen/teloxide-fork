@@ -1,10 +1,19 @@
 # Teloxide Workers starter
 
 Minimal production-shaped Cloudflare Worker for a Teloxide bot:
-Telegram webhook -> webhook-secret check -> Durable Object receipt
-(idempotent acceptance per `update_id`, survives restarts) ->
+Telegram webhook -> webhook-secret check (required, fail-closed) ->
+Durable Object receipt (idempotent acceptance per `update_id` for
+single-update deliveries, survives restarts) ->
 finite Dispatcher listener inside a per-request `LocalSet` ->
-Bot API replies via host Fetch.
+Bot API replies via host Fetch. The handler replies `pong` to any
+message and answers callback queries; replace `send_pong` in
+`src/webhook.rs` with your own endpoint logic.
+
+`WEBHOOK_SECRET` is **required**: if it is unset or empty, every
+delivery is rejected with 503 before the body is read or a receipt is
+claimed. Register the same secret with Telegram via `setWebhook`
+(`secret_token=...`); omitting the secret therefore rejects all
+webhooks rather than letting them through unauthenticated.
 
 Full compatibility matrix, profiles and migration guide:
 [`docs/cloudflare-workers.md`](../docs/cloudflare-workers.md)
@@ -17,21 +26,29 @@ Prerequisite: the pinned Cloudflare tooling from the experiment
 workers-rs `204bdca`, patched Tokio/Mio/Reqwest and wasm-bindgen
 0.2.130, and builds `worker-build`):
 
+From the repository root:
+
 ```sh
 cd experiments/cloudflare-tokio && bash setup-workers.sh
-cd ../../workers-starter
-bash build-starter.sh        # -> build/index.js
+cd ../..
+bash workers-starter/build-starter.sh        # -> workers-starter/build/index.js
 npm ci --ignore-scripts --no-audit --no-fund \
-  --prefix ../experiments/cloudflare-tokio  # only if the experiment above has no node_modules yet
-MINIFLARE_ROOT=$PWD/../experiments/cloudflare-tokio \
-  TMPDIR=$PWD/target/tmp node probe-starter.cjs
+  --prefix experiments/cloudflare-tokio  # only if the experiment above has no node_modules yet
+mkdir -p workers-starter/target/tmp
+MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio \
+  TMPDIR=$PWD/workers-starter/target/tmp \
+  node workers-starter/probe-starter.cjs workers-starter/build/index.js
 ```
 
-`TMPDIR` must not point at a quota-limited `/tmp` on this machine
-(workerd SQLite persistence fails there); the probe asserts:
-wrong webhook secret -> 401, first delivery dispatches exactly one
-`sendMessage`, redelivery is acknowledged as duplicate, and the
-receipt still deduplicates after a workerd restart.
+`MINIFLARE_ROOT` must point at the experiment directory (Miniflare is
+loaded from there), and `TMPDIR` must point at an existing directory
+(the probe creates its persistence dir inside it) that is not a
+quota-limited `/tmp` on this machine (workerd SQLite persistence
+fails there); the probe asserts: wrong webhook secret -> 401, missing
+webhook secret -> 503, batch body -> 400, unknown path -> 404, first
+delivery dispatches exactly one `sendMessage`, redelivery is
+acknowledged as duplicate, and the receipt still deduplicates after a
+workerd restart.
 
 ## Configure and deploy
 
@@ -52,12 +69,24 @@ before the Worker version that references the binding.
 
 ## Notes
 
-- The `/probe/*` routes inherited from the experiment fixture are
-  local-verification fixtures; remove them before production use.
+- Only `POST /webhook` is served; everything else is 404. The
+  experiment's `/probe/*` fixture routes are not shipped in the
+  starter (they remain in `experiments/cloudflare-tokio`).
+- The starter contract is single-update deliveries: Telegram sends
+  one update per webhook delivery, and batch bodies (more than one
+  update) are rejected with 400 at the webhook layer. A missing
+  `TELEGRAM_BOT_TOKEN` is a 503 checked *before* the receipt is
+  claimed, so a config error never burns a receipt.
 - Receipts are claimed before dispatch: if dispatch fails after a
-  receipt is claimed, Telegram retries read as duplicates. Surface
-  failures via logs/Queues in production rather than re-dispatching
-  blindly.
+  receipt is claimed, the starter returns 502 and Telegram retries
+  read as duplicates. Surface failures via logs/Queues in production
+  rather than re-dispatching blindly.
+- Receipts are never pruned by the starter: every accepted
+  `update_id` stays as a row in the single global `ReceiptStore`
+  Durable Object (a single hot object for all traffic). A production
+  deployment needs a pruning/retention policy (e.g. DO alarms deleting
+  receipts older than Telegram's retry window) before this grows
+  unbounded.
 - Only memory/file-id/URL uploads are supported on this path;
   filesystem-path and reader uploads fail with `Unsupported` before
   any HTTP call.

@@ -38,24 +38,33 @@ Opt-in and separate from the native gate above (see
 cargo check -p teloxide-core --target wasm32-unknown-unknown --no-default-features --features workers
 cargo check -p teloxide-core --target wasm32-unknown-unknown --features full
 cargo check -p teloxide --target wasm32-unknown-unknown --no-default-features --features workers,drafter,macros
+cargo check -p teloxide --target wasm32-unknown-unknown --no-default-features --features workers,drafter,macros,throttle,typed-reply-filter,update-queue-limit,rich-text-projection
 cargo check -p teloxide-storage --target wasm32-unknown-unknown --features dialogue,atomic-dialogue-storage,cbor-serializer,bincode-serializer
+cargo check -p teloxide-storage --target wasm32-unknown-unknown --features turso-storage  # compile only; runtime unsupported in Workers
 cargo check -p teloxide-auth --target wasm32-unknown-unknown --features storage,oidc,wasm-js,axum-adapter,rmcp-adapter
 cargo check -p teloxide-statistics --target wasm32-unknown-unknown --all-features
 cargo check -p teloxide-moderation --target wasm32-unknown-unknown
+cargo check -p teloxide-renderer --target wasm32-unknown-unknown --features rich-text-projection
 
-# Runtime lane (Emscripten + patched Tokio, local workerd):
+# Runtime lane (Emscripten + patched Tokio, local workerd), from the repo root:
 cd experiments/cloudflare-tokio && bash setup-workers.sh && bash build-workers.sh
 npm ci --ignore-scripts --no-audit --no-fund
+mkdir -p target/tmp
 TMPDIR=$PWD/target/tmp node probe-workerd.cjs
 TMPDIR=$PWD/target/tmp node probe-sqlite.cjs
 TMPDIR=$PWD/target/tmp node probe-durable-storage.cjs build/index.js
-cd ../../workers-starter && bash build-starter.sh
-TMPDIR=$PWD/target/tmp node probe-starter.cjs
+cd ../..
+bash workers-starter/build-starter.sh
+mkdir -p workers-starter/target/tmp
+MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio TMPDIR=$PWD/workers-starter/target/tmp node workers-starter/probe-starter.cjs workers-starter/build/index.js
 ```
 
-`TMPDIR` must point at a non-quota directory on this machine (the
-shared `/tmp` is quota-limited; workerd's SQLite persistence fails
-there with `SQLITE_IOERR_WRITE`). The experimental workflow
+`TMPDIR` must point at an existing directory (create it with
+`mkdir -p` first, as above) that is not quota-limited on this machine
+(the shared `/tmp` is quota-limited; workerd's SQLite persistence
+fails there with `SQLITE_IOERR_WRITE`). The starter probe also needs
+`MINIFLARE_ROOT` pointing at `experiments/cloudflare-tokio` (run from
+the repo root as documented) to load Miniflare. The experimental workflow
 (`experimental-cloudflare-tokio.yml`) runs the native/plain lanes on
 PRs to `next`; treat its absence or failure as a hard signal for the
 Workers surface, not as a native-gate substitute.

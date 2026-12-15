@@ -4,8 +4,10 @@
 // receipt, fake Bot API HTTP server recording sent methods.
 // Asserts: first webhook dispatches once (sendMessage recorded),
 // identical redelivery is acknowledged as duplicate without a second
-// send, wrong webhook secret is rejected, and the receipt survives a
-// workerd restart on the same persistence directory.
+// send, wrong webhook secret is rejected (401) and a missing secret
+// rejects everything (503, fail-closed), batch bodies are rejected
+// (400), unknown paths are 404, and the receipt survives a workerd
+// restart on the same persistence directory.
 
 const assert = require("node:assert/strict");
 const { mkdtemp, readFile, readdir, rm } = require("node:fs/promises");
@@ -50,12 +52,12 @@ const { Miniflare } = localRequire("miniflare");
 
   const persistence = await mkdtemp(join(process.env.TMPDIR || tmpdir(), "telorite-starter-"));
 
-  const start = () =>
+  const start = (dir = persistence, withSecret = true) =>
     new Miniflare({
       telemetry: { enabled: false },
       enableDevRegistry: false,
       cf: false,
-      resourcePersistencePath: persistence,
+      resourcePersistencePath: dir,
       workers: [
         {
           config: {
@@ -69,7 +71,9 @@ const { Miniflare } = localRequire("miniflare");
                 exportName: "ReceiptStore",
               },
               TELEGRAM_BOT_TOKEN: { type: "text", value: "123456:probe-token" },
-              WEBHOOK_SECRET: { type: "text", value: "probe-secret" },
+              ...(withSecret
+                ? { WEBHOOK_SECRET: { type: "text", value: "probe-secret" } }
+                : {}),
               TELEGRAM_API_URL: { type: "text", value: `http://127.0.0.1:${apiPort}` },
             },
             exports: {
@@ -137,6 +141,30 @@ const { Miniflare } = localRequire("miniflare");
     const wrongSecret = await post({ "x-telegram-bot-api-secret-token": "wrong" });
     assert.equal(wrongSecret.status, 401, JSON.stringify(wrongSecret));
 
+    // Starter contract: single-update deliveries only; batch bodies are
+    // rejected at the webhook layer without dispatching anything.
+    const batch = await mf.dispatchFetch("http://localhost/webhook", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-telegram-bot-api-secret-token": "probe-secret",
+      },
+      body: JSON.stringify([update, update]),
+      signal: AbortSignal.timeout(20000),
+    });
+    assert.equal(batch.status, 400, `batch status ${batch.status}`);
+    await batch.text();
+
+    // Only POST /webhook exists in the starter: unknown paths and the
+    // experiment's old probe routes are gone.
+    for (const path of ["/nope", "/probe/runtime"]) {
+      const unknown = await mf.dispatchFetch(`http://localhost${path}`, {
+        signal: AbortSignal.timeout(20000),
+      });
+      assert.equal(unknown.status, 404, `${path} status ${unknown.status}`);
+      await unknown.text();
+    }
+
     const first = await post({ "x-telegram-bot-api-secret-token": "probe-secret" });
     assert.equal(first.status, 200, JSON.stringify(first));
     assert.equal(first.body.duplicate, false);
@@ -158,11 +186,44 @@ const { Miniflare } = localRequire("miniflare");
     assert.equal(afterRestart.body.duplicate, true, "receipt must survive restart");
     assert.equal(sent.filter((s) => s.url.toLowerCase().includes("sendmessage")).length, 1);
 
+    // Fail-closed: with WEBHOOK_SECRET unset, every delivery is rejected
+    // (503) before body read/receipt — even with the formerly correct header.
+    await mf.dispose();
+    mf = undefined;
+    const noSecretPersistence = await mkdtemp(
+      join(process.env.TMPDIR || tmpdir(), "telorite-starter-nosecret-"),
+    );
+    const mfNoSecret = start(noSecretPersistence, false);
+    try {
+      const rejected = await mfNoSecret.dispatchFetch("http://localhost/webhook", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-telegram-bot-api-secret-token": "probe-secret",
+        },
+        body: JSON.stringify(update),
+        signal: AbortSignal.timeout(20000),
+      });
+      assert.equal(rejected.status, 503, `missing-secret status ${rejected.status}`);
+      await rejected.text();
+    } finally {
+      await mfNoSecret.dispose();
+      await rm(noSecretPersistence, { recursive: true, force: true });
+    }
+    assert.equal(
+      sent.filter((s) => s.url.toLowerCase().includes("sendmessage")).length,
+      1,
+      "missing-secret delivery must not dispatch",
+    );
+
     console.log(JSON.stringify({
       starter: "webhook->receipt->dispatcher->bot",
       sendMessage_count: 1,
       duplicate_after_restart: true,
       wrong_secret_status: wrongSecret.status,
+      batch_status: batch.status,
+      unknown_path_status: 404,
+      missing_secret_status: 503,
     }));
   } finally {
     await mf?.dispose();

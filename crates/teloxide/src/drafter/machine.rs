@@ -1224,10 +1224,17 @@ where
             mode = ?capabilities.mode,
             chat_id = rate_limit_key.chat_id.0,
         );
-        #[cfg(feature = "tracing")]
+        // On wasm32+workers backend futures are !Send (host Fetch), so the
+        // worker must run as a local task: callers spawn the drafter inside
+        // a `tokio::task::LocalSet` (spawn_local panics outside one).
+        #[cfg(all(feature = "tracing", not(target_arch = "wasm32")))]
         let worker = tokio::spawn(worker.run().instrument(worker_span));
-        #[cfg(not(feature = "tracing"))]
+        #[cfg(all(feature = "tracing", target_arch = "wasm32"))]
+        let worker = tokio::task::spawn_local(worker.run().instrument(worker_span));
+        #[cfg(all(not(feature = "tracing"), not(target_arch = "wasm32")))]
         let worker = tokio::spawn(worker.run());
+        #[cfg(all(not(feature = "tracing"), target_arch = "wasm32"))]
+        let worker = tokio::task::spawn_local(worker.run());
         let sink_source = Arc::clone(&source);
         let sink_notify = Arc::clone(&notify);
         let sink_mode = capabilities.mode;
@@ -1364,6 +1371,13 @@ where
     L: DrafterRateLimiter,
 {
     /// Creates a drafter whose updates replace the latest preview snapshot.
+    ///
+    /// # Panics
+    ///
+    /// On wasm32 targets the worker is spawned with
+    /// `tokio::task::spawn_local`, which panics when called outside a
+    /// `tokio::task::LocalSet`. Create the drafter inside a `LocalSet`
+    /// on wasm32.
     pub fn snapshots(
         backend: B,
         limiter: L,
@@ -1373,6 +1387,13 @@ where
     }
 
     /// Creates a snapshot drafter with a lifecycle observer.
+    ///
+    /// # Panics
+    ///
+    /// On wasm32 targets the worker is spawned with
+    /// `tokio::task::spawn_local`, which panics when called outside a
+    /// `tokio::task::LocalSet`. Create the drafter inside a `LocalSet`
+    /// on wasm32.
     pub fn snapshots_with_observer(
         backend: B,
         limiter: L,
@@ -1390,6 +1411,13 @@ where
     L: DrafterRateLimiter,
 {
     /// Creates a drafter backed by a semantic accumulator.
+    ///
+    /// # Panics
+    ///
+    /// On wasm32 targets the worker is spawned with
+    /// `tokio::task::spawn_local`, which panics when called outside a
+    /// `tokio::task::LocalSet`. Create the drafter inside a `LocalSet`
+    /// on wasm32.
     pub fn accumulating(
         accumulator: A,
         backend: B,
@@ -1406,6 +1434,13 @@ where
     }
 
     /// Creates an accumulator drafter with a lifecycle observer.
+    ///
+    /// # Panics
+    ///
+    /// On wasm32 targets the worker is spawned with
+    /// `tokio::task::spawn_local`, which panics when called outside a
+    /// `tokio::task::LocalSet`. Create the drafter inside a `LocalSet`
+    /// on wasm32.
     pub fn accumulating_with_observer(
         accumulator: A,
         backend: B,

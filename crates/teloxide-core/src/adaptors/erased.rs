@@ -1,6 +1,12 @@
 use std::{future::IntoFuture, sync::Arc};
 
+#[cfg(not(all(
+    target_arch = "wasm32",
+    not(all(target_os = "emscripten", feature = "workers"))
+)))]
 use futures::{future::BoxFuture, FutureExt};
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+use futures::{future::LocalBoxFuture as BoxFuture, FutureExt};
 use reqwest::Url;
 
 use crate::{
@@ -124,11 +130,37 @@ where
     type Err = R::Err;
 
     fn send_box(self: Box<Self>) -> BoxFuture<'a, Result<Output<Self>, Self::Err>> {
-        self.send().boxed()
+        #[cfg(not(all(
+            target_arch = "wasm32",
+            not(all(target_os = "emscripten", feature = "workers"))
+        )))]
+        {
+            self.send().boxed()
+        }
+        #[cfg(all(
+            target_arch = "wasm32",
+            not(all(target_os = "emscripten", feature = "workers"))
+        ))]
+        {
+            self.send().boxed_local()
+        }
     }
 
     fn send_ref(&self) -> BoxFuture<'a, Result<Output<Self>, Self::Err>> {
-        Request::send_ref(self).boxed()
+        #[cfg(not(all(
+            target_arch = "wasm32",
+            not(all(target_os = "emscripten", feature = "workers"))
+        )))]
+        {
+            Request::send_ref(self).boxed()
+        }
+        #[cfg(all(
+            target_arch = "wasm32",
+            not(all(target_os = "emscripten", feature = "workers"))
+        ))]
+        {
+            Request::send_ref(self).boxed_local()
+        }
     }
 }
 

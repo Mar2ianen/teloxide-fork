@@ -13,7 +13,8 @@
 | `crates/teloxide-core/lean/` | Generated Aeneas model, specifications and proofs |
 | `verification/utf16/` | Isolated source-linked extraction workspace and Lean oracle |
 | `fuzz/`, `benchmarks/`, `scripts/` | Existing fuzz/benchmark/check infrastructure |
-| `.github/workflows/` | Authoritative CI; includes ci.yml and utf16-verification.yml |
+| `.github/workflows/` | Authoritative CI; includes ci.yml, utf16-verification.yml and experimental-cloudflare-tokio.yml |
+| `experiments/cloudflare-tokio/`, `workers-starter/` | Cloudflare Workers experiment probes and production-shaped starter (isolated workspaces, patched Tokio) |
 | `downstream.toml` | Existing downstream compatibility configuration |
 | `Justfile`, `rust-toolchain.toml` | Local recipes and pinned default toolchain |
 | `docs/testing.md` | Detailed operational quality and verification instructions |

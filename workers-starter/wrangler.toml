@@ -1,0 +1,18 @@
+name = "teloxide-workers-starter"
+main = "build/index.js"
+compatibility_date = "2026-09-02"
+compatibility_flags = ["new_module_registry"]
+
+# Secrets (never commit values): wrangler secret put TELEGRAM_BOT_TOKEN
+# REQUIRED: wrangler secret put WEBHOOK_SECRET (register the same value via
+# setWebhook secret_token). Fail-closed: unset/empty => every webhook is
+# rejected with 503 before the body is read or a receipt is claimed.
+[vars]
+# TELEGRAM_API_URL = "https://api.telegram.org"
+
+[durable_objects]
+bindings = [{ name = "RECEIPTS", class_name = "ReceiptStore" }]
+
+[[migrations]]
+tag = "receipts-v1"
+new_sqlite_classes = ["ReceiptStore"]

@@ -30,8 +30,13 @@ pub struct CompatRequest<R: HasPayload> {
     pub(super) state: Arc<CompatState>,
 }
 
-/// The boxed send future of [`CompatRequest`].
+/// The boxed send future of [`CompatRequest`]. On wasm32 targets other
+/// than Emscripten+workers the inner request future is `!Send` (host
+/// Fetch), so the bound is dropped there.
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
 type BoxedSend<R> = Pin<Box<dyn Future<Output = Result<Output<R>, <R as Request>::Err>> + Send>>;
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+type BoxedSend<R> = Pin<Box<dyn Future<Output = Result<Output<R>, <R as Request>::Err>> + 'static>>;
 
 /// Future returned by [`CompatRequest`].
 pub struct CompatSend<R: Request>(BoxedSend<R>);

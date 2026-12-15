@@ -42,6 +42,23 @@ pub enum DrafterMode {
     StatusEditThenSendFinal,
 }
 
+/// `Send` bound for backend operation futures: required on native (and
+/// on Emscripten+workers, where requests run inside a `spawn_local`
+/// bridge), dropped on other wasm32 targets where Telegram request
+/// futures are `!Send` (host Fetch). The drafter worker is spawned with
+/// `spawn_local` on wasm32. The cfg condition matches `RequestFuture`
+/// in teloxide-core.
+#[doc(hidden)]
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
+pub trait DrafterFutureSend: Future + Send {}
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
+impl<T: Future + Send + ?Sized> DrafterFutureSend for T {}
+#[doc(hidden)]
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+pub trait DrafterFutureSend: Future {}
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+impl<T: Future + ?Sized> DrafterFutureSend for T {}
+
 /// Backend contract. The worker serializes all calls to one backend.
 pub trait DrafterBackend: Send + 'static {
     type Preview: Send + 'static;
@@ -69,25 +86,27 @@ pub trait DrafterBackend: Send + 'static {
     fn update(
         &mut self,
         preview: Self::Preview,
-    ) -> impl Future<Output = Result<PreviewAck, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<PreviewAck, Self::Error>> + DrafterFutureSend;
 
     fn commit_segment(
         &mut self,
         final_payload: &Self::Final,
-    ) -> impl Future<Output = Result<Self::SegmentOutput, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Self::SegmentOutput, Self::Error>> + DrafterFutureSend;
 
     fn finish(
         &mut self,
         final_payload: &Self::Final,
-    ) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
+    ) -> impl Future<Output = Result<Self::Output, Self::Error>> + DrafterFutureSend;
 
-    fn abort(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send;
+    fn abort(&mut self) -> impl Future<Output = Result<(), Self::Error>> + DrafterFutureSend;
 
     /// Runs best-effort cleanup after a segment or final delivery has already
     /// succeeded. Scheduler-aware backends must keep this cleanup separate
     /// from [`Self::commit_segment`] and [`Self::finish`], so cleanup admission
     /// cannot change the primary delivery result.
-    fn cleanup_after_delivery(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send {
+    fn cleanup_after_delivery(
+        &mut self,
+    ) -> impl Future<Output = Result<(), Self::Error>> + DrafterFutureSend {
         async { Ok(()) }
     }
 

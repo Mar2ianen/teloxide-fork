@@ -155,8 +155,13 @@ rand = { version = "0.10", default-features = false, features = [
 tracing = { version = "0.1", optional = true }
 jiff = { version = "0.2", optional = true }
 
-[target.'cfg(not(target_os = "emscripten"))'.dependencies]
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "emscripten")))'.dependencies]
 tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
+
+# wasm32-unknown-unknown: stock Tokio supports only sync/macros/io-util/rt/time
+# there (no fs, no net/mio, no multi-thread runtime).
+[target.'cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))'.dependencies]
+tokio = { version = "1.39", features = ["rt", "sync", "time"] }
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
 tokio = { version = "1.39", features = ["fs", "rt"] }

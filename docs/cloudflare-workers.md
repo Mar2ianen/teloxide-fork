@@ -1,0 +1,248 @@
+# Cloudflare Workers support (0.21.1 line)
+
+Status: experimental, opt-in. Native remains the primary supported
+target (see `STABILITY.md`). This document describes the Workers
+surface that is proven on this branch, per target, using these
+evidence levels:
+
+- **COMPILES** — `cargo check` passes for the target.
+- **LINKS** — a runnable bundle/rlib links.
+- **RUNTIME PASS** — executed successfully in the stated runtime.
+- **UNSUPPORTED** — explicitly rejected or unavailable; the library
+  reports a diagnostic (`Unsupported` errors, `capabilities()` flags)
+  instead of silently falling back.
+
+## Targets and toolchains
+
+| Target | Toolchain | Status |
+|---|---|---|
+| `wasm32-unknown-emscripten` + Cloudflare-patched Tokio | beta-2026-12-05 (commit `a9eafdc71`), Emscripten 7.0.0 via worker-build, Tokio `1.54.1-cf.emscripten@139555e3`, patched Reqwest 0.13.5 Fetch adapter | **RUNTIME PASS** in local workerd (Miniflare): Bot/Dispatcher fixtures, SQLite DO probes, concurrent Fetch/TCP barriers |
+| `wasm32-unknown-unknown` | repo-pinned nightly-2026-04-01 | **COMPILES** for the minimal and extended profiles below; plain Node probe PASS for storage/auth logic only. HTTP runtime is **UNVERIFIED** (no stock HTTP backend in this environment; use the Emscripten lane for Workers) |
+| native (host) | nightly-2026-04-01 / stable | **RUNTIME PASS** — full native test suites; Workers cfg gates do not change native defaults |
+
+Stock crates.io Tokio cannot compile the Emscripten+workers lane
+(`Features net,process,signal are not supported on
+wasm32-unknown-emscripten`, mio cascade). The patches live only in
+`experiments/cloudflare-tokio/Cargo.toml` and are never copied into
+the workspace manifests; native resolution is unaffected.
+
+Note: the wasm cfg gates are keyed on `target_arch = "wasm32"`, so
+`wasm32-wasi` falls under the same gates; `wasm32-wasi` itself is
+unsupported and untested.
+
+## Profiles
+
+Minimal Workers profile (verified COMPILES on wasm32-unknown-unknown,
+RUNTIME PASS on Emscripten via the experiment):
+
+```toml
+teloxide = { version = "0.21", default-features = false, features = ["workers"] }
+teloxide-core = { version = "0.17", default-features = false, features = ["workers"] }
+```
+
+Extended profile (also verified COMPILES on wasm32-unknown-unknown):
+
+```toml
+teloxide = { version = "0.21", default-features = false, features = [
+  "workers", "drafter", "macros", "throttle", "typed-reply-filter",
+  "update-queue-limit", "rich-text-projection",
+] }
+teloxide-core = { version = "0.17", default-features = false, features = ["full"] }  # throttle, erased, cache-me, trace_adaptor
+teloxide-statistics = { version = "0.2", features = ["storage"] }
+teloxide-auth = { version = "0.1", features = ["storage", "oidc", "wasm-js", "axum-adapter"] }
+```
+
+Defaults that break wasm and must stay off: `native-tls` (host Fetch
+does TLS), `ctrlc_handler` (no signals), Tokio `rt-multi-thread`
+(single-threaded isolate runtime), `webhooks-axum` as a listener
+(no listening sockets; serve the Router yourself, see below),
+sqlx/redis/turso storage features.
+
+## Runtime model
+
+- **One `LocalSet` per Worker request.** Bot requests on
+  Emscripten+workers run inside a `spawn_local` bridge task; only
+  owned data crosses back, so outer request futures stay `Send`
+  (dptree endpoints require that). Direct `Bot` calls outside a
+  Worker request scope are not a supported shape.
+- **Finite listeners only.** Long polling (an infinite stream) has no
+  host to live in across invocations. The webhook shape is: accept
+  one update, dispatch it with a finite listener, drain, respond.
+  See `workers-starter/` for the pattern.
+- **Dispatcher workers** run as local tasks inside that scope
+  (`spawn_local`); dropping the scope aborts them. Handler futures
+  bound for `tokio::spawn` workers are still `Send`-bounded on
+  native; on wasm the Drafter worker is `spawn_local` (Drafter must
+  be created inside a `LocalSet`).
+- **Timeouts:** the native 17s request timeout is applied per
+  request on the Fetch path; the 5xx 10s delay inside transport
+  consumes most of that budget — keep it in mind for long-poll
+  timeouts (do not use server-side long polling on Workers).
+- **No `unsafe impl Send` for JS values.** Send bounds are dropped
+  only where the runtime is provably single-threaded, via the
+  `RequestFuture`/`DownloadSend`/`DrafterFutureSend`/
+  `ListenerStreamSend` boundary traits.
+
+## Transport
+
+- HTTPS/TLS is the host's (Fetch). Proxies, `tcp_nodelay`, connect
+  timeouts and native TLS selection are not honored on the Fetch
+  path; `TELOXIDE_PROXY` is ignored there by design.
+- No TCP/DNS APIs: anything needing sockets (sqlx drivers, Redis
+  pools, raw Tokio TCP outside the patched runtime's loopback
+  support) is unsupported.
+- Uploads: memory bytes, file IDs and URLs work through Reqwest's
+  FormData Fetch implementation. Filesystem-path and reader uploads
+  fail before HTTP with `Unsupported` (no silent buffering, no
+  silent drops). Native streaming uploads are unchanged.
+- Downloads: streaming responses pass through; the loopback
+  local-file copy path is native-only.
+
+## Storage
+
+| Backend | CAS | Leases/fencing | Transactions | Workers status |
+|---|---|---|---|---|
+| `DurableObjectSqliteStorage` (SQLite DO) | yes, single-statement | **no** (`capabilities().leases == false`) | **no** | RUNTIME PASS in workerd probes (CAS, restart persistence); Emscripten-only (`cloudflare-sqlite-storage` feature) |
+| `InMemKvStorage` | yes | returns `Unsupported` on bare wasm | yes (snapshot) | COMPILES; native unit tests exist, wasm runtime UNVERIFIED — volatile, leases unsupported without a monotonic clock source |
+| `TursoKvStorage` | yes | yes | yes | COMPILES (wasm compile-checked in CI matrix, compile only); runtime requires a local file — **unsupported in Workers** |
+| SQLite/Postgres (sqlx) | yes | yes | yes | **UNSUPPORTED** (compile fails: mio/openssl; no TCP drivers in Workers) |
+| `RedisKvStorage` | yes | yes (Lua) | no | **UNSUPPORTED** (compile fails: mio; TCP pool) |
+| D1 | — | — | — | **ABSENT** (no implementation) |
+
+Dialogue storage (`dialogue` feature) compiles on
+wasm32-unknown-unknown; there is no Durable Object dialogue adapter
+yet — dialogue state on Workers should go through your own DO-backed
+`Storage` implementation or a follow-up adapter.
+
+## Auth
+
+- Telegram Login Widget / Mini App verification: pure HMAC/SHA-256,
+  COMPILES; native unit tests exist, wasm (Workers) runtime UNVERIFIED
+  (plain-wasm probe covers scope/storage paths).
+- OAuth2/PKCE core (`OAuthServer` over `KvStorage+VersionedStorage`):
+  contract-compatible with the DO SQLite backend; COMPILES with
+  `wasm-js` (WebCrypto entropy). Multi-record flows are best-effort,
+  not transactional.
+- OIDC: RS256 verification against consumer-supplied JWKS; no
+  discovery fetch in-crate.
+- Axum adapter: returns a `Router` and never serves; its axum
+  dependency carries no `http1`/`tokio` server features, so it
+  compiles for wasm. Wire it behind your fetch handler with
+  `tower::ServiceExt::oneshot` (or serve natively).
+- RMCP adapter: compiles on wasm32-unknown-unknown
+  (`storage,wasm-js`); runtime on Workers is UNVERIFIED.
+
+## Application crates
+
+- `teloxide-renderer`: COMPILES (inherits core); rich-text projection
+  included in the extended profile and compile-checked in the CI
+  wasm32-unknown-unknown matrix (as are the extended `teloxide`
+  features above and `turso-storage`, compile only).
+- `teloxide-statistics`: COMPILES all features incl. `storage`.
+- `teloxide-moderation`: COMPILES; storage/Telegram effects are
+  injected ports by design — supply DO-backed ports.
+- `teloxide-macros`: host-side proc-macro; generated code uses no
+  native-only APIs. Downstream wasm viability depends on the runtime
+  crate compiling for the target.
+
+## Starter
+
+`workers-starter/` is a minimal production-shaped Worker serving only
+`POST /webhook`: required webhook secret check (fail-closed — an
+unset/empty `WEBHOOK_SECRET` rejects every delivery with 503 before
+the body is read or a receipt is claimed; a wrong secret is 401),
+Durable Object receipt idempotency (for single-update deliveries, at
+most once per `update_id`, survives restarts; batch bodies with more
+than one update are rejected with 400, and a missing
+`TELEGRAM_BOT_TOKEN` is a 503 checked before the receipt is claimed),
+finite Dispatcher listener per request, Bot reply via host Fetch.
+A dispatch failure after the receipt is claimed returns 502, and
+retries then read as duplicates.
+
+Receipts are never pruned by the starter: every accepted `update_id`
+stays as a row in the single global `ReceiptStore` Durable Object (one
+hot object for all traffic). Production deployments need a
+pruning/retention policy (e.g. DO alarms deleting receipts older than
+Telegram's retry window) before this grows unbounded.
+
+From the repository root:
+
+```sh
+cd experiments/cloudflare-tokio && bash setup-workers.sh   # pinned tooling, once
+cd ../..
+bash workers-starter/build-starter.sh                     # -> workers-starter/build/index.js
+mkdir -p workers-starter/target/tmp
+MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio \
+  TMPDIR=$PWD/workers-starter/target/tmp \
+  node workers-starter/probe-starter.cjs workers-starter/build/index.js
+wrangler secret put TELEGRAM_BOT_TOKEN
+wrangler secret put WEBHOOK_SECRET
+wrangler deploy
+```
+
+Register the webhook with the same secret and verify delivery:
+
+```sh
+curl "https://api.telegram.org/bot<TOKEN>/setWebhook" \
+  -d "url=https://<your-worker>.workers.dev/webhook" \
+  -d "secret_token=<WEBHOOK_SECRET>"
+curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
+```
+
+## Migrating a native bot
+
+1. Replace `Bot::from_env()`/polling main loop with a fetch handler;
+   read `TELEGRAM_BOT_TOKEN` from Worker secrets, never hardcode.
+2. Drop `default-features` (native-tls, ctrlc, webhooks) and select
+   the minimal profile above; keep native defaults for native builds
+   behind target-specific manifest sections if you ship both.
+3. Replace the polling listener with finite per-request dispatch;
+   long-poll timeouts do not apply (transport budget is 17s and the
+   invocation is request-scoped).
+4. Replace file path uploads with memory/file-id/URL uploads, or
+   upload via R2/KV first and reference by file id.
+5. Move dialogue/session state to a Durable Object SQLite backend
+   (`DurableObjectSqliteStorage`) or your own DO adapter; accept
+   that leases/transactions report `capabilities() == false` there
+   until implemented.
+6. Expect at-least-once Telegram delivery: deduplicate by
+   `update_id` in the DO before dispatch (starter pattern, scoped to
+   single-update deliveries — the starter rejects batch bodies with
+   400 and checks config such as `TELEGRAM_BOT_TOKEN` before claiming
+   any receipt), return 200 quickly after durable acceptance, and
+   treat dispatch failure after acceptance as a job to reconcile (the
+   starter keeps the receipt and returns 502; retries then read as
+   duplicates — choose ack-first vs dispatch-first semantics
+   consciously).
+7. Ordering: the receipt DO serializes acceptance; per-chat handler
+   ordering is only guaranteed within one invocation's Dispatcher.
+   Cross-invocation ordering needs a DO queue/session design.
+8. Observability: Workers Logs show invocations/CPU/wall time; keep
+   secrets and update bodies out of logs.
+
+## Platform limits (official references)
+
+- Workers limits (plans, CPU, memory 128 MB/isolate, subrequests,
+  bundle 64 MiB): <https://developers.cloudflare.com/workers/platform/limits/>
+- Durable Objects limits and pricing:
+  <https://developers.cloudflare.com/durable-objects/platform/limits/> ·
+  <https://developers.cloudflare.com/durable-objects/platform/pricing/>
+- Workers pricing: <https://developers.cloudflare.com/workers/platform/pricing/>
+
+Free plan highlights from the limits page: 100,000 requests/day,
+10 ms CPU per request, 50 subrequests per invocation. Paid removes
+the daily-request cap and raises CPU to minutes. Re-check the page
+before capacity planning; numbers above are a snapshot.
+
+## Known limitations / follow-ups
+
+- Typed internal-link TDLib oracle lane and full `teloxide-url`
+  differential await #634 integration.
+- DO storage leases/transactions are unimplemented (capabilities
+  report false); dialogue-on-DO adapter does not exist yet.
+- Axum/RMCP adapter runtime on Workers is unverified (compile only).
+- Cross-invocation Dispatcher ordering and long-lived background
+  tasks have no Workers analogue; use DO alarms/Queues explicitly.
+- Measurements (bundle size, cold start, p50/p95) are local-workerd
+  fixtures, not production Cloudflare benchmarks; whole-process RSS
+  is not isolate memory.

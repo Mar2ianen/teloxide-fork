@@ -68,3 +68,35 @@ fn message_deserialize_grows_stack_for_deep_reply_chains() {
     let has_photo = run_on_small_stack(photo.to_owned(), |message| message.photo().is_some());
     assert!(has_photo);
 }
+
+/// #326 measurement report (not a gate): prints `size_of` for the
+/// decode-stack-relevant types so layout drift is visible in reviews.
+/// Run explicitly:
+/// `cargo test -p teloxide-core --test message_stack_contract -- --ignored
+/// --nocapture`
+///
+/// Measured 2026-12-15 (release, Ryzen AI 9 H 365): Message 9,768 B,
+/// MessageKind 8,928 B, MediaKind 3,968 B, Update 9,784 B. The
+/// historical clippy large-frame estimate (~600 KB at
+/// `message.rs:306`) is a summed-temporaries estimate, not measured
+/// peak stack; actual peak is bounded by the `stacker` growth already
+/// integrated (see the 512 KiB-thread test above). Per BC-021-25, no
+/// public boxing is justified by these sizes alone.
+#[test]
+#[ignore = "measurement report for #326; run explicitly"]
+fn message_type_sizes_report() {
+    use teloxide_core::types::{
+        MediaKind, MessageCommon, UnknownMessageContent, Update, UpdateKind,
+    };
+    eprintln!(
+        "message_stack_sizes,Message={},MessageKind={},MediaKind={},MessageCommon={},Update={},\
+         UpdateKind={},UnknownMessageContent={}",
+        size_of::<Message>(),
+        size_of::<MessageKind>(),
+        size_of::<MediaKind>(),
+        size_of::<MessageCommon>(),
+        size_of::<Update>(),
+        size_of::<UpdateKind>(),
+        size_of::<UnknownMessageContent>(),
+    );
+}

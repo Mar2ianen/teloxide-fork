@@ -1,12 +1,8 @@
 //! Storage V2 over the SQLite database owned by the current Durable Object.
 
 use std::{
-    collections::HashMap,
     io,
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Arc, Mutex,
-    },
+    sync::Arc,
     time::{Duration, Instant},
 };
 
@@ -19,8 +15,7 @@ use crate::{
     },
     v2::{
         add_duration, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Lease,
-        LeaseStorage, Observed, ScopedKey, StorageError, Transaction, TransactionalStorage,
-        Version, VersionedStorage,
+        LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
     },
 };
 
@@ -42,9 +37,6 @@ const CREATE_LEASES: &str = "
     ) STRICT";
 const READ: &str = "
     SELECT value, CAST(revision AS TEXT) FROM teloxide_storage_v2
-    WHERE scope = ? AND entry_key = ?";
-const READ_LEASE: &str = "
-    SELECT CAST(fencing AS TEXT), CAST(deadline_unix_ms AS TEXT) FROM teloxide_storage_v2_leases
     WHERE scope = ? AND entry_key = ?";
 const PUT: &str = "
     INSERT INTO teloxide_storage_v2 (scope, entry_key, value, revision) VALUES (?, ?, ?, 1)
@@ -82,13 +74,16 @@ const RELEASE_LEASE: &str = "
     WHERE scope = ? AND entry_key = ? AND fencing = CAST(? AS INTEGER)
     RETURNING 1";
 
-fn all_capabilities() -> Capabilities {
-    Capabilities { versioned_cas: true, leases: true, transactions: true }
+fn capabilities() -> Capabilities {
+    // No TransactionalStorage impl: see the type documentation. The
+    // supported atomicity primitives are the single-statement autocommit
+    // CAS and lease operations.
+    Capabilities { versioned_cas: true, leases: true, transactions: false }
 }
 
-/// A scoped byte store with versioned CAS, leases, and caller-controlled
-/// transactions for a **SQLite-backed** Cloudflare Durable Object on the
-/// single-threaded Workers runtime.
+/// A scoped byte store with versioned CAS and leases for a
+/// **SQLite-backed** Cloudflare Durable Object on the single-threaded
+/// Workers runtime.
 ///
 /// Open this inside a Durable Object with `state.storage().sql()` and keep
 /// the handle for the object's lifetime. This does not open a file, make an
@@ -97,52 +92,36 @@ fn all_capabilities() -> Capabilities {
 /// Values, row revisions, and lease fencing tokens survive object restarts;
 /// Rust tokens do not.
 ///
-/// The backend implements [`KvStorage`], [`VersionedStorage`],
-/// [`LeaseStorage`], and [`TransactionalStorage`]. It retains tombstones to
-/// prevent ABA. Lease deadlines are wall-clock Unix milliseconds stored in
+/// The backend implements [`KvStorage`], [`VersionedStorage`], and
+/// [`LeaseStorage`]. It retains tombstones to prevent ABA. Lease deadlines
+/// are wall-clock Unix milliseconds stored in
 /// `teloxide_storage_v2_leases`; the local [`Lease`] deadline is a monotonic
 /// estimate of the same TTL. Use a reserved table name; direct writes,
 /// table drops, or point-in-time restores invalidate its version and lease
 /// assumptions.
 ///
-/// # Transactions
+/// # Transactions are not implemented
 ///
+/// This backend deliberately does not implement
+/// `crate::v2::TransactionalStorage` and reports `transactions: false`.
 /// Workerd's `SqlStorage.exec` rejects SQL `BEGIN`/`SAVEPOINT` statements
-/// (it directs callers to the JS `transactionSync` API on the storage
-/// object, which this handle does not own). Transactions are therefore
-/// **buffered**: operations run against a private in-memory overlay seeded
-/// from the database on first touch of each key, and the recorded writes
-/// replay against SQLite only at commit, in order, with conditional
-/// outcomes re-verified (a mismatch fails the commit with
-/// [`StorageError::VersionConflict`]). Rollback and drop discard the buffer
-/// with no database effects at all. Replay failure is not atomic either:
-/// on **any** commit-replay failure — a conditional mismatch
-/// (`VersionConflict`) or a backend error part-way through replay — the
-/// operations already replayed persist; there is no compensating
-/// rollback of that prefix. This differs from the in-memory and SQLite
-/// backends, where a commit conflict applies nothing. The
-/// `transactions: true` capability therefore claims only this buffered,
-/// non-atomic replay semantics, not engine-transaction atomicity or
-/// all-or-nothing commit. Because replay is a sequence of statements
-/// rather than one engine transaction, an object crash in the middle of
-/// commit replay likewise can leave a prefix of the writes applied; the
-/// single-threaded input gate serializes handlers, so no other handler can
-/// interleave between `begin` and `commit` within one handler execution.
-///
-/// A transaction must not be held across handler boundaries (the buffer is
-/// in memory; losing it is a rollback) and autocommit operations on the
-/// same handle must not be interleaved while a transaction is active (they
-/// would bypass the buffer). Clones of one opened handle share an
-/// active-transaction flag: `begin` while a transaction from the same
-/// handle family is active fails with [`StorageError::VersionConflict`];
-/// separately opened handles are not coordinated. A conditional mismatch
-/// inside a transaction is an outcome, not a failure: the transaction
-/// stays usable.
+/// and directs callers to the JS `transactionSync` API on the storage
+/// object, which `open(SqlStorage)` does not own and the current worker
+/// bindings do not expose. A buffered in-memory emulation was considered
+/// and rejected: replaying buffered writes at commit is a statement
+/// sequence, so a failed commit can leave an already-replayed prefix
+/// persisted, violating the shared retry-the-whole-transaction contract;
+/// and a transactional lease acquire would have to hand out a predicted
+/// fencing token before commit that a later replay conflict cannot
+/// retract. Until a `Storage`-handle-based open can bridge
+/// `transactionSync` with durable, strictly monotonic fencing across
+/// commit and rollback, use the supported autocommit conditional
+/// primitives (versioned CAS and leases), whose single statements are
+/// applied atomically by SQLite itself.
 #[derive(Clone)]
 pub struct DurableObjectSqliteStorage {
     sql: SqlStorage,
     identity: Arc<()>,
-    tx_active: Arc<AtomicBool>,
 }
 
 struct DurableVersion {
@@ -160,8 +139,7 @@ impl DurableObjectSqliteStorage {
     /// Initialize the backend in the current object's SQLite database.
     /// Fails if the object is not backed by SQLite or initialization fails.
     pub fn open(sql: SqlStorage) -> Result<Self, StorageError> {
-        let this =
-            Self { sql, identity: Arc::new(()), tx_active: Arc::new(AtomicBool::new(false)) };
+        let this = Self { sql, identity: Arc::new(()) };
         query(&this.sql, CREATE, Vec::new())?;
         query(&this.sql, CREATE_LEASES, Vec::new())?;
         Ok(this)
@@ -372,28 +350,6 @@ fn lease_release(sql: &SqlStorage, lease: &Lease) -> Result<bool, StorageError> 
     lease_release_at(sql, lease.key(), fencing)
 }
 
-#[derive(Clone)]
-struct LeaseRow {
-    fencing: u64,
-    deadline_ms: i64,
-}
-
-fn lease_row(sql: &SqlStorage, key: &ScopedKey) -> Result<Option<LeaseRow>, StorageError> {
-    let Some(columns) = query(sql, READ_LEASE, key_bindings(key))? else {
-        return Ok(None);
-    };
-    let row_error = || backend_error("invalid Durable Object SQLite lease row");
-    if columns.len() != 2 {
-        return Err(row_error());
-    }
-    let parse = |value: &SqlStorageValue| match value {
-        SqlStorageValue::String(text) => text.parse::<i64>().map_err(|_| row_error()),
-        _ => Err(row_error()),
-    };
-    let fencing = fencing_token(parse(&columns[0])?).ok_or_else(row_error)?;
-    Ok(Some(LeaseRow { fencing, deadline_ms: parse(&columns[1])? }))
-}
-
 fn key_bindings(key: &ScopedKey) -> Vec<SqlStorageValue> {
     vec![key.scope().as_str().into(), key.key().into()]
 }
@@ -408,7 +364,7 @@ impl KvStorage for DurableObjectSqliteStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        all_capabilities()
+        capabilities()
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, Self::Error>> {
@@ -431,7 +387,7 @@ impl VersionedStorage for DurableObjectSqliteStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        all_capabilities()
+        capabilities()
     }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, Self::Error>> {
@@ -472,7 +428,7 @@ impl LeaseStorage for DurableObjectSqliteStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        all_capabilities()
+        capabilities()
     }
 
     fn acquire(
@@ -492,480 +448,5 @@ impl LeaseStorage for DurableObjectSqliteStorage {
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, Self::Error>> {
         let (sql, lease) = (self.sql.clone(), lease.clone());
         Box::pin(async move { lease_release(&sql, &lease) })
-    }
-}
-
-/// One recorded effective write, replayed at commit in order.
-enum TxOp {
-    Put { key: ScopedKey, value: Vec<u8> },
-    Remove { key: ScopedKey },
-    InsertIfAbsent { key: ScopedKey, value: Vec<u8> },
-    Replace { key: ScopedKey, revision: i64, value: Option<Vec<u8>> },
-    LeaseAcquire { key: ScopedKey, now_ms: i64, deadline_ms: i64, fencing: u64 },
-    LeaseRenew { key: ScopedKey, fencing: i64, new_deadline_ms: i64, now_ms: i64 },
-    LeaseRelease { key: ScopedKey, fencing: i64 },
-}
-
-struct TxEntry {
-    value: Option<Vec<u8>>,
-    revision: i64,
-}
-
-/// Next overlay revision, failing exactly where the autocommit statements
-/// fail: at the exhausted `i64::MAX` counter.
-fn bumped(revision: i64) -> Result<i64, StorageError> {
-    revision.checked_add(1).ok_or_else(|| backend_error("Durable Object SQLite revision exhausted"))
-}
-
-struct TxState {
-    entries: HashMap<ScopedKey, TxEntry>,
-    leases: HashMap<ScopedKey, Option<LeaseRow>>,
-    ops: Vec<TxOp>,
-    finished: bool,
-}
-
-impl TxState {
-    fn new() -> Self {
-        Self { entries: HashMap::new(), leases: HashMap::new(), ops: Vec::new(), finished: false }
-    }
-
-    fn entry(&mut self, sql: &SqlStorage, key: &ScopedKey) -> Result<&mut TxEntry, StorageError> {
-        if !self.entries.contains_key(key) {
-            let row = row(sql, key)?;
-            self.entries.insert(key.clone(), TxEntry { value: row.value, revision: row.revision });
-        }
-        Ok(self.entries.get_mut(key).expect("entry just loaded"))
-    }
-
-    fn lease(
-        &mut self,
-        sql: &SqlStorage,
-        key: &ScopedKey,
-    ) -> Result<&Option<LeaseRow>, StorageError> {
-        if !self.leases.contains_key(key) {
-            let loaded = lease_row(sql, key)?;
-            self.leases.insert(key.clone(), loaded);
-        }
-        Ok(&self.leases[key])
-    }
-
-    fn check_open(&self) -> Result<(), StorageError> {
-        if self.finished {
-            Err(backend_error("Durable Object SQLite transaction already finished"))
-        } else {
-            Ok(())
-        }
-    }
-}
-
-/// Buffered transaction scope from [`TransactionalStorage`] for
-/// [`DurableObjectSqliteStorage`]. See the storage type's documentation for
-/// why this buffers instead of issuing SQL `BEGIN`, and for the
-/// handler-boundary rules.
-pub struct DurableObjectTx {
-    storage: DurableObjectSqliteStorage,
-    tx_active: Arc<AtomicBool>,
-    state: Arc<Mutex<TxState>>,
-}
-
-impl Drop for DurableObjectTx {
-    fn drop(&mut self) {
-        // The buffer is in memory only: dropping is a rollback with no
-        // database effects, and must never panic.
-        self.tx_active.store(false, Ordering::SeqCst);
-    }
-}
-
-impl DurableObjectTx {
-    fn state(&self) -> Arc<Mutex<TxState>> {
-        Arc::clone(&self.state)
-    }
-}
-
-impl TransactionalStorage for DurableObjectSqliteStorage {
-    type Error = StorageError;
-    type Tx = DurableObjectTx;
-
-    fn capabilities(&self) -> Capabilities {
-        all_capabilities()
-    }
-
-    fn begin(&self) -> BoxFuture<'static, Result<DurableObjectTx, Self::Error>> {
-        let this = self.clone();
-        Box::pin(async move {
-            if this
-                .tx_active
-                .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
-                .is_err()
-            {
-                return Err(StorageError::VersionConflict);
-            }
-            let tx_active = Arc::clone(&this.tx_active);
-            Ok(DurableObjectTx {
-                storage: this,
-                tx_active,
-                state: Arc::new(Mutex::new(TxState::new())),
-            })
-        })
-    }
-}
-
-impl Transaction for DurableObjectTx {
-    type Error = StorageError;
-
-    fn commit(self) -> BoxFuture<'static, Result<(), Self::Error>> {
-        Box::pin(async move {
-            let ops = {
-                let mut state = self.state.lock().unwrap();
-                state.finished = true;
-                std::mem::take(&mut state.ops)
-            };
-            let sql = &self.storage.sql;
-            let identity = &self.storage.identity;
-            for op in &ops {
-                match op {
-                    TxOp::Put { key, value } => put(sql, key, value.clone())?,
-                    TxOp::Remove { key } => remove(sql, key)?,
-                    TxOp::InsertIfAbsent { key, value } => {
-                        if !matches!(
-                            insert_if_absent(sql, identity, key.clone(), value.clone())?,
-                            InsertOutcome::Inserted
-                        ) {
-                            return Err(StorageError::VersionConflict);
-                        }
-                    }
-                    TxOp::Replace { key, revision, value } => {
-                        let outcome = replace_admitted(
-                            sql,
-                            identity,
-                            key.clone(),
-                            Some(*revision),
-                            value.clone(),
-                        )?;
-                        if !matches!(outcome, ConditionalOutcome::Applied) {
-                            return Err(StorageError::VersionConflict);
-                        }
-                    }
-                    TxOp::LeaseAcquire { key, now_ms, deadline_ms, fencing } => {
-                        // Pre-check before the acquire statement, race-free
-                        // because this loop has no awaits and the DO input
-                        // gate serializes handlers, so the read and the
-                        // statement are atomic w.r.t. other handlers here.
-                        // The acquire was recorded against an absent row
-                        // (`fencing == 1`) or an expired row (`deadline_ms`
-                        // <= recorded `now_ms`) with fencing `fencing - 1`;
-                        // earlier replayed ops on this key preserve that
-                        // expectation, so require exactly that of the DB
-                        // row. On mismatch fail WITHOUT applying: the bare
-                        // statement would consume the intervening lease
-                        // (bumped fencing, new deadline) before the
-                        // mismatch was noticed.
-                        let eligible = match lease_row(sql, key)? {
-                            None => *fencing == 1,
-                            Some(current) => {
-                                Some(current.fencing) == fencing.checked_sub(1)
-                                    && current.deadline_ms <= *now_ms
-                            }
-                        };
-                        if !eligible {
-                            return Err(StorageError::VersionConflict);
-                        }
-                        if lease_acquire_at(sql, key, *now_ms, *deadline_ms)? != Some(*fencing) {
-                            return Err(StorageError::VersionConflict);
-                        }
-                    }
-                    TxOp::LeaseRenew { key, fencing, new_deadline_ms, now_ms } => {
-                        if !lease_renew_at(sql, key, *fencing, *new_deadline_ms, *now_ms)? {
-                            return Err(StorageError::VersionConflict);
-                        }
-                    }
-                    TxOp::LeaseRelease { key, fencing } => {
-                        if !lease_release_at(sql, key, *fencing)? {
-                            return Err(StorageError::VersionConflict);
-                        }
-                    }
-                }
-            }
-            Ok(())
-        })
-    }
-
-    fn rollback(self) -> BoxFuture<'static, Result<(), Self::Error>> {
-        Box::pin(async move {
-            let mut state = self.state.lock().unwrap();
-            state.finished = true;
-            state.ops.clear();
-            Ok(())
-        })
-    }
-}
-
-impl KvStorage for DurableObjectTx {
-    type Error = StorageError;
-
-    fn capabilities(&self) -> Capabilities {
-        all_capabilities()
-    }
-
-    fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, Self::Error>> {
-        let (sql, state, key) = (self.storage.sql.clone(), self.state(), key.clone());
-        Box::pin(async move {
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            Ok(state.entry(&sql, &key)?.value.clone())
-        })
-    }
-
-    fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), Self::Error>> {
-        let (sql, state) = (self.storage.sql.clone(), self.state());
-        Box::pin(async move {
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            {
-                let entry = state.entry(&sql, &key)?;
-                let next = bumped(entry.revision)?;
-                entry.value = Some(value.clone());
-                entry.revision = next;
-            }
-            state.ops.push(TxOp::Put { key, value });
-            Ok(())
-        })
-    }
-
-    fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), Self::Error>> {
-        let (sql, state, key) = (self.storage.sql.clone(), self.state(), key.clone());
-        Box::pin(async move {
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            let was_present = {
-                let entry = state.entry(&sql, &key)?;
-                let was_present = entry.value.is_some();
-                if was_present {
-                    let next = bumped(entry.revision)?;
-                    entry.value = None;
-                    entry.revision = next;
-                }
-                was_present
-            };
-            if was_present {
-                state.ops.push(TxOp::Remove { key });
-            }
-            Ok(())
-        })
-    }
-}
-
-impl VersionedStorage for DurableObjectTx {
-    type Error = StorageError;
-
-    fn capabilities(&self) -> Capabilities {
-        all_capabilities()
-    }
-
-    fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, Self::Error>> {
-        let (sql, state, identity, key) = (
-            self.storage.sql.clone(),
-            self.state(),
-            Arc::clone(&self.storage.identity),
-            key.clone(),
-        );
-        Box::pin(async move {
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            let entry = state.entry(&sql, &key)?;
-            let version = version(&identity, key, entry.revision);
-            Ok(match &entry.value {
-                Some(value) => Observed::Present { value: value.clone(), version },
-                None => Observed::Absent { version },
-            })
-        })
-    }
-
-    fn insert_if_absent(
-        &self,
-        key: ScopedKey,
-        value: Vec<u8>,
-    ) -> BoxFuture<'static, Result<InsertOutcome, Self::Error>> {
-        let (sql, state, identity) =
-            (self.storage.sql.clone(), self.state(), Arc::clone(&self.storage.identity));
-        Box::pin(async move {
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            let existing = {
-                let entry = state.entry(&sql, &key)?;
-                match &entry.value {
-                    Some(existing) => Some((existing.clone(), entry.revision)),
-                    None => {
-                        let next = bumped(entry.revision)?;
-                        entry.value = Some(value.clone());
-                        entry.revision = next;
-                        None
-                    }
-                }
-            };
-            match existing {
-                Some((value_existing, revision)) => Ok(InsertOutcome::Existing {
-                    value: value_existing,
-                    version: version(&identity, key, revision),
-                }),
-                None => {
-                    state.ops.push(TxOp::InsertIfAbsent { key, value });
-                    Ok(InsertOutcome::Inserted)
-                }
-            }
-        })
-    }
-
-    fn replace_if_version(
-        &self,
-        key: &ScopedKey,
-        expected: Version,
-        value: Vec<u8>,
-    ) -> BoxFuture<'static, Result<ConditionalOutcome, Self::Error>> {
-        self.replace(key, &expected, Some(value))
-    }
-
-    fn remove_if_version(
-        &self,
-        key: &ScopedKey,
-        expected: Version,
-    ) -> BoxFuture<'static, Result<ConditionalOutcome, Self::Error>> {
-        self.replace(key, &expected, None)
-    }
-}
-
-impl DurableObjectTx {
-    fn replace(
-        &self,
-        key: &ScopedKey,
-        expected: &Version,
-        value: Option<Vec<u8>>,
-    ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let (sql, state, identity, key) = (
-            self.storage.sql.clone(),
-            self.state(),
-            Arc::clone(&self.storage.identity),
-            key.clone(),
-        );
-        let expected = expected.clone();
-        Box::pin(async move {
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            let admitted = expected.downcast_ref::<DurableVersion>().and_then(|token| {
-                admitted_revision(
-                    Arc::ptr_eq(&token.identity, &identity),
-                    token.key.scope() == key.scope(),
-                    token.key.key() == key.key(),
-                    token.revision,
-                )
-            });
-            enum Outcome {
-                Applied(i64),
-                Changed(Option<(Vec<u8>, i64)>),
-            }
-            let outcome = {
-                let entry = state.entry(&sql, &key)?;
-                if entry.value.is_some() && admitted == Some(entry.revision) {
-                    let revision = entry.revision;
-                    let next = bumped(revision)?;
-                    entry.value = value.clone();
-                    entry.revision = next;
-                    Outcome::Applied(revision)
-                } else {
-                    Outcome::Changed(entry.value.clone().map(|value| (value, entry.revision)))
-                }
-            };
-            match outcome {
-                Outcome::Applied(revision) => {
-                    state.ops.push(TxOp::Replace { key, revision, value });
-                    Ok(ConditionalOutcome::Applied)
-                }
-                Outcome::Changed(current) => Ok(ConditionalOutcome::Changed {
-                    current: current
-                        .map(|(value, revision)| (value, version(&identity, key, revision))),
-                }),
-            }
-        })
-    }
-}
-
-impl LeaseStorage for DurableObjectTx {
-    type Error = StorageError;
-
-    fn capabilities(&self) -> Capabilities {
-        all_capabilities()
-    }
-
-    fn acquire(
-        &self,
-        key: ScopedKey,
-        ttl: Duration,
-    ) -> BoxFuture<'static, Result<Option<Lease>, Self::Error>> {
-        let (sql, state) = (self.storage.sql.clone(), self.state());
-        Box::pin(async move {
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            let now = now_unix_ms();
-            let current = state.lease(&sql, &key)?.clone();
-            if let Some(current) = &current {
-                if current.deadline_ms > now {
-                    return Ok(None);
-                }
-            }
-            let fencing = current.map_or(1, |current| current.fencing + 1);
-            let deadline_ms = deadline_unix_ms(now, ttl);
-            state.leases.insert(key.clone(), Some(LeaseRow { fencing, deadline_ms }));
-            state.ops.push(TxOp::LeaseAcquire {
-                key: key.clone(),
-                now_ms: now,
-                deadline_ms,
-                fencing,
-            });
-            Ok(Some(Lease::from_parts(key, fencing, add_duration(Instant::now(), ttl))))
-        })
-    }
-
-    fn renew(&self, lease: &Lease, ttl: Duration) -> BoxFuture<'static, Result<bool, Self::Error>> {
-        let (sql, state, lease) = (self.storage.sql.clone(), self.state(), lease.clone());
-        Box::pin(async move {
-            let Some(fencing) = i64::try_from(lease.fencing_token()).ok() else {
-                return Ok(false);
-            };
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            let now = now_unix_ms();
-            let key = lease.key().clone();
-            let matches = matches!(state.lease(&sql, &key)?, Some(cur) if cur.fencing == lease.fencing_token() && cur.deadline_ms > now);
-            if !matches {
-                return Ok(false);
-            }
-            let new_deadline_ms = deadline_unix_ms(now, ttl);
-            if let Some(Some(cur)) = state.leases.get_mut(&key) {
-                cur.deadline_ms = new_deadline_ms;
-            }
-            state.ops.push(TxOp::LeaseRenew { key, fencing, new_deadline_ms, now_ms: now });
-            Ok(true)
-        })
-    }
-
-    fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, Self::Error>> {
-        let (sql, state, lease) = (self.storage.sql.clone(), self.state(), lease.clone());
-        Box::pin(async move {
-            let Some(fencing) = i64::try_from(lease.fencing_token()).ok() else {
-                return Ok(false);
-            };
-            let mut state = state.lock().unwrap();
-            state.check_open()?;
-            let key = lease.key().clone();
-            let matches = matches!(state.lease(&sql, &key)?, Some(cur) if cur.fencing == lease.fencing_token());
-            if !matches {
-                return Ok(false);
-            }
-            if let Some(Some(cur)) = state.leases.get_mut(&key) {
-                cur.deadline_ms = 0;
-            }
-            state.ops.push(TxOp::LeaseRelease { key, fencing });
-            Ok(true)
-        })
     }
 }

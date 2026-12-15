@@ -7,8 +7,7 @@ use std::{
 use teloxide_storage::{
     v2::{
         ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, LeaseStorage, Observed,
-        Scope, ScopedKey, StorageError, Transaction, TransactionalStorage, Version,
-        VersionedStorage,
+        Scope, ScopedKey, StorageError, Version, VersionedStorage,
     },
     DurableObjectSqliteStorage,
 };
@@ -40,19 +39,13 @@ impl DurableObject for DurableStorageContract {
             (Method::Post, "/probe/durable-storage/contract") => {
                 let outcome = self.contract(storage).await.map_err(failure)?;
                 Response::from_json(&serde_json::json!({
-                    "leases": true,
-                    "transactions": true,
+                    "versioned_cas": outcome.versioned_cas,
+                    "leases": outcome.leases,
+                    "transactions": outcome.transactions,
                     "lease_fencing_first": outcome.fencing_first,
                     "lease_fencing_second": outcome.fencing_second,
                     "lease_fencing_third": outcome.fencing_third,
                     "lease_fencing_fourth": outcome.fencing_fourth,
-                    "tx_rollback_discarded": true,
-                    "tx_commit_applied": true,
-                    "tx_cas_mismatch_stays_usable": true,
-                    "tx_nested_begin_conflict": true,
-                    "tx_lease": true,
-                    "tx_lease_conflict_rejected": outcome.tx_lease_conflict_rejected,
-                    "intervening_lease_intact": outcome.intervening_lease_intact,
                 }))
             }
             (Method::Post, "/probe/durable-storage/prepare") => {
@@ -97,9 +90,12 @@ impl DurableStorageContract {
         storage: &DurableObjectSqliteStorage,
     ) -> std::result::Result<ContractOutcome, StorageError> {
         let caps = KvStorage::capabilities(storage);
-        assert!(caps.versioned_cas && caps.leases && caps.transactions);
+        // Transactions are deliberately not implemented (see the backend
+        // docs): no standard capability claim without real atomicity, and
+        // no preliminary fencing tokens from a transactional lease.
+        assert!(caps.versioned_cas && caps.leases && !caps.transactions);
         assert!(LeaseStorage::capabilities(storage).leases);
-        assert!(TransactionalStorage::capabilities(storage).transactions);
+        assert!(!LeaseStorage::capabilities(storage).transactions);
         let a = key("scope:a", "ключ:'?{}");
         let b = key("scope:b", "ключ:'?{}");
         let memory = InMemKvStorage::new();
@@ -231,94 +227,32 @@ impl DurableStorageContract {
         // `third` is deliberately left to expire; the after-restart route
         // outlives it and must observe a strictly larger fencing token.
 
-        // Transactions: rollback discards, commit applies.
-        let tx_a = key("contract", "tx-a");
-        let tx_b = key("contract", "tx-b");
-        storage.remove(&tx_a).await?;
-        storage.remove(&tx_b).await?;
-        let tx = storage.begin().await?;
-        tx.put(tx_a.clone(), vec![1]).await?;
-        tx.put(tx_b.clone(), vec![2]).await?;
-        tx.rollback().await?;
-        assert_eq!(storage.get(&tx_a).await?, None);
-        assert_eq!(storage.get(&tx_b).await?, None);
-
-        let tx = storage.begin().await?;
-        tx.put(tx_a.clone(), vec![5]).await?;
-        tx.commit().await?;
-        assert_eq!(storage.get(&tx_a).await?, Some(vec![5]));
-
-        // A CAS mismatch inside a transaction is an outcome, not a doom:
-        // the transaction stays usable and a later commit still applies.
-        let (_, stale) = present(storage, &tx_a).await?;
-        let tx = storage.begin().await?;
-        tx.put(tx_a.clone(), vec![9]).await?;
-        assert_changed(tx.replace_if_version(&tx_a, stale, vec![7]).await?, Some(vec![9]));
-        tx.put(tx_b.clone(), vec![3]).await?;
-        tx.commit().await?;
-        assert_eq!(storage.get(&tx_a).await?, Some(vec![9]));
-        assert_eq!(storage.get(&tx_b).await?, Some(vec![3]));
-
-        // A second begin on the same handle family conflicts while active.
-        let tx = storage.begin().await?;
-        assert!(matches!(storage.begin().await, Err(StorageError::VersionConflict)));
-        tx.rollback().await?;
-
-        // Leases acquired inside a transaction commit with it.
-        let tx_lease_key = key("contract", "tx-lease");
-        let tx = storage.begin().await?;
-        let tx_lease =
-            tx.acquire(tx_lease_key.clone(), Duration::from_secs(60)).await?.expect("tx lease");
-        tx.commit().await?;
-        assert!(storage.acquire(tx_lease_key.clone(), Duration::from_secs(60)).await?.is_none());
-        assert!(storage.release(&tx_lease).await?);
-
-        // Lease replay pre-check: a lease recorded in a transaction whose
-        // key was meanwhile acquired through a separately opened handle
-        // must be rejected at commit WITHOUT consuming the intervening
-        // lease. The tx acquire is buffered (the DB row is still absent),
-        // so the intervening autocommit acquire on handle B succeeds;
-        // commit replay then sees fencing=1 with a live deadline,
-        // mismatching the recorded absent-row expectation, and must fail
-        // with VersionConflict leaving B's lease intact. A distinct key
-        // keeps the lease_fencing sequence above untouched.
-        let conflict_key = key("contract", "tx-lease-conflict");
-        let tx = storage.begin().await?;
-        let tx_lease_conflict =
-            tx.acquire(conflict_key.clone(), Duration::from_secs(60)).await?.expect("tx lease");
-        let intervening = DurableObjectSqliteStorage::open(self.state.storage().sql())?;
-        let intervening_lease = intervening
-            .acquire(conflict_key.clone(), Duration::from_secs(60))
-            .await?
-            .expect("intervening lease acquisition");
-        assert_eq!(tx_lease_conflict.fencing_token(), intervening_lease.fencing_token());
-        let tx_lease_conflict_rejected =
-            matches!(tx.commit().await, Err(StorageError::VersionConflict));
-        assert!(tx_lease_conflict_rejected);
-        let intervening_lease_intact =
-            intervening.renew(&intervening_lease, Duration::from_secs(60)).await?;
-        assert!(intervening_lease_intact);
-        assert!(intervening.release(&intervening_lease).await?);
-
+        // No transaction scope is exercised: the backend does not
+        // implement TransactionalStorage. The positive contract pinned by
+        // this fixture is the autocommit one above (single-statement CAS
+        // and leases with persisted, strictly increasing fencing),
+        // including the cross-handle and restart routes in the probe.
         storage.put(key("contract", "restart"), PAYLOAD.to_vec()).await?;
         Ok(ContractOutcome {
+            versioned_cas: caps.versioned_cas,
+            leases: caps.leases,
+            transactions: caps.transactions,
             fencing_first: first.fencing_token(),
             fencing_second: second.fencing_token(),
             fencing_third: short.fencing_token(),
             fencing_fourth: third.fencing_token(),
-            tx_lease_conflict_rejected,
-            intervening_lease_intact,
         })
     }
 }
 
 struct ContractOutcome {
+    versioned_cas: bool,
+    leases: bool,
+    transactions: bool,
     fencing_first: u64,
     fencing_second: u64,
     fencing_third: u64,
     fencing_fourth: u64,
-    tx_lease_conflict_rejected: bool,
-    intervening_lease_intact: bool,
 }
 
 fn key(scope: &str, key: &str) -> ScopedKey {

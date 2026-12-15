@@ -56,15 +56,9 @@ const { Miniflare } = localRequire("miniflare");
       return JSON.parse(text);
     };
     const contract = await request("contract");
+    assert.equal(contract.versioned_cas, true);
     assert.equal(contract.leases, true);
-    assert.equal(contract.transactions, true);
-    assert.equal(contract.tx_rollback_discarded, true);
-    assert.equal(contract.tx_commit_applied, true);
-    assert.equal(contract.tx_cas_mismatch_stays_usable, true);
-    assert.equal(contract.tx_nested_begin_conflict, true);
-    assert.equal(contract.tx_lease, true);
-    assert.equal(contract.tx_lease_conflict_rejected, true);
-    assert.equal(contract.intervening_lease_intact, true);
+    assert.equal(contract.transactions, false);
     const fencing = [
       contract.lease_fencing_first,
       contract.lease_fencing_second,
@@ -96,10 +90,8 @@ const { Miniflare } = localRequire("miniflare");
       storage_v2: "Durable Object",
       cas_winners: 1,
       persisted_after_restart: true,
-      leases: true,
-      transactions: true,
-      tx_lease_conflict_rejected: contract.tx_lease_conflict_rejected,
-      intervening_lease_intact: contract.intervening_lease_intact,
+      leases: contract.leases,
+      transactions: contract.transactions,
       lease_fencing: [...fencing, afterRestart.fencing],
     }));
   } finally {

@@ -26,6 +26,10 @@ wasm32-unknown-emscripten`, mio cascade). The patches live only in
 `experiments/cloudflare-tokio/Cargo.toml` and are never copied into
 the workspace manifests; native resolution is unaffected.
 
+Note: the wasm cfg gates are keyed on `target_arch = "wasm32"`, so
+`wasm32-wasi` falls under the same gates; `wasm32-wasi` itself is
+unsupported and untested.
+
 ## Profiles
 
 Minimal Workers profile (verified COMPILES on wasm32-unknown-unknown,

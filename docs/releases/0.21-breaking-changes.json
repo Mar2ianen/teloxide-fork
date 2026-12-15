@@ -1347,6 +1347,51 @@
         "wire": [],
         "formal": []
       }
+    },
+    {
+      "id": "BC-021-33",
+      "pull_requests": [
+        818
+      ],
+      "affected_api": "teloxide-core Request::Send/SendRef (RequestFuture) and Download (DownloadSend); teloxide AsUpdateStream::Stream (ListenerStreamSend), DrafterBackend futures (DrafterFutureSend) and the Drafter wasm32 spawn precondition; teloxide-auth axum transitive features; teloxide-core native Tokio rt feature",
+      "old_contract": "Request, download, update-listener stream and drafter backend futures required Send on every target (DownloadSend already dropped Send only on Emscripten+workers); teloxide-auth axum enabled http1/tokio transitively; a loopback Bot API download could copy a local file on wasm; teloxide-core's native Tokio dependency had no rt feature",
+      "new_contract": "New conditional supertraits drop Send only on wasm32 targets other than Emscripten+workers (all(target_arch=\"wasm32\", not(all(target_os=\"emscripten\", feature=\"workers\")))): RequestFuture (new, doc(hidden), teloxide-core), ListenerStreamSend and DrafterFutureSend (new nameable public traits, teloxide); pre-existing DownloadSend cfg widened from Emscripten+workers to all wasm32. Native and Emscripten+workers keep the Send guarantee. On wasm32 the Drafter worker uses spawn_local (panics outside a LocalSet); the loopback local-file download copy is removed on wasm; teloxide-auth axum drops http1/tokio and gains form/query; teloxide-core native Tokio gains rt with no new dependencies",
+      "reason": "Host Fetch futures on wasm32-unknown-unknown are !Send (Rc-backed JS values) and Workers isolates are single-threaded; on Emscripten+workers requests run in a spawn_local bridge returning owned data, so outer futures stay Send there. Axum server features do not compile on bare wasm and the adapter is Router-only",
+      "categories": [
+        "source",
+        "behavioral",
+        "runtime",
+        "feature"
+      ],
+      "compile_detection": "partial",
+      "compile_detection_note": "Dropped Send bounds and lost transitive axum http1/tokio features surface at affected wasm32-unknown(/wasi) call sites or feature resolution; the Drafter LocalSet precondition and the removed wasm local-file copy are runtime/behavioral and are not compile-detected. Native and Emscripten+workers signatures are unchanged",
+      "migration": "wasm32-unknown-unknown consumers: do not require Send for Request::Send/SendRef, Download, AsUpdateStream::Stream or DrafterBackend futures; create the Drafter inside a tokio::task::LocalSet on wasm32; enable axum http1/tokio explicitly in your own manifest if you relied on them transitively; on wasm use InputFile::memory or an HTTP download instead of a local path. No migration on native or Emscripten+workers",
+      "constraints": "Source-BC scope is limited to wasm32-unknown/wasi consumers (gates key on target_arch=wasm32; wasi is unsupported/untested); Emscripten+workers is unchanged. No wire, payload or persisted-format change. Hosted Workers runtime and the wasm HTTP runtime remain unverified (local checks only); the Lean gate is maintainer-owned. Do not mark hosted_verified without hosted evidence",
+      "format_compatibility": {
+        "json": "unchanged_no_wire_changes",
+        "ron": "unchanged_no_wire_changes",
+        "cbor": "unchanged_no_wire_changes",
+        "persistence": "unchanged_no_wire_changes"
+      },
+      "integration_status": "approved_pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [],
+        "compile_pass": [
+          "crates/teloxide-core/src/requests/request.rs",
+          "crates/teloxide-core/src/net/download.rs",
+          "crates/teloxide-core/src/types/input_file.rs",
+          "crates/teloxide/src/update_listeners.rs",
+          "crates/teloxide/src/drafter/backend.rs"
+        ],
+        "behavioral": [
+          "crates/teloxide/src/drafter/machine.rs",
+          "crates/teloxide-core/src/bot/download.rs"
+        ],
+        "wire": [],
+        "formal": []
+      }
     }
   ]
 }

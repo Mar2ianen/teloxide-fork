@@ -61,6 +61,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Cloudflare Workers wasm32 support (BC-021-33): on
+  wasm32-unknown-unknown (and wasm32-wasi, unsupported) the `Send`
+  bound is dropped for host-Fetch request, download, update-listener
+  stream and drafter backend futures via the new conditional
+  `RequestFuture` / `ListenerStreamSend` / `DrafterFutureSend`
+  supertraits (`DownloadSend` cfg widened); native and
+  Emscripten+workers keep `Send`. On wasm32 the Drafter worker uses
+  `spawn_local`, so create the drafter inside a `tokio::task::LocalSet`;
+  the loopback local-file download copy is removed on wasm; and
+  `teloxide-auth`'s axum dependency no longer enables the transitive
+  `http1`/`tokio` features (enable them in your own manifest if
+  needed). `teloxide-core`'s native Tokio dependency gains the `rt`
+  feature; no new dependencies are added.
+
 - [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
   `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and
   `InputMediaVoiceNote` now use `u32` instead of `u16`. Convert typed

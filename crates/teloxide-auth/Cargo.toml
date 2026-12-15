@@ -54,7 +54,7 @@ getrandom = { version = "0.4", features = ["wasm_js"], optional = true }
 # rmcp's dependency graph pulls uuid for session ids; give it the JS
 # randomness backend on the bare wasm target (feature unification only,
 # the crate does not use uuid itself).
-uuid = { version = "1", features = ["js"] }
+uuid = { version = ">=1.1.0, <1.30", features = ["js"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

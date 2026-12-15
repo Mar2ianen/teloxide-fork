@@ -25,6 +25,10 @@ wasm32-unknown-emscripten`, mio cascade). Патчи живут только в
 `experiments/cloudflare-tokio/Cargo.toml` и никогда не копируются в
 манифесты workspace; native resolution не затрагивается.
 
+Примечание: wasm cfg-гейты ключируются по `target_arch = "wasm32"`,
+поэтому `wasm32-wasi` попадает под те же гейты; сам `wasm32-wasi` не
+поддерживается и не тестируется.
+
 ## Профили
 
 Минимальный Workers-профиль (COMPILES на wasm32-unknown-unknown,

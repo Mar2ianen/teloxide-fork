@@ -42,18 +42,21 @@ pub enum DrafterMode {
     StatusEditThenSendFinal,
 }
 
-/// `Send` bound for backend operation futures: required on native, dropped
-/// on wasm32 where Telegram request futures are `!Send` (host Fetch).
-/// The drafter worker is spawned with `spawn_local` in that configuration.
+/// `Send` bound for backend operation futures: required on native (and
+/// on Emscripten+workers, where requests run inside a `spawn_local`
+/// bridge), dropped on other wasm32 targets where Telegram request
+/// futures are `!Send` (host Fetch). The drafter worker is spawned with
+/// `spawn_local` on wasm32. The cfg condition matches `RequestFuture`
+/// in teloxide-core.
 #[doc(hidden)]
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
 pub trait DrafterFutureSend: Future + Send {}
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
 impl<T: Future + Send + ?Sized> DrafterFutureSend for T {}
 #[doc(hidden)]
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
 pub trait DrafterFutureSend: Future {}
-#[cfg(target_arch = "wasm32")]
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
 impl<T: Future + ?Sized> DrafterFutureSend for T {}
 
 /// Backend contract. The worker serializes all calls to one backend.

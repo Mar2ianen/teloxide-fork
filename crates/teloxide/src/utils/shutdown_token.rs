@@ -1,8 +1,22 @@
-use std::{
-    fmt,
-    future::Future,
-    sync::{Arc, Mutex},
-};
+use std::{fmt, future::Future, sync::Arc};
+
+#[cfg(not(all(test, teloxide_loom_pilot)))]
+use std::sync::Mutex;
+
+/// In the loom pilot build (custom cfg `teloxide_loom_pilot`, passed
+/// only for the single filtered test invocation) the lifecycle lock
+/// uses Loom's modeled mutex so the shutdown admission/completion
+/// transitions can be exhaustively interleaved by the loom checker
+/// (#379 pilot). The alias is test-only: production code always keeps
+/// `std::sync::Mutex` and cannot panic outside a loom model. Global
+/// `--cfg loom` is deliberately not used: it breaks unrelated
+/// dependencies that carry their own loom cfg paths, and a cargo
+/// feature would taint every test in the binary. The tokio `watch`
+/// mirror is not loom-modeled: it is a wakeup-only level-triggered
+/// hint (observers re-read canonical state), an explicit assumption of
+/// the pilot, not a proved property.
+#[cfg(all(test, teloxide_loom_pilot))]
+use loom::sync::Mutex;
 
 use tokio::sync::watch;
 
@@ -528,5 +542,62 @@ mod tests {
         }));
         assert!(restart.is_err());
         assert!(token.shutdown().is_err());
+    }
+}
+
+/// #379 Loom pilot: exhaustively interleaves the synchronous lifecycle
+/// transitions (admission in `shutdown()` before any await, joining an
+/// in-flight shutdown, and `done()`) across 3 threads.
+///
+/// Proved within loom 0.7.3 defaults (max_threads=5 — this model uses
+/// 4 loom threads incl. main; max_branches=1000; preemption bound
+/// unbounded by default): completions never exceeds 1, and exactly
+/// one completion is recorded iff at least one `shutdown()` admission
+/// succeeded — a `done()` racing ahead of all admissions leaves
+/// completions at 0 and later admissions are rejected as idle.
+/// Scope: a single dispatch cycle; no `cancelled()` or restart
+/// threads are modeled.
+///
+/// Assumptions / unsupported: the tokio `watch` mirror is assumed to
+/// be a level-triggered wakeup (observers re-read canonical state; see
+/// `DispatcherState`), not loom-modeled. The async waiter futures are
+/// not polled here; only the synchronous admission/done transitions —
+/// the part that must be atomic — are modeled. This pilot is an
+/// optional local check, not a CI gate. Run it filtered with the
+/// custom cfg (other tests in the binary are not run by the filter):
+/// `RUSTFLAGS="--cfg teloxide_loom_pilot" cargo test -p teloxide --lib
+/// loom_shutdown_admission_is_exactly_once`
+#[cfg(all(test, teloxide_loom_pilot))]
+mod loom_tests {
+    use super::ShutdownToken;
+
+    #[test]
+    fn loom_shutdown_admission_is_exactly_once() {
+        loom::model(|| {
+            let token = ShutdownToken::new();
+            token.start_dispatching();
+
+            let t1 = token.clone();
+            let a = loom::thread::spawn(move || t1.shutdown().is_ok());
+            let t2 = token.clone();
+            let b = loom::thread::spawn(move || t2.shutdown().is_ok());
+            let t3 = token.clone();
+            let c = loom::thread::spawn(move || {
+                t3.done();
+            });
+
+            let a_ok = a.join().unwrap();
+            let b_ok = b.join().unwrap();
+            c.join().unwrap();
+
+            let completions = token.dispatcher_state.completions();
+            assert!(completions <= 1, "completions must never exceed 1, got {completions}");
+            assert_eq!(
+                completions == 1,
+                a_ok || b_ok,
+                "a completion is recorded iff some shutdown admission succeeded (a_ok={a_ok}, \
+                 b_ok={b_ok}, completions={completions})"
+            );
+        });
     }
 }

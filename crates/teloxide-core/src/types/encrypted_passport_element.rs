@@ -21,9 +21,88 @@ pub struct EncryptedPassportElement {
     pub kind: EncryptedPassportElementKind,
 }
 
+/// Discriminator of a Telegram Passport element: the wire `type` string.
+///
+/// This is the single canonical list of the 13 element types. It is the
+/// dispatch key for [`EncryptedPassportElementKind`] and the `type` domain
+/// of [`crate::types::PassportElementErrorUnspecified`] (re-exported there
+/// as `PassportElementErrorUnspecifiedType`).
+///
+/// Old error-source names no longer denote an element:
+///
+/// ```compile_fail,E0599
+/// use teloxide_core::types::PassportElementErrorUnspecifiedType;
+/// let _ = PassportElementErrorUnspecifiedType::DataField;
+/// ```
+///
+/// The old temporary-registration variant name no longer exists:
+///
+/// ```compile_fail,E0599
+/// use teloxide_core::types::{
+///     EncryptedPassportElementKind, EncryptedPassportElementTemporaryRegistration,
+/// };
+/// let _ = EncryptedPassportElementKind::EncryptedPassportElement(
+///     EncryptedPassportElementTemporaryRegistration { files: Vec::new(), translation: None },
+/// );
+/// ```
+///
+/// The old mandatory-`selfie` construction no longer compiles; wrap the
+/// file in `Some(...)` or pass `None`:
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::types::{EncryptedPassportElementPassport, PassportFile};
+/// fn check(front: PassportFile, selfie: PassportFile) {
+///     let _ = EncryptedPassportElementPassport {
+///         data: String::new(),
+///         front_side: front,
+///         selfie,
+///         translation: None,
+///     };
+/// }
+/// ```
+///
+/// The element types are:
+///
+/// ```
+/// use teloxide_core::types::PassportElementErrorUnspecifiedType;
+/// let _ = PassportElementErrorUnspecifiedType::Passport;
+/// ```
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(test, derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum PassportElementType {
+    PersonalDetails,
+    Passport,
+    DriverLicense,
+    IdentityCard,
+    InternalPassport,
+    Address,
+    UtilityBill,
+    BankStatement,
+    RentalAgreement,
+    PassportRegistration,
+    TemporaryRegistration,
+    PhoneNumber,
+    Email,
+}
+
+/// Kind of an [`EncryptedPassportElement`], dispatched explicitly by the
+/// wire `type` discriminator ([`PassportElementType`]).
+///
+/// The temporary-registration variant is named `TemporaryRegistration`
+/// after its wire value:
+///
+/// ```
+/// use teloxide_core::types::{
+///     EncryptedPassportElementKind, EncryptedPassportElementTemporaryRegistration,
+/// };
+/// let _ = EncryptedPassportElementKind::TemporaryRegistration(
+///     EncryptedPassportElementTemporaryRegistration { files: Vec::new(), translation: None },
+/// );
+/// ```
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case", untagged)]
+#[serde(tag = "type", rename_all = "snake_case")]
 #[allow(clippy::large_enum_variant)]
 pub enum EncryptedPassportElementKind {
     PersonalDetails(EncryptedPassportElementPersonalDetails),
@@ -36,9 +115,31 @@ pub enum EncryptedPassportElementKind {
     BankStatement(EncryptedPassportElementBankStatement),
     RentalAgreement(EncryptedPassportElementRentalAgreement),
     PassportRegistration(EncryptedPassportElementPassportRegistration),
-    EncryptedPassportElement(EncryptedPassportElementTemporaryRegistration),
+    TemporaryRegistration(EncryptedPassportElementTemporaryRegistration),
     PhoneNumber(EncryptedPassportElementPhoneNumber),
     Email(EncryptedPassportElementEmail),
+}
+
+impl EncryptedPassportElementKind {
+    /// The [`PassportElementType`] discriminator of this element kind.
+    #[must_use]
+    pub const fn element_type(&self) -> PassportElementType {
+        match self {
+            Self::PersonalDetails(_) => PassportElementType::PersonalDetails,
+            Self::Passport(_) => PassportElementType::Passport,
+            Self::DriverLicense(_) => PassportElementType::DriverLicense,
+            Self::IdentityCard(_) => PassportElementType::IdentityCard,
+            Self::InternalPassport(_) => PassportElementType::InternalPassport,
+            Self::Address(_) => PassportElementType::Address,
+            Self::UtilityBill(_) => PassportElementType::UtilityBill,
+            Self::BankStatement(_) => PassportElementType::BankStatement,
+            Self::RentalAgreement(_) => PassportElementType::RentalAgreement,
+            Self::PassportRegistration(_) => PassportElementType::PassportRegistration,
+            Self::TemporaryRegistration(_) => PassportElementType::TemporaryRegistration,
+            Self::PhoneNumber(_) => PassportElementType::PhoneNumber,
+            Self::Email(_) => PassportElementType::Email,
+        }
+    }
 }
 
 #[serde_with::skip_serializing_none]
@@ -86,7 +187,7 @@ pub struct EncryptedPassportElementPassport {
     ///
     /// [`EncryptedCredentials`]:
     /// crate::types::EncryptedCredentials
-    pub selfie: PassportFile,
+    pub selfie: Option<PassportFile>,
 
     /// Array of encrypted files with translated versions of documents
     /// provided by the user. Available if requested for `passport`,
@@ -140,7 +241,7 @@ pub struct EncryptedPassportElementDriverLicense {
     ///
     /// [`EncryptedCredentials`]:
     /// crate::types::EncryptedCredentials
-    pub selfie: PassportFile,
+    pub selfie: Option<PassportFile>,
 
     /// Array of encrypted files with translated versions of documents
     /// provided by the user. Available if requested for `passport`,
@@ -194,7 +295,7 @@ pub struct EncryptedPassportElementIdentityCard {
     ///
     /// [`EncryptedCredentials`]:
     /// crate::types::EncryptedCredentials
-    pub selfie: PassportFile,
+    pub selfie: Option<PassportFile>,
 
     /// Array of encrypted files with translated versions of documents
     /// provided by the user. Available if requested for `passport`,
@@ -239,7 +340,7 @@ pub struct EncryptedPassportElementInternalPassport {
     ///
     /// [`EncryptedCredentials`]:
     /// crate::types::EncryptedCredentials
-    pub selfie: PassportFile,
+    pub selfie: Option<PassportFile>,
 
     /// Array of encrypted files with translated versions of documents
     /// provided by the user. Available if requested for `passport`,
@@ -437,5 +538,203 @@ mod tests {
             }),
         };
         assert_eq!(expected, actual);
+    }
+
+    // --- #234: the `type` discriminator must select the variant, keep
+    // every field, and round-trip the tag. Regression: the old `untagged`
+    // dispatch collapsed data-bearing documents into PersonalDetails and
+    // files-bearing ones into UtilityBill, and serialization dropped `type`.
+    const PF: &str = r#"{"file_id":"a","file_unique_id":"u","file_date":0}"#;
+
+    fn element_json(tag: &str, extra: &str) -> String {
+        format!(r#"{{"type":"{tag}","hash":"h",{extra}}}"#)
+    }
+
+    fn minimal_json(tag: &str) -> String {
+        let pf = PF;
+        match tag {
+            "personal_details" | "address" => element_json(tag, r#""data":"d""#),
+            "passport" | "internal_passport" => {
+                element_json(tag, &format!(r#""data":"d","front_side":{pf}"#))
+            }
+            "driver_license" | "identity_card" => {
+                element_json(tag, &format!(r#""data":"d","front_side":{pf},"reverse_side":{pf}"#))
+            }
+            "utility_bill"
+            | "bank_statement"
+            | "rental_agreement"
+            | "passport_registration"
+            | "temporary_registration" => element_json(tag, &format!(r#""files":[{pf}]"#)),
+            "phone_number" => element_json(tag, r#""phone_number":"+1""#),
+            "email" => element_json(tag, r#""email":"a@b.c""#),
+            other => panic!("unknown tag {other}"),
+        }
+    }
+
+    const ALL_TAGS: [&str; 13] = [
+        "personal_details",
+        "passport",
+        "driver_license",
+        "identity_card",
+        "internal_passport",
+        "address",
+        "utility_bill",
+        "bank_statement",
+        "rental_agreement",
+        "passport_registration",
+        "temporary_registration",
+        "phone_number",
+        "email",
+    ];
+
+    #[test]
+    fn all_13_types_keep_tag_and_fields() {
+        let cases: Vec<(&str, String, &str)> = vec![
+            ("personal_details", element_json("personal_details", r#""data":"d""#), "data"),
+            (
+                "passport",
+                element_json("passport", &format!(r#""data":"d","front_side":{PF}"#)),
+                "front_side",
+            ),
+            (
+                "driver_license",
+                element_json(
+                    "driver_license",
+                    &format!(r#""data":"d","front_side":{PF},"reverse_side":{PF}"#),
+                ),
+                "reverse_side",
+            ),
+            (
+                "identity_card",
+                element_json(
+                    "identity_card",
+                    &format!(r#""data":"d","front_side":{PF},"reverse_side":{PF}"#),
+                ),
+                "reverse_side",
+            ),
+            (
+                "internal_passport",
+                element_json("internal_passport", &format!(r#""data":"d","front_side":{PF}"#)),
+                "front_side",
+            ),
+            ("address", element_json("address", r#""data":"d""#), "data"),
+            ("utility_bill", element_json("utility_bill", &format!(r#""files":[{PF}]"#)), "files"),
+            (
+                "bank_statement",
+                element_json("bank_statement", &format!(r#""files":[{PF}]"#)),
+                "files",
+            ),
+            (
+                "rental_agreement",
+                element_json("rental_agreement", &format!(r#""files":[{PF}]"#)),
+                "files",
+            ),
+            (
+                "passport_registration",
+                element_json("passport_registration", &format!(r#""files":[{PF}]"#)),
+                "files",
+            ),
+            (
+                "temporary_registration",
+                element_json("temporary_registration", &format!(r#""files":[{PF}]"#)),
+                "files",
+            ),
+            (
+                "phone_number",
+                element_json("phone_number", r#""phone_number":"+1""#),
+                "phone_number",
+            ),
+            ("email", element_json("email", r#""email":"a@b.c""#), "email"),
+        ];
+        assert_eq!(cases.len(), 13);
+        for (tag, json, field) in cases {
+            let element: EncryptedPassportElement =
+                serde_json::from_str(&json).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            let out = serde_json::to_value(&element).unwrap();
+            assert_eq!(out["type"], tag, "{tag}: tag lost or wrong on serialize");
+            assert!(out.get(field).is_some(), "{tag}: field {field} lost: {out}");
+            assert_eq!(out["hash"], "h", "{tag}");
+        }
+    }
+
+    #[test]
+    fn element_type_matches_wire_tag_for_all_13() {
+        for tag in ALL_TAGS {
+            let element: EncryptedPassportElement =
+                serde_json::from_str(&minimal_json(tag)).unwrap();
+            let wire = serde_json::to_value(element.kind.element_type()).unwrap();
+            assert_eq!(wire, tag, "{tag}");
+        }
+    }
+
+    #[test]
+    fn passport_selfie_is_optional_when_absent_and_preserved_when_present() {
+        // Absent selfie: still a Passport (not PersonalDetails), no key out.
+        let absent = element_json("passport", &format!(r#""data":"d","front_side":{PF}"#));
+        let element: EncryptedPassportElement = serde_json::from_str(&absent).unwrap();
+        let EncryptedPassportElementKind::Passport(passport) = &element.kind else {
+            panic!("expected Passport, got {:?}", element.kind);
+        };
+        assert_eq!(passport.selfie, None);
+        let out = serde_json::to_value(&element).unwrap();
+        assert_eq!(out["type"], "passport");
+        assert!(out.get("selfie").is_none(), "{out}");
+
+        // Present selfie: preserved verbatim.
+        let present =
+            element_json("passport", &format!(r#""data":"d","front_side":{PF},"selfie":{PF}"#));
+        let element: EncryptedPassportElement = serde_json::from_str(&present).unwrap();
+        let out = serde_json::to_value(&element).unwrap();
+        assert_eq!(out["type"], "passport");
+        assert_eq!(out["selfie"]["file_id"], "a", "{out}");
+    }
+
+    #[test]
+    fn passport_element_inside_passport_data() {
+        // NOTE: RON round-trip is not asserted here: on the pre-fix base,
+        // RON decode of this flatten shape already fails with
+        // ExpectedIdentifier (quoted map keys from flatten buffering), for
+        // every variant. That is a pre-existing RON limitation of the
+        // type, recorded in BC-021-30, not a regression of the tag fix.
+        let json = format!(
+            r#"{{"data":[{}],"credentials":{{"data":"d","hash":"h","secret":"s"}}}}"#,
+            minimal_json("driver_license")
+        );
+        let data: crate::types::PassportData = serde_json::from_str(&json).unwrap();
+        assert_eq!(data.data.len(), 1);
+        assert_eq!(data.data[0].kind.element_type(), PassportElementType::DriverLicense);
+        let out = serde_json::to_value(&data).unwrap();
+        assert_eq!(out["data"][0]["type"], "driver_license");
+    }
+
+    #[test]
+    fn unknown_and_missing_tag_are_not_personal_details() {
+        let unknown = element_json("bogus", r#""data":"d""#);
+        assert!(
+            serde_json::from_str::<EncryptedPassportElement>(&unknown).is_err(),
+            "unknown tag must not collapse into PersonalDetails"
+        );
+        let missing = r#"{"hash":"h","data":"d"}"#;
+        assert!(
+            serde_json::from_str::<EncryptedPassportElement>(missing).is_err(),
+            "missing tag must not collapse into PersonalDetails"
+        );
+    }
+
+    #[test]
+    fn duplicate_tag_rejected_and_tag_position_independent() {
+        for json in [
+            r#"{"type":"email","type":"email","hash":"h","email":"a@b.c"}"#,
+            r#"{"type":"email","type":"passport","hash":"h","email":"a@b.c"}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<EncryptedPassportElement>(json).is_err(),
+                "duplicate tag must be rejected: {json}"
+            );
+        }
+        // `type` need not be the first key.
+        let reordered = r#"{"hash":"h","email":"a@b.c","type":"email"}"#;
+        let element: EncryptedPassportElement = serde_json::from_str(reordered).unwrap();
+        assert_eq!(element.kind.element_type(), PassportElementType::Email);
     }
 }

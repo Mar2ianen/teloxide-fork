@@ -525,20 +525,11 @@ pub enum PassportElementErrorTranslationFilesType {
     TemporaryRegistration,
 }
 
-#[derive(Clone, Copy, Debug, Hash, Eq, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(test, derive(schemars::JsonSchema))]
-#[serde(rename_all = "snake_case")]
-pub enum PassportElementErrorUnspecifiedType {
-    DataField,
-    FrontSide,
-    ReverseSide,
-    Selfie,
-    File,
-    Files,
-    TranslationFile,
-    TranslationFiles,
-    Unspecified,
-}
+/// Type of the passport element this error refers to: one of the 13
+/// element types ([`crate::types::PassportElementType`]), *not* an error
+/// source. This name is an alias of the canonical discriminator so the
+/// element list has a single owner.
+pub use super::encrypted_passport_element::PassportElementType as PassportElementErrorUnspecifiedType;
 
 #[cfg(test)]
 mod tests {
@@ -558,6 +549,85 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&data).unwrap(),
             r#"{"message":"This is an error message!","source":"data","type":"internal_passport","field_name":"The field name","data_hash":"This is a data hash"}"#
+        );
+    }
+
+    // --- #241: `type` of an unspecified error names a passport element
+    // (one of the 13), not an error source.
+    #[test]
+    fn unspecified_type_is_an_element_type_for_all_13() {
+        for tag in [
+            "personal_details",
+            "passport",
+            "driver_license",
+            "identity_card",
+            "internal_passport",
+            "address",
+            "utility_bill",
+            "bank_statement",
+            "rental_agreement",
+            "passport_registration",
+            "temporary_registration",
+            "phone_number",
+            "email",
+        ] {
+            let json = format!(
+                r#"{{"message":"m","source":"unspecified","type":"{tag}","element_hash":"h"}}"#
+            );
+            let err: PassportElementError =
+                serde_json::from_str(&json).unwrap_or_else(|e| panic!("{tag}: {e}"));
+            let PassportElementErrorKind::Unspecified(unspecified) = &err.kind else {
+                panic!("{tag}: expected Unspecified kind, got {:?}", err.kind);
+            };
+            assert_eq!(
+                serde_json::to_value(unspecified.r#type).unwrap(),
+                tag,
+                "{tag}: wrong parsed element type"
+            );
+            let out = serde_json::to_value(&err).unwrap();
+            assert_eq!(out["type"], tag, "{tag}");
+            assert_eq!(out["source"], "unspecified", "{tag}");
+            assert_eq!(out["element_hash"], "h", "{tag}");
+        }
+    }
+
+    #[test]
+    fn unspecified_rejects_error_source_names_as_types() {
+        // Old (wrong) domain: source names such as `data_field` are not
+        // element types and must not be accepted as `type` here.
+        for tag in [
+            "data_field",
+            "front_side",
+            "reverse_side",
+            "selfie",
+            "file",
+            "files",
+            "translation_file",
+            "translation_files",
+            "unspecified",
+        ] {
+            let json = format!(
+                r#"{{"message":"m","source":"unspecified","type":"{tag}","element_hash":"h"}}"#
+            );
+            assert!(
+                serde_json::from_str::<PassportElementError>(&json).is_err(),
+                "{tag} must not parse as an element type"
+            );
+        }
+    }
+
+    #[test]
+    fn unspecified_serializes_constructed_element_type() {
+        let err = PassportElementError {
+            message: "m".to_owned(),
+            kind: PassportElementErrorKind::Unspecified(PassportElementErrorUnspecified::new(
+                PassportElementErrorUnspecifiedType::Passport,
+                "h",
+            )),
+        };
+        assert_eq!(
+            serde_json::to_string(&err).unwrap(),
+            r#"{"message":"m","source":"unspecified","type":"passport","element_hash":"h"}"#
         );
     }
 }

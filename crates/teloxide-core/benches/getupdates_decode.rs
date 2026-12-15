@@ -72,24 +72,47 @@
 //! - nested depth32 (batch1): pure 954420/971031 ns, envelope 26409/26700 ns
 //!   (~3% of pure, measured); 9588/9587 allocs, peak live 456166/456600 B.
 //! - malformed-mix100 (10% quarantined, asserted): floor-subtracted 7010/7356
-//!   ns/update; pure 6092/6175 — cheaper than all-valid text100 pure, because
-//!   failed elements skip `MessageKind` dispatch; quarantine construction
-//!   (`QuarantinedUpdate::new` + raw clone) is included in these numbers and
-//!   does not dominate. 4131/4130 allocs, peak live 1,282,112 B.
+//!   ns/update; pure 6092/6175 — cheaper than all-valid text100 pure. The
+//!   malformed_mix delta does not isolate quarantine construction cost: it
+//!   conflates skipped `MessageKind` dispatch for failed elements, the partial
+//!   parse error, the `strict_update_id` scan inside `QuarantinedUpdate::new`,
+//!   and the raw clone. 4131/4130 allocs, peak live 1,282,112 B.
 //!
 //! Envelope share of the full HTTP call is only INFERRED (pure
 //! envelope-split time divided by the HTTP median, a cross-phase
 //! ratio under load); the envelope share of pure decode above is
 //! measured. Batch1 floor-subtracted and net-peak figures are noisy
 //! (saturating subtraction; run2 text1 peak-net saturates to 0).
+//!
+//! Attribution disclosures:
+//! - Pure-phase timing includes dropping the decoded `Vec<Update>` (`black_box`
+//!   inside the pure body, before the elapsed reading); the HTTP phase reads
+//!   elapsed before its `black_box`, so the caller's drop is excluded there.
+//!   The pure denominator is therefore slightly inflated and the envelope share
+//!   of pure understated; the pure-minus-envelope per-element estimate likewise
+//!   includes that drop.
+//! - The pure phase's quarantine fallback uses `unwrap()` on
+//!   `QuarantinedUpdate::new`, whereas production propagates with `?` (failing
+//!   the whole batch). Identical for the measured fixtures, whose malformed
+//!   elements carry a valid strict id; the two differ only on the invalid-id
+//!   failure mode.
+//! - Floor-subtracted figures are not decode-only: beyond the empty-result
+//!   floor they also include body-size-scaling acquisition (`response.text()`
+//!   growth, socket reads) that the empty floor does not contain.
+//!
 //! `arbitrary_precision` variant (built with
 //! `--features serde_json/arbitrary_precision`, which cargo accepts
-//! for this bench target; loadavg ~28.5): text100 pure 10419
-//! ns/update (+~60% vs default 6550/6470), envelope split 1909
-//! ns/update, 5101 allocs (+800 vs default), peak live 1,281,468 B;
-//! HTTP text100 median 1000 µs sits inside the default range
-//! 859-1343 µs under load, so the HTTP-level AP effect is
-//! inconclusive — the pure phase is the clean comparison.
+//! for this bench target; loadavg ~28.5): an earlier pure-phase
+//! reading of 10419 ns/update (+~60% vs default 6550/6470) did NOT
+//! reproduce on re-review interleaved A/B (AP 4724 vs default 4736
+//! ns/update; the default itself swung 6518 -> 4736 between runs),
+//! so the AP pure-time effect is inconclusive, as is the
+//! HTTP-level effect (AP text100 median 1000 µs sits inside the
+//! default range 859-1343 µs under load). The reliable AP findings
+//! are allocation-side: +800 allocs (5101 vs 4301), peak live
+//! +16 B (1,281,468 vs 1,281,452 B), gross bytes identical at the
+//! quoted 3.19 MB precision; envelope split in the first AP run
+//! measured 1909 ns/update.
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},

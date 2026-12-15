@@ -2285,6 +2285,23 @@ mod getters {
             }
         }
 
+        /// Consuming counterpart of
+        /// [`reply_to_message`](Self::reply_to_message):
+        /// moves the replied message out of this owned message instead of
+        /// cloning it. Used by the dispatcher's filter projections, which
+        /// receive an owned clone from dependency injection.
+        #[doc(hidden)]
+        #[must_use]
+        pub fn into_reply_to_message(self) -> Option<Message> {
+            match self.kind {
+                Common(mut common) => common.reply_to_message.take().map(|reply| *reply),
+                Unknown(mut content) => {
+                    content.metadata.reply_to_message.take().map(|reply| *reply)
+                }
+                _ => None,
+            }
+        }
+
         #[must_use]
         pub fn edit_date(&self) -> Option<&DateTime<Utc>> {
             match &self.kind {

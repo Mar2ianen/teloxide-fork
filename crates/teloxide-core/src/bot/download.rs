@@ -142,4 +142,69 @@ mod tests {
             assert_eq!(downloaded, contents);
         }
     }
+
+    /// #342 measurement harness (not a correctness gate): pinned future
+    /// size and copy times through the loopback production path.
+    /// Run explicitly:
+    /// `cargo test -p teloxide-core --lib local_copy_measurement -- --ignored
+    /// --nocapture`
+    ///
+    /// Measured 2026-12-15 (release, Ryzen AI 9 H 365, pre-sized sink,
+    /// median/p95 after warm-up; payload is page-cache-resident, so
+    /// this compares buffer sizes, not cold-disk throughput;
+    /// concurrency 1 only — the loopback path is assumed
+    /// low-concurrency): 128 KiB buffer -> future 131,424 B, empty
+    /// 19.0 µs, 16 MiB 2.11 ms (p95 3.43 ms). 32 KiB buffer -> future
+    /// 33,120 B, empty 15.3 µs, 16 MiB 3.07 ms (p95 4.10 ms). The
+    /// smaller buffer is slower on throughput for a 4x smaller pinned
+    /// allocation; a heap `Vec` buffer would keep throughput but not
+    /// reduce peak live heap (128 KiB vec + small future), and
+    /// `tokio::io::copy` defaults to an 8 KiB buffer. Since `copy_file`
+    /// only runs on the loopback Bot API path and is already
+    /// `Box::pin`ned, the production buffer is intentionally unchanged.
+    /// The `Vec<u8>` future-size probe differs from production's
+    /// `&mut dyn AsyncWrite` by at most the fat-pointer delta (≤8 B).
+    #[tokio::test]
+    #[ignore = "measurement harness for #342; run explicitly"]
+    async fn local_copy_measurement() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-tmp-342");
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("payload-16m.bin");
+        let empty = dir.join("payload-0.bin");
+        std::fs::write(&big, vec![7_u8; 16 * 1024 * 1024]).unwrap();
+        std::fs::write(&empty, b"").unwrap();
+
+        let bot = Bot::new("123:test").set_api_url("http://localhost:9/".parse().unwrap());
+
+        let mut sink: Vec<u8> = Vec::new();
+        let future = copy_file(big.to_str().unwrap(), &mut sink);
+        eprintln!("local_copy_measurement,future_size_bytes={}", size_of_val(&future));
+        drop(future);
+
+        for (label, path, reps) in [("empty", &empty, 50_usize), ("16mib", &big, 9)] {
+            // One discarded warm-up rep per case.
+            {
+                let mut downloaded =
+                    Vec::with_capacity(std::fs::metadata(path).unwrap().len() as usize);
+                bot.download_file(path.to_str().unwrap(), &mut downloaded).await.unwrap();
+            }
+            let mut samples = Vec::new();
+            for _ in 0..reps {
+                // Pre-sized sink: isolates copy throughput from Vec growth.
+                let mut downloaded =
+                    Vec::with_capacity(std::fs::metadata(path).unwrap().len() as usize);
+                let started = std::time::Instant::now();
+                bot.download_file(path.to_str().unwrap(), &mut downloaded).await.unwrap();
+                samples.push(started.elapsed().as_nanos());
+                assert_eq!(downloaded.len(), std::fs::metadata(path).unwrap().len() as usize);
+            }
+            samples.sort_unstable();
+            eprintln!(
+                "local_copy_measurement,case={label},median_ns={},p95_ns={}",
+                samples[samples.len() / 2],
+                samples[((samples.len() as f64 * 0.95) as usize).min(samples.len() - 1)]
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

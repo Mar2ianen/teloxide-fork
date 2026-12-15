@@ -16,4 +16,10 @@ derive_more = { version = "2.0.1", features = ["display"] }
 thiserror = "2.0.11"
 reqwest = { version = "0.13.3", default-features = false }
 
+# Off by default so the positive suite (`cargo kani --default-unwind 16`)
+# exits 0 standalone. The negative-control feature compiles in the
+# harness-local wrapping mutant proof, which must FAIL verification.
+[features]
+negative-control = []
+
 [workspace]

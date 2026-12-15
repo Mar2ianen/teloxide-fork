@@ -1,17 +1,29 @@
 //! GOAL #376 Kani pilot: bounded verification of production numeric
 //! leaf helpers (symlinked, source-linked — never copied or rewritten).
 //!
-//! Run (requires `cargo kani setup` once):
-//! `cargo kani --default-unwind 16` from this directory (the bound is
-//! needed: slice-window iteration at the default unwind explodes),
-//! or `--harness <name>` per proof. The
-//! `mutant_checked_add_wraps` proof is expected to FAIL.
+//! Run (requires `cargo kani setup` once), from this directory:
+//! - Positive suite (must exit 0): `cargo kani --default-unwind 16`
+//!   (the bound is needed: slice-window iteration at the default
+//!   unwind explodes).
+//! - Negative control (must FAIL verification, exit non-zero):
+//!   `cargo kani --default-unwind 16 --features negative-control
+//!   --harness mutant_checked_add_wraps`. The `negative-control`
+//!   feature (default off) gates only the harness-local mutant proof
+//!   below, so the positive suite stays green standalone.
+//!
+//! Symlink portability: the six leaf sources under `src/` are git
+//! symlinks (mode 120000) to production files. This needs a Unix
+//! checkout (or `core.symlinks=true` on Windows), and archives/tarballs
+//! of the tree must preserve symlinks, otherwise the links dangle or
+//! materialize as text files and the proofs no longer run against
+//! production source.
 //!
 //! Measured 2026-12-15 (Kani 0.68.0, CBMC 6.11.0): all 7 production
 //! proofs SUCCESS (star offset, percentage, scheduler policy, both
 //! utf16 lookups bounded to <=4 boundaries, ChatId lossless try_from,
-//! ChatId to_bare ranges); the mutant proof FAILS as designed
-//! (non-vacuity). Exit code 1 reflects only the mutant.
+//! ChatId to_bare ranges). The mutant proof FAILS as designed
+//! (non-vacuity): check `proofs::mutant_checked_add_wraps.assertion.2`
+//! reports "assertion failed: got == expected".
 //!
 //! Scope and honesty notes:
 //! - Toolchain: Kani 0.68.0 bundles nightly-2026-08-21, which differs
@@ -37,6 +49,15 @@
 //!   Minimized witness: offset=u32::MAX, page_len=1 (mutant returns
 //!   Some(0), the widened spec requires None). It is never compiled
 //!   against production code.
+//! - Production-source sensitivity (separate from the harness-local
+//!   mutant above): in a scratch copy of this crate outside the repo
+//!   tree, the symlinked star-offset leaf was replaced by a copy with
+//!   `checked_add` changed to `Some(wrapping_add(..))` and the star
+//!   proof re-run against it; it FAILS verification
+//!   (`proofs::star_offset_matches_widened_spec.assertion.2`,
+//!   "assertion failed: got == expected"), the same minimized witness
+//!   (offset=u32::MAX, page_len=1). Production sources were not
+//!   modified and the scratch copy is not committed.
 //! - Cost recommendation (measured): scalar proofs finish in <0.1s;
 //!   the utf16 slice proofs dominate (10-24s at <=4 boundaries) and
 //!   are already Lean-covered, so Kani is worth keeping only for
@@ -74,8 +95,11 @@ mod proofs {
 
     /// Negative control (EXPECTED TO FAIL verification): wrapping
     /// instead of checked addition in a harness-local copy of the
-    /// helper. Run it alone; a PASS here would mean the harness is
-    /// vacuous.
+    /// helper. Gated behind the default-off `negative-control`
+    /// feature; run it alone with `--features negative-control
+    /// --harness mutant_checked_add_wraps`. A PASS here would mean
+    /// the harness is vacuous.
+    #[cfg(feature = "negative-control")]
     #[kani::proof]
     fn mutant_checked_add_wraps() {
         fn mutant(offset: u32, page_len: usize) -> Option<u32> {

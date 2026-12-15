@@ -654,18 +654,22 @@ impl Decoder for BytesDecoder {
 /// with input-file-like things (`InputFile` itself, `Option<InputFile>`,
 /// `InputSticker`)
 pub(crate) trait InputFileLike {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile));
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile));
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
 }
 
 impl InputFileLike for InputFile {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        into(self.clone())
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        if !only_attachments || self.needs_attach() {
+            into(self.clone());
+        }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        into(self.take())
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        if !only_attachments || self.needs_attach() {
+            into(self.take());
+        }
     }
 }
 
@@ -673,15 +677,15 @@ impl<T> InputFileLike for Option<T>
 where
     T: InputFileLike,
 {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
-            this.copy_into(into)
+            this.copy_into(only_attachments, into)
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
-            this.move_into(into)
+            this.move_into(only_attachments, into)
         }
     }
 }
@@ -690,26 +694,26 @@ impl<T> InputFileLike for Vec<T>
 where
     T: InputFileLike,
 {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for value in self {
-            value.copy_into(into);
+            value.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for value in self {
-            value.move_into(into);
+            value.move_into(only_attachments, into);
         }
     }
 }
 
 impl InputFileLike for InputSticker {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.copy_into(into)
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.copy_into(only_attachments, into)
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.move_into(into)
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.move_into(only_attachments, into)
     }
 }
 

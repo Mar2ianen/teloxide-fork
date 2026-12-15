@@ -154,9 +154,9 @@ impl InputMessageContent {
 }
 
 impl InputFileLike for InputMessageContent {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Rich(value) => value.copy_into(into),
+            Self::Rich(value) => value.copy_into(only_attachments, into),
             Self::Text(_)
             | Self::Location(_)
             | Self::Venue(_)
@@ -167,9 +167,9 @@ impl InputFileLike for InputMessageContent {
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Rich(value) => value.move_into(into),
+            Self::Rich(value) => value.move_into(only_attachments, into),
             Self::Text(_)
             | Self::Location(_)
             | Self::Venue(_)

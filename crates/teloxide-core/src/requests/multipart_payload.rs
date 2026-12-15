@@ -10,45 +10,103 @@ pub trait MultipartPayload: Payload {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile));
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile));
+
+    /// Visits uploadable files only. The default filters the public file
+    /// traversal.
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.copy_files(&mut |file| {
+            if file.needs_attach() {
+                into(file);
+            }
+        });
+    }
+
+    /// Moves uploadable files only. The default filters the public file
+    /// traversal.
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.move_files(&mut |file| {
+            if file.needs_attach() {
+                into(file);
+            }
+        });
+    }
 }
 
 impl MultipartPayload for payloads::SendPaidMedia {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.iter().flat_map(InputPaidMedia::files).for_each(|f| f.copy_into(into))
+        self.media.iter().flat_map(InputPaidMedia::files).for_each(|f| f.copy_into(false, into))
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.iter_mut().flat_map(InputPaidMedia::files_mut).for_each(|f| f.move_into(into))
+        self.media
+            .iter_mut()
+            .flat_map(InputPaidMedia::files_mut)
+            .for_each(|f| f.move_into(false, into))
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.iter().flat_map(InputPaidMedia::files).for_each(|f| f.copy_into(true, into))
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media
+            .iter_mut()
+            .flat_map(InputPaidMedia::files_mut)
+            .for_each(|f| f.move_into(true, into))
     }
 }
 
 impl MultipartPayload for payloads::SendMediaGroup {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.iter().flat_map(InputMedia::files).for_each(|f| f.copy_into(into))
+        self.media.iter().flat_map(InputMedia::files).for_each(|f| f.copy_into(false, into))
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.iter_mut().flat_map(InputMedia::files_mut).for_each(|f| f.move_into(into))
+        self.media.iter_mut().flat_map(InputMedia::files_mut).for_each(|f| f.move_into(false, into))
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.iter().flat_map(InputMedia::files).for_each(|f| f.copy_into(true, into))
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.iter_mut().flat_map(InputMedia::files_mut).for_each(|f| f.move_into(true, into))
     }
 }
 
 impl MultipartPayload for payloads::EditMessageMedia {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.files().for_each(|f| f.copy_into(into))
+        self.media.files().for_each(|f| f.copy_into(false, into))
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.files_mut().for_each(|f| f.move_into(into))
+        self.media.files_mut().for_each(|f| f.move_into(false, into))
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.files().for_each(|f| f.copy_into(true, into))
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.files_mut().for_each(|f| f.move_into(true, into))
     }
 }
 
 impl MultipartPayload for payloads::EditMessageMediaInline {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.files().for_each(|f| f.copy_into(into))
+        self.media.files().for_each(|f| f.copy_into(false, into))
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.files_mut().for_each(|f| f.move_into(into))
+        self.media.files_mut().for_each(|f| f.move_into(false, into))
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.media.files().for_each(|f| f.copy_into(true, into))
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.media.files_mut().for_each(|f| f.move_into(true, into))
     }
 }
 
@@ -56,41 +114,81 @@ impl MultipartPayload for payloads::CreateNewStickerSet {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.stickers
             .iter()
-            .for_each(|InputSticker { sticker: f, .. }: &InputSticker| f.copy_into(into))
+            .for_each(|InputSticker { sticker: f, .. }: &InputSticker| f.copy_into(false, into))
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
         self.stickers
             .iter_mut()
-            .for_each(|InputSticker { sticker: f, .. }: &mut InputSticker| f.move_into(into))
+            .for_each(|InputSticker { sticker: f, .. }: &mut InputSticker| f.move_into(false, into))
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.stickers
+            .iter()
+            .for_each(|InputSticker { sticker: f, .. }: &InputSticker| f.copy_into(true, into))
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.stickers
+            .iter_mut()
+            .for_each(|InputSticker { sticker: f, .. }: &mut InputSticker| f.move_into(true, into))
     }
 }
 
 impl MultipartPayload for payloads::SendPoll {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         if let Some(media) = &self.media {
-            media.files().for_each(|file| file.copy_into(into));
+            media.files().for_each(|file| file.copy_into(false, into));
         }
         if let Some(media) = &self.explanation_media {
-            media.files().for_each(|file| file.copy_into(into));
+            media.files().for_each(|file| file.copy_into(false, into));
         }
         for option in &self.options {
             if let Some(media) = &option.media {
-                media.files().for_each(|file| file.copy_into(into));
+                media.files().for_each(|file| file.copy_into(false, into));
             }
         }
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
         if let Some(media) = &mut self.media {
-            media.files_mut().for_each(|file| file.move_into(into));
+            media.files_mut().for_each(|file| file.move_into(false, into));
         }
         if let Some(media) = &mut self.explanation_media {
-            media.files_mut().for_each(|file| file.move_into(into));
+            media.files_mut().for_each(|file| file.move_into(false, into));
         }
         for option in &mut self.options {
             if let Some(media) = &mut option.media {
-                media.files_mut().for_each(|file| file.move_into(into));
+                media.files_mut().for_each(|file| file.move_into(false, into));
+            }
+        }
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        if let Some(media) = &self.media {
+            media.files().for_each(|file| file.copy_into(true, into));
+        }
+        if let Some(media) = &self.explanation_media {
+            media.files().for_each(|file| file.copy_into(true, into));
+        }
+        for option in &self.options {
+            if let Some(media) = &option.media {
+                media.files().for_each(|file| file.copy_into(true, into));
+            }
+        }
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        if let Some(media) = &mut self.media {
+            media.files_mut().for_each(|file| file.move_into(true, into));
+        }
+        if let Some(media) = &mut self.explanation_media {
+            media.files_mut().for_each(|file| file.move_into(true, into));
+        }
+        for option in &mut self.options {
+            if let Some(media) = &mut option.media {
+                media.files_mut().for_each(|file| file.move_into(true, into));
             }
         }
     }
@@ -98,21 +196,37 @@ impl MultipartPayload for payloads::SendPoll {
 
 impl MultipartPayload for payloads::PostStory {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        self.content.files().for_each(|file| file.copy_into(into));
+        self.content.files().for_each(|file| file.copy_into(false, into));
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.content.files_mut().for_each(|file| file.move_into(into));
+        self.content.files_mut().for_each(|file| file.move_into(false, into));
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.content.files().for_each(|file| file.copy_into(true, into));
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.content.files_mut().for_each(|file| file.move_into(true, into));
     }
 }
 
 impl MultipartPayload for payloads::EditStory {
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        self.content.files().for_each(|file| file.copy_into(into));
+        self.content.files().for_each(|file| file.copy_into(false, into));
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.content.files_mut().for_each(|file| file.move_into(into));
+        self.content.files_mut().for_each(|file| file.move_into(false, into));
+    }
+
+    fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
+        self.content.files().for_each(|file| file.copy_into(true, into));
+    }
+
+    fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
+        self.content.files_mut().for_each(|file| file.move_into(true, into));
     }
 }
 
@@ -183,6 +297,44 @@ mod tests {
         );
 
         assert_multipart(request);
+    }
+
+    #[test]
+    fn nested_rich_results_skip_remote_media_but_keep_upload_order() {
+        let local = |bytes: &'static [u8]| InputFile::memory(bytes);
+        let remote = InputFile::file_id("stored".to_owned().into());
+        let make_result = |id: &str, media| {
+            InlineQueryResult::Article(InlineQueryResultArticle::new(
+                id,
+                "Rich",
+                InputMessageContent::Rich(InputRichMessageContent::new(InputRichMessage::blocks(
+                    [InputRichBlock::Photo(InputRichBlockPhoto {
+                        photo: InputMediaPhoto::new(media),
+                        caption: None,
+                    })],
+                ))),
+            ))
+        };
+        let mut payload = AnswerInlineQuery::new(
+            InlineQueryId("query".to_owned()),
+            [
+                make_result("first", local(b"first")),
+                make_result("stored", remote),
+                make_result("last", local(b"last")),
+            ],
+        );
+        let _ = serde_json::to_value(&payload).unwrap();
+        let mut public = Vec::new();
+        payload.copy_files(&mut |file| public.push(file));
+        let expected = vec![public[0].clone(), public[2].clone()];
+        assert_eq!(public.len(), 3);
+        assert_eq!(serde_json::to_value(&public[1]).unwrap(), "stored");
+        let mut copied = Vec::new();
+        payload.copy_attachments(&mut |file| copied.push(file));
+        let mut moved = Vec::new();
+        payload.move_attachments(&mut |file| moved.push(file));
+        assert_eq!(copied, expected);
+        assert_eq!(moved, expected);
     }
 
     #[test]

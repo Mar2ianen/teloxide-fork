@@ -76,15 +76,15 @@ pub enum InputPollOptionMedia {
 }
 
 impl InputFileLike for InputPollMedia {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files() {
-            file.copy_into(into);
+            file.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files_mut() {
-            file.move_into(into);
+            file.move_into(only_attachments, into);
         }
     }
 }
@@ -122,15 +122,15 @@ impl InputPollMedia {
 }
 
 impl InputFileLike for InputPollOptionMedia {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files() {
-            file.copy_into(into);
+            file.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files_mut() {
-            file.move_into(into);
+            file.move_into(only_attachments, into);
         }
     }
 }

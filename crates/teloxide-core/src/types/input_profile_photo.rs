@@ -44,17 +44,17 @@ pub struct InputProfilePhotoAnimated {
 }
 
 impl InputFileLike for InputProfilePhoto {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Static(photo) => photo.photo.copy_into(into),
-            Self::Animated(photo) => photo.animation.copy_into(into),
+            Self::Static(photo) => photo.photo.copy_into(only_attachments, into),
+            Self::Animated(photo) => photo.animation.copy_into(only_attachments, into),
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Static(photo) => photo.photo.move_into(into),
-            Self::Animated(photo) => photo.animation.move_into(into),
+            Self::Static(photo) => photo.photo.move_into(only_attachments, into),
+            Self::Animated(photo) => photo.animation.move_into(only_attachments, into),
         }
     }
 }

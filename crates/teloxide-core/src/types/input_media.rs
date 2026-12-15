@@ -92,92 +92,92 @@ pub enum InputMedia {
 }
 
 impl InputFileLike for InputMedia {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Photo(media) => media.copy_into(into),
-            Self::Video(media) => media.copy_into(into),
-            Self::Animation(media) => media.copy_into(into),
-            Self::Audio(media) => media.copy_into(into),
-            Self::Document(media) => media.copy_into(into),
+            Self::Photo(media) => media.copy_into(only_attachments, into),
+            Self::Video(media) => media.copy_into(only_attachments, into),
+            Self::Animation(media) => media.copy_into(only_attachments, into),
+            Self::Audio(media) => media.copy_into(only_attachments, into),
+            Self::Document(media) => media.copy_into(only_attachments, into),
             Self::LivePhoto(media) => {
-                media.media.copy_into(into);
-                media.photo.copy_into(into);
+                media.media.copy_into(only_attachments, into);
+                media.photo.copy_into(only_attachments, into);
             }
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Photo(media) => media.move_into(into),
-            Self::Video(media) => media.move_into(into),
-            Self::Animation(media) => media.move_into(into),
-            Self::Audio(media) => media.move_into(into),
-            Self::Document(media) => media.move_into(into),
+            Self::Photo(media) => media.move_into(only_attachments, into),
+            Self::Video(media) => media.move_into(only_attachments, into),
+            Self::Animation(media) => media.move_into(only_attachments, into),
+            Self::Audio(media) => media.move_into(only_attachments, into),
+            Self::Document(media) => media.move_into(only_attachments, into),
             Self::LivePhoto(media) => {
-                media.media.move_into(into);
-                media.photo.move_into(into);
+                media.media.move_into(only_attachments, into);
+                media.photo.move_into(only_attachments, into);
             }
         }
     }
 }
 
 impl InputFileLike for InputMediaPhoto {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaVideo {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
-        self.cover.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
+        self.cover.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
-        self.cover.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
+        self.cover.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaAnimation {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaAudio {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
     }
 }
 
 impl InputFileLike for InputMediaDocument {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
-        self.thumbnail.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
+        self.thumbnail.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
-        self.thumbnail.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
+        self.thumbnail.move_into(only_attachments, into);
     }
 }
 

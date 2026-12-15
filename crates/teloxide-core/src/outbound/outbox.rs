@@ -383,7 +383,14 @@ impl<E: fmt::Display> fmt::Display for OutboxWorkerError<E> {
     }
 }
 
-impl<E: Error + 'static> Error for OutboxWorkerError<E> {}
+impl<E: Error + 'static> Error for OutboxWorkerError<E> {
+    fn source(&self) -> Option<&(dyn Error + 'static)> {
+        match self {
+            Self::Store(error) => Some(error),
+            Self::InvalidLeaseDuration | Self::InvalidRetryDelay => None,
+        }
+    }
+}
 
 /// Drives one operation while renewing its lease at a bounded interval.
 struct LeaseHeartbeat<S: OutboxStore> {
@@ -2447,5 +2454,18 @@ mod tests {
             OutboxStatus::Failed(OutboxFailureKind::Exhausted)
         );
         assert_indexes(&store);
+    }
+    #[test]
+    fn store_error_source_is_preserved() {
+        let error = OutboxWorkerError::Store(std::io::Error::other("backend down"));
+        let source = std::error::Error::source(&error).expect("store error must remain reachable");
+        assert_eq!(source.to_string(), "backend down");
+        assert!(source.downcast_ref::<std::io::Error>().is_some());
+        assert!(std::error::Error::source(
+            &OutboxWorkerError::<std::io::Error>::InvalidLeaseDuration
+        )
+        .is_none());
+        assert!(std::error::Error::source(&OutboxWorkerError::<std::io::Error>::InvalidRetryDelay)
+            .is_none());
     }
 }

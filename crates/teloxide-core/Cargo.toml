@@ -170,3 +170,7 @@ harness = false
 [[bench]]
 name = "rich_input_decode"
 harness = false
+
+[[bench]]
+name = "getupdates_decode"
+harness = false

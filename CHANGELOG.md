@@ -217,6 +217,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Apply the default parse mode to poll descriptions independently of
+  explanations, without injecting a default into poll questions.
+- In MarkdownV2 code spans and fenced blocks, escape only backticks and
+  backslashes.
+
 - Multipart attachment traversal skips server-stored file IDs and URLs before
   cloning or moving them. Public full file traversal still visits all files.
 - [**BC**] A chat administrator's channel-only direct-message right now

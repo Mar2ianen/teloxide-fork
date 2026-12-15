@@ -296,11 +296,22 @@ impl<'a> Renderer<'a> {
         let mut current_tag = tags.next();
 
         let mut prev_point = None;
+        // Audit B8-D32: chars inside Code/Pre spans use the code char
+        // writer (MarkdownV2 escapes only `` ` `` and `\` there).
+        // MidNewLine tags split spans per line but stay inside.
+        let mut code_depth: usize = 0;
 
         for (idx, point) in self.text.encode_utf16().enumerate() {
             loop {
                 match current_tag {
                     Some(tag) if tag.offset == idx => {
+                        match (&tag.kind, tag.place) {
+                            (Kind::Code | Kind::Pre(_), Place::Start) => code_depth += 1,
+                            (Kind::Code | Kind::Pre(_), Place::End) => {
+                                code_depth = code_depth.saturating_sub(1);
+                            }
+                            _ => {}
+                        }
                         (writer.write_tag_fn)(tag, &mut buffer);
                         current_tag = tags.next();
                     }
@@ -324,7 +335,11 @@ impl<'a> Renderer<'a> {
                 }
             };
 
-            (writer.write_char_fn)(ch, &mut buffer);
+            if code_depth > 0 {
+                (writer.write_code_char_fn)(ch, &mut buffer);
+            } else {
+                (writer.write_char_fn)(ch, &mut buffer);
+            }
         }
 
         for tag in current_tag.into_iter().chain(tags) {
@@ -408,6 +423,22 @@ mod test {
              class=\"language-rust\">rusty</code></pre> code",
         );
         assert_eq!(render.as_markdown(), "Some ```\npre```, `normal` and ```rust\nrusty``` code",);
+    }
+
+    #[test]
+    fn markdown_code_and_pre_escape_only_backtick_and_backslash() {
+        // Audit B8-D32: inside code/pre spans only `` ` `` and `\` may
+        // be escaped (Telegram MarkdownV2); reserved chars like `.`,
+        // `_`, `*` must pass through verbatim or code content corrupts.
+        let text = r"a.b_c*d\e`f a.b_c";
+        let entities = vec![
+            MessageEntity { kind: MEK::Code, offset: 0, length: 11 },
+            MessageEntity { kind: MEK::Pre { language: None }, offset: 12, length: 5 },
+        ];
+        let render = Renderer::new(text, &entities);
+        assert_eq!(render.as_markdown(), "`a.b_c*d\\\\e\\`f` ```\na.b_c```");
+        // HTML path unaffected (&<> escaping only).
+        assert_eq!(render.as_html(), "<code>a.b_c*d\\e`f</code> <pre>a.b_c</pre>");
     }
 
     #[test]

@@ -705,7 +705,9 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
         .await;
         assert_checklist_wire(&request, expected_mode);
     }
-    for (explanation_entities, expected_mode) in [(None, Some("HTML")), (Some(vec![]), None)] {
+    for (explanation_entities, description_entities, expected_mode, description_mode) in
+        [(None, Some(vec![]), Some("HTML"), None), (Some(vec![]), None, None, Some("HTML"))]
+    {
         let request = capture(|bot| {
             let request = bot
                 .parse_mode(ParseMode::Html)
@@ -714,7 +716,13 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
                     "question",
                     [InputPollOption::new("one"), InputPollOption::new("two")],
                 )
-                .explanation("explanation");
+                .explanation("explanation")
+                .description("description");
+            let request = if let Some(entities) = description_entities {
+                request.description_entities(entities)
+            } else {
+                request
+            };
             if let Some(entities) = explanation_entities {
                 request.explanation_entities(entities)
             } else {
@@ -724,7 +732,7 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
         .await;
         assert_eq!(multipart_field(&request, "explanation_parse_mode"), expected_mode);
         assert!(multipart_field(&request, "question_parse_mode").is_none());
-        assert!(multipart_field(&request, "description_parse_mode").is_none());
+        assert_eq!(multipart_field(&request, "description_parse_mode"), description_mode);
         if expected_mode.is_none() {
             assert_eq!(multipart_field(&request, "explanation_entities"), Some("[]"));
         }

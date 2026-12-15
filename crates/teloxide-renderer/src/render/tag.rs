@@ -147,6 +147,11 @@ pub struct TagWriter {
     pub custom_emoji: ComplexTag,
     pub write_tag_fn: fn(&Tag, buf: &mut String),
     pub write_char_fn: fn(char, buf: &mut String),
+    /// Char writer used inside `Code`/`Pre` spans (audit B8-D32):
+    /// formats whose code context escapes differently from ordinary
+    /// text (MarkdownV2 escapes only `` ` `` and `\` there) supply a
+    /// dedicated writer; context-free formats reuse `write_char_fn`.
+    pub write_code_char_fn: fn(char, buf: &mut String),
     pub escape_text_fn: fn(&str) -> String,
 }
 

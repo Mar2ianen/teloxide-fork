@@ -755,16 +755,19 @@
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "433b53a7951fd169fd56e4904aa94f2924ce24ea",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
+        "behavioral": [
+          "crates/teloxide-core/tests/local_file_stream.rs"
+        ],
         "wire": [],
         "formal": []
-      }
+      },
+      "integration_pull_request": 787
     },
     {
       "id": "BC-021-20",
@@ -1025,8 +1028,8 @@
         "persistence": "pending_verification"
       },
       "integration_status": "retained",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "verification_status": "hosted_verified",
+      "merge_commit": "433b53a7951fd169fd56e4904aa94f2924ce24ea",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
@@ -1037,7 +1040,8 @@
         ],
         "wire": [],
         "formal": []
-      }
+      },
+      "integration_pull_request": 787
     },
     {
       "id": "BC-021-27",

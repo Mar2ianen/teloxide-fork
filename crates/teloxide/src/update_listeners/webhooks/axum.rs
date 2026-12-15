@@ -8,10 +8,48 @@ use tokio::sync::mpsc;
 
 use crate::{
     requests::Requester,
-    stop::StopFlag,
-    types::{QuarantinedUpdate, Update, UpdateKind},
-    update_listeners::{webhooks::Options, UpdateListener},
+    stop::{StopFlag, StopToken},
+    types::{AllowedUpdate, QuarantinedUpdate, Update, UpdateKind},
+    update_listeners::{webhooks::Options, AsUpdateStream, UpdateListener},
 };
+
+/// Listener wrapper for the high-level `axum()` entry point: dropping
+/// it stops the listener. The spawned server task's
+/// graceful-shutdown future then runs `delete_webhook` instead of
+/// leaking the bound socket and registration until runtime exit.
+/// `stop()` only flips the shared flag (no await in `Drop` needed);
+/// the shutdown itself completes asynchronously in the server task.
+struct StopOnDropListener<L> {
+    inner: L,
+    stop_token: StopToken,
+}
+
+impl<L> Drop for StopOnDropListener<L> {
+    fn drop(&mut self) {
+        self.stop_token.stop();
+    }
+}
+
+impl<L: UpdateListener> UpdateListener for StopOnDropListener<L> {
+    type Err = L::Err;
+
+    fn stop_token(&mut self) -> StopToken {
+        self.inner.stop_token()
+    }
+
+    fn hint_allowed_updates(&mut self, hint: &mut dyn Iterator<Item = AllowedUpdate>) {
+        self.inner.hint_allowed_updates(hint)
+    }
+}
+
+impl<'a, L: AsUpdateStream<'a>> AsUpdateStream<'a> for StopOnDropListener<L> {
+    type StreamErr = L::StreamErr;
+    type Stream = L::Stream;
+
+    fn as_stream(&'a mut self) -> Self::Stream {
+        self.inner.as_stream()
+    }
+}
 
 /// Default maximum number of accepted updates waiting in the Axum webhook
 /// queue.
@@ -52,6 +90,7 @@ fn validate_queue_capacity(capacity: usize) {
 ///
 /// Dropping this future while registration is pending releases the bound
 /// socket. It does not roll back a registration already processed by Telegram.
+/// Dropping the returned listener initiates shutdown and webhook cleanup.
 ///
 /// ## See also
 ///
@@ -111,6 +150,7 @@ where
     let (mut update_listener, stop_flag, app) =
         axum_to_router_with_queue_capacity(bot, options, capacity).await?;
     let stop_token = update_listener.stop_token();
+    let drop_stop_token = stop_token.clone();
 
     tokio::spawn(async move {
         axum::serve(tcp_listener, app)
@@ -120,7 +160,7 @@ where
             .expect("Axum server error");
     });
 
-    Ok(update_listener)
+    Ok(StopOnDropListener { inner: update_listener, stop_token: drop_stop_token })
 }
 
 /// Webhook implementation based on the [mod@axum] framework that can reuse

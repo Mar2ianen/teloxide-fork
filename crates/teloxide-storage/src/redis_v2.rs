@@ -22,46 +22,54 @@ use crate::v2::{
     KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
 };
 
+// Counters (ver/fencing) must never pass through Lua numbers:
+// Lua 5.1 tonumber is a double, exact only up to 2^53, and
+// converting back can silently round a version/fencing token.
+// Scripts therefore increment with HINCRBY (server-side i64),
+// compare canonical decimal strings, and return HGET strings.
+// Overflow of HINCRBY at i64::MAX errors instead of wrapping.
+
 const LUA_INSERT_IF_ABSENT: &str = r"
 local existing = redis.call('HGET', KEYS[1], 'v')
 if existing then
   return {0, existing, redis.call('HGET', KEYS[1], 'ver')}
 end
-local ver = tonumber(redis.call('HGET', KEYS[1], 'ver') or '0') + 1
-redis.call('HSET', KEYS[1], 'v', ARGV[1], 'ver', ver)
-return {1, tostring(ver)}
+redis.call('HINCRBY', KEYS[1], 'ver', 1)
+redis.call('HSET', KEYS[1], 'v', ARGV[1])
+return {1, redis.call('HGET', KEYS[1], 'ver')}
 ";
 
 const LUA_PUT: &str = r"
-local ver = redis.call('HINCRBY', KEYS[1], 'ver', 1)
+redis.call('HINCRBY', KEYS[1], 'ver', 1)
 redis.call('HSET', KEYS[1], 'v', ARGV[1])
-return ver
+return redis.call('HGET', KEYS[1], 'ver')
 ";
 
 const LUA_REMOVE: &str = r"
 if redis.call('HEXISTS', KEYS[1], 'v') == 1 then
-  redis.call('HDEL', KEYS[1], 'v')
   redis.call('HINCRBY', KEYS[1], 'ver', 1)
+  redis.call('HDEL', KEYS[1], 'v')
 end
 return 1
 ";
 
 const LUA_REPLACE_IF_VERSION: &str = r"
-local ver = tonumber(redis.call('HGET', KEYS[1], 'ver') or '0')
+local ver = redis.call('HGET', KEYS[1], 'ver') or '0'
 local current = redis.call('HGET', KEYS[1], 'v')
-if current and ver == tonumber(ARGV[1]) then
-  redis.call('HSET', KEYS[1], 'v', ARGV[2], 'ver', ver + 1)
+if current and ver == ARGV[1] then
+  redis.call('HINCRBY', KEYS[1], 'ver', 1)
+  redis.call('HSET', KEYS[1], 'v', ARGV[2])
   return {1}
 end
 return {0, current or false, ver}
 ";
 
 const LUA_REMOVE_IF_VERSION: &str = r"
-local ver = tonumber(redis.call('HGET', KEYS[1], 'ver') or '0')
+local ver = redis.call('HGET', KEYS[1], 'ver') or '0'
 local current = redis.call('HGET', KEYS[1], 'v')
-if current and ver == tonumber(ARGV[1]) then
+if current and ver == ARGV[1] then
+  redis.call('HINCRBY', KEYS[1], 'ver', 1)
   redis.call('HDEL', KEYS[1], 'v')
-  redis.call('HSET', KEYS[1], 'ver', ver + 1)
   return {1}
 end
 return {0, current or false, ver}
@@ -70,15 +78,15 @@ return {0, current or false, ver}
 const LUA_ACQUIRE: &str = r"
 local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
 if deadline > tonumber(ARGV[1]) then return 0 end
-local fencing = tonumber(redis.call('HGET', KEYS[1], 'fencing') or '0') + 1
-redis.call('HSET', KEYS[1], 'fencing', fencing, 'deadline', ARGV[2])
-return fencing
+redis.call('HINCRBY', KEYS[1], 'fencing', 1)
+redis.call('HSET', KEYS[1], 'deadline', ARGV[2])
+return redis.call('HGET', KEYS[1], 'fencing')
 ";
 
 const LUA_RENEW: &str = r"
-local fencing = tonumber(redis.call('HGET', KEYS[1], 'fencing') or '0')
+local fencing = redis.call('HGET', KEYS[1], 'fencing') or '0'
 local deadline = tonumber(redis.call('HGET', KEYS[1], 'deadline') or '0')
-if fencing == tonumber(ARGV[1]) and deadline > tonumber(ARGV[2]) then
+if fencing == ARGV[1] and deadline > tonumber(ARGV[2]) then
   redis.call('HSET', KEYS[1], 'deadline', ARGV[3])
   return 1
 end
@@ -86,8 +94,9 @@ return 0
 ";
 
 const LUA_RELEASE: &str = r"
-local fencing = tonumber(redis.call('HGET', KEYS[1], 'fencing') or '0')
-if fencing == tonumber(ARGV[1]) then
+local stored = redis.call('HGET', KEYS[1], 'fencing')
+if not stored then return 0 end
+if stored == ARGV[1] then
   redis.call('HSET', KEYS[1], 'deadline', 0)
   return 1
 end
@@ -454,5 +463,93 @@ mod tests {
         assert!(second.fencing_token() > first.fencing_token());
         assert!(!storage.renew(&first, Duration::from_secs(5)).await.unwrap());
         assert!(storage.release(&second).await.unwrap());
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_counters_stay_exact_above_2pow53() {
+        // Hunt (Redis precision): version/fencing counters must stay
+        // exact above 2^53, where Lua tonumber (double) rounds.
+        // Seeding near-boundary values directly and requiring exact
+        // CAS/acquire outcomes fails under float arithmetic in Lua.
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let scope = unique_scope("precision");
+        let k = key(&scope, "chat-1");
+        let boundary: i64 = 9_007_199_254_740_993; // 2^53 + 1
+        {
+            let mut conn = storage.pool.get().await.unwrap();
+            let _: () = conn.hset(encode("v", &k), "v", b"seeded".as_slice()).await.unwrap();
+            let _: () = conn.hset(encode("v", &k), "ver", boundary.to_string()).await.unwrap();
+        }
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+        assert_eq!(version.counter_for(0, &k), Some(boundary as u64));
+        // Stale-token leg (reviewer note): a token one below the
+        // boundary must NOT match — under float comparison both
+        // sides would round to the same double and falsely apply.
+        let stale = Version::new(0, k.clone(), boundary as u64 - 1);
+        let stale_outcome = storage.replace_if_version(&k, stale, b"stale".to_vec()).await.unwrap();
+        assert!(
+            matches!(stale_outcome, ConditionalOutcome::Changed { .. }),
+            "stale token below 2^53 boundary must not apply: {stale_outcome:?}"
+        );
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"seeded".as_slice()));
+        let outcome = storage.replace_if_version(&k, version, b"next".to_vec()).await.unwrap();
+        assert!(
+            matches!(outcome, ConditionalOutcome::Applied),
+            "exact CAS token above 2^53 must apply: {outcome:?}"
+        );
+        let Observed::Present { version: after, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present after CAS");
+        };
+        assert_eq!(after.counter_for(0, &k), Some(boundary as u64 + 1));
+
+        let lease_key = key(&scope, "job-1");
+        {
+            let mut conn = storage.pool.get().await.unwrap();
+            let _: () =
+                conn.hset(encode("l", &lease_key), "fencing", boundary.to_string()).await.unwrap();
+            let _: () = conn.hset(encode("l", &lease_key), "deadline", "0").await.unwrap();
+        }
+        let lease =
+            storage.acquire(lease_key.clone(), Duration::from_secs(30)).await.unwrap().unwrap();
+        assert_eq!(lease.fencing_token(), boundary as u64 + 1);
+        let stale = Lease::from_parts(
+            lease_key.clone(),
+            boundary as u64,
+            std::time::Instant::now() + Duration::from_secs(30),
+        );
+        assert!(!storage.release(&stale).await.unwrap(), "stale fencing must not release");
+        assert!(storage.release(&lease).await.unwrap());
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_version_overflow_does_not_change_the_value() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let k = key(&unique_scope("overflow"), "chat");
+        storage.put(k.clone(), b"original".to_vec()).await.unwrap();
+        {
+            let mut connection = storage.pool.get().await.unwrap();
+            let _: () = connection.hset(encode("v", &k), "ver", i64::MAX).await.unwrap();
+        }
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected present");
+        };
+        assert_eq!(version.counter_for(0, &k), Some(i64::MAX as u64));
+
+        assert!(storage.put(k.clone(), b"changed".to_vec()).await.is_err());
+        assert!(storage.remove(&k).await.is_err());
+        assert!(storage
+            .replace_if_version(&k, version.clone(), b"changed".to_vec())
+            .await
+            .is_err());
+        assert!(storage.remove_if_version(&k, version).await.is_err());
+        let Observed::Present { version, value } = storage.observe(&k).await.unwrap() else {
+            panic!("an overflow must not remove the record");
+        };
+        assert_eq!(value, b"original");
+        assert_eq!(version.counter_for(0, &k), Some(i64::MAX as u64));
     }
 }

@@ -188,6 +188,20 @@ mod tests {
     }
 
     #[test]
+    fn test_link_emits_raw_space_control_and_backtick_verbatim() {
+        // Hunt R07: attribute escaping covers only & < > " (B8-D28);
+        // space/control/backtick inside the quoted href stay verbatim.
+        // Executed TDLib differential (fuzz/entity-proptest
+        // tdlib_html_attribute_whitespace_and_controls) pins that
+        // Telegram's parser accepts this shape and percent-encodes
+        // <=0x20 query bytes via get_checked_link.
+        assert_eq!(
+            link("https://e.com/a b\tc\u{1}`d(e)", "x"),
+            "<a href=\"https://e.com/a b\tc\u{1}`d(e)\">x</a>",
+        );
+    }
+
+    #[test]
     fn test_user_mention() {
         assert_eq!(
             user_mention(UserId(123_456_789), "<pwner666>"),

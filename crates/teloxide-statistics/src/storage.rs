@@ -705,7 +705,10 @@ mod tests {
     async fn reaction_window_saturates_instead_of_wrapping_or_panicking() {
         let store = store();
         for (day, count) in [(10, u64::MAX), (11, 1)] {
-            let item = StoredDayCounts { counts: BTreeMap::from([("👍".into(), count)]) };
+            let item = StoredDayCounts {
+                counts: BTreeMap::from([("👍".into(), count)]),
+                applied: BTreeSet::new(),
+            };
             let key = store.key(format!("rx-day:{day}")).unwrap();
             store.storage.put(key, encode(&item).unwrap()).await.unwrap();
         }

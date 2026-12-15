@@ -314,6 +314,46 @@ fn run_cases(
     result.expect("semantic round-trip");
 }
 
+fn boundary_case() -> impl Strategy<Value = FormattedText> {
+    let snippet = prop::collection::vec(
+        prop::sample::select(vec![
+            "🙂", "я", "e\u{301}", "x", "_", "*", "`", "|", "\\", ")", ".", "#",
+        ]),
+        1..8,
+    )
+    .prop_map(|v| v.concat());
+    (snippet.clone(), snippet.clone(), snippet, 0usize..5, 1usize..5, 0u8..5, any::<bool>())
+        .prop_map(|(a, b, c, x, step, layout, spaced)| {
+            let kinds =
+                [Kind::Bold, Kind::Italic, Kind::Underline, Kind::Strikethrough, Kind::Spoiler];
+            let y = (x + step) % kinds.len();
+            let separator = if spaced { " " } else { "" };
+            let text = format!("🦀{a}{separator}{b}{separator}{c}");
+            let a0 = 2;
+            let a1 = a0 + a.encode_utf16().count();
+            let b0 = a1 + separator.len();
+            let b1 = b0 + b.encode_utf16().count();
+            let c1 = b1 + separator.len() + c.encode_utf16().count();
+            let (left, right) = match layout {
+                0 => ((a0, a1), (b0, b1)),
+                1 => ((a0, c1), (a0, b1)),
+                2 => ((a0, c1), (b0, c1)),
+                3 => ((a0, c1), (a0, c1)),
+                _ => ((a0, c1), (b0, b1)),
+            };
+            let entities = vec![
+                MessageEntity::new(kinds[x].clone(), left.0, left.1 - left.0),
+                MessageEntity::new(kinds[y].clone(), right.0, right.1 - right.0),
+            ];
+            FormattedText { text, entities }
+        })
+}
+
+#[test]
+fn tdlib_markdown_generated_inline_boundaries() {
+    run_cases(Format::MarkdownV2, 1024, 0x756_0697, boundary_case());
+}
+
 #[test]
 fn tdlib_markdown_underscore_delimiters_keep_text_and_entity_ranges() {
     let mut batch = Batch::new(Format::MarkdownV2);

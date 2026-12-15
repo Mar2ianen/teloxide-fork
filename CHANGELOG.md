@@ -206,6 +206,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- MarkdownV2 entity rendering no longer inserts visible carriage returns
+  for italics or underlines. Ambiguous adjacent delimiters use a separator
+  that preserves visible text and the original entity ranges.
+- Add an experimental, opt-in `rich-text-projection` feature for plain-text
+  views of rich messages and quotes with UTF-8/UTF-16 spans and loss diagnostics.
+
 - [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
   out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
 

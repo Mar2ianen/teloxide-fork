@@ -8,8 +8,8 @@ use std::sync::Mutex;
 /// uses Loom's modeled mutex so the shutdown admission/completion
 /// transitions can be exhaustively interleaved by the loom checker
 /// (#379 pilot). The alias is test-only: production code always keeps
-/// `std::sync::Mutex` and cannot panic outside a loom model. Global
-/// `--cfg loom` is deliberately not used: it breaks unrelated
+/// `std::sync::Mutex` and cannot panic outside a loom model. A
+/// global loom cfg is deliberately not used: it breaks unrelated
 /// dependencies that carry their own loom cfg paths, and a cargo
 /// feature would taint every test in the binary. The tokio `watch`
 /// mirror is not loom-modeled: it is a wakeup-only level-triggered
@@ -547,29 +547,44 @@ mod tests {
 
 /// #379 Loom pilot: exhaustively interleaves the synchronous lifecycle
 /// transitions (admission in `shutdown()` before any await, joining an
-/// in-flight shutdown, and `done()`) across 3 threads.
+/// in-flight shutdown, `done()`, restart via `start_dispatching()`,
+/// and `cancelled()`) across loom threads.
 ///
-/// Proved within loom 0.7.3 defaults (max_threads=5 — this model uses
-/// 4 loom threads incl. main; max_branches=1000; preemption bound
-/// unbounded by default): completions never exceeds 1, and exactly
-/// one completion is recorded iff at least one `shutdown()` admission
-/// succeeded — a `done()` racing ahead of all admissions leaves
-/// completions at 0 and later admissions are rejected as idle.
-/// Scope: a single dispatch cycle; no `cancelled()` or restart
-/// threads are modeled.
+/// Models proved within loom 0.7.3 defaults (max_threads=5 — these
+/// models use at most 4 loom threads incl. main; max_branches=1000;
+/// preemption bound unbounded by default):
+/// - single cycle: completions never exceeds 1, and exactly one completion is
+///   recorded iff at least one `shutdown()` admission succeeded — a `done()`
+///   racing ahead of all admissions leaves completions at 0 and later
+///   admissions are rejected as idle.
+/// - restart: a guaranteed admission in each of two cycles (with a racing
+///   join/`done()` in each) records exactly one completion per cycle, so
+///   `completions == 2` at the end.
+/// - cancelled: racing admission/`cancelled()` records a completion iff the
+///   admission won, ends in `Phase::Cancelled`, rejects later shutdown
+///   admissions, and a second `cancelled()` is a no-op.
 ///
 /// Assumptions / unsupported: the tokio `watch` mirror is assumed to
 /// be a level-triggered wakeup (observers re-read canonical state; see
-/// `DispatcherState`), not loom-modeled. The async waiter futures are
-/// not polled here; only the synchronous admission/done transitions —
-/// the part that must be atomic — are modeled. This pilot is an
-/// optional local check, not a CI gate. Run it filtered with the
-/// custom cfg (other tests in the binary are not run by the filter):
-/// `RUSTFLAGS="--cfg teloxide_loom_pilot" cargo test -p teloxide --lib
-/// loom_shutdown_admission_is_exactly_once`
+/// `DispatcherState`), not loom-modeled, and the async waiter futures
+/// are not polled here — only the synchronous transitions that must be
+/// atomic are modeled. Tokio-level waiter behavior (late/never-polled
+/// waiters, level-triggered observation) is covered, separately, by
+/// the tokio tests in this module: `late_waiter_resolves_after_completion`,
+/// `completion_between_admission_and_first_poll_resolves`,
+/// `multiple_concurrent_and_late_waiters_resolve`,
+/// `restart_requires_a_new_completion`,
+/// `wait_for_changes_observes_a_stop_without_a_registered_waiter`,
+/// `wait_for_changes_resolves_only_on_a_stop`, and
+/// `wait_for_changes_observes_a_stop_requested_while_waiting`.
+/// This pilot is an optional local check, not a CI gate. One-command
+/// reproducible invocation (verified verbatim from a clean target
+/// directory; the filter runs only the `loom_*` tests, other tests in
+/// the binary are not run):
+/// `RUSTFLAGS="--cfg teloxide_loom_pilot" cargo test -p teloxide --lib loom_`
 #[cfg(all(test, teloxide_loom_pilot))]
 mod loom_tests {
-    use super::ShutdownToken;
+    use super::{Phase, ShutdownToken};
 
     #[test]
     fn loom_shutdown_admission_is_exactly_once() {
@@ -597,6 +612,111 @@ mod loom_tests {
                 a_ok || b_ok,
                 "a completion is recorded iff some shutdown admission succeeded (a_ok={a_ok}, \
                  b_ok={b_ok}, completions={completions})"
+            );
+        });
+    }
+
+    /// Two cycles back to back (`done` -> `start_dispatching` again ->
+    /// second shutdown -> `done`). Loom's default `max_threads=5`
+    /// counts every spawned thread in the model, so two fresh racing
+    /// pairs (6 spawns + main) would exceed it; instead the same two
+    /// threads (racing joiner, completer) serve both cycles, gated by
+    /// loom mpsc channels, and main performs one guaranteed admission
+    /// per cycle before releasing them. Each cycle must record
+    /// exactly one completion: `completions == 2`.
+    #[test]
+    fn loom_restart_second_cycle_is_exactly_once() {
+        loom::model(|| {
+            let token = ShutdownToken::new();
+
+            let (joiner_tx, joiner_rx) = loom::sync::mpsc::channel::<()>();
+            let (completer_tx, completer_rx) = loom::sync::mpsc::channel::<()>();
+            let (done_tx, done_rx) = loom::sync::mpsc::channel::<()>();
+
+            // Racing joiner: one join attempt per cycle.
+            let joiner = {
+                let token = token.clone();
+                loom::thread::spawn(move || {
+                    for _ in 0..2 {
+                        joiner_rx.recv().unwrap();
+                        let _ = token.shutdown().is_ok();
+                    }
+                })
+            };
+            // Completer: one `done()` per cycle, then signals main.
+            let completer = {
+                let token = token.clone();
+                loom::thread::spawn(move || {
+                    for _ in 0..2 {
+                        completer_rx.recv().unwrap();
+                        token.done();
+                        done_tx.send(()).unwrap();
+                    }
+                })
+            };
+
+            for cycle in 1..=2_u64 {
+                token.start_dispatching();
+                // Guaranteed admission for this cycle: the completer is
+                // still gated, so this cannot lose the race.
+                assert!(token.shutdown().is_ok(), "cycle {cycle}: first admission must succeed");
+                joiner_tx.send(()).unwrap();
+                completer_tx.send(()).unwrap();
+                done_rx.recv().unwrap();
+
+                assert_eq!(
+                    token.dispatcher_state.completions(),
+                    cycle,
+                    "exactly one completion per cycle after cycle {cycle}"
+                );
+                assert_eq!(
+                    token.dispatcher_state.lifecycle.lock().expect("not poisoned").phase,
+                    Phase::Idle,
+                    "cycle {cycle} must end idle"
+                );
+            }
+
+            joiner.join().unwrap();
+            completer.join().unwrap();
+        });
+    }
+
+    /// `cancelled()` racing a shutdown admission: the completion is
+    /// recorded iff the admission transitioned to `ShuttingDown`
+    /// first; either way the token ends terminally `Cancelled`,
+    /// rejects further shutdowns, and a second `cancelled()` is a
+    /// no-op.
+    #[test]
+    fn loom_cancelled_race_is_exactly_once() {
+        loom::model(|| {
+            let token = ShutdownToken::new();
+            token.start_dispatching();
+
+            let t = token.clone();
+            let admission = loom::thread::spawn(move || t.shutdown().is_ok());
+            let t = token.clone();
+            let canceller = loom::thread::spawn(move || t.cancelled());
+            let a_ok = admission.join().unwrap();
+            canceller.join().unwrap();
+
+            let completions = token.dispatcher_state.completions();
+            assert_eq!(
+                completions == 1,
+                a_ok,
+                "cancelled() from ShuttingDown records the completion, from Running it does not \
+                 (a_ok={a_ok}, completions={completions})"
+            );
+            assert_eq!(
+                token.dispatcher_state.lifecycle.lock().expect("not poisoned").phase,
+                Phase::Cancelled
+            );
+            assert!(token.shutdown().is_err(), "a cancelled token rejects shutdown");
+
+            token.cancelled();
+            assert_eq!(
+                token.dispatcher_state.completions(),
+                completions,
+                "second cancelled() is a no-op"
             );
         });
     }

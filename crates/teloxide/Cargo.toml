@@ -166,8 +166,9 @@ tokio = { version = "1.39", features = ["fs", "rt-multi-thread"] }
 tokio = { version = "1.39", features = ["fs", "rt"] }
 
 [dev-dependencies]
-# Loom pilot (#379): test-only modeled mutex; gate is
-# `cfg(all(test, feature = "loom"))`, so production builds never link it.
+# Loom pilot (#379): test-only modeled mutex; gate is the custom cfg
+# `teloxide_loom_pilot` (see shutdown_token.rs), so production builds
+# never link it.
 loom = "0.7"
 # Serializer/sqlx crates moved to teloxide-storage; tests still use them directly.
 serde_cbor = "0.11"

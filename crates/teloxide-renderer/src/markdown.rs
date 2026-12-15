@@ -151,6 +151,16 @@ pub(super) fn write_escaped_text_char(ch: char, buf: &mut String) {
     buf.push(ch);
 }
 
+/// Char writer for code/pre spans (audit B8-D32): Telegram MarkdownV2
+/// escapes only `` ` `` and `\` inside code, everything else verbatim.
+#[inline]
+pub(super) fn write_escaped_code_char(ch: char, buf: &mut String) {
+    if matches!(ch, '`' | '\\') {
+        buf.push('\\');
+    }
+    buf.push(ch);
+}
+
 /// Escapes closing parentheses and backslashes in a MarkdownV2 link
 /// destination. Backticks are also escaped to preserve the existing output
 /// convention.
@@ -185,13 +195,11 @@ fn append_escaped_link_url(output: &mut String, url: &str) {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn escape_code(s: &str) -> String {
-    s.chars().fold(String::with_capacity(s.len()), |mut s, c| {
-        if ['`', '\\'].contains(&c) {
-            s.push('\\');
-        }
-        s.push(c);
-        s
-    })
+    let mut output = String::with_capacity(s.len());
+    for c in s.chars() {
+        write_escaped_code_char(c, &mut output);
+    }
+    output
 }
 
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \

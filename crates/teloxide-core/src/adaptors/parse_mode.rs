@@ -473,7 +473,16 @@ impl_visit_parse_modes! {
     CopyMessage => [parse_mode => caption_entities],
     PostStory => [parse_mode => caption_entities],
     EditStory => [parse_mode => caption_entities],
-    SendPoll => [explanation_parse_mode => explanation_entities],
+    // `question_parse_mode` is deliberately not visited: the Bot API
+    // restricts poll-question parsing to custom-emoji entities, so an
+    // arbitrary adaptor default (HTML, MarkdownV2, ...) could produce
+    // entities Telegram rejects for the question. `description` and
+    // `explanation` have no such restriction and are visited independently,
+    // mirroring the per-field checklist handling below.
+    SendPoll => [
+        explanation_parse_mode => explanation_entities,
+        description_parse_mode => description_entities
+    ],
 }
 
 impl VisitParseModes for AnswerInlineQuery {
@@ -642,4 +651,45 @@ fn visit_parse_modes_in_input_media(
     };
 
     visit_if_default_needed(mode, has_explicit_entities, visitor);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn poll() -> SendPoll {
+        let mut poll = SendPoll::new(
+            ChatId(1),
+            "question?",
+            [InputPollOption::new("a"), InputPollOption::new("b")],
+        );
+        poll.description = Some("description".to_owned());
+        poll.explanation = Some("explanation".to_owned());
+        poll
+    }
+
+    #[test]
+    fn send_poll_description_gets_default_but_question_is_left_alone() {
+        let mut poll = poll();
+        poll.visit_parse_modes(|mode| *mode = Some(ParseMode::Html));
+
+        assert_eq!(poll.description_parse_mode, Some(ParseMode::Html));
+        assert_eq!(poll.explanation_parse_mode, Some(ParseMode::Html));
+        // Deliberately skipped: question parsing is custom-emoji-only.
+        assert_eq!(poll.question_parse_mode, None);
+    }
+
+    #[test]
+    fn send_poll_explicit_description_entities_or_mode_win_over_default() {
+        let mut with_entities = poll();
+        with_entities.description_entities = Some(Vec::new());
+        with_entities.visit_parse_modes(|mode| *mode = Some(ParseMode::Html));
+        assert_eq!(with_entities.description_parse_mode, None);
+        assert_eq!(with_entities.explanation_parse_mode, Some(ParseMode::Html));
+
+        let mut with_mode = poll();
+        with_mode.description_parse_mode = Some(ParseMode::MarkdownV2);
+        with_mode.visit_parse_modes(|mode| *mode = Some(ParseMode::Html));
+        assert_eq!(with_mode.description_parse_mode, Some(ParseMode::MarkdownV2));
+    }
 }

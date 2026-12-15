@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `PollType` preserves unknown incoming tags. Exhaustive matches
+  need an `Unknown(_)` arm; old RON identifiers require migration to strings.
+
 - [**BC**] `EncryptedPassportElement` now dispatches on the wire `type`
   discriminator (13 element types) instead of untagged structural
   matching, and serialization emits `type`. The temporary-registration
@@ -216,6 +219,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `MIGRATION_GUIDE.md`.
 
 ### Fixed
+
+- Apply the default parse mode to poll descriptions independently of
+  explanations, without injecting a default into poll questions.
+- In MarkdownV2 code spans and fenced blocks, escape only backticks and
+  backslashes.
 
 - Multipart attachment traversal skips server-stored file IDs and URLs before
   cloning or moving them. Public full file traversal still visits all files.

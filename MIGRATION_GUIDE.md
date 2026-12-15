@@ -10,6 +10,15 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — forward-compatible poll types (BC-021-15)
+
+Add an explicit `PollType::Unknown(tag)` arm to exhaustive matches. A new
+incoming Telegram tag is kept verbatim. Keep using `Quiz` or `Regular`
+when constructing an outgoing poll; do not replay arbitrary incoming tags.
+JSON keeps the same representation for known tags. Legacy RON values
+written as `quiz` or `regular` need migration to `"quiz"` or `"regular"`
+at the poll-type field before loading.
+
 ### teloxide-core — administrator direct-message permission
 
 `Administrator.can_manage_direct_messages` is now `Option<bool>`, matching

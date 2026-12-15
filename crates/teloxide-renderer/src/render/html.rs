@@ -16,6 +16,8 @@ pub static HTML: TagWriter = TagWriter {
     custom_emoji: ComplexTag::new("<tg-emoji emoji-id=\"", "\">", "</tg-emoji>"),
     write_tag_fn: write_tag,
     write_char_fn: crate::html::write_escaped_text_char,
+    // HTML text escaping is context-free (&<> everywhere, code included).
+    write_code_char_fn: crate::html::write_escaped_text_char,
     escape_text_fn: crate::html::escape,
 };
 

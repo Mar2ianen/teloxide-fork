@@ -349,7 +349,7 @@ rich_wire_struct! {
         pub parse_mode: Option<ParseMode> => Option<ParseMode> => rich_identity;
         pub caption_entities: Option<Vec<MessageEntity>> => Option<Vec<MessageEntity>>
             => rich_identity;
-        pub duration: Option<u16> => Option<u16> => rich_identity;
+        pub duration: Option<u32> => Option<u32> => rich_identity;
     }
 }
 
@@ -373,7 +373,7 @@ impl InputMediaVoiceNote {
         self
     }
 
-    pub const fn duration(mut self, duration: u16) -> Self {
+    pub const fn duration(mut self, duration: u32) -> Self {
         self.duration = Some(duration);
         self
     }

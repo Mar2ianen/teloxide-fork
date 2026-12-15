@@ -10,6 +10,20 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### teloxide-core — request media dimensions and durations
+
+The affected fields and builder setters now use `u32` rather than `u16`.
+For a typed `u16`, replace `video.width(old_width)` with
+`video.width(u32::from(old_width))`. For fields, use
+`video.width = old_optional_width.map(u32::from)`.
+
+This applies to width, height and duration on `InputMediaVideo` and
+`InputMediaAnimation`, duration on `InputMediaAudio` and
+`InputMediaVoiceNote`, and width and height on `InputPaidMediaVideo`.
+Paid video duration remains `Seconds`. Values in the old range still
+serialize as the same integers. Widening the Rust type does not promise
+Telegram accepts every dimension or duration.
+
 ### teloxide-core — webhook update tags are response-specific
 
 `WebhookInfo.allowed_updates` now holds `Option<Vec<ReportedUpdate>>`.

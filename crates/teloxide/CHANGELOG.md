@@ -53,6 +53,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
+  `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and
+  `InputMediaVoiceNote` now use `u32` instead of `u16`. Convert typed
+  `u16` values with `u32::from`. Existing absent fields stay absent;
+  `InputPaidMediaVideo::duration` remains `Seconds`.
+
 - [**BC**] Drafter rejects active timer settings whose deadlines cannot be
   represented, with `DraftConfigError::UnrepresentableDeadline`. Valid
   durations have no fixed 24-hour limit. Very large preview retry delays no

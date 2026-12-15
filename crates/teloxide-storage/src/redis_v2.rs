@@ -571,5 +571,4 @@ mod tests {
         assert!(storage.release(&second).await.unwrap());
         assert!(storage.release(&second).await.unwrap());
     }
-
 }

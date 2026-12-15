@@ -37,9 +37,9 @@ impl fmt::Display for Error {
             Self::UnsupportedShape(shape) => {
                 write!(f, "unsupported payload shape for multipart serialization: {shape}")
             }
-            Self::UnsupportedAttachmentSource => {
-                f.write_str("the WebAssembly Fetch transport requires InputFile::memory for uploads")
-            }
+            Self::UnsupportedAttachmentSource => f.write_str(
+                "the WebAssembly Fetch transport requires InputFile::memory for uploads",
+            ),
             Self::TopLevelNotStruct => write!(f, "Multipart supports only structs at top level"),
             Self::Fmt(inner) => write!(f, "Formatting error: {inner}"),
             Self::Io(inner) => write!(f, "Io error: {inner}"),
@@ -87,7 +87,9 @@ mod tests {
     fn unsupported_attachment_is_classified_without_changing_io_kind() {
         let error = RequestError::from(Error::UnsupportedAttachmentSource);
         assert!(error.is_multipart_serialization_error());
-        assert!(matches!(error, RequestError::Io(io) if io.kind() == std::io::ErrorKind::Unsupported));
+        assert!(
+            matches!(error, RequestError::Io(io) if io.kind() == std::io::ErrorKind::Unsupported)
+        );
     }
 
     #[test]

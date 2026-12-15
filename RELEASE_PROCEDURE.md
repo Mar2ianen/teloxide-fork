@@ -88,7 +88,7 @@ the candidate from the immutable Git tag and document its exact revision.
 ## Teloxide builds pinned to the dptree fork
 
 A GitHub source distribution can pin
-[dptree 0.6.0-rc.2](https://github.com/Telorite/dptree/releases/tag/v0.6.0-rc.2)
+[dptree 0.6.0](https://github.com/Telorite/dptree/releases/tag/v0.6.0)
 by full Git revision. The fork is Git-only (`publish = false`) and
 there is no matching registry package. A versionless Git dependency
 blocks creation of a registry-publishable Teloxide crate; a successful

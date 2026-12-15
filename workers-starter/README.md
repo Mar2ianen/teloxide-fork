@@ -47,15 +47,21 @@ quota-limited `/tmp` on this machine (workerd SQLite persistence
 fails there); the probe asserts: wrong webhook secret -> 401, missing
 webhook secret -> 503, batch body -> 400, unknown path -> 404, first
 delivery dispatches exactly one `sendMessage`, redelivery is
-acknowledged as duplicate, and the receipt still deduplicates after a
-workerd restart.
+acknowledged as duplicate, two concurrent identical deliveries
+dispatch exactly once, a dispatch failure after the receipt is
+claimed (failing `sendMessage`) returns 502 and its redelivery reads
+as duplicate with no second send, and the receipt still deduplicates
+after a workerd restart.
 
 ## Configure and deploy
 
 ```sh
-wrangler secret put TELEGRAM_BOT_TOKEN
-wrangler secret put WEBHOOK_SECRET
-wrangler deploy
+cd workers-starter        # wrangler reads wrangler.toml from here, not the repo root
+npx wrangler deploy --dry-run   # optional bundle check (no login needed)
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put WEBHOOK_SECRET
+npx wrangler deploy
+cd ..
 curl "https://api.telegram.org/bot<TOKEN>/setWebhook" \
   -d "url=https://<your-worker>.workers.dev/webhook" \
   -d "secret_token=<WEBHOOK_SECRET>"
@@ -80,7 +86,12 @@ before the Worker version that references the binding.
 - Receipts are claimed before dispatch: if dispatch fails after a
   receipt is claimed, the starter returns 502 and Telegram retries
   read as duplicates. Surface failures via logs/Queues in production
-  rather than re-dispatching blindly.
+  rather than re-dispatching blindly. The DO receipt response is
+  typed (`ReceiptResponse { duplicate: bool }`,
+  `deny_unknown_fields`): shape violations return 502 before dispatch,
+  but if the DO already inserted the receipt, the update is still
+  consumed (the 502 signals that loss) — the protocol relies on this
+  starter's own DO code returning exactly `{"duplicate": bool}`.
 - Receipts are never pruned by the starter: every accepted
   `update_id` stays as a row in the single global `ReceiptStore`
   Durable Object (a single hot object for all traffic). A production

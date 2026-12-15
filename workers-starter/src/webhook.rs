@@ -125,6 +125,15 @@ fn env_secret(env: &Env, name: &str) -> Option<String> {
     env.var(name).ok().map(|value| value.to_string()).filter(|value| !value.is_empty())
 }
 
+/// Typed Durable Object receipt response. `deny_unknown_fields` makes
+/// shape violations (missing field, wrong type, unknown field,
+/// non-JSON) fail parsing instead of being silently coerced.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ReceiptResponse {
+    duplicate: bool,
+}
+
 pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
     // Fail-closed: an unset/empty WEBHOOK_SECRET rejects every delivery
     // before the body is read or a receipt is claimed. Register the same
@@ -192,13 +201,21 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
     if receipt.status_code() != 200 {
         return Response::error("receipt store unavailable", 503);
     }
-    // The receipt is already claimed at this point; a malformed DO
-    // response must surface as a dispatch-style 502, not a framework 500.
-    let receipt_json: serde_json::Value = match receipt.json().await {
+    // The receipt is already claimed at this point (the DO inserted it
+    // before responding); a malformed DO response must surface as a
+    // dispatch-style 502 explicitly BEFORE dispatch, not a framework
+    // 500 and never a dispatch. Residual at-most-once semantics: a
+    // malformed DO response after the claim means the DO has already
+    // consumed this update — the 502 is the log/signal of that loss,
+    // and Telegram retries will read as duplicates. This acceptance
+    // protocol relies on our own DO code returning exactly
+    // `{"duplicate": bool}` (see `ReceiptResponse`); there is no
+    // rollback of the claimed receipt.
+    let receipt_response: ReceiptResponse = match receipt.json::<ReceiptResponse>().await {
         Ok(value) => value,
         Err(_) => return Response::error("dispatch failed", 502),
     };
-    if receipt_json["duplicate"] == true {
+    if receipt_response.duplicate {
         return Response::from_json(&serde_json::json!({ "duplicate": true }));
     }
 

@@ -159,6 +159,19 @@ finite Dispatcher listener per request, Bot reply via host Fetch.
 A dispatch failure after the receipt is claimed returns 502, and
 retries then read as duplicates.
 
+The receipt response is typed (`ReceiptResponse { duplicate: bool }`
+with `deny_unknown_fields`): a shape violation (missing field, wrong
+type, unknown field, non-JSON) returns 502 explicitly before any
+dispatch. Residual at-most-once semantics are unchanged: the Durable
+Object inserts the receipt before responding, so a malformed DO
+response after the claim still consumes the update — the 502 is the
+signal of that loss and retries read as duplicates. This acceptance
+protocol relies on the starter's own DO code returning exactly
+`{"duplicate": bool}`. The starter probe covers both loss shapes:
+concurrent identical deliveries dispatch exactly once, and a failing
+`sendMessage` after the claim yields 502 with one attempt, after
+which redelivery reads as `duplicate: true` with no second send.
+
 Receipts are never pruned by the starter: every accepted `update_id`
 stays as a row in the single global `ReceiptStore` Durable Object (one
 hot object for all traffic). Production deployments need a
@@ -175,10 +188,20 @@ mkdir -p workers-starter/target/tmp
 MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio \
   TMPDIR=$PWD/workers-starter/target/tmp \
   node workers-starter/probe-starter.cjs workers-starter/build/index.js
-wrangler secret put TELEGRAM_BOT_TOKEN
-wrangler secret put WEBHOOK_SECRET
-wrangler deploy
+cd workers-starter        # wrangler reads wrangler.toml from here, not the repo root
+npx wrangler deploy --dry-run   # optional: bundle check without deploying (no login needed)
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put WEBHOOK_SECRET
+npx wrangler deploy
+cd ..
 ```
+
+(`wrangler secret put` / `wrangler deploy` need `npx wrangler login`
+or `CLOUDFLARE_API_TOKEN`; `--dry-run` does not. The dry-run was run
+for this revision: Total Upload 3507.18 KiB / gzip 1035.85 KiB
+(wrangler 4.173.1). Starter WASM alone: 3,420,676 bytes raw /
+1,023,589 gzip — compare the #759 experiment baseline of 3,493,405 /
+1,064,461 in `experiments/cloudflare-tokio/README.md`.)
 
 Register the webhook with the same secret and verify delivery:
 

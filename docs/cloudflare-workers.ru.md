@@ -157,6 +157,19 @@ receipt), конечный Dispatcher listener на запрос, Bot-ответ
 host Fetch. Ошибка диспатча после claim-а receipt возвращает 502, а
 повторы тогда читаются как дубликаты.
 
+Ответ receipt типизирован (`ReceiptResponse { duplicate: bool }` с
+`deny_unknown_fields`): нарушение формы (нет поля, неверный тип,
+лишнее поле, не-JSON) возвращает 502 явно, до любого диспатча.
+Остаточная at-most-once семантика не меняется: Durable Object
+вставляет receipt до ответа, поэтому битый ответ DO после claim-а
+всё равно потребляет апдейт — 502 и есть сигнал этой потери, а
+повторы читаются как дубликаты. Этот протокол acceptance опирается
+на собственный DO-код starter-а, возвращающий ровно
+`{"duplicate": bool}`. Проба starter-а покрывает обе формы потери:
+конкурентные одинаковые доставки диспатчатся ровно один раз, а
+падающий `sendMessage` после claim-а даёт 502 с одной попыткой,
+после чего повтор читается как `duplicate: true` без второй отправки.
+
 Receipt-ы starter-ом не чистятся никогда: каждый принятый `update_id`
 остаётся строкой в единственном глобальном Durable Object
 `ReceiptStore` (один горячий объект на весь трафик). Production-
@@ -174,10 +187,20 @@ mkdir -p workers-starter/target/tmp
 MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio \
   TMPDIR=$PWD/workers-starter/target/tmp \
   node workers-starter/probe-starter.cjs workers-starter/build/index.js
-wrangler secret put TELEGRAM_BOT_TOKEN
-wrangler secret put WEBHOOK_SECRET
-wrangler deploy
+cd workers-starter        # wrangler читает wrangler.toml отсюда, а не из корня репозитория
+npx wrangler deploy --dry-run   # опционально: проверка бандла без деплоя (логин не нужен)
+npx wrangler secret put TELEGRAM_BOT_TOKEN
+npx wrangler secret put WEBHOOK_SECRET
+npx wrangler deploy
+cd ..
 ```
+
+(`wrangler secret put` / `wrangler deploy` требуют `npx wrangler login`
+или `CLOUDFLARE_API_TOKEN`; `--dry-run` — нет. Dry-run для этой
+ревизии выполнен: Total Upload 3507.18 KiB / gzip 1035.85 KiB
+(wrangler 4.173.1). Только WASM starter-а: 3 420 676 байт raw /
+1 023 589 gzip — сравните с бейзлайном эксперимента #759
+3 493 405 / 1 064 461 в `experiments/cloudflare-tokio/README.md`.)
 
 Регистрация вебхука с тем же секретом и проверка доставки:
 

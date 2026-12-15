@@ -15,8 +15,13 @@ fn type_summary(ty: &Type) -> serde_json::Value {
             min_len,
             max_len,
             one_of,
+            const_value,
         } => {
-            json!({"kind":"string", "default":default, "min_len":min_len, "max_len":max_len, "one_of":one_of})
+            let mut value = json!({"kind":"string", "default":default, "min_len":min_len, "max_len":max_len, "one_of":one_of});
+            if let Some(c) = const_value {
+                value["const"] = json!(c);
+            }
+            value
         }
         Type::Bool { default } => json!({"kind":"bool", "default":default}),
         Type::Float => json!({"kind":"float"}),
@@ -35,22 +40,26 @@ fn parsed_summary(parsed: &Parsed) -> serde_json::Value {
         let args: Vec<_> = match &method.args {
             MethodArgs::No => vec![],
             MethodArgs::Yes(args) | MethodArgs::WithMultipart(args) => args.iter().map(|arg| json!({
-                "name":arg.name, "type":type_summary(&arg.kind), "required":arg.required, "description":arg.description
+                "name":arg.name, "type":type_summary(&arg.kind), "required":arg.required, "description":arg.description, "description_md":arg.description_md,
+                "links":arg.links.iter().map(|(text, href)| json!({"text":text, "href":href})).collect::<Vec<_>>()
             })).collect(),
         };
-        json!({"name":method.name, "docs_link":method.docs_link, "return_type":type_summary(&method.return_type), "description":method.description, "args":args, "hasMultipart":has_multipart})
+        json!({"name":method.name, "docs_link":method.docs_link, "return_type":type_summary(&method.return_type), "description":method.description, "description_md":method.description_md,
+            "links":method.description_links.iter().map(|(text, href)| json!({"text":text, "href":href})).collect::<Vec<_>>(), "args":args, "hasMultipart":has_multipart})
     }).collect::<Vec<_>>();
     let objects = parsed.objects.iter().map(|object| {
         let data = match &object.data {
             ObjectData::Fields(fields) => json!({"kind":"fields", "fields":fields.iter().map(|field| json!({
-                "name":field.name, "type":type_summary(&field.kind), "required":field.required, "description":field.description
+                "name":field.name, "type":type_summary(&field.kind), "required":field.required, "description":field.description, "description_md":field.description_md,
+                "links":field.links.iter().map(|(text, href)| json!({"text":text, "href":href})).collect::<Vec<_>>()
             })).collect::<Vec<_>>() }),
             ObjectData::Elements(items) => json!({"kind":"elements", "items":items.iter().map(type_summary).collect::<Vec<_>>() }),
             ObjectData::Unknown => json!({"kind":"unknown"}),
         };
-        json!({"name":object.name, "docs_link":object.docs_link, "description":object.description, "data":data})
+        json!({"name":object.name, "docs_link":object.docs_link, "description":object.description, "description_md":object.description_md,
+            "links":object.description_links.iter().map(|(text, href)| json!({"text":text, "href":href})).collect::<Vec<_>>(), "string_alternative":tba_parser::semantics::string_alternative(object), "data":data})
     }).collect::<Vec<_>>();
-    json!({"version":parsed.version.to_string(), "recent_changes":parsed.recent_changes.to_string(), "methods":methods, "objects":objects})
+    json!({"version":parsed.version.to_string(), "recent_changes":parsed.recent_changes.to_string(), "methods":methods, "objects":objects, "diagnostics":parsed.diagnostics.iter().map(|d| json!({"kind":d.kind, "field":d.field, "owner":d.owner, "message":d.message})).collect::<Vec<_>>()})
 }
 
 fn main() -> anyhow::Result<()> {

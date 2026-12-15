@@ -79,6 +79,15 @@ impl Html {
 }
 
 fn append_children(handle: &Handle, dest: &mut NodeMut<'_, Node>) {
+    append_children_depth(handle, dest, 0);
+}
+
+fn append_children_depth(handle: &Handle, dest: &mut NodeMut<'_, Node>, depth: usize) {
+    // Bounded recursion: crafted deeply-nested HTML truncates
+    // instead of overflowing the stack (I1).
+    if depth >= 256 {
+        return;
+    }
     // Text nodes separated only by non-element nodes (comments, PIs,
     // doctype) are one logical text run: HTML comments do not change
     // textContent, so they must not split words for downstream parsers.
@@ -93,7 +102,7 @@ fn append_children(handle: &Handle, dest: &mut NodeMut<'_, Node>) {
                     attrs: attrs.borrow().clone(),
                 });
                 let mut dest_child = dest.append(node);
-                append_children(child, &mut dest_child);
+                append_children_depth(child, &mut dest_child, depth + 1);
                 last_was_text = false;
             }
             NodeData::Text { contents } => {

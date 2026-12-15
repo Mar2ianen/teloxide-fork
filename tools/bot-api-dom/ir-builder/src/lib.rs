@@ -18,8 +18,7 @@ pub mod mirror;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use tba_parser::semantics::field_rules;
-use tba_parser::{Argument, Field, MethodArgs, ObjectData, Parsed, Type};
+use tba_parser::{semantics::field_rules, Argument, Field, MethodArgs, ObjectData, Parsed, Type};
 
 /// SHA-256 of the unpacked frozen Bot API 10.5 HTML
 /// (`docs/bot-api-10.5/source.json` in teloxide-fork).
@@ -28,7 +27,7 @@ pub const PINNED_HTML_SHA256: &str =
 
 /// tba-schema branch/commit carrying the pinned provider snapshot.
 pub const PROVIDER_REF: &str =
-    "Mar2ianen/tba-schema research/dom-provider-10-5@be70b7bcd4503dec8718676035e8ffa4743954d2";
+    "Mar2ianen/tba-schema feat/cpp-provider@a1e776c1953def6c9c133ea3cc270a2699b8a252";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Diagnostic {
@@ -73,17 +72,23 @@ fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagn
             "max": max,
             "one_of": one_of,
         })),
-        Type::String { default, min_len, max_len, one_of } => Ok(json!({
+        Type::String { default, min_len, max_len, one_of, const_value } => Ok(json!({
             "kind": "string",
             "default": default,
             "min_len": min_len,
             "max_len": max_len,
             "one_of": one_of,
+            "const": const_value,
         })),
         Type::Bool { default } => {
             // At top level the provider merges a prose default with the
-            // `True`-cell marker. If prose also claims a default, the two
-            // documented facts collide in one field: fail closed.
+            // `True`-cell marker into the same `default` slot. The
+            // synced provider now extracts prose defaults itself
+            // (`apply_facts_to_type`), so a present prose claim in the
+            // description explains a `Some` value: equal marker and
+            // prose signals are a prose default, not a literal.
+            // Only a `Some(true)` with no prose claim is a `True`
+            // type cell. Mismatched signals still fail closed.
             let prose_default =
                 if top_level { description_mentions_default(description) } else { None };
             match (*default, prose_default) {
@@ -92,6 +97,9 @@ fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagn
                 // always the provider's prose-default extraction.
                 (Some(false), None) | (Some(false), Some(false)) => {
                     Ok(json!({"kind": "bool", "default": false}))
+                }
+                (Some(value), Some(prose)) if value == prose => {
+                    Ok(json!({"kind": "bool", "default": value}))
                 }
                 (Some(value), Some(prose)) => Err(Diagnostic::new(
                     "E_BOOL_AMBIGUOUS",
@@ -375,6 +383,39 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
                     "E_RANGE_INVERTED",
                     path,
                     format!("string min_len {min_len} exceeds max_len {max_len}"),
+                ));
+            }
+        }
+        // `const` is a literal definition, not a default: it must not
+        // contradict a default, fall outside the enum set, or be
+        // outside the length bounds under every candidate unit
+        // (scalars above max_len, or bytes below min_len).
+        if let Some(c) = map.get("const").and_then(Value::as_str) {
+            if let Some(d) = map.get("default").and_then(Value::as_str) {
+                if d != c {
+                    errors.push(Diagnostic::new(
+                        "E_STRING_CONST_CONFLICT",
+                        path,
+                        format!("string const {c:?} contradicts default {d:?}"),
+                    ));
+                }
+            }
+            if let Some(one_of) = map.get("one_of").and_then(Value::as_array) {
+                if !one_of.is_empty() && !one_of.iter().any(|v| v.as_str() == Some(c)) {
+                    errors.push(Diagnostic::new(
+                        "E_STRING_CONST_NOT_IN_ENUM",
+                        path,
+                        format!("string const {c:?} is not in one_of set"),
+                    ));
+                }
+            }
+            let scalars = c.chars().count() as u64;
+            let bytes = c.len() as u64;
+            if max_len.is_some_and(|hi| scalars > hi) || min_len.is_some_and(|lo| bytes < lo) {
+                errors.push(Diagnostic::new(
+                    "E_STRING_CONST_OUT_OF_RANGE",
+                    path,
+                    format!("string const {c:?} outside length bounds"),
                 ));
             }
         }
@@ -671,7 +712,10 @@ pub fn lowering_checks(
             warnings.push(Diagnostic::new(
                 "W_RUST_LITERAL_GAP",
                 String::new(),
-                format!("{gap}: IR constrains the field to literal true, Rust accepts any bool (known #250 debt)"),
+                format!(
+                    "{gap}: IR constrains the field to literal true, Rust accepts any bool (known \
+                     #250 debt)"
+                ),
             ));
         }
     }

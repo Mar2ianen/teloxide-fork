@@ -99,7 +99,8 @@ fn main() {
             let objects = ir1["objects"].as_array().map(Vec::len).unwrap_or(0);
             let methods = ir1["methods"].as_array().map(Vec::len).unwrap_or(0);
             println!(
-                "DOM IR check passed: {objects} objects, {methods} methods, {} unsupported-form warnings",
+                "DOM IR check passed: {objects} objects, {methods} methods, {} unsupported-form \
+                 warnings",
                 warnings.len()
             );
         }
@@ -115,10 +116,9 @@ fn main() {
         }
         _ => {
             eprintln!(
-                "usage:\n  tba-dom-ir emit <pinned.html> <out.json>\n  \
-                 tba-dom-ir check <pinned.html> <expected-ir.json> [teloxide-root]\n  \
-                 tba-dom-ir drift <pinned.html> <teloxide-root> <tool-dir>\n  \
-"
+                "usage:\n  tba-dom-ir emit <pinned.html> <out.json>\n  tba-dom-ir check \
+                 <pinned.html> <expected-ir.json> [teloxide-root]\n  tba-dom-ir drift \
+                 <pinned.html> <teloxide-root> <tool-dir>\n  "
             );
             std::process::exit(2);
         }

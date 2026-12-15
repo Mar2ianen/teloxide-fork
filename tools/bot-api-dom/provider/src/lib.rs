@@ -1,6 +1,7 @@
 #[macro_use]
 extern crate ego_tree;
 
+pub mod custom2;
 mod dom;
 mod extractor;
 mod parser;
@@ -8,7 +9,8 @@ mod util;
 
 pub use extractor::ExtractorError;
 pub use parser::{
-    Argument, Field, Method, MethodArgs, Object, ObjectData, ParseError, Parsed, Type,
+    Argument, Field, Method, MethodArgs, Object, ObjectData, ParseError, Parsed, SemanticDiagnostic,
+    Type,
 };
 
 pub const CORE_TELEGRAM_URL: &str = "https://core.telegram.org";

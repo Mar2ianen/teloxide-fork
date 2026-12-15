@@ -3,10 +3,21 @@ use chrono::Datelike;
 use serde::Serialize;
 
 pub fn generate(parsed: Parsed) -> Schema {
+    let diagnostics = parsed
+        .diagnostics
+        .iter()
+        .map(|d| DiagnosticOut {
+            kind: d.kind.to_string(),
+            field: d.field.clone(),
+            owner: d.owner.clone(),
+            message: d.message.clone(),
+        })
+        .collect();
     let methods = parsed.methods.into_iter().map(Method::from).collect();
     let objects = parsed.objects.into_iter().map(Object::from).collect();
 
     Schema {
+        diagnostics,
         version: Version {
             major: parsed.version.major,
             minor: parsed.version.minor,
@@ -24,6 +35,7 @@ pub fn generate(parsed: Parsed) -> Schema {
 
 #[derive(Serialize)]
 pub struct Schema {
+    diagnostics: Vec<DiagnosticOut>,
     version: Version,
     recent_changes: Date,
     methods: Vec<Method>,
@@ -65,6 +77,8 @@ enum Kind {
         #[serde(skip_serializing_if = "Option::is_none")]
         max_len: Option<u64>,
         enumeration: Vec<String>,
+        #[serde(rename = "const", skip_serializing_if = "Option::is_none")]
+        const_value: Option<String>,
     },
     Bool {
         #[serde(skip_serializing_if = "Option::is_none")]
@@ -107,11 +121,13 @@ impl From<crate::Type> for KindWrapper {
                 min_len,
                 max_len,
                 one_of,
+                const_value,
             } => Kind::String {
                 default,
                 min_len,
                 max_len,
                 enumeration: one_of,
+                const_value,
             },
             Type::Bool { default } => Kind::Bool { default },
             Type::Float => Kind::Float,
@@ -131,6 +147,8 @@ impl From<crate::Type> for KindWrapper {
 struct Method {
     name: String,
     description: String,
+    description_md: String,
+    links: Vec<(String, String)>,
     arguments: Vec<Argument>,
     maybe_multipart: bool,
     return_type: KindWrapper,
@@ -147,6 +165,8 @@ impl From<crate::Method> for Method {
         Self {
             name: method.name,
             description: method.description,
+            description_md: method.description_md,
+            links: method.description_links,
             arguments: args.into_iter().map(Argument::from).collect(),
             maybe_multipart,
             return_type: KindWrapper::from(method.return_type),
@@ -159,6 +179,8 @@ impl From<crate::Method> for Method {
 struct Argument {
     name: String,
     description: String,
+    description_md: String,
+    links: Vec<(String, String)>,
     required: bool,
     #[serde(rename = "type_info")]
     kind: KindWrapper,
@@ -169,6 +191,8 @@ impl From<crate::Argument> for Argument {
         Self {
             name: arg.name,
             description: arg.description,
+            description_md: arg.description_md,
+            links: arg.links,
             required: arg.required,
             kind: KindWrapper::from(arg.kind),
         }
@@ -179,18 +203,30 @@ impl From<crate::Argument> for Argument {
 struct Object {
     name: String,
     description: String,
+    description_md: String,
+    links: Vec<(String, String)>,
     #[serde(flatten)]
     data: ObjectData,
     documentation_link: String,
+    #[serde(skip_serializing_if = "is_false")]
+    string_alternative: bool,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 impl From<crate::Object> for Object {
     fn from(object: crate::Object) -> Self {
+        let string_alternative = crate::semantics::string_alternative(&object);
         Self {
             name: object.name,
             description: object.description,
+            description_md: object.description_md,
+            links: object.description_links,
             data: ObjectData::from(object.data),
             documentation_link: object.docs_link,
+            string_alternative,
         }
     }
 }
@@ -222,6 +258,8 @@ impl From<crate::ObjectData> for ObjectData {
 struct Property {
     name: String,
     description: String,
+    description_md: String,
+    links: Vec<(String, String)>,
     required: bool,
     #[serde(rename = "type_info")]
     kind: KindWrapper,
@@ -232,8 +270,18 @@ impl From<crate::Field> for Property {
         Self {
             name: field.name,
             description: field.description,
+            description_md: field.description_md,
+            links: field.links,
             required: field.required,
             kind: KindWrapper::from(field.kind),
         }
     }
+}
+
+#[derive(Serialize)]
+pub struct DiagnosticOut {
+    pub kind: String,
+    pub field: String,
+    pub owner: String,
+    pub message: String,
 }

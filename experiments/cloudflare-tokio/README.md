@@ -81,7 +81,7 @@ on both the in-memory backend and its transactions.
 | Plain WASM | Execute Storage V2 and auth/storage logic in Node; not Workers/Tokio networking. |
 | Emscripten + local workerd | Hosted Tokio event loop, cancellable tasks, local futures, timers and channels. |
 | Actual Teloxide | The fixture calls real `Bot::get_me`, exercises a bounded webhook batch through the existing Dispatcher, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
-| SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations and versioned CAS in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes and persistence after restart. No D1, SQLx, public RPC, leases or caller transactions. |
+| SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations, versioned CAS and leases in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes, lease exclusion/renew/release/expiry with strictly increasing fencing across restart, and persistence after restart. Transactions are not implemented on this backend (`transactions: false`). No D1, SQLx or public RPC. |
 | Concurrent network I/O | Controlled Fetch response barrier plus three actual parallel Tokio TCP connections to a loopback HTTP server. |
 | Live network | Optional external TCP and HTTPS checks. No deployed Worker, real bot token or live Telegram calls are part of the test. |
 
@@ -102,7 +102,7 @@ script asserts it; existing probes are untouched.
 | `GET /probe/components/axum-rmcp` | Axum adapter `router` dispatched via tower `oneshot`: unknown route 404, discovery 200 with issuer, `/authorize` without identity extension 401. RMCP: real `StreamableHttpService` behind `BearerAuthLayer` — tokenless JSON-RPC `initialize` rejected 401, with a minted bearer token the initialize handshake returns 200 (`protocolVersion 2025-03-26`, serverInfo `rmcp 3.15.0`). The rmcp service requires `Host: localhost` (its default host allowlist) and an `MCP-Protocol-Version` header; both are set by the probe. |
 
 The JSON reports raw/gzip WASM, wall time from initiating local workerd to the
-first response, p50/p95 of 50 dptree fixture HTTP round trips, and (where
+first response, p50/p95/p99 of 50 dptree fixture HTTP round trips, and (where
 available) Linux workerd process RSS and peak RSS. The cold measurement includes
 the local harness, module loading and first request; memory is whole-process,
 not isolate memory. Neither figure is a production Cloudflare benchmark.

@@ -100,9 +100,9 @@ sqlx/redis/turso storage-фичи.
 
 | Бэкенд | CAS | Leases/fencing | Транзакции | Статус на Workers |
 |---|---|---|---|---|
-| `DurableObjectSqliteStorage` (SQLite DO) | да, одним statement | да (персистентный fencing-счётчик, conditional upsert/renew/release одним statement) | да* (буферизованные, replay при коммите; см. примечание) | RUNTIME PASS в workerd-пробах (CAS, leases с истечением/fencing через рестарт, tx commit/rollback); только Emscripten (`cloudflare-sqlite-storage`) |
+| `DurableObjectSqliteStorage` (SQLite DO) | да, одним statement | да (персистентный fencing-счётчик, conditional upsert/renew/release одним statement) | **нет** (`transactions: false`; трейт не реализован) | RUNTIME PASS в workerd-пробах (CAS, leases с истечением/fencing через рестарт); только Emscripten (`cloudflare-sqlite-storage`) |
 
-\* Транзакции буферизованные, не атомарные на уровне движка: workerd `SqlStorage.exec` отклоняет `BEGIN IMMEDIATE`, а `transactionSync` недоступен из `open(SqlStorage)` с текущими биндингами worker-крейта. Операции идут в приватный overlay и replay-ятся при коммите с перепроверкой conditional-исходов; при любом сбое replay уже replay-нутые операции сохраняются (компенсирующего отката нет), в отличие от InMem/SQLite бэкендов. Предпочитайте autocommit conditional-операции (CAS/leases), если не принимаете prefix-семантику; настоящая атомарность — follow-up с `Storage`-handle и raw-мостиком `transactionSync`.
+Транзакции на DO-бэкенде не реализованы: workerd `SqlStorage.exec` отклоняет `BEGIN IMMEDIATE`, а `transactionSync` недоступен из `open(SqlStorage)` с текущими биндингами worker-крейта. Буферизованная эмуляция также не предлагается: неудачный replay при коммите мог бы оставить применённый префикс (нарушение retry-whole-transaction), а транзакционный lease выдавал бы предсказанный fencing-токен до коммита. Используйте autocommit conditional-операции (CAS/leases); настоящая атомарность — follow-up с `Storage`-handle, raw-мостиком `transactionSync` и durable-монотонным fencing через commit/rollback.
 | `InMemKvStorage` | да | `Unsupported` на голом wasm | да (snapshot) | COMPILES; есть native unit-тесты, wasm-рантайм НЕ ПРОВЕРЕН — летуче, leases без монотонных часов неподдерживаемы |
 | `TursoKvStorage` | да | да | да | COMPILES (компиляция проверяется в CI-матрице, только компиляция); нужен локальный файл — **неподдерживаемо в Workers** |
 | SQLite/Postgres (sqlx) | да | да | да | **UNSUPPORTED** (не компилируется: mio/openssl; TCP-драйверов в Workers нет) |
@@ -162,26 +162,29 @@ wasm32-unknown-unknown; DO-адаптера диалогов пока нет —
 
 ## Зависимость dptree
 
-Workspace сейчас пинит реестровый `dptree = "0.5.1"`; эксперимент и
-starter пинят ту же версию, чтобы типы хэндлеров делили одну
-идентичность крейта. Форк 0.6.0 RC (пин PR #140, rev `45d13c2`) не
-имеет рантайм-зависимостей и проверен компиляцией на
-wasm32-unknown-unknown и wasm32-unknown-emscripten в scratch-крейте,
-но PR #140 на этом HEAD не вли́т. Переключение только
-эксперимента/starter на форк создало бы две идентичности крейта
-`dptree`, чьи типы `Handler` не унифицируются с Teloxide, поэтому
-переход должен произойти атомарно с пином самого Teloxide после
-влития #140 с полной пересборкой и перезапуском проб.
+Ни эксперимент, ни starter не зависят от `dptree` напрямую: оба
+используют реэкспорт `teloxide::dptree`, поэтому типы хэндлеров
+всегда разделяют единственную идентичность крейта, которую пинит сам
+Teloxide (нет прямого реестрового пина, который мог бы разойтись во
+вторую несовместимую идентичность). На этом HEAD Teloxide всё ещё
+пинит реестровый `dptree = "0.5.1"`. PR #815 *пинит Teloxide на
+стабильный форк dptree 0.6.0* и всё ещё открыт; форк проверен
+компиляцией на wasm32-unknown-unknown и wasm32-unknown-emscripten в
+scratch-крейте. После влития #815 в интеграционную линию нужно
+обновить только lockfile-ы эксперимента/starter (те же пути
+`teloxide::dptree`, новая разрешённая идентичность) с locked-пересборкой
+и полным перезапуском проб; любое изменение API dptree 0.6 проявится
+там, на пине Teloxide, а не в этих манифестах.
 
 ## Замеры (локальный workerd, это дерево)
 
-- Бандл эксперимента (все пробы связаны): 7 259 756 Б raw /
-  2 224 051 Б gzip; запуск до первого ответа ~243 мс; dispatch
-  fixture round trips (50 сэмплов) p50 1.68 мс / p95 4.29 мс /
-  p99 6.76 мс.
-- Бандл starter-а: 3 420 676 Б raw / 1 023 589 Б gzip
-  (`wrangler deploy --dry-run`: 3507.18 KiB total upload /
-  1035.85 KiB gzip) против раннего baseline #759 — 3 493 405 Б raw /
+- Бандл эксперимента (все пробы связаны): 7 231 924 Б raw /
+  2 222 002 Б gzip; запуск до первого ответа ~248 мс; dispatch
+  fixture round trips (50 сэмплов) p50 1.53 мс / p95 3.88 мс /
+  p99 5.23 мс.
+- Бандл starter-а: 3 420 423 Б raw / 1 022 995 Б gzip
+  (`wrangler deploy --dry-run`: 3506.93 KiB total upload /
+  1035.44 KiB gzip) против раннего baseline #759 — 3 493 405 Б raw /
   1 064 461 Б gzip для fixture-only бандла.
 - Числа — локальные Miniflare/workerd фикстуры на одной машине, не
   продакшн-замеры Cloudflare; RSS всего процесса из проб — не память
@@ -271,8 +274,8 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
    заливайте в R2/KV и ссылайтесь по file id.
 5. Состояние диалогов/сессий переносите в SQLite Durable Object
    (`DurableObjectSqliteStorage`) или свой DO-адаптер; DO leases
-   поддерживаются, DO транзакции буферизованные/неатомарные (см.
-   примечание в таблице хранилищ).
+   поддерживаются, DO транзакции не реализованы
+   (`transactions: false`; см. примечание в таблице хранилищ).
 6. Ожидайте at-least-once доставку от Telegram: дедуплицируйте по
    `update_id` в DO до диспатча (паттерн starter-а, в объёме доставок
    с одним апдейтом — starter отклоняет batch-тела с 400 и проверяет
@@ -306,8 +309,8 @@ Paid снимает дневной лимит запросов и поднима
 
 - TDLib oracle lane типизированных внутренних ссылок и полный
   дифференциал `teloxide-url` ждут интеграции #634.
-- Транзакции DO-хранилища буферизованные/неатомарные (см. примечание
-  в таблице); DO-адаптера диалогов пока нет.
+- Транзакции DO-хранилища не реализованы (см. примечание в
+  таблице); DO-адаптера диалогов пока нет.
 - Wire-бэкенды Drafter и Statistics поверх DO в runtime-пробах не
   упражнялись (scripted backends / in-memory storage); RMCP — только
   handshake-проба, не conformance.

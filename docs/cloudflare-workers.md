@@ -102,9 +102,9 @@ sqlx/redis/turso storage features.
 
 | Backend | CAS | Leases/fencing | Transactions | Workers status |
 |---|---|---|---|---|
-| `DurableObjectSqliteStorage` (SQLite DO) | yes, single-statement | yes (persisted fencing counter, single-statement conditional upsert/renew/release) | yes* (buffered overlay, replayed at commit; see note) | RUNTIME PASS in workerd probes (CAS, leases incl. expiry/fencing across restart, tx commit/rollback); Emscripten-only (`cloudflare-sqlite-storage` feature) |
+| `DurableObjectSqliteStorage` (SQLite DO) | yes, single-statement | yes (persisted fencing counter, single-statement conditional upsert/renew/release) | **no** (`transactions: false`; trait not implemented) | RUNTIME PASS in workerd probes (CAS, leases incl. expiry/fencing across restart); Emscripten-only (`cloudflare-sqlite-storage` feature) |
 
-\* Transactions are buffered, not engine-atomic: workerd's `SqlStorage.exec` rejects `BEGIN IMMEDIATE`, and the `transactionSync` API is not reachable from `open(SqlStorage)` with the current worker crate bindings. Operations run against a private overlay and replay at commit with conditional outcomes re-verified; on any replay failure the already-replayed prefix persists (no compensating rollback), unlike the InMem/SQLite backends. Prefer autocommit conditional operations (CAS/leases) unless you accept prefix semantics; true atomicity is a follow-up requiring a `Storage`-handle-based open and raw `transactionSync` bridging.
+Transactions are not implemented on the DO backend: workerd's `SqlStorage.exec` rejects `BEGIN IMMEDIATE`, and the `transactionSync` API is not reachable from `open(SqlStorage)` with the current worker crate bindings. No buffered emulation is offered either — a failed commit-replay could leave an applied prefix behind (violating retry-the-whole-transaction) and a transactional lease would issue a predicted fencing token before commit. Use the autocommit conditional operations (CAS/leases); true atomicity is a follow-up requiring a `Storage`-handle-based open, raw `transactionSync` bridging, and durable monotonic fencing across commit/rollback.
 | `InMemKvStorage` | yes | returns `Unsupported` on bare wasm | yes (snapshot) | COMPILES; native unit tests exist, wasm runtime UNVERIFIED — volatile, leases unsupported without a monotonic clock source |
 | `TursoKvStorage` | yes | yes | yes | COMPILES (wasm compile-checked in CI matrix, compile only); runtime requires a local file — **unsupported in Workers** |
 | SQLite/Postgres (sqlx) | yes | yes | yes | **UNSUPPORTED** (compile fails: mio/openssl; no TCP drivers in Workers) |
@@ -167,24 +167,27 @@ Runtime evidence below is from the experiment's components probe
 
 ## dptree dependency
 
-The workspace currently pins registry `dptree = "0.5.1"`; the experiment
-and the starter pin the same version so handler types share one crate
-identity. The fork's 0.6.0 RC (PR #140 pin, rev `45d13c2`) has zero
-runtime dependencies and was verified to compile for both
-wasm32-unknown-unknown and wasm32-unknown-emscripten in a scratch
-crate, but PR #140 is not merged at this head. Switching only the
-experiment/starter to the fork would create two `dptree` crate
-identities whose `Handler` types do not unify with Teloxide's, so the
-cutover must happen atomically with Teloxide's own pin after #140
-lands, followed by a full rebuild and probe rerun.
+Neither the experiment nor the starter depends on `dptree` directly:
+both use the `teloxide::dptree` re-export, so handler types always
+share the single crate identity Teloxide itself pins (no direct
+registry pin that could drift into a second, incompatible identity).
+At this head Teloxide still pins registry `dptree = "0.5.1"`. PR #815
+*pins Teloxide to the stable dptree 0.6.0 fork* and is still open; the
+fork was verified to compile for both wasm32-unknown-unknown and
+wasm32-unknown-emscripten in a scratch crate. After #815 lands on the
+integration line, only the experiment/starter lockfiles need updating
+(same `teloxide::dptree` paths, new resolved identity), followed by a
+locked rebuild and a full probe rerun; any dptree 0.6 API surface
+change would surface there, at the Teloxide pin, not in these
+manifests.
 
 ## Measurements (local workerd, this tree)
 
-- Experiment bundle (all probes linked): 7,259,756 B raw / 2,224,051 B
-  gzip; launch-to-first-response ~243 ms; dispatch fixture round trips
-  (50 samples) p50 1.68 ms / p95 4.29 ms / p99 6.76 ms.
-- Starter bundle: 3,420,676 B raw / 1,023,589 B gzip
-  (`wrangler deploy --dry-run`: 3507.18 KiB total upload / 1035.85 KiB
+- Experiment bundle (all probes linked): 7,231,924 B raw / 2,222,002 B
+  gzip; launch-to-first-response ~248 ms; dispatch fixture round trips
+  (50 samples) p50 1.53 ms / p95 3.88 ms / p99 5.23 ms.
+- Starter bundle: 3,420,423 B raw / 1,022,995 B gzip
+  (`wrangler deploy --dry-run`: 3506.93 KiB total upload / 1035.44 KiB
   gzip), vs the earlier #759 experiment baseline of 3,493,405 B raw /
   1,064,461 B gzip for the fixture-only bundle.
 - Numbers are local Miniflare/workerd fixtures on one machine, not
@@ -273,8 +276,8 @@ curl "https://api.telegram.org/bot<TOKEN>/getWebhookInfo"
    upload via R2/KV first and reference by file id.
 5. Move dialogue/session state to a Durable Object SQLite backend
    (`DurableObjectSqliteStorage`) or your own DO adapter; DO leases
-   are supported, DO transactions are buffered/non-atomic (see the
-   storage table note).
+   are supported, DO transactions are not implemented
+   (`transactions: false`; see the storage table note).
 6. Expect at-least-once Telegram delivery: deduplicate by
    `update_id` in the DO before dispatch (starter pattern, scoped to
    single-update deliveries — the starter rejects batch bodies with
@@ -308,7 +311,7 @@ before capacity planning; numbers above are a snapshot.
 
 - Typed internal-link TDLib oracle lane and full `teloxide-url`
   differential await #634 integration.
-- DO storage transactions are buffered/non-atomic (see storage table
+- DO storage transactions are not implemented (see storage table
   note); dialogue-on-DO adapter does not exist yet.
 - Drafter Telegram wire backends and Statistics-over-DO are not
   exercised by the runtime probes (scripted backends / in-memory

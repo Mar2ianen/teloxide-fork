@@ -51,6 +51,8 @@ impl DurableObject for DurableStorageContract {
                     "tx_cas_mismatch_stays_usable": true,
                     "tx_nested_begin_conflict": true,
                     "tx_lease": true,
+                    "tx_lease_conflict_rejected": outcome.tx_lease_conflict_rejected,
+                    "intervening_lease_intact": outcome.intervening_lease_intact,
                 }))
             }
             (Method::Post, "/probe/durable-storage/prepare") => {
@@ -271,12 +273,41 @@ impl DurableStorageContract {
         assert!(storage.acquire(tx_lease_key.clone(), Duration::from_secs(60)).await?.is_none());
         assert!(storage.release(&tx_lease).await?);
 
+        // Lease replay pre-check: a lease recorded in a transaction whose
+        // key was meanwhile acquired through a separately opened handle
+        // must be rejected at commit WITHOUT consuming the intervening
+        // lease. The tx acquire is buffered (the DB row is still absent),
+        // so the intervening autocommit acquire on handle B succeeds;
+        // commit replay then sees fencing=1 with a live deadline,
+        // mismatching the recorded absent-row expectation, and must fail
+        // with VersionConflict leaving B's lease intact. A distinct key
+        // keeps the lease_fencing sequence above untouched.
+        let conflict_key = key("contract", "tx-lease-conflict");
+        let tx = storage.begin().await?;
+        let tx_lease_conflict =
+            tx.acquire(conflict_key.clone(), Duration::from_secs(60)).await?.expect("tx lease");
+        let intervening = DurableObjectSqliteStorage::open(self.state.storage().sql())?;
+        let intervening_lease = intervening
+            .acquire(conflict_key.clone(), Duration::from_secs(60))
+            .await?
+            .expect("intervening lease acquisition");
+        assert_eq!(tx_lease_conflict.fencing_token(), intervening_lease.fencing_token());
+        let tx_lease_conflict_rejected =
+            matches!(tx.commit().await, Err(StorageError::VersionConflict));
+        assert!(tx_lease_conflict_rejected);
+        let intervening_lease_intact =
+            intervening.renew(&intervening_lease, Duration::from_secs(60)).await?;
+        assert!(intervening_lease_intact);
+        assert!(intervening.release(&intervening_lease).await?);
+
         storage.put(key("contract", "restart"), PAYLOAD.to_vec()).await?;
         Ok(ContractOutcome {
             fencing_first: first.fencing_token(),
             fencing_second: second.fencing_token(),
             fencing_third: short.fencing_token(),
             fencing_fourth: third.fencing_token(),
+            tx_lease_conflict_rejected,
+            intervening_lease_intact,
         })
     }
 }
@@ -286,6 +317,8 @@ struct ContractOutcome {
     fencing_second: u64,
     fencing_third: u64,
     fencing_fourth: u64,
+    tx_lease_conflict_rejected: bool,
+    intervening_lease_intact: bool,
 }
 
 fn key(scope: &str, key: &str) -> ScopedKey {

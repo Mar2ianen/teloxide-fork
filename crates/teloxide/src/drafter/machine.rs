@@ -2310,6 +2310,35 @@ mod tests {
         finish.await.unwrap().unwrap();
     }
 
+    /// #342 measurement harness (not a correctness gate): size of the
+    /// unpolled `finish()` future for a `FakeBackend` snapshot drafter.
+    /// Run explicitly:
+    /// `cargo test -p teloxide --lib --features drafter
+    /// drafter_finish_future_size_measurement --release -- --ignored
+    /// --nocapture`
+    /// `finish()` consumes the `Drafter` by value, so the future owns the
+    /// drafter state plus the final payload; the caller holds it once
+    /// per draft (see the size table in `teloxide-core`'s download
+    /// harness). Dropping the unpolled future drops the drafter, which
+    /// aborts its worker.
+    #[tokio::test]
+    #[ignore = "measurement harness for #342; run explicitly"]
+    async fn drafter_finish_future_size_measurement() {
+        let (drafter, _sink) =
+            Drafter::snapshots(FakeBackend::default(), NoopLimiter, DraftConfig::default())
+                .unwrap();
+        let future = drafter.finish("done".to_owned());
+        eprintln!("drafter_finish_future_size_bytes={}", std::mem::size_of_val(&future));
+        drop(future);
+
+        let (drafter, _sink) =
+            Drafter::snapshots(FakeBackend::default(), NoopLimiter, DraftConfig::default())
+                .unwrap();
+        let pinned = Box::pin(drafter.finish("done".to_owned()));
+        eprintln!("drafter_finish_future_pinned_bytes={}", std::mem::size_of_val(&*pinned));
+        drop(pinned);
+    }
+
     #[tokio::test(start_paused = true)]
     async fn finish_preempts_preview_waiting_for_limiter() {
         let previews = Arc::new(Mutex::new(Vec::new()));

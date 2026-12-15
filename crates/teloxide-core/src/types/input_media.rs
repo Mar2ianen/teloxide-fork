@@ -908,6 +908,21 @@ impl InputMedia {
 mod tests {
     use super::*;
 
+    #[test]
+    fn video_wire_helper_preserves_wide_and_missing_dimensions() {
+        let wire: WireInputMediaVideo =
+            serde_json::from_str(r#"{"media":"fixture","width":65536,"duration":4294967295}"#)
+                .unwrap();
+        let video = InputMediaVideo::from(wire);
+        assert_eq!(video.width, Some(65_536_u32));
+        assert_eq!(video.height, None);
+        assert_eq!(video.duration, Some(u32::MAX));
+        let encoded = serde_json::to_value(video).unwrap();
+        assert_eq!(encoded["width"], 65_536_u32);
+        assert_eq!(encoded["duration"], u32::MAX);
+        assert!(encoded.get("height").is_none());
+    }
+
     fn local_file() -> InputFile {
         InputFile::memory(vec![1_u8])
     }

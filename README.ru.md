@@ -25,6 +25,10 @@
 - [Rich text](docs/RICH_TEXT.md)
 - [Outbound scheduler](docs/OUTBOUND_SCHEDULER.md)
 
+## WebAssembly и Cloudflare Workers
+
+Экспериментальная сборка для Cloudflare Workers (Emscripten/Tokio, локальный workerd в CI) и матрица совместимости целей/фич — в документах [Cloudflare Workers](docs/cloudflare-workers.md) и [на русском](docs/cloudflare-workers.ru.md); минимальный production-шаблон webhook-бота — в [`workers-starter/`](workers-starter/). Native defaults не меняются; production-поддержка Workers не заявляется.
+
 ## Вклад в проект
 
 Принимаются вклады на русском и английском языках. От человека не требуется знание Lean для подачи PR: недостающие доказательства перед merge выполняет мейнтейнер. Для агентских изменений production-кода формальная верификация обязательна в самой задаче агента.

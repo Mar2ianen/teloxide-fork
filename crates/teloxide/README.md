@@ -52,6 +52,11 @@ D1 or the native dialogue store. The separate `wasm32-unknown-unknown`
 probe executes Storage V2 byte/CAS operations and portable auth with
 `storage` enabled, without the native drivers.
 
+See [Cloudflare Workers support](docs/cloudflare-workers.md) for the
+target/feature compatibility matrix and a production-shaped
+[starter](workers-starter/) (webhook → Durable Object receipt →
+finite Dispatcher → Bot API).
+
 ## Optional runtime features
 
 This fork includes opt-in application layers that stay outside the default Telegram transport:

@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Added
+- Cloudflare Workers (0.21.1 line): wasm-compatible dependency gating in
+  teloxide-core/teloxide (Tokio features, uuid JS backend on
+  wasm32-unknown-unknown), `Send`-bound relaxation for host-Fetch futures on
+  wasm, Drafter `spawn_local` worker on wasm, an axum adapter without
+  server features in teloxide-auth, `docs/cloudflare-workers.md` (+ RU)
+  with the target/feature compatibility matrix, and a
+  `workers-starter/` webhook bot with Durable Object receipt
+  idempotency. Experimental and opt-in; native defaults unchanged.
 - Expose active usernames in private and channel `ChatFullInfo`, alongside supergroups.
 
 - Add `Renderer::try_new` and `InvalidEntityRange` for checked UTF-16

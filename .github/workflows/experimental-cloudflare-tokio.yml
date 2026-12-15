@@ -20,6 +20,12 @@ on:
       - crates/teloxide-auth/**
       - experiments/.gitignore
       - experiments/cloudflare-tokio/**
+      - workers-starter/**
+      - crates/teloxide/src/drafter/**
+      - crates/teloxide/src/update_listeners.rs
+      - crates/teloxide-core/src/requests/**
+      - crates/teloxide-core/src/adaptors/**
+      - crates/teloxide-core/src/local_macros.rs
       - .github/workflows/experimental-cloudflare-tokio.yml
 
 permissions:
@@ -80,6 +86,34 @@ jobs:
           cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release --no-default-features --features auth
           node plain/probe.cjs "$probe" --auth
 
+  wasm-compile-matrix:
+    name: wasm32-unknown-unknown compile matrix (0.21.1 profiles)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install nightly-2026-04-01 --profile minimal --target wasm32-unknown-unknown
+      - name: Compile minimal and extended Workers profiles
+        working-directory: .
+        run: |
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-core --no-default-features --features workers
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-core --features full
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide --no-default-features --features workers,drafter,macros
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-storage --features dialogue,atomic-dialogue-storage,cbor-serializer,bincode-serializer
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-auth --features storage,oidc,wasm-js,axum-adapter,rmcp-adapter
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-statistics --all-features
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-moderation
+          cargo +nightly-2026-04-01 check --locked --target wasm32-unknown-unknown \
+            -p teloxide-renderer
+
   workerd-emscripten:
     name: Emscripten on workerd (runtime and fixture)
     runs-on: ubuntu-latest
@@ -106,6 +140,11 @@ jobs:
       - name: Test Durable Object storage contracts
         working-directory: experiments/cloudflare-tokio
         run: node probe-durable-storage.cjs build/index.js | tee durable-storage-evidence.json
+      - name: Build and probe the production-shaped starter
+        working-directory: .
+        run: |
+          bash workers-starter/build-starter.sh
+          MINIFLARE_ROOT="$PWD/experiments/cloudflare-tokio" node workers-starter/probe-starter.cjs workers-starter/build/index.js | tee starter-evidence.json
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: experimental-workerd-evidence
@@ -113,6 +152,7 @@ jobs:
             experiments/cloudflare-tokio/evidence.json
             experiments/cloudflare-tokio/sqlite-evidence.json
             experiments/cloudflare-tokio/durable-storage-evidence.json
+            starter-evidence.json
           if-no-files-found: error
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:

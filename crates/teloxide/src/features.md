@@ -20,6 +20,8 @@
 | `sqlite-storage-rustls`     | Enables the [Sqlite] storage support for dialogues (depends on `rustls`, conflicts with `sqlite-storage-nativetls`). |
 | `cbor-serializer`    | Enables the [CBOR] serializer for dialogues. |
 | `bincode-serializer` | Enables the [Bincode] serializer for dialogues. |
+| `workers`            | Experimental Cloudflare Workers host-Fetch transport (Emscripten profile; see `docs/cloudflare-workers.md`). |
+| `cloudflare-sqlite-storage` | Enables SQLite-backed Durable Object storage (`DurableObjectSqliteStorage`, Emscripten only). |
 | `drafter`            | Enables asynchronous latest-wins preview/final delivery with Telegram Drafter backends. |
 | `star-transaction-stream` | Enables `BotMessagesExt::try_iter_star_transactions` for reporting pagination errors. |
 | `rich-text`          | Opts into the semantic Rich Text pipeline with HTML, developer Markdown and LLM Markdown frontends, shared time/link/emoji bindings and policies. The canonical API is under `utils::rich_text`. |

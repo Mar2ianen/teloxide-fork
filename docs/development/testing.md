@@ -28,6 +28,38 @@ git diff --check
 
 Use `--locked` when the documented pinned invocation requires it. Verify the actual exact-head CI: stable, beta, pinned nightly, MSRV, unit/integration/doc tests, examples, no-default-features, rustdoc, clippy with warnings denied and format checks. Preserve all existing downstream, deep-quality and formal gates. Run relevant feature combinations, including downstream feature unification for wire changes (`serde_json/arbitrary_precision`, `preserve_order` and combination when applicable). Do not globally disable a feature or change dependency resolution to hide a failure.
 
+## WebAssembly / Cloudflare Workers checks
+
+Opt-in and separate from the native gate above (see
+`docs/cloudflare-workers.md` for the compatibility matrix):
+
+```sh
+# Compile matrix (wasm32-unknown-unknown, repo-pinned nightly):
+cargo check -p teloxide-core --target wasm32-unknown-unknown --no-default-features --features workers
+cargo check -p teloxide-core --target wasm32-unknown-unknown --features full
+cargo check -p teloxide --target wasm32-unknown-unknown --no-default-features --features workers,drafter,macros
+cargo check -p teloxide-storage --target wasm32-unknown-unknown --features dialogue,atomic-dialogue-storage,cbor-serializer,bincode-serializer
+cargo check -p teloxide-auth --target wasm32-unknown-unknown --features storage,oidc,wasm-js,axum-adapter,rmcp-adapter
+cargo check -p teloxide-statistics --target wasm32-unknown-unknown --all-features
+cargo check -p teloxide-moderation --target wasm32-unknown-unknown
+
+# Runtime lane (Emscripten + patched Tokio, local workerd):
+cd experiments/cloudflare-tokio && bash setup-workers.sh && bash build-workers.sh
+npm ci --ignore-scripts --no-audit --no-fund
+TMPDIR=$PWD/target/tmp node probe-workerd.cjs
+TMPDIR=$PWD/target/tmp node probe-sqlite.cjs
+TMPDIR=$PWD/target/tmp node probe-durable-storage.cjs build/index.js
+cd ../../workers-starter && bash build-starter.sh
+TMPDIR=$PWD/target/tmp node probe-starter.cjs
+```
+
+`TMPDIR` must point at a non-quota directory on this machine (the
+shared `/tmp` is quota-limited; workerd's SQLite persistence fails
+there with `SQLITE_IOERR_WRITE`). The experimental workflow
+(`experimental-cloudflare-tokio.yml`) runs the native/plain lanes on
+PRs to `next`; treat its absence or failure as a hard signal for the
+Workers surface, not as a native-gate substitute.
+
 ## Test design
 
 - Minimized reproducer on the original base; then focused regression on the candidate. Verify the old failure and intended new behavior. Assert observable invariants, not implementation details or just absence of crashes.

@@ -3,6 +3,8 @@
 pub mod command;
 // Rendering lives in the `teloxide-renderer` crate; re-exported here
 // so `teloxide::utils::{html, markdown, render}` paths are unchanged.
+#[cfg(feature = "rich-text-projection")]
+pub use teloxide_renderer::rich_text_projection;
 pub use teloxide_renderer::{html, markdown, render};
 #[cfg(feature = "rich-text")]
 pub mod rich_text;

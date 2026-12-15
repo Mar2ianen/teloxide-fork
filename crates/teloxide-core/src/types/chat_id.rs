@@ -5,6 +5,12 @@ use crate::types::UserId;
 /// Identifier of a chat.
 ///
 /// Note that "a chat" here means any of group, supergroup, channel or user PM.
+///
+/// Degenerate value: `ChatId(0)` classifies as `User(UserId(0))` because
+/// `MIN_USER_ID` is 0. TDLib's `DialogId(0)` is instead the `None` type
+/// (see #176); aligning the two is a contract decision that needs
+/// maintainer approval and a migration note, so the current behavior is
+/// pinned by a test rather than changed silently here.
 #[derive(Clone, Copy)]
 #[derive(Debug, derive_more::Display)]
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -194,6 +200,19 @@ mod tests {
     #[test]
     fn display() {
         assert_eq!(ChatId(1).to_string(), "1");
+    }
+
+    #[test]
+    fn zero_chat_id_current_contract_pin() {
+        // #176 disposition: ChatId(0) currently classifies as User(0)
+        // (MIN_USER_ID == 0), whereas pinned TDLib DialogId(0) is None.
+        // This pin records the divergence explicitly; changing it is a
+        // separate, approved contract change with migration notes.
+        let zero = ChatId(0);
+        assert!(zero.is_user());
+        assert!(!zero.is_group());
+        assert!(!zero.is_channel_or_supergroup());
+        assert_eq!(zero.as_user(), Some(UserId(0)));
     }
 
     #[test]

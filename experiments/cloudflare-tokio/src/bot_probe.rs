@@ -9,6 +9,7 @@ use std::{
 use futures_util::{stream, Stream, StreamExt};
 use teloxide::{
     dispatching::{UpdateHandler, WorkerError},
+    dptree,
     error_handlers::IgnoringErrorHandler,
     payloads::{EditMessageTextSetters, SendDocumentSetters, SendMessageSetters, SendPhotoSetters},
     prelude::*,

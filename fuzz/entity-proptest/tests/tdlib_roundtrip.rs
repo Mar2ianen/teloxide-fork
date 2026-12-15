@@ -26,8 +26,20 @@ fn text() -> impl Strategy<Value = String> {
 }
 
 fn link() -> impl Strategy<Value = Kind> {
-    (0u16..1000).prop_map(|id| Kind::TextLink {
-        url: format!("https://example.com/{id}?left=%29&right=2").parse().unwrap(),
+    // Hunt R07: whitespace/control/backtick/paren variants exercise the
+    // destination normalization both renderers and TDLib must agree on
+    // (the expected URL is the `Url`-parsed form; raw-markup cases below
+    // cover the unencoded emission shape differentially).
+    (0u16..1000, 0u8..6).prop_map(|(id, variant)| {
+        let raw = match variant {
+            0 => format!("https://example.com/{id}?left=%29&right=2"),
+            1 => format!("https://example.com/{id} a?x=1 2"),
+            2 => format!("https://example.com/a\t{id}b?x=\u{1}"),
+            3 => format!("https://example.com/a`b({id})"),
+            4 => format!("tg://emoji?id=a b`c({id}d)"),
+            _ => format!("https://example.com/{id}/p q?r=(s)"),
+        };
+        Kind::TextLink { url: raw.parse().unwrap() }
     })
 }
 
@@ -112,9 +124,15 @@ enum MarkdownRun {
 fn markdown_case() -> impl Strategy<Value = FormattedText> {
     use MarkdownRun as Run;
 
-    let url = (0u16..1000).prop_map(|id| Kind::TextLink {
+    let url = (0u16..1000, 0u8..3).prop_map(|(id, variant)| {
         // Raw ) exercises escaping inside the link destination, not just label escaping.
-        url: format!("https://example.com/{id}?left=)&right=%29").parse().unwrap(),
+        // Variants 1-2 add space/paren URL shapes (normalized by Url parse).
+        let raw = match variant {
+            0 => format!("https://example.com/{id}?left=)&right=%29"),
+            1 => format!("https://example.com/{id} a?left=)&right=2"),
+            _ => format!("https://example.com/a`b({id})?left=)&right=2"),
+        };
+        Kind::TextLink { url: raw.parse().unwrap() }
     });
     let inner = prop_oneof![Just(Kind::Strikethrough), Just(Kind::Spoiler), url.clone()];
     (
@@ -531,6 +549,81 @@ fn tdlib_renderer_roundtrip_html_pre() {
         .unwrap_or_else(|error| panic!("HTML: {error:?}; rendered = {rendered:?}"));
     assert_eq!(actual.0, text, "HTML: rendered = {rendered:?}");
     assert_eq!(actual.1, expected, "HTML: rendered = {rendered:?}");
+}
+
+#[test]
+fn tdlib_html_attribute_whitespace_and_controls() {
+    // Hunt R07 executed-differential cases: raw markup in exactly the
+    // shape the standalone HTML helpers emit (quoted attribute values
+    // with space/control/backtick/`(` verbatim; write_attribute escapes
+    // only & < > "). Expected payloads are derived from the pinned
+    // TDLib rev f10611ee rules: parse_html copies quoted attribute
+    // values verbatim (decoding HTML entities), then
+    // LinkManager::get_checked_link -> parse_url percent-encodes query
+    // bytes <= 0x20 (uppercase %XX), trims trailing whitespace of the
+    // query, keeps other bytes verbatim, and drops the entity when the
+    // host part is invalid (space in host).
+    let mut batch = Batch::new(Format::Html);
+    let cases: &[(&str, &str, &[&str])] = &[
+        (
+            r#"<a href="https://example.com/a b">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a%20b"],
+        ),
+        (
+            "<a href=\"https://example.com/?x=1\t2\">x</a>",
+            "x",
+            &["text_link 0 1 https://example.com/?x=1%092"],
+        ),
+        (
+            "<a href=\"https://example.com/a\u{1}b\">x</a>",
+            "x",
+            &["text_link 0 1 https://example.com/a%01b"],
+        ),
+        (
+            r#"<a href="https://example.com/a`b">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a`b"],
+        ),
+        (
+            r#"<a href="https://example.com/a(b)">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a(b)"],
+        ),
+        (
+            r#"<a href="https://example.com/a ">x</a>"#,
+            "x",
+            &["text_link 0 1 https://example.com/a"],
+        ),
+        (
+            "<a href=\"https://example.com/a\nb\">x</a>",
+            "x",
+            &["text_link 0 1 https://example.com/a%0Ab"],
+        ),
+        // Space in the host segment: checked link is empty, entity dropped,
+        // label text preserved (both emission paths converge here).
+        (r#"<a href="https://e x.com/">x</a>"#, "x", &[]),
+    ];
+    for (markup, text, rows) in cases {
+        let (actual_text, actual_entities) = batch
+            .request(markup)
+            .unwrap_or_else(|error| panic!("HTML attr case {markup:?}: {error:?}"));
+        let mut expected =
+            rows.iter().map(|row| Entity::from_row(row).unwrap()).collect::<Vec<_>>();
+        expected.sort_unstable();
+        assert_eq!(actual_text, *text, "markup = {markup:?}");
+        assert_eq!(actual_entities, expected, "markup = {markup:?}");
+    }
+    // Pre language containing a space round-trips through the class
+    // attribute remainder (parse_html takes everything after
+    // "language-" verbatim, no token split).
+    assert_payload_rows(
+        &mut batch,
+        "code",
+        &[MessageEntity::pre(Some("a b".into()), 0, 4)],
+        &["pre 0 4 a b"],
+    );
+    batch.finish().unwrap();
 }
 
 fn assert_payload_rows(batch: &mut Batch, text: &str, entities: &[MessageEntity], rows: &[&str]) {

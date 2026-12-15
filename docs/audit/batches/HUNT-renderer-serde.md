@@ -76,10 +76,18 @@ via TDLib `parseTextEntities`):
   reconstructs via `HttpUrl::get_url()`. Host validation applies to
   the host part only.
 
-Consequences: raw space/control/`(`/backtick in destinations are
-accepted by Telegram and normalize to the percent-encoded (or
-verbatim) URL — our standalone raw emission and the IR variant both
-decode to the same entity URL. The standalone-vs-IR byte divergence
+Consequences: raw space/control/`(`/backtick in the path/query part
+of destinations are accepted by Telegram and normalize to the
+percent-encoded (or verbatim) URL — our standalone raw emission and
+the IR variant both decode to the same entity URL. Boundary: the
+same bytes in the HOST segment (e.g. `https://e x.com/`) fail
+`check_url_part` in `parse_url`, `get_checked_link` returns empty
+and the entity is silently dropped (label text preserved, no
+corruption) — on both emission paths identically, since neither
+path can produce a valid link from a spaced host. Trailing
+whitespace of the whole destination is trimmed before encoding
+(`is_space` run at the query tail), which is likewise symmetric
+across both paths. The standalone-vs-IR byte divergence
 (R02 backtick escape vs verbatim) is semantically equivalent under
 the v2 scanner (`\`` decodes to a literal backtick). No production
 change; R01/R02 closed by evidence. (Legacy `parse_markdown` v1 also

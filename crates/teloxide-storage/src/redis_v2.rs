@@ -552,4 +552,23 @@ mod tests {
         assert_eq!(value, b"original");
         assert_eq!(version.counter_for(0, &k), Some(i64::MAX as u64));
     }
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_release_is_idempotent_only_until_reacquisition() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let lease_key = key(&unique_scope("lease-release"), "job-1");
+        let ttl = Duration::from_secs(30);
+
+        let first = storage.acquire(lease_key.clone(), ttl).await.unwrap().unwrap();
+        assert_eq!(first.fencing_token(), 1);
+        assert!(storage.release(&first).await.unwrap());
+        assert!(storage.release(&first).await.unwrap());
+
+        let second = storage.acquire(lease_key, ttl).await.unwrap().unwrap();
+        assert!(second.fencing_token() > first.fencing_token());
+        assert!(!storage.release(&first).await.unwrap());
+        assert!(!storage.renew(&first, ttl).await.unwrap());
+        assert!(storage.release(&second).await.unwrap());
+        assert!(storage.release(&second).await.unwrap());
+    }
 }

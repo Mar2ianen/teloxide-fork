@@ -57,6 +57,35 @@ escaped; HTML: `&quot;` is a supported entity).
 - Status: part of still-open B8-D33 (“two destination policies diverge”).
   Confidence: **High** (divergence), severity low.
 
+**TDLib differential verdict (2026-12-15, pinned rev
+`f10611ee1f03f91ddae8185483a1ccfd3d664668`, the same rev as CI
+`entity-tdlib-oracle`): TG-TOLERANT — no encoding change warranted.**
+Reading the reference implementation directly (Bot API server parses
+via TDLib `parseTextEntities`):
+
+- `parse_markdown_v2` TextUrl destination scan
+  (`td/telegram/MessageEntity.cpp`): destination runs to the first
+  unescaped `)`; `\` + any ASCII (1..126) yields the literal next
+  byte. Space, controls, `(` and backtick inside the destination are
+  included verbatim — nothing terminates at them.
+- `LinkManager::get_checked_link` (`td/telegram/LinkManager.cpp`)
+  runs the scanned URL through `parse_url`
+  (`tdutils/td/utils/HttpUrl.cpp`), which percent-encodes every byte
+  `<= 0x20` in the query part (`%XX`, uppercase hex; trailing
+  whitespace trimmed) and keeps all other bytes verbatim, then
+  reconstructs via `HttpUrl::get_url()`. Host validation applies to
+  the host part only.
+
+Consequences: raw space/control/`(`/backtick in destinations are
+accepted by Telegram and normalize to the percent-encoded (or
+verbatim) URL — our standalone raw emission and the IR variant both
+decode to the same entity URL. The standalone-vs-IR byte divergence
+(R02 backtick escape vs verbatim) is semantically equivalent under
+the v2 scanner (`\`` decodes to a literal backtick). No production
+change; R01/R02 closed by evidence. (Legacy `parse_markdown` v1 also
+slices to the first `)` verbatim per the aiogram port of the same
+code, but the renderer targets MarkdownV2, so v2 governs.)
+
 ### R03 — B8-D33 residual: `code_block_with_lang` language policy diverges standalone vs IR
 
 - Sites: standalone `markdown.rs:119-121` uses the general text escaper

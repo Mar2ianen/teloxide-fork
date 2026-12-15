@@ -53,9 +53,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- [**BC**] `PollType` preserves unknown incoming tags. Exhaustive matches
-  need an `Unknown(_)` arm; old RON identifiers require migration to strings.
-
 - [**BC**] `EncryptedPassportElement` now dispatches on the wire `type`
   discriminator (13 element types) instead of untagged structural
   matching, and serialization emits `type`. The temporary-registration

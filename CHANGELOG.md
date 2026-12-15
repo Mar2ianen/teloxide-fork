@@ -86,8 +86,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] WebhookInfo retains future update tags as ReportedUpdate.
   Outgoing AllowedUpdate remains strict and Copy.
 
-- [**BC**] FileMeta preserves missing size and uses an unsigned 64-bit size
-  when supplied, without normalizing an old explicit sentinel.
+- [**BC**] `FileMeta.size` is now `Option<u64>`, not `u32`. Handle a missing
+  size as `None` and wrap a supplied size in `Some`. Telegram's documented
+  52-bit file sizes fit exactly; an explicit old `u32::MAX` stays a number.
 - [**BC**] File paths preserve absence. Resolve a usable download path with
   File::download_path before invoking the transport.
 

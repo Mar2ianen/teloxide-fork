@@ -425,23 +425,31 @@
       "compile_detection": "yes",
       "compile_detection_note": "Compile-fail on affected old consumers; compile-pass on the migrated equivalent.",
       "migration": "Use u32::from(old_width) for a typed u16 at widened setters.",
-      "constraints": "Confirm protocol bounds; do not bundle public boxing.",
+      "constraints": "Pinned Bot API 10.5 specifies optional Integer without a per-field bound; align with existing u32 send payloads, not a promise of server acceptance throughout that range. Paid video duration stays Seconds.",
       "format_compatibility": {
-        "json": "pending_verification",
+        "json": "existing_integers_and_omission_preserved; widened_nonnegative_values_covered",
         "ron": "pending_verification",
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "approved_pending",
-      "verification_status": "pending",
-      "merge_commit": null,
+      "integration_status": "landed",
+      "verification_status": "hosted_verified",
+      "merge_commit": "1e0895ab03a8420e6e2fe73a3f03fb3c48ac0f5d",
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/input_media.rs"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/input_media.rs"
+        ],
         "behavioral": [],
-        "wire": [],
+        "wire": [
+          "crates/teloxide-core/src/types/input_media.rs",
+          "crates/teloxide-core/tests/media_request_dimensions.rs"
+        ],
         "formal": []
-      }
+      },
+      "integration_pull_request": 786
     },
     {
       "id": "BC-021-12",
@@ -1022,7 +1030,11 @@
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
+        "behavioral": [
+          "crates/teloxide/src/update_listeners/webhooks.rs",
+          "crates/teloxide/src/update_listeners/webhooks/axum.rs",
+          "docs/bot-api-10.5/api.html.gz"
+        ],
         "wire": [],
         "formal": []
       }

@@ -3,6 +3,7 @@
 #include "td/telegram/DialogId.h"
 #include "td/telegram/FormattedDate.h"
 #include "td/telegram/LinkManager.h"
+#include "td/telegram/MessageEntity.h"
 #include "td/utils/utf8.h"
 
 #include <chrono>
@@ -15,6 +16,13 @@
 
 // The protocol adapter exposes actual upstream operations; it is not a second
 // implementation of Telegram semantics.
+//
+// Lane 2 (typed internal links) is NOT exposed here: get_link_info and
+// parse_t_me_link_query are private, and the public parse_internal_link /
+// get_message_link_info drag the full DialogManager/Global/Scheduler link
+// closure into the oracle binary. That seam needs an upstream-supported
+// entry point or a full-library link; until then lane 2 stays unsupported
+// (see GOAL #417 report).
 using Reply = std::pair<int, std::string>;
 
 inline unsigned date_flags(const td::FormattedDate& date) {
@@ -143,6 +151,40 @@ inline Reply primitive_request(const std::string& request) {
             std::chrono::steady_clock::now() - begin).count();
         if (checksum != warm * repeats) return {2, "benchmark checksum differs"};
         return {0, std::to_string(elapsed) + " " + std::to_string(checksum)};
+    }
+    if (op == "entities") {
+        // Native text-entity discovery lane (#417): upstream
+        // find_entities over raw text; offsets/lengths are UTF-16 code
+        // units, matching Telegram's entity coordinates.
+        if (!td::check_utf8(input)) return {2, "invalid UTF-8 test input"};
+        auto entities = td::find_entities(input, false, false);
+        std::ostringstream out;
+        using Type = td::MessageEntity::Type;
+        for (auto &e : entities) {
+            const char *kind = "other";
+            switch (e.type) {
+                case Type::Mention: kind = "mention"; break;
+                case Type::Hashtag: kind = "hashtag"; break;
+                case Type::BotCommand: kind = "bot_command"; break;
+                case Type::Url: kind = "url"; break;
+                case Type::EmailAddress: kind = "email"; break;
+                case Type::Cashtag: kind = "cashtag"; break;
+                case Type::BankCardNumber: kind = "bank_card"; break;
+                case Type::PhoneNumber: kind = "phone"; break;
+                case Type::TonAddress: kind = "ton_address"; break;
+                case Type::MediaTimestamp: kind = "media_timestamp"; break;
+                default: kind = "other"; break;
+            }
+            out << kind << ' ' << e.offset << ' ' << e.length;
+            if (e.type == Type::MediaTimestamp) {
+                out << ' ' << e.media_timestamp;
+            }
+            if (e.type == Type::Url || e.type == Type::TextUrl) {
+                out << ' ' << hex_text(e.argument);
+            }
+            out << '\n';
+        }
+        return {0, out.str()};
     }
 #ifdef WITH_TBA_ORACLE
     if (op == "tba-command" || op == "tba-entity") return tba_request(op, input);

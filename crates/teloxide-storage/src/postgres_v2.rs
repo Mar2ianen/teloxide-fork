@@ -890,6 +890,51 @@ mod tests {
 
     #[tokio::test]
     #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_tx_rollback_never_reissues_fencing() {
+        // Hunt D6 PG twin of the SQLite pin: a lease acquired inside a
+        // rolled-back transaction must never have its fencing token
+        // reissued to the next holder (draw_tx_fencing burns the draw
+        // outside the transaction). Live-executed only in CI, where
+        // the postgres service + CI_POSTGRES cfg are provisioned;
+        // compile-verified locally.
+        use crate::v2::{LeaseStorage as _, Transaction as _, TransactionalStorage as _};
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let unique = format!("v2-txrollback-{}", std::process::id());
+        let k = key(&unique, "job-rollback");
+
+        let tx = storage.begin().await.unwrap();
+        let rolled = tx
+            .acquire(k.clone(), Duration::from_secs(30))
+            .await
+            .unwrap()
+            .expect("tx acquire succeeds");
+        tx.rollback().await.unwrap();
+
+        let current = storage
+            .acquire(k.clone(), Duration::from_secs(30))
+            .await
+            .unwrap()
+            .expect("autocommit acquire after rollback");
+        assert!(
+            current.fencing_token() > rolled.fencing_token(),
+            "fencing must strictly increase across rollback ({} vs {})",
+            current.fencing_token(),
+            rolled.fencing_token()
+        );
+        assert!(
+            !storage.renew(&rolled, Duration::from_secs(30)).await.unwrap(),
+            "stale rolled-back lease must not renew the new holder"
+        );
+        assert!(
+            !storage.release(&rolled).await.unwrap(),
+            "stale rolled-back lease must not release the new holder"
+        );
+        assert!(storage.renew(&current, Duration::from_secs(30)).await.unwrap());
+        assert!(storage.release(&current).await.unwrap());
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
     async fn postgres_v2_contract() {
         let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
         let unique = format!("v2-contract-{}", std::process::id());

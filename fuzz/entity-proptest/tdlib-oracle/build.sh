@@ -18,6 +18,9 @@ compiler=${CXX:-c++}
 4938d5cf8ad18e7d859bb5b634d49511a85c1670a394bfc66bc2ee1be9cf7a9d  td/telegram/MessageEntity.cpp
 65443c4297193e27a9c6e20bcac31cf439f01e1dcfa2dcd70cbe176ed52f7eaf  td/telegram/LinkManager.cpp
 5dc5ce7dd5d7174a7c050579a71fb07c2055e14a95dc6af710b1f92494994dd0  td/telegram/FormattedDate.cpp
+4976605b6a2a87aa73c99d3ea0b785f348c808b73d6afb8b63aca63ed73e76d3  td/telegram/misc.cpp
+82c976d837a51ae2e7a1d85493fc6aeb85b6b6c078c5e3583e765b044e59a32c  td/telegram/MessageId.cpp
+8cf4709d127530e85c2192cdef70e62995f6d23411e197f39e0a8f00d2ce7ee2  td/telegram/TonWalletManager.cpp
 PIN
     check_blob() {
         local expected=$1 path=$2
@@ -36,9 +39,14 @@ cmake --build "$build" --target tdutils tl_generate_mtproto tl_generate_common -
 flags=(-std=c++20 -O1 -g0 -ffunction-sections -fdata-sections -I"$src" -I"$src/tdutils"
        -I"$build/tdutils" -I"$src/tdactor" -I"$src/td/generate/auto" -I"$src/tde2e"
        -I"$src/tddb" -I"$src/tdnet" -I"$src/tdtl")
-for unit in MessageEntity LinkManager FormattedDate DialogId; do
+for unit in MessageEntity LinkManager FormattedDate DialogId MessageId TonWalletManager; do
     "$compiler" "${flags[@]}" -c "$src/td/telegram/$unit.cpp" -o "$build/oracle-$unit.o"
 done
+# misc.cpp uses u8 literals as char (C++17 spelling); the oracle units
+# above are compiled as C++20.
+misc_flags=("${flags[@]}")
+misc_flags[0]=-std=c++17
+"$compiler" "${misc_flags[@]}" -c "$src/td/telegram/misc.cpp" -o "$build/oracle-misc.o"
 extra=()
 if (($# == 3)); then
     # Compile unchanged, pinned pure Client.cpp method bodies in a small test
@@ -51,5 +59,6 @@ if (($# == 3)); then
 fi
 "$compiler" "${flags[@]}" -Wl,--gc-sections "$driver" "$build/oracle-MessageEntity.o" \
     "$build/oracle-LinkManager.o" "$build/oracle-FormattedDate.o" "$build/oracle-DialogId.o" \
+    "$build/oracle-misc.o" "$build/oracle-MessageId.o" "$build/oracle-TonWalletManager.o" \
     "${extra[@]}" "$build/tdutils/libtdutils.a" -lcrypto -lz -pthread -o "$build/render-oracle"
 echo "$build/render-oracle"

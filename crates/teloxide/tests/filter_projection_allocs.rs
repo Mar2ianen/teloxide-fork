@@ -13,6 +13,8 @@
 //!   overwrite semantics: baseline + nested message projection)
 //! - `filter_text_decline`: text filter on a photo-only message (endpoint not
 //!   reached; baseline clone still paid)
+//! - `filter_reply_deep`: reply filter on a depth-8 reply chain fixture
+//!   (endpoint receives the first replied message)
 //!
 //! Allocation counting is process-global for this test binary and
 //! includes tokio/dptree dispatch overhead equally on every chain.
@@ -35,7 +37,16 @@
 //! consuming reply projection is kept because it removes the
 //! filter-side deep clone structurally at no semantic cost
 //! (di_reply_collision pins legacy + typed + Unknown-metadata
-//! behavior).
+//! behavior; Message::into_reply_to_message equivalence is pinned
+//! directly in teloxide-core message tests).
+//!
+//! Throughput: the harness also records wall-clock median ns per
+//! dispatch per chain (`median_ns_per_dispatch` in its output). Those
+//! numbers are CANDIDATE-ONLY (post-change, release run): no base
+//! throughput is claimed here. The before/after comparison recorded
+//! above is the allocation delta (filter_reply 48 -> 45 allocs);
+//! throughput before the change was not re-measured (no base checkout
+//! was taken for this follow-up).
 
 use std::{
     alloc::{GlobalAlloc, Layout, System},
@@ -47,7 +58,7 @@ use teloxide::{
     dispatching::{MessageFilterExt, UpdateFilterExt},
     dptree,
     prelude::DependencyMap,
-    types::{Message, PhotoSize, Update},
+    types::{Message, PhotoSize, Update, UpdateKind},
 };
 
 static COUNTING: AtomicBool = AtomicBool::new(false);
@@ -146,12 +157,101 @@ fn fixture_photo_only_update() -> Update {
     .expect("fixture must deserialize")
 }
 
+/// Update whose message replies along a chain of the given depth:
+/// outer message id = `depth`, each reply id decrements to 0.
+fn fixture_deep_reply_update(depth: i32) -> Update {
+    let base = |id: i32| {
+        serde_json::json!({
+            "message_id": id,
+            "date": DATE,
+            "chat": { "id": 1, "type": "private", "first_name": "Tester" },
+            "from": { "id": 2, "is_bot": false, "first_name": "Tester" },
+            "text": "deep",
+        })
+    };
+    let mut message = base(0);
+    for id in 1..=depth {
+        let mut outer = base(id);
+        outer["reply_to_message"] = message;
+        message = outer;
+    }
+    serde_json::from_value(serde_json::json!({ "update_id": 1, "message": message }))
+        .expect("deep fixture must deserialize")
+}
+
+fn fixture_no_reply_update() -> Update {
+    serde_json::from_value(serde_json::json!({
+        "update_id": 1,
+        "message": {
+            "message_id": 100,
+            "date": DATE,
+            "chat": { "id": 1, "type": "private", "first_name": "Tester" },
+            "from": { "id": 2, "is_bot": false, "first_name": "Tester" },
+            "text": "no reply",
+        },
+    }))
+    .expect("fixture must deserialize")
+}
+
+/// Branching correctness (non-ignored): in a branching chain, a reply
+/// routes to the `filter_reply_to_message` branch endpoint (receiving
+/// the replied message, incl. through a depth-8 chain) and a reply-less
+/// message falls through to the fallback endpoint.
+#[tokio::test]
+async fn filter_reply_branching_routes_reply_and_fallback() {
+    use std::sync::{Arc, Mutex};
+
+    let reply_seen: Arc<Mutex<Option<i32>>> = Arc::default();
+    let fallback_seen: Arc<Mutex<Option<i32>>> = Arc::default();
+
+    let reply_seen_branch = Arc::clone(&reply_seen);
+    let reply_branch = dptree::entry()
+        .chain(Update::filter_message())
+        .chain(Message::filter_reply_to_message())
+        .endpoint(move |msg: Message| {
+            let seen = Arc::clone(&reply_seen_branch);
+            async move { *seen.lock().unwrap() = Some(msg.id.0) }
+        });
+
+    let fallback_seen_branch = Arc::clone(&fallback_seen);
+    // dptree 0.5.1 copies a terminal child's signature for
+    // entry().branch(child); start with a message predicate so the
+    // branch has a continuation (same pattern as di_reply_collision).
+    let handler = dptree::filter(|update: Update| matches!(update.kind, UpdateKind::Message(_)))
+        .branch(reply_branch)
+        .endpoint(move |update: Update| {
+            let seen = Arc::clone(&fallback_seen_branch);
+            async move {
+                let UpdateKind::Message(message) = update.kind else {
+                    panic!("expected message fixture");
+                };
+                *seen.lock().unwrap() = Some(message.id.0);
+            }
+        });
+
+    // Reply present: reply branch, endpoint receives the replied message.
+    let _ = handler.clone().dispatch(dptree::deps![fixture_update()]).await;
+    assert_eq!(*reply_seen.lock().unwrap(), Some(50));
+    assert_eq!(*fallback_seen.lock().unwrap(), None);
+
+    // No reply: fallback endpoint receives the original update.
+    let _ = handler.clone().dispatch(dptree::deps![fixture_no_reply_update()]).await;
+    assert_eq!(*reply_seen.lock().unwrap(), Some(50), "reply branch must be skipped");
+    assert_eq!(*fallback_seen.lock().unwrap(), Some(100));
+
+    // Deep reply chain (depth 8): reply branch receives id 7 (first reply).
+    let _ = handler.dispatch(dptree::deps![fixture_deep_reply_update(8)]).await;
+    assert_eq!(*reply_seen.lock().unwrap(), Some(7));
+    assert_eq!(*fallback_seen.lock().unwrap(), Some(100), "deep reply must not fall back");
+}
+
 #[tokio::test]
 #[ignore = "measurement harness for #405; run explicitly"]
 async fn filter_projection_allocations() {
     let update = fixture_update();
     let photo_update = fixture_photo_update();
     let photo_only = fixture_photo_only_update();
+    let deep_reply_update = fixture_deep_reply_update(8);
 
     // Each chain is boxed as an erased dispatch closure so all five
     // share one counting loop.
@@ -287,6 +387,33 @@ async fn filter_projection_allocations() {
         ));
     }
     {
+        let (label, counter) = seen("filter_reply_deep");
+        let c = counter.clone();
+        chains.push((
+            label,
+            Box::new(move |deps| {
+                let c = c.clone();
+                let handler = dptree::entry()
+                    .chain(Update::filter_message())
+                    .chain(Message::filter_reply_to_message())
+                    .endpoint(move |msg: Message| {
+                        let c = c.clone();
+                        async move {
+                            c.fetch_add(1, Ordering::Relaxed);
+                            // Depth-8 fixture: first reply is id 7 and it in
+                            // turn replies to id 6.
+                            assert_eq!(msg.id.0, 7);
+                            black_box(msg.reply_to_message().map(|reply| reply.id.0));
+                        }
+                    });
+                Box::pin(async move {
+                    let _ = handler.dispatch(deps).await;
+                })
+            }),
+            counter,
+        ));
+    }
+    {
         let (label, counter) = seen("filter_text_decline");
         let c = counter.clone();
         chains.push((
@@ -315,6 +442,7 @@ async fn filter_projection_allocations() {
         let source = match label.as_str() {
             "filter_text_decline" => &photo_only,
             "filter_photo" | "message_only_photo" => &photo_update,
+            "filter_reply_deep" => &deep_reply_update,
             _ => &update,
         };
         // Warm-up (not counted); endpoint reachability is asserted.
@@ -326,6 +454,7 @@ async fn filter_projection_allocations() {
             assert_eq!(reached, 1, "{label}: endpoint must be reached exactly once in warm-up");
         }
         let mut samples = Vec::new();
+        let mut durations_ns = Vec::new();
         for _ in 0..20 {
             let deps = dptree::deps![source.clone()];
             // Constructing the future (and its handler) happens before
@@ -334,14 +463,21 @@ async fn filter_projection_allocations() {
             ALLOCATIONS.store(0, Ordering::Relaxed);
             BYTES.store(0, Ordering::Relaxed);
             COUNTING.store(true, Ordering::SeqCst);
+            // Candidate-only throughput: wall-clock per dispatch execution
+            // (see header; no base throughput claimed).
+            let started = std::time::Instant::now();
             future.await;
+            durations_ns.push(started.elapsed().as_nanos() as u64);
             COUNTING.store(false, Ordering::SeqCst);
             samples.push((ALLOCATIONS.load(Ordering::Relaxed), BYTES.load(Ordering::Relaxed)));
         }
         samples.sort_unstable();
         let (allocs, bytes) = samples[samples.len() / 2];
+        durations_ns.sort_unstable();
+        let median_ns = durations_ns[durations_ns.len() / 2];
         eprintln!(
-            "filter_projection_allocs,chain={label},median_allocs={allocs},median_bytes={bytes}"
+            "filter_projection_allocs,chain={label},median_allocs={allocs},median_bytes={bytes},\
+             median_ns_per_dispatch={median_ns}"
         );
     }
 }

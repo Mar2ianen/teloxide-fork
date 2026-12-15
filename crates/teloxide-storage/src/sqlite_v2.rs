@@ -31,17 +31,38 @@ fn backend_err(err: sqlx::Error) -> StorageError {
 /// SQLite-backed V2 storage (KV + versioned CAS + leases).
 pub struct SqliteKvStorage {
     pool: SqlitePool,
-    /// Process-global fencing draw counter for in-transaction lease
-    /// acquisitions (audit hunt D6); shared with every `SqliteTx`
-    /// spawned from this storage, including `begin()` rebuilds.
-    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
+    /// Durable fencing allocator (audit hunt D6 residual): a
+    /// separate database (sibling `<path>.fencing` file, or a private
+    /// memory DB for `:memory:`) whose single-row counter is bumped
+    /// in autocommit for every lease draw. Draws therefore survive
+    /// transaction rollback AND are unique across independent opens
+    /// of the same database — a per-instance `AtomicU64` could do
+    /// neither. The allocator lives in its own file because an
+    /// in-tx draw on the main database would block on the
+    /// transaction's own write lock.
+    allocator_pool: SqlitePool,
+}
+
+/// Draws the next fencing token from the durable allocator.
+/// Tokens are burned even if the lease acquisition that follows
+/// fails or its transaction rolls back; at `i64::MAX` the UPDATE
+/// overflows and errors instead of silently wrapping/reusing.
+async fn draw_fencing(pool: &SqlitePool) -> Result<i64, StorageError> {
+    sqlx::query_scalar(
+        "INSERT INTO teloxide_storage_v2_fencing_allocator (id, fencing) VALUES (1, 1) ON \
+         CONFLICT(id) DO UPDATE SET fencing = fencing + 1 RETURNING fencing",
+    )
+    .fetch_one(pool)
+    .await
+    .map_err(backend_err)
 }
 
 impl SqliteKvStorage {
     /// Opens or creates a database at a filesystem path (same path policy
     /// as [`crate::SqliteStorage::open`], including `":memory:"`).
     pub async fn open(path: &str) -> Result<Arc<Self>, StorageError> {
-        let options = match classify_sqlite_path(path.as_bytes()) {
+        let kind = classify_sqlite_path(path.as_bytes());
+        let options = match kind {
             SqlitePathKind::Memory => {
                 "sqlite::memory:?mode=rwc".parse::<SqliteConnectOptions>().map_err(backend_err)?
             }
@@ -52,11 +73,34 @@ impl SqliteKvStorage {
                 SqliteConnectOptions::new().create_if_missing(true).filename(path)
             }
         };
+        let allocator_options = match kind {
+            SqlitePathKind::Memory => {
+                "sqlite::memory:?mode=rwc".parse::<SqliteConnectOptions>().map_err(backend_err)?
+            }
+            SqlitePathKind::FilePrefix => {
+                // Append the suffix to the path part, before any URI query.
+                let (base, query) = match path.find('?') {
+                    Some(idx) => (&path[..idx], &path[idx..]),
+                    None => (path, ""),
+                };
+                SqliteConnectOptions::new()
+                    .create_if_missing(true)
+                    .filename(Path::new(".").join(format!("{base}.fencing{query}")))
+            }
+            SqlitePathKind::Literal => SqliteConnectOptions::new()
+                .create_if_missing(true)
+                .filename(format!("{path}.fencing")),
+        };
         let pool = SqlitePool::connect_with(options).await.map_err(backend_err)?;
-        Self::init_pool(pool).await
+        let allocator_pool =
+            SqlitePool::connect_with(allocator_options).await.map_err(backend_err)?;
+        Self::init_pool(pool, allocator_pool).await
     }
 
-    async fn init_pool(pool: SqlitePool) -> Result<Arc<Self>, StorageError> {
+    async fn init_pool(
+        pool: SqlitePool,
+        allocator_pool: SqlitePool,
+    ) -> Result<Arc<Self>, StorageError> {
         let mut migration = pool.begin().await.map_err(backend_err)?;
         sqlx::query(
             "
@@ -87,7 +131,34 @@ CREATE TABLE IF NOT EXISTS teloxide_storage_v2_leases (
         .await
         .map_err(backend_err)?;
         migration.commit().await.map_err(backend_err)?;
-        Ok(Arc::new(Self { pool, fencing_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)) }))
+        sqlx::query(
+            "
+CREATE TABLE IF NOT EXISTS teloxide_storage_v2_fencing_allocator (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    fencing INTEGER NOT NULL
+);
+        ",
+        )
+        .execute(&allocator_pool)
+        .await
+        .map_err(backend_err)?;
+        // One-time seed for databases created before the durable
+        // allocator existed: start above every fencing value the
+        // old per-instance counter ever wrote into lease rows.
+        let existing_max: i64 =
+            sqlx::query_scalar("SELECT COALESCE(MAX(fencing), 0) FROM teloxide_storage_v2_leases")
+                .fetch_one(&pool)
+                .await
+                .map_err(backend_err)?;
+        sqlx::query(
+            "INSERT INTO teloxide_storage_v2_fencing_allocator (id, fencing) VALUES (1, ?) ON \
+             CONFLICT(id) DO NOTHING",
+        )
+        .bind(existing_max)
+        .execute(&allocator_pool)
+        .await
+        .map_err(backend_err)?;
+        Ok(Arc::new(Self { pool, allocator_pool }))
     }
 }
 
@@ -349,25 +420,16 @@ impl LeaseStorage for SqliteKvStorage {
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
-        let fencing_counter = Arc::clone(&self.fencing_counter);
+        let allocator_pool = self.allocator_pool.clone();
         Box::pin(async move {
             // Validate representability before any write (audit B7-D02).
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            // Fencing is drawn from the same per-instance counter as
-            // in-transaction acquisitions (audit hunt D6): a rolled-back
-            // in-tx draw must never be reissued by this autocommit path.
-            let row_fencing: i64 = sqlx::query_scalar(
-                "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = ? AND key = ?",
-            )
-            .bind(key.scope().as_str())
-            .bind(key.key())
-            .fetch_optional(&pool)
-            .await
-            .map_err(backend_err)?
-            .unwrap_or(0);
-            let fencing = crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
+            // Fencing is drawn from the durable allocator (audit hunt
+            // D6): unique across instances and burned if the lease
+            // write below then fails to acquire (held by another).
+            let fencing = draw_fencing(&allocator_pool).await?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -376,7 +438,7 @@ impl LeaseStorage for SqliteKvStorage {
             )
             .bind(key.scope().as_str())
             .bind(key.key())
-            .bind(fencing as i64)
+            .bind(fencing)
             .bind(deadline)
             .bind(now)
             .fetch_optional(&pool)
@@ -445,7 +507,7 @@ impl LeaseStorage for SqliteKvStorage {
 /// executing in autocommit mode (audit B7-D03/F7).
 pub struct SqliteTx {
     state: TxState<sqlx::Sqlite>,
-    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
+    allocator_pool: SqlitePool,
 }
 
 // Owner drop closes admission for escaped operation futures (audit
@@ -470,7 +532,7 @@ impl SqliteKvStorage {
                 Ok(tx) => {
                     return Ok(SqliteTx {
                         state: TxState::new(tx),
-                        fencing_counter: Arc::clone(&self.fencing_counter),
+                        allocator_pool: self.allocator_pool.clone(),
                     });
                 }
                 Err(err) => {
@@ -494,10 +556,10 @@ impl crate::v2::TransactionalStorage for SqliteKvStorage {
 
     fn begin(&self) -> BoxFuture<'static, Result<SqliteTx, StorageError>> {
         let pool = self.pool.clone();
-        let fencing_counter = Arc::clone(&self.fencing_counter);
+        let allocator_pool = self.allocator_pool.clone();
         Box::pin(async move {
-            // Rebuild a handle on the same pool for begin_tx.
-            let storage = SqliteKvStorage { pool, fencing_counter };
+            // Rebuild a handle on the same pools for begin_tx.
+            let storage = SqliteKvStorage { pool, allocator_pool };
             storage.begin_tx().await
         })
     }
@@ -797,7 +859,7 @@ impl LeaseStorage for SqliteTx {
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let state = self.state.downgrade();
-        let fencing_counter = Arc::clone(&self.fencing_counter);
+        let allocator_pool = self.allocator_pool.clone();
         Box::pin(async move {
             let state =
                 state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
@@ -806,19 +868,11 @@ impl LeaseStorage for SqliteTx {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            // Audit hunt D6: draw fencing from the per-instance
-            // counter (maxed with the in-tx row value) so a rollback
-            // can never reissue the same token to the next holder.
-            let row_fencing: i64 = sqlx::query_scalar(
-                "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = ? AND key = ?",
-            )
-            .bind(key.scope().as_str())
-            .bind(key.key())
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(backend_err)?
-            .unwrap_or(0);
-            let fencing = crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
+            // Audit hunt D6: draw fencing from the durable allocator
+            // (separate database, autocommit) so a rollback of this
+            // transaction — or a different storage instance opening
+            // the same database — can never reissue the token.
+            let fencing = draw_fencing(&allocator_pool).await?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -827,7 +881,7 @@ impl LeaseStorage for SqliteTx {
             )
             .bind(key.scope().as_str())
             .bind(key.key())
-            .bind(fencing as i64)
+            .bind(fencing)
             .bind(deadline)
             .bind(now)
             .fetch_optional(&mut **tx)
@@ -1108,7 +1162,14 @@ mod tests {
             .connect_with(options)
             .await
             .unwrap();
-        SqliteKvStorage::init_pool(pool).await.unwrap()
+        let allocator_options =
+            SqliteConnectOptions::new().create_if_missing(true).filename(format!("{path}.fencing"));
+        let allocator_pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(allocator_options)
+            .await
+            .unwrap();
+        SqliteKvStorage::init_pool(pool, allocator_pool).await.unwrap()
     }
 
     #[tokio::test]
@@ -1358,6 +1419,88 @@ mod tests {
 
         drop(storage);
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_cross_instance_rollback_never_reissues_fencing() {
+        // Hunt D6 residual (external review REQUEST CHANGES): fencing
+        // uniqueness must hold across independent opens of the same
+        // database, not only within one instance's counter. Instance
+        // A draws in a rolled-back tx; instance B (fresh counter)
+        // must never reissue that token, or the escaped handle can
+        // renew/release B's lease.
+        let path = temp_db_path("lease-tx-rollback-fencing-xinstance");
+        let a = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "job-rollback-xinstance");
+
+        use crate::v2::{Transaction as _, TransactionalStorage as _};
+        let tx = a.begin().await.unwrap();
+        let rolled = tx
+            .acquire(k.clone(), Duration::from_secs(30))
+            .await
+            .unwrap()
+            .expect("tx acquire succeeds");
+        tx.rollback().await.unwrap();
+        drop(a);
+
+        let b = SqliteKvStorage::open(&path).await.unwrap();
+        let current = b
+            .acquire(k.clone(), Duration::from_secs(30))
+            .await
+            .unwrap()
+            .expect("autocommit acquire by second instance after rollback");
+        assert!(
+            current.fencing_token() > rolled.fencing_token(),
+            "cross-instance fencing must strictly increase across rollback ({} vs {})",
+            current.fencing_token(),
+            rolled.fencing_token()
+        );
+        assert!(
+            !b.renew(&rolled, Duration::from_secs(30)).await.unwrap(),
+            "stale rolled-back lease must not renew the new holder"
+        );
+        assert!(
+            !b.release(&rolled).await.unwrap(),
+            "stale rolled-back lease must not release the new holder"
+        );
+        assert!(b.renew(&current, Duration::from_secs(30)).await.unwrap());
+        assert!(b.release(&current).await.unwrap());
+
+        drop(b);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{path}.fencing"));
+    }
+
+    #[tokio::test]
+    async fn sqlite_allocator_seeds_above_preexisting_lease_fencing() {
+        // Upgrade path: a database carrying lease rows written by
+        // the old per-instance counter must seed the allocator
+        // above the maximum existing fencing, never reissuing it.
+        let path = temp_db_path("lease-allocator-seed");
+        let k = key("jobs", "job-seed");
+        {
+            let storage = SqliteKvStorage::open(&path).await.unwrap();
+            sqlx::query(
+                "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
+                 VALUES (?, ?, 41, 0)",
+            )
+            .bind(k.scope().as_str())
+            .bind(k.key())
+            .execute(&storage.pool)
+            .await
+            .unwrap();
+            drop(storage);
+            // Simulate a pre-allocator database: no allocator file yet
+            // was created on first open above; remove its row by
+            // deleting the allocator file so the reopen must seed.
+            let _ = std::fs::remove_file(format!("{path}.fencing"));
+        }
+        let reopened = SqliteKvStorage::open(&path).await.unwrap();
+        let lease = reopened.acquire(k.clone(), Duration::from_secs(30)).await.unwrap().unwrap();
+        assert_eq!(lease.fencing_token(), 42, "allocator must seed above existing max fencing");
+        drop(reopened);
+        let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(format!("{path}.fencing"));
     }
 
     #[tokio::test]

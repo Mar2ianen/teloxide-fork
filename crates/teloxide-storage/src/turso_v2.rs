@@ -43,10 +43,37 @@ const MAX_ATTEMPTS: usize = 5;
 /// Turso-backed V2 storage (KV + versioned CAS + leases).
 pub struct TursoKvStorage {
     db: turso::Database,
+    /// Durable fencing allocator database (audit hunt D6 residual):
+    /// a sibling `<path>.fencing` database whose single-row counter
+    /// is bumped in autocommit for every lease draw, so tokens are
+    /// burned on rollback and unique across independent opens of
+    /// the same database. A separate file is used because a draw
+    /// inside a WAL `BEGIN IMMEDIATE` transaction would block on
+    /// the transaction's own write lock.
+    allocator_db: turso::Database,
     mvcc: bool,
-    /// Process-global fencing draw counter for lease acquisitions
-    /// (audit hunt D6), shared with transaction scopes.
-    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
+}
+
+/// Draws the next fencing token from the durable allocator.
+/// Tokens are burned even if the following lease write fails or
+/// its transaction rolls back; overflow at `i64::MAX` errors in
+/// the engine instead of wrapping/reusing.
+async fn draw_fencing(allocator_db: &turso::Database) -> Result<i64, StorageError> {
+    let conn = allocator_db.connect().map_err(backend_err)?;
+    let mut rows = conn
+        .query(
+            "INSERT INTO teloxide_storage_v2_fencing_allocator (id, fencing) VALUES (1, 1) ON \
+             CONFLICT(id) DO UPDATE SET fencing = fencing + 1 RETURNING fencing",
+            (),
+        )
+        .await
+        .map_err(backend_err)?;
+    match rows.next().await.map_err(backend_err)? {
+        Some(row) => row.get(0).map_err(backend_err),
+        None => Err(StorageError::Backend(Box::new(std::io::Error::other(
+            "fencing allocator returned no row",
+        )))),
+    }
 }
 
 fn backend_err(err: turso::Error) -> StorageError {
@@ -72,11 +99,11 @@ impl TursoKvStorage {
 
     async fn open_inner(path: &str, mvcc: bool) -> Result<Arc<Self>, StorageError> {
         let db = turso::Builder::new_local(path).build().await.map_err(backend_err)?;
-        let storage = Arc::new(Self {
-            db,
-            mvcc,
-            fencing_counter: Arc::new(std::sync::atomic::AtomicU64::new(0)),
-        });
+        let allocator_path =
+            if path == ":memory:" { path.to_owned() } else { format!("{path}.fencing") };
+        let allocator_db =
+            turso::Builder::new_local(&allocator_path).build().await.map_err(backend_err)?;
+        let storage = Arc::new(Self { db, allocator_db, mvcc });
         if mvcc {
             storage
                 .with_conn(|conn| async move {
@@ -112,6 +139,37 @@ impl TursoKvStorage {
                 Ok(())
             })
             .await?;
+        // Fencing allocator table + one-time seed from any existing
+        // lease rows (pre-allocator databases): seeding only on
+        // allocator-row absence keeps concurrent opens idempotent.
+        let existing_max: i64 = storage
+            .with_conn(|conn| async move {
+                let mut rows = conn
+                    .query("SELECT COALESCE(MAX(fencing), 0) FROM teloxide_storage_v2_leases", ())
+                    .await?;
+                match rows.next().await? {
+                    Some(row) => row.get(0),
+                    None => Ok(0),
+                }
+            })
+            .await?;
+        let allocator_conn = storage.allocator_db.connect().map_err(backend_err)?;
+        allocator_conn
+            .execute(
+                "CREATE TABLE IF NOT EXISTS teloxide_storage_v2_fencing_allocator (id INTEGER \
+                 PRIMARY KEY CHECK (id = 1), fencing INTEGER NOT NULL)",
+                (),
+            )
+            .await
+            .map_err(backend_err)?;
+        allocator_conn
+            .execute(
+                "INSERT INTO teloxide_storage_v2_fencing_allocator (id, fencing) VALUES (1, ?) ON \
+                 CONFLICT(id) DO NOTHING",
+                (existing_max,),
+            )
+            .await
+            .map_err(backend_err)?;
         Ok(storage)
     }
 
@@ -445,30 +503,15 @@ impl LeaseStorage for TursoKvStorage {
             // computed outside with_conn, whose error type is turso::Error.
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
-            let fencing_counter = Arc::clone(&this.fencing_counter);
+            // Audit hunt D6: fencing is drawn from the durable
+            // allocator (separate database, autocommit) before the
+            // lease write, so a rolled-back in-tx draw — or another
+            // instance — can never reissue the token.
+            let fencing = draw_fencing(&this.allocator_db).await?;
             this.with_conn(|conn| {
                 let key = key.clone();
-                let fencing_counter = Arc::clone(&fencing_counter);
                 async move {
                     let now = now_unix_ms();
-                    // Audit hunt D6: draw fencing from the per-instance
-                    // counter (maxed with the current row value) so a
-                    // rolled-back in-tx draw is never reissued here.
-                    let row_fencing: i64 = {
-                        let mut sel = conn
-                            .query(
-                                "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = ? \
-                                 AND key = ?",
-                                (key.scope().as_str().to_owned(), key.key().to_owned()),
-                            )
-                            .await?;
-                        match sel.next().await? {
-                            Some(row) => row.get(0)?,
-                            None => 0,
-                        }
-                    };
-                    let fencing =
-                        crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
                     let mut rows = conn
                         .query(
                             "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
@@ -479,7 +522,7 @@ impl LeaseStorage for TursoKvStorage {
                             (
                                 key.scope().as_str().to_owned(),
                                 key.key().to_owned(),
-                                fencing as i64,
+                                fencing,
                                 deadline,
                                 now,
                             ),
@@ -568,8 +611,8 @@ impl TursoKvStorage {
     fn clone_handle(&self) -> Arc<Self> {
         Arc::new(Self {
             db: self.db.clone(),
+            allocator_db: self.allocator_db.clone(),
             mvcc: self.mvcc,
-            fencing_counter: Arc::clone(&self.fencing_counter),
         })
     }
 }
@@ -588,7 +631,7 @@ pub struct TursoTx {
     // interleave after COMMIT in autocommit mode.
     conn: Arc<tokio::sync::Mutex<turso::Connection>>,
     finished: Arc<AtomicBool>,
-    fencing_counter: Arc<std::sync::atomic::AtomicU64>,
+    allocator_db: turso::Database,
 }
 
 // Owner drop closes admission for escaped operation futures (audit
@@ -612,7 +655,7 @@ impl TursoKvStorage {
                     return Ok(TursoTx {
                         conn: Arc::new(tokio::sync::Mutex::new(conn)),
                         finished: Arc::new(AtomicBool::new(false)),
-                        fencing_counter: Arc::clone(&self.fencing_counter),
+                        allocator_db: self.allocator_db.clone(),
                     });
                 }
                 Err(err) => {
@@ -917,7 +960,7 @@ impl LeaseStorage for TursoTx {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let conn = Arc::downgrade(&self.conn);
         let finished = Arc::clone(&self.finished);
-        let fencing_counter = Arc::clone(&self.fencing_counter);
+        let allocator_db = self.allocator_db.clone();
         Box::pin(async move {
             let conn =
                 conn.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
@@ -928,37 +971,19 @@ impl LeaseStorage for TursoTx {
             let deadline = deadline_unix_ms(ttl)?;
             let instant_deadline = checked_instant_deadline(ttl)?;
             let now = now_unix_ms();
-            // Audit hunt D6: draw fencing from the per-instance
-            // counter (maxed with the in-tx row value) so rollback
-            // burns the draw instead of reissuing it.
-            let row_fencing: i64 = {
-                let mut sel = conn
-                    .query(
-                        "SELECT fencing FROM teloxide_storage_v2_leases WHERE scope = ? AND key = \
-                         ?",
-                        (key.scope().as_str().to_owned(), key.key().to_owned()),
-                    )
-                    .await
-                    .map_err(backend_err)?;
-                match sel.next().await.map_err(backend_err)? {
-                    Some(row) => row.get(0).map_err(backend_err)?,
-                    None => 0,
-                }
-            };
-            let fencing = crate::v2::draw_tx_fencing(&fencing_counter, row_fencing.max(0) as u64);
+            // Audit hunt D6: draw fencing from the durable allocator
+            // (separate database, autocommit) so rollback of this
+            // transaction — or another instance — can never reissue
+            // the token. The allocator draw does not touch this
+            // transaction's connection or write lock.
+            let fencing = draw_fencing(&allocator_db).await?;
             let mut rows = conn
                 .query(
                     "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
                      deadline_unix_ms) VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET \
                      fencing = excluded.fencing, deadline_unix_ms = excluded.deadline_unix_ms \
                      WHERE teloxide_storage_v2_leases.deadline_unix_ms <= ? RETURNING fencing",
-                    (
-                        key.scope().as_str().to_owned(),
-                        key.key().to_owned(),
-                        fencing as i64,
-                        deadline,
-                        now,
-                    ),
+                    (key.scope().as_str().to_owned(), key.key().to_owned(), fencing, deadline, now),
                 )
                 .await
                 .map_err(backend_err)?;
@@ -1059,6 +1084,8 @@ mod tests {
         let _ = std::fs::remove_file(format!("{path}-wal"));
         let _ = std::fs::remove_file(format!("{path}.db-log"));
         let _ = std::fs::remove_file(format!("{path}-tshm"));
+        let _ = std::fs::remove_file(format!("{path}.fencing"));
+        let _ = std::fs::remove_file(format!("{path}.fencing-wal"));
     }
 
     #[tokio::test]
@@ -1170,6 +1197,47 @@ mod tests {
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
         drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_cross_instance_rollback_never_reissues_fencing() {
+        // Hunt D6 residual twin (SQLite/PG pins): fencing uniqueness
+        // across independent opens of the same database. Instance A
+        // draws in a rolled-back tx; instance B must never reissue
+        // that token (durable allocator in the sibling .fencing DB).
+        use crate::v2::{LeaseStorage as _, Transaction as _, TransactionalStorage as _};
+        let path = temp_db_path("tx-rollback-fencing-xinstance");
+        let k = key("jobs", "job-rollback-xinstance");
+        let rolled = {
+            let a = TursoKvStorage::open(&path).await.unwrap();
+            let tx = a.begin().await.unwrap();
+            let rolled = tx
+                .acquire(k.clone(), Duration::from_secs(30))
+                .await
+                .unwrap()
+                .expect("tx acquire succeeds");
+            tx.rollback().await.unwrap();
+            rolled
+        };
+
+        let b = TursoKvStorage::open(&path).await.unwrap();
+        let current = b
+            .acquire(k.clone(), Duration::from_secs(30))
+            .await
+            .unwrap()
+            .expect("second instance acquires after rollback");
+        assert!(
+            current.fencing_token() > rolled.fencing_token(),
+            "cross-instance fencing must strictly increase across rollback ({} vs {})",
+            current.fencing_token(),
+            rolled.fencing_token()
+        );
+        assert!(!b.renew(&rolled, Duration::from_secs(30)).await.unwrap());
+        assert!(!b.release(&rolled).await.unwrap());
+        assert!(b.renew(&current, Duration::from_secs(30)).await.unwrap());
+        assert!(b.release(&current).await.unwrap());
+        drop(b);
         cleanup(&path);
     }
 

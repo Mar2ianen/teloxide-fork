@@ -553,40 +553,13 @@ impl Lease {
     }
 }
 
-#[cfg(any(
-    feature = "sqlite-storage-nativetls",
-    feature = "sqlite-storage-rustls",
-    feature = "postgres-storage-nativetls",
-    feature = "postgres-storage-rustls",
-    feature = "turso-storage"
-))]
-/// Draws the fencing token for an acquisition made inside a
-/// transaction (audit hunt D6): the in-tx lease-row increment is
-/// rolled back with the transaction, so the next acquisition would
-/// reissue the identical token and the escaped pre-rollback handle
-/// could renew/release the new holder. The per-instance counter
-/// (shared by every handle/transaction from the same opened storage)
-/// lives outside any transaction — drawn values are burned on
-/// rollback, never reissued by this instance — and is maxed with the
-/// current row fencing read inside the transaction, which keeps
-/// autocommit draws (row-based) and in-tx draws mutually monotonic
-/// under the write lock / row lock that serializes competing
-/// acquirers. (Residual: Turso MVCC snapshot reads can be stale;
-/// a conflicting commit dooms the transaction for caller retry,
-/// per the `Transaction` contract.)
-pub(crate) fn draw_tx_fencing(counter: &std::sync::atomic::AtomicU64, row_fencing: u64) -> u64 {
-    use std::sync::atomic::Ordering;
-    loop {
-        let current = counter.load(Ordering::Relaxed);
-        let next = current.max(row_fencing).saturating_add(1);
-        if counter
-            .compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
-            .is_ok()
-        {
-            return next;
-        }
-    }
-}
+// Fencing draws (audit hunt D6): SQL backends draw tokens from a
+// durable database-global allocator outside the acquiring
+// transaction (SQLite/Turso allocator database, Postgres sequence),
+// so rolled-back draws are burned and tokens stay unique across
+// independent opens of the same database. The previous
+// per-instance `AtomicU64` draw could reissue a token after
+// rollback when a second instance opened the same database.
 
 /// Expiring leases with fencing tokens (job-claim primitive).
 pub trait LeaseStorage: Send + Sync + 'static {

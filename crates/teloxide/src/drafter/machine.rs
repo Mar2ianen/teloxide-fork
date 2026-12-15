@@ -1224,10 +1224,17 @@ where
             mode = ?capabilities.mode,
             chat_id = rate_limit_key.chat_id.0,
         );
-        #[cfg(feature = "tracing")]
+        // On wasm32+workers backend futures are !Send (host Fetch), so the
+        // worker must run as a local task: callers spawn the drafter inside
+        // a `tokio::task::LocalSet` (spawn_local panics outside one).
+        #[cfg(all(feature = "tracing", not(target_arch = "wasm32")))]
         let worker = tokio::spawn(worker.run().instrument(worker_span));
-        #[cfg(not(feature = "tracing"))]
+        #[cfg(all(feature = "tracing", target_arch = "wasm32"))]
+        let worker = tokio::task::spawn_local(worker.run().instrument(worker_span));
+        #[cfg(all(not(feature = "tracing"), not(target_arch = "wasm32")))]
         let worker = tokio::spawn(worker.run());
+        #[cfg(all(not(feature = "tracing"), target_arch = "wasm32"))]
+        let worker = tokio::task::spawn_local(worker.run());
         let sink_source = Arc::clone(&source);
         let sink_notify = Arc::clone(&notify);
         let sink_mode = capabilities.mode;

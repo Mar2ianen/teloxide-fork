@@ -1,7 +1,7 @@
 use std::{future::Future, sync::Arc};
 
 use bytes::Bytes;
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+#[cfg(not(target_arch = "wasm32"))]
 use futures::stream::unfold;
 use futures::{
     future::{ready, Either},
@@ -15,14 +15,14 @@ use crate::{errors::DownloadError, net::file_url};
 
 /// A native download is Send. A Workers Fetch download is tied to its Worker.
 #[doc(hidden)]
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+#[cfg(not(target_arch = "wasm32"))]
 pub trait DownloadSend: Send {}
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+#[cfg(not(target_arch = "wasm32"))]
 impl<T: Send + ?Sized> DownloadSend for T {}
 #[doc(hidden)]
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
+#[cfg(target_arch = "wasm32")]
 pub trait DownloadSend {}
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
+#[cfg(target_arch = "wasm32")]
 impl<T: ?Sized> DownloadSend for T {}
 
 /// A trait for downloading files from Telegram.
@@ -113,7 +113,7 @@ pub fn download_file<'o, D>(
 where
     D: ?Sized + AsyncWrite + Unpin,
 {
-    #[cfg(all(target_os = "emscripten", feature = "workers"))]
+    #[cfg(target_arch = "wasm32")]
     {
         let chunks = download_file_stream(client, api_url, token, path);
         return async move {
@@ -125,7 +125,7 @@ where
         };
     }
 
-    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[cfg(not(target_arch = "wasm32"))]
     client.get(file_url(api_url, token, path)).send().then(move |r| async move {
         let mut res = r?.error_for_status()?;
 
@@ -192,9 +192,9 @@ pub fn download_file_stream(
 ) -> impl Stream<Item = reqwest::Result<Bytes>> + 'static {
     let request = super::with_default_timeout(client.get(file_url(api_url, token, path)));
     request.send().into_stream().flat_map(|res| match res.and_then(Response::error_for_status) {
-        #[cfg(all(target_os = "emscripten", feature = "workers"))]
+        #[cfg(target_arch = "wasm32")]
         Ok(res) => Either::Left(res.bytes_stream()),
-        #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+        #[cfg(not(target_arch = "wasm32"))]
         Ok(res) => Either::Left(unfold(res, |mut res| async {
             match res.chunk().await {
                 Err(err) => Some((Err(err), res)),

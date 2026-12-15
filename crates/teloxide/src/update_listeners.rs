@@ -93,6 +93,21 @@ pub trait UpdateListener:
     }
 }
 
+/// `Send` bound for [`AsUpdateStream::Stream`]: required on native
+/// targets, dropped on wasm32 where the in-flight request future is
+/// `!Send` (host Fetch is `Rc`-backed; the Workers service is
+/// single-threaded). Not an `unsafe impl Send` for JS values.
+#[doc(hidden)]
+#[cfg(not(target_arch = "wasm32"))]
+pub trait ListenerStreamSend: Send {}
+#[cfg(not(target_arch = "wasm32"))]
+impl<T: Send + ?Sized> ListenerStreamSend for T {}
+#[doc(hidden)]
+#[cfg(target_arch = "wasm32")]
+pub trait ListenerStreamSend {}
+#[cfg(target_arch = "wasm32")]
+impl<T: ?Sized> ListenerStreamSend for T {}
+
 /// [`UpdateListener`]'s supertrait/extension.
 ///
 /// This trait is a workaround to not require GAT.
@@ -107,8 +122,10 @@ pub trait AsUpdateStream<'a> {
     /// The stream of updates from Telegram.
     // NB: `Send` is not strictly required here, but it makes it easier to return
     //     `impl AsUpdateStream` and also you want `Send` streams almost (?) always
-    //     anyway.
-    type Stream: Stream<Item = Result<Update, Self::StreamErr>> + Send + 'a;
+    //     anyway. On wasm32 the bound is dropped: the in-flight getUpdates
+    //     future is !Send (host Fetch), and the Workers service is
+    //     single-threaded (see `ListenerStreamSend`).
+    type Stream: Stream<Item = Result<Update, Self::StreamErr>> + ListenerStreamSend + 'a;
 
     /// Creates the update [`Stream`].
     ///

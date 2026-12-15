@@ -1,8 +1,9 @@
 //! Runtime and routing control, not a Telegram SDK or a production webhook.
-mod lease_probe;
 mod bot_probe;
+mod components_probe;
 mod durable_storage_contract;
 mod fetch_probe;
+mod lease_probe;
 mod runtime;
 mod sqlite_probe;
 
@@ -37,6 +38,13 @@ async fn fetch(req: Request, env: Env, _ctx: Context) -> Result<Response> {
         (Method::Get | Method::Post, path) if path.starts_with("/probe/durable-storage/") => {
             durable_storage_contract::exercise(req, &env).await
         }
+        (Method::Get, "/probe/components/drafter") => components_probe::drafter().await,
+        (Method::Get, "/probe/components/outbound") => components_probe::outbound().await,
+        (Method::Get, "/probe/components/throttle") => components_probe::throttle().await,
+        (Method::Get, "/probe/components/statistics") => components_probe::statistics().await,
+        (Method::Get, "/probe/components/moderation") => components_probe::moderation().await,
+        (Method::Get, "/probe/components/oauth-do") => components_probe::oauth_do(req, &env).await,
+        (Method::Get, "/probe/components/axum-rmcp") => components_probe::axum_rmcp().await,
         (Method::Get, "/probe/tcp") => tcp_probe(env).await,
         (Method::Get, "/probe/https") => https_probe().await,
         _ => Response::error("Unknown probe", 404),

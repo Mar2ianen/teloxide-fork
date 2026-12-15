@@ -10,8 +10,19 @@ resolver = "2"
 
 [dependencies]
 futures-util = { version = "0.3", default-features = false }
-teloxide = { path = "../../crates/teloxide", default-features = false, features = ["macros", "workers"] }
+teloxide = { path = "../../crates/teloxide", default-features = false, features = ["macros", "workers", "drafter", "throttle"] }
 teloxide-storage = { path = "../../crates/teloxide-storage", default-features = false, features = ["cloudflare-sqlite-storage"] }
+teloxide-statistics = { path = "../../crates/teloxide-statistics", default-features = false, features = ["storage"] }
+teloxide-moderation = { path = "../../crates/teloxide-moderation" }
+teloxide-auth = { path = "../../crates/teloxide-auth", default-features = false, features = ["storage", "wasm-js", "axum-adapter", "rmcp-adapter"] }
+rmcp = { version = "3", default-features = false, features = ["server", "transport-streamable-http-server"] }
+async-trait = "0.1"
+chrono = "0.4"
+sha2 = "0.11"
+base64 = "0.23"
+axum = { version = "0.8", default-features = false, features = ["json", "form", "query"] }
+tower = { version = "0.5", features = ["util"] }
+http-body-util = "0.1"
 wasm-bindgen = "=0.2.130"
 dptree = "=0.5.1"
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "multipart"] }

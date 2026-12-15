@@ -70,18 +70,31 @@ pub(crate) fn add_duration(now: Instant, ttl: Duration) -> Instant {
     }
 }
 
+// Use a byte bound before scanning. Accepted scope characters are ASCII,
+// so byte validation is equivalent to the public character grammar.
+fn scope_is_valid(scope: &str) -> bool {
+    let bytes = scope.as_bytes();
+    if !(1..=128).contains(&bytes.len()) {
+        return false;
+    }
+    bytes[0].is_ascii_alphanumeric()
+        && bytes[bytes.len() - 1].is_ascii_alphanumeric()
+        && bytes
+            .iter()
+            .all(|&b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.' | b':'))
+}
+
+fn scoped_key_is_valid(key: &str) -> bool {
+    (1..=512).contains(&key.len()) && key.chars().all(|c| !c.is_control())
+}
+
 /// Validated namespace for scoped keys (e.g. `"dialogue"`, `"stats:v1"`).
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Scope(String);
 
 impl Scope {
     pub fn new(scope: &str) -> Result<Self, StorageError> {
-        let valid_len = (1..=128).contains(&scope.len());
-        let valid_chars =
-            scope.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
-        let valid_edges =
-            !scope.starts_with(['_', '-', '.', ':']) && !scope.ends_with(['_', '-', '.', ':']);
-        if valid_len && valid_chars && valid_edges {
+        if scope_is_valid(scope) {
             Ok(Self(scope.to_owned()))
         } else {
             Err(StorageError::InvalidScope)
@@ -117,8 +130,7 @@ pub struct ScopedKey {
 impl ScopedKey {
     pub fn new(scope: Scope, key: impl Into<String>) -> Result<Self, StorageError> {
         let key = key.into();
-        let valid = !key.is_empty() && key.len() <= 512 && key.chars().all(|c| !c.is_control());
-        if !valid {
+        if !scoped_key_is_valid(&key) {
             return Err(StorageError::InvalidKey);
         }
         Ok(Self { scope, key })
@@ -1021,6 +1033,31 @@ mod tests {
         assert!(Scope::new("-bad").is_err());
         assert!(Scope::new("bad scope").is_err());
         assert!(ScopedKey::new(Scope::new("s").unwrap(), "").is_err());
+    }
+
+    #[test]
+    fn namespace_and_key_validators_match_the_character_contract() {
+        let scope = Scope::new("reference").unwrap();
+        let allows_scope = |value: &str| {
+            (1..=128).contains(&value.len())
+                && !value.starts_with(['_', '-', '.', ':'])
+                && !value.ends_with(['_', '-', '.', ':'])
+                && value.chars().all(|c| c.is_ascii_alphanumeric() || "_-.:".contains(c))
+        };
+        for c in (0..=0x10ffff).filter_map(char::from_u32) {
+            let mut raw = [0; 4];
+            let encoded: &str = c.encode_utf8(&mut raw);
+            assert_eq!(Scope::new(encoded).is_ok(), allows_scope(encoded), "U+{:04X}", c as u32);
+            assert_eq!(scoped_key_is_valid(encoded), !c.is_control(), "U+{:04X}", c as u32);
+            if c.is_ascii() {
+                for value in [format!("{c}a"), format!("a{c}z"), format!("a{c}")] {
+                    assert_eq!(Scope::new(&value).is_ok(), allows_scope(&value), "{value:?}");
+                }
+            }
+        }
+        for value in ["é".repeat(256), "é".repeat(257), "🦀".repeat(128), "🦀".repeat(129)] {
+            assert_eq!(ScopedKey::new(scope.clone(), &value).is_ok(), value.len() <= 512);
+        }
     }
 
     #[test]

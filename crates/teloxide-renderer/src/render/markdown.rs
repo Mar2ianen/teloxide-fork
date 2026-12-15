@@ -10,8 +10,8 @@ pub static MARKDOWN: TagWriter = TagWriter {
     bold: SimpleTag::new("*", "*"),
     blockquote: NewLineRepeatedTag::new("**>", ">", ""),
     expandable_blockquote: NewLineRepeatedTag::new("**>", ">", "||"),
-    italic: SimpleTag::new("_\r", "_\r"),
-    underline: SimpleTag::new("__\r", "__\r"),
+    italic: SimpleTag::new("_", "_"),
+    underline: SimpleTag::new("__", "__"),
     strikethrough: SimpleTag::new("~", "~"),
     spoiler: SimpleTag::new("||", "||"),
     code: SimpleTag::new("`", "`"),
@@ -38,8 +38,8 @@ fn write_tag(tag: &Tag, buf: &mut String) {
             Place::MidNewLine => buf.push_str(MARKDOWN.expandable_blockquote.repeat),
             Place::End => buf.push_str(MARKDOWN.expandable_blockquote.end),
         },
-        Kind::Italic => buf.push_str(MARKDOWN.italic.get_tag(tag.place)),
-        Kind::Underline => buf.push_str(MARKDOWN.underline.get_tag(tag.place)),
+        Kind::Italic => write_underscore_tag(MARKDOWN.italic.get_tag(tag.place), buf),
+        Kind::Underline => write_underscore_tag(MARKDOWN.underline.get_tag(tag.place), buf),
         Kind::Strikethrough => buf.push_str(MARKDOWN.strikethrough.get_tag(tag.place)),
         Kind::Spoiler => buf.push_str(MARKDOWN.spoiler.get_tag(tag.place)),
         Kind::Code => buf.push_str(MARKDOWN.code.get_tag(tag.place)),
@@ -97,6 +97,20 @@ fn write_tag(tag: &Tag, buf: &mut String) {
             }
         },
     }
+}
+
+fn write_underscore_tag(marker: &str, buf: &mut String) {
+    // Literal underscores in Markdown text are escaped. A trailing raw
+    // underscore from a formatting marker must not join this marker:
+    // TDLib greedily reads "__". An empty link separates the markers
+    // without adding visible text or an entity, even inside another span.
+    if let Some(prefix) = buf.as_bytes().strip_suffix(b"_") {
+        let backslashes = prefix.iter().rev().take_while(|&&byte| byte == b'\\').count();
+        if backslashes.is_multiple_of(2) {
+            buf.push_str("[]()");
+        }
+    }
+    buf.push_str(marker);
 }
 
 fn write_link_destination(value: &str, buf: &mut String) {

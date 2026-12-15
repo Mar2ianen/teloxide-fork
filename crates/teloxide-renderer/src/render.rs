@@ -384,7 +384,7 @@ mod test {
         let render = Renderer::new(text, &entities);
 
         assert_eq!(render.as_html(), "<b>Bold</b> <i>italic</i> <u>&lt;underline</u>_");
-        assert_eq!(render.as_markdown(), "*Bold* _\ritalic_\r __\r<underline__\r\\_");
+        assert_eq!(render.as_markdown(), "*Bold* _italic_ __<underline__\\_");
     }
 
     #[test]
@@ -442,7 +442,7 @@ mod test {
         let render = Renderer::new(text, &entities);
 
         assert_eq!(render.as_html(), "Some <b>bold <i>both</b> italics</i>");
-        assert_eq!(render.as_markdown(), "Some *bold _\rboth* italics_\r");
+        assert_eq!(render.as_markdown(), "Some *bold _both* italics_");
     }
 
     #[test]
@@ -490,7 +490,7 @@ mod test {
         );
         assert_eq!(
             render.as_markdown(),
-            "*Hi* _\rhow_\r __\rare__\r ~you~?\n*n**__\r~este~__\rd* [entities](https://t.me/) \
+            "*Hi* _how_ __are__ ~you~?\n*n**__~este~__d* [entities](https://t.me/) \
              [are](tg://user?id=1234567) `cool`\n**>Im in a Blockquote\\!\n**>Im in a multiline \
              Blockquote\\!\n>\n>Im in a multiline Blockquote\\!\n**>Im in an expandable \
              Blockquote\\!||\n**>Im in an expandable multiline Blockquote\\!\n>\n>Im in an \

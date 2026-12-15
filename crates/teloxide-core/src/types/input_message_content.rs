@@ -154,9 +154,9 @@ impl InputMessageContent {
 }
 
 impl InputFileLike for InputMessageContent {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Rich(value) => value.copy_into(into),
+            Self::Rich(value) => value.copy_into(only_attachments, into),
             Self::Text(_)
             | Self::Location(_)
             | Self::Venue(_)
@@ -167,9 +167,9 @@ impl InputFileLike for InputMessageContent {
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::Rich(value) => value.move_into(into),
+            Self::Rich(value) => value.move_into(only_attachments, into),
             Self::Text(_)
             | Self::Location(_)
             | Self::Venue(_)
@@ -796,8 +796,8 @@ mod tests {
         ];
         for mut content in cases {
             let before = serde_json::to_value(&content).unwrap();
-            content.copy_into(&mut |_| panic!("unexpected upload while copying"));
-            content.move_into(&mut |_| panic!("unexpected upload while moving"));
+            content.copy_into(false, &mut |_| panic!("unexpected upload while copying"));
+            content.move_into(false, &mut |_| panic!("unexpected upload while moving"));
             assert_eq!(serde_json::to_value(&content).unwrap(), before);
         }
     }
@@ -814,15 +814,15 @@ mod tests {
         let mut wrapped = InputMessageContent::Rich(direct.clone());
         let mut expected = Vec::new();
         let mut actual = Vec::new();
-        direct.copy_into(&mut |file| expected.push(file));
-        wrapped.copy_into(&mut |file| actual.push(file));
+        direct.copy_into(false, &mut |file| expected.push(file));
+        wrapped.copy_into(false, &mut |file| actual.push(file));
         assert_eq!(expected.len(), 2);
         assert_eq!(actual, expected);
 
         expected.clear();
         actual.clear();
-        direct.move_into(&mut |file| expected.push(file));
-        wrapped.move_into(&mut |file| actual.push(file));
+        direct.move_into(false, &mut |file| expected.push(file));
+        wrapped.move_into(false, &mut |file| actual.push(file));
         assert_eq!(expected.len(), 2);
         assert_eq!(actual, expected);
         assert_eq!(wrapped, InputMessageContent::Rich(direct));

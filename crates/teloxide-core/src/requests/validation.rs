@@ -1,5 +1,7 @@
 use std::fmt;
 
+mod native_keyboard_style;
+
 /// A segment in a [`RequestFieldPath`].
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub enum RequestFieldPathSegment {
@@ -862,12 +864,6 @@ pub(crate) fn validate_edit_message_text_inline(
     validate_rich_message_at(rich_message, RichMessageContext::EditInline, &mut path)
 }
 
-// The Bot API server conversion (`get_button_style` in
-// telegram-bot-api) ASCII-lowercases the style and accepts these values for
-// both ordinary reply and ordinary inline keyboards; "" and "default"
-// select the default style. Rich buttons keep their separate contract.
-const NATIVE_BUTTON_STYLES: &[&str] = &["danger", "success", "primary", "default", ""];
-
 #[derive(Clone, Copy)]
 enum NativeKeyboardLayout {
     Inline,
@@ -882,9 +878,7 @@ fn validate_native_keyboard_styles<B>(
 ) -> Result<(), RequestValidationError> {
     for (row_index, row) in keyboard.iter().enumerate() {
         for (button_index, button) in row.iter().enumerate() {
-            if style_of(button).is_some_and(|style| {
-                !NATIVE_BUTTON_STYLES.iter().any(|allowed| allowed.eq_ignore_ascii_case(style))
-            }) {
+            if style_of(button).is_some_and(|style| !native_keyboard_style::accepts(style)) {
                 let mut path = RequestFieldPath::field(field);
                 match layout {
                     NativeKeyboardLayout::Reply => path.push_field("keyboard"),
@@ -895,7 +889,9 @@ fn validate_native_keyboard_styles<B>(
                 path.push_field("style");
                 return Err(RequestValidationError::InvalidValue {
                     path,
-                    reason: InvalidValueReason::MustBeOneOf(NATIVE_BUTTON_STYLES),
+                    reason: InvalidValueReason::MustBeOneOf(
+                        native_keyboard_style::NATIVE_BUTTON_STYLES,
+                    ),
                 });
             }
         }

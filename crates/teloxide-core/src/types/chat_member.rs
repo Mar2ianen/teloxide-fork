@@ -121,8 +121,21 @@ pub struct Administrator {
 
     /// `true`, if the administrator can manage direct messages of the channel
     /// and decline suggested posts; for channels only
-    #[serde(default)]
-    pub can_manage_direct_messages: bool,
+    ///
+    /// `None` means Telegram did not send the channel-only field.
+    ///
+    /// ```compile_fail,E0308
+    /// use teloxide_core::types::Administrator;
+    /// fn old(admin: &Administrator) -> bool { admin.can_manage_direct_messages }
+    /// ```
+    ///
+    /// ```
+    /// use teloxide_core::types::Administrator;
+    /// fn migrated(admin: &Administrator) -> bool {
+    ///     admin.can_manage_direct_messages.unwrap_or(false)
+    /// }
+    /// ```
+    pub can_manage_direct_messages: Option<bool>,
 
     /// `true`, if the administrator can send welcome messages; groups and
     /// supergroups only.
@@ -771,14 +784,37 @@ mod tests {
                 can_restrict_members: true,
                 can_pin_messages: true,
                 can_promote_members: true,
-                can_manage_direct_messages: true,
+                can_manage_direct_messages: Some(true),
                 can_send_welcome_messages: false,
                 can_manage_topics: false,
                 can_manage_tags: false,
             }),
         };
         let actual = serde_json::from_str::<ChatMember>(json).unwrap();
-        assert_eq!(actual, expected)
+        assert_eq!(actual, expected);
+        for provided in [None, Some(false), Some(true)] {
+            let mut wire: serde_json::Value = serde_json::from_str(json).unwrap();
+            let map = wire.as_object_mut().unwrap();
+            if let Some(value) = provided {
+                map.insert("can_manage_direct_messages".to_owned(), value.into());
+            } else {
+                map.remove("can_manage_direct_messages");
+            }
+            let member: ChatMember = serde_json::from_value(wire).unwrap();
+            let ChatMemberKind::Administrator(admin) = &member.kind else {
+                panic!("expected administrator");
+            };
+            assert_eq!(admin.can_manage_direct_messages, provided);
+            let restored = serde_json::to_value(member).unwrap();
+            assert_eq!(
+                restored.get("can_manage_direct_messages").and_then(serde_json::Value::as_bool),
+                provided
+            );
+            assert_eq!(restored.get("can_manage_direct_messages").is_some(), provided.is_some());
+            // Historical records continue to tolerate missing story and welcome fields.
+            assert_eq!(restored["can_post_stories"], false);
+            assert_eq!(restored["can_send_welcome_messages"], false);
+        }
     }
 
     #[test]

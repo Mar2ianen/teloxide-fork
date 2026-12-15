@@ -314,6 +314,93 @@ fn run_cases(
     result.expect("semantic round-trip");
 }
 
+fn boundary_case() -> impl Strategy<Value = FormattedText> {
+    let snippet = prop::collection::vec(
+        prop::sample::select(vec![
+            "🙂", "я", "e\u{301}", "x", "_", "*", "`", "|", "\\", ")", ".", "#",
+        ]),
+        1..8,
+    )
+    .prop_map(|v| v.concat());
+    (snippet.clone(), snippet.clone(), snippet, 0usize..5, 1usize..5, 0u8..5, any::<bool>())
+        .prop_map(|(a, b, c, x, step, layout, spaced)| {
+            let kinds =
+                [Kind::Bold, Kind::Italic, Kind::Underline, Kind::Strikethrough, Kind::Spoiler];
+            let y = (x + step) % kinds.len();
+            let separator = if spaced { " " } else { "" };
+            let text = format!("🦀{a}{separator}{b}{separator}{c}");
+            let a0 = 2;
+            let a1 = a0 + a.encode_utf16().count();
+            let b0 = a1 + separator.len();
+            let b1 = b0 + b.encode_utf16().count();
+            let c1 = b1 + separator.len() + c.encode_utf16().count();
+            let (left, right) = match layout {
+                0 => ((a0, a1), (b0, b1)),
+                1 => ((a0, c1), (a0, b1)),
+                2 => ((a0, c1), (b0, c1)),
+                3 => ((a0, c1), (a0, c1)),
+                _ => ((a0, c1), (b0, b1)),
+            };
+            let entities = vec![
+                MessageEntity::new(kinds[x].clone(), left.0, left.1 - left.0),
+                MessageEntity::new(kinds[y].clone(), right.0, right.1 - right.0),
+            ];
+            FormattedText { text, entities }
+        })
+}
+
+#[test]
+fn tdlib_markdown_generated_inline_boundaries() {
+    run_cases(Format::MarkdownV2, 1024, 0x756_0697, boundary_case());
+}
+
+#[test]
+fn tdlib_markdown_underscore_delimiters_keep_text_and_entity_ranges() {
+    let mut batch = Batch::new(Format::MarkdownV2);
+    let text = "🦀_é中";
+    let len = text.encode_utf16().count();
+    let outer = [
+        Kind::Bold,
+        Kind::Strikethrough,
+        Kind::Spoiler,
+        Kind::TextLink { url: "https://example.com/".parse().unwrap() },
+    ];
+    for (first, second) in [
+        (Kind::Italic, Kind::Underline),
+        (Kind::Underline, Kind::Italic),
+        (Kind::Italic, Kind::Italic),
+    ] {
+        for ((start_a, len_a), (start_b, len_b)) in [
+            ((0, 3), (3, 2)),         // adjacent, same boundary
+            ((2, 1), (3, 2)),         // adjacent after a surrogate pair
+            ((0, len), (2, len - 2)), // nested with shared right edge
+            ((0, len), (0, 3)),       // nested with shared left edge
+            ((0, len), (0, len)),     // exact shared edges
+        ] {
+            let adjacent = start_a + len_a == start_b;
+            if first == second && !adjacent {
+                continue;
+            }
+            let a = MessageEntity::new(first.clone(), start_a, len_a);
+            let b = MessageEntity::new(second.clone(), start_b, len_b);
+            for enclosing in std::iter::once(None).chain(outer.iter().cloned().map(Some)) {
+                for (a, b) in [(a.clone(), b.clone()), (b.clone(), a.clone())] {
+                    let mut entities = Vec::new();
+                    if let Some(kind) = enclosing.clone() {
+                        entities.push(MessageEntity::new(kind, 0, len));
+                    }
+                    entities.extend([a, b]);
+                    assert_roundtrip(
+                        &mut batch,
+                        &FormattedText { text: text.to_owned(), entities },
+                    )
+                    .unwrap();
+                }
+            }
+        }
+    }
+}
+
 #[test]
 fn tdlib_renderer_roundtrip_html() {
     run_cases(Format::Html, 128, 0x5444_4c49_4245_4e54, html_case());

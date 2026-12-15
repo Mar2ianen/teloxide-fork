@@ -98,20 +98,9 @@ fn parse_file_reference<E: de::Error>(value: String) -> Result<InputFile, E> {
     }
 }
 
-/// The source category of an [`InputFile`].
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum InputFileSourceKind {
-    /// A file read from an asynchronous reader.
-    Reader,
-    /// A file read from a local path.
-    Path,
-    /// Bytes held in memory.
-    Memory,
-    /// A URL that Telegram fetches.
-    Url,
-    /// A file already stored by Telegram.
-    FileId,
-}
+#[path = "input_file_policy.rs"]
+mod policy;
+pub(crate) use policy::InputFileSourceKind;
 
 impl PartialEq for InputFile {
     fn eq(&self, other: &Self) -> bool {
@@ -235,10 +224,7 @@ impl InputFile {
     /// Returns `true` if this file needs an attachment i.e. it's not a file_id
     /// or url that can be serialized without any additional multipart parts.
     pub(crate) fn needs_attach(&self) -> bool {
-        matches!(
-            self.source_kind(),
-            InputFileSourceKind::Reader | InputFileSourceKind::Path | InputFileSourceKind::Memory
-        )
+        self.source_kind().needs_attach()
     }
 
     #[cfg(test)]
@@ -668,18 +654,22 @@ impl Decoder for BytesDecoder {
 /// with input-file-like things (`InputFile` itself, `Option<InputFile>`,
 /// `InputSticker`)
 pub(crate) trait InputFileLike {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile));
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile));
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
 }
 
 impl InputFileLike for InputFile {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        into(self.clone())
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        if !only_attachments || self.needs_attach() {
+            into(self.clone());
+        }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        into(self.take())
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        if !only_attachments || self.needs_attach() {
+            into(self.take());
+        }
     }
 }
 
@@ -687,15 +677,15 @@ impl<T> InputFileLike for Option<T>
 where
     T: InputFileLike,
 {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
-            this.copy_into(into)
+            this.copy_into(only_attachments, into)
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
-            this.move_into(into)
+            this.move_into(only_attachments, into)
         }
     }
 }
@@ -704,26 +694,26 @@ impl<T> InputFileLike for Vec<T>
 where
     T: InputFileLike,
 {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for value in self {
-            value.copy_into(into);
+            value.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for value in self {
-            value.move_into(into);
+            value.move_into(only_attachments, into);
         }
     }
 }
 
 impl InputFileLike for InputSticker {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.copy_into(into)
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.copy_into(only_attachments, into)
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.move_into(into)
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.sticker.move_into(only_attachments, into)
     }
 }
 

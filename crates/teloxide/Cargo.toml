@@ -43,6 +43,7 @@ update-queue-limit = []
 # the shared semantic Rich Text pipeline was introduced.
 rich-text = ["dep:jiff"]
 time-rendering = ["rich-text"]
+rich-text-projection = ["teloxide-renderer/rich-text-projection"]
 
 webhooks = ["rand"]
 webhooks-axum = ["webhooks", "axum", "tower", "tower-http"]

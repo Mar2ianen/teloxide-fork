@@ -259,14 +259,14 @@ impl InputRichMessage {
 }
 
 impl InputFileLike for InputRichMessage {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.files().for_each(|file| file.copy_into(into));
-        self.blocks.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.files().for_each(|file| file.copy_into(only_attachments, into));
+        self.blocks.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.files_mut().for_each(|file| file.move_into(into));
-        self.blocks.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.files_mut().for_each(|file| file.move_into(only_attachments, into));
+        self.blocks.move_into(only_attachments, into);
     }
 }
 
@@ -380,12 +380,12 @@ impl InputMediaVoiceNote {
 }
 
 impl InputFileLike for InputMediaVoiceNote {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.media.move_into(only_attachments, into);
     }
 }
 
@@ -425,21 +425,21 @@ rich_tagged_input! {
 }
 
 impl InputFileLike for InputRichBlock {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::List(value) => value.items.copy_into(into),
-            Self::Blockquote(value) => value.blocks.copy_into(into),
-            Self::ExpandableBlockquote(value) => value.blocks.copy_into(into),
-            Self::Collage(value) => value.blocks.copy_into(into),
-            Self::Slideshow(value) => value.blocks.copy_into(into),
-            Self::Details(value) => value.blocks.copy_into(into),
+            Self::List(value) => value.items.copy_into(only_attachments, into),
+            Self::Blockquote(value) => value.blocks.copy_into(only_attachments, into),
+            Self::ExpandableBlockquote(value) => value.blocks.copy_into(only_attachments, into),
+            Self::Collage(value) => value.blocks.copy_into(only_attachments, into),
+            Self::Slideshow(value) => value.blocks.copy_into(only_attachments, into),
+            Self::Details(value) => value.blocks.copy_into(only_attachments, into),
             Self::Buttons(_) => {}
-            Self::Document(value) => value.document.copy_into(into),
-            Self::Animation(value) => value.animation.copy_into(into),
-            Self::Audio(value) => value.audio.copy_into(into),
-            Self::Photo(value) => value.photo.copy_into(into),
-            Self::Video(value) => value.video.copy_into(into),
-            Self::VoiceNote(value) => value.voice_note.copy_into(into),
+            Self::Document(value) => value.document.copy_into(only_attachments, into),
+            Self::Animation(value) => value.animation.copy_into(only_attachments, into),
+            Self::Audio(value) => value.audio.copy_into(only_attachments, into),
+            Self::Photo(value) => value.photo.copy_into(only_attachments, into),
+            Self::Video(value) => value.video.copy_into(only_attachments, into),
+            Self::VoiceNote(value) => value.voice_note.copy_into(only_attachments, into),
             Self::Paragraph(_)
             | Self::Heading(_)
             | Self::Pre(_)
@@ -454,21 +454,21 @@ impl InputFileLike for InputRichBlock {
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         match self {
-            Self::List(value) => value.items.move_into(into),
-            Self::Blockquote(value) => value.blocks.move_into(into),
-            Self::ExpandableBlockquote(value) => value.blocks.move_into(into),
-            Self::Collage(value) => value.blocks.move_into(into),
-            Self::Slideshow(value) => value.blocks.move_into(into),
-            Self::Details(value) => value.blocks.move_into(into),
+            Self::List(value) => value.items.move_into(only_attachments, into),
+            Self::Blockquote(value) => value.blocks.move_into(only_attachments, into),
+            Self::ExpandableBlockquote(value) => value.blocks.move_into(only_attachments, into),
+            Self::Collage(value) => value.blocks.move_into(only_attachments, into),
+            Self::Slideshow(value) => value.blocks.move_into(only_attachments, into),
+            Self::Details(value) => value.blocks.move_into(only_attachments, into),
             Self::Buttons(_) => {}
-            Self::Document(value) => value.document.move_into(into),
-            Self::Animation(value) => value.animation.move_into(into),
-            Self::Audio(value) => value.audio.move_into(into),
-            Self::Photo(value) => value.photo.move_into(into),
-            Self::Video(value) => value.video.move_into(into),
-            Self::VoiceNote(value) => value.voice_note.move_into(into),
+            Self::Document(value) => value.document.move_into(only_attachments, into),
+            Self::Animation(value) => value.animation.move_into(only_attachments, into),
+            Self::Audio(value) => value.audio.move_into(only_attachments, into),
+            Self::Photo(value) => value.photo.move_into(only_attachments, into),
+            Self::Video(value) => value.video.move_into(only_attachments, into),
+            Self::VoiceNote(value) => value.voice_note.move_into(only_attachments, into),
             Self::Paragraph(_)
             | Self::Heading(_)
             | Self::Pre(_)
@@ -577,12 +577,12 @@ rich_wire_struct! {
 }
 
 impl InputFileLike for InputRichBlockListItem {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.blocks.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.blocks.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.blocks.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.blocks.move_into(only_attachments, into);
     }
 }
 
@@ -780,12 +780,12 @@ impl InputRichMessageContent {
 }
 
 impl InputFileLike for InputRichMessageContent {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
-        self.rich_message.copy_into(into);
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.rich_message.copy_into(only_attachments, into);
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
-        self.rich_message.move_into(into);
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.rich_message.move_into(only_attachments, into);
     }
 }
 
@@ -931,7 +931,7 @@ mod tests {
             .starts_with("attach://"));
 
         let mut files = Vec::new();
-        message.copy_into(&mut |file| files.push(file));
+        message.copy_into(false, &mut |file| files.push(file));
         assert_eq!(files.len(), 3);
     }
 
@@ -961,12 +961,12 @@ mod tests {
         }
 
         let mut copied = Vec::new();
-        rich_message().copy_into(&mut |file| copied.push(file));
+        rich_message().copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 3, "copy_into must descend into expandable quotes");
 
         let mut message = rich_message();
         let mut moved = Vec::new();
-        message.move_into(&mut |file| moved.push(file));
+        message.move_into(false, &mut |file| moved.push(file));
         assert_eq!(moved.len(), 3, "move_into must descend into expandable quotes");
     }
 
@@ -996,7 +996,7 @@ mod tests {
         let message =
             InputRichMessage::html(r#"<img src="tg://document?id=document">"#).media([media]);
         let mut files = Vec::new();
-        message.copy_into(&mut |file| files.push(file));
+        message.copy_into(false, &mut |file| files.push(file));
         assert_eq!(files.len(), 2);
     }
 

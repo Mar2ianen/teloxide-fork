@@ -76,15 +76,15 @@ pub enum InputPollOptionMedia {
 }
 
 impl InputFileLike for InputPollMedia {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files() {
-            file.copy_into(into);
+            file.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files_mut() {
-            file.move_into(into);
+            file.move_into(only_attachments, into);
         }
     }
 }
@@ -122,15 +122,15 @@ impl InputPollMedia {
 }
 
 impl InputFileLike for InputPollOptionMedia {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files() {
-            file.copy_into(into);
+            file.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files_mut() {
-            file.move_into(into);
+            file.move_into(only_attachments, into);
         }
     }
 }
@@ -187,12 +187,12 @@ mod tests {
         let media = video_media();
 
         let mut copied = Vec::new();
-        media.copy_into(&mut |file| copied.push(file));
+        media.copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 3);
 
         let mut media = media;
         let mut moved_count = 0;
-        media.move_into(&mut |_| moved_count += 1);
+        media.move_into(false, &mut |_| moved_count += 1);
         assert_eq!(moved_count, 3);
     }
 

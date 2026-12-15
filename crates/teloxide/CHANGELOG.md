@@ -206,6 +206,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Multipart attachment traversal skips server-stored file IDs and URLs before
+  cloning or moving them. Public full file traversal still visits all files.
+- [**BC**] A chat administrator's channel-only direct-message right now
+  distinguishes omission from an explicit false.
+- Add an explicit opt-in dispatcher key for sharing queue order across
+  business-connection and ordinary chat updates; defaults are unchanged.
+
+- MarkdownV2 entity rendering no longer inserts visible carriage returns
+  for italics or underlines. Ambiguous adjacent delimiters use a separator
+  that preserves visible text and the original entity ranges.
+- Add an experimental, opt-in `rich-text-projection` feature for plain-text
+  views of rich messages and quotes with UTF-8/UTF-16 spans and loss diagnostics.
+
 - [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
   out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
 

@@ -394,13 +394,25 @@ macro_rules! impl_payload {
         impl crate::requests::MultipartPayload for $Method {
             fn copy_files(&self, into: &mut dyn FnMut(crate::types::InputFile)) {
                 $(
-                    crate::types::InputFileLike::copy_into(&self.$multipart_attr, into);
+                    crate::types::InputFileLike::copy_into(&self.$multipart_attr, false, into);
                 )*
             }
 
             fn move_files(&mut self, into: &mut dyn FnMut(crate::types::InputFile)) {
                 $(
-                    crate::types::InputFileLike::move_into(&mut self.$multipart_attr, into);
+                    crate::types::InputFileLike::move_into(&mut self.$multipart_attr, false, into);
+                )*
+            }
+
+            fn copy_attachments(&self, into: &mut dyn FnMut(crate::types::InputFile)) {
+                $(
+                    crate::types::InputFileLike::copy_into(&self.$multipart_attr, true, into);
+                )*
+            }
+
+            fn move_attachments(&mut self, into: &mut dyn FnMut(crate::types::InputFile)) {
+                $(
+                    crate::types::InputFileLike::move_into(&mut self.$multipart_attr, true, into);
                 )*
             }
         }

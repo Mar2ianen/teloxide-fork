@@ -13,15 +13,15 @@ pub enum InputStoryContent {
 }
 
 impl InputFileLike for InputStoryContent {
-    fn copy_into(&self, into: &mut dyn FnMut(InputFile)) {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files() {
-            file.copy_into(into);
+            file.copy_into(only_attachments, into);
         }
     }
 
-    fn move_into(&mut self, into: &mut dyn FnMut(InputFile)) {
+    fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for file in self.files_mut() {
-            file.move_into(into);
+            file.move_into(only_attachments, into);
         }
     }
 }
@@ -97,12 +97,12 @@ mod tests {
         });
 
         let mut copied = Vec::new();
-        content.copy_into(&mut |file| copied.push(file));
+        content.copy_into(false, &mut |file| copied.push(file));
         assert_eq!(copied.len(), 1);
 
         let mut content = content;
         let mut moved_count = 0;
-        content.move_into(&mut |_| moved_count += 1);
+        content.move_into(false, &mut |_| moved_count += 1);
         assert_eq!(moved_count, 1);
     }
 }

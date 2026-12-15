@@ -31,7 +31,7 @@ where
     T: Serialize + MultipartPayload,
 {
     let form = val.serialize(MultipartSerializer::new())?;
-    let attachments = collect_attachments(|visit| val.move_files(visit));
+    let attachments = collect_attachments(|visit| val.move_attachments(visit));
     finish_form(form, attachments)
 }
 
@@ -43,7 +43,7 @@ where
     T: Serialize + MultipartPayload,
 {
     let form = val.serialize(MultipartSerializer::new())?;
-    let attachments = collect_attachments(|visit| val.copy_files(visit));
+    let attachments = collect_attachments(|visit| val.copy_attachments(visit));
     finish_form(form, attachments)
 }
 

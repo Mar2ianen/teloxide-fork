@@ -174,7 +174,3 @@ harness = false
 [[bench]]
 name = "outbox_claim_index"
 harness = false
-
-[[bench]]
-name = "getupdates_decode"
-harness = false

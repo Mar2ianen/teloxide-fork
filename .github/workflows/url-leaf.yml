@@ -64,10 +64,6 @@ jobs:
     name: miri (teloxide-url lib)
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      # Outside the checkout: miri's sysroot build must not live inside
-      # the workspace directory tree.
-      TMPDIR: ${{ runner.temp }}/miri-tmp
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -77,6 +73,10 @@ jobs:
           rustup toolchain install nightly --component miri --component rust-src --profile minimal
           rustup override set nightly
       - name: Run leaf lib tests under miri
+        env:
+          # Outside the checkout: miri's sysroot build must not live
+          # inside the workspace directory tree.
+          TMPDIR: ${{ runner.temp }}/miri-tmp
         run: |
           mkdir -p "$TMPDIR"
           cargo miri test -p teloxide-url --lib

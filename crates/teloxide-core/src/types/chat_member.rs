@@ -885,4 +885,115 @@ mod tests {
         let actual = serde_json::from_str::<ChatMember>(json).unwrap();
         assert_eq!(actual, expected)
     }
+
+    #[test]
+    fn status_tags_match_pinned_ir_defaults() {
+        // Hunt (codegen IR wire differential): every ChatMemberKind
+        // variant must serialize the `status` constant its pinned Bot
+        // API 10.5 IR element object declares (creator/administrator/
+        // member/restricted/left/kicked), and the IR element set must
+        // match the enum exactly. Existing tests pin deserialization
+        // of administrator/restricted; this pins the serialize side
+        // for all six variants against the IR.
+        let user = User {
+            id: UserId(1),
+            is_bot: false,
+            first_name: "fixture".to_string(),
+            last_name: None,
+            username: None,
+            language_code: None,
+            is_premium: false,
+            added_to_attachment_menu: false,
+        };
+        let variants: Vec<(&str, ChatMemberKind)> = vec![
+            (
+                "ChatMemberOwner",
+                ChatMemberKind::Owner(Owner { custom_title: None, is_anonymous: false }),
+            ),
+            (
+                "ChatMemberAdministrator",
+                ChatMemberKind::Administrator(Administrator {
+                    custom_title: None,
+                    is_anonymous: false,
+                    can_be_edited: false,
+                    can_manage_chat: false,
+                    can_change_info: false,
+                    can_post_messages: false,
+                    can_edit_messages: false,
+                    can_delete_messages: false,
+                    can_post_stories: false,
+                    can_edit_stories: false,
+                    can_delete_stories: false,
+                    can_manage_video_chats: false,
+                    can_invite_users: false,
+                    can_restrict_members: false,
+                    can_pin_messages: false,
+                    can_manage_topics: false,
+                    can_manage_tags: false,
+                    can_manage_direct_messages: false,
+                    can_send_welcome_messages: false,
+                    can_promote_members: false,
+                }),
+            ),
+            ("ChatMemberMember", ChatMemberKind::Member(Member { until_date: None, tag: None })),
+            (
+                "ChatMemberRestricted",
+                ChatMemberKind::Restricted(Restricted {
+                    until_date: UntilDate::Forever,
+                    is_member: false,
+                    can_send_messages: false,
+                    can_send_audios: false,
+                    can_send_documents: false,
+                    can_send_photos: false,
+                    can_send_videos: false,
+                    can_send_video_notes: false,
+                    can_send_voice_notes: false,
+                    can_send_other_messages: false,
+                    can_add_web_page_previews: false,
+                    can_change_info: false,
+                    can_invite_users: false,
+                    can_pin_messages: false,
+                    can_manage_topics: false,
+                    can_send_polls: false,
+                    can_react_to_messages: false,
+                    can_edit_tag: false,
+                    tag: None,
+                }),
+            ),
+            ("ChatMemberLeft", ChatMemberKind::Left),
+            ("ChatMemberBanned", ChatMemberKind::Banned(Banned { until_date: UntilDate::Forever })),
+        ];
+        assert_eq!(variants.len(), 6);
+
+        let ir: serde_json::Value =
+            serde_json::from_str(include_str!("../codegen/bot_api_ir.json")).unwrap();
+        let objects = ir["objects"].as_array().unwrap();
+        let union = objects.iter().find(|o| o["name"] == "ChatMember").expect("ChatMember in IR");
+        let mut expected: std::collections::BTreeMap<&str, &str> =
+            std::collections::BTreeMap::new();
+        for element in union["elements"].as_array().unwrap() {
+            let name = element["name"].as_str().unwrap();
+            let object = objects.iter().find(|o| o["name"] == name).expect("element object in IR");
+            let status_field = object["fields"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|f| f["name"] == "status")
+                .expect("status field in IR element");
+            let default = status_field["type"]["default"].as_str().expect("status default in IR");
+            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+        }
+        assert_eq!(expected.len(), 6, "IR ChatMember element count changed");
+
+        for (element_name, kind) in &variants {
+            let member = ChatMember { user: user.clone(), kind: kind.clone() };
+            let value = serde_json::to_value(&member).unwrap();
+            let status = value["status"].as_str().expect("serialized status tag");
+            assert_eq!(
+                Some(status),
+                expected.get(*element_name).copied(),
+                "ChatMemberKind::{element_name} status must match pinned IR default"
+            );
+        }
+    }
 }

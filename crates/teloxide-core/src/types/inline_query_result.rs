@@ -1538,7 +1538,7 @@ mod tests {
     }
 
     #[test]
-    fn variant_tags_match_pinned_ir_defaults() {
+    fn variant_tags_match_pinned_ir_consts() {
         // Hunt (codegen IR wire differential): all 20 InlineQueryResult
         // variants serialize the `type` constant their pinned Bot API
         // 10.5 IR element object declares. Cached/non-cached pairs
@@ -1677,8 +1677,8 @@ mod tests {
                 .iter()
                 .find(|f| f["name"] == "type")
                 .expect("type field in IR element");
-            let default = type_field["type"]["default"].as_str().expect("type default in IR");
-            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+            let tag = type_field["type"]["const"].as_str().expect("type const in IR");
+            assert!(expected.insert(name, tag).is_none(), "duplicate IR element {name}");
         }
         assert_eq!(expected.len(), 20, "IR InlineQueryResult element count changed");
 
@@ -1689,7 +1689,7 @@ mod tests {
             assert_eq!(
                 Some(tag.as_str()),
                 expected.get(*element_name).copied(),
-                "{element_name} tag must match pinned IR default"
+                "{element_name} tag must match pinned IR const"
             );
             actual_tags.insert(tag.clone());
             let back: InlineQueryResult = serde_json::from_value(value).unwrap();

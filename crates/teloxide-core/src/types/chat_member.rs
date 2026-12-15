@@ -887,7 +887,7 @@ mod tests {
     }
 
     #[test]
-    fn status_tags_match_pinned_ir_defaults() {
+    fn status_tags_match_pinned_ir_consts() {
         // Hunt (codegen IR wire differential): every ChatMemberKind
         // variant must serialize the `status` constant its pinned Bot
         // API 10.5 IR element object declares (creator/administrator/
@@ -980,8 +980,8 @@ mod tests {
                 .iter()
                 .find(|f| f["name"] == "status")
                 .expect("status field in IR element");
-            let default = status_field["type"]["default"].as_str().expect("status default in IR");
-            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+            let tag = status_field["type"]["const"].as_str().expect("status const in IR");
+            assert!(expected.insert(name, tag).is_none(), "duplicate IR element {name}");
         }
         assert_eq!(expected.len(), 6, "IR ChatMember element count changed");
 
@@ -992,7 +992,7 @@ mod tests {
             assert_eq!(
                 Some(status),
                 expected.get(*element_name).copied(),
-                "ChatMemberKind::{element_name} status must match pinned IR default"
+                "ChatMemberKind::{element_name} status must match pinned IR const"
             );
         }
 
@@ -1014,7 +1014,7 @@ mod tests {
             assert_eq!(
                 Some(status),
                 expected.get(*element_name).copied(),
-                "ChatMemberStatus for {element_name} must match pinned IR default"
+                "ChatMemberStatus for {element_name} must match pinned IR const"
             );
         }
     }

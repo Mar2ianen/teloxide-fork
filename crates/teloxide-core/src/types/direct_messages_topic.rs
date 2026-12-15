@@ -102,4 +102,143 @@ mod tests {
         let json = serde_json::to_value(payload).unwrap();
         assert_eq!(json["direct_messages_topic_id"], wide);
     }
+
+    #[test]
+    fn wide_topic_id_serializes_in_all_topic_bearing_payloads() {
+        // #360 closure: every payload carrying `direct_messages_topic_id`
+        // must emit the full 52-bit value, not only SendMessage. The count
+        // assertion pins the size of this list to the audited inventory
+        // (22), so accidental edits to the list itself are caught;
+        // schema-check tests guard IR/generated consistency generally.
+        use crate::{
+            payloads::*,
+            types::{
+                ChatId, InputFile, InputMedia, InputMediaPhoto, InputPaidMedia,
+                InputPaidMediaPhoto, InputRichMessage, LabeledPrice, MessageId,
+            },
+        };
+
+        let wide = (1_i64 << 52) - 1;
+        let topic = TopicId(wide);
+        let file = || InputFile::file_id(crate::types::FileId("fixture-file-id".to_owned()));
+        let chat = || ChatId(42);
+        let from = || ChatId(43);
+
+        let payloads: Vec<serde_json::Value> = vec![
+            serde_json::to_value(
+                CopyMessage::new(chat(), from(), MessageId(1)).direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(
+                CopyMessages::new(chat(), from(), [MessageId(1)]).direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(
+                ForwardMessage::new(chat(), from(), MessageId(1)).direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(
+                ForwardMessages::new(chat(), from(), [MessageId(1)])
+                    .direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(SendAnimation::new(file()).direct_messages_topic_id(topic))
+                .unwrap(),
+            serde_json::to_value(SendAudio::new(file()).direct_messages_topic_id(topic)).unwrap(),
+            serde_json::to_value(
+                SendContact::new("+10000000000", "Fixture").direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(SendDice::new(chat()).direct_messages_topic_id(topic)).unwrap(),
+            serde_json::to_value(SendDocument::new(file()).direct_messages_topic_id(topic))
+                .unwrap(),
+            serde_json::to_value(
+                SendInvoice::new(
+                    chat(),
+                    "title",
+                    "description",
+                    "payload",
+                    "USD",
+                    [LabeledPrice::new("label", 100)],
+                )
+                .direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(
+                SendLivePhoto::new(file(), file()).direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(SendLocation::new(0.0, 0.0).direct_messages_topic_id(topic))
+                .unwrap(),
+            serde_json::to_value(
+                SendMediaGroup::new(chat(), [InputMedia::Photo(InputMediaPhoto::new(file()))])
+                    .direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(SendMessage::new("hi").direct_messages_topic_id(topic)).unwrap(),
+            serde_json::to_value(
+                SendPaidMedia::new(
+                    chat(),
+                    1,
+                    [InputPaidMedia::Photo(InputPaidMediaPhoto::new(file()))],
+                )
+                .direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(SendPhoto::new(file()).direct_messages_topic_id(topic)).unwrap(),
+            serde_json::to_value(
+                SendRichMessage::new(InputRichMessage::html("<b>rich</b>"))
+                    .direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(SendSticker::new(file()).direct_messages_topic_id(topic)).unwrap(),
+            serde_json::to_value(
+                SendVenue::new(0.0, 0.0, "title", "address").direct_messages_topic_id(topic),
+            )
+            .unwrap(),
+            serde_json::to_value(SendVideo::new(file()).direct_messages_topic_id(topic)).unwrap(),
+            serde_json::to_value(SendVideoNote::new(file()).direct_messages_topic_id(topic))
+                .unwrap(),
+            serde_json::to_value(SendVoice::new(file()).direct_messages_topic_id(topic)).unwrap(),
+        ];
+
+        assert_eq!(payloads.len(), 22, "topic-bearing payload inventory changed");
+        for json in &payloads {
+            assert_eq!(json["direct_messages_topic_id"], wide, "{json}");
+        }
+    }
+
+    #[test]
+    fn wide_topic_id_decodes_inside_update() {
+        use crate::types::Update;
+
+        let wide = (1_i64 << 32) + 7;
+        let update: Update = serde_json::from_value(serde_json::json!({
+            "update_id": 1,
+            "message": {
+                "message_id": 1,
+                "date": 1700000000,
+                "chat": { "id": ChatId(42), "type": "private", "first_name": "Fixture" },
+                "direct_messages_topic": { "topic_id": wide },
+                "text": "fixture"
+            }
+        }))
+        .unwrap();
+        let crate::types::UpdateKind::Message(message) = update.kind else {
+            panic!("expected Message update, got {:?}", update.kind);
+        };
+        assert_eq!(message.direct_messages_topic.unwrap().topic_id, TopicId(wide));
+    }
+
+    #[test]
+    fn wide_topic_id_round_trips_through_ron() {
+        // RON is a dev-dependency of this crate. CBOR is covered from the
+        // facade crate instead (bc_021_topic_id_cbor.rs), where serde_cbor
+        // is already a dev-dependency; persistence remains unaudited.
+        let wide = (1_i64 << 52) - 1;
+        let topic = DirectMessagesTopic { topic_id: TopicId(wide), user: None };
+        let encoded = ron::ser::to_string(&topic).unwrap();
+        let decoded: DirectMessagesTopic = ron::de::from_str(&encoded).unwrap();
+        assert_eq!(decoded.topic_id, TopicId(wide));
+    }
 }

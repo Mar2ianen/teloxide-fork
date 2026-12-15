@@ -1163,21 +1163,34 @@
       "compile_detection": "yes",
       "compile_detection_note": "Changed field type or shape is rejected at affected explicit call sites.",
       "migration": "TopicId(i64::from(old_id)); ThreadId is unchanged.",
-      "constraints": "Reconcile existing tests and release comparison before publication.",
+      "constraints": "Reconcile existing tests and release comparison before publication. Persistence: no persisted TopicId fixture was audited; that remains an explicit audit exclusion (transparent i64), not a verified pass.",
       "format_compatibility": {
-        "json": "audit_existing_evidence",
-        "ron": "audit_existing_evidence",
-        "cbor": "audit_existing_evidence",
+        "json": "exact integer preserved across the 52-bit domain; old i32-range values unchanged",
+        "ron": "wide 52-bit value round-trips (wide_topic_id_round_trips_through_ron)",
+        "cbor": "wide 52-bit value round-trips via serde_cbor in the facade crate (bc_021_topic_id_cbor.rs)",
         "persistence": "audit_existing_evidence"
       },
       "integration_status": "landed",
-      "verification_status": "evidence_reconciliation_pending",
-      "merge_commit": null,
+      "verification_status": "pending",
+      "merge_commit": "49a703ee787cf95091976ffa2a435ad460828979",
       "evidence": {
-        "compile_fail": [],
-        "compile_pass": [],
-        "behavioral": [],
-        "wire": [],
+        "compile_fail": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: TopicId doctest compile_fail,E0308 with i32 argument"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: TopicId doctest with TopicId(i64::from(old_id))"
+        ],
+        "behavioral": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: topic_id_covers_52_bit_domain",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_round_trips_through_ron",
+          "crates/teloxide/tests/bc_021_topic_id_cbor.rs: wide_topic_id_round_trips_through_cbor"
+        ],
+        "wire": [
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_in_containing_message",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_decodes_inside_update",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_serializes_in_generated_payloads",
+          "crates/teloxide-core/src/types/direct_messages_topic.rs: wide_topic_id_serializes_in_all_topic_bearing_payloads (22 payloads)"
+        ],
         "formal": []
       }
     },

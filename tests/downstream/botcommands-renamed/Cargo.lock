@@ -100,15 +100,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "colored"
-version = "3.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "faf9468729b8cbcea668e36183cb69d317348c2e08e994829fb56ebfdfbaac34"
-dependencies = [
- "windows-sys",
-]
-
-[[package]]
 name = "convert_case"
 version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -209,13 +200,8 @@ dependencies = [
 
 [[package]]
 name = "dptree"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "db96968fcf52fe063a98c75df1d1f2b1fba304e7ae29b72fdc81c1165b7e2fd0"
-dependencies = [
- "colored",
- "futures",
-]
+version = "0.6.0-rc.2"
+source = "git+https://github.com/Telorite/dptree.git?rev=8c577b6f19f4041fbdf882ff67b4548bf774d1e1#8c577b6f19f4041fbdf882ff67b4548bf774d1e1"
 
 [[package]]
 name = "dyn-clone"

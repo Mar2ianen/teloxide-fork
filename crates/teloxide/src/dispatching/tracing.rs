@@ -176,18 +176,29 @@ mod tests {
             assert_eq!(v, 9);
             Ok(())
         });
-        dptree::type_check(chained.sig(), &deps![true], &[]);
-        assert!(chained.dispatch(deps![false]).await.is_continue());
-        assert_eq!(chained.dispatch(deps![true]).await, ControlFlow::Break(Ok(())));
+        // The fork treats conditional outputs as insufficient to discharge
+        // caller obligations. The wrapper must preserve that distinction.
+        assert!(catch_unwind(AssertUnwindSafe(|| {
+            dptree::type_check(chained.sig(), &deps![true], &[]);
+        }))
+        .is_err());
+        dptree::type_check(chained.sig(), &deps![true, 5_u32], &[]);
+        let ControlFlow::Continue(restored) = chained.dispatch(deps![false, 5_u32]).await else {
+            panic!("declined projection must continue");
+        };
+        assert_eq!(*restored.get::<u32>(), 5);
+        assert_eq!(chained.dispatch(deps![true, 5_u32]).await, ControlFlow::Break(Ok(())));
 
-        let branched =
-            dptree::filter(|| true).branch(chained).endpoint(|project: bool| async move {
+        let branched = dptree::filter(|| true).branch(chained).endpoint(
+            |project: bool, value: u32| async move {
                 assert!(!project, "only the rejected projection reaches the fallback");
+                assert_eq!(value, 5, "the fallback sees the original binding");
                 Ok(())
-            });
-        dptree::type_check(branched.sig(), &deps![true], &[]);
+            },
+        );
+        dptree::type_check(branched.sig(), &deps![true, 5_u32], &[]);
         for project in [false, true] {
-            assert_eq!(branched.dispatch(deps![project]).await, ControlFlow::Break(Ok(())));
+            assert_eq!(branched.dispatch(deps![project, 5_u32]).await, ControlFlow::Break(Ok(())));
         }
     }
 

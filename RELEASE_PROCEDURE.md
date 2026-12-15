@@ -94,8 +94,10 @@ there is no matching registry package. A versionless Git dependency
 blocks creation of a registry-publishable Teloxide crate; a successful
 `cargo package --list` is only a file-list check. Do not add a dummy
 registry version: Cargo would substitute another dependency source.
-For a registry release choose a legitimate publishable dependency and
-re-run package verification and downstream checks on that exact source.
+Before a crates.io release, choose a distinct available package name for
+the fork and publish the verified dependency under that name. Keep the
+Rust import name with Cargo's `package = "…"` rename, then re-run package
+verification and downstream checks on that exact registry source.
 
 ## Publishing
 

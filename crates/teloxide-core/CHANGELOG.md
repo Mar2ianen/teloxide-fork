@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Telegram URL semantics centralized in the new `teloxide-url` leaf crate
+  (#215): `Message::url_of`/`comment_url_of`/`url_in_thread_of`,
+  `User::tme_url`, `UserId::url`, `BotFullInfo::tme_url` and `Story::url`
+  now delegate to it, and `types::extract_from_message` /
+  `types::extract_text_entities` expose the typed entity/RichMessage
+  adapter above the leaf. Invalid wire usernames now yield `None` from
+  `User::tme_url`/`Message::url_of` instead of a fabricated link or a
+  parse panic; public signatures and wire formats are unchanged.
+
 - Expose `VideoChatEnded::duration`, returning the video chat duration as
   `Seconds`; the field itself stays private.
 - `AffiliateInfo` fields are public, so downstream crates can inspect the

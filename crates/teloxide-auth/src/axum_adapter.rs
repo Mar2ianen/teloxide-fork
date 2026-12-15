@@ -302,7 +302,7 @@ where
             // already carry a query: raw concatenation would let a
             // hostile `state` inject duplicate `code` parameters or
             // truncate the query with `#` (parameter pollution).
-            let location = match url::Url::parse(&redirect_uri) {
+            let location = match teloxide_url::parse_whatwg_url(&redirect_uri) {
                 Ok(mut parsed) => {
                     parsed.query_pairs_mut().append_pair("code", &code);
                     if let Some(state) = &state {

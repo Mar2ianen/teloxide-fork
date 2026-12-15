@@ -7,13 +7,25 @@
 //! (without the `-100` prefix).
 
 /// Public link to a message in a supergroup/channel discussion.
+///
+/// Delegates to the teloxide-url leaf (#215) for representable ids; the
+/// historical formatting fallback is retained for degenerate inputs
+/// (zero/negative/out-of-range ids) to keep this helper total.
 pub fn message_link(bare_chat_id: i64, message_id: i64) -> String {
-    format!("https://t.me/c/{bare_chat_id}/{message_id}")
+    let message_id32 = i32::try_from(message_id).unwrap_or(i32::MIN);
+    match teloxide_url::private_message_url(bare_chat_id, message_id32, None, None, None) {
+        Some(url) => url.to_string(),
+        None => format!("https://t.me/c/{bare_chat_id}/{message_id}"),
+    }
 }
 
 /// Mention link for a user id with an already-escaped display name.
 pub fn user_link(user_id: i64, escaped_name: &str) -> String {
-    format!("<a href=\"tg://user?id={user_id}\">{escaped_name}</a>")
+    let destination = match u64::try_from(user_id).ok().and_then(teloxide_url::user_mention_url) {
+        Some(url) if user_id > 0 => url.to_string(),
+        _ => format!("{}{user_id}", teloxide_url::TG_USER_MENTION_PREFIX),
+    };
+    format!("<a href=\"{destination}\">{escaped_name}</a>")
 }
 
 /// First `limit` characters plus an ellipsis marker when truncated.

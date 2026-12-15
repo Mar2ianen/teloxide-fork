@@ -26,9 +26,8 @@ impl Story {
             },
             ChatKind::Private(c) => c.username.as_ref(),
         };
-        username.map(|username| {
-            reqwest::Url::parse(&format!("tg://resolve?domain={username}&story={}", self.id))
-                .unwrap()
+        username.and_then(|username| {
+            i32::try_from(self.id.0).ok().and_then(|id| teloxide_url::story_url(username, id))
         })
     }
 }

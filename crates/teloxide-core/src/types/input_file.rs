@@ -80,7 +80,7 @@ where
 }
 
 fn parse_file_reference<E: de::Error>(value: String) -> Result<InputFile, E> {
-    match url::Url::parse(&value) {
+    match teloxide_url::parse_whatwg_url(&value) {
         Ok(url) if matches!(url.scheme(), "http" | "https") && url.has_host() => {
             Ok(InputFile::url(url))
         }

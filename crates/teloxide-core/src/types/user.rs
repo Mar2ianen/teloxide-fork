@@ -67,7 +67,9 @@ impl User {
     /// Returns `None` if `self.username.is_none()`.
     #[must_use]
     pub fn tme_url(&self) -> Option<reqwest::Url> {
-        Some(format!("https://t.me/{}", self.username.as_ref()?).parse().unwrap())
+        // Delegates to the teloxide-url leaf (#215): invalid wire usernames
+        // yield `None` instead of the previous parse-and-panic.
+        self.username.as_ref().and_then(|u| teloxide_url::profile_url(u))
     }
 
     /// Returns an URL that links to this user in the form of `t.me/<...>` or

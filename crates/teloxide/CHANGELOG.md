@@ -8,6 +8,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Re-export the new `teloxide-url` leaf crate as `teloxide::teloxide_url`
+  (#215), the single authority for Telegram URL parsing, deep-link
+  classification/builders and plain-text extraction. Facade time rendering
+  (`tg://time`/`tg://emoji` destinations) delegates to it; rendered output
+  is unchanged.
+
+
 - The opt-in `command-cleanup` feature adds `cleanup_command_on_success`
   for terminal command handlers. It attempts to delete the original message
   only when the handler reports `CommandCompletion::Applied`, leaving

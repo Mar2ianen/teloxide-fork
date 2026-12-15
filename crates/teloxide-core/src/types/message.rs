@@ -3424,20 +3424,21 @@ impl Message {
             Channel(id) => id,
         };
 
-        let url = match chat_username {
+        // Delegates to the teloxide-url leaf (#215), which owns the
+        // t.me path grammar and validates the username; invalid wire
+        // usernames now yield `None` instead of a fabricated link.
+        match chat_username {
             // If it's public group (i.e. not DM, not private group), we can
             // produce "normal" t.me link (accessible to everyone).
-            Some(username) => format!("https://t.me/{0}/{1}", username, message_id.0),
+            Some(username) => {
+                teloxide_url::message_url_username(username, message_id.0, None, None, None)
+            }
             // For private supergroups and channels we produce "private" t.me/c
             // links. These are only accessible to the group members.
-            None => format!("https://t.me/c/{0}/{1}", chat_id, message_id.0),
-        };
-
-        // UNWRAP:
-        //
-        // The `url` produced by formatting is correct since username is
-        // /[a-zA-Z0-9_]{5,32}/ and chat/message ids are integers.
-        Some(reqwest::Url::parse(&url).unwrap())
+            None => i64::try_from(chat_id).ok().and_then(|bare| {
+                teloxide_url::private_message_url(bare, message_id.0, None, None, None)
+            }),
+        }
     }
 
     /// Produces a direct link to a comment on this post.
@@ -3485,7 +3486,7 @@ impl Message {
             return None;
         }
         Self::url_of(channel_id, channel_username, post_id).map(|mut url| {
-            url.set_query(Some(&format!("comment={}", comment_id.0)));
+            url.query_pairs_mut().clear().append_pair("comment", &comment_id.0.to_string());
             url
         })
     }
@@ -3543,7 +3544,9 @@ impl Message {
             return None;
         }
         Self::url_of(chat_id, chat_username, message_id).map(|mut url| {
-            url.set_query(Some(&format!("thread={}", thread_starter_msg_id.0)));
+            url.query_pairs_mut()
+                .clear()
+                .append_pair("thread", &thread_starter_msg_id.0.to_string());
             url
         })
     }

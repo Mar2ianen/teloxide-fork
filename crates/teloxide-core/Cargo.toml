@@ -67,6 +67,8 @@ reqwest = { version = "0.13.3", features = [
     "multipart",
 ], default-features = false }
 url = { version = "2", features = ["serde"] }
+# Leaf owner of Telegram URL semantics (#215); core producers delegate here.
+teloxide-url = { path = "../teloxide-url", version = "0.1.0" }
 log = "0.4"
 
 serde = { version = "1.0.114", features = ["derive"] }

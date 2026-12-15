@@ -224,6 +224,12 @@ jobs:
           mkdir -p target/telegram-context-inputs
           cp -a seeds/telegram_context/. target/telegram-context-inputs/
           cargo +nightly fuzz run telegram_context target/telegram-context-inputs -- -max_total_time=40 -max_len=512
+      - name: Fuzz teloxide-url parsing and extraction (bounded CI leg)
+        working-directory: fuzz
+        run: |
+          mkdir -p target/teloxide-url-inputs
+          cp -a seeds/teloxide_url/. target/teloxide-url-inputs/
+          cargo +nightly fuzz run teloxide_url target/teloxide-url-inputs -- -max_total_time=45 -max_len=4096
       - name: Fuzz quote rendering with UTF-16 spans
         working-directory: fuzz
         run: |

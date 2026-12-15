@@ -18,8 +18,12 @@ pub static MARKDOWN: TagWriter = TagWriter {
     pre_no_lang: SimpleTag::new("```\n", PRE_CLOSE),
     pre: ComplexTag::new("```", "\n", PRE_CLOSE),
     text_link: ComplexTag::new("[", "](", ")"),
-    text_mention: ComplexTag::new("[", "](tg://user?id=", ")"),
-    custom_emoji: ComplexTag::new(CUSTOM_EMOJI_OPEN, "](tg://emoji?id=", ")"),
+    text_mention: ComplexTag::new("[", teloxide_url::TG_USER_MENTION_MARKDOWN_SUFFIX, ")"),
+    custom_emoji: ComplexTag::new(
+        CUSTOM_EMOJI_OPEN,
+        teloxide_url::TG_CUSTOM_EMOJI_MARKDOWN_SUFFIX,
+        ")",
+    ),
     write_tag_fn: write_tag,
     write_char_fn: crate::markdown::write_escaped_text_char,
     escape_text_fn: crate::markdown::escape,
@@ -86,7 +90,8 @@ fn write_tag(tag: &Tag, buf: &mut String) {
             Place::Start => buf.push_str("!["),
             Place::MidNewLine => unreachable!(),
             Place::End => {
-                buf.push_str("](tg://time?unix=");
+                buf.push_str("](");
+                buf.push_str(teloxide_url::TG_TIME_PREFIX);
                 buf.push_str(&unix_time.to_string());
                 if let Some(format) = date_time_format {
                     buf.push_str("&format=");

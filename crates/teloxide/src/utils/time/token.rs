@@ -99,12 +99,21 @@ impl DateTimeToken {
     }
 
     pub fn to_markdown(&self) -> String {
-        format!(
-            "![{}](tg://time?unix={}&format={})",
-            self.normalized.fallback_text,
-            self.normalized.unix_time,
-            self.normalized.format.wire_value()
-        )
+        // Destination spelling owned by the teloxide-url leaf (#215); the
+        // fallback preserves the historical rendering for degenerate
+        // instants the builder refuses (non-positive unix time).
+        let destination =
+            teloxide_url::time_url(self.normalized.unix_time, self.normalized.format.wire_value())
+                .map(|url| url.to_string())
+                .unwrap_or_else(|| {
+                    format!(
+                        "{}{}&format={}",
+                        teloxide_url::TG_TIME_PREFIX,
+                        self.normalized.unix_time,
+                        self.normalized.format.wire_value()
+                    )
+                });
+        format!("![{}]({destination})", self.normalized.fallback_text)
     }
 
     pub fn to_html(&self) -> String {

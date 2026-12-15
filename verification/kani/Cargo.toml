@@ -1,0 +1,25 @@
+[package]
+name = "teloxide-kani-verification"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# No `kani` library dependency: the `kani` crate (any/assume/proof
+# attrs) is provided by the Kani toolchain wrapper itself (the crates.io
+# `kani` package is only a 0.0.x placeholder). The serde-family deps
+# below exist solely so the symlinked ChatId/UserId sources compile in
+# this isolated harness crate; they are not runtime dependencies of
+# teloxide.
+[dependencies]
+serde = { version = "1.0", features = ["derive"] }
+derive_more = { version = "2.0.1", features = ["display"] }
+thiserror = "2.0.11"
+reqwest = { version = "0.13.3", default-features = false }
+
+# Off by default so the positive suite (`cargo kani --default-unwind 16`)
+# exits 0 standalone. The negative-control feature compiles in the
+# harness-local wrapping mutant proof, which must FAIL verification.
+[features]
+negative-control = []
+
+[workspace]

@@ -63,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   now report the existing deadline error and finish cleanup, even when the
   server delay cannot be represented.
 
+- In-memory Outbox indexes ready requests and lease expiry, so claims no
+  longer scan retained terminal records. Claim ordering remains unchanged.
+
 - Outbound rejects unrepresentable rate-window durations without replacing
   the active limits. Huge RetryAfter deadlines no longer panic or release the
   penalty early; the timer rechecks without shortening the penalty.

@@ -939,13 +939,17 @@ pub fn share_url(raw_url: &str) -> Option<Url> {
     build_url("https://t.me/share/url", &[("url", raw_url)])
 }
 
-/// Canonicalize a Telegram link: parse, then rebuild the canonical spelling
-/// for representable routes. `Reserved`/`Other` routes and non-representable
-/// values (e.g. payloads outside the builder charset, DM `openmessage`
-/// peers without a `t.me` form) fall back to the WHATWG-normalized original
-/// with the fragment removed. Idempotent on canonical inputs.
+/// Canonicalize a Telegram link: WHATWG-normalize first (scheme/host
+/// lowercasing, fragment removal), then parse and rebuild the canonical
+/// spelling for representable routes. Normalizing first is what makes the
+/// operation idempotent even when the raw spelling (e.g. `tG://emoji?id=09#x`)
+/// classifies differently from its normalized form. `Reserved`/`Other`
+/// routes and non-representable values (e.g. payloads outside the builder
+/// charset, DM `openmessage` peers without a `t.me` form) fall back to the
+/// WHATWG-normalized spelling.
 pub fn normalize_telegram_url(raw: &str) -> Option<String> {
-    let link = parse_telegram_link(raw)?;
+    let normalized = crate::normalize_url(raw)?.to_string();
+    let link = parse_telegram_link(&normalized)?;
     let rebuilt = match &link {
         TelegramLink::Profile { username } => profile_url(username),
         TelegramLink::Message { peer, message_id, topic_id, comment_id, thread_id } => match peer {
@@ -974,7 +978,7 @@ pub fn normalize_telegram_url(raw: &str) -> Option<String> {
     if let Some(url) = rebuilt {
         return Some(url.to_string());
     }
-    crate::normalize_url(raw).map(|u| u.to_string())
+    Some(normalized)
 }
 
 #[cfg(test)]
@@ -1441,6 +1445,22 @@ mod tests {
         );
         // The strict standalone parser stays strict about fragments.
         assert_eq!(parse_custom_emoji_uri("tg://emoji?id=42#fragment"), None);
+    }
+
+    #[test]
+    fn normalize_idempotent_for_uppercase_emoji_scheme() {
+        // Fuzz regression (crash-41d3fa5a): `tG://emoji?id=092#JJJ`
+        // classified as Other on the raw spelling but as custom-emoji
+        // after WHATWG normalization lowered the scheme.
+        for input in ["tG://emoji?id=092#JJJJJJJJJJJJJJJJJJJc/s", "TG://EMOJI?id=00042"] {
+            let once = normalize_telegram_url(input).unwrap();
+            let twice = normalize_telegram_url(&once).unwrap();
+            assert_eq!(twice, once, "normalize not idempotent for {input}");
+        }
+        assert_eq!(
+            normalize_telegram_url("tG://emoji?id=092#x").as_deref(),
+            Some("tg://emoji?id=92")
+        );
     }
 
     #[test]

@@ -1,7 +1,7 @@
 use derive_more::{Display, From};
 use serde::{Deserialize, Serialize};
 
-use crate::types::{ChatId, UserId};
+use crate::types::{ChatId, UserId, UserIdOutOfChatRange};
 
 /// A unique identifier for the target chat or username of the target channel
 /// (in the format `@channelusername`).
@@ -20,9 +20,32 @@ pub enum Recipient {
     ChannelUsername(String),
 }
 
-impl From<UserId> for Recipient {
-    fn from(id: UserId) -> Self {
-        Self::Id(id.into())
+impl TryFrom<UserId> for Recipient {
+    type Error = UserIdOutOfChatRange;
+
+    /// Convert a user before passing it to a requester with an
+    /// `Into<Recipient>` bound. Chat IDs and channel usernames are unchanged.
+    ///
+    /// ```compile_fail,E0277
+    /// use teloxide_core::{payloads::SendMessageSetters, requests::Requester, types::UserId, Bot};
+    /// let bot = Bot::new("token");
+    /// let _ = bot.send_message("hello").chat_id(UserId(42));
+    /// ```
+    ///
+    /// ```
+    /// use teloxide_core::{
+    ///     payloads::SendMessageSetters,
+    ///     requests::Requester,
+    ///     types::{Recipient, UserId, UserIdOutOfChatRange},
+    ///     Bot,
+    /// };
+    /// # fn main() -> Result<(), UserIdOutOfChatRange> {
+    /// let bot = Bot::new("token");
+    /// let _ = bot.send_message("hello").chat_id(Recipient::try_from(UserId(42))?);
+    /// # Ok(()) }
+    /// ```
+    fn try_from(id: UserId) -> Result<Self, Self::Error> {
+        ChatId::try_from(id).map(Self::Id)
     }
 }
 

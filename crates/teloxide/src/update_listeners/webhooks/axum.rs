@@ -211,6 +211,12 @@ where
 /// The "stop-future" is resolved after [`stop`] is called on the stop token of
 /// the returned update listener.
 ///
+/// The listener stream drains buffered updates and ends after stop, even
+/// while the router is still running. The returned stop future performs
+/// `delete_webhook`. If you attach it via `with_graceful_shutdown`, await
+/// the server task to completion rather than aborting it when dispatch ends;
+/// aborting the server can cancel the deletion.
+///
 /// ## Fails
 ///
 /// If `set_webhook()` fails.

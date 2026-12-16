@@ -13,6 +13,27 @@ fn full_snapshot_retains_story_feedback_and_html_video_constraints() {
     let parsed = tba_parser::get(&html).unwrap();
     let ir = tba_dom_ir::build_ir(&parsed, &tba_dom_ir::sha256_hex(html.as_bytes())).unwrap();
     let methods = ir["methods"].as_array().unwrap();
+    // A successful request with an undocumented username (upstream #1150)
+    // does not widen the documented IR. A server rejection (#1151) also does
+    // not narrow the documented checklist union.
+    let chat_id_type = |name: &str| {
+        let method = methods.iter().find(|m| m["name"] == name).unwrap();
+        let arg =
+            method["args"].as_array().unwrap().iter().find(|a| a["name"] == "chat_id").unwrap();
+        &arg["type"]
+    };
+    assert_eq!(chat_id_type("getGameHighScores")["kind"], "integer");
+    for name in ["sendChecklist", "editMessageChecklist"] {
+        let ty = chat_id_type(name);
+        assert_eq!(ty["kind"], "or");
+        let kinds = ty["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["kind"].as_str().unwrap())
+            .collect::<Vec<_>>();
+        assert_eq!(kinds, ["integer", "string"]);
+    }
     let check = |method: &str, arg: &str, expected: &[i64]| {
         let method = methods.iter().find(|m| m["name"] == method).unwrap();
         let arg = method["args"].as_array().unwrap().iter().find(|a| a["name"] == arg).unwrap();

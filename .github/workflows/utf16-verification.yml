@@ -179,6 +179,8 @@ jobs:
             cd "$GITHUB_WORKSPACE/verification/utf16/oracle"
             lean --version
             lake build utf16Oracle
+            cd "$GITHUB_WORKSPACE/verification/storage/oracle"
+            lake build storageOracle
           '
       - name: Differential test against the Lean oracle
         if: steps.formal-inputs.outputs.skip != 'true'
@@ -187,6 +189,11 @@ jobs:
         run: |
           cargo test --locked -p teloxide-core --features full \
             --test utf16_lean_differential -- --ignored
+      - name: Compare storage scope admission with the executable Lean spec
+        if: steps.formal-inputs.outputs.skip != 'true'
+        env:
+          TELOXIDE_STORAGE_LEAN_ORACLE: ${{ github.workspace }}/verification/storage/oracle/.lake/build/bin/storageOracle
+        run: cargo test --locked -p teloxide-storage --test scope_lean_differential -- --ignored
       - name: Exhaustive Unicode scalar-space verification
         if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
         run: |

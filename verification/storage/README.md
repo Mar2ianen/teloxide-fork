@@ -16,6 +16,7 @@ TELOXIDE_STORAGE_LEAN_ORACLE="$PWD/verification/storage/oracle/.lake/build/bin/s
   cargo test --locked -p teloxide-storage --test scope_lean_differential -- --ignored
 ```
 
-The oracle needs no third-party Lean packages. The Rust test checks that the
+CI builds the oracle with the existing Formal job’s pinned toolchain. The oracle
+needs no third-party Lean packages. The Rust test checks that the
 oracle exits successfully and returns one well-formed Boolean verdict per
 input in order; an absent oracle is a failure when the test is selected.

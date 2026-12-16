@@ -618,7 +618,7 @@ mod test {
         assert_eq!(
             render.as_markdown(),
             "[link](https://example.com/a\\)?x=1&y=2) \
-             ![time](tg://time?unix=1&format=x&\"\\)\\\\) ```ru&\"\ncode```"
+             ![time](tg://time?unix=1&format=x%26%22%29%5C) ```ru&\"\ncode```"
         );
     }
 

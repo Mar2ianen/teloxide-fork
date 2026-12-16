@@ -27,7 +27,7 @@
 use std::{
     collections::HashMap,
     fmt,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, Weak},
     time::{Duration, Instant},
 };
 
@@ -834,9 +834,13 @@ impl LeaseStorage for InMemKvStorage {
 /// private copy taken at `begin()`; `commit()` swaps it in only if no
 /// intervening mutation happened (generation check), otherwise it fails
 /// with [`StorageError::VersionConflict`] and nothing is applied.
+///
+/// Lazy operation futures do not keep the snapshot alive. Polling one after
+/// the transaction has finished or been dropped returns
+/// [`StorageError::Unsupported`].
 pub struct InMemTx {
     inner: Arc<InMemInner>,
-    snapshot: Arc<Mutex<InMemSnapshot>>,
+    snapshot: Arc<Mutex<Option<InMemSnapshot>>>,
     base_generation: u64,
 }
 
@@ -850,10 +854,10 @@ impl TransactionalStorage for InMemKvStorage {
             let state = inner.state.lock().unwrap();
             Ok(InMemTx {
                 inner: Arc::clone(&inner),
-                snapshot: Arc::new(Mutex::new(InMemSnapshot {
+                snapshot: Arc::new(Mutex::new(Some(InMemSnapshot {
                     entries: state.entries.clone(),
                     leases: state.leases.clone(),
-                })),
+                }))),
                 base_generation: state.generation,
             })
         })
@@ -865,21 +869,43 @@ impl Transaction for InMemTx {
 
     fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
         Box::pin(async move {
-            let mut snapshot = self.snapshot.lock().unwrap();
+            let snapshot = self.snapshot.lock().unwrap().take().ok_or(TX_FINISHED)?;
             let mut state = self.inner.state.lock().unwrap();
             if state.generation != self.base_generation {
                 return Err(StorageError::VersionConflict);
             }
-            state.entries = std::mem::take(&mut snapshot.entries);
-            state.leases = std::mem::take(&mut snapshot.leases);
+            state.entries = snapshot.entries;
+            state.leases = snapshot.leases;
             state.generation += 1;
             Ok(())
         })
     }
 
     fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
-        Box::pin(async move { Ok(()) })
+        Box::pin(async move {
+            drop(self);
+            Ok(())
+        })
     }
+}
+
+impl Drop for InMemTx {
+    fn drop(&mut self) {
+        if let Ok(mut state) = self.snapshot.lock() {
+            state.take();
+        }
+    }
+}
+
+const TX_FINISHED: StorageError = StorageError::Unsupported("transaction already finished");
+
+fn with_live_snapshot<T>(
+    snapshot: &Weak<Mutex<Option<InMemSnapshot>>>,
+    operation: impl FnOnce(&mut InMemSnapshot) -> T,
+) -> Result<T, StorageError> {
+    let snapshot = snapshot.upgrade().ok_or(TX_FINISHED)?;
+    let mut state = snapshot.lock().unwrap();
+    Ok(operation(state.as_mut().ok_or(TX_FINISHED)?))
 }
 
 impl KvStorage for InMemTx {
@@ -890,30 +916,29 @@ impl KvStorage for InMemTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let key = key.clone();
         Box::pin(async move {
-            let state = snapshot.lock().unwrap();
-            Ok(state.entries.get(&key).and_then(|e| e.value.clone()))
+            with_live_snapshot(&snapshot, |state| {
+                state.entries.get(&key).and_then(|e| e.value.clone())
+            })
         })
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         Box::pin(async move {
-            let mut state = snapshot.lock().unwrap();
-            mem_put(&mut state.entries, key, value);
-            Ok(())
+            with_live_snapshot(&snapshot, |state| mem_put(&mut state.entries, key, value))
         })
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let key = key.clone();
         Box::pin(async move {
-            let mut state = snapshot.lock().unwrap();
-            mem_remove_present(&mut state.entries, &key);
-            Ok(())
+            with_live_snapshot(&snapshot, |state| {
+                mem_remove_present(&mut state.entries, &key);
+            })
         })
     }
 }
@@ -922,12 +947,11 @@ impl VersionedStorage for InMemTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
-            let state = snapshot.lock().unwrap();
-            Ok(mem_observe(&state.entries, instance_id, &key))
+            with_live_snapshot(&snapshot, |state| mem_observe(&state.entries, instance_id, &key))
         })
     }
 
@@ -936,11 +960,12 @@ impl VersionedStorage for InMemTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let instance_id = self.inner.instance_id;
         Box::pin(async move {
-            let mut state = snapshot.lock().unwrap();
-            Ok(mem_insert_if_absent(&mut state.entries, instance_id, key, value))
+            with_live_snapshot(&snapshot, |state| {
+                mem_insert_if_absent(&mut state.entries, instance_id, key, value)
+            })
         })
     }
 
@@ -950,12 +975,13 @@ impl VersionedStorage for InMemTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
-            let mut state = snapshot.lock().unwrap();
-            Ok(mem_replace_if_version(&mut state.entries, instance_id, &key, &expected, value))
+            with_live_snapshot(&snapshot, |state| {
+                mem_replace_if_version(&mut state.entries, instance_id, &key, &expected, value)
+            })
         })
     }
 
@@ -964,12 +990,13 @@ impl VersionedStorage for InMemTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
-            let mut state = snapshot.lock().unwrap();
-            Ok(mem_remove_if_version(&mut state.entries, instance_id, &key, &expected))
+            with_live_snapshot(&snapshot, |state| {
+                mem_remove_if_version(&mut state.entries, instance_id, &key, &expected)
+            })
         })
     }
 }
@@ -986,11 +1013,12 @@ impl LeaseStorage for InMemTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let next_fencing = Arc::clone(&self.inner.next_fencing);
         in_mem_lease_operation(move || {
-            let mut state = snapshot.lock().unwrap();
-            Ok(mem_acquire(&mut state.leases, &next_fencing, key, ttl))
+            with_live_snapshot(&snapshot, |state| {
+                mem_acquire(&mut state.leases, &next_fencing, key, ttl)
+            })
         })
     }
 
@@ -999,20 +1027,18 @@ impl LeaseStorage for InMemTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
-            let mut state = snapshot.lock().unwrap();
-            Ok(mem_renew(&mut state.leases, &lease, ttl))
+            with_live_snapshot(&snapshot, |state| mem_renew(&mut state.leases, &lease, ttl))
         })
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let snapshot = Arc::clone(&self.snapshot);
+        let snapshot = Arc::downgrade(&self.snapshot);
         let lease = lease.clone();
         in_mem_lease_operation(move || {
-            let mut state = snapshot.lock().unwrap();
-            Ok(mem_release(&mut state.leases, &lease))
+            with_live_snapshot(&snapshot, |state| mem_release(&mut state.leases, &lease))
         })
     }
 }
@@ -1265,6 +1291,36 @@ mod tests {
         tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
+    }
+
+    #[tokio::test]
+    async fn transaction_operations_release_the_snapshot_after_completion() {
+        let storage = InMemKvStorage::new();
+        let k = key("dialogue", "chat-1");
+        storage.put(k.clone(), b"base".to_vec()).await.unwrap();
+
+        for completion in 0..4 {
+            let tx = storage.begin().await.unwrap();
+            let snapshot = Arc::downgrade(&tx.snapshot);
+            let read = tx.get(&k);
+            let write = tx.put(k.clone(), b"late".to_vec());
+            let observe = tx.observe(&k);
+            let acquire = tx.acquire(k.clone(), Duration::from_secs(60));
+
+            match completion {
+                0 => drop(tx),
+                1 => tx.rollback().await.unwrap(),
+                2 => tx.commit().await.unwrap(),
+                _ => drop(tx.commit()),
+            }
+
+            assert!(snapshot.upgrade().is_none());
+            assert!(matches!(read.await, Err(StorageError::Unsupported(_))));
+            assert!(matches!(write.await, Err(StorageError::Unsupported(_))));
+            assert!(matches!(observe.await, Err(StorageError::Unsupported(_))));
+            assert!(matches!(acquire.await, Err(StorageError::Unsupported(_))));
+            assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"base".as_slice()));
+        }
     }
 
     #[tokio::test]

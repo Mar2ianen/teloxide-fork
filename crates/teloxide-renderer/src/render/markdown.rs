@@ -52,7 +52,7 @@ fn write_tag(tag: &Tag, buf: &mut String) {
             Place::Start => match lang {
                 Some(lang) => {
                     buf.push_str(MARKDOWN.pre.start);
-                    write_pre_language(lang, buf);
+                    crate::markdown::write_pre_language(lang, buf);
                     buf.push_str(MARKDOWN.pre.middle);
                 }
                 None => buf.push_str(MARKDOWN.pre_no_lang.start),
@@ -97,7 +97,7 @@ fn write_tag(tag: &Tag, buf: &mut String) {
                 let _ = write!(buf, "{unix_time}");
                 if let Some(format) = date_time_format {
                     buf.push_str("&format=");
-                    write_link_destination(format, buf);
+                    buf.push_str(&teloxide_url::escape_query_value(format));
                 }
                 buf.push(')');
             }
@@ -128,18 +128,6 @@ fn write_link_destination(value: &str, buf: &mut String) {
     }
 }
 
-fn write_pre_language(language: &str, buf: &mut String) {
-    for ch in language.chars() {
-        if matches!(ch, '\r' | '\n') {
-            continue;
-        }
-        if matches!(ch, '`' | '\\') {
-            buf.push('\\');
-        }
-        buf.push(ch);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::{write_link_destination, write_tag};
@@ -150,6 +138,18 @@ mod tests {
         let mut output = String::new();
         write_link_destination(r"a)\b", &mut output);
         assert_eq!(output, r"a\)\\b");
+    }
+
+    #[test]
+    fn datetime_format_uses_the_canonical_query_encoding() {
+        let format = "M % d";
+        let mut output = String::new();
+        write_tag(
+            &Tag::end(Kind::DateTime { unix_time: 123, date_time_format: Some(format) }, 0, 0),
+            &mut output,
+        );
+        let url = teloxide_url::time_url(123, format).unwrap();
+        assert_eq!(output, format!("]({url})"));
     }
 
     #[test]

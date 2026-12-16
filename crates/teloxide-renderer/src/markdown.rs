@@ -118,7 +118,21 @@ pub fn code_block(code: &str) -> String {
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn code_block_with_lang(code: &str, lang: &str) -> String {
-    format!("```{}\n{}\n```", escape(lang), escape_code(code))
+    let mut output = String::new();
+    output.push_str("```");
+    write_pre_language(lang, &mut output);
+    output.push('\n');
+    for ch in code.chars() {
+        write_escaped_code_char(ch, &mut output);
+    }
+    output.push_str("\n```");
+    output
+}
+
+pub(crate) fn write_pre_language(language: &str, buf: &mut String) {
+    for ch in language.chars().filter(|ch| !matches!(ch, '\r' | '\n')) {
+        write_escaped_code_char(ch, buf);
+    }
 }
 
 /// Formats the string as an inline code.
@@ -288,8 +302,10 @@ mod tests {
     fn test_code_block_with_lang() {
         assert_eq!(
             code_block_with_lang("pre-'formatted'\nfixed-width \\code `block`", "[python]"),
-            "```\\[python\\]\npre-'formatted'\nfixed-width \\\\code \\`block\\`\n```"
+            "```[python]\npre-'formatted'\nfixed-width \\\\code \\`block\\`\n```"
         );
+        assert_eq!(code_block_with_lang("x", "c++"), "```c++\nx\n```");
+        assert_eq!(code_block_with_lang("x", "ru\nst\r"), "```rust\nx\n```");
     }
 
     #[test]

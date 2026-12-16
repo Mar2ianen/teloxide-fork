@@ -1,4 +1,4 @@
-use crate::types::{Chat, MessageEntity, PollMedia, PollType, Seconds, User};
+use crate::types::{Chat, MessageEntity, PollMedia, ReportedPollType, Seconds, User};
 
 use chrono::{DateTime, Utc};
 use derive_more::derive::From;
@@ -51,9 +51,9 @@ pub struct Poll {
     /// True, if the poll is anonymous
     pub is_anonymous: bool,
 
-    /// Poll type, currently can be “regular” or “quiz”
+    /// Reported poll type; preserves tags not yet recognized by this library.
     #[serde(rename = "type")]
-    pub poll_type: PollType,
+    pub poll_type: ReportedPollType,
 
     /// True, if the poll allows multiple answers
     pub allows_multiple_answers: bool,

@@ -80,6 +80,18 @@ Paid video duration remains `Seconds`. Values in the old range still
 serialize as the same integers. Widening the Rust type does not promise
 Telegram accepts every dimension or duration.
 
+### teloxide-core — poll response types can be unfamiliar
+
+`Poll.poll_type` is now `ReportedPollType`. Match its `Quiz`, `Regular`,
+and `Unknown(tag)` variants, or use `poll.poll_type.known()` to explicitly
+convert recognized tags to the closed `PollType` accepted by `SendPoll`.
+To construct an incoming fixture with a known type, use `PollType::Quiz.into()`.
+
+JSON and CBOR retain the same string for known tags and preserve unknown
+strings verbatim. Saved RON **responses** must migrate bare unit tags
+such as `type: quiz` to string tags such as `type: "quiz"`. The RON
+representation of the outgoing enum is unchanged. See [#657](https://github.com/Mar2ianen/teloxide-fork/pull/657).
+
 ### teloxide-core — webhook update tags are response-specific
 
 `WebhookInfo.allowed_updates` now holds `Option<Vec<ReportedUpdate>>`.

@@ -1,0 +1,9 @@
+name = "teloxide_storage_scope_oracle"
+defaultTargets = ["storageOracle"]
+
+[[lean_lib]]
+name = "ScopeSpec"
+
+[[lean_exe]]
+name = "storageOracle"
+root = "StorageOracle"

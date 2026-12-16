@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [**BC**] Preserve unfamiliar poll response tags in `ReportedPollType`.
+  `SendPoll` still takes the closed `PollType`; see the migration guide
+  for Rust and saved RON response changes (#657).
+
 - Telegram URL semantics centralized in the new `teloxide-url` leaf crate
   (#215): `Message::url_of`/`comment_url_of`/`url_in_thread_of`,
   `User::tme_url`, `UserId::url`, `BotFullInfo::tme_url` and `Story::url`

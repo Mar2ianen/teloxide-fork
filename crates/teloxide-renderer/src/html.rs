@@ -143,7 +143,7 @@ pub(super) fn write_escaped_text_char(ch: char, buf: &mut String) {
               without using its output does nothing useful"]
 pub fn user_mention_or_link(user: &User) -> String {
     match user.mention() {
-        Some(mention) => mention,
+        Some(mention) => escape(&mention),
         None => link(user.url().as_str(), &user.full_name()),
     }
 }
@@ -264,6 +264,9 @@ mod tests {
             added_to_attachment_menu: false,
         };
         assert_eq!(user_mention_or_link(&user_with_username), "@abcd");
+        let literal = User { username: Some("Alice & Bob".into()), ..user_with_username };
+        assert_eq!(user_mention_or_link(&literal), "@Alice &amp; Bob");
+
         let user_without_username = User {
             id: UserId(123_456_789),
             is_bot: false,

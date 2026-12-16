@@ -4315,7 +4315,7 @@ checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 [[package]]
 name = "tba-schema"
 version = "0.1.1"
-source = "git+https://github.com/Mar2ianen/tba-schema?rev=45bc001184842c994c436b991281b36ef8f11514#45bc001184842c994c436b991281b36ef8f11514"
+source = "git+https://github.com/Telorite/tba-schema?rev=45bc001184842c994c436b991281b36ef8f11514#45bc001184842c994c436b991281b36ef8f11514"
 dependencies = [
  "clap",
  "indexmap 2.14.2",

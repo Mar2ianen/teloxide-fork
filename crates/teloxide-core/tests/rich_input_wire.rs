@@ -124,3 +124,35 @@ fn legacy_geo_input_message_content_decodes_by_shape_in_ron() {
     )
     .is_err());
 }
+
+#[test]
+fn public_geo_decoders_preserve_signed_zero_instead_of_normalizing_it() {
+    use teloxide_core::types::InlineQueryResult;
+
+    fn assert_location(content: InputMessageContent, expected: f64) {
+        let InputMessageContent::Location(location) = content else {
+            panic!("expected location, got {content:?}");
+        };
+        assert_eq!(location.latitude.to_bits(), expected.to_bits());
+        assert_eq!(location.longitude.to_bits(), expected.to_bits());
+    }
+
+    for (number, expected) in [("-0", -0.0), ("-0.0", -0.0), ("0", 0.0), ("0.0", 0.0)] {
+        let content = format!(r#"{{"latitude":{number},"longitude":{number}}}"#);
+        assert_location(serde_json::from_str(&content).unwrap(), expected);
+        for wire in [
+            format!(
+                r#"{{"type":"article","id":"a","title":"T","input_message_content":{content}}}"#
+            ),
+            format!(
+                r#"{{"id":"a","title":"T","input_message_content":{content},"type":"article"}}"#
+            ),
+        ] {
+            let InlineQueryResult::Article(article) = serde_json::from_str(&wire).unwrap() else {
+                panic!("expected article");
+            };
+            assert_location(article.input_message_content, expected);
+        }
+    }
+    assert_location(ron::from_str("(latitude:-0.0,longitude:-0.0)").unwrap(), -0.0);
+}

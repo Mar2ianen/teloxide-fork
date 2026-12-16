@@ -93,6 +93,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] StarAmount now compares and hashes by exact nanostars. An omitted
   fraction equals explicit zero as a collection key; wire fields are unchanged.
 
+- [**BC**] Inbound invoice, pre-checkout, successful-payment and refunded-payment
+  totals now use `u64` and preserve the nonnegative TDLib int53 wire range.
+  Outgoing invoice tip fields and requester signatures are unchanged.
 - [**BC**] Labeled price components now use signed 64-bit amounts. Discount
   components can be negative; invoice totals and tip rules are unchanged.
 - [**BC**] Order details in pre-checkout and successful-payment objects now

@@ -25898,10 +25898,7 @@
             "kind": "string",
             "max_len": null,
             "min_len": null,
-            "one_of": [
-              "h265",
-              "av01"
-            ],
+            "one_of": [],
             "rules": []
           }
         },
@@ -31865,11 +31862,7 @@
             "kind": "string",
             "max_len": null,
             "min_len": null,
-            "one_of": [
-              "game",
-              "gay",
-              "bot"
-            ],
+            "one_of": [],
             "rules": []
           }
         }
@@ -43129,6 +43122,20 @@
       "docs_link": "https://core.telegram.org/bots/api#richtext",
       "elements": [
         {
+          "default": null,
+          "kind": "string",
+          "max_len": null,
+          "min_len": null,
+          "one_of": []
+        },
+        {
+          "items": {
+            "kind": "reference",
+            "name": "RichText"
+          },
+          "kind": "array"
+        },
+        {
           "kind": "reference",
           "name": "RichTextBold"
         },
@@ -48056,7 +48063,7 @@
           "type": {
             "default": null,
             "kind": "string",
-            "max_len": null,
+            "max_len": 256,
             "min_len": null,
             "one_of": [],
             "rules": []

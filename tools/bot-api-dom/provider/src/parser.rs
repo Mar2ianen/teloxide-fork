@@ -103,13 +103,28 @@ fn parse_object(raw_object: RawObject) -> Result<Object> {
             ObjectData::Fields(fields.into_iter().map(parse_field).collect::<Result<_>>()?)
         }
         RawObjectData::Fields(_) => ObjectData::Unknown,
-        RawObjectData::Elements(elements) => ObjectData::Elements(
-            elements
-                .into_iter()
-                .map(|elem| elem.plain_text())
-                .map(|s| Type::new(&s))
-                .collect(),
-        ),
+        RawObjectData::Elements(elements) => {
+            let mut types = Vec::new();
+            // The RichText list covers objects only. Its introductory
+            // sentence separately documents two untagged alternatives.
+            if name == "RichText" {
+                const LEAD: &str = "This object represents a rich formatted text. Currently, it can be either a ";
+                const END: &str = ", or any of the following types:";
+                if let Some(alternatives) =
+                    description.lines().find_map(|line| line.strip_prefix(LEAD).and_then(|s| s.strip_suffix(END)))
+                {
+                    for alternative in alternatives.split(", ") {
+                        match alternative {
+                            "String for plain text" => types.push(Type::new("String")),
+                            "an Array of RichText" => types.push(Type::new("Array of RichText")),
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            types.extend(elements.into_iter().map(|elem| Type::new(&elem.plain_text())));
+            ObjectData::Elements(types)
+        }
     };
     let docs_link = raw_object.name.a_href().map(make_url_from_fragment)?;
     Ok(Object {

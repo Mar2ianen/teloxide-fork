@@ -31,5 +31,27 @@ pub struct Invoice {
     /// majority of currencies).
     ///
     /// [`currencies.json`]: https://core.telegram.org/bots/payments/currencies.json
-    pub total_amount: u32,
+    ///
+    /// The nonnegative TDLib int53 wire range is validated on read and write.
+    ///
+    /// An existing `u32` amount no longer assigns directly (E0308):
+    ///
+    /// ```compile_fail,E0308
+    /// # use teloxide_core::types::Invoice;
+    /// fn set_legacy_total(invoice: &mut Invoice, cents: u32) {
+    ///     invoice.total_amount = cents;
+    /// }
+    /// ```
+    ///
+    /// Use a lossless conversion instead:
+    ///
+    /// ```
+    /// # use teloxide_core::types::Invoice;
+    /// fn set_legacy_total(invoice: &mut Invoice, cents: u32) {
+    ///     invoice.total_amount = u64::from(cents);
+    /// }
+    /// ```
+    #[serde(with = "super::payment_total_wire")]
+    #[cfg_attr(test, schemars(with = "u64", range(max = 9_007_199_254_740_991_u64)))]
+    pub total_amount: u64,
 }

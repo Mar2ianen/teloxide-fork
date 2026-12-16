@@ -200,6 +200,20 @@ and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91dd
 The Rust representation does not expand the server's amount limits.
 See [#698](https://github.com/Mar2ianen/teloxide-fork/pull/698).
 
+### teloxide-core — wider inbound payment totals
+
+`Invoice`, `PreCheckoutQuery`, `SuccessfulPayment` and `RefundedPayment` now
+expose `total_amount: u64` instead of `u32`. If you already have
+`cents: u32`, change an initializer from `total_amount: cents` to
+`total_amount: u64::from(cents)`. Code narrowing a read total to `u32`
+should use `u32::try_from(payment.total_amount)` and handle overflow.
+
+JSON and RON still use numbers. The wire range is `0..=9_007_199_254_740_991`
+(nonnegative TDLib int53); it is not a per-currency limit. Negative totals and
+out-of-range values are rejected, without clamping. Invoice tip fields and
+request builders are unchanged. See [BC-021-04](docs/releases/0.21-api-decisions.md#bc-021-04-invoice-and-payment-totals-sendinvoicecreateinvoicelink-tips-input-invoice-requester-adaptors)
+and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl).
+
 ### teloxide-core — optional order details
 
 Before: `let info: OrderInfo = payment.order_info;`

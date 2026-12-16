@@ -39,6 +39,9 @@ fn canned_result(path: &str) -> Value {
                 "can_manage_bots": false, "has_main_web_app": false
             }
         })
+    } else if lower.ends_with("/sendgift") || lower.ends_with("/sendgiftchat") {
+        // Reply identically so only the request oracle can detect the wrong endpoint.
+        json!({ "ok": true, "result": true })
     } else if lower.ends_with("/answercallbackquery") {
         json!({ "ok": true, "result": true })
     } else if lower.ends_with("/sendmediagroup") {
@@ -413,4 +416,25 @@ async fn adaptor_error_propagation_matches_direct() {
             "expected BotBlocked, got {result:?}"
         );
     }
+}
+
+#[tokio::test]
+async fn both_gift_destinations_use_the_official_send_gift_endpoint() {
+    use teloxide_core::types::{GiftId, UserId};
+
+    let (url, rx, server) = spawn_server(2, false);
+    let bot = bot_at(url);
+    let gift = || GiftId("fixture-gift".into());
+    bot.send_gift(UserId(13), gift()).await.unwrap();
+    bot.send_gift_chat(ChatId(-100_123), gift()).await.unwrap();
+    let user = recv_request(&rx);
+    let chat = recv_request(&rx);
+    server.join().unwrap();
+
+    for raw in [&user, &chat] {
+        let path = request_path(raw).to_ascii_lowercase();
+        assert!(path.ends_with("/sendgift"), "official gift endpoint must be sendGift, got {path}");
+    }
+    assert_eq!(request_json_body(&user), json!({"user_id": 13, "gift_id": "fixture-gift"}));
+    assert_eq!(request_json_body(&chat), json!({"chat_id": -100_123, "gift_id": "fixture-gift"}));
 }

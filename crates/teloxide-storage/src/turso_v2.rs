@@ -135,6 +135,14 @@ impl TursoKvStorage {
         }
     }
 
+    fn decode_value(value: turso::Value) -> Result<Option<Vec<u8>>, turso::Error> {
+        match value {
+            turso::Value::Blob(bytes) => Ok(Some(bytes)),
+            turso::Value::Null => Ok(None),
+            _ => Err(turso::Error::ConversionFailure("storage value must be BLOB or NULL".into())),
+        }
+    }
+
     async fn read_current(
         conn: &turso::Connection,
         scope: &str,
@@ -148,11 +156,7 @@ impl TursoKvStorage {
             .await?;
         match rows.next().await? {
             Some(row) => {
-                let value = match row.get_value(0)? {
-                    turso::Value::Blob(bytes) => Some(bytes),
-                    turso::Value::Null => None,
-                    _ => None,
-                };
+                let value = Self::decode_value(row.get_value(0)?)?;
                 Ok(Some((value, row.get::<i64>(1)?)))
             }
             None => Ok(None),
@@ -191,10 +195,7 @@ impl KvStorage for TursoKvStorage {
                         )
                         .await?;
                     match rows.next().await? {
-                        Some(row) => match row.get_value(0)? {
-                            turso::Value::Blob(bytes) => Ok(Some(bytes)),
-                            _ => Ok(None),
-                        },
+                        Some(row) => Self::decode_value(row.get_value(0)?),
                         None => Ok(None),
                     }
                 }
@@ -695,10 +696,8 @@ impl KvStorage for TursoTx {
                 .await
                 .map_err(backend_err)?;
             match rows.next().await.map_err(backend_err)? {
-                Some(row) => match row.get_value(0).map_err(backend_err)? {
-                    turso::Value::Blob(bytes) => Ok(Some(bytes)),
-                    _ => Ok(None),
-                },
+                Some(row) => TursoKvStorage::decode_value(row.get_value(0).map_err(backend_err)?)
+                    .map_err(backend_err),
                 None => Ok(None),
             }
         })
@@ -980,6 +979,53 @@ mod tests {
         let _ = std::fs::remove_file(format!("{path}-wal"));
         let _ = std::fs::remove_file(format!("{path}.db-log"));
         let _ = std::fs::remove_file(format!("{path}-tshm"));
+    }
+
+    #[tokio::test]
+    async fn invalid_persisted_value_is_not_absent_on_any_read_path() {
+        for mvcc in [false, true] {
+            let path = temp_db_path("value-kind");
+            let storage = TursoKvStorage::open_inner(&path, mvcc).await.unwrap();
+            let invalid = key("dialogue", "invalid");
+            let tombstone = key("dialogue", "tombstone");
+            let blob = key("dialogue", "blob");
+            let missing = key("dialogue", "missing");
+            let conn = storage.db.connect().unwrap();
+            conn.execute(
+                "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES
+                 ('dialogue', 'invalid', 'synthetic-text', 1),
+                 ('dialogue', 'tombstone', NULL, 1)",
+                (),
+            )
+            .await
+            .unwrap();
+            drop(conn);
+            storage.put(blob.clone(), vec![1, 2]).await.unwrap();
+
+            let assert_conversion = |err: StorageError| {
+                let StorageError::Backend(err) = err else { panic!("expected backend error") };
+                assert!(matches!(
+                    err.downcast_ref::<turso::Error>(),
+                    Some(turso::Error::ConversionFailure(_))
+                ));
+                assert!(!err.to_string().contains("synthetic-text"));
+            };
+            assert_conversion(storage.get(&invalid).await.unwrap_err());
+            assert_conversion(storage.observe(&invalid).await.unwrap_err());
+            assert_eq!(storage.get(&tombstone).await.unwrap(), None);
+            assert_eq!(storage.get(&missing).await.unwrap(), None);
+            assert_eq!(storage.get(&blob).await.unwrap(), Some(vec![1, 2]));
+
+            let tx = storage.begin().await.unwrap();
+            assert_conversion(tx.get(&invalid).await.unwrap_err());
+            assert_conversion(tx.observe(&invalid).await.unwrap_err());
+            assert_eq!(tx.get(&tombstone).await.unwrap(), None);
+            assert_eq!(tx.get(&missing).await.unwrap(), None);
+            assert_eq!(tx.get(&blob).await.unwrap(), Some(vec![1, 2]));
+            tx.rollback().await.unwrap();
+            drop(storage);
+            cleanup(&path);
+        }
     }
 
     #[tokio::test]

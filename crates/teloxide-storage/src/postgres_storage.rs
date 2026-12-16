@@ -59,9 +59,22 @@ impl<S> PostgresStorage<S> {
     ) -> Result<Arc<Self>, PostgresStorageError<Infallible>> {
         let pool =
             PgPoolOptions::new().max_connections(max_connections).connect(database_url).await?;
+        // Serialize schema installation across concurrent open() calls
+        // (audit B7R-04): two transactions racing CREATE TABLE IF NOT
+        // EXISTS can both pass the existence check and one dies on
+        // pg_type_typname_nsp_index (23505). Transaction-scoped advisory
+        // lock makes the second migrator wait, then observe the finished
+        // schema (same mechanism as the V2 backend).
+        let mut migration = pool.begin().await?;
+        sqlx::query(
+            "SELECT pg_advisory_xact_lock(hashtext('teloxide-storage-legacy-schema-v1')::bigint)",
+        )
+        .execute(&mut *migration)
+        .await?;
         sqlx::query(include_str!("postgres_storage/queries/create_teloxide_dialogues.sql"))
-            .execute(&pool)
+            .execute(&mut *migration)
             .await?;
+        migration.commit().await?;
 
         Ok(Arc::new(Self { pool, serializer }))
     }
@@ -191,5 +204,44 @@ where
             .await?;
             Ok(result.rows_affected() != 0)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::serializer::Json;
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore = "requires a disposable PostgreSQL database")]
+    async fn concurrent_legacy_open_on_fresh_schema() {
+        let url = std::env::var("TELOXIDE_STORAGE_TEST_POSTGRES_URL").unwrap_or_else(|_| {
+            "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_json".to_owned()
+        });
+        let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        let schema = format!("legacy_open_{}", std::process::id());
+        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&admin).await.unwrap();
+        let sep = if url.contains('?') { '&' } else { '?' };
+        let scoped = format!("{url}{sep}options=-csearch_path%3D{schema}");
+        let mut results =
+            futures::future::join_all((0..8).map(|_| PostgresStorage::open(&scoped, 1, Json)))
+                .await;
+        let check = async {
+            let writer = results.pop().unwrap().unwrap();
+            let reader = results.pop().unwrap().unwrap();
+            assert!(results.iter().all(Result::is_ok));
+            writer.update_dialogue(ChatId(1), "state".to_owned()).await.unwrap();
+            assert_eq!(
+                Storage::<String>::get_dialogue(reader, ChatId(1)).await.unwrap().as_deref(),
+                Some("state")
+            );
+        };
+        use futures::FutureExt as _;
+        let outcome = std::panic::AssertUnwindSafe(check).catch_unwind().await;
+        drop(results);
+        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&admin).await.unwrap();
+        if let Err(panic) = outcome {
+            std::panic::resume_unwind(panic);
+        }
     }
 }

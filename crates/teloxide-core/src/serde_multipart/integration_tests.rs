@@ -150,7 +150,7 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
     // the quote backslash-escaped by the multipart encoder.
     use crate::{
         payloads::SendMediaGroup,
-        types::{InputMedia, InputMediaPhoto},
+        types::{InputMediaGroupItem, InputMediaPhoto},
     };
     let binary: &[u8] = b"\xff\x00binary\r\n\r\ninside\r\n--not-a-boundary\r\ntrailing\r\n";
     let second: &[u8] = b"second file\xff";
@@ -158,8 +158,12 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
     let payload = SendMediaGroup::new(
         ChatId(1),
         [
-            InputMedia::Photo(InputMediaPhoto::new(InputFile::memory(binary).file_name(filename))),
-            InputMedia::Photo(InputMediaPhoto::new(InputFile::memory(second).file_name(filename))),
+            InputMediaGroupItem::Photo(InputMediaPhoto::new(
+                InputFile::memory(binary).file_name(filename),
+            )),
+            InputMediaGroupItem::Photo(InputMediaPhoto::new(
+                InputFile::memory(second).file_name(filename),
+            )),
         ],
     );
     let form = to_form_ref(&payload).unwrap().await;
@@ -197,13 +201,13 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
 async fn media_group_wire_binds_parts_for_separate_visual_audio_and_document_albums() {
     use crate::{
         payloads::SendMediaGroup,
-        types::{InputMedia, InputMediaAudio, InputMediaDocument, InputMediaPhoto},
+        types::{InputMediaAudio, InputMediaDocument, InputMediaGroupItem, InputMediaPhoto},
     };
 
     type Slot = (usize, &'static str, &'static [u8], &'static str);
 
     async fn assert_album(
-        album: Vec<InputMedia>,
+        album: Vec<InputMediaGroupItem>,
         kinds: &[&str],
         slots: &[Slot],
         inline: Option<(usize, &str)>,
@@ -252,12 +256,12 @@ async fn media_group_wire_binds_parts_for_separate_visual_audio_and_document_alb
 
     assert_album(
         vec![
-            InputMedia::Photo(InputMediaPhoto::new(file(b"photo", "photo.jpg"))),
-            InputMedia::LivePhoto(InputMediaLivePhoto::new(
+            InputMediaGroupItem::Photo(InputMediaPhoto::new(file(b"photo", "photo.jpg"))),
+            InputMediaGroupItem::LivePhoto(InputMediaLivePhoto::new(
                 file(b"live-motion", "live.mp4"),
                 file(b"live-still", "live.jpg"),
             )),
-            InputMedia::Video(
+            InputMediaGroupItem::Video(
                 InputMediaVideo::new(file(b"video", "clip.mp4"))
                     .thumbnail(file(b"video-thumbnail", "thumb.jpg"))
                     .cover(file(b"video-cover", "cover.jpg")),
@@ -278,11 +282,13 @@ async fn media_group_wire_binds_parts_for_separate_visual_audio_and_document_alb
 
     assert_album(
         vec![
-            InputMedia::Audio(
+            InputMediaGroupItem::Audio(
                 InputMediaAudio::new(file(b"audio", "song.mp3"))
                     .thumbnail(file(b"audio-thumbnail", "song.jpg")),
             ),
-            InputMedia::Audio(InputMediaAudio::new(InputFile::file_id("remote-audio".into()))),
+            InputMediaGroupItem::Audio(InputMediaAudio::new(InputFile::file_id(
+                "remote-audio".into(),
+            ))),
         ],
         &["audio", "audio"],
         &[(0, "media", b"audio", "song.mp3"), (0, "thumbnail", b"audio-thumbnail", "song.jpg")],
@@ -292,11 +298,13 @@ async fn media_group_wire_binds_parts_for_separate_visual_audio_and_document_alb
 
     assert_album(
         vec![
-            InputMedia::Document(
+            InputMediaGroupItem::Document(
                 InputMediaDocument::new(file(b"document", "article.pdf"))
                     .thumbnail(file(b"document-thumbnail", "article.jpg")),
             ),
-            InputMedia::Document(InputMediaDocument::new(InputFile::file_id("remote-doc".into()))),
+            InputMediaGroupItem::Document(InputMediaDocument::new(InputFile::file_id(
+                "remote-doc".into(),
+            ))),
         ],
         &["document", "document"],
         &[
@@ -353,7 +361,7 @@ async fn edit_message_media_thumbnail_attach_ids_match_file_parts() {
 async fn multipart_preserves_all_input_file_sources() {
     use crate::{
         payloads::SendMediaGroup,
-        types::{InputMedia, InputMediaPhoto},
+        types::{InputMediaGroupItem, InputMediaPhoto},
     };
 
     let url: url::Url = "https://example.com/ёж?name=%2B".parse().unwrap();
@@ -368,7 +376,7 @@ async fn multipart_preserves_all_input_file_sources() {
             InputFile::file(path),
             InputFile::read(&b"reader bytes"[..]).file_name("reader.txt"),
         ]
-        .map(|file| InputMedia::Photo(InputMediaPhoto::new(file))),
+        .map(|file| InputMediaGroupItem::Photo(InputMediaPhoto::new(file))),
     );
 
     let mut owned = payload.clone();
@@ -405,7 +413,7 @@ async fn multipart_preserves_all_input_file_sources() {
 async fn multipart_source_product_preserves_the_wire_mapping() {
     use crate::{
         payloads::SendMediaGroup,
-        types::{InputMedia, InputMediaPhoto},
+        types::{InputMediaGroupItem, InputMediaPhoto},
     };
 
     let url = "https://example.com/image?query=%2B".parse::<url::Url>().unwrap();
@@ -427,7 +435,7 @@ async fn multipart_source_product_preserves_the_wire_mapping() {
             SendMediaGroup::new(
                 ChatId(1),
                 kinds.into_iter().enumerate().map(|(index, kind)| {
-                    InputMedia::Photo(InputMediaPhoto::new(make(kind, index)))
+                    InputMediaGroupItem::Photo(InputMediaPhoto::new(make(kind, index)))
                 }),
             )
         };
@@ -1094,12 +1102,12 @@ fn assert_attach_ids_match_parts(ids: &[String], parts: &[(String, String, Vec<u
 async fn media_group_wire(files: Vec<InputFile>) -> (Vec<String>, Vec<(String, String, Vec<u8>)>) {
     use crate::{
         payloads::SendMediaGroup,
-        types::{InputMedia, InputMediaPhoto},
+        types::{InputMediaGroupItem, InputMediaPhoto},
     };
 
     let payload = SendMediaGroup::new(
         ChatId(1),
-        files.into_iter().map(|file| InputMedia::Photo(InputMediaPhoto::new(file))),
+        files.into_iter().map(|file| InputMediaGroupItem::Photo(InputMediaPhoto::new(file))),
     );
     let form = to_form_ref(&payload).unwrap().await;
     let boundary = form.boundary().to_owned();
@@ -1174,14 +1182,16 @@ async fn distinct_instances_never_share_attachment_identity() {
 async fn owned_path_preserves_clone_before_init_independence() {
     use crate::{
         payloads::SendMediaGroup,
-        types::{InputMedia, InputMediaPhoto},
+        types::{InputMediaGroupItem, InputMediaPhoto},
     };
 
     let file = InputFile::memory(&b"owned-bytes"[..]).file_name("owned.bin");
     let clone = file.clone();
     let mut payload = SendMediaGroup::new(
         ChatId(1),
-        [file, clone].into_iter().map(|file| InputMedia::Photo(InputMediaPhoto::new(file))),
+        [file, clone]
+            .into_iter()
+            .map(|file| InputMediaGroupItem::Photo(InputMediaPhoto::new(file))),
     );
     let form = super::to_form(&mut payload).unwrap().await;
     let boundary = form.boundary().to_owned();

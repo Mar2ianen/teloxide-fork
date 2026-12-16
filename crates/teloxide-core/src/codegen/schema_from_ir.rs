@@ -46,6 +46,34 @@ fn decode_override_type(value: &Value) -> Result<Type, String> {
     serde_json::from_value(value.clone()).map_err(|error| error.to_string())
 }
 
+/// The old generator is kept as a migration cross-check. The album
+/// union comes from the same documented IR, not a profile override.
+fn album_parameter(ty: &Value, required: bool) -> Result<Type, String> {
+    let members = [
+        "InputMediaAudio",
+        "InputMediaDocument",
+        "InputMediaLivePhoto",
+        "InputMediaPhoto",
+        "InputMediaVideo",
+    ];
+    let items = ty["items"]["items"].as_array();
+    if required
+        && ty["kind"] == "array"
+        && ty["items"]["kind"] == "or"
+        && items.is_some_and(|items| {
+            items.len() == members.len()
+                && members.iter().all(|member| {
+                    items.iter().any(|item| {
+                        item["kind"] == "reference" && item["name"].as_str() == Some(member)
+                    })
+                })
+        })
+    {
+        return Ok(Type::ArrayOf(Box::new(Type::RawTy("InputMediaGroupItem".to_owned()))));
+    }
+    Err("sendMediaGroup.media no longer has the documented five-member album type".to_owned())
+}
+
 fn dom_base(ty: &Value) -> Type {
     match ty.get("kind").and_then(Value::as_str) {
         Some("integer") => Type::i64,
@@ -309,14 +337,21 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
             // time. Applying it here would double-apply (Url/DateTime
             // assertion in patch_types). The patch_ty table stays in
             // schema_overrides.json as provenance for the 11 entries.
-            let ty = ty.unwrap_or_else(|| {
-                let base = dom_base(&arg["type"]);
-                if required {
-                    base
-                } else {
-                    Type::Option(Box::new(base))
+            let ty = if name == "sendMediaGroup" && pname == "media" {
+                if ty.is_some() {
+                    return Err("sendMediaGroup.media is derived from IR, not an override".into());
                 }
-            });
+                album_parameter(&arg["type"], required)?
+            } else {
+                ty.unwrap_or_else(|| {
+                    let base = dom_base(&arg["type"]);
+                    if required {
+                        base
+                    } else {
+                        Type::Option(Box::new(base))
+                    }
+                })
+            };
             let descr = ov["sibling"]
                 .as_str()
                 .and_then(|sib| sibling_descr.get(sib))

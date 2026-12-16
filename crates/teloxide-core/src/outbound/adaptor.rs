@@ -2204,7 +2204,8 @@ mod tests {
     #[test]
     fn batch_payload_weights_scale_with_the_batch_length() {
         // send_media_group: одна единица на каждый media.
-        let media = InputMedia::Photo(InputMediaPhoto::new(InputFile::file_id("f1".into())));
+        let media =
+            InputMediaGroupItem::Photo(InputMediaPhoto::new(InputFile::file_id("f1".into())));
         let payload = SendMediaGroup::new(ChatId(1), std::iter::repeat_n(media, 3));
         assert_eq!(payload.outbound_hint().weight, NonZeroU32::new(3).unwrap());
 

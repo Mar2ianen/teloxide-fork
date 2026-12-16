@@ -198,8 +198,8 @@ mod tests {
         use crate::{
             payloads::*,
             types::{
-                ChatId, InputFile, InputMedia, InputMediaPhoto, InputPaidMedia,
-                InputPaidMediaPhoto, InputRichMessage, LabeledPrice, MessageId,
+                ChatId, InputFile, InputMediaPhoto, InputPaidMedia, InputPaidMediaPhoto,
+                InputRichMessage, LabeledPrice, MessageId,
             },
         };
 
@@ -298,8 +298,11 @@ mod tests {
             (
                 "SendMediaGroup",
                 serde_json::to_value(
-                    SendMediaGroup::new(chat(), [InputMedia::Photo(InputMediaPhoto::new(file()))])
-                        .direct_messages_topic_id(topic),
+                    SendMediaGroup::new(
+                        chat(),
+                        [crate::types::InputMediaGroupItem::Photo(InputMediaPhoto::new(file()))],
+                    )
+                    .direct_messages_topic_id(topic),
                 )
                 .unwrap(),
             ),

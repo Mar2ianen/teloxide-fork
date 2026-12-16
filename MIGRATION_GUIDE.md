@@ -1486,3 +1486,25 @@ Example fix:
 -let listener = polling_default(bot);
 +let listener = polling_default(bot).await;
 ```
+
+
+### BC-021-32: media groups use a restricted item type
+
+Use `InputMediaGroupItem` for photo, live photo, video, audio and document.
+Animations remain supported in `send_animation`, but Telegram does not accept
+them in `sendMediaGroup`.
+
+```rust,ignore
+// Before: a dynamic collection accepted all InputMedia variants.
+bot.send_media_group(chat, media).await?;
+
+// After: explicitly handle any unsupported album item before sending.
+let album = media.into_iter()
+    .map(InputMediaGroupItem::try_from)
+    .collect::<Result<Vec<_>, InputMedia>>()?;
+bot.send_media_group(chat, album).await?;
+```
+
+For a homogeneous collection, pass the concrete allowed type directly.
+Conversions preserve existing JSON and RON representation. The restriction
+is on item variants, not album size or audio/document mixing.

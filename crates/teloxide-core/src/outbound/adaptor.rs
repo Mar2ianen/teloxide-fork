@@ -2510,8 +2510,10 @@ mod tests {
         assert_eq!(hint.scope, OutboundScope::Global);
 
         // Обычный set_game_score адресует чат, в котором лежит сообщение.
-        let hint = SetGameScore::new(UserId(7), 10, 42, MessageId(1)).outbound_hint();
-        assert_eq!(hint.scope, OutboundScope::Chat(OutboundChatKey::id(42)));
+        for id in [42, -1_001_234_567_890, 5_000_000_000] {
+            let hint = SetGameScore::new(UserId(7), 10, ChatId(id), MessageId(1)).outbound_hint();
+            assert_eq!(hint.scope, OutboundScope::Chat(OutboundChatKey::id(id)));
+        }
 
         // get_game_high_scores: Common target → чат, Inline → global.
         let hint = GetGameHighScores::new(

@@ -49,10 +49,9 @@ pub(crate) fn target_message_scope(target: &TargetMessage) -> OutboundScope {
     }
 }
 
-/// Scope of `set_game_score.chat_id` (the schema models it as a plain
-/// `u32`).
-pub(crate) fn game_chat_id_scope(chat_id: u32) -> OutboundScope {
-    OutboundScope::Chat(OutboundChatKey::id(chat_id as i64))
+/// Scope of `set_game_score.chat_id`.
+pub(crate) fn game_chat_id_scope(chat_id: ChatId) -> OutboundScope {
+    chat_id_scope(chat_id)
 }
 
 /// Scope of `transfer_gift.new_owner_chat_id`.

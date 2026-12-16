@@ -64,6 +64,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `SetGameScore.chat_id` now uses signed `ChatId` instead of `u32`, preserving negative and wide chat identifiers. Score and inline behavior are unchanged (BC-021-09, #690).
+
 - [**BC**] `send_media_group` now takes `InputMediaGroupItem` rather than
   `InputMedia`, so animations cannot enter an album. Permitted media retain
   their wire representation. See BC-021-32 in `MIGRATION_GUIDE.md`.

@@ -1073,6 +1073,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn turso_reads_and_reopens_a_checkpointed_084_fixture() {
+        let path = temp_db_path("checkpointed-084");
+        // Test a scratch copy; opening a database can create sidecars or
+        // change its header, so never open the committed fixture directly.
+        std::fs::write(&path, include_bytes!("../tests/fixtures/turso-0.8.4.db")).unwrap();
+
+        let alpha = key("fixture-scope", "alpha");
+        let beta = key("fixture-scope", "beta");
+        for _ in 0..2 {
+            let storage = TursoKvStorage::open(&path).await.unwrap();
+            assert_eq!(
+                storage.get(&alpha).await.unwrap().as_deref(),
+                Some(b"hello-084".as_slice())
+            );
+            assert_eq!(
+                storage.get(&beta).await.unwrap().as_deref(),
+                Some(b"second-value-084".as_slice())
+            );
+            drop(storage);
+        }
+        cleanup(&path);
+    }
+
+    #[tokio::test]
     async fn turso_tx_commit_applies_and_rollback_discards() {
         use crate::v2::{Transaction, TransactionalStorage};
         let path = temp_db_path("tx-commit");

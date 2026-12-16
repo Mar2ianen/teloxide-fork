@@ -10,7 +10,7 @@ fn cbor_poll_and_update_round_trip_unknown_and_preserve_known_wire_strings() {
         let wire = json!({
             "id": "p",
             "question": "Question?",
-            "options": [],
+            "options": [{"text": "yes", "voter_count": 0, "persistent_id": "yes-1"}],
             "is_closed": false,
             "total_voter_count": 0,
             "is_anonymous": true,

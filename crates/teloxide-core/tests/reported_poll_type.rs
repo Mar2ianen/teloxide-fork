@@ -8,7 +8,7 @@ fn poll() -> Value {
     json!({
         "id": "p",
         "question": "Question?",
-        "options": [{"text": "yes", "voter_count": 0}],
+        "options": [{"text": "yes", "voter_count": 0, "persistent_id": "yes-1"}],
         "is_closed": false,
         "total_voter_count": 0,
         "is_anonymous": true,
@@ -41,7 +41,7 @@ fn incoming_poll_and_update_keep_tag_and_reject_malformed_fields() {
     assert!(serde_json::from_value::<Poll>(invalid_tag.clone()).is_err());
     let update: Update =
         serde_json::from_value(json!({"update_id": 41, "poll": invalid_tag})).unwrap();
-    assert!(!matches!(update.kind, UpdateKind::Poll(_)));
+    assert!(matches!(update.kind, UpdateKind::Error(_)));
 
     let mut invalid_quiz = poll();
     invalid_quiz["type"] = json!("quiz");

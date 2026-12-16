@@ -23,7 +23,11 @@ pub struct RefundedPayment {
     /// (2 for the majority of currencies).
     ///
     /// [`currencies.json`]: https://core.telegram.org/bots/payments/currencies.json
-    pub total_amount: u32,
+    ///
+    /// The nonnegative TDLib int53 wire range is validated on read and write.
+    #[serde(with = "super::payment_total_wire")]
+    #[cfg_attr(test, schemars(with = "u64", range(max = 9_007_199_254_740_991_u64)))]
+    pub total_amount: u64,
 
     /// Bot-specified invoice payload.
     pub invoice_payload: String,

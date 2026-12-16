@@ -483,6 +483,48 @@ use serde_with::with_prefix;
 // and ChatBoostSourceGiveaway
 with_prefix!(prefix_giveaway_message_id "giveaway_");
 
+/// Wire codec for nonnegative inbound invoice/payment totals in the TDLib int53
+/// range.
+mod payment_total_wire {
+    use serde::{de::Error as _, ser::Error as _, Deserialize, Deserializer, Serializer};
+
+    // This is the representation ceiling, not the limit for any particular
+    // currency.
+    const MAX: u64 = (1 << 53) - 1;
+
+    pub(super) fn serialize<S: Serializer>(value: &u64, serializer: S) -> Result<S::Ok, S::Error> {
+        if *value > MAX {
+            return Err(S::Error::custom("payment total exceeds the int53 wire range"));
+        }
+        serializer.serialize_u64(*value)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u64, D::Error> {
+        let value = u64::deserialize(deserializer)?;
+        if value > MAX {
+            return Err(D::Error::custom("payment total exceeds the int53 wire range"));
+        }
+        Ok(value)
+    }
+
+    #[test]
+    fn payment_total_schemas_declare_nonnegative_int53_bounds() {
+        use crate::types::{Invoice, PreCheckoutQuery, RefundedPayment, SuccessfulPayment};
+
+        for schema in [
+            schemars::schema_for!(Invoice),
+            schemars::schema_for!(PreCheckoutQuery),
+            schemars::schema_for!(RefundedPayment),
+            schemars::schema_for!(SuccessfulPayment),
+        ] {
+            let field = &schema.as_value()["properties"]["total_amount"];
+            assert_eq!(field["type"], "integer");
+            assert_eq!(field["minimum"].as_f64(), Some(0.0));
+            assert_eq!(field["maximum"].as_u64(), Some((1 << 53) - 1));
+        }
+    }
+}
+
 /// Converts an `i64` timestamp to a `choro::DateTime`, producing serde error
 /// for invalid timestamps
 pub(crate) fn serde_timestamp<E: serde::de::Error>(

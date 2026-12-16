@@ -156,7 +156,7 @@
       ],
       "compile_detection": "partial",
       "compile_detection_note": "Only explicit Rust API changes are compiler-detectable; wire/runtime behavior needs regressions.",
-      "migration": "Convert existing typed amounts with i64::from for confirmed widened fields; retain nonnegative validation for outgoing tips.",
+      "migration": "For the four inbound totals, convert old constructors with u64::from; the unsigned Rust representation plus a Serde limit preserves the nonnegative subset of TDLib int53. Outgoing tip signatures are unchanged pending separate review.",
       "constraints": "Inventory inbound/outbound independently; generated payload/Requester updates require separate approval.",
       "format_compatibility": {
         "json": "pending_verification",

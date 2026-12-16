@@ -67,7 +67,9 @@ CI has two distinct sources of evidence:
   spans, strictly nested styles/links, astral coordinates and escaped URL
   payloads. The 128 HTML cases and exact multiline controls remain, plus a
   separate HTML fenced-code check. These tests run Teloxide's actual Renderer
-  and assert exact visible text and semantic records.
+  and assert exact visible text and semantic records. A 54-case custom emoji matrix
+  compares ordinary BMP, astral and joined emoji in both formats with exact
+  text, UTF-16 ranges, and the custom emoji identifier.
 
 The broader structural generator, including synthetic `TextMention` users, is
 tested separately. MarkdownV2 italic/underline still produces
@@ -162,7 +164,7 @@ Reference revisions:
 |---|---|---|
 | #175 | Checked UTF-16 offsets/ranges versus TDLib substring/length; strict Rust-only rejection; release microbenchmark | measured runs, allocation counters, historical release baseline |
 | #176 | ChatId valid shared ranges, UserId URL parsed by LinkManager | message/thread links, sentinel/future-domain disposition |
-| #177 | date URL and actual Renderer date/emoji output parsed by TDLib | Markdown custom emoji after #154, TextMention, rich-text frontend, broader format grammar |
+| #177 | Renderer date, text mentions and custom emoji parsed by TDLib | rich-text frontend, broader format grammar |
 | #178 | actual pinned TBA Client.cpp command and entity conversion bodies | keyboard, permissions, media, multipart, full actor-dependent paths |
 | Transport | real pinned NetSim sidecar; actual teloxide Bot against a synthetic loopback HTTP fixture | seeded impairment profiles, repeated measurements, server-side delivery accounting, dispatcher cancellation |
 

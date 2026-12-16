@@ -745,6 +745,33 @@ fn tdlib_renderer_roundtrip_ids() {
 }
 
 #[test]
+fn tdlib_renderer_roundtrip_custom_emoji_in_context() {
+    // All placeholders are standard emoji. Include a BMP scalar, an astral
+    // scalar and a joined emoji; plain prefixes/suffixes also exercise the
+    // two markup escapings without changing the expected UTF-16 ranges.
+    let mut cases = 0;
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for prefix in ["Tea: ", "🦀[", "e\u{301} & "] {
+            for (emoji, emoji_len) in [("⚡", 1), ("🪐", 2), ("👩‍💻", 5)] {
+                for suffix in [" (today)", "] & tea", " 中"] {
+                    let text = format!("{prefix}{emoji}{suffix}");
+                    let offset = prefix.encode_utf16().count();
+                    let id = "5319016738882238329";
+                    let entity =
+                        MessageEntity::custom_emoji(CustomEmojiId(id.into()), offset, emoji_len);
+                    let row = format!("custom_emoji {offset} {emoji_len} {id}");
+                    assert_payload_rows(&mut batch, &text, &[entity], &[row.as_str()]);
+                    cases += 1;
+                }
+            }
+        }
+        batch.finish().unwrap();
+    }
+    assert_eq!(cases, 54);
+}
+
+#[test]
 fn tdlib_renderer_roundtrip_multiline() {
     // Astral scalar before and inside the entity, with an internal newline.
     let text = "🦀before\nbold🪐\ncontinuation\nend";

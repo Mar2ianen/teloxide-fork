@@ -925,6 +925,57 @@ mod tests {
 
     #[tokio::test]
     #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_suspended_operation_is_rejected_after_transaction_closes() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let url = test_url();
+        let initial = PostgresKvStorage::open(&url).await.unwrap();
+        initial.pool.close().await;
+        let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        let storage = PostgresKvStorage { pool };
+        let key = key(&format!("v2-tx-admission-{}", std::process::id()), "chat-1");
+        storage.put(key.clone(), b"base".to_vec()).await.unwrap();
+
+        for commit in [false, true] {
+            let tx = storage.begin().await.unwrap();
+            tx.put(key.clone(), b"owner".to_vec()).await.unwrap();
+
+            // Hold the admission gate outside the transaction owner. The
+            // operation has been polled, but has not started its SQL write.
+            let state = Arc::clone(&tx.state);
+            let held = state.native.lock().await;
+            let mut pending = tx.put(key.clone(), b"late".to_vec());
+            assert!(futures::poll!(&mut pending).is_pending());
+
+            let finish = if commit {
+                Some(tx.commit())
+            } else {
+                drop(tx);
+                None
+            };
+            drop(held);
+            drop(state);
+
+            // An already-polled waiter must not acquire access after owner
+            // drop or once a (still unpolled) commit has closed admission.
+            assert!(matches!(pending.await, Err(StorageError::Unsupported(_))));
+            if let Some(finish) = finish {
+                finish.await.unwrap();
+            }
+
+            let next = tokio::time::timeout(Duration::from_secs(3), storage.begin())
+                .await
+                .expect("the next transaction must recover the pool's only connection")
+                .unwrap();
+            let expected = if commit { b"owner".as_slice() } else { b"base".as_slice() };
+            assert_eq!(next.get(&key).await.unwrap().as_deref(), Some(expected));
+            next.rollback().await.unwrap();
+        }
+
+        storage.pool.close().await;
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
     async fn postgres_v2_contract() {
         let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
         let unique = format!("v2-contract-{}", std::process::id());

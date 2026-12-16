@@ -199,6 +199,16 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
                         &f.description,
                         &mut field,
                     )?;
+                    if object.name == "InlineQuery" && f.name == "query" {
+                        if let Some(max) = f
+                            .description
+                            .strip_prefix("Text of the query (up to ")
+                            .and_then(|s| s.strip_suffix(" characters)"))
+                            .and_then(|s| s.parse::<u64>().ok())
+                        {
+                            field["type"]["max_len"] = json!(max);
+                        }
+                    }
                     out.push(field);
                 }
                 ("fields", out, Vec::new())

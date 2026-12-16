@@ -48070,7 +48070,7 @@
           "type": {
             "default": null,
             "kind": "string",
-            "max_len": null,
+            "max_len": 256,
             "min_len": null,
             "one_of": [],
             "rules": []

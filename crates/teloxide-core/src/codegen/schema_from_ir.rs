@@ -74,6 +74,36 @@ fn album_parameter(ty: &Value, required: bool) -> Result<Type, String> {
     Err("sendMediaGroup.media no longer has the documented five-member album type".to_owned())
 }
 
+// Compatibility path for the in-crate oracle. As in the new backend,
+// these rules only select an idiomatic Rust name for an exact IR shape.
+fn rust_argument_binding(parameter: &str, ty: &Value, required: bool) -> Option<Type> {
+    let name = match (parameter, ty["kind"].as_str()) {
+        ("chat_id" | "from_chat_id", Some("or"))
+            if ty["items"].as_array().is_some_and(|members| {
+                members.len() == 2
+                    && members.iter().any(|member| member["kind"] == "integer")
+                    && members.iter().any(|member| member["kind"] == "string")
+            }) =>
+        {
+            "Recipient"
+        }
+        ("business_connection_id", Some("string")) => "BusinessConnectionId",
+        ("message_effect_id", Some("string")) => "EffectId",
+        (
+            "parse_mode"
+            | "custom_description_parse_mode"
+            | "description_parse_mode"
+            | "explanation_parse_mode"
+            | "question_parse_mode"
+            | "text_parse_mode",
+            Some("string"),
+        ) => "ParseMode",
+        _ => return None,
+    };
+    let bound = Type::RawTy(name.to_owned());
+    Some(if required { bound } else { Type::Option(Box::new(bound)) })
+}
+
 fn dom_base(ty: &Value) -> Type {
     match ty.get("kind").and_then(Value::as_str) {
         Some("integer") => Type::i64,
@@ -343,14 +373,16 @@ pub fn generate(ir: &Value, overrides: &Value) -> Result<Schema, String> {
                 }
                 album_parameter(&arg["type"], required)?
             } else {
-                ty.unwrap_or_else(|| {
-                    let base = dom_base(&arg["type"]);
-                    if required {
-                        base
-                    } else {
-                        Type::Option(Box::new(base))
-                    }
-                })
+                ty.or_else(|| rust_argument_binding(&pname, &arg["type"], required)).unwrap_or_else(
+                    || {
+                        let base = dom_base(&arg["type"]);
+                        if required {
+                            base
+                        } else {
+                            Type::Option(Box::new(base))
+                        }
+                    },
+                )
             };
             let descr = ov["sibling"]
                 .as_str()

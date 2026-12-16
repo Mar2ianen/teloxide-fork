@@ -43,3 +43,19 @@ staged diff relative to `crates/teloxide-core/src`, apply it and run the wire
 tests and CI; review removed generated files explicitly. The isolated method
 tool under `tools/tba-backend-parity` and the in-crate generator remain
 independent comparison and rollback paths.
+
+## Wire contract and Rust bindings
+
+The frozen Bot API IR is the source for wire alternatives and whether Telegram
+requires a field. Give a Rust name to a documented shape in the backend's
+typed binding rules rather than repeating the same name as per-method
+`param_ty` entries. The rules for `Recipient`, `BusinessConnectionId`,
+`EffectId`, and `ParseMode` check the IR shape and preserve requiredness.
+An explicit compatible override remains necessary when a method needs a
+different public Rust contract. For example, the chat-only side of a split
+chat/inline method requires its destination even though the unsplit HTTP
+argument is optional.
+
+Do not remove numeric bounds or infer protocol limits from a Rust type.
+Record intentional API differences explicitly and add an independent
+wire or compile test before changing a public signature.

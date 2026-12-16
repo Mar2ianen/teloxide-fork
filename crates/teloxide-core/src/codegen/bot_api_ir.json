@@ -43129,6 +43129,20 @@
       "docs_link": "https://core.telegram.org/bots/api#richtext",
       "elements": [
         {
+          "default": null,
+          "kind": "string",
+          "max_len": null,
+          "min_len": null,
+          "one_of": []
+        },
+        {
+          "items": {
+            "kind": "reference",
+            "name": "RichText"
+          },
+          "kind": "array"
+        },
+        {
           "kind": "reference",
           "name": "RichTextBold"
         },

@@ -17,8 +17,9 @@
 //!   dangling-transaction rollback hazard out of play: no operation here leaves
 //!   a transaction dangling on a pooled connection.
 //! - Multiprocess access is not claimed: default Turso rejects a second process
-//!   on the same file, and experimental multiprocess WAL is mutually exclusive
-//!   with MVCC (see `docs/storage-v2.md`).
+//!   on the same file, and experimental multiprocess WAL is mutually exclusive with
+//!   MVCC. See the [storage README](https://github.com/Mar2ianen/teloxide-fork/tree/next/crates/teloxide-storage)
+//!   for backend capabilities.
 
 use std::{
     future::Future,
@@ -1068,6 +1069,30 @@ mod tests {
         let k = key("dialogue", "chat-1");
         assert_eq!(reopened.get(&k).await.unwrap().as_deref(), Some(b"persisted".as_slice()));
         drop(reopened);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_reads_and_reopens_a_checkpointed_084_fixture() {
+        let path = temp_db_path("checkpointed-084");
+        // Test a scratch copy; opening a database can create sidecars or
+        // change its header, so never open the committed fixture directly.
+        std::fs::write(&path, include_bytes!("../tests/fixtures/turso-0.8.4.db")).unwrap();
+
+        let alpha = key("fixture-scope", "alpha");
+        let beta = key("fixture-scope", "beta");
+        for _ in 0..2 {
+            let storage = TursoKvStorage::open(&path).await.unwrap();
+            assert_eq!(
+                storage.get(&alpha).await.unwrap().as_deref(),
+                Some(b"hello-084".as_slice())
+            );
+            assert_eq!(
+                storage.get(&beta).await.unwrap().as_deref(),
+                Some(b"second-value-084".as_slice())
+            );
+            drop(storage);
+        }
         cleanup(&path);
     }
 

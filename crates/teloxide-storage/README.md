@@ -39,6 +39,18 @@ On a transaction conflict, restart the entire transaction. Do not retry
 just the failed statement. Persistent backends and serializers remain
 explicit choices; no portable consumer needs the native drivers by default.
 
+### Native transaction lifetime
+
+Call and await either commit or rollback to finish a transaction. Dropping
+an unfinished transaction closes it to new operations. Once any operation
+already in progress releases the connection, uncommitted work is rolled
+back. Operations that have not entered the transaction do not keep it alive
+and cannot run after it closes.
+
+Dropping a commit future after the database has received the commit is
+not proof that the commit was undone. If the outcome is uncertain, check
+the stored state before retrying work with external effects.
+
 ## Cloudflare Workers
 
 The primary Teloxide Wasm target is `wasm32-unknown-emscripten` with

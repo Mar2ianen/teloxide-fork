@@ -105,9 +105,6 @@ tokio = { version = "1.39.0", features = [
     "test-util",
 ] }
 cool_asserts = "2.0.3"
-# Check-only parity harness for the tba-schema teloxide backend
-# (tests/tba_backend_parity.rs): dev-only, never a runtime dependency.
-tba-schema = { git = "https://github.com/Telorite/tba-schema", rev = "45bc001184842c994c436b991281b36ef8f11514" }
 # Used to collect the actual reqwest multipart body in wire-format tests.
 http-body-util = "0.1"
 

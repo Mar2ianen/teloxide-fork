@@ -209,6 +209,21 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
                             field["type"]["max_len"] = json!(max);
                         }
                     }
+                    let open_domain = match (object.name.as_str(), f.name.as_str()) {
+                        ("VideoQuality", "codec") => f
+                            .description
+                            .starts_with("Codec that was used to encode the video, for example, “"),
+                        ("KeyboardButtonRequestManagedBot", "suggested_username") => {
+                            f.description.starts_with(
+                                "Optional. Suggested username for the bot. The username must end \
+                                 with “",
+                            )
+                        }
+                        _ => false,
+                    };
+                    if open_domain {
+                        field["type"]["one_of"] = json!([]);
+                    }
                     out.push(field);
                 }
                 ("fields", out, Vec::new())

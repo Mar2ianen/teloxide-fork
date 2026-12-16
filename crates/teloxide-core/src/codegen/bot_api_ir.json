@@ -25898,10 +25898,7 @@
             "kind": "string",
             "max_len": null,
             "min_len": null,
-            "one_of": [
-              "h265",
-              "av01"
-            ],
+            "one_of": [],
             "rules": []
           }
         },
@@ -31865,11 +31862,7 @@
             "kind": "string",
             "max_len": null,
             "min_len": null,
-            "one_of": [
-              "game",
-              "gay",
-              "bot"
-            ],
+            "one_of": [],
             "rules": []
           }
         }

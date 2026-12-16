@@ -17,8 +17,9 @@
 //!   dangling-transaction rollback hazard out of play: no operation here leaves
 //!   a transaction dangling on a pooled connection.
 //! - Multiprocess access is not claimed: default Turso rejects a second process
-//!   on the same file, and experimental multiprocess WAL is mutually exclusive
-//!   with MVCC (see `docs/storage-v2.md`).
+//!   on the same file, and experimental multiprocess WAL is mutually exclusive with
+//!   MVCC. See the [storage README](https://github.com/Mar2ianen/teloxide-fork/tree/next/crates/teloxide-storage)
+//!   for backend capabilities.
 
 use std::{
     future::Future,

@@ -55,19 +55,7 @@ pub(crate) fn now_unix_ms() -> i64 {
     feature = "redis-storage",
     feature = "turso-storage"
 ))]
-pub(crate) fn deadline_unix_ms(ttl: Duration) -> Result<i64, StorageError> {
-    deadline_unix_ms_at(now_unix_ms(), ttl)
-}
-
-#[cfg(any(
-    feature = "sqlite-storage-nativetls",
-    feature = "sqlite-storage-rustls",
-    feature = "postgres-storage-nativetls",
-    feature = "postgres-storage-rustls",
-    feature = "redis-storage",
-    feature = "turso-storage"
-))]
-fn deadline_unix_ms_at(now_ms: i64, ttl: Duration) -> Result<i64, StorageError> {
+pub(crate) fn deadline_unix_ms(now_ms: i64, ttl: Duration) -> Result<i64, StorageError> {
     // Storage only has millisecond resolution. Keep zero immediate, but
     // ensure a positive fractional millisecond advances the stored deadline.
     let ms = ttl.as_millis() + u128::from(!ttl.subsec_nanos().is_multiple_of(1_000_000));
@@ -94,11 +82,11 @@ fn persisted_lease_deadline_rounds_up_and_rejects_unrepresentable_values() {
         (Duration::from_millis(1), 1),
         (Duration::from_micros(1_001), 2),
     ] {
-        assert_eq!(deadline_unix_ms_at(42, ttl).unwrap(), 42 + rounded);
+        assert_eq!(deadline_unix_ms(42, ttl).unwrap(), 42 + rounded);
     }
-    assert!(matches!(deadline_unix_ms_at(0, Duration::MAX), Err(StorageError::Unsupported(_))));
+    assert!(matches!(deadline_unix_ms(0, Duration::MAX), Err(StorageError::Unsupported(_))));
     assert!(matches!(
-        deadline_unix_ms_at(i64::MAX, Duration::from_nanos(1)),
+        deadline_unix_ms(i64::MAX, Duration::from_nanos(1)),
         Err(StorageError::Unsupported(_))
     ));
 }

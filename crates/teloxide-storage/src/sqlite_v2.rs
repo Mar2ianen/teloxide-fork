@@ -25,9 +25,8 @@ use sqlx::{
 use crate::{
     sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
-        add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
-        InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
-        VersionedStorage,
+        deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
+        Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
     },
 };
 
@@ -350,7 +349,10 @@ impl LeaseStorage for SqliteKvStorage {
         let pool = self.pool.clone();
         Box::pin(async move {
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl)?;
+            let deadline = deadline_unix_ms(now, ttl)?;
+            let local_deadline = Instant::now()
+                .checked_add(ttl)
+                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -367,7 +369,7 @@ impl LeaseStorage for SqliteKvStorage {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing as u64, Instant::now() + ttl)
+                Lease::from_parts(key.clone(), fencing as u64, local_deadline)
             });
             Ok(lease)
         })
@@ -386,7 +388,7 @@ impl LeaseStorage for SqliteKvStorage {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl)?)
+            .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
@@ -791,7 +793,10 @@ impl LeaseStorage for SqliteTx {
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl)?;
+            let deadline = deadline_unix_ms(now, ttl)?;
+            let local_deadline = Instant::now()
+                .checked_add(ttl)
+                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -808,11 +813,7 @@ impl LeaseStorage for SqliteTx {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(
-                    key.clone(),
-                    fencing.max(0) as u64,
-                    add_duration(Instant::now(), ttl),
-                )
+                Lease::from_parts(key.clone(), fencing.max(0) as u64, local_deadline)
             });
             Ok(lease)
         })
@@ -833,7 +834,7 @@ impl LeaseStorage for SqliteTx {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl)?)
+            .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)

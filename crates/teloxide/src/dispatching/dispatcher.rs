@@ -17,10 +17,8 @@ use futures::{
     stream::FuturesUnordered,
     FutureExt as _, StreamExt as _,
 };
-use tokio::sync::mpsc::error::SendError;
 #[cfg(feature = "update-queue-limit")]
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
-use tokio_stream::wrappers::ReceiverStream;
 
 use std::{
     any::Any,
@@ -478,7 +476,12 @@ struct UpdateWithPermit {
     permit: Option<OwnedSemaphorePermit>,
 }
 
+type WorkerReceiver = Arc<tokio::sync::Mutex<tokio::sync::mpsc::Receiver<UpdateWithPermit>>>;
+
 struct Worker {
+    // The dispatcher retains the queued items when the task itself ends.
+    // Test factories may provide an externally controlled receiver instead.
+    rx: Option<WorkerReceiver>,
     tx: tokio::sync::mpsc::Sender<UpdateWithPermit>,
     handle: WorkerHandle,
     is_waiting: Arc<AtomicBool>,
@@ -774,13 +777,7 @@ where
         #[cfg(feature = "update-queue-limit")]
         let item = {
             let permit = match &self.update_limit {
-                Some(semaphore) => Some(
-                    semaphore
-                        .clone()
-                        .acquire_owned()
-                        .await
-                        .expect("the update limit semaphore is never closed"),
-                ),
+                Some(semaphore) => Some(self.acquire_update_permit(Arc::clone(semaphore)).await),
                 None => None,
             };
             UpdateWithPermit { update: upd, permit }
@@ -792,7 +789,7 @@ where
             Ok(()) => {}
             Err(boxed) => {
                 let (item, first_termination) = *boxed;
-                // The worker task died; the retry below spawns a fresh worker.
+                // The worker task died; the retry uses the registered successor.
                 match self.try_dispatch_update(key, item).await {
                     Ok(()) => {
                         // The fresh worker accepted the update; report the
@@ -834,47 +831,118 @@ where
     /// Sends an update to the worker responsible for `key`, spawning the worker
     /// on demand.
     ///
-    /// If the worker task died (its channel is closed), the update is returned
-    /// back along with the reason the task stopped, so that the caller can
-    /// spawn a fresh worker and retry the dispatch.
+    /// If the worker task died, its buffered queue is transferred to a
+    /// successor before the current update is returned along with the reason
+    /// the task stopped, so that the caller can retry the dispatch.
     async fn try_dispatch_update(
         &mut self,
         key: Option<Key>,
         item: UpdateWithPermit,
     ) -> Result<(), Box<(UpdateWithPermit, WorkerTermination)>> {
-        // A pending send can be cancelled. Keep ownership of the worker in
-        // the dispatcher until a closed channel is actually observed.
         let worker = match key.as_ref() {
             Some(key) => {
                 if !self.workers.contains_key(key) {
                     self.workers.insert(key.clone(), self.new_worker());
                 }
-                self.workers.get(key).expect("worker was inserted just above")
+                self.workers.get_mut(key).expect("worker was inserted just above")
             }
             None => {
                 if self.default_worker.is_none() {
                     self.default_worker = Some(self.new_default_worker());
                 }
-                self.default_worker.as_ref().expect("worker was inserted just above")
+                self.default_worker.as_mut().expect("worker was inserted just above")
             }
         };
 
-        match worker.tx.send(item).await {
-            Ok(()) => Ok(()),
-            Err(SendError(item)) => {
-                let worker = match key {
-                    Some(key) => self.workers.remove(&key).expect("worker is registered"),
-                    None => self.default_worker.take().expect("worker is registered"),
-                };
-                // The channel is closed, which means the worker task has
-                // terminated. Learn why it stopped so that the caller can
-                // spawn a fresh worker and retry the dispatch. The item's
-                // permit is kept for the retry, so the update stays counted
-                // against the global limit until it is delivered or reported
-                // undeliverable.
-                let termination = await_worker_termination(worker.handle).await;
-                Err(Box::new((item, termination)))
+        // Keep ownership in the registry while waiting. The receiver survives
+        // worker death, so channel capacity alone cannot signal termination.
+        let result = tokio::select! {
+            biased;
+            result = &mut worker.handle => result,
+            slot = worker.tx.reserve() => match slot {
+                Ok(slot) => {
+                    slot.send(item);
+                    return Ok(());
+                }
+                Err(_) => (&mut worker.handle).await,
+            },
+        };
+        let termination = worker_termination_from_result(result);
+        self.replace_terminated_worker(key, true);
+        Err(Box::new((item, termination)))
+    }
+
+    fn replace_terminated_worker(&mut self, key: Option<Key>, recover: bool) {
+        let dead = match key.as_ref() {
+            Some(key) => self.workers.remove(key).expect("worker is registered"),
+            None => self.default_worker.take().expect("worker is registered"),
+        };
+        if recover {
+            if let Some(rx) = dead.rx {
+                let (handle, is_waiting) = self.start_worker_for_queue(key.is_some(), rx.clone());
+                let worker = Worker { tx: dead.tx, rx: Some(rx), handle, is_waiting };
+                match key {
+                    Some(key) => {
+                        self.workers.insert(key, worker);
+                    }
+                    None => self.default_worker = Some(worker),
+                }
             }
+        }
+    }
+
+    fn start_worker_for_queue(
+        &self,
+        keyed: bool,
+        rx: WorkerReceiver,
+    ) -> (WorkerHandle, Arc<AtomicBool>) {
+        if keyed {
+            spawn_keyed_task(
+                self.worker_deps(),
+                Arc::clone(&self.current_number_of_active_workers),
+                Arc::clone(&self.max_number_of_active_workers),
+                rx,
+            )
+        } else {
+            spawn_default_task(self.worker_deps(), rx)
+        }
+    }
+
+    #[cfg(feature = "update-queue-limit")]
+    async fn acquire_update_permit(&mut self, semaphore: Arc<Semaphore>) -> OwnedSemaphorePermit {
+        let acquire = semaphore.acquire_owned();
+        tokio::pin!(acquire);
+        let mut recovered = std::collections::HashSet::new();
+        loop {
+            let finished = tokio::select! {
+                biased;
+                permit = &mut acquire => return permit.expect("the update limit semaphore is never closed"),
+                finished = future::poll_fn(|cx| {
+                    use std::{pin::Pin, task::Poll};
+                    for (key, worker) in &mut self.workers {
+                        if let Poll::Ready(result) = Pin::new(&mut worker.handle).poll(cx) {
+                            return Poll::Ready((Some(key.clone()), result));
+                        }
+                    }
+                    if let Some(worker) = &mut self.default_worker {
+                        if let Poll::Ready(result) = Pin::new(&mut worker.handle).poll(cx) {
+                            return Poll::Ready((None, result));
+                        }
+                    }
+                    Poll::Pending
+                }) => finished,
+            };
+            let (key, result) = finished;
+            // Another route can own all queued permits. Recover its receiver
+            // before waiting again, but do not spin on repeated task failure.
+            let recover = recovered.insert(key.clone());
+            self.replace_terminated_worker(key, recover);
+            let termination = worker_termination_from_result(result);
+            report_worker_error(
+                &self.worker_error_handler,
+                WorkerError::WorkerTerminated { termination },
+            )
+            .await;
         }
     }
 
@@ -976,24 +1044,38 @@ where
     /// Awaits the termination of all workers, logging abnormal terminations
     /// instead of panicking.
     async fn await_workers_shutdown(&mut self) {
-        let handles = self
+        let workers = self
             .workers
             .drain()
-            .map(|(_chat_id, worker)| worker.handle)
-            .chain(self.default_worker.take().map(|worker| worker.handle))
-            .collect::<FuturesUnordered<_>>();
-
-        handles
-            .for_each(|result| async {
-                match worker_termination_from_result(result) {
-                    WorkerTermination::Finished => {}
-                    termination => {
-                        log::error!(
-                            "A worker task ended abnormally during shutdown: {termination}"
-                        );
+            .map(|(_, worker)| (true, worker))
+            .chain(self.default_worker.take().map(|worker| (false, worker)))
+            .collect::<Vec<_>>();
+        let dispatcher = &*self;
+        workers
+            .into_iter()
+            .map(|(keyed, worker)| async move {
+                let Worker { tx, rx, handle, .. } = worker;
+                drop(tx);
+                let termination = worker_termination_from_result(handle.await);
+                if !matches!(termination, WorkerTermination::Finished) {
+                    log::error!("A worker task ended abnormally during shutdown: {termination}");
+                    if let Some(rx) = rx {
+                        let has_buffered_items = !rx.lock().await.is_empty();
+                        if has_buffered_items {
+                            let (handle, _) = dispatcher.start_worker_for_queue(keyed, rx);
+                            let termination = worker_termination_from_result(handle.await);
+                            if !matches!(termination, WorkerTermination::Finished) {
+                                log::error!(
+                                    "The worker draining the shutdown queue ended abnormally: \
+                                     {termination}"
+                                );
+                            }
+                        }
                     }
                 }
             })
+            .collect::<FuturesUnordered<_>>()
+            .for_each(|()| async {})
             .await;
     }
 
@@ -1128,14 +1210,35 @@ fn spawn_worker<Err>(
 where
     Err: Send + Sync + 'static,
 {
-    let (tx, mut rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
+    let (tx, rx) = tokio::sync::mpsc::channel(queue_size);
+    let rx = Arc::new(tokio::sync::Mutex::new(rx));
+    let (handle, is_waiting) = spawn_keyed_task(
+        deps,
+        current_number_of_active_workers,
+        max_number_of_active_workers,
+        rx.clone(),
+    );
+    Worker { tx, rx: Some(rx), handle, is_waiting }
+}
+
+fn spawn_keyed_task<Err>(
+    deps: WorkerDeps<Err>,
+    current_number_of_active_workers: Arc<AtomicU32>,
+    max_number_of_active_workers: Arc<AtomicU32>,
+    rx: WorkerReceiver,
+) -> (WorkerHandle, Arc<AtomicBool>)
+where
+    Err: Send + Sync + 'static,
+{
     let is_waiting = Arc::new(AtomicBool::new(true));
     let is_waiting_local = Arc::clone(&is_waiting);
 
     let deps = Arc::new(deps);
 
     let handle = spawn_task(async move {
-        while let Some(item) = rx.recv().await {
+        loop {
+            let item = rx.lock().await.recv().await;
+            let Some(item) = item else { break };
             is_waiting_local.store(false, Ordering::Relaxed);
             let _active_worker = ActiveWorkerGuard::new(
                 &current_number_of_active_workers,
@@ -1173,18 +1276,32 @@ where
         }
     });
 
-    Worker { tx, handle, is_waiting }
+    (handle, is_waiting)
 }
 
 fn spawn_default_worker<Err>(deps: WorkerDeps<Err>, queue_size: usize) -> Worker
 where
     Err: Send + Sync + 'static,
 {
-    let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(queue_size);
+    let (tx, rx) = tokio::sync::mpsc::channel(queue_size);
+    let rx = Arc::new(tokio::sync::Mutex::new(rx));
+    let (handle, is_waiting) = spawn_default_task(deps, rx.clone());
+    Worker { tx, rx: Some(rx), handle, is_waiting }
+}
 
+fn spawn_default_task<Err>(
+    deps: WorkerDeps<Err>,
+    rx: WorkerReceiver,
+) -> (WorkerHandle, Arc<AtomicBool>)
+where
+    Err: Send + Sync + 'static,
+{
     let deps = Arc::new(deps);
-
-    let handle = spawn_task(ReceiverStream::new(rx).for_each_concurrent(None, move |item| {
+    let stream = futures::stream::unfold(rx, |rx| async move {
+        let item = rx.lock().await.recv().await;
+        item.map(|item| (item, rx))
+    });
+    let handle = spawn_task(stream.for_each_concurrent(None, move |item| {
         let deps = Arc::clone(&deps);
         let handler = Arc::clone(&deps.handler);
         let default_handler = Arc::clone(&deps.default_handler);
@@ -1214,7 +1331,7 @@ where
         }
     }));
 
-    Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) }
+    (handle, Arc::new(AtomicBool::new(true)))
 }
 
 async fn handle_update<Err>(
@@ -1492,6 +1609,7 @@ fn join_idle_worker(
 }
 
 /// Awaits a terminated worker task and returns the reason it stopped.
+#[cfg(test)]
 async fn await_worker_termination(
     handle: impl Future<Output = Result<(), tokio::task::JoinError>>,
 ) -> WorkerTermination {
@@ -1588,6 +1706,7 @@ mod tests {
             let (tx, mut rx) = tokio::sync::mpsc::channel(1);
             let worker = Worker {
                 tx,
+                rx: None,
                 handle: tokio::spawn(std::future::pending()),
                 is_waiting: Arc::new(AtomicBool::new(false)),
             };
@@ -1621,6 +1740,109 @@ mod tests {
             assert_eq!(permits.available_permits(), 2);
             abort.abort();
         }
+    }
+
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    #[tokio::test]
+    async fn stopped_worker_drains_buffered_updates_on_retry_or_shutdown() {
+        for keyed in [false, true] {
+            for retry in [false, true] {
+                let seen = Arc::new(Mutex::new(Vec::new()));
+                let record = Arc::clone(&seen);
+                let handler = dptree::entry().endpoint(move |update: Update| {
+                    let record = Arc::clone(&record);
+                    async move {
+                        record.lock().unwrap().push(update.id);
+                        Ok::<(), Infallible>(())
+                    }
+                });
+                let mut dispatcher =
+                    Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
+                let key = if keyed { (dispatcher.distribution_f)(&update(1)) } else { None };
+                let (tx, rx) = tokio::sync::mpsc::channel(1);
+                let rx = Arc::new(tokio::sync::Mutex::new(rx));
+                let handle = spawn_task(std::future::pending());
+                let abort = handle.abort_handle();
+                let worker = Worker {
+                    tx,
+                    rx: Some(rx),
+                    handle,
+                    is_waiting: Arc::new(AtomicBool::new(false)),
+                };
+                match key.as_ref() {
+                    Some(key) => {
+                        dispatcher.workers.insert(key.clone(), worker);
+                    }
+                    None => dispatcher.default_worker = Some(worker),
+                }
+                let item = |id| UpdateWithPermit {
+                    update: update(id),
+                    #[cfg(feature = "update-queue-limit")]
+                    permit: None,
+                };
+                assert!(dispatcher.try_dispatch_update(key.clone(), item(1)).await.is_ok());
+
+                if retry {
+                    let (second, termination) = {
+                        let pending = dispatcher.try_dispatch_update(key.clone(), item(2));
+                        tokio::pin!(pending);
+                        assert!(futures::poll!(pending.as_mut()).is_pending());
+                        abort.abort();
+                        *tokio::time::timeout(Duration::from_secs(5), pending)
+                            .await
+                            .expect("stopped worker unblocks reserve")
+                            .expect_err("the current item is returned for retry")
+                    };
+                    assert!(matches!(termination, WorkerTermination::Cancelled));
+                    assert!(dispatcher.try_dispatch_update(key, second).await.is_ok());
+                } else {
+                    abort.abort();
+                }
+
+                tokio::time::timeout(Duration::from_secs(5), dispatcher.await_workers_shutdown())
+                    .await
+                    .expect("shutdown must drain the stopped worker's queue");
+                let expected =
+                    if retry { vec![UpdateId(1), UpdateId(2)] } else { vec![UpdateId(1)] };
+                assert_eq!(*seen.lock().unwrap(), expected);
+            }
+        }
+    }
+
+    #[cfg(all(
+        feature = "update-queue-limit",
+        not(all(target_os = "emscripten", feature = "workers"))
+    ))]
+    #[tokio::test]
+    async fn admission_recovers_a_stopped_queue_holding_the_only_permit() {
+        let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+        let mut dispatcher =
+            Dispatcher::builder(Bot::new("test"), handler).worker_queue_size(1).build();
+        let semaphore = Arc::new(Semaphore::new(1));
+        let (tx, rx) = tokio::sync::mpsc::channel(1);
+        assert!(tx
+            .try_send(UpdateWithPermit {
+                update: update(1),
+                permit: Some(Arc::clone(&semaphore).try_acquire_owned().unwrap()),
+            })
+            .is_ok());
+        let handle = spawn_task(std::future::pending());
+        handle.abort();
+        dispatcher.default_worker = Some(Worker {
+            tx,
+            rx: Some(Arc::new(tokio::sync::Mutex::new(rx))),
+            handle,
+            is_waiting: Arc::new(AtomicBool::new(false)),
+        });
+        let permit = tokio::time::timeout(
+            Duration::from_secs(5),
+            dispatcher.acquire_update_permit(Arc::clone(&semaphore)),
+        )
+        .await
+        .expect("admission recovers the queue before waiting for its permit");
+        drop(permit);
+        dispatcher.await_workers_shutdown().await;
+        assert_eq!(semaphore.available_permits(), 1);
     }
 
     #[cfg(feature = "ctrlc_handler")]
@@ -1950,9 +2172,10 @@ mod tests {
                 // No worker exits until both senders have been closed.
                 all_closed.wait().await;
             });
-            dispatcher
-                .workers
-                .insert(key, Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) });
+            dispatcher.workers.insert(
+                key,
+                Worker { tx, rx: None, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+            );
         }
         tokio::time::timeout(Duration::from_secs(2), dispatcher.remove_inactive_workers())
             .await
@@ -1975,9 +2198,10 @@ mod tests {
             receivers.push(rx);
             let handle = spawn_task(std::future::pending());
             aborted.push(handle.abort_handle());
-            dispatcher
-                .workers
-                .insert(key, Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(true)) });
+            dispatcher.workers.insert(
+                key,
+                Worker { tx, rx: None, handle, is_waiting: Arc::new(AtomicBool::new(true)) },
+            );
         }
         {
             let cleanup = dispatcher.remove_inactive_workers();
@@ -2259,7 +2483,7 @@ mod tests {
         let (tx, rx) = tokio::sync::mpsc::channel::<UpdateWithPermit>(1);
         drop(rx);
         let handle = spawn_task(async {});
-        Worker { tx, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
+        Worker { tx, rx: None, handle, is_waiting: Arc::new(AtomicBool::new(false)) }
     }
 
     /// Shared state of the gated handler used by the concurrency tests:
@@ -2510,9 +2734,8 @@ mod tests {
         wait_until(|| state.lock().expect("test mutex is not poisoned").started == 1).await;
         assert_eq!(semaphore.available_permits(), 0, "queued + running hold all permits");
 
-        // Cancelling the worker task mid-processing must release the running
-        // update's permit and drop the queued one with its own permit;
-        // otherwise the global limit would leak a slot per cancel.
+        // The task releases its running permit; the dispatcher still owns
+        // the queued update and its permit until it drains or drops the queue.
         worker.handle.abort();
 
         let error = tokio::time::timeout(Duration::from_secs(5), worker.handle)
@@ -2520,7 +2743,9 @@ mod tests {
             .expect("the aborted worker must terminate")
             .expect_err("the blocked worker cannot finish before cancellation");
         assert!(error.is_cancelled());
-        assert_eq!(semaphore.available_permits(), 2, "cancellation releases both permits");
+        assert_eq!(semaphore.available_permits(), 1, "the receiver retains its queued permit");
+        drop(worker.rx);
+        assert_eq!(semaphore.available_permits(), 2, "dropping the queue releases its permit");
     }
 
     #[cfg(feature = "update-queue-limit")]

@@ -42,9 +42,10 @@ explicit choices; no portable consumer needs the native drivers by default.
 ### Native transaction lifetime
 
 Call and await either commit or rollback to finish a transaction. Dropping
-an unfinished transaction releases its connection and rolls back
-uncommitted work. Pending operations that have not entered the transaction
-do not keep it alive and cannot run after it closes.
+an unfinished transaction closes it to new operations. Once any operation
+already in progress releases the connection, uncommitted work is rolled
+back. Operations that have not entered the transaction do not keep it alive
+and cannot run after it closes.
 
 Dropping a commit future after the database has received the commit is
 not proof that the commit was undone. If the outcome is uncertain, check

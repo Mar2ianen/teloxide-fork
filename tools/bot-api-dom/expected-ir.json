@@ -4475,7 +4475,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "ClientClampRange { min: 50, max: 600 }"
+            ]
           }
         },
         {
@@ -5070,8 +5072,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 25000,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -5611,7 +5613,9 @@
           "required": false,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 1500 }"
+            ]
           }
         },
         {
@@ -5645,8 +5649,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 360,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -5660,8 +5664,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100000,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -6773,8 +6777,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 2628000,
+            "min": 5,
             "one_of": [],
             "rules": []
           }
@@ -8897,8 +8901,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 99999,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -9018,8 +9022,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 99999,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -10206,8 +10210,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 20,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -12519,7 +12523,11 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "IntegerEqualsWhen { value: 1000, condition: IntegerFieldEquals { name: \"month_count\", value: 3 } }",
+              "IntegerEqualsWhen { value: 1500, condition: IntegerFieldEquals { name: \"month_count\", value: 6 } }",
+              "IntegerEqualsWhen { value: 2500, condition: IntegerFieldEquals { name: \"month_count\", value: 12 } }"
+            ]
           }
         },
         {
@@ -13306,8 +13314,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 10000,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -13453,8 +13461,8 @@
           "type": {
             "default": 100,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -13583,8 +13591,8 @@
           "type": {
             "default": 100,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -13747,8 +13755,8 @@
           "type": {
             "default": 100,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -15305,7 +15313,9 @@
           "required": false,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 1500 }"
+            ]
           }
         },
         {
@@ -15317,8 +15327,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 360,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -15332,8 +15342,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100000,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -15761,8 +15771,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 3600,
+            "min": 5,
             "one_of": [],
             "rules": []
           }
@@ -19215,7 +19225,8 @@
               2592000
             ],
             "rules": [
-              "RequiresStringFieldValue { name: \"currency\", value: \"XTR\" }"
+              "RequiresStringFieldValue { name: \"currency\", value: \"XTR\" }",
+              "RequiresSiblingSumAtMost { name: \"prices\", item_field: \"amount\", max: 10000 }"
             ]
           }
         },
@@ -26761,7 +26772,14 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "IntegerRangeWhen { min: 1, max: 6, condition: StringField { name: \"emoji\", value: \"🎲\" } }",
+              "IntegerRangeWhen { min: 1, max: 6, condition: StringField { name: \"emoji\", value: \"🎯\" } }",
+              "IntegerRangeWhen { min: 1, max: 6, condition: StringField { name: \"emoji\", value: \"🎳\" } }",
+              "IntegerRangeWhen { min: 1, max: 5, condition: StringField { name: \"emoji\", value: \"🏀\" } }",
+              "IntegerRangeWhen { min: 1, max: 5, condition: StringField { name: \"emoji\", value: \"⚽\" } }",
+              "IntegerRangeWhen { min: 1, max: 64, condition: StringField { name: \"emoji\", value: \"🎰\" } }"
+            ]
           }
         }
       ],
@@ -28071,7 +28089,9 @@
           "required": false,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 1500 }"
+            ]
           }
         },
         {
@@ -28098,8 +28118,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 360,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -28853,8 +28873,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 359,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -28996,8 +29016,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -29050,8 +29070,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -29140,8 +29160,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -31546,8 +31566,8 @@
           "type": {
             "default": 1,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 10,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -33289,8 +33309,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 99999,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -34816,8 +34836,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 31,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -34831,8 +34851,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 12,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -34963,8 +34983,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 10080,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -34978,8 +34998,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 11520,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -35159,7 +35179,9 @@
           "required": true,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 360 }"
+            ]
           }
         },
         {
@@ -38441,7 +38463,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: IntegerFieldAtMost { name: \"amount\", max: 0 } }"
+            ]
           }
         }
       ],
@@ -40839,7 +40863,9 @@
           "required": false,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 1500 }"
+            ]
           }
         }
       ],
@@ -42122,7 +42148,9 @@
           "required": false,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 60 }"
+            ]
           }
         },
         {
@@ -45097,8 +45125,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 6,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -46714,8 +46742,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 6,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -47440,8 +47468,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 24,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -47455,8 +47483,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 10000,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -47470,8 +47498,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 10000,
+            "min": 0,
             "one_of": [],
             "rules": []
           }
@@ -50054,7 +50082,9 @@
           "required": false,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 1500 }"
+            ]
           }
         },
         {
@@ -50083,8 +50113,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 360,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -50098,8 +50128,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100000,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -52111,7 +52141,9 @@
           "required": false,
           "type": {
             "kind": "float",
-            "rules": []
+            "rules": [
+              "FloatRange { min: 0, max: 1500 }"
+            ]
           }
         },
         {
@@ -52140,8 +52172,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 360,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -52155,8 +52187,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 100000,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -52793,7 +52825,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "ClientClampRange { min: 50, max: 600 }"
+            ]
           }
         },
         {
@@ -54235,7 +54269,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: RefundTransaction }"
+            ]
           }
         }
       ],
@@ -54760,8 +54796,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 999999999,
+            "min": 0,
             "one_of": [],
             "rules": []
           }

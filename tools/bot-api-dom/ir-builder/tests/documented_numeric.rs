@@ -74,7 +74,10 @@ fn frozen_numeric_contract_is_not_just_prose() {
     );
     assert_eq!(
         field(&ir, "createInvoiceLink", "subscription_period")["type"]["rules"],
-        json!(["RequiresStringFieldValue { name: \"currency\", value: \"XTR\" }",])
+        json!([
+            "RequiresStringFieldValue { name: \"currency\", value: \"XTR\" }",
+            "RequiresSiblingSumAtMost { name: \"prices\", item_field: \"amount\", max: 10000 }",
+        ])
     );
 }
 
@@ -111,4 +114,53 @@ fn changing_documented_clauses_invalidates_current_golden() {
         shapes(&mut expected);
         assert!(!tba_dom_ir::diff_against_golden(&candidate, &expected).is_empty(), "{before}");
     }
+}
+
+#[test]
+fn float_ranges_do_not_turn_fractional_fields_into_integer_fields() {
+    let html = frozen();
+    let ir = project(&html);
+    for (owner, name, max) in [
+        ("Location", "horizontal_accuracy", 1500),
+        ("InputMediaLocation", "horizontal_accuracy", 1500),
+        ("InlineQueryResultLocation", "horizontal_accuracy", 1500),
+        ("InputLocationMessageContent", "horizontal_accuracy", 1500),
+        ("sendLocation", "horizontal_accuracy", 1500),
+        ("editMessageLiveLocation", "horizontal_accuracy", 1500),
+        ("AreaPosition", "rotation_angle", 360),
+        ("InputStoryContentVideo", "duration", 60),
+    ] {
+        let field = field(&ir, owner, name);
+        assert_eq!(field["type"]["kind"], "float");
+        assert_eq!(field["type"]["rules"], json!([format!("FloatRange {{ min: 0, max: {max} }}")]));
+    }
+
+    let changed = html.replace("in meters; 0-1500", "in meters; 0-1499");
+    assert_ne!(changed, html);
+    let changed = project(&changed);
+    assert_eq!(
+        field(&changed, "sendLocation", "horizontal_accuracy")["type"]["rules"],
+        json!(["FloatRange { min: 0, max: 1499 }"])
+    );
+    assert_eq!(field(&ir, "sendLocation", "latitude")["type"]["rules"], json!([]));
+}
+
+#[test]
+fn application_clamps_and_conditional_number_domains_keep_their_scope() {
+    let ir = project(&frozen());
+    for name in ["sendWidget", "InputWidgetMessageContent"] {
+        let height = &field(&ir, name, "height")["type"];
+        assert!(height["min"].is_null() && height["max"].is_null());
+        assert_eq!(height["rules"], json!(["ClientClampRange { min: 50, max: 600 }"]));
+    }
+    let rules = &field(&ir, "Dice", "value")["type"]["rules"];
+    assert_eq!(rules.as_array().unwrap().len(), 6);
+    assert_eq!(rules[5], r#"IntegerRangeWhen { min: 1, max: 64, condition: StringField { name: "emoji", value: "🎰" } }"#);
+    let star_rules = &field(&ir, "StarAmount", "nanostar_amount")["type"]["rules"];
+    assert_eq!(star_rules, json!([r#"SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: IntegerFieldAtMost { name: "amount", max: 0 } }"#]));
+    let affiliate_rules = &field(&ir, "AffiliateInfo", "nanostar_amount")["type"]["rules"];
+    assert_eq!(affiliate_rules, json!(["SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: RefundTransaction }"]));
+    let premium_rules = &field(&ir, "giftPremiumSubscription", "star_count")["type"]["rules"];
+    assert_eq!(premium_rules.as_array().unwrap().len(), 3);
+    assert_eq!(premium_rules[2], r#"IntegerEqualsWhen { value: 2500, condition: IntegerFieldEquals { name: "month_count", value: 12 } }"#);
 }

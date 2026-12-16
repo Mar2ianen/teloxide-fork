@@ -14,6 +14,7 @@
 //! rules with their provenance, not silently promoted to requirements.
 
 pub mod mirror;
+mod reviewed_integer_ranges;
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -192,24 +193,29 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             ObjectData::Fields(fields) => {
                 let mut out = Vec::new();
                 for f in fields {
-                    out.push(
-                        field_ir(
-                            &f.name,
-                            &f.kind,
-                            f.required,
-                            &f.description,
-                            &f.description_md,
-                            &f.links,
-                        )
-                        .map_err(|mut d| {
-                            d.path = format!(
-                                "/objects/{}/{}",
-                                object.name,
-                                d.path.trim_start_matches('/')
-                            );
-                            d
-                        })?,
-                    );
+                    let mut field = field_ir(
+                        &f.name,
+                        &f.kind,
+                        f.required,
+                        &f.description,
+                        &f.description_md,
+                        &f.links,
+                    )
+                    .map_err(|mut d| {
+                        d.path = format!(
+                            "/objects/{}/{}",
+                            object.name,
+                            d.path.trim_start_matches('/')
+                        );
+                        d
+                    })?;
+                    reviewed_integer_ranges::apply_object(
+                        &object.name,
+                        &f.name,
+                        &f.description,
+                        &mut field,
+                    )?;
+                    out.push(field);
                 }
                 ("fields", out, Vec::new())
             }
@@ -243,20 +249,20 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
         };
         let mut arg_values = Vec::new();
         for arg in args {
-            arg_values.push(
-                field_ir(
-                    &arg.name,
-                    &arg.kind,
-                    arg.required,
-                    &arg.description,
-                    &arg.description_md,
-                    &arg.links,
-                )
-                .map_err(|mut d| {
-                    d.path = format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
-                    d
-                })?,
-            );
+            let mut field = field_ir(
+                &arg.name,
+                &arg.kind,
+                arg.required,
+                &arg.description,
+                &arg.description_md,
+                &arg.links,
+            )
+            .map_err(|mut d| {
+                d.path = format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
+                d
+            })?;
+            reviewed_integer_ranges::apply(&method.name, &arg.name, &arg.description, &mut field)?;
+            arg_values.push(field);
         }
         let return_type =
             type_ir(&method.return_type, &method.description, true).map_err(|mut d| {

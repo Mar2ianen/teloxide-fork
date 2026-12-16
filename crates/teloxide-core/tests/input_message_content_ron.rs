@@ -30,3 +30,37 @@ fn nested_ron_struct_decodes_in_both_type_orders() {
     ));
     assert_eq!(last, first);
 }
+
+#[test]
+fn repeated_ordinary_input_message_content_fields_are_rejected() {
+    let json = r#"{"message_text":"first","message_text":"second"}"#;
+    let ron = r#"(message_text:"first",message_text:"second")"#;
+    let json_error = serde_json::from_str::<InputMessageContent>(json).unwrap_err();
+    let ron_error = ron::from_str::<InputMessageContent>(ron).unwrap_err();
+    for error in [json_error.to_string(), ron_error.to_string()] {
+        assert!(error.contains("duplicate field `message_text`"), "{error}");
+    }
+}
+
+#[test]
+fn standalone_venue_preserves_all_place_metadata() {
+    use serde_json::json;
+    use teloxide_core::types::InputMessageContentVenue;
+
+    let expected = InputMessageContent::Venue(InputMessageContentVenue {
+        foursquare_id: Some("venue-1".into()),
+        foursquare_type: Some("food/icecream".into()),
+        google_place_id: Some("place-2".into()),
+        google_place_type: Some("ice_cream_shop".into()),
+        ..InputMessageContentVenue::new(1.25, -2.5, "T", "A")
+    });
+    let wire = json!({
+        "latitude": 1.25, "longitude": -2.5, "title": "T", "address": "A",
+        "foursquare_id": "venue-1", "foursquare_type": "food/icecream",
+        "google_place_id": "place-2", "google_place_type": "ice_cream_shop"
+    });
+    assert_eq!(serde_json::to_value(&expected).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<InputMessageContent>(wire).unwrap(), expected);
+    let ron = ron::to_string(&expected).unwrap();
+    assert_eq!(ron::from_str::<InputMessageContent>(&ron).unwrap(), expected);
+}

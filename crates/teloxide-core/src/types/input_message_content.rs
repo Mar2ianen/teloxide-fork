@@ -80,7 +80,17 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                     if key.as_str() != "rich_message" {
                         // The existing seven forms still use the same Value
                         // and legacy decoder; only Rich requires raw capture.
-                        fields.insert(key.into_owned(), map.next_value()?);
+                        match fields.entry(key.into_owned()) {
+                            serde_json::map::Entry::Vacant(slot) => {
+                                slot.insert(map.next_value()?);
+                            }
+                            serde_json::map::Entry::Occupied(slot) => {
+                                return Err(de::Error::custom(format_args!(
+                                    "duplicate field `{}`",
+                                    slot.key()
+                                )));
+                            }
+                        }
                         continue;
                     }
                     if rich.is_some() {

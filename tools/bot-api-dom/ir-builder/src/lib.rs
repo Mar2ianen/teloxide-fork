@@ -559,6 +559,33 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
     }
     if let Some(rules) = map.get("rules").and_then(Value::as_array) {
         for rule in rules.iter().filter_map(Value::as_str) {
+            let name = rule.split_ascii_whitespace().next();
+            let outer_bounds_ok = match name {
+                Some("ArrayLength") => rule
+                    .strip_prefix("ArrayLength { min: ")
+                    .and_then(|bounds| bounds.strip_suffix(" }"))
+                    .and_then(|bounds| bounds.split_once(", max: "))
+                    .and_then(|(min, max)| {
+                        Some((min.parse::<u64>().ok()?, max.parse::<u64>().ok()?))
+                    })
+                    .map(|(min, max)| min <= max),
+                Some("ArrayMaxLength") => rule
+                    .strip_prefix("ArrayMaxLength { max: ")
+                    .and_then(|max| max.strip_suffix(" }"))
+                    .and_then(|max| max.parse::<u64>().ok())
+                    .map(|_| true),
+                _ => None,
+            };
+            if matches!(name, Some("ArrayLength" | "ArrayMaxLength"))
+                && (outer_bounds_ok != Some(true)
+                    || map.get("kind").and_then(Value::as_str) != Some("array"))
+            {
+                errors.push(Diagnostic::new(
+                    "E_ARRAY_CARDINALITY",
+                    path,
+                    "an outer array rule requires an array and ordered nonnegative bounds",
+                ));
+            }
             if rule.starts_with("ArrayItemsMaxLength") {
                 let max = rule
                     .strip_prefix("ArrayItemsMaxLength { max: ")

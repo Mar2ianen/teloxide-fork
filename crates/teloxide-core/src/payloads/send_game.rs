@@ -3,7 +3,8 @@
 use serde::Serialize;
 
 use crate::types::{
-    BusinessConnectionId, ChatId, EffectId, Message, ReplyMarkup, ReplyParameters, ThreadId,
+    BusinessConnectionId, ChatId, EffectId, InlineKeyboardMarkup, Message, ReplyParameters,
+    ThreadId,
 };
 
 impl_payload! {
@@ -38,7 +39,7 @@ impl_payload! {
             /// A JSON-serialized object for an [inline keyboard]. If empty, one 'Play game_title' button will be shown. If not empty, the first button must launch the game.
             ///
             /// [inline keyboard]: /bots/features#inline-keyboards
-            pub reply_markup: ReplyMarkup [into],
+            pub reply_markup: InlineKeyboardMarkup,
         }
     }
 }

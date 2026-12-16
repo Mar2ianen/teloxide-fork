@@ -2,7 +2,7 @@
 
 use serde::Serialize;
 
-use crate::types::{BusinessConnectionId, Message, MessageId, Recipient, ReplyMarkup};
+use crate::types::{BusinessConnectionId, InlineKeyboardMarkup, Message, MessageId, Recipient};
 
 impl_payload! {
     /// Use this method to stop updating a live location message before live_period expires. On success, if the message is not an inline message, the edited [`Message`] is returned, otherwise True is returned.
@@ -26,7 +26,7 @@ impl_payload! {
             ///
             /// [custom reply keyboard]: https://core.telegram.org/bots#keyboards
             /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
-            pub reply_markup: ReplyMarkup [into],
+            pub reply_markup: InlineKeyboardMarkup,
         }
     }
 }

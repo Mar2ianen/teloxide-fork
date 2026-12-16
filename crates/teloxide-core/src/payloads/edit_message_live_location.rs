@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 
-use crate::types::{BusinessConnectionId, LivePeriod, Message, MessageId, Recipient, ReplyMarkup};
+use crate::types::{
+    BusinessConnectionId, InlineKeyboardMarkup, LivePeriod, Message, MessageId, Recipient,
+};
 
 impl_payload! {
     /// Use this method to edit live location messages. A location can be edited until its live_period expires or editing is explicitly disabled by a call to [`StopMessageLiveLocation`]. On success, if the edited message is not an inline message, the edited [`Message`] is returned, otherwise True is returned.
@@ -39,7 +41,7 @@ impl_payload! {
             ///
             /// [custom reply keyboard]: https://core.telegram.org/bots#keyboards
             /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
-            pub reply_markup: ReplyMarkup [into],
+            pub reply_markup: InlineKeyboardMarkup,
         }
     }
 }

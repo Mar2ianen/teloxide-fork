@@ -14,6 +14,7 @@
   "ver": "10.5"
  },
  "signed_game_score_chat_id": true,
+ "derive_inline_reply_markup": true,
  "destination_overrides": {
   "editMessageCaption": {
    "add": [],
@@ -633,11 +634,6 @@
     },
     "message_id": {
      "RawTy": "MessageId"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "tg_category": "Updating messages",
@@ -661,11 +657,6 @@
     },
     "proximity_alert_radius": {
      "Option": "u32"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "return_ty": {
@@ -1341,11 +1332,6 @@
    "param_ty": {
     "chat_id": {
      "RawTy": "ChatId"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "tg_category": "Available methods",
@@ -1437,11 +1423,6 @@
     "message_thread_id": {
      "Option": {
       "RawTy": "ThreadId"
-     }
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
      }
     }
    },
@@ -2171,11 +2152,6 @@
     },
     "message_id": {
      "RawTy": "MessageId"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "return_ty": {
@@ -2617,7 +2593,7 @@
      "name": "reply_markup",
      "ty": {
       "Option": {
-       "RawTy": "ReplyMarkup"
+       "RawTy": "InlineKeyboardMarkup"
       }
      }
     }
@@ -3193,7 +3169,7 @@
      "name": "reply_markup",
      "ty": {
       "Option": {
-       "RawTy": "ReplyMarkup"
+       "RawTy": "InlineKeyboardMarkup"
       }
      }
     }

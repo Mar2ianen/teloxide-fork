@@ -3,7 +3,8 @@
 use serde::Serialize;
 
 use crate::types::{
-    BusinessConnectionId, ChatId, EffectId, InputChecklist, Message, ReplyMarkup, ReplyParameters,
+    BusinessConnectionId, ChatId, EffectId, InlineKeyboardMarkup, InputChecklist, Message,
+    ReplyParameters,
 };
 
 impl_payload! {
@@ -32,7 +33,7 @@ impl_payload! {
             /// A JSON-serialized object for an [inline keyboard]
             ///
             /// [inline keyboard]: /bots/features#inline-keyboards
-            pub reply_markup: ReplyMarkup [into],
+            pub reply_markup: InlineKeyboardMarkup,
         }
     }
 }

@@ -9,6 +9,9 @@ pub enum FieldRule {
     RequiredWhen(Condition),
     ArrayLength { min: usize, max: usize },
     ArrayMaxLength { max: usize },
+    /// Each immediate item is itself an array with this upper bound.
+    /// This does not constrain the number of items in the outer array.
+    ArrayItemsMaxLength { max: usize },
     ArrayMaxLengthWhen { max: usize, condition: Condition },
     ArrayItemsGreaterThan { value: i64 },
     ArrayItemsAtMostField { name: &'static str },
@@ -143,6 +146,15 @@ pub fn field_rules(ty: &Type, description: &str) -> Vec<FieldRule> {
             rules.push(FieldRule::ArrayLength { min, max });
         }
         array_maximum_rules(&clauses, &mut rules);
+        if matches!(ty, Type::Array(items) if matches!(items.as_ref(), Type::Array(_))) {
+            if let Some(max) = clauses
+                .strip_prefix("requested profile pictures (in up to ")
+                .and_then(|clause| clause.strip_suffix(" sizes each)"))
+                .and_then(|value| value.parse().ok())
+            {
+                rules.push(FieldRule::ArrayItemsMaxLength { max });
+            }
+        }
     }
     if clauses.contains("must be specified in a strictly increasing order") {
         rules.push(FieldRule::StrictlyIncreasing);
@@ -367,6 +379,14 @@ fn reviewed_integer_relations(clauses: &str, rules: &mut Vec<FieldRule>) {
 /// Extract the ranges only from reviewed list-shape clauses. No assumption
 /// about element values or order is bundled with a cardinality rule.
 fn documented_array_length(clauses: &str) -> Option<(usize, usize)> {
+    if let Some(range) = clauses
+        .strip_prefix("the emoji; ")
+        .and_then(|clause| clause.strip_suffix(" regular or custom emoji"))
+    {
+        let (min, max) = range.split_once('-')?;
+        let (min, max) = (min.parse().ok()?, max.parse().ok()?);
+        return (min <= max).then_some((min, max));
+    }
     let (tail, allowed): (&str, &[&str]) =
         if let Some(tail) = clauses.trim_start_matches("optional. ").strip_prefix("list of ") {
             (tail, &[

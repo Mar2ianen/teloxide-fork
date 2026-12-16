@@ -753,6 +753,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn removed_local_upload_is_reported_as_not_found() {
+        use http_body_util::BodyExt as _;
+        use reqwest::multipart::Form;
+
+        let path =
+            std::env::temp_dir().join(format!("teloxide-upload-{}.bin", uuid::Uuid::new_v4()));
+        tokio::fs::write(&path, b"local data").await.unwrap();
+        let file = InputFile::file(&path);
+        tokio::fs::remove_file(path).await.unwrap();
+
+        let form = Form::new().part("document", file.into_part().unwrap().await);
+        let mut request = reqwest::Client::new()
+            .post("http://localhost.invalid")
+            .multipart(form)
+            .build()
+            .unwrap();
+        let err = request.body_mut().take().unwrap().collect().await.unwrap_err();
+        let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&err);
+        while let Some(error) = cause {
+            if let Some(io) = error.downcast_ref::<io::Error>() {
+                assert_eq!(io.kind(), io::ErrorKind::NotFound);
+                return;
+            }
+            cause = error.source();
+        }
+        panic!("missing local file was not reported as an I/O error: {err}");
+    }
+
+    #[tokio::test]
     async fn reader_parts_preserve_binary_bytes_in_reqwest() {
         use http_body_util::BodyExt as _;
         use reqwest::multipart::Form;

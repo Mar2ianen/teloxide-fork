@@ -190,6 +190,10 @@ pub struct ChatFullInfoPrivate {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub has_private_forwards: bool,
 
+    /// `true`, if messages from the chat can't be forwarded to other chats.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub has_protected_content: bool,
+
     /// `true`, if the privacy settings of the other party restrict sending
     /// voice and video note messages in the private chat.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -598,7 +602,7 @@ impl ChatFullInfo {
     pub fn has_protected_content(&self) -> bool {
         match &self.kind {
             ChatFullInfoKind::Public(this) => this.has_protected_content,
-            _ => false,
+            ChatFullInfoKind::Private(this) => this.has_protected_content,
         }
     }
 
@@ -694,6 +698,8 @@ mod serde_helper {
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         has_private_forwards: bool,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        has_protected_content: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         has_restricted_voice_and_video_messages: bool,
         personal_chat: Option<Box<Chat>>,
         rating: Option<UserRating>,
@@ -714,6 +720,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
@@ -731,6 +738,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
@@ -752,6 +760,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 birthdate,
@@ -770,6 +779,7 @@ mod serde_helper {
                 last_name,
                 bio,
                 has_private_forwards,
+                has_protected_content,
                 has_restricted_voice_and_video_messages,
                 personal_chat,
                 rating,
@@ -871,6 +881,7 @@ mod tests {
                 last_name: None,
                 bio: None,
                 has_private_forwards: false,
+                has_protected_content: false,
                 has_restricted_voice_and_video_messages: false,
                 personal_chat: None,
                 rating: None,
@@ -943,6 +954,7 @@ mod tests {
                 last_name: None,
                 bio: None,
                 has_private_forwards: false,
+                has_protected_content: false,
                 has_restricted_voice_and_video_messages: false,
                 personal_chat: None,
                 rating: None,

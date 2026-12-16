@@ -611,6 +611,9 @@
   },
   "editMessageCaption": {
    "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "message_id": {
      "RawTy": "MessageId"
     }
@@ -641,6 +644,9 @@
   },
   "editMessageLiveLocation": {
    "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "heading": {
      "Option": "u16"
     },
@@ -670,6 +676,9 @@
   },
   "editMessageMedia": {
    "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "message_id": {
      "RawTy": "MessageId"
     }
@@ -683,6 +692,9 @@
   },
   "editMessageReplyMarkup": {
    "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "message_id": {
      "RawTy": "MessageId"
     }
@@ -699,6 +711,9 @@
     "rich_message"
    ],
    "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "message_id": {
      "RawTy": "MessageId"
     },
@@ -714,6 +729,9 @@
   },
   "editMessageWidgetData": {
    "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "message_id": {
      "RawTy": "MessageId"
     }
@@ -2145,6 +2163,9 @@
   },
   "stopMessageLiveLocation": {
    "param_ty": {
+    "chat_id": {
+     "RawTy": "Recipient"
+    },
     "message_id": {
      "RawTy": "MessageId"
     },

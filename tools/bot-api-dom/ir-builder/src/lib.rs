@@ -557,6 +557,26 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
             }
         }
     }
+    if let Some(rules) = map.get("rules").and_then(Value::as_array) {
+        for rule in rules.iter().filter_map(Value::as_str) {
+            if rule.starts_with("ArrayItemsMaxLength") {
+                let max = rule
+                    .strip_prefix("ArrayItemsMaxLength { max: ")
+                    .and_then(|max| max.strip_suffix(" }"))
+                    .and_then(|max| max.parse::<usize>().ok());
+                if max.is_none()
+                    || map.get("kind").and_then(Value::as_str) != Some("array")
+                    || ty["items"]["kind"].as_str() != Some("array")
+                {
+                    errors.push(Diagnostic::new(
+                        "E_ARRAY_ITEMS_MAX_LENGTH",
+                        path,
+                        "ArrayItemsMaxLength requires a nonnegative bound and an array of arrays",
+                    ));
+                }
+            }
+        }
+    }
     for key in ["items"] {
         match map.get(key) {
             Some(Value::Array(items)) => {

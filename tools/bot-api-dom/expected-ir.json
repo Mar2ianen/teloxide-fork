@@ -31121,7 +31121,9 @@
               "kind": "array"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayItemsMaxLength { max: 4 }"
+            ]
           }
         }
       ],
@@ -35690,7 +35692,9 @@
               "name": "EmojiType"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 0, max: 6 }"
+            ]
           }
         },
         {

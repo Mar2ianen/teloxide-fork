@@ -183,3 +183,53 @@ fn invoice_tip_documentation_covers_all_three_shapes() {
         );
     }
 }
+
+#[test]
+fn response_cardinalities_distinguish_emoji_count_and_per_photo_sizes() {
+    fn check(ir: &Value, emoji_min: u32, emoji_max: u32, sizes_max: u32) {
+        let emojis = field(ir, "objects", "fields", "ChatShareThemeEmoji", "emojis");
+        assert_eq!(emojis["required"], true);
+        assert_eq!(emojis["type"]["items"], json!({"kind":"reference","name":"EmojiType"}));
+        assert_eq!(
+            emojis["type"]["rules"],
+            json!([format!("ArrayLength {{ min: {emoji_min}, max: {emoji_max} }}")])
+        );
+        let photos = field(ir, "objects", "fields", "UserProfilePhotos", "photos");
+        assert_eq!(photos["required"], true);
+        assert_eq!(
+            photos["type"]["items"],
+            json!({"kind":"array","items":{"kind":"reference","name":"PhotoSize"}})
+        );
+        assert_eq!(
+            photos["type"]["rules"],
+            json!([format!("ArrayItemsMaxLength {{ max: {sizes_max} }}")])
+        );
+    }
+
+    let html = frozen();
+    let ir = tba_dom_ir::ir_from_html(&html).unwrap();
+    check(&ir, 0, 6, 4);
+    let modified = html
+        .replace("0-6 regular or custom emoji", "1-5 regular or custom emoji")
+        .replace("up to 4 sizes each", "up to 3 sizes each");
+    assert_ne!(modified, html);
+    check(&tba_dom_ir::ir_from_html_unchecked(&modified).unwrap(), 1, 5, 3);
+
+    for fault in [json!({"kind":"reference","name":"PhotoSize"}), json!({"kind":"integer"})] {
+        let mut bad = ir.clone();
+        let photos = bad["objects"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|o| o["name"] == "UserProfilePhotos")
+            .unwrap()["fields"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|f| f["name"] == "photos")
+            .unwrap();
+        photos["type"]["items"] = fault;
+        let (errors, _) = tba_dom_ir::validate_ir(&bad);
+        assert!(errors.iter().any(|e| e.code == "E_ARRAY_ITEMS_MAX_LENGTH"), "{errors:?}");
+    }
+}

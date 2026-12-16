@@ -233,3 +233,33 @@ fn response_cardinalities_distinguish_emoji_count_and_per_photo_sizes() {
         assert!(errors.iter().any(|e| e.code == "E_ARRAY_ITEMS_MAX_LENGTH"), "{errors:?}");
     }
 }
+
+#[test]
+fn rejects_malformed_outer_array_bounds() {
+    let ir = tba_dom_ir::ir_from_html(&frozen()).unwrap();
+    for (rule, wrong_type) in [
+        ("ArrayLength { min: 7, max: 6 }", false),
+        ("ArrayLength { min: -1, max: 6 }", false),
+        ("ArrayMaxLength { max: nope }", false),
+        ("ArrayMaxLength { max: 6 }", true),
+    ] {
+        let mut bad = ir.clone();
+        let emojis = bad["objects"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|obj| obj["name"] == "ChatShareThemeEmoji")
+            .unwrap()["fields"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|field| field["name"] == "emojis")
+            .unwrap();
+        if wrong_type {
+            emojis["type"] = json!({"kind": "string"});
+        }
+        emojis["type"]["rules"] = json!([rule]);
+        let (errors, _) = tba_dom_ir::validate_ir(&bad);
+        assert!(errors.iter().any(|e| e.code == "E_ARRAY_CARDINALITY"), "{rule}: {errors:?}");
+    }
+}

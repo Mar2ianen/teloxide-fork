@@ -509,7 +509,7 @@ impl VisitParseModes for SendMediaGroup {
     fn visit_parse_modes(&mut self, mut visitor: impl FnMut(&mut Option<ParseMode>)) {
         self.media
             .iter_mut()
-            .for_each(|media| visit_parse_modes_in_input_media(media, &mut visitor))
+            .for_each(|media| visit_parse_modes_in_media_group_item(media, &mut visitor))
     }
 }
 
@@ -645,6 +645,23 @@ fn visit_parse_modes_in_input_media(
         Photo(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
         Video(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
         Animation(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
+        Audio(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
+        Document(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
+        LivePhoto(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
+    };
+
+    visit_if_default_needed(mode, has_explicit_entities, visitor);
+}
+
+fn visit_parse_modes_in_media_group_item(
+    media: &mut InputMediaGroupItem,
+    visitor: &mut impl FnMut(&mut Option<ParseMode>),
+) {
+    use InputMediaGroupItem::*;
+
+    let (mode, has_explicit_entities) = match media {
+        Photo(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
+        Video(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
         Audio(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
         Document(m) => (&mut m.parse_mode, m.caption_entities.is_some()),
         LivePhoto(m) => (&mut m.parse_mode, m.caption_entities.is_some()),

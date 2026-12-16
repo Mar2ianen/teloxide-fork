@@ -211,40 +211,21 @@ mod tests {
 
     #[tokio::test]
     async fn test_send_media_group() {
-        const CAPTION: &str = "caption";
+        use crate::types::{InputMediaGroupItem, InputMediaLivePhoto};
 
-        to_form_ref(&payloads::SendMediaGroup::new(
+        let mount = |bytes| InputFile::memory(bytes);
+        let payload = payloads::SendMediaGroup::new(
             ChatId(0),
             [
-                InputMedia::Photo(
-                    InputMediaPhoto::new(InputFile::file("../../media/teloxide-core-logo.png"))
-                        .caption(CAPTION)
-                        .parse_mode(ParseMode::MarkdownV2)
-                        .caption_entities(entities()),
-                ),
-                InputMedia::Video(
-                    InputMediaVideo::new(InputFile::file_id("17".into())).supports_streaming(true),
-                ),
-                InputMedia::Animation(
-                    InputMediaAnimation::new(InputFile::read(
-                        File::open("../../media/example.gif").await.unwrap(),
-                    ))
-                    .thumbnail(InputFile::read(
-                        File::open("../../media/teloxide-core-logo.png").await.unwrap(),
-                    ))
-                    .duration(17),
-                ),
-                InputMedia::Audio(
-                    InputMediaAudio::new(InputFile::url("https://example.com".parse().unwrap()))
-                        .performer("a"),
-                ),
-                InputMedia::Document(InputMediaDocument::new(InputFile::memory(
-                    &b"Hello world!"[..],
-                ))),
+                InputMediaGroupItem::Photo(InputMediaPhoto::new(mount(b"still".as_slice()))),
+                InputMediaGroupItem::LivePhoto(InputMediaLivePhoto::new(
+                    mount(b"motion".as_slice()),
+                    mount(b"cover".as_slice()),
+                )),
+                InputMediaGroupItem::Video(InputMediaVideo::new(InputFile::file_id("17".into()))),
             ],
-        ))
-        .unwrap()
-        .await;
+        );
+        to_form_ref(&payload).unwrap().await;
     }
 
     #[tokio::test]

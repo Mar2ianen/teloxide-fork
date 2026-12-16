@@ -298,8 +298,11 @@ mod tests {
             (
                 "SendMediaGroup",
                 serde_json::to_value(
-                    SendMediaGroup::new(chat(), [InputMedia::Photo(InputMediaPhoto::new(file()))])
-                        .direct_messages_topic_id(topic),
+                    SendMediaGroup::new(
+                        chat(),
+                        [crate::types::InputMediaGroupItem::Photo(InputMediaPhoto::new(file()))],
+                    )
+                    .direct_messages_topic_id(topic),
                 )
                 .unwrap(),
             ),

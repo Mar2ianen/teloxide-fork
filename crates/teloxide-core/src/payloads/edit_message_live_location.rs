@@ -37,10 +37,9 @@ impl_payload! {
             pub heading: u16,
             /// For live locations, a maximum distance for proximity alerts about approaching another chat member, in meters. Must be between 1 and 100000 if specified.
             pub proximity_alert_radius: u32,
-            /// Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.
+            /// A JSON-serialized object for a new [inline keyboard]
             ///
-            /// [custom reply keyboard]: https://core.telegram.org/bots#keyboards
-            /// [inline keyboard]: https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating
+            /// [inline keyboard]: /bots/features#inline-keyboards
             pub reply_markup: InlineKeyboardMarkup,
         }
     }

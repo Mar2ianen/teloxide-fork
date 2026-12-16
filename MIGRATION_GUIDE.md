@@ -1523,3 +1523,15 @@ let request: JsonRequest<EditEphemeralMessageMedia> =
 let request: MultipartRequest<EditEphemeralMessageMedia> =
     bot.edit_ephemeral_message_media(chat, receiver, ephemeral_id, media);
 ```
+
+### Inline-only reply markup (BC-021-34)
+
+The `reply_markup` setters of `send_checklist`, `edit_message_checklist`,
+`send_game`, `edit_message_live_location`, `stop_message_live_location`, and the
+two inline live-location variants accept `InlineKeyboardMarkup`, matching
+the [Bot API](https://core.telegram.org/bots/api#editmessagelivelocation).
+Pass the keyboard directly rather than wrapping it in
+`ReplyMarkup::InlineKeyboard`. Match explicitly if you previously held an
+arbitrary `ReplyMarkup`; do not reinterpret a reply keyboard or keyboard
+removal as an inline keyboard. The JSON for an inline keyboard is unchanged.
+Methods such as `send_message` still accept the full `ReplyMarkup` union.

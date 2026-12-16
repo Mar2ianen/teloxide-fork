@@ -1324,6 +1324,45 @@
       }
     },
     {
+      "id": "BC-021-34",
+      "pull_requests": [],
+      "affected_api": "Reply markup on SendChecklist, EditMessageChecklist, SendGame, EditMessageLiveLocation, StopMessageLiveLocation and both inline live-location payloads",
+      "old_contract": "Option<ReplyMarkup>",
+      "new_contract": "Option<InlineKeyboardMarkup>",
+      "reason": "The Bot API requires InlineKeyboardMarkup at these endpoints. The prior Rust signatures admitted unrelated reply controls.",
+      "categories": [
+        "source"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "The old union and non-inline controls fail with E0308; a concrete inline keyboard compiles.",
+      "migration": "Pass InlineKeyboardMarkup directly, or explicitly match ReplyMarkup::InlineKeyboard. Leave broad reply controls on methods such as send_message.",
+      "constraints": "Unchanged encoding for valid inline keyboards. This change does not add endpoint-specific button validation.",
+      "format_compatibility": {
+        "json": "The same inline keyboard object is serialized at all seven endpoints.",
+        "ron": "not audited",
+        "cbor": "not audited",
+        "persistence": "not audited"
+      },
+      "integration_status": "pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/types/reply_markup.rs: ReplyMarkup::kb_remove is rejected by StopMessageLiveLocation"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/types/reply_markup.rs: InlineKeyboardMarkup is accepted by StopMessageLiveLocation"
+        ],
+        "behavioral": [
+          "send_message_still_accepts_reply_keyboard_removal"
+        ],
+        "wire": [
+          "inline_only_methods_serialize_the_same_inline_keyboard"
+        ],
+        "formal": []
+      }
+    },
+    {
       "id": "BC-021-L01",
       "pull_requests": [
         691

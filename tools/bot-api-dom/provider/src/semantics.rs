@@ -375,6 +375,7 @@ fn documented_array_length(clauses: &str) -> Option<(usize, usize)> {
                 "tasks in the checklist",
                 "emoji associated with the sticker",
                 "search keywords for the sticker with total length",
+                "search keywords for the sticker with a total length",
                 "buttons to send",
             ])
         } else if let Some(tail) = clauses.strip_prefix(
@@ -389,6 +390,7 @@ fn documented_array_length(clauses: &str) -> Option<(usize, usize)> {
                 "initial stickers to be added to the sticker set",
                 "emoji associated with the sticker",
                 "search keywords for the sticker with total length",
+                "search keywords for the sticker with a total length",
                 "answer options",
                 "two-letter iso 3166-1 alpha-2 country codes indicating the countries",
             ])

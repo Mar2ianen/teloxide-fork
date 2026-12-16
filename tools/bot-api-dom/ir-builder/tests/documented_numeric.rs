@@ -188,3 +188,32 @@ fn relative_dates_and_cross_field_rules_are_not_absolute_integer_limits() {
         r#"PositiveUniqueIn { collection: "checklist.tasks" }"#,
     ]));
 }
+
+#[test]
+fn observed_editorial_changes_leave_contract_types_and_rules_in_place() {
+    let html = frozen();
+    let mut revised = html.clone();
+    for (from, to) in [
+        ("direction in which user is moving", "direction in which the user is moving"),
+        ("sticker with total length", "sticker with a total length"),
+        ("strictly increased order", "strictly increasing order"),
+        ("price must no exceed", "price must not exceed"),
+        ("between 300 second and", "between 300 seconds and"),
+    ] {
+        assert!(revised.contains(from), "{from}");
+        revised = revised.replace(from, to);
+    }
+    let old = project(&html);
+    let new = project(&revised);
+    for (owner, name) in [
+        ("Location", "heading"),
+        ("setStickerKeywords", "keywords"),
+        ("InputSticker", "keywords"),
+        ("InputInvoiceMessageContent", "suggested_tip_amounts"),
+        ("createInvoiceLink", "suggested_tip_amounts"),
+        ("createInvoiceLink", "subscription_period"),
+        ("SuggestedPostParameters", "send_date"),
+    ] {
+        assert_eq!(field(&old, owner, name)["type"], field(&new, owner, name)["type"]);
+    }
+}

@@ -233,6 +233,15 @@ fn apply_shape(
     };
     let (min, max) = description
         .strip_prefix(prefix)
+        .or_else(|| {
+            if (section, owner, name) == ("objects", "Location", "heading") {
+                description.strip_prefix(
+                    "Optional. The direction in which the user is moving, in degrees; ",
+                )
+            } else {
+                None
+            }
+        })
         .and_then(|s| s.strip_suffix(suffix))
         .and_then(|s| form.bounds(s))
         .ok_or_else(|| err("reviewed scalar range clause changed; re-audit the documentation"))?;

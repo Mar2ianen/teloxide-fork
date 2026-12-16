@@ -42,4 +42,4 @@ HTML-video conditional in both the frozen and current prose, and to extract
 reviewed numeric domains and list constraints without changing Rust types. The provider
 README also records the documented-contract policy. These changes do not
 replace the frozen HTML or alter its recorded hash. The current provider tree,
-including its README, is `a8eea476bf881b05b8622df64bbc9d633abf86d2`.
+including its README, is `c1130d672d1d04501766a4a4f2462014f12bc685`.

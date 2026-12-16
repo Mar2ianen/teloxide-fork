@@ -90,3 +90,21 @@ fn universal_defaults_allow_unrelated_prose_before_or_after() {
         );
     }
 }
+
+#[test]
+fn ir_boolean_defaults_must_be_boolean() {
+    let doc = doc_with_field("Boolean", "Optional. Returns a flag.");
+    let mut ir = ir_from_html_unchecked(&doc).unwrap();
+    let idx =
+        ir["objects"].as_array().unwrap().iter().position(|o| o["name"] == "BotFullInfo").unwrap();
+    for default in [json!("false"), json!(0), json!([]), json!(false), json!(true), Value::Null] {
+        let acceptable = default.is_boolean() || default.is_null();
+        ir["objects"][idx]["fields"][0]["type"]["default"] = default;
+        let (errors, _) = tba_dom_ir::validate_ir(&ir);
+        assert_eq!(
+            errors.iter().any(|e| e.code == "E_BOOL_DEFAULT_VALUE"),
+            !acceptable,
+            "{errors:?}"
+        );
+    }
+}

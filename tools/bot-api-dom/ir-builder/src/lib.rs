@@ -434,6 +434,13 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
     let has_const = map.get("const").is_some_and(|v| !v.is_null());
     let has_default = map.get("default").is_some_and(|v| !v.is_null());
     if map.get("kind").and_then(Value::as_str) == Some("bool") {
+        if has_default && !map["default"].is_boolean() {
+            errors.push(Diagnostic::new(
+                "E_BOOL_DEFAULT_VALUE",
+                path,
+                "bool default must be true or false",
+            ));
+        }
         if has_const && has_default {
             errors.push(Diagnostic::new(
                 "E_BOOL_AMBIGUOUS",

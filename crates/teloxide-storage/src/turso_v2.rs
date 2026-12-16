@@ -983,6 +983,8 @@ mod tests {
 
     #[tokio::test]
     async fn invalid_persisted_value_is_not_absent_on_any_read_path() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
         for mvcc in [false, true] {
             let path = temp_db_path("value-kind");
             let storage = TursoKvStorage::open_inner(&path, mvcc).await.unwrap();

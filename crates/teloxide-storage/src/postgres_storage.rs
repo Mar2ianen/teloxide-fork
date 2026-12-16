@@ -219,10 +219,9 @@ mod tests {
             "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_json".to_owned()
         });
         let admin = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
-        let schema = format!("legacy_open_{}", std::process::id());
-        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&admin).await.unwrap();
+        sqlx::query("CREATE SCHEMA teloxide_legacy_open_test").execute(&admin).await.unwrap();
         let sep = if url.contains('?') { '&' } else { '?' };
-        let scoped = format!("{url}{sep}options=-csearch_path%3D{schema}");
+        let scoped = format!("{url}{sep}options=-csearch_path%3Dteloxide_legacy_open_test");
         let mut results =
             futures::future::join_all((0..8).map(|_| PostgresStorage::open(&scoped, 1, Json)))
                 .await;
@@ -239,7 +238,7 @@ mod tests {
         use futures::FutureExt as _;
         let outcome = std::panic::AssertUnwindSafe(check).catch_unwind().await;
         drop(results);
-        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&admin).await.unwrap();
+        sqlx::query("DROP SCHEMA teloxide_legacy_open_test CASCADE").execute(&admin).await.unwrap();
         if let Err(panic) = outcome {
             std::panic::resume_unwind(panic);
         }

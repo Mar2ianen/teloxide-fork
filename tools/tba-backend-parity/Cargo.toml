@@ -8,4 +8,4 @@ rust-version = "1.94"
 publish = false
 
 [dependencies]
-tba-schema = { git = "https://github.com/Telorite/tba-schema", rev = "3179db543d0ceafa1d6c687b619a6e9a19760166" }
+tba-schema = { git = "https://github.com/Telorite/tba-schema", rev = "7bb3a93dcea76af3a98de7c533321f06c72d3664" }

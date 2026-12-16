@@ -11,6 +11,36 @@ use crate::{
 /// A ready-to-send Telegram request whose payload is sent using
 /// [multipart/form-data].
 ///
+/// For example, an ephemeral media edit can attach a new file:
+///
+/// ```
+/// use teloxide_core::{
+///     payloads::EditEphemeralMessageMedia,
+///     requests::{MultipartRequest, Requester},
+///     types::{ChatId, InputMedia, UserId},
+///     Bot,
+/// };
+///
+/// fn edit(bot: &Bot, media: InputMedia) -> MultipartRequest<EditEphemeralMessageMedia> {
+///     bot.edit_ephemeral_message_media(ChatId(-100), UserId(7), 42, media)
+/// }
+/// ```
+///
+/// Explicitly using the old JSON request type is a type mismatch:
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::{
+///     payloads::EditEphemeralMessageMedia,
+///     requests::{JsonRequest, Requester},
+///     types::{ChatId, InputMedia, UserId},
+///     Bot,
+/// };
+///
+/// fn edit(bot: &Bot, media: InputMedia) -> JsonRequest<EditEphemeralMessageMedia> {
+///     bot.edit_ephemeral_message_media(ChatId(-100), UserId(7), 42, media)
+/// }
+/// ```
+///
 /// [multipart/form-data]: https://core.telegram.org/bots/api#making-requests
 #[must_use = "Requests are lazy and do nothing unless sent"]
 #[derive(Clone)]

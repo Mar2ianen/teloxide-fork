@@ -6,6 +6,27 @@ use crate::types::{
     KeyboardRemove,
 };
 
+/// Reply controls for methods that support both inline and non-inline
+/// keyboards.
+///
+/// Methods such as `stopMessageLiveLocation` take `InlineKeyboardMarkup`
+/// directly:
+///
+/// ```
+/// use teloxide_core::{
+///     payloads::{StopMessageLiveLocation, StopMessageLiveLocationSetters},
+///     types::{ChatId, InlineKeyboardMarkup, MessageId},
+/// };
+/// let request = StopMessageLiveLocation::new(ChatId(1), MessageId(2))
+///     .reply_markup(InlineKeyboardMarkup::default());
+/// ```
+///
+/// ```compile_fail,E0308
+/// use teloxide_core::{payloads::{StopMessageLiveLocation, StopMessageLiveLocationSetters},
+///     types::{ChatId, MessageId, ReplyMarkup}};
+/// let request = StopMessageLiveLocation::new(ChatId(1), MessageId(2))
+///     .reply_markup(ReplyMarkup::kb_remove());
+/// ```
 #[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize, From)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 #[serde(untagged)]

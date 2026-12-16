@@ -14,6 +14,8 @@
   "ver": "10.5"
  },
  "signed_game_score_chat_id": true,
+ "derive_inline_reply_markup": true,
+ "complete_documented_literals": true,
  "destination_overrides": {
   "editMessageCaption": {
    "add": [],
@@ -633,11 +635,6 @@
     },
     "message_id": {
      "RawTy": "MessageId"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "tg_category": "Updating messages",
@@ -661,11 +658,6 @@
     },
     "proximity_alert_radius": {
      "Option": "u32"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "return_ty": {
@@ -1341,11 +1333,6 @@
    "param_ty": {
     "chat_id": {
      "RawTy": "ChatId"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "tg_category": "Available methods",
@@ -1437,11 +1424,6 @@
     "message_thread_id": {
      "Option": {
       "RawTy": "ThreadId"
-     }
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
      }
     }
    },
@@ -2171,11 +2153,6 @@
     },
     "message_id": {
      "RawTy": "MessageId"
-    },
-    "reply_markup": {
-     "Option": {
-      "RawTy": "ReplyMarkup"
-     }
     }
    },
    "return_ty": {
@@ -2608,16 +2585,15 @@
     },
     {
      "descr": {
-      "md": "Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.",
-      "md_links": {
-       "custom reply keyboard": "https://core.telegram.org/bots#keyboards",
-       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      "md": "A JSON-serialized object for a new [inline keyboard]",
+       "md_links": {
+        "inline keyboard": "/bots/features#inline-keyboards"
       }
      },
      "name": "reply_markup",
      "ty": {
       "Option": {
-       "RawTy": "ReplyMarkup"
+       "RawTy": "InlineKeyboardMarkup"
       }
      }
     }
@@ -3184,16 +3160,15 @@
     },
     {
      "descr": {
-      "md": "Additional interface options. A JSON-serialized object for an [inline keyboard], [custom reply keyboard], instructions to remove a reply keyboard or to force a reply from the user. Not supported for messages sent on behalf of a business account.",
-      "md_links": {
-       "custom reply keyboard": "https://core.telegram.org/bots#keyboards",
-       "inline keyboard": "https://core.telegram.org/bots#inline-keyboards-and-on-the-fly-updating"
+      "md": "A JSON-serialized object for a new [inline keyboard]",
+       "md_links": {
+        "inline keyboard": "/bots/features#inline-keyboards"
       }
      },
      "name": "reply_markup",
      "ty": {
       "Option": {
-       "RawTy": "ReplyMarkup"
+       "RawTy": "InlineKeyboardMarkup"
       }
      }
     }

@@ -216,6 +216,22 @@ pub enum Type {
     Object(String),
 }
 
+/// Preserve complete documented sets when the ordinary sentence parser
+/// sees only literal numbers. Anchor on the full relevant prose clause.
+fn exact_integer_choices(description: &str) -> Option<Vec<i64>> {
+    if description.contains(
+        "Must be one of 1, 10, 100, or 1000. Pass 0 to stop receiving chosen inline results.",
+    ) {
+        Some(vec![0, 1, 10, 100, 1000])
+    } else if description
+        .ends_with("in seconds; must be one of 6 * 3600, 12 * 3600, 86400, or 2 * 86400")
+    {
+        Some(vec![6 * 3600, 12 * 3600, 86400, 2 * 86400])
+    } else {
+        None
+    }
+}
+
 impl Type {
     // this function parses types from `Type` column in docs
     fn new(s: &str) -> Self {
@@ -329,7 +345,7 @@ impl Type {
                 max: type_max,
                 one_of: type_one_of,
             } => {
-                let one_of = if let Some(one_of) = one_of {
+                let parsed_one_of = if let Some(one_of) = one_of {
                     one_of
                         .into_iter()
                         .map(|x| x.parse::<i64>())
@@ -338,6 +354,8 @@ impl Type {
                     type_one_of
                 };
 
+                let one_of =
+                    exact_integer_choices(&description.plain_text()).unwrap_or(parsed_one_of);
                 Type::Integer {
                     default: default
                         .as_deref()

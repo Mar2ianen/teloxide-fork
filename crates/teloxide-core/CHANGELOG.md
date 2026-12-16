@@ -136,6 +136,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- [**BC**] `Bot::edit_ephemeral_message_media` returns a `MultipartRequest` so new files are uploaded with their media reference. Explicit request type annotations must be updated (BC-021-33).
+
+
 - [**BC**] Convert `UserId` to `ChatId` and `Recipient` with `TryFrom`;
   out-of-range values no longer wrap onto unrelated chats or scheduler scopes.
 

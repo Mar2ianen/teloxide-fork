@@ -10,6 +10,9 @@ still reports 196 pre-existing discrepancies against the same frozen HTML;
 those are teloxide-mirror debt, listed in
 `docs/bot-api-10.5/legacy-object-field-debt.json`, not parser findings.
 
+See [what counts as a Bot API contract](provider/README.md#what-counts-as-a-bot-api-contract)
+for the distinction between documented IR and observed server compatibility.
+
 ## Components
 
 - `provider/` — pinned snapshot of the first-party Rust DOM provider

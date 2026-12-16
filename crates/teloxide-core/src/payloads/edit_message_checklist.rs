@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 
-use crate::types::{BusinessConnectionId, ChatId, InputChecklist, Message, MessageId, ReplyMarkup};
+use crate::types::{
+    BusinessConnectionId, ChatId, InlineKeyboardMarkup, InputChecklist, Message, MessageId,
+};
 
 impl_payload! {
     /// Use this method to edit a checklist on behalf of a connected business account. On success, the edited [`Message`] is returned.
@@ -25,7 +27,7 @@ impl_payload! {
             /// A JSON-serialized object for the new [inline keyboard] for the message
             ///
             /// [inline keyboard]: /bots/features#inline-keyboards
-            pub reply_markup: ReplyMarkup [into],
+            pub reply_markup: InlineKeyboardMarkup,
         }
     }
 }

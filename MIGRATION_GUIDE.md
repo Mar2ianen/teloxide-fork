@@ -1508,3 +1508,30 @@ bot.send_media_group(chat, album).await?;
 For a homogeneous collection, pass the concrete allowed type directly.
 Conversions preserve existing JSON and RON representation. The restriction
 is on item variants, not album size or audio/document mixing.
+
+### BC-021-33: ephemeral media edits upload files
+
+`Bot::edit_ephemeral_message_media` now returns
+`MultipartRequest<EditEphemeralMessageMedia>`, so a new media file is sent
+with its `attach://` reference. Calls with inferred types do not change.
+
+```rust,ignore
+// Before: explicit annotations used JsonRequest (no file part).
+let request: JsonRequest<EditEphemeralMessageMedia> =
+    bot.edit_ephemeral_message_media(chat, receiver, ephemeral_id, media);
+// After: use MultipartRequest or let Rust infer the type.
+let request: MultipartRequest<EditEphemeralMessageMedia> =
+    bot.edit_ephemeral_message_media(chat, receiver, ephemeral_id, media);
+```
+
+### Inline-only reply markup (BC-021-34)
+
+The `reply_markup` setters of `send_checklist`, `edit_message_checklist`,
+`send_game`, `edit_message_live_location`, `stop_message_live_location`, and the
+two inline live-location variants accept `InlineKeyboardMarkup`, matching
+the [Bot API](https://core.telegram.org/bots/api#editmessagelivelocation).
+Pass the keyboard directly rather than wrapping it in
+`ReplyMarkup::InlineKeyboard`. Match explicitly if you previously held an
+arbitrary `ReplyMarkup`; do not reinterpret a reply keyboard or keyboard
+removal as an inline keyboard. The JSON for an inline keyboard is unchanged.
+Methods such as `send_message` still accept the full `ReplyMarkup` union.

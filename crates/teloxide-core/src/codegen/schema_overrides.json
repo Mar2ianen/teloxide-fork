@@ -13,6 +13,7 @@
   "date": "November 22, 2026",
   "ver": "10.5"
  },
+ "signed_game_score_chat_id": true,
  "destination_overrides": {
   "editMessageCaption": {
    "add": [],

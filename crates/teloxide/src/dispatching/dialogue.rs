@@ -145,14 +145,14 @@ fn behaviour_on_error(var: Option<&str>) -> BehaviourOnError {
     match var {
         Some("default") => BehaviourOnError::Default,
         None | Some("panic") => BehaviourOnError::LogAndSkip,
-        Some(invalid) => {
+        Some(_) => {
             // A misspelled value must not panic the dispatcher on a
             // storage error path: warn and fall back to the unset
             // (log-and-skip) behavior, which also preserves possibly
             // undecodable stored rows untouched.
             log::warn!(
-                "Unrecognized `TELOXIDE_DIALOGUE_BEHAVIOUR` value {invalid:?}; falling back to \
-                 the default log-and-skip behavior (expected `default` or `panic`, or unset)"
+                "Unrecognized `TELOXIDE_DIALOGUE_BEHAVIOUR` value; falling back to the default \
+                 log-and-skip behavior (expected `default` or `panic`, or unset)"
             );
             BehaviourOnError::LogAndSkip
         }

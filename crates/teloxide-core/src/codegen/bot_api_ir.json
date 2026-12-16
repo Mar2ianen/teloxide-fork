@@ -11556,6 +11556,7 @@
             "max": null,
             "min": null,
             "one_of": [
+              0,
               1,
               10,
               100,
@@ -14075,7 +14076,10 @@
             "max": null,
             "min": null,
             "one_of": [
-              86400
+              21600,
+              43200,
+              86400,
+              172800
             ],
             "rules": []
           }
@@ -14243,7 +14247,10 @@
             "max": null,
             "min": null,
             "one_of": [
-              86400
+              21600,
+              43200,
+              86400,
+              172800
             ],
             "rules": []
           }
@@ -49217,7 +49224,9 @@
           "type": {
             "kind": "reference",
             "name": "InputMessageContent",
-            "rules": []
+            "rules": [
+              "RequiredWhen(HtmlInlineVideoResult)"
+            ]
           }
         }
       ],

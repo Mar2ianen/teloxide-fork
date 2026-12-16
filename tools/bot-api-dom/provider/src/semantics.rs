@@ -78,9 +78,11 @@ pub fn field_rules(ty: &Type, description: &str) -> Vec<FieldRule> {
             Condition::DestinationIsDirectMessagesChat,
         ));
     }
-    if clauses
-        .contains("required if inlinequeryresultvideo is used to send an html page as a result")
-    {
+    if ["html page", "html-page"].iter().any(|spelling| {
+        clauses.contains(&format!(
+            "required if inlinequeryresultvideo is used to send an {spelling} as a result"
+        ))
+    }) {
         rules.push(FieldRule::RequiredWhen(Condition::HtmlInlineVideoResult));
     }
     if clauses.contains("must contain exactly one item for payments in telegram stars") {

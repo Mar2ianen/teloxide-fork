@@ -2002,7 +2002,9 @@
   },
   "setGameScore": {
    "param_ty": {
-    "chat_id": "u32",
+    "chat_id": {
+     "RawTy": "ChatId"
+    },
     "message_id": {
      "RawTy": "MessageId"
     },

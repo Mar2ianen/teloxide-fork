@@ -7,6 +7,11 @@ pub enum FieldRule {
     RequiredUnlessEphemeralReply,
     MultipartReference,
     RequiredWhen(Condition),
+    ArrayLength { min: usize, max: usize },
+    ArrayMaxLength { max: usize },
+    ArrayMaxLengthWhen { max: usize, condition: Condition },
+    ArrayItemsGreaterThan { value: i64 },
+    ArrayItemsAtMostField { name: &'static str },
     ArrayLengthWhen { len: usize, condition: Condition },
     StrictlyIncreasing,
     /// Closed interval for a Float wire value. The documented endpoints
@@ -14,6 +19,11 @@ pub enum FieldRule {
     FloatRange { min: i64, max: i64 },
     /// The client clamps the input; this is not a request-validation range.
     ClientClampRange { min: i64, max: i64 },
+    NonZero,
+    NonNegative,
+    PositiveUniqueIn { collection: &'static str },
+    RequiresAbsentField { name: &'static str },
+    FutureUnixTimestamp { min_seconds_ahead: i64, max_seconds_ahead: i64 },
     IntegerEqualsWhen { value: i64, condition: Condition },
     SignedIntegerRange { min: i64, max: i64, negative_only_when: Condition },
     IntegerRangeWhen {
@@ -128,12 +138,19 @@ pub fn field_rules(ty: &Type, description: &str) -> Vec<FieldRule> {
             condition: Condition::PaymentInTelegramStars,
         });
     }
+    if matches!(ty, Type::Array(_)) {
+        if let Some((min, max)) = documented_array_length(&clauses) {
+            rules.push(FieldRule::ArrayLength { min, max });
+        }
+        array_maximum_rules(&clauses, &mut rules);
+    }
     if clauses.contains("must be specified in a strictly increasing order") {
         rules.push(FieldRule::StrictlyIncreasing);
     }
     if matches!(ty, Type::Integer { .. }) {
         numeric_field_rules(&clauses, &mut rules);
         contextual_integer_rules(&clauses, &mut rules);
+        reviewed_integer_relations(&clauses, &mut rules);
     }
     if matches!(ty, Type::Float) {
         if let Some((min, max)) = documented_float_range(&clauses) {
@@ -299,6 +316,142 @@ fn contextual_integer_rules(clauses: &str, rules: &mut Vec<FieldRule>) {
                     condition: Condition::IntegerFieldEquals { name: "month_count", value: months },
                 });
             }
+        }
+    }
+}
+
+fn reviewed_integer_relations(clauses: &str, rules: &mut Vec<FieldRule>) {
+    if clauses.starts_with("unique identifier of the message draft; must be non-zero.") {
+        rules.push(FieldRule::NonZero);
+    }
+    if clauses.trim_end_matches('.') == "new score, must be non-negative" {
+        rules.push(FieldRule::NonNegative);
+    }
+    if clauses.starts_with("unique identifier of the task; must be positive and unique among all task identifiers currently present in the checklist") {
+        rules.push(FieldRule::PositiveUniqueIn { collection: "checklist.tasks" });
+    }
+    if clauses.starts_with("amount of time in seconds the poll will be active after creation, ")
+        && clauses.ends_with("can't be used together with close_date.")
+    {
+        rules.push(FieldRule::RequiresAbsentField { name: "close_date" });
+    }
+    let offsets = || {
+        let (min, max) = if let Some(clause) = clauses.strip_prefix(
+            "point in time (unix timestamp) when the poll will be automatically closed. must be at least ",
+        ) {
+            let (limits, _) = clause.split_once(" seconds in the future.")?;
+            limits.split_once(" and no more than ")?
+        } else {
+            let clause = clauses.strip_prefix("optional. proposed send date of the post. if specified, then the date must be between ")?;
+            let (min, clause) = clause.split_once(" second")?;
+            let clause = clause.strip_prefix("s ").or_else(|| clause.strip_prefix(' '))?;
+            let clause = clause.strip_prefix("and ")?;
+            let (max, rest) = clause.split_once(" seconds (")?;
+            if !rest.contains(") in the future.") {
+                return None;
+            }
+            (min, max)
+        };
+        let (min_seconds_ahead, max_seconds_ahead) = (min.parse().ok()?, max.parse().ok()?);
+        (0 <= min_seconds_ahead && min_seconds_ahead <= max_seconds_ahead)
+            .then_some(FieldRule::FutureUnixTimestamp { min_seconds_ahead, max_seconds_ahead })
+    };
+    if let Some(rule) = offsets() {
+        rules.push(rule);
+        if clauses.ends_with("can't be used together with open_period.") {
+            rules.push(FieldRule::RequiresAbsentField { name: "open_period" });
+        }
+    }
+}
+
+/// Extract the ranges only from reviewed list-shape clauses. No assumption
+/// about element values or order is bundled with a cardinality rule.
+fn documented_array_length(clauses: &str) -> Option<(usize, usize)> {
+    let (tail, allowed): (&str, &[&str]) =
+        if let Some(tail) = clauses.trim_start_matches("optional. ").strip_prefix("list of ") {
+            (tail, &[
+                "additional colors used in light themes; rgb format",
+                "additional colors used in dark themes; rgb format",
+                "tasks in the checklist",
+                "emoji associated with the sticker",
+                "search keywords for the sticker with total length",
+                "buttons to send",
+            ])
+        } else if let Some(tail) = clauses.strip_prefix(
+            "a json-serialized array describing messages to be sent, must include ",
+        ) {
+            (tail, &["items"])
+        } else {
+            (clauses.strip_prefix("a json-serialized list of ")?, &[
+                "identifiers of messages in the chat from_chat_id to forward.",
+                "identifiers of messages in the chat from_chat_id to copy.",
+                "identifiers of messages to delete.",
+                "initial stickers to be added to the sticker set",
+                "emoji associated with the sticker",
+                "search keywords for the sticker with total length",
+                "answer options",
+                "two-letter iso 3166-1 alpha-2 country codes indicating the countries",
+            ])
+        };
+    let (range, suffix) = tail.split_once(' ')?;
+    if !allowed.iter().any(|phrase| suffix.starts_with(phrase)) {
+        return None;
+    }
+    let (min, max) = range.split_once('-')?;
+    let (min, max) = (min.parse().ok()?, max.parse().ok()?);
+    (min <= max).then_some((min, max))
+}
+
+fn array_maximum_rules(clauses: &str, rules: &mut Vec<FieldRule>) {
+    fn limit(clause: &str, prefix: &str, suffix: &str) -> Option<usize> {
+        let (number, after) = clause.strip_prefix(prefix)?.split_once(' ')?;
+        (after == suffix || after.starts_with(&format!("{suffix}.")))
+            .then(|| number.parse().ok())
+            .flatten()
+    }
+
+    for (prefix, suffix) in [
+        ("a json-serialized array describing the media to be sent; up to ", "items"),
+        ("list of up to ", "winners of the giveaway"),
+        ("a json-serialized list of bot commands to be set as the list of the bot's commands. at most ", "commands can be specified"),
+        ("a json-serialized list of custom emoji identifiers. at most ", "custom emoji identifiers can be specified"),
+    ] {
+        if let Some(max) = limit(clauses, prefix, suffix) {
+            rules.push(FieldRule::ArrayMaxLength { max });
+        }
+    }
+
+    if let Some(max) = limit(
+        clauses,
+        "a json-serialized list of up to ",
+        "identifiers of users who will have access to the bot in addition to its owner",
+    ) {
+        // An unrestricted bot ignores this list, so this is not a global cap.
+        if clauses.ends_with("ignored if is_access_restricted is false.") {
+            rules.push(FieldRule::ArrayMaxLengthWhen {
+                max,
+                condition: Condition::BooleanField { name: "is_access_restricted", value: true },
+            });
+        }
+    }
+
+    let tips = clauses.strip_prefix("optional. ").unwrap_or(clauses);
+    if let Some(max) = ["tips", "tip"].iter().find_map(|plural| limit(
+        tips,
+        &format!("a json-serialized array of suggested amounts of {plural} in the smallest units of the currency (integer, not float/double). at most "),
+        "suggested tip amounts can be specified",
+    )) {
+        rules.push(FieldRule::ArrayMaxLength { max });
+        if clauses.contains("the suggested tip amounts must be positive,") {
+            rules.push(FieldRule::ArrayItemsGreaterThan { value: 0 });
+        }
+        if ["increased", "increasing"].iter().any(|spelling| {
+            clauses.contains(&format!("passed in a strictly {spelling} order"))
+        }) {
+            rules.push(FieldRule::StrictlyIncreasing);
+        }
+        if clauses.ends_with("must not exceed max_tip_amount.") {
+            rules.push(FieldRule::ArrayItemsAtMostField { name: "max_tip_amount" });
         }
     }
 }

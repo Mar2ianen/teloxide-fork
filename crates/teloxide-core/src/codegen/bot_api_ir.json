@@ -918,6 +918,7 @@
             },
             "kind": "array",
             "rules": [
+              "ArrayLength { min: 1, max: 100 }",
               "StrictlyIncreasing"
             ]
           }
@@ -1397,6 +1398,7 @@
             },
             "kind": "array",
             "rules": [
+              "ArrayLength { min: 1, max: 100 }",
               "StrictlyIncreasing"
             ]
           }
@@ -5090,7 +5092,9 @@
               "name": "InputPaidMedia"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLength { max: 10 }"
+            ]
           }
         },
         {
@@ -5400,7 +5404,9 @@
               "kind": "or"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 2, max: 10 }"
+            ]
           }
         },
         {
@@ -6564,7 +6570,9 @@
               "name": "InputPollOption"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 12 }"
+            ]
           }
         },
         {
@@ -6685,7 +6693,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 0, max: 12 }"
+            ]
           }
         },
         {
@@ -6780,7 +6790,9 @@
             "max": 2628000,
             "min": 5,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "RequiresAbsentField { name: \"close_date\" }"
+            ]
           }
         },
         {
@@ -6795,7 +6807,10 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "FutureUnixTimestamp { min_seconds_ahead: 5, max_seconds_ahead: 2628000 }",
+              "RequiresAbsentField { name: \"open_period\" }"
+            ]
           }
         },
         {
@@ -7414,7 +7429,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "NonZero"
+            ]
           }
         },
         {
@@ -11490,7 +11507,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLengthWhen { max: 10, condition: BooleanField { name: \"is_access_restricted\", value: true } }"
+            ]
           }
         }
       ],
@@ -11744,7 +11763,9 @@
               "name": "BotCommand"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLength { max: 100 }"
+            ]
           }
         },
         {
@@ -12948,7 +12969,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 100 }"
+            ]
           }
         }
       ],
@@ -16731,7 +16754,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 100 }"
+            ]
           }
         }
       ],
@@ -17304,7 +17329,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLength { max: 200 }"
+            ]
           }
         }
       ],
@@ -17476,7 +17503,9 @@
               "name": "InputSticker"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 50 }"
+            ]
           }
         },
         {
@@ -17765,7 +17794,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 20 }"
+            ]
           }
         }
       ],
@@ -17812,7 +17843,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 0, max: 20 }"
+            ]
           }
         }
       ],
@@ -18381,7 +18414,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "NonZero"
+            ]
           }
         },
         {
@@ -18752,7 +18787,12 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLength { max: 4 }",
+              "ArrayItemsGreaterThan { value: 0 }",
+              "StrictlyIncreasing",
+              "ArrayItemsAtMostField { name: \"max_tip_amount\" }"
+            ]
           }
         },
         {
@@ -19269,7 +19309,12 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLength { max: 4 }",
+              "ArrayItemsGreaterThan { value: 0 }",
+              "StrictlyIncreasing",
+              "ArrayItemsAtMostField { name: \"max_tip_amount\" }"
+            ]
           }
         },
         {
@@ -20042,7 +20087,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "NonNegative"
+            ]
           }
         },
         {
@@ -27897,7 +27944,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "PositiveUniqueIn { collection: \"checklist.tasks\" }"
+            ]
           }
         },
         {
@@ -28023,7 +28072,9 @@
               "name": "InputChecklistTask"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 30 }"
+            ]
           }
         },
         {
@@ -30608,7 +30659,9 @@
               "name": "User"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLength { max: 100 }"
+            ]
           }
         },
         {
@@ -30984,7 +31037,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "FutureUnixTimestamp { min_seconds_ahead: 300, max_seconds_ahead: 2678400 }"
+            ]
           }
         }
       ],
@@ -37361,7 +37416,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 3 }"
+            ]
           }
         },
         {
@@ -37394,7 +37451,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 3 }"
+            ]
           }
         }
       ],
@@ -42623,7 +42682,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 20 }"
+            ]
           }
         },
         {
@@ -42653,7 +42714,9 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 0, max: 20 }"
+            ]
           }
         }
       ],
@@ -47555,7 +47618,9 @@
               "name": "RichMessageButton"
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayLength { min: 1, max: 8 }"
+            ]
           }
         },
         {
@@ -52577,7 +52642,12 @@
               "one_of": []
             },
             "kind": "array",
-            "rules": []
+            "rules": [
+              "ArrayMaxLength { max: 4 }",
+              "ArrayItemsGreaterThan { value: 0 }",
+              "StrictlyIncreasing",
+              "ArrayItemsAtMostField { name: \"max_tip_amount\" }"
+            ]
           }
         },
         {

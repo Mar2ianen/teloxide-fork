@@ -157,10 +157,34 @@ fn application_clamps_and_conditional_number_domains_keep_their_scope() {
     assert_eq!(rules.as_array().unwrap().len(), 6);
     assert_eq!(rules[5], r#"IntegerRangeWhen { min: 1, max: 64, condition: StringField { name: "emoji", value: "🎰" } }"#);
     let star_rules = &field(&ir, "StarAmount", "nanostar_amount")["type"]["rules"];
-    assert_eq!(star_rules, json!([r#"SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: IntegerFieldAtMost { name: "amount", max: 0 } }"#]));
+    assert_eq!(*star_rules, json!([r#"SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: IntegerFieldAtMost { name: "amount", max: 0 } }"#]));
     let affiliate_rules = &field(&ir, "AffiliateInfo", "nanostar_amount")["type"]["rules"];
-    assert_eq!(affiliate_rules, json!(["SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: RefundTransaction }"]));
+    assert_eq!(*affiliate_rules, json!(["SignedIntegerRange { min: -999999999, max: 999999999, negative_only_when: RefundTransaction }"]));
     let premium_rules = &field(&ir, "giftPremiumSubscription", "star_count")["type"]["rules"];
     assert_eq!(premium_rules.as_array().unwrap().len(), 3);
     assert_eq!(premium_rules[2], r#"IntegerEqualsWhen { value: 2500, condition: IntegerFieldEquals { name: "month_count", value: 12 } }"#);
+}
+
+#[test]
+fn relative_dates_and_cross_field_rules_are_not_absolute_integer_limits() {
+    let ir = project(&frozen());
+    let close = &field(&ir, "sendPoll", "close_date")["type"];
+    assert!(close["min"].is_null() && close["max"].is_null());
+    assert_eq!(close["rules"], json!([
+        "FutureUnixTimestamp { min_seconds_ahead: 5, max_seconds_ahead: 2628000 }",
+        r#"RequiresAbsentField { name: "open_period" }"#,
+    ]));
+    assert_eq!(field(&ir, "sendPoll", "open_period")["type"]["rules"], json!([
+        r#"RequiresAbsentField { name: "close_date" }"#,
+    ]));
+    assert_eq!(field(&ir, "SuggestedPostParameters", "send_date")["type"]["rules"], json!([
+        "FutureUnixTimestamp { min_seconds_ahead: 300, max_seconds_ahead: 2678400 }",
+    ]));
+    for owner in ["sendMessageDraft", "sendRichMessageDraft"] {
+        assert_eq!(field(&ir, owner, "draft_id")["type"]["rules"], json!(["NonZero"]));
+    }
+    assert_eq!(field(&ir, "setGameScore", "score")["type"]["rules"], json!(["NonNegative"]));
+    assert_eq!(field(&ir, "InputChecklistTask", "id")["type"]["rules"], json!([
+        r#"PositiveUniqueIn { collection: "checklist.tasks" }"#,
+    ]));
 }

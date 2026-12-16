@@ -49,6 +49,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `ChatId(0)` is now unclassified, aligning with TDLib
+  `DialogId(0)` (`None`, #176): `is_user`/`is_group`/
+  `is_channel_or_supergroup` return `false` and `as_user` returns `None`
+  for `ChatId(0)` (previously `User(0)`). The value still deserializes
+  and serializes as `0`; downstream code relying on
+  `ChatId(0).is_user() == true` must be updated.
 - Outbound rejects unrepresentable rate-window durations without replacing
   the active limits. Huge RetryAfter deadlines no longer panic or release the
   penalty early; the timer rechecks without shortening the penalty.

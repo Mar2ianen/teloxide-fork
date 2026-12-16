@@ -11,8 +11,16 @@ fn unsigned_conversions_are_lossless_or_return_the_original_user() {
     for raw in representable {
         let user = UserId(raw);
         let chat = ChatId::try_from(user).unwrap();
-        assert_eq!(chat.as_user(), Some(user));
-        assert_eq!(chat, user);
+        if raw == 0 {
+            // #176 contract decision: ChatId(0) aligns with TDLib
+            // DialogId(0) = None, so the zero conversion is lossless on
+            // the wire but does not round-trip through `as_user`/`==`.
+            assert_eq!(chat.as_user(), None);
+            assert_ne!(chat, user);
+        } else {
+            assert_eq!(chat.as_user(), Some(user));
+            assert_eq!(chat, user);
+        }
         assert!(previous.is_none_or(|previous| previous < chat));
         previous = Some(chat);
 

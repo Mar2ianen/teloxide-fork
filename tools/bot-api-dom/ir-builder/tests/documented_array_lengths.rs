@@ -143,3 +143,43 @@ fn mutations_of_further_bounds_affect_only_applicable_rules() {
         "ArrayMaxLength { max: 5 }"
     );
 }
+
+#[test]
+fn invoice_tip_documentation_covers_all_three_shapes() {
+    let ir = tba_dom_ir::ir_from_html(&frozen()).unwrap();
+    for (group, fields, name) in [
+        ("methods", "args", "sendInvoice"),
+        ("methods", "args", "createInvoiceLink"),
+        ("objects", "fields", "InputInvoiceMessageContent"),
+    ] {
+        let max = field(&ir, group, fields, name, "max_tip_amount");
+        assert_eq!(max["required"], false, "{name}");
+        assert_eq!(max["type"]["kind"], "integer", "{name}");
+        assert_eq!(max["type"]["default"], 0, "{name}");
+        // No range inferred from the number in the currency example.
+        assert_eq!(max["type"]["max"], Value::Null, "{name}");
+        assert_eq!(max["type"]["min"], Value::Null, "{name}");
+        assert!(
+            max["description"]
+                .as_str()
+                .unwrap()
+                .contains("Not supported for payments in Telegram Stars."),
+            "{name}"
+        );
+
+        let tips = field(&ir, group, fields, name, "suggested_tip_amounts");
+        assert_eq!(tips["required"], false, "{name}");
+        assert_eq!(tips["type"]["items"]["kind"], "integer", "{name}");
+        assert_eq!(tips["type"]["items"]["max"], Value::Null, "{name}");
+        assert_eq!(
+            tips["type"]["rules"],
+            json!([
+                "ArrayMaxLength { max: 4 }",
+                "ArrayItemsGreaterThan { value: 0 }",
+                "StrictlyIncreasing",
+                "ArrayItemsAtMostField { name: \"max_tip_amount\" }",
+            ]),
+            "{name}"
+        );
+    }
+}

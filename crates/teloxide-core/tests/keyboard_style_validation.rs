@@ -243,7 +243,7 @@ fn request_users_max_quantity_is_validated_on_outbound_only() {
         let mut request_users = KeyboardButtonRequestUsers::new(RequestId(1));
         request_users.max_quantity = max_quantity;
         let mut button = KeyboardButton::new("styled");
-        button.request = Some(ButtonRequest::RequestUsers(request_users));
+        button.request = Some(Box::new(ButtonRequest::RequestUsers(request_users)));
         button
     }
 

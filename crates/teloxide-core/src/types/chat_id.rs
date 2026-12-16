@@ -6,11 +6,13 @@ use crate::types::UserId;
 ///
 /// Note that "a chat" here means any of group, supergroup, channel or user PM.
 ///
-/// Degenerate value: `ChatId(0)` classifies as `User(UserId(0))` because
-/// `MIN_USER_ID` is 0. TDLib's `DialogId(0)` is instead the `None` type
-/// (see #176); aligning the two is a contract decision that needs
-/// maintainer approval and a migration note, so the current behavior is
-/// pinned by a test rather than changed silently here.
+/// Degenerate value: `ChatId(0)` is unclassified, mirroring TDLib's
+/// `DialogId(0)` `None` type (aligned in #176): the `is_*` predicates
+/// return `false` and [`ChatId::as_user`] returns `None` for it, even
+/// though the value still deserializes and round-trips as `0`. Downstream
+/// code that used `ChatId(0)` as a sentinel for "no user" keeps working
+/// under the new classification; code that relied on
+/// `ChatId(0).is_user() == true` must be updated.
 #[derive(Clone, Copy)]
 #[derive(Debug, derive_more::Display)]
 #[derive(PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -38,9 +40,11 @@ pub(crate) enum BareChatId {
 
 impl ChatId {
     /// Returns `true` if this is an id of a user.
+    ///
+    /// `ChatId(0)` returns `false` (TDLib `None` alignment, #176).
     #[must_use]
     pub fn is_user(self) -> bool {
-        matches!(self.to_bare(), BareChatId::User(_))
+        self.0 != 0 && matches!(self.to_bare(), BareChatId::User(_))
     }
 
     /// Returns `true` if this is an id of a group.
@@ -48,18 +52,23 @@ impl ChatId {
     /// Note: supergroup is **not** considered a group.
     #[must_use]
     pub fn is_group(self) -> bool {
-        matches!(self.to_bare(), BareChatId::Group(_))
+        self.0 != 0 && matches!(self.to_bare(), BareChatId::Group(_))
     }
 
     /// Returns `true` if this is an id of a channel.
     #[must_use]
     pub fn is_channel_or_supergroup(self) -> bool {
-        matches!(self.to_bare(), BareChatId::Channel(_))
+        self.0 != 0 && matches!(self.to_bare(), BareChatId::Channel(_))
     }
 
     /// Returns user id, if this is an id of a user.
+    ///
+    /// Returns `None` for `ChatId(0)` (TDLib `None` alignment, #176).
     #[must_use]
     pub fn as_user(self) -> Option<UserId> {
+        if self.0 == 0 {
+            return None;
+        }
         match self.to_bare() {
             BareChatId::User(u) => Some(u),
             BareChatId::Group(_) | BareChatId::Channel(_) => None,
@@ -203,16 +212,19 @@ mod tests {
     }
 
     #[test]
-    fn zero_chat_id_current_contract_pin() {
-        // #176 disposition: ChatId(0) currently classifies as User(0)
-        // (MIN_USER_ID == 0), whereas pinned TDLib DialogId(0) is None.
-        // This pin records the divergence explicitly; changing it is a
-        // separate, approved contract change with migration notes.
+    fn zero_chat_id_aligns_with_tdlib_none() {
+        // #176 contract decision (maintainer-approved alignment): pinned
+        // TDLib DialogId(0) is the None type, so ChatId(0) is unclassified
+        // in the public predicates. The value itself still round-trips
+        // through serde (see the `deser` test shape) and the internal
+        // `to_bare` mapping is unchanged.
         let zero = ChatId(0);
-        assert!(zero.is_user());
+        assert!(!zero.is_user());
         assert!(!zero.is_group());
         assert!(!zero.is_channel_or_supergroup());
-        assert_eq!(zero.as_user(), Some(UserId(0)));
+        assert_eq!(zero.as_user(), None);
+        assert_ne!(zero, UserId(0));
+        assert_eq!(serde_json::to_string(&zero).unwrap(), "0");
     }
 
     #[test]

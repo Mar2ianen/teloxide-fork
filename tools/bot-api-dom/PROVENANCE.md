@@ -1,6 +1,6 @@
 # Provider provenance (teloxide copy)
 
-`provider/` in this directory is a byte copy of
+The vendored baseline for `provider/` in this directory is a byte copy of
 `research/dom-provider/provider/` at
 [Mar2ianen/tba-schema](https://github.com/Mar2ianen/tba-schema)
 `fix/dom-heading-whitespace@09f643c1b655b458aa41efe49843263a2f2e7d22`.
@@ -12,8 +12,8 @@ SHA-256 `e01c49a4…`), patches `tba-parser-projection` (`a8e42e98…`),
 heading-whitespace (`a999ed80…`), split-text-nodes (`2c4ca578…`), doc-links (`f6689272…`),
 description-md (`d5940766…`),
 reconstruction via `scripts/prepare_tba_parser_provider.sh`, final
-`Cargo.lock` SHA-256 `4e4164bc…`. Provider Git tree
-`c5f6fe667b46aa4c1598a609ccbbf1e225d17274` is identical in both repos.
+`Cargo.lock` SHA-256 `4e4164bc…`. Baseline provider Git tree
+`c5f6fe667b46aa4c1598a609ccbbf1e225d17274` was identical in both repos.
 Predecessors: `f31b8eab` (tree `4ff3c584…`), `312ab8f8` (tree `c00fdc89…`),
 `be70b7b`.
 
@@ -33,3 +33,12 @@ also builds/runs on nightly `rustc 1.102.0`. The crate declares no
 Later local `semantics.rs` variants (setMySettings word-sequence actions,
 2026-12-06 staging copies) are **not** in this snapshot; see tba-schema
 `PROVENANCE.md`. `field_rules`/`literal` are identical across variants.
+
+## Teloxide-local changes after the baseline
+
+The current provider includes local changes in `src/parser.rs` and
+`src/semantics.rs` to retain documented literal choices and recognize the
+HTML-video conditional in both the frozen and current prose. The provider
+README also records the documented-contract policy. These changes do not
+replace the frozen HTML or alter its recorded hash. The current provider tree,
+including its README, is `221b2aaf9b4a1581b8539a7e42d06ea259fad88f`.

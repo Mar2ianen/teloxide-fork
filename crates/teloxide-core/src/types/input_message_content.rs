@@ -560,7 +560,8 @@ pub struct InputMessageContentInvoice {
     /// currency (integer, not float/double). For example, for a maximum tip of
     /// US$ 1.45 pass max_tip_amount = 145. See the exp parameter in
     /// currencies.json, it shows the number of digits past the decimal point
-    /// for each currency (2 for the majority of currencies). Defaults to 0
+    /// for each currency (2 for the majority of currencies). Defaults to 0.
+    /// Not supported for payments in Telegram Stars.
     pub max_tip_amount: Option<u32>,
 
     /// List of suggested amounts of tip in the smallest units of the currency

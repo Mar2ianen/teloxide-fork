@@ -90,3 +90,23 @@ fn full_chat_requires_type_reaction_limit_and_gift_flags_independently() {
         );
     }
 }
+
+#[test]
+fn private_chat_retains_documented_protection_flag() {
+    // TDLib represents this flag for user dialogs and the pinned TBA uses
+    // the same full-chat serializer for private and public peers.
+    for protected in [None, Some(false), Some(true)] {
+        let mut payload = fixture("private");
+        if let Some(value) = protected {
+            payload["has_protected_content"] = json!(value);
+        }
+        let chat: ChatFullInfo = serde_json::from_value(payload).unwrap();
+        assert_eq!(chat.has_protected_content(), protected.unwrap_or(false));
+        let encoded = serde_json::to_value(&chat).unwrap();
+        assert_eq!(
+            encoded.get("has_protected_content"),
+            (protected == Some(true)).then_some(&Value::Bool(true))
+        );
+        assert_eq!(serde_json::from_value::<ChatFullInfo>(encoded).unwrap(), chat);
+    }
+}

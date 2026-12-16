@@ -53,6 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Preserve `has_protected_content` in private `ChatFullInfo` responses.
+  Exhaustive `ChatFullInfoPrivate` literals now need this field; see the migration guide.
+
 - [**BC**] `SetGameScore.chat_id` now uses signed `ChatId` instead of `u32`, preserving negative and wide chat identifiers. Score and inline behavior are unchanged (BC-021-09, #690).
 
 - [**BC**] `ChatId(0)` is now unclassified, aligning with TDLib

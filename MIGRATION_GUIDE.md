@@ -214,6 +214,45 @@ out-of-range values are rejected, without clamping. Invoice tip fields and
 request builders are unchanged. See [BC-021-04](docs/releases/0.21-api-decisions.md#bc-021-04-invoice-and-payment-totals-sendinvoicecreateinvoicelink-tips-input-invoice-requester-adaptors)
 and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl).
 
+### teloxide-core — private chat content protection
+
+`ChatFullInfo::has_protected_content()` now reports the Bot API value for
+private chats as well as public chats. An omitted or false value still means
+false. Public chat structures and the accessor signature are unchanged.
+
+Exhaustive `ChatFullInfoPrivate` literals now require one extra field (E0063).
+Add `has_protected_content: false` when preserving the behavior of an old
+manually constructed fixture, or use the known Bot API value. Destructuring
+with `..` remains source compatible.
+
+Before (the previous complete initializer):
+
+```rust,ignore
+let private = ChatFullInfoPrivate {
+    username: None, active_usernames: None, first_name: Some("Alex".into()),
+    last_name: None, bio: None, has_private_forwards: false,
+    has_restricted_voice_and_video_messages: false, personal_chat: None,
+    rating: None, first_profile_audio: None, birthdate: None,
+    business_intro: None, business_location: None, business_opening_hours: None,
+};
+```
+
+After:
+
+```rust
+use teloxide_core::types::ChatFullInfoPrivate;
+
+let private = ChatFullInfoPrivate {
+    username: None, active_usernames: None, first_name: Some("Alex".into()),
+    last_name: None, bio: None, has_private_forwards: false,
+    has_protected_content: false,
+    has_restricted_voice_and_video_messages: false, personal_chat: None,
+    rating: None, first_profile_audio: None, birthdate: None,
+    business_intro: None, business_location: None, business_opening_hours: None,
+};
+assert!(!private.has_protected_content);
+```
+
 ### teloxide-core — optional order details
 
 Before: `let info: OrderInfo = payment.order_info;`

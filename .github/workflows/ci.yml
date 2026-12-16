@@ -130,7 +130,9 @@ jobs:
     services:
       # Setup Postgres for testing PostgresStorage
       postgres:
-        image: postgres
+        # Docker Official Image, served by the Docker Hub cache to avoid runner auth/rate limits.
+        # Index digest from docker-library/repo-info@055abb4fd130a107e23d9efce50cb6cdc6fba8ee.
+        image: mirror.gcr.io/library/postgres@sha256:ffa9a6909478743bc0d0ad74a0540bba05b2986730665aa4ad8b092ec0422553
         env:
           POSTGRES_USER: teloxide
           POSTGRES_PASSWORD: rewrite_it_in_rust

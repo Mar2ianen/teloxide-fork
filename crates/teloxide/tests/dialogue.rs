@@ -202,7 +202,7 @@ struct CaptureLogger {
 
 impl log::Log for CaptureLogger {
     fn enabled(&self, metadata: &log::Metadata<'_>) -> bool {
-        metadata.level() <= log::Level::Error
+        metadata.level() <= log::Level::Warn
     }
 
     fn log(&self, record: &log::Record<'_>) {
@@ -317,21 +317,25 @@ async fn child_env_scenario() {
             assert!(!logs.contains("MARKER-PAYLOAD"), "error payload leaked into logs: {logs}");
             assert_eq!(storage.stored(), Some(State(5)));
         }
-        // Any other value panics; the panic is caught through a spawned task
-        // inside the child.
+        // A typo skips the update without resetting the existing dialogue.
         "bogus" => {
             assert_eq!(std::env::var(ENV).ok().as_deref(), Some("bogus"));
+            log::set_logger(&CAPTURE).expect("scenario installs the logger once");
+            log::set_max_level(log::LevelFilter::Warn);
             let storage = Arc::new(FakeStorage::<State> {
                 fail_get: AtomicBool::new(true),
+                stored: Mutex::new(Some(State(5))),
                 ..Default::default()
             });
-            let handler = enter_handler::<State>(Arc::default());
-            let joined = tokio::spawn(async move {
-                handler.dispatch(dptree::deps![Upd(ChatId(42)), storage]).await
-            })
-            .await;
-            let err = joined.expect_err("the handler must panic");
-            assert!(err.is_panic(), "expected a panic, got {err:?}");
+            let seen: Seen<State> = Arc::default();
+            let result = dispatch_enter(storage.clone(), seen.clone()).await;
+            assert!(result.is_continue(), "the handler must not run");
+            assert!(seen.lock().unwrap().is_none(), "the update must be dropped");
+            assert_eq!(storage.stored(), Some(State(5)));
+            let logs = captured_lines().join("\n");
+            assert!(logs.contains("Unrecognized `TELOXIDE_DIALOGUE_BEHAVIOUR`"), "{logs}");
+            assert!(logs.contains("dialogue read"), "{logs}");
+            assert!(!logs.contains("bogus"), "raw setting leaked: {logs}");
         }
         other => panic!("unknown scenario {other}"),
     }

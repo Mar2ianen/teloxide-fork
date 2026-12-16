@@ -50,10 +50,10 @@ pub trait HandlerExt<Output> {
     ///     passes the dialogue state forwards. Otherwise, logs an error and the
     ///     rest of the chain is not executed.
     ///
-    /// If `TELOXIDE_DIALOGUE_BEHAVIOUR` environmental variable exists and is
-    /// equal to "default", this function will not panic if it can't get the
-    /// dialogue (if, for example, the state enum was updated). Setting the
-    /// value to "panic" will return the initial behaviour.
+    /// On a storage error, unset and legacy `"panic"` settings log and skip
+    /// the update. An unrecognized value warns and follows the unset behavior.
+    /// The `"default"` setting may recover a decode error only if storage
+    /// supports conditional recovery; it never resets on a transport error.
     ///
     /// ## Dependency requirements
     ///

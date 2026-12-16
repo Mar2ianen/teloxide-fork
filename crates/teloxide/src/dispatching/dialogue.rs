@@ -125,10 +125,10 @@ const TELOXIDE_DIALOGUE_BEHAVIOUR: &str = "TELOXIDE_DIALOGUE_BEHAVIOUR";
 enum BehaviourOnError {
     /// `"default"`: store a fresh default dialogue and continue with it.
     Default,
-    /// Unset or `"panic"` (a legacy name): log the error and drop the update.
+    /// Unset, `"panic"` (a legacy name), or any invalid value: log the
+    /// stage error and drop the update. Invalid values additionally warn
+    /// about the unrecognized setting (see `behaviour_on_error`).
     LogAndSkip,
-    /// Any other value: panic.
-    Panic,
 }
 
 /// Pure decision core of the `TELOXIDE_DIALOGUE_BEHAVIOUR` lookup. `None`
@@ -145,7 +145,17 @@ fn behaviour_on_error(var: Option<&str>) -> BehaviourOnError {
     match var {
         Some("default") => BehaviourOnError::Default,
         None | Some("panic") => BehaviourOnError::LogAndSkip,
-        Some(_) => BehaviourOnError::Panic,
+        Some(_) => {
+            // A misspelled value must not panic the dispatcher on a
+            // storage error path: warn and fall back to the unset
+            // (log-and-skip) behavior, which also preserves possibly
+            // undecodable stored rows untouched.
+            log::warn!(
+                "Unrecognized `TELOXIDE_DIALOGUE_BEHAVIOUR` value; falling back to the default \
+                 log-and-skip behavior (expected `default` or `panic`, or unset)"
+            );
+            BehaviourOnError::LogAndSkip
+        }
     }
 }
 
@@ -346,7 +356,8 @@ where
 ///   failure could erase a concurrent repair. Failures are logged by stage
 ///   (without error payloads) and the update is dropped; safe conditional
 ///   recovery is a follow-up needing a conditional-write storage primitive;
-/// - any other value: panics.
+/// - any other (invalid) value: a warning is logged and the unset behavior
+///   above applies (misspellings never panic).
 ///
 /// Note that `"panic"` is a legacy name: it currently logs and drops the update
 /// instead of panicking, mirroring the behaviour when the variable is unset.
@@ -543,9 +554,6 @@ fn enter_error_path<D, E: Debug>(
             log::error!("{}", enter_failure_message(stage, _err));
             None
         }
-        BehaviourOnError::Panic => {
-            panic!("`TELOXIDE_DIALOGUE_BEHAVIOUR` env variable should be one of: default/panic")
-        }
     }
 }
 
@@ -557,7 +565,7 @@ mod behaviour_on_error_tests {
     /// function so the branches are covered without mutating process state.
     #[test]
     fn pins_the_truth_table() {
-        use BehaviourOnError::{Default, LogAndSkip, Panic};
+        use BehaviourOnError::{Default, LogAndSkip};
 
         // Unset: log and skip (the historical behaviour, despite the legacy
         // `panic` name suggesting otherwise).
@@ -566,11 +574,12 @@ mod behaviour_on_error_tests {
         assert_eq!(behaviour_on_error(Some("panic")), LogAndSkip);
         // `"default"`: store a fresh default and continue.
         assert_eq!(behaviour_on_error(Some("default")), Default);
-        // Anything else -- including a case change and an empty value --
-        // panics.
-        assert_eq!(behaviour_on_error(Some("bogus")), Panic);
-        assert_eq!(behaviour_on_error(Some("DEFAULT")), Panic);
-        assert_eq!(behaviour_on_error(Some("")), Panic);
+        // Anything else -- including a misspelling, a case change and an
+        // empty value -- warns and falls back to log-and-skip instead of
+        // panicking.
+        assert_eq!(behaviour_on_error(Some("bogus")), LogAndSkip);
+        assert_eq!(behaviour_on_error(Some("DEFAULT")), LogAndSkip);
+        assert_eq!(behaviour_on_error(Some("")), LogAndSkip);
     }
 }
 
@@ -863,12 +872,22 @@ mod enter_stage_tests {
     }
 
     #[tokio::test]
-    #[should_panic(expected = "TELOXIDE_DIALOGUE_BEHAVIOUR")]
-    async fn decode_read_error_in_panic_mode_panics_without_recovery() {
+    async fn decode_read_error_for_invalid_env_value_skips_without_recovery() {
+        // A misspelled `TELOXIDE_DIALOGUE_BEHAVIOUR` value falls back to
+        // log-and-skip (via `behaviour_on_error`) instead of panicking:
+        // no conditional recovery, the corrupt row is preserved, and the
+        // handler is skipped.
         let storage = FakeStorage::new(Some("corrupt".to_owned()));
         storage.script_read(Err(FakeError::Decode));
         storage.script_recover(RecoverScript::Recovered);
-        let _ = resolve_enter_dialogue(&dialogue(&storage), || BehaviourOnError::Panic).await;
+        let resolved = resolve_enter_dialogue(&dialogue(&storage), || {
+            super::behaviour_on_error(Some("bogus"))
+        })
+        .await;
+        assert_eq!(resolved, None, "handler must be skipped");
+        assert_eq!(storage.recover_calls.load(Ordering::SeqCst), 0, "no recovery attempt");
+        assert_eq!(storage.update_calls.load(Ordering::SeqCst), 0);
+        assert_eq!(storage.stored().as_deref(), Some("corrupt"), "row preserved untouched");
     }
 
     #[tokio::test]

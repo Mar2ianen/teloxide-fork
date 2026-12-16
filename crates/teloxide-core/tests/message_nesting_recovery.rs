@@ -44,12 +44,19 @@ fn rejected_nested_messages_do_not_poison_the_next_decode_on_the_same_thread() {
 }
 
 #[test]
-fn ordinary_reply_chain_survives_clone_json_round_trip_and_drop() {
-    fn assert_chain(message: &Message) {
+fn ordinary_reply_chains_survive_clone_json_round_trip_and_drop() {
+    for wraps in [2, 8] {
+        assert_reply_chain_lifecycle(wraps);
+    }
+}
+
+fn assert_reply_chain_lifecycle(wraps: usize) {
+    fn assert_chain(message: &Message, wraps: usize) {
         let mut current = Some(message);
-        for (id, text) in [(3, "reply"), (2, "reply"), (1, "leaf")] {
+        for id in (1..=wraps + 1).rev() {
+            let text = if id == 1 { "leaf" } else { "reply" };
             let item = current.expect("reply chain lost a message");
-            assert_eq!(item.id.0, id);
+            assert_eq!(usize::try_from(item.id.0).unwrap(), id);
             assert_eq!(item.chat.id.0, 42);
             assert_eq!(item.text(), Some(text));
             current = item.reply_to_message();
@@ -57,36 +64,36 @@ fn ordinary_reply_chain_survives_clone_json_round_trip_and_drop() {
         assert!(current.is_none(), "reply chain gained a message");
     }
 
-    fn assert_update_chain(update: &Update) {
+    fn assert_update_chain(update: &Update, wraps: usize) {
         assert_eq!(update.id.0, 43);
         let teloxide_core::types::UpdateKind::Message(message) = &update.kind else {
             panic!("expected an ordinary message update");
         };
-        assert_chain(message);
+        assert_chain(message, wraps);
     }
 
     // Fixed ordinary fixture, not a stack threshold or a portable depth cap.
-    let wire = reply_chain(2);
+    let wire = reply_chain(wraps);
     let original: Message = serde_json::from_str(&wire).unwrap();
     let cloned = original.clone();
     drop(original);
-    assert_chain(&cloned);
+    assert_chain(&cloned, wraps);
     let encoded = serde_json::to_string(&cloned).unwrap();
     let decoded: Message = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, cloned);
     drop(cloned);
-    assert_chain(&decoded);
+    assert_chain(&decoded, wraps);
     drop(decoded);
 
     let wire = format!(r#"{{"update_id":43,"message":{wire}}}"#);
     let original: Update = serde_json::from_str(&wire).unwrap();
     let cloned = original.clone();
     drop(original);
-    assert_update_chain(&cloned);
+    assert_update_chain(&cloned, wraps);
     let encoded = serde_json::to_string(&cloned).unwrap();
     let decoded: Update = serde_json::from_str(&encoded).unwrap();
     assert_eq!(decoded, cloned);
     drop(cloned);
-    assert_update_chain(&decoded);
+    assert_update_chain(&decoded, wraps);
     drop(decoded);
 }

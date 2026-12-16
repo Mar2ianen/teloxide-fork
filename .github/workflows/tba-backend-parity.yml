@@ -5,6 +5,8 @@ on:
     paths:
       - '.github/workflows/tba-backend-parity.yml'
       - 'tools/tba-backend-parity/**'
+      - 'tools/tba-full-codegen/**'
+      - 'crates/teloxide-core/src/types/**'
       - 'crates/teloxide-core/src/codegen/**'
       - 'crates/teloxide-core/src/payloads/**'
       - 'crates/teloxide-core/src/payloads.rs'
@@ -30,4 +32,19 @@ jobs:
         run: |
           export RUSTFMT="$(rustup which rustfmt)"
           cargo run --locked --manifest-path tools/tba-backend-parity/Cargo.toml -- --check
+          git diff --exit-code
+
+  full-tree-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compare the full candidate with the checked-in source tree
+        shell: bash
+        run: |
+          rustup toolchain install 1.85.1 --profile minimal
+          export RUSTFMT="$(rustup which rustfmt)"
+          tools/tba-full-codegen/run.sh --check
           git diff --exit-code

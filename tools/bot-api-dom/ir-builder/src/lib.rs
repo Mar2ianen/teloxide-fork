@@ -330,6 +330,15 @@ fn collect_refs(ty: &Value, path: &str, out: &mut Vec<(String, String)>) {
     }
 }
 
+/// The schema does not record a length unit. Match the pinned backend's
+/// conservative check: reject only if no supported counting unit fits.
+fn string_len_definitely_outside(s: &str, min_len: Option<u64>, max_len: Option<u64>) -> bool {
+    [s.chars().count(), s.encode_utf16().count(), s.len()]
+        .into_iter()
+        .map(|n| n as u64)
+        .all(|n| min_len.is_some_and(|lo| n < lo) || max_len.is_some_and(|hi| n > hi))
+}
+
 fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
     let Value::Object(map) = ty else { return };
     let has_const = map.get("const").is_some_and(|v| !v.is_null());
@@ -397,10 +406,9 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
             ));
         }
 
-        if let (Some(literal), Some(choices)) = (
-            map.get("const").and_then(Value::as_str),
-            map.get("one_of").and_then(Value::as_array),
-        ) {
+        if let (Some(literal), Some(choices)) =
+            (map.get("const").and_then(Value::as_str), map.get("one_of").and_then(Value::as_array))
+        {
             if !choices.is_empty() && !choices.iter().any(|value| value.as_str() == Some(literal)) {
                 errors.push(Diagnostic::new(
                     "E_STRING_CONST_NOT_IN_ENUM",
@@ -430,6 +438,32 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
                     path,
                     format!("string min_len {min_len} exceeds max_len {max_len}"),
                 ));
+            }
+        }
+        let check_length = |value: &Value, code, label: &str, errors: &mut Vec<Diagnostic>| {
+            if let Some(text) = value.as_str() {
+                if string_len_definitely_outside(text, min_len, max_len) {
+                    errors.push(Diagnostic::new(
+                        code,
+                        path,
+                        format!("string {label} {text:?} cannot fit the length bounds"),
+                    ));
+                }
+            }
+        };
+        if !matches!((min_len, max_len), (Some(lo), Some(hi)) if lo > hi) {
+            for (key, code) in [
+                ("const", "E_STRING_CONST_OUT_OF_RANGE"),
+                ("default", "E_STRING_DEFAULT_OUT_OF_RANGE"),
+            ] {
+                if let Some(value) = map.get(key) {
+                    check_length(value, code, key, errors);
+                }
+            }
+            if let Some(choices) = map.get("one_of").and_then(Value::as_array) {
+                for value in choices {
+                    check_length(value, "E_STRING_ENUM_OUT_OF_RANGE", "one_of entry", errors);
+                }
             }
         }
     }

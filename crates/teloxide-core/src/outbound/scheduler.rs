@@ -3297,9 +3297,10 @@ mod tests {
         assert_eq!(jobs(&s.grant_ready(t0)), vec![a]);
 
         s.set_limits(limits(1), t0).unwrap();
-        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
-
         let b = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+        assert!(s.grant_ready(t0).is_empty(), "rebuild must retain the in-flight debit");
+
+        s.complete(a, OutboundCompletion::NoRequest, t0, t0);
         assert_eq!(jobs(&s.grant_ready(t0)), vec![b]);
     }
 

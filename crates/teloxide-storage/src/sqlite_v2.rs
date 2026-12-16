@@ -940,6 +940,42 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_rejects_unrepresentable_lease_ttl_without_mutating_the_row() {
+        let path = temp_db_path("lease-ttl-overflow");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "ttl-overflow");
+        // LeaseStorage exposes no row inspector. Read persisted state so the
+        // renewal check doesn't depend on waiting for wall-clock expiry.
+        let lease_row = || {
+            sqlx::query_as::<_, (i64, i64)>(
+                "SELECT fencing, deadline_unix_ms FROM teloxide_storage_v2_leases WHERE scope = ? \
+                 AND key = ?",
+            )
+            .bind(k.scope().as_str())
+            .bind(k.key())
+            .fetch_optional(&storage.pool)
+        };
+
+        assert!(matches!(
+            storage.acquire(k.clone(), Duration::MAX).await,
+            Err(StorageError::Unsupported(_))
+        ));
+        assert_eq!(lease_row().await.unwrap(), None);
+
+        let lease = storage.acquire(k.clone(), Duration::from_secs(60)).await.unwrap().unwrap();
+        let before = lease_row().await.unwrap().expect("valid acquisition persists the lease");
+        assert!(matches!(
+            storage.renew(&lease, Duration::MAX).await,
+            Err(StorageError::Unsupported(_))
+        ));
+        assert_eq!(lease_row().await.unwrap(), Some(before));
+        assert!(storage.release(&lease).await.unwrap());
+
+        storage.pool.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
     async fn sqlite_tx_commit_applies_and_rollback_discards() {
         use crate::v2::{Transaction, TransactionalStorage};
         let path = temp_db_path("tx-commit");

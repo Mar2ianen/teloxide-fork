@@ -61,3 +61,32 @@ fn nested_true_cell_is_literal_but_parent_prose_does_not_default_leaves() {
     let plain = flag_type(&doc_with_field("Array of Boolean", "Optional. Defaults to true."));
     assert_eq!(plain["items"], json!({"kind":"bool"}));
 }
+
+#[test]
+fn qualified_defaults_are_not_general_defaults() {
+    for clause in [
+        "Optional. Defaults to False for quizzes and to True for regular polls.",
+        "Optional. Defaults to True for channels.",
+        "Optional. Defaults to False for quizzes.",
+        "Optional. Defaults to True for quizzes and to False for regular polls.",
+    ] {
+        assert_eq!(
+            flag_type(&doc_with_field("Boolean", clause)),
+            json!({"kind":"bool","rules":[]})
+        );
+    }
+}
+
+#[test]
+fn universal_defaults_allow_unrelated_prose_before_or_after() {
+    for clause in [
+        "Optional. Pass True if needed, defaults to False",
+        "Optional. Defaults to False, in which case the keyboard can be hidden.",
+        "Optional. Defaults to False. For quizzes, the toolbar looks different.",
+    ] {
+        assert_eq!(
+            flag_type(&doc_with_field("Boolean", clause)),
+            json!({"kind":"bool","default":false,"rules":[]})
+        );
+    }
+}

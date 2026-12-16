@@ -879,3 +879,47 @@ async fn guest_result_replacement_is_not_rewritten_at_send_time() {
         }
     }
 }
+
+#[tokio::test]
+async fn remaining_inline_requests_use_canonical_unsuffixed_endpoints() {
+    // The text/caption and widget-data variants already have dedicated
+    // loopback checks. Cover the remaining five without changing transport.
+    let request = capture(|bot| bot.edit_message_live_location_inline("inline", 1.25, 2.5)).await;
+    assert_eq!(
+        json_request(&request, "editMessageLiveLocation"),
+        json!({"inline_message_id":"inline","latitude":1.25,"longitude":2.5})
+    );
+
+    let request = capture(|bot| bot.stop_message_live_location_inline("inline")).await;
+    assert_eq!(
+        json_request(&request, "stopMessageLiveLocation"),
+        json!({"inline_message_id":"inline"})
+    );
+
+    let request = capture(|bot| bot.edit_message_reply_markup_inline("inline")).await;
+    assert_eq!(
+        json_request(&request, "editMessageReplyMarkup"),
+        json!({"inline_message_id":"inline"})
+    );
+
+    let request = capture(|bot| bot.set_game_score_inline(UserId(7), 12, "inline")).await;
+    assert_eq!(
+        json_request(&request, "setGameScore"),
+        json!({"inline_message_id":"inline","user_id":7,"score":12})
+    );
+
+    let request = capture(|bot| {
+        let photo = InputMediaPhoto::new(InputFile::file_id(FileId("existing-photo".into())));
+        bot.edit_message_media_inline("inline", InputMedia::Photo(photo))
+    })
+    .await;
+    let request_line = request.split(|&byte| byte == b'\r').next().unwrap();
+    assert_eq!(request_line.to_ascii_lowercase(), b"post /bot123:test/editmessagemedia http/1.1");
+    assert_eq!(multipart_field(&request, "inline_message_id"), Some("inline"));
+    assert_eq!(multipart_field(&request, "chat_id"), None);
+    assert_eq!(multipart_field(&request, "message_id"), None);
+    assert_eq!(
+        serde_json::from_str::<Value>(multipart_field(&request, "media").unwrap()).unwrap(),
+        json!({"type":"photo","media":"existing-photo"})
+    );
+}

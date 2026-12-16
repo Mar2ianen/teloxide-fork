@@ -48,15 +48,32 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-fn description_mentions_default(description: &str) -> Option<bool> {
+// A plain IR default applies to every omission. Scoped defaults are kept
+// in the original description until the IR can express their conditions.
+fn documented_bool_default(description: &str) -> (Option<bool>, bool) {
     let lower = description.to_ascii_lowercase();
-    if lower.contains("defaults to true") {
-        Some(true)
-    } else if lower.contains("defaults to false") {
-        Some(false)
-    } else {
-        None
+    let mut unconditional = None;
+    let mut scoped = false;
+    for (value, phrase) in [(true, "defaults to true"), (false, "defaults to false")] {
+        for (start, _) in lower.match_indices(phrase) {
+            let tail = &lower[start + phrase.len()..];
+            if tail.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+                continue;
+            }
+            let qualifier = tail.strip_prefix(char::is_whitespace).map(str::trim_start);
+            match qualifier.and_then(|tail| tail.strip_prefix("for ")) {
+                Some(scope)
+                    if !scope.is_empty()
+                        && !scope.starts_with("example")
+                        && !scope.starts_with("instance") =>
+                {
+                    scoped = true;
+                }
+                _ => unconditional = unconditional.or(Some(value)),
+            }
+        }
     }
+    (unconditional, scoped)
 }
 
 fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagnostic> {
@@ -78,12 +95,18 @@ fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagn
         Type::Bool { const_value, default } => {
             // Recover trailing prose defaults missed by the sentence parser,
             // but never apply the surrounding field prose to nested leaves.
-            let prose_default =
-                if top_level { description_mentions_default(description) } else { None };
-            if matches!((*default, prose_default), (Some(a), Some(b)) if a != b) {
+            let (prose_default, scoped) =
+                if top_level { documented_bool_default(description) } else { (None, false) };
+            // The provider can also infer the first qualified value as an
+            // ordinary default. Neither inference applies to every omission.
+            let (provider_default, prose_default) =
+                if scoped { (None, None) } else { (*default, prose_default) };
+            if const_value.is_some() && scoped
+                || matches!((provider_default, prose_default), (Some(a), Some(b)) if a != b)
+            {
                 return Err(Diagnostic::new("E_BOOL_AMBIGUOUS", "", "conflicting bool defaults"));
             }
-            match (*const_value, default.or(prose_default)) {
+            match (*const_value, provider_default.or(prose_default)) {
                 (Some(true), None) => Ok(json!({"kind":"bool", "const":true})),
                 (Some(false), None) => Err(Diagnostic::new(
                     "E_BOOL_CONST_VALUE",

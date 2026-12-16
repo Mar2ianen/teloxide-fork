@@ -6626,7 +6626,6 @@
           "name": "allows_revoting",
           "required": false,
           "type": {
-            "default": false,
             "kind": "bool",
             "rules": []
           }
@@ -8325,7 +8324,6 @@
           "name": "can_restrict_members",
           "required": false,
           "type": {
-            "default": true,
             "kind": "bool",
             "rules": []
           }

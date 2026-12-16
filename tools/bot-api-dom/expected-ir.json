@@ -6594,7 +6594,7 @@
           "name": "type",
           "required": false,
           "type": {
-            "default": null,
+            "default": "regular",
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -17515,11 +17515,12 @@
           "name": "sticker_type",
           "required": false,
           "type": {
-            "default": null,
+            "default": "regular",
             "kind": "string",
             "max_len": null,
             "min_len": null,
             "one_of": [
+              "regular",
               "mask",
               "custom_emoji"
             ],
@@ -23830,7 +23831,9 @@
             "kind": "integer",
             "max": null,
             "min": null,
-            "one_of": [],
+            "one_of": [
+              0
+            ],
             "rules": []
           }
         }
@@ -44899,7 +44902,8 @@
               "a",
               "A",
               "i",
-              "I"
+              "I",
+              "1"
             ],
             "rules": []
           }
@@ -46516,7 +46520,8 @@
               "a",
               "A",
               "i",
-              "I"
+              "I",
+              "1"
             ],
             "rules": []
           }

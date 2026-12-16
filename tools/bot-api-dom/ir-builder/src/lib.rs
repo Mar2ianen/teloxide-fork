@@ -8,6 +8,7 @@
 //! rules with their provenance, not silently promoted to requirements.
 
 pub mod mirror;
+mod reviewed_field_literals;
 mod reviewed_integer_ranges;
 
 use serde_json::{json, Map, Value};
@@ -224,6 +225,12 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
                     if open_domain {
                         field["type"]["one_of"] = json!([]);
                     }
+                    reviewed_field_literals::apply(
+                        &object.name,
+                        &f.name,
+                        &f.description,
+                        &mut field,
+                    );
                     out.push(field);
                 }
                 ("fields", out, Vec::new())
@@ -271,6 +278,7 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
                 d
             })?;
             reviewed_integer_ranges::apply(&method.name, &arg.name, &arg.description, &mut field)?;
+            reviewed_field_literals::apply(&method.name, &arg.name, &arg.description, &mut field);
             arg_values.push(field);
         }
         let return_type =

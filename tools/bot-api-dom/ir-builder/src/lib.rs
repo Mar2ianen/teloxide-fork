@@ -130,6 +130,25 @@ fn links_ir(links: &[(String, String)]) -> Value {
     Value::Array(links.iter().map(|(text, href)| json!({"text": text, "href": href})).collect())
 }
 
+/// Correct the provider's legacy use of string defaults for fixed literals.
+/// Presence is carried separately; the literal must never fill a missing field.
+fn is_documented_string_const(description: &str, value: &str) -> bool {
+    let description = description.trim_end().trim_end_matches('.');
+    [format!("“{value}”"), format!("\"{value}\""), value.to_string()]
+        .iter()
+        .filter_map(|token| description.strip_suffix(token))
+        .any(|prefix| {
+            ["always ", "must be "].iter().any(|phrase| {
+                prefix.strip_suffix(phrase).is_some_and(|before| {
+                    let before = before.trim_end();
+                    before.is_empty()
+                        || before.ends_with([',', '.', ';', ':'])
+                        || before.ends_with("Currently,")
+                })
+            })
+        })
+}
+
 fn field_ir(
     name: &str,
     kind: &Type,
@@ -144,6 +163,12 @@ fn field_ir(
         }
         d
     })?;
+    if let Type::String { default: Some(value), .. } = kind {
+        if is_documented_string_const(description, value) {
+            ty["default"] = Value::Null;
+            ty["const"] = json!(value);
+        }
+    }
     let rules: Vec<String> =
         field_rules(kind, description).iter().map(|r| format!("{r:?}")).collect();
     if let Value::Object(map) = &mut ty {
@@ -367,6 +392,21 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
         }
     }
     if map.get("kind").and_then(Value::as_str) == Some("string") {
+        if has_const && has_default {
+            errors.push(Diagnostic::new(
+                "E_STRING_CONST_AND_DEFAULT",
+                path,
+                "string node carries both const and default",
+            ));
+        }
+        if has_const && !map.get("const").is_some_and(Value::is_string) {
+            errors.push(Diagnostic::new(
+                "E_STRING_CONST_VALUE",
+                path,
+                "string const must be a string",
+            ));
+        }
+
         let min_len = map.get("min_len").and_then(Value::as_u64);
         let max_len = map.get("max_len").and_then(Value::as_u64);
         if let (Some(min_len), Some(max_len)) = (min_len, max_len) {

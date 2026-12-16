@@ -165,7 +165,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "IntegerRangeWhen { min: 1, max: 100, condition: HostedBotApi }"
+            ]
           }
         },
         {
@@ -5629,7 +5631,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "IntegerRangeOrSpecial { min: 60, max: 86400, special: 2147483647, ephemeral_only: Some(0) }"
+            ]
           }
         },
         {
@@ -9103,7 +9107,9 @@
             "kind": "integer",
             "max": null,
             "min": null,
-            "one_of": [],
+            "one_of": [
+              2592000
+            ],
             "rules": []
           }
         },
@@ -9116,8 +9122,8 @@
           "type": {
             "default": null,
             "kind": "integer",
-            "max": null,
-            "min": null,
+            "max": 10000,
+            "min": 1,
             "one_of": [],
             "rules": []
           }
@@ -19205,8 +19211,12 @@
             "kind": "integer",
             "max": null,
             "min": null,
-            "one_of": [],
-            "rules": []
+            "one_of": [
+              2592000
+            ],
+            "rules": [
+              "RequiresStringFieldValue { name: \"currency\", value: \"XTR\" }"
+            ]
           }
         },
         {
@@ -24841,7 +24851,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "user",
+            "const": "user",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -24894,7 +24905,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "hidden_user",
+            "const": "hidden_user",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -24950,7 +24962,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "chat",
+            "const": "chat",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -25018,7 +25031,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "channel",
+            "const": "channel",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -26439,7 +26453,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "live_photo",
+            "const": "live_photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -26482,7 +26497,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -26523,7 +26539,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "preview",
+            "const": "preview",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -26594,7 +26611,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -28745,7 +28763,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "solid",
+            "const": "solid",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -28786,7 +28805,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "gradient",
+            "const": "gradient",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -28857,7 +28877,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "freeform_gradient",
+            "const": "freeform_gradient",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -28945,7 +28966,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "fill",
+            "const": "fill",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -28998,7 +29020,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "wallpaper",
+            "const": "wallpaper",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -29075,7 +29098,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "pattern",
+            "const": "pattern",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -29164,7 +29188,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "chat_theme",
+            "const": "chat_theme",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -30841,7 +30866,10 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "IntegerRangeWhen { min: 5, max: 100000, condition: StringField { name: \"currency\", value: \"XTR\" } }",
+              "IntegerRangeWhen { min: 10000000, max: 10000000000000, condition: StringField { name: \"currency\", value: \"TON\" } }"
+            ]
           }
         }
       ],
@@ -32532,7 +32560,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "data",
+            "const": "data",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -32570,7 +32599,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "sign_data",
+            "const": "sign_data",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -32623,7 +32653,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "sent_transaction",
+            "const": "sent_transaction",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -33704,7 +33735,8 @@
           "name": "status",
           "required": true,
           "type": {
-            "default": "creator",
+            "const": "creator",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -33773,7 +33805,8 @@
           "name": "status",
           "required": true,
           "type": {
-            "default": "administrator",
+            "const": "administrator",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -34040,7 +34073,8 @@
           "name": "status",
           "required": true,
           "type": {
-            "default": "member",
+            "const": "member",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -34113,7 +34147,8 @@
           "name": "status",
           "required": true,
           "type": {
-            "default": "restricted",
+            "const": "restricted",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -34373,7 +34408,8 @@
           "name": "status",
           "required": true,
           "type": {
-            "default": "left",
+            "const": "left",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -34416,7 +34452,8 @@
           "name": "status",
           "required": true,
           "type": {
-            "default": "kicked",
+            "const": "kicked",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -35442,7 +35479,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "emoji",
+            "const": "emoji",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -35483,7 +35521,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "custom_emoji",
+            "const": "custom_emoji",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -35557,7 +35596,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "emoji",
+            "const": "emoji",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -35618,7 +35658,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "unique_gift",
+            "const": "unique_gift",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -35858,7 +35899,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "location",
+            "const": "location",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -35918,7 +35960,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "suggested_reaction",
+            "const": "suggested_reaction",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -35978,7 +36021,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "link",
+            "const": "link",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -36019,7 +36063,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "weather",
+            "const": "weather",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -36086,7 +36131,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "unique_gift",
+            "const": "unique_gift",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -36236,7 +36282,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "emoji",
+            "const": "emoji",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -36351,7 +36398,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "custom_emoji",
+            "const": "custom_emoji",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -36392,7 +36440,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "paid",
+            "const": "paid",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -37857,7 +37906,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "regular",
+            "const": "regular",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38077,7 +38127,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "unique",
+            "const": "unique",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38531,7 +38582,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "default",
+            "const": "default",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38566,7 +38618,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "all_private_chats",
+            "const": "all_private_chats",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38597,7 +38650,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "all_group_chats",
+            "const": "all_group_chats",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38628,7 +38682,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "all_chat_administrators",
+            "const": "all_chat_administrators",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38659,7 +38714,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "chat",
+            "const": "chat",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38717,7 +38773,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "chat_administrators",
+            "const": "chat_administrators",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38775,7 +38832,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "chat_member",
+            "const": "chat_member",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38962,7 +39020,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "commands",
+            "const": "commands",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -38988,7 +39047,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "web_app",
+            "const": "web_app",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -39051,7 +39111,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "default",
+            "const": "default",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -39113,7 +39174,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "premium",
+            "const": "premium",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -39151,7 +39213,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "gift_code",
+            "const": "gift_code",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -39189,7 +39252,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "giveaway",
+            "const": "giveaway",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40065,7 +40129,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "animation",
+            "const": "animation",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40252,7 +40317,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "audio",
+            "const": "audio",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40417,7 +40483,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "document",
+            "const": "document",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40548,7 +40615,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "link",
+            "const": "link",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40589,7 +40657,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "live_photo",
+            "const": "live_photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40731,7 +40800,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "location",
+            "const": "location",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40790,7 +40860,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40910,7 +40981,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "sticker",
+            "const": "sticker",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -40973,7 +41045,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "venue",
+            "const": "venue",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41116,7 +41189,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41351,7 +41425,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "voice_note",
+            "const": "voice_note",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41510,7 +41585,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "live_photo",
+            "const": "live_photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41580,7 +41656,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41628,7 +41705,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41819,7 +41897,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "static",
+            "const": "static",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41867,7 +41946,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "animated",
+            "const": "animated",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -41954,7 +42034,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -42002,7 +42083,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43195,7 +43277,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "bold",
+            "const": "bold",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43233,7 +43316,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "italic",
+            "const": "italic",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43271,7 +43355,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "underline",
+            "const": "underline",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43309,7 +43394,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "strikethrough",
+            "const": "strikethrough",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43347,7 +43433,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "spoiler",
+            "const": "spoiler",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43385,7 +43472,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "date_time",
+            "const": "date_time",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43458,7 +43546,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "text_mention",
+            "const": "text_mention",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43508,7 +43597,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "subscript",
+            "const": "subscript",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43546,7 +43636,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "superscript",
+            "const": "superscript",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43584,7 +43675,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "marked",
+            "const": "marked",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43622,7 +43714,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "code",
+            "const": "code",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43660,7 +43753,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "custom_emoji",
+            "const": "custom_emoji",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43721,7 +43815,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "mathematical_expression",
+            "const": "mathematical_expression",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43762,7 +43857,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "url",
+            "const": "url",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43815,7 +43911,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "email_address",
+            "const": "email_address",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43868,7 +43965,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "phone_number",
+            "const": "phone_number",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43921,7 +44019,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "bank_card_number",
+            "const": "bank_card_number",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -43974,7 +44073,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "ton_address",
+            "const": "ton_address",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44027,7 +44127,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "mention",
+            "const": "mention",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44080,7 +44181,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "hashtag",
+            "const": "hashtag",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44133,7 +44235,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "cashtag",
+            "const": "cashtag",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44186,7 +44289,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "bot_command",
+            "const": "bot_command",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44239,7 +44343,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "button",
+            "const": "button",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44277,7 +44382,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "anchor",
+            "const": "anchor",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44318,7 +44424,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "anchor_link",
+            "const": "anchor_link",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44371,7 +44478,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "reference",
+            "const": "reference",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44424,7 +44532,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "reference_link",
+            "const": "reference_link",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44919,7 +45028,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "paragraph",
+            "const": "paragraph",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -44957,7 +45067,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "heading",
+            "const": "heading",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45010,7 +45121,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "pre",
+            "const": "pre",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45063,7 +45175,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "footer",
+            "const": "footer",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45101,7 +45214,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "divider",
+            "const": "divider",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45127,7 +45241,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "mathematical_expression",
+            "const": "mathematical_expression",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45168,7 +45283,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "anchor",
+            "const": "anchor",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45209,7 +45325,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "list",
+            "const": "list",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45250,7 +45367,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "blockquote",
+            "const": "blockquote",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45303,7 +45421,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "expandable_blockquote",
+            "const": "expandable_blockquote",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45356,7 +45475,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "pullquote",
+            "const": "pullquote",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45406,7 +45526,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "collage",
+            "const": "collage",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45459,7 +45580,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "slideshow",
+            "const": "slideshow",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45512,7 +45634,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "table",
+            "const": "table",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45604,7 +45727,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "details",
+            "const": "details",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45669,7 +45793,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "map",
+            "const": "map",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45764,7 +45889,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "buttons",
+            "const": "buttons",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45824,7 +45950,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "animation",
+            "const": "animation",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45886,7 +46013,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "audio",
+            "const": "audio",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45936,7 +46064,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "document",
+            "const": "document",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -45986,7 +46115,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46051,7 +46181,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46113,7 +46244,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "voice_note",
+            "const": "voice_note",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46163,7 +46295,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "thinking",
+            "const": "thinking",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46512,7 +46645,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "paragraph",
+            "const": "paragraph",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46550,7 +46684,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "heading",
+            "const": "heading",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46603,7 +46738,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "pre",
+            "const": "pre",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46656,7 +46792,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "footer",
+            "const": "footer",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46694,7 +46831,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "divider",
+            "const": "divider",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46720,7 +46858,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "mathematical_expression",
+            "const": "mathematical_expression",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46761,7 +46900,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "anchor",
+            "const": "anchor",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46802,7 +46942,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "list",
+            "const": "list",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46843,7 +46984,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "blockquote",
+            "const": "blockquote",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46896,7 +47038,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "expandable_blockquote",
+            "const": "expandable_blockquote",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46949,7 +47092,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "pullquote",
+            "const": "pullquote",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -46999,7 +47143,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "collage",
+            "const": "collage",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47052,7 +47197,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "slideshow",
+            "const": "slideshow",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47105,7 +47251,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "table",
+            "const": "table",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47197,7 +47344,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "details",
+            "const": "details",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47262,7 +47410,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "map",
+            "const": "map",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47357,7 +47506,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "buttons",
+            "const": "buttons",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47417,7 +47567,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "animation",
+            "const": "animation",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47467,7 +47618,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "audio",
+            "const": "audio",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47517,7 +47669,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "document",
+            "const": "document",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47567,7 +47720,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47617,7 +47771,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47667,7 +47822,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "voice_note",
+            "const": "voice_note",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -47717,7 +47873,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "thinking",
+            "const": "thinking",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -48130,7 +48287,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "article",
+            "const": "article",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -48290,7 +48448,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -48511,7 +48670,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "gif",
+            "const": "gif",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -48751,7 +48911,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "mpeg4_gif",
+            "const": "mpeg4_gif",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -48991,7 +49152,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -49247,7 +49409,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "audio",
+            "const": "audio",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -49427,7 +49590,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "voice",
+            "const": "voice",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -49592,7 +49756,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "document",
+            "const": "document",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -49820,7 +49985,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "location",
+            "const": "location",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -49903,7 +50069,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "IntegerRangeOrSpecial { min: 60, max: 86400, special: 2147483647, ephemeral_only: None }"
+            ]
           }
         },
         {
@@ -50028,7 +50196,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "venue",
+            "const": "venue",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -50260,7 +50429,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "contact",
+            "const": "contact",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -50440,7 +50610,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "game",
+            "const": "game",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -50518,7 +50689,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "photo",
+            "const": "photo",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -50694,7 +50866,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "gif",
+            "const": "gif",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -50855,7 +51028,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "mpeg4_gif",
+            "const": "mpeg4_gif",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -51016,7 +51190,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "sticker",
+            "const": "sticker",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -51101,7 +51276,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "document",
+            "const": "document",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -51266,7 +51442,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "video",
+            "const": "video",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -51442,7 +51619,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "voice",
+            "const": "voice",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -51592,7 +51770,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "audio",
+            "const": "audio",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -51947,7 +52126,9 @@
             "max": null,
             "min": null,
             "one_of": [],
-            "rules": []
+            "rules": [
+              "IntegerRangeOrSpecial { min: 60, max: 86400, special: 2147483647, ephemeral_only: None }"
+            ]
           }
         },
         {
@@ -53529,7 +53710,8 @@
           "name": "currency",
           "required": true,
           "type": {
-            "default": "XTR",
+            "const": "XTR",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -53883,7 +54065,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "pending",
+            "const": "pending",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -53909,7 +54092,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "succeeded",
+            "const": "succeeded",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -53965,7 +54149,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "failed",
+            "const": "failed",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -54139,7 +54324,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "user",
+            "const": "user",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -54297,7 +54483,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "chat",
+            "const": "chat",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -54347,7 +54534,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "affiliate_program",
+            "const": "affiliate_program",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -54400,7 +54588,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "fragment",
+            "const": "fragment",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -54438,7 +54627,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "telegram_ads",
+            "const": "telegram_ads",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -54464,7 +54654,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "telegram_api",
+            "const": "telegram_api",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -54510,7 +54701,8 @@
           "name": "type",
           "required": true,
           "type": {
-            "default": "other",
+            "const": "other",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55121,7 +55313,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "data",
+            "const": "data",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55214,7 +55407,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "front_side",
+            "const": "front_side",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55290,7 +55484,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "reverse_side",
+            "const": "reverse_side",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55364,7 +55559,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "selfie",
+            "const": "selfie",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55440,7 +55636,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "file",
+            "const": "file",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55517,7 +55714,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "files",
+            "const": "files",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55597,7 +55795,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "translation_file",
+            "const": "translation_file",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55678,7 +55877,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "translation_files",
+            "const": "translation_files",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,
@@ -55762,7 +55962,8 @@
           "name": "source",
           "required": true,
           "type": {
-            "default": "unspecified",
+            "const": "unspecified",
+            "default": null,
             "kind": "string",
             "max_len": null,
             "min_len": null,

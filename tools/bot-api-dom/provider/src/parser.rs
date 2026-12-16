@@ -227,6 +227,13 @@ fn exact_integer_choices(description: &str) -> Option<Vec<i64>> {
         .ends_with("in seconds; must be one of 6 * 3600, 12 * 3600, 86400, or 2 * 86400")
     {
         Some(vec![6 * 3600, 12 * 3600, 86400, 2 * 86400])
+    } else if description.starts_with(
+        "The number of seconds the subscription will be active for before the next payment.",
+    ) && (description.contains("Currently, it must always be 2592000 (30 days).")
+        || description.contains("Currently, it must always be 2592000 (30 days) if specified."))
+    {
+        // A singleton set is a constraint on a supplied value, not a default.
+        Some(vec![2_592_000])
     } else {
         None
     }
@@ -354,16 +361,23 @@ impl Type {
                     type_one_of
                 };
 
-                let one_of =
-                    exact_integer_choices(&description.plain_text()).unwrap_or(parsed_one_of);
+                let prose = description.plain_text();
+                let one_of = exact_integer_choices(&prose).unwrap_or(parsed_one_of);
+                // This reviewed clause is a static Stars interval, unlike
+                // the tier-dependent bounds on SuggestedPostPrice.amount.
+                let is_chat_subscription_price = prose.ends_with(
+                    "pay initially and after each subsequent subscription period to be a member of the chat; 1-10000",
+                );
+                let documented_min = is_chat_subscription_price.then_some(1);
+                let documented_max = is_chat_subscription_price.then_some(10_000);
                 Type::Integer {
                     default: default
                         .as_deref()
                         .map(str::parse)
                         .transpose()?
                         .or(type_default),
-                    min: min.as_deref().map(str::parse).transpose()?.or(type_min),
-                    max: max.as_deref().map(str::parse).transpose()?.or(type_max),
+                    min: documented_min.or(min.as_deref().map(str::parse).transpose()?).or(type_min),
+                    max: documented_max.or(max.as_deref().map(str::parse).transpose()?).or(type_max),
                     one_of,
                 }
             }

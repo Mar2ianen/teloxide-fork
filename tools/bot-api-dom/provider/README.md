@@ -24,6 +24,13 @@ Rust bindings may use typed wrappers and may preserve unknown values received
 from Telegram. These are binding and decoding policies, not additions to the
 documented outgoing contract.
 
+A required literal or a documented singleton is a constraint, not a default.
+A conditional range must retain its scope: the hosted webhook limit is not a
+local-server limit, and the Stars and TON price bounds are independent.
+A range with a sentinel remains a disjunction; an ephemeral live-location
+rule applies only in that context. These IR facts do not implicitly add a
+runtime Rust validator or change public Rust types.
+
 ## Usage
 
 Just clone the repo and run `cargo run` for the latest schema. The schema will be at `schema/custom_v2.json` If you want schema of an earlier version of the TBA, use web archive link as an argument: `cargo run -- https://web.archive.org/web/20250817052931/https://core.telegram.org/bots/api`

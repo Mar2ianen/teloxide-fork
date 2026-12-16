@@ -9,6 +9,24 @@ pub enum FieldRule {
     RequiredWhen(Condition),
     ArrayLengthWhen { len: usize, condition: Condition },
     StrictlyIncreasing,
+    IntegerRangeWhen {
+        min: i64,
+        max: i64,
+        condition: Condition,
+    },
+    /// Finite interval or sentinel in the ordinary case. If present, the
+    /// ephemeral-only literal replaces the entire ordinary domain.
+    IntegerRangeOrSpecial {
+        min: i64,
+        max: i64,
+        special: i64,
+        ephemeral_only: Option<i64>,
+    },
+    /// If this field is supplied, the named sibling must equal this value.
+    RequiresStringFieldValue {
+        name: &'static str,
+        value: &'static str,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +38,8 @@ pub enum Condition {
     DestinationIsDirectMessagesChat,
     HtmlInlineVideoResult,
     PaymentInTelegramStars,
+    HostedBotApi,
+    StringField { name: &'static str, value: &'static str },
 }
 
 pub fn field_rules(ty: &Type, description: &str) -> Vec<FieldRule> {
@@ -94,8 +114,57 @@ pub fn field_rules(ty: &Type, description: &str) -> Vec<FieldRule> {
     if clauses.contains("must be specified in a strictly increasing order") {
         rules.push(FieldRule::StrictlyIncreasing);
     }
+    if matches!(ty, Type::Integer { .. }) {
+        numeric_field_rules(&clauses, &mut rules);
+    }
     rules
 }
+
+fn numeric_field_rules(clauses: &str, rules: &mut Vec<FieldRule>) {
+    if clauses.starts_with(
+        "the maximum allowed number of simultaneous https connections to the webhook for update \
+         delivery, 1-100.",
+    ) {
+        // The Local Bot API Server section documents a separate limit; the
+        // method-table constraint must not become an unconditional bound.
+        rules.push(FieldRule::IntegerRangeWhen {
+            min: 1,
+            max: 100,
+            condition: Condition::HostedBotApi,
+        });
+    }
+    if clauses.contains(
+        "must be between 60 and 86400, or 0x7fffffff for live locations that can be edited \
+         indefinitely",
+    ) {
+        rules.push(FieldRule::IntegerRangeOrSpecial {
+            min: 60,
+            max: 86_400,
+            special: 0x7fff_ffff,
+            ephemeral_only: clauses.contains("must be 0 for ephemeral messages.").then_some(0),
+        });
+    }
+    if clauses.contains(
+        "price in telegram stars must be between 5 and 100000, and price in nanograms must be \
+         between 10000000 and 10000000000000.",
+    ) {
+        for (value, min, max) in [("XTR", 5, 100_000), ("TON", 10_000_000, 10_000_000_000_000)] {
+            rules.push(FieldRule::IntegerRangeWhen {
+                min,
+                max,
+                condition: Condition::StringField { name: "currency", value },
+            });
+        }
+    }
+    if clauses.starts_with(
+        "the number of seconds the subscription will be active for before the next payment.",
+    ) && clauses
+        .contains("the currency must be set to “xtr” (telegram stars) if the parameter is used.")
+    {
+        rules.push(FieldRule::RequiresStringFieldValue { name: "currency", value: "XTR" });
+    }
+}
+
 
 /// Only the exact anchored literal clauses currently reviewed. A default is not a literal.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

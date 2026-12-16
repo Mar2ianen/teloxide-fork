@@ -424,10 +424,16 @@ impl LeaseStorage for TursoKvStorage {
                 let key = key.clone();
                 async move {
                     let now = now_unix_ms();
-                    let deadline = deadline_unix_ms(now, ttl)?;
-                    let local_deadline = Instant::now()
-                        .checked_add(ttl)
-                        .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
+                    // Keep domain errors separate from retryable database errors.
+                    let deadline = match deadline_unix_ms(now, ttl) {
+                        Ok(deadline) => deadline,
+                        Err(err) => return Ok(Err(err)),
+                    };
+                    let Some(local_deadline) = Instant::now().checked_add(ttl) else {
+                        return Ok(Err(StorageError::Unsupported(
+                            "lease ttl out of representable range",
+                        )));
+                    };
                     let mut rows = conn
                         .query(
                             "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
@@ -449,10 +455,10 @@ impl LeaseStorage for TursoKvStorage {
                         }
                         None => None,
                     };
-                    Ok(lease)
+                    Ok(Ok(lease))
                 }
             })
-            .await
+            .await?
         })
     }
 
@@ -467,23 +473,28 @@ impl LeaseStorage for TursoKvStorage {
             this.with_conn(|conn| {
                 let lease = lease.clone();
                 async move {
+                    let now = now_unix_ms();
+                    let deadline = match deadline_unix_ms(now, ttl) {
+                        Ok(deadline) => deadline,
+                        Err(err) => return Ok(Err(err)),
+                    };
                     let updated = conn
                         .execute(
                             "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE \
                              scope = ? AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
                             (
-                                deadline_unix_ms(now_unix_ms(), ttl)?,
+                                deadline,
                                 lease.key().scope().as_str().to_owned(),
                                 lease.key().key().to_owned(),
                                 lease.fencing_token() as i64,
-                                now_unix_ms(),
+                                now,
                             ),
                         )
                         .await?;
-                    Ok(updated == 1)
+                    Ok(Ok(updated == 1))
                 }
             })
-            .await
+            .await?
         })
     }
 

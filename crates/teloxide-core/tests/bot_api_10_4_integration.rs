@@ -619,6 +619,78 @@ async fn default_parse_mode_visits_each_media_caption_independently() {
 }
 
 #[tokio::test]
+async fn default_parse_mode_visits_each_media_group_kind_caption() {
+    // #137 review: the parse-mode adaptor visitor must reach the
+    // caption of every permitted media-group kind (not only Photo),
+    // independently per item, and explicit caption_entities (even
+    // empty) must suppress the default for that item only.
+    fn fid(id: &str) -> InputFile {
+        InputFile::file_id(FileId(id.into()))
+    }
+    fn live_photo(with_entities: bool) -> InputMediaGroupItem {
+        let mut live = InputMediaLivePhoto::new(fid("live-video"), fid("live-photo"));
+        live.caption = Some("caption".into());
+        if with_entities {
+            live.caption_entities = Some(Vec::new());
+        }
+        InputMediaGroupItem::from(live)
+    }
+    fn items(with_entities: bool) -> Vec<InputMediaGroupItem> {
+        let photo = InputMediaPhoto::new(fid("photo")).caption("caption");
+        let photo =
+            if with_entities { photo.caption_entities(Vec::<MessageEntity>::new()) } else { photo };
+        let video = InputMediaVideo::new(fid("video")).caption("caption");
+        let video =
+            if with_entities { video.caption_entities(Vec::<MessageEntity>::new()) } else { video };
+        let audio = InputMediaAudio::new(fid("audio")).caption("caption");
+        let audio =
+            if with_entities { audio.caption_entities(Vec::<MessageEntity>::new()) } else { audio };
+        let document = InputMediaDocument::new(fid("document")).caption("caption");
+        let document = if with_entities {
+            document.caption_entities(Vec::<MessageEntity>::new())
+        } else {
+            document
+        };
+        vec![
+            InputMediaGroupItem::from(photo),
+            live_photo(with_entities),
+            InputMediaGroupItem::from(video),
+            InputMediaGroupItem::from(audio),
+            InputMediaGroupItem::from(document),
+        ]
+    }
+
+    // A visual album may mix photo, live photo and video. Audio and
+    // documents must each stay within their own homogeneous album.
+    let defaults = items(false);
+    let explicit = items(true);
+    for indices in [&[0, 1, 2][..], &[3][..], &[4][..]] {
+        let album: Vec<_> = indices
+            .iter()
+            .map(|&i| defaults[i].clone())
+            .chain(indices.iter().map(|&i| explicit[i].clone()))
+            .collect();
+        let request =
+            capture(|bot| bot.parse_mode(ParseMode::Html).send_media_group(ChatId(7), album)).await;
+        let media: Value =
+            serde_json::from_str(multipart_field(&request, "media").unwrap()).unwrap();
+        let media = media.as_array().unwrap();
+        assert_eq!(media.len(), indices.len() * 2);
+        let kinds = ["photo", "live_photo", "video", "audio", "document"];
+        for (pair, &index) in indices.iter().enumerate() {
+            let default = &media[pair];
+            let explicit = &media[pair + indices.len()];
+            assert_eq!(default["type"], kinds[index]);
+            assert_eq!(explicit["type"], kinds[index]);
+            assert_eq!(default["parse_mode"], "HTML", "default must visit {default}");
+            assert!(default.get("caption_entities").is_none());
+            assert!(explicit.get("parse_mode").is_none(), "entities suppress default: {explicit}");
+            assert_eq!(explicit["caption_entities"], json!([]));
+        }
+    }
+}
+
+#[tokio::test]
 async fn default_parse_mode_visits_inline_captions_and_override_content_independently() {
     let results = [
         json!({"type":"photo","id":"photo","photo_file_id":"file","caption":"caption","caption_entities":[],

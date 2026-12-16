@@ -22,21 +22,24 @@ Add representative and malformed wire fixtures, trace every newly introduced nes
 
 ## Generator commands
 
-The standalone Telorite backend is the method generator. It emits payloads,
-setters, requester methods, adaptor forwarding and the generated type-check
-fixtures. It does not generate or replace source files under `src/types/`.
+The pinned public Telorite backend generates the checked-in method artifacts
+and the supported type modules. The ordinary Teloxide workspace does not
+depend on the tool. A clean checkout is required so the exact commit, IR and
+compatibility overrides agree. For a work-in-progress API update, commit the
+inputs in a scratch branch before generating.
 
-Use the formatter from this checkout's pinned Rust toolchain:
+Install the generator compiler once and use the formatter from this checkout:
 
 ```sh
-export RUSTFMT="$(rustup which rustfmt)"
-cargo run --locked --manifest-path tools/tba-backend-parity/Cargo.toml -- --check
-cargo run --locked --manifest-path tools/tba-backend-parity/Cargo.toml -- --stage /tmp/teloxide-methods-new
+rustup toolchain install 1.85.1 --profile minimal
+tools/tba-full-codegen/run.sh --check
+tools/tba-full-codegen/run.sh --stage /tmp/teloxide-generated-new
 ```
 
-Check mode never changes the checkout. Stage mode writes only to a new directory;
-review changes relative to `crates/teloxide-core/src` before applying them, and
-remove obsolete generated payloads explicitly. Run the existing wire and CI
-checks before merging. The in-crate generator stays available as an independent
-comparison and rollback path during migration. The separate Cargo workspace
-does not change Teloxide's normal dependency or feature graph.
+Check mode compares every emitted Rust artifact to the checkout; it does not
+compare against its own output. Stage mode writes to a new directory only. It
+does not overwrite checkout files or delete handwritten modules. Review the
+staged diff relative to `crates/teloxide-core/src`, apply it and run the wire
+tests and CI; review removed generated files explicitly. The isolated method
+tool under `tools/tba-backend-parity` and the in-crate generator remain
+independent comparison and rollback paths.

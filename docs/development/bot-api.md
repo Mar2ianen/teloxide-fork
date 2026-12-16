@@ -22,13 +22,21 @@ Add representative and malformed wire fixtures, trace every newly introduced nes
 
 ## Generator commands
 
-Use the existing pinned workflow and [testing documentation](../testing.md). The repository distinguishes generation/write mode from checks. Inspect the active generator first; use the documented `TELOXIDE_CODEGEN_WRITE=1` mode when necessary, then run:
+The standalone Telorite backend is the method generator. It emits payloads,
+setters, requester methods, adaptor forwarding and the generated type-check
+fixtures. It does not generate or replace source files under `src/types/`.
+
+Use the formatter from this checkout's pinned Rust toolchain:
 
 ```sh
-cargo test -p teloxide-core --features "full nightly" codegen -- --nocapture
-cargo fmt --all
-git diff --check
-git status --short
+export RUSTFMT="$(rustup which rustfmt)"
+cargo run --locked --manifest-path tools/tba-backend-parity/Cargo.toml -- --check
+cargo run --locked --manifest-path tools/tba-backend-parity/Cargo.toml -- --stage /tmp/teloxide-methods-new
 ```
 
-A first run that generates a diff is not a pass. Inspect and rerun checks on intended final output. Compare the exact target API independently of codegen. See [repository map](repository-map.md) and [wire rules](wire.md).
+Check mode never changes the checkout. Stage mode writes only to a new directory;
+review changes relative to `crates/teloxide-core/src` before applying them, and
+remove obsolete generated payloads explicitly. Run the existing wire and CI
+checks before merging. The in-crate generator stays available as an independent
+comparison and rollback path during migration. The separate Cargo workspace
+does not change Teloxide's normal dependency or feature graph.

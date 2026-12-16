@@ -1,0 +1,33 @@
+name: Teloxide generator parity
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/tba-backend-parity.yml'
+      - 'tools/tba-backend-parity/**'
+      - 'crates/teloxide-core/src/codegen/**'
+      - 'crates/teloxide-core/src/payloads/**'
+      - 'crates/teloxide-core/src/payloads.rs'
+      - 'crates/teloxide-core/src/requests/requester.rs'
+      - 'crates/teloxide-core/src/local_macros.rs'
+      - rust-toolchain.toml
+      - rustfmt.toml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  method-parity:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check method artifacts with an isolated Cargo graph
+        shell: bash
+        run: |
+          export RUSTFMT="$(rustup which rustfmt)"
+          cargo run --locked --manifest-path tools/tba-backend-parity/Cargo.toml -- --check
+          git diff --exit-code

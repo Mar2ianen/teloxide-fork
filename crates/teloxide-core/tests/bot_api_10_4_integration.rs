@@ -846,27 +846,36 @@ async fn guest_result_replacement_is_not_rewritten_at_send_time() {
     use teloxide_core::requests::HasPayload as _;
 
     for capture_by_ref in [false, true] {
-        let build = |bot: Bot| {
-            let result = |id, content| {
-                serde_json::from_value(json!({
-                    "type":"article","id":id,"title":"title","input_message_content":content
-                }))
-                .unwrap()
+        for replacement_entities in [None, Some(json!([]))] {
+            let build = |bot: Bot| {
+                let result = |id, content| {
+                    serde_json::from_value(json!({
+                        "type":"article","id":id,"title":"title","input_message_content":content
+                    }))
+                    .unwrap()
+                };
+                let mut request = bot.parse_mode(ParseMode::Html).answer_guest_query(
+                    "guest-id",
+                    result("original", json!({"message_text":"original"})),
+                );
+                let mut content = json!({"message_text":"replacement text"});
+                if let Some(entities) = &replacement_entities {
+                    content["entities"] = entities.clone();
+                }
+                request.payload_mut().result = result("replacement", content);
+                request
             };
-            let mut request = bot.parse_mode(ParseMode::Html).answer_guest_query(
-                "guest-id",
-                result("original", json!({"message_text":"original"})),
-            );
-            request.payload_mut().result =
-                result("replacement", json!({"message_text":"text","entities":[]}));
-            request
-        };
-        let request =
-            if capture_by_ref { capture_send_ref(build).await } else { capture(build).await };
-        let result: Value =
-            serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
-        assert_eq!(result["id"], "replacement");
-        assert_eq!(result["input_message_content"]["entities"], json!([]));
-        assert!(result["input_message_content"].get("parse_mode").is_none());
+            let request =
+                if capture_by_ref { capture_send_ref(build).await } else { capture(build).await };
+            let result: Value =
+                serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
+            assert_eq!(result["id"], "replacement");
+            let content = &result["input_message_content"];
+            assert_eq!(content["message_text"], "replacement text");
+            assert_eq!(content.get("entities"), replacement_entities.as_ref());
+            // A replacement with no entities would receive HTML under
+            // send-time defaulting. Neither send path should rewrite it.
+            assert!(content.get("parse_mode").is_none());
+        }
     }
 }

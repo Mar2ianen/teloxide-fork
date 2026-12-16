@@ -330,7 +330,7 @@ dependencies = [
 [[package]]
 name = "tba-schema"
 version = "0.1.1"
-source = "git+https://github.com/Telorite/tba-schema?rev=b2b0aeaaacf549dc0d11caec1877097ad5dee7be#b2b0aeaaacf549dc0d11caec1877097ad5dee7be"
+source = "git+https://github.com/Telorite/tba-schema?rev=50c6c7f77ba63c072d0df6ca5b16066bde434e3c#50c6c7f77ba63c072d0df6ca5b16066bde434e3c"
 dependencies = [
  "clap",
  "indexmap",

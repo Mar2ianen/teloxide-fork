@@ -1392,26 +1392,37 @@ mod tests {
 
     #[tokio::test]
     async fn tx_commit_conflict_applies_none_of_its_writes() {
+        async fn value_and_version(
+            storage: &InMemKvStorage,
+            key: &ScopedKey,
+        ) -> (Option<Vec<u8>>, u64) {
+            let (value, version) = match storage.observe(key).await.unwrap() {
+                Observed::Present { value, version } => (Some(value), version),
+                Observed::Absent { version } => (None, version),
+            };
+            (value, version.counter_for(storage.inner.instance_id, key).unwrap())
+        }
+
         let storage = InMemKvStorage::new();
         let first = key("dialogue", "first");
         let second = key("dialogue", "second");
         let new = key("dialogue", "new");
         storage.put(first.clone(), b"first-base".to_vec()).await.unwrap();
         storage.put(second.clone(), b"second-base".to_vec()).await.unwrap();
-        let first_before = storage.observe(&first).await.unwrap();
-        let new_before = storage.observe(&new).await.unwrap();
+        let first_before = value_and_version(&storage, &first).await;
+        let new_before = value_and_version(&storage, &new).await;
 
         let tx = storage.begin().await.unwrap();
         tx.remove(&first).await.unwrap();
         tx.put(second.clone(), b"second-stale".to_vec()).await.unwrap();
         tx.put(new.clone(), b"new-stale".to_vec()).await.unwrap();
         storage.put(second.clone(), b"outside".to_vec()).await.unwrap();
-        let second_outside = storage.observe(&second).await.unwrap();
+        let second_outside = value_and_version(&storage, &second).await;
 
         assert!(matches!(tx.commit().await, Err(StorageError::VersionConflict)));
-        assert_eq!(storage.observe(&first).await.unwrap(), first_before);
-        assert_eq!(storage.observe(&second).await.unwrap(), second_outside);
-        assert_eq!(storage.observe(&new).await.unwrap(), new_before);
+        assert_eq!(value_and_version(&storage, &first).await, first_before);
+        assert_eq!(value_and_version(&storage, &second).await, second_outside);
+        assert_eq!(value_and_version(&storage, &new).await, new_before);
     }
 
     #[tokio::test]

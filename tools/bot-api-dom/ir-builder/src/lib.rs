@@ -1,14 +1,8 @@
 //! Neutral IR over the pinned DOM provider (`tba-parser`).
 //!
-//! The provider's `Type::Bool { default: Some(true) }` conflates two
-//! different documented facts: an HTTP-wire type cell of exactly `True`
-//! (the field, when present, is always `true`) and a `Boolean` field whose
-//! prose says it defaults to a value. The IR keeps them apart per B012
-//! (tba-schema `docs/p0-07-decision-draft.ru.md`): a `True` cell becomes
-//! `{"kind":"bool","const":true}` with `required` carried separately, and
-//! only a prose default becomes `"default"`. The one ambiguous combination
-//! (both signals claim the same boolean) is a hard error, never a guess.
-//!
+//! The DOM provider keeps a documented `True` type cell distinct from a
+//! prose default. Letting them collide is a hard error, never a guess.
+
 //! The IR is provider-neutral JSON: no Teloxide type names, no Rust shapes.
 //! Provider-derived prose heuristics (`field_rules`) are carried as named
 //! rules with their provenance, not silently promoted to requirements.
@@ -19,8 +13,7 @@ mod reviewed_integer_ranges;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
-use tba_parser::semantics::field_rules;
-use tba_parser::{Argument, Field, MethodArgs, ObjectData, Parsed, Type};
+use tba_parser::{semantics::field_rules, Argument, Field, MethodArgs, ObjectData, Parsed, Type};
 
 /// SHA-256 of the unpacked frozen Bot API 10.5 HTML
 /// (`docs/bot-api-10.5/source.json` in teloxide-fork).
@@ -81,34 +74,28 @@ fn type_ir(ty: &Type, description: &str, top_level: bool) -> Result<Value, Diagn
             "max_len": max_len,
             "one_of": one_of,
         })),
-        Type::Bool { default } => {
-            // At top level the provider merges a prose default with the
-            // `True`-cell marker. If prose also claims a default, the two
-            // documented facts collide in one field: fail closed.
+        Type::Bool { const_value, default } => {
+            // Recover trailing prose defaults missed by the sentence parser,
+            // but never apply the surrounding field prose to nested leaves.
             let prose_default =
                 if top_level { description_mentions_default(description) } else { None };
-            match (*default, prose_default) {
-                (Some(true), None) => Ok(json!({"kind": "bool", "const": true})),
-                // `Some(false)` can never come from a `True` type cell; it is
-                // always the provider's prose-default extraction.
-                (Some(false), None) | (Some(false), Some(false)) => {
-                    Ok(json!({"kind": "bool", "default": false}))
-                }
-                (Some(value), Some(prose)) => Err(Diagnostic::new(
-                    "E_BOOL_AMBIGUOUS",
-                    String::new(),
-                    format!(
-                        "bool carries both a {value} marker and a prose default of {prose}; \
-                         cannot tell a literal from a default"
-                    ),
+            if matches!((*default, prose_default), (Some(a), Some(b)) if a != b) {
+                return Err(Diagnostic::new("E_BOOL_AMBIGUOUS", "", "conflicting bool defaults"));
+            }
+            match (*const_value, default.or(prose_default)) {
+                (Some(true), None) => Ok(json!({"kind":"bool", "const":true})),
+                (Some(false), None) => Err(Diagnostic::new(
+                    "E_BOOL_CONST_VALUE",
+                    "",
+                    "only True type cells are supported",
                 )),
-                // The provider's sentence patterns miss trailing
-                // "…, defaults to X" clauses (sendPoll.is_anonymous and
-                // friends). The description reaching the IR is already
-                // provider-extracted text; applying this one narrow prose
-                // rule to it is explicit and enumerated in COMPLETENESS.md.
-                (None, Some(prose)) => Ok(json!({"kind": "bool", "default": prose})),
-                (None, None) => Ok(json!({"kind": "bool"})),
+                (Some(_), Some(_)) => Err(Diagnostic::new(
+                    "E_BOOL_AMBIGUOUS",
+                    "",
+                    "bool literal cannot have a prose default",
+                )),
+                (None, Some(value)) => Ok(json!({"kind":"bool", "default":value})),
+                (None, None) => Ok(json!({"kind":"bool"})),
             }
         }
         Type::Float => Ok(json!({"kind": "float"})),
@@ -202,11 +189,8 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
                         &f.links,
                     )
                     .map_err(|mut d| {
-                        d.path = format!(
-                            "/objects/{}/{}",
-                            object.name,
-                            d.path.trim_start_matches('/')
-                        );
+                        d.path =
+                            format!("/objects/{}/{}", object.name, d.path.trim_start_matches('/'));
                         d
                     })?;
                     reviewed_integer_ranges::apply_object(
@@ -741,7 +725,10 @@ pub fn lowering_checks(
             warnings.push(Diagnostic::new(
                 "W_RUST_LITERAL_GAP",
                 String::new(),
-                format!("{gap}: IR constrains the field to literal true, Rust accepts any bool (known #250 debt)"),
+                format!(
+                    "{gap}: IR constrains the field to literal true, Rust accepts any bool (known \
+                     #250 debt)"
+                ),
             ));
         }
     }

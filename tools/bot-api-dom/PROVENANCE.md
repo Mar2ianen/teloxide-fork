@@ -38,7 +38,8 @@ Later local `semantics.rs` variants (setMySettings word-sequence actions,
 
 The current provider includes local changes in `src/parser.rs` and
 `src/semantics.rs` to retain documented literal choices and recognize the
-HTML-video conditional in both the frozen and current prose. The provider
+HTML-video conditional in both the frozen and current prose, and to extract
+reviewed numeric domains and list constraints without changing Rust types. The provider
 README also records the documented-contract policy. These changes do not
 replace the frozen HTML or alter its recorded hash. The current provider tree,
-including its README, is `221b2aaf9b4a1581b8539a7e42d06ea259fad88f`.
+including its README, is `c1130d672d1d04501766a4a4f2462014f12bc685`.

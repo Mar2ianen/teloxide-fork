@@ -1,0 +1,145 @@
+use serde_json::{json, Value};
+
+fn frozen() -> String {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../docs/bot-api-10.5/api.html.gz");
+    let output = std::process::Command::new("gzip").arg("-dc").arg(path).output().unwrap();
+    assert!(output.status.success());
+    String::from_utf8(output.stdout).unwrap()
+}
+
+fn field<'a>(ir: &'a Value, group: &str, list: &str, owner: &str, name: &str) -> &'a Value {
+    ir[group].as_array().unwrap().iter().find(|r| r["name"] == owner).unwrap()[list]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|f| f["name"] == name)
+        .unwrap()
+}
+
+#[test]
+fn frozen_array_lengths_and_order_are_separate_facts() {
+    let ir = tba_dom_ir::ir_from_html(&frozen()).unwrap();
+    for color in ["light_theme_other_colors", "dark_theme_other_colors"] {
+        let f = field(&ir, "objects", "fields", "UniqueGiftColors", color);
+        assert_eq!(f["type"]["items"]["kind"], "integer");
+        assert_eq!(f["type"]["rules"], json!(["ArrayLength { min: 1, max: 3 }"]));
+    }
+
+    for (method, sorted) in [
+        ("copyMessages", true),
+        ("forwardMessages", true),
+        ("deleteMessages", false),
+        ("deleteBusinessMessages", false),
+    ] {
+        let f = field(&ir, "methods", "args", method, "message_ids");
+        let mut rules = vec!["ArrayLength { min: 1, max: 100 }"];
+        if sorted {
+            rules.push("StrictlyIncreasing");
+        }
+        assert_eq!(f["type"]["items"]["kind"], "integer");
+        assert_eq!(f["type"]["rules"], json!(rules), "{method}");
+    }
+}
+
+#[test]
+fn changing_html_bounds_changes_machine_rules_not_element_types() {
+    let html = frozen();
+    let changed = html
+        .replace("1-100 identifiers of messages", "2-99 identifiers of messages")
+        .replace("1-3 additional colors", "2-4 additional colors");
+    assert_ne!(html, changed);
+    let ir = tba_dom_ir::ir_from_html(&changed).unwrap();
+    let f = field(&ir, "methods", "args", "copyMessages", "message_ids");
+    assert_eq!(f["type"]["items"]["kind"], "integer");
+    assert_eq!(
+        f["type"]["rules"],
+        json!(["ArrayLength { min: 2, max: 99 }", "StrictlyIncreasing"])
+    );
+    let f = field(&ir, "objects", "fields", "UniqueGiftColors", "light_theme_other_colors");
+    assert_eq!(f["type"]["items"]["kind"], "integer");
+    assert_eq!(f["type"]["rules"], json!(["ArrayLength { min: 2, max: 4 }"]));
+}
+
+#[test]
+fn further_ranges_are_exact_and_keep_the_element_type() {
+    let ir = tba_dom_ir::ir_from_html(&frozen()).unwrap();
+    for (group, list, owner, name, min, max) in [
+        ("objects", "fields", "InputChecklist", "tasks", 1, 30),
+        ("objects", "fields", "InputSticker", "emoji_list", 1, 20),
+        ("objects", "fields", "InputSticker", "keywords", 0, 20),
+        ("objects", "fields", "InputRichBlockButtons", "buttons", 1, 8),
+        ("methods", "args", "setStickerEmojiList", "emoji_list", 1, 20),
+        ("methods", "args", "setStickerKeywords", "keywords", 0, 20),
+        ("methods", "args", "createNewStickerSet", "stickers", 1, 50),
+        ("methods", "args", "sendMediaGroup", "media", 2, 10),
+        ("methods", "args", "sendPoll", "options", 1, 12),
+        ("methods", "args", "sendPoll", "country_codes", 0, 12),
+    ] {
+        let ty = &field(&ir, group, list, owner, name)["type"];
+        assert_eq!(ty["kind"], "array", "{owner}.{name}");
+        assert_eq!(
+            ty["rules"],
+            json!([format!("ArrayLength {{ min: {min}, max: {max} }}")]),
+            "{owner}.{name}"
+        );
+    }
+}
+
+#[test]
+fn maximum_only_and_contextual_rules_do_not_invent_minimums() {
+    let ir = tba_dom_ir::ir_from_html(&frozen()).unwrap();
+    for (group, list, owner, name, max) in [
+        ("methods", "args", "sendPaidMedia", "media", 10),
+        ("objects", "fields", "GiveawayWinners", "winners", 100),
+        ("methods", "args", "setMyCommands", "commands", 100),
+        ("methods", "args", "getCustomEmojiStickers", "custom_emoji_ids", 200),
+    ] {
+        assert_eq!(
+            field(&ir, group, list, owner, name)["type"]["rules"],
+            json!([format!("ArrayMaxLength {{ max: {max} }}")]),
+            "{owner}.{name}"
+        );
+    }
+    assert_eq!(
+        field(&ir, "methods", "args", "setManagedBotAccessSettings", "added_user_ids")["type"]
+            ["rules"],
+        json!(["ArrayMaxLengthWhen { max: 10, condition: BooleanField { name: \
+                \"is_access_restricted\", value: true } }"])
+    );
+    for method in ["sendInvoice", "createInvoiceLink"] {
+        assert_eq!(
+            field(&ir, "methods", "args", method, "suggested_tip_amounts")["type"]["rules"],
+            json!([
+                "ArrayMaxLength { max: 4 }",
+                "ArrayItemsGreaterThan { value: 0 }",
+                "StrictlyIncreasing",
+                "ArrayItemsAtMostField { name: \"max_tip_amount\" }"
+            ])
+        );
+    }
+}
+
+#[test]
+fn mutations_of_further_bounds_affect_only_applicable_rules() {
+    let html = frozen();
+    let changed = html
+        .replace("must include 2-10 items", "must include 3-9 items")
+        .replace("of up to 10 identifiers of users", "of up to 9 identifiers of users")
+        .replace("At most 4 suggested tip amounts", "At most 5 suggested tip amounts");
+    let ir = tba_dom_ir::ir_from_html(&changed).unwrap();
+    assert_eq!(
+        field(&ir, "methods", "args", "sendMediaGroup", "media")["type"]["rules"],
+        json!(["ArrayLength { min: 3, max: 9 }"])
+    );
+    assert_eq!(
+        field(&ir, "methods", "args", "setManagedBotAccessSettings", "added_user_ids")["type"]
+            ["rules"],
+        json!(["ArrayMaxLengthWhen { max: 9, condition: BooleanField { name: \
+                \"is_access_restricted\", value: true } }"])
+    );
+    assert_eq!(
+        field(&ir, "methods", "args", "sendInvoice", "suggested_tip_amounts")["type"]["rules"][0],
+        "ArrayMaxLength { max: 5 }"
+    );
+}

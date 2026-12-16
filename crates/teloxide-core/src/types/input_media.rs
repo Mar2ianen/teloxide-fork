@@ -1091,7 +1091,7 @@ mod tests {
     }
 
     #[test]
-    fn variant_tags_match_pinned_ir_defaults() {
+    fn variant_tags_match_pinned_ir_consts() {
         // Hunt (codegen IR wire differential): every InputMedia
         // variant must serialize the `type` constant the pinned Bot
         // API 10.5 IR declares for its element object (Animation ->
@@ -1127,8 +1127,10 @@ mod tests {
                 .iter()
                 .find(|f| f["name"] == "type")
                 .expect("type field in IR element");
-            let default = type_field["type"]["default"].as_str().expect("type default in IR");
-            assert!(expected.insert(name, default).is_none(), "duplicate IR element {name}");
+            let tag_type = &type_field["type"];
+            assert!(tag_type["default"].is_null(), "{name}.type is not a default");
+            let tag = tag_type["const"].as_str().expect("type const in IR");
+            assert!(expected.insert(name, tag).is_none(), "duplicate IR element {name}");
         }
         assert_eq!(expected.len(), 6, "IR InputMedia element count changed");
 

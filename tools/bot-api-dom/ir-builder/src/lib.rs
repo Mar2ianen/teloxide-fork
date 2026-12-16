@@ -14,6 +14,7 @@
 //! rules with their provenance, not silently promoted to requirements.
 
 pub mod mirror;
+mod reviewed_integer_ranges;
 
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
@@ -130,6 +131,25 @@ fn links_ir(links: &[(String, String)]) -> Value {
     Value::Array(links.iter().map(|(text, href)| json!({"text": text, "href": href})).collect())
 }
 
+/// Correct the provider's legacy use of string defaults for fixed literals.
+/// Presence is carried separately; the literal must never fill a missing field.
+fn is_documented_string_const(description: &str, value: &str) -> bool {
+    let description = description.trim_end().trim_end_matches('.');
+    [format!("“{value}”"), format!("\"{value}\""), value.to_string()]
+        .iter()
+        .filter_map(|token| description.strip_suffix(token))
+        .any(|prefix| {
+            ["always ", "must be "].iter().any(|phrase| {
+                prefix.strip_suffix(phrase).is_some_and(|before| {
+                    let before = before.trim_end();
+                    before.is_empty()
+                        || before.ends_with([',', '.', ';', ':'])
+                        || before.ends_with("Currently,")
+                })
+            })
+        })
+}
+
 fn field_ir(
     name: &str,
     kind: &Type,
@@ -144,6 +164,12 @@ fn field_ir(
         }
         d
     })?;
+    if let Type::String { default: Some(value), .. } = kind {
+        if is_documented_string_const(description, value) {
+            ty["default"] = Value::Null;
+            ty["const"] = json!(value);
+        }
+    }
     let rules: Vec<String> =
         field_rules(kind, description).iter().map(|r| format!("{r:?}")).collect();
     if let Value::Object(map) = &mut ty {
@@ -167,24 +193,29 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             ObjectData::Fields(fields) => {
                 let mut out = Vec::new();
                 for f in fields {
-                    out.push(
-                        field_ir(
-                            &f.name,
-                            &f.kind,
-                            f.required,
-                            &f.description,
-                            &f.description_md,
-                            &f.links,
-                        )
-                        .map_err(|mut d| {
-                            d.path = format!(
-                                "/objects/{}/{}",
-                                object.name,
-                                d.path.trim_start_matches('/')
-                            );
-                            d
-                        })?,
-                    );
+                    let mut field = field_ir(
+                        &f.name,
+                        &f.kind,
+                        f.required,
+                        &f.description,
+                        &f.description_md,
+                        &f.links,
+                    )
+                    .map_err(|mut d| {
+                        d.path = format!(
+                            "/objects/{}/{}",
+                            object.name,
+                            d.path.trim_start_matches('/')
+                        );
+                        d
+                    })?;
+                    reviewed_integer_ranges::apply_object(
+                        &object.name,
+                        &f.name,
+                        &f.description,
+                        &mut field,
+                    )?;
+                    out.push(field);
                 }
                 ("fields", out, Vec::new())
             }
@@ -218,20 +249,20 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
         };
         let mut arg_values = Vec::new();
         for arg in args {
-            arg_values.push(
-                field_ir(
-                    &arg.name,
-                    &arg.kind,
-                    arg.required,
-                    &arg.description,
-                    &arg.description_md,
-                    &arg.links,
-                )
-                .map_err(|mut d| {
-                    d.path = format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
-                    d
-                })?,
-            );
+            let mut field = field_ir(
+                &arg.name,
+                &arg.kind,
+                arg.required,
+                &arg.description,
+                &arg.description_md,
+                &arg.links,
+            )
+            .map_err(|mut d| {
+                d.path = format!("/methods/{}/{}", method.name, d.path.trim_start_matches('/'));
+                d
+            })?;
+            reviewed_integer_ranges::apply(&method.name, &arg.name, &arg.description, &mut field)?;
+            arg_values.push(field);
         }
         let return_type =
             type_ir(&method.return_type, &method.description, true).map_err(|mut d| {
@@ -367,6 +398,21 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
         }
     }
     if map.get("kind").and_then(Value::as_str) == Some("string") {
+        if has_const && has_default {
+            errors.push(Diagnostic::new(
+                "E_STRING_CONST_AND_DEFAULT",
+                path,
+                "string node carries both const and default",
+            ));
+        }
+        if has_const && !map.get("const").is_some_and(Value::is_string) {
+            errors.push(Diagnostic::new(
+                "E_STRING_CONST_VALUE",
+                path,
+                "string const must be a string",
+            ));
+        }
+
         let min_len = map.get("min_len").and_then(Value::as_u64);
         let max_len = map.get("max_len").and_then(Value::as_u64);
         if let (Some(min_len), Some(max_len)) = (min_len, max_len) {

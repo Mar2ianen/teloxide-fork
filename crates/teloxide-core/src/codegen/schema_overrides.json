@@ -16,6 +16,7 @@
  "signed_game_score_chat_id": true,
  "derive_inline_reply_markup": true,
  "complete_documented_literals": true,
+ "documented_numeric_domains": true,
  "destination_overrides": {
   "editMessageCaption": {
    "add": [],

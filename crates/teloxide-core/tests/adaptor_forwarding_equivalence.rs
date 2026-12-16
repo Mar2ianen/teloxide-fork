@@ -41,6 +41,14 @@ fn canned_result(path: &str) -> Value {
         })
     } else if lower.ends_with("/answercallbackquery") {
         json!({ "ok": true, "result": true })
+    } else if lower.ends_with("/sendmediagroup") {
+        let message = json!({
+            "message_id": 9,
+            "date": 1569518829,
+            "chat": { "id": 7, "type": "private", "first_name": "Chat" },
+            "text": "fixture"
+        });
+        json!({ "ok": true, "result": [message.clone(), message] })
     } else {
         // sendMessage / sendPhoto: minimal message result.
         json!({
@@ -293,6 +301,71 @@ async fn erased_multipart_forwarding_preserves_parts() {
         assert_eq!(filename, "photo.jpg");
         assert_eq!(bytes, PHOTO, "uploaded file must be byte-exact");
     }
+}
+
+#[cfg(feature = "erased")]
+#[tokio::test]
+async fn allowed_album_variants_forward_through_direct_and_erased_requesters() {
+    use teloxide_core::{
+        requests::RequesterExt,
+        types::{
+            InputFile, InputMediaAudio, InputMediaDocument, InputMediaGroupItem,
+            InputMediaLivePhoto, InputMediaPhoto, InputMediaVideo, Recipient,
+        },
+    };
+
+    let file = |id: &str| InputFile::file_id(id.to_owned().into());
+    let albums: Vec<(Vec<InputMediaGroupItem>, Value)> = vec![
+        (
+            vec![
+                InputMediaPhoto::new(file("p")).into(),
+                InputMediaLivePhoto::new(file("motion"), file("still")).into(),
+                InputMediaVideo::new(file("v")).into(),
+            ],
+            json!([
+                {"type":"photo","media":"p"},
+                {"type":"live_photo","media":"motion","photo":"still"},
+                {"type":"video","media":"v"}
+            ]),
+        ),
+        (
+            vec![InputMediaAudio::new(file("a")).into(), InputMediaAudio::new(file("b")).into()],
+            json!([{"type":"audio","media":"a"},{"type":"audio","media":"b"}]),
+        ),
+        (
+            vec![
+                InputMediaDocument::new(file("d")).into(),
+                InputMediaDocument::new(file("e")).into(),
+            ],
+            json!([{"type":"document","media":"d"},{"type":"document","media":"e"}]),
+        ),
+    ];
+    let (url, rx, server) = spawn_server(6, false);
+    let bot = bot_at(url);
+    let erased = RequesterExt::erase(bot.clone());
+    for (items, expected) in albums {
+        let direct = bot.send_media_group(ChatId(7), items.clone()).await.unwrap();
+        let forwarded = erased.send_media_group(Recipient::from(ChatId(7)), items).await.unwrap();
+        assert_eq!(direct, forwarded);
+        for raw in [recv_request(&rx), recv_request(&rx)] {
+            assert!(request_path(&raw).to_ascii_lowercase().ends_with("/sendmediagroup"));
+            let (head, body) = request_head_and_body(&raw);
+            let content_type: mime::Mime = head
+                .lines()
+                .filter_map(|line| line.split_once(':'))
+                .find_map(|(name, value)| {
+                    name.eq_ignore_ascii_case("content-type").then_some(value.trim())
+                })
+                .unwrap()
+                .parse()
+                .unwrap();
+            let boundary = content_type.get_param(mime::BOUNDARY).unwrap();
+            let parts = multipart::raw_parts(body, boundary.as_str());
+            let bytes = &parts.iter().find(|p| p.0 == "media").unwrap().2;
+            assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), expected);
+        }
+    }
+    server.join().unwrap();
 }
 
 #[cfg(feature = "cache_me")]

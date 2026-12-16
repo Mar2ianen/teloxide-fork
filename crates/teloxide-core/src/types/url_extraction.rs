@@ -268,7 +268,7 @@ impl RichWalker {
             },
         }
     }
-    fn caption(&mut self, v: &Option<RichBlockCaption>, depth: usize) {
+    fn caption(&mut self, v: Option<&RichBlockCaption>, depth: usize) {
         if let Some(c) = v {
             self.inline(&c.text, depth + 1);
             if let Some(credit) = &c.credit {
@@ -317,11 +317,11 @@ impl RichWalker {
                 }
                 RichBlockKind::Collage(v) => {
                     self.blocks(&v.blocks, depth + 1);
-                    self.caption(&v.caption, depth + 1);
+                    self.caption(v.caption.as_deref(), depth + 1);
                 }
                 RichBlockKind::Slideshow(v) => {
                     self.blocks(&v.blocks, depth + 1);
-                    self.caption(&v.caption, depth + 1);
+                    self.caption(v.caption.as_deref(), depth + 1);
                 }
                 RichBlockKind::Table(v) => {
                     for row in v.cells.iter().take(MAX_RICH_NODES) {
@@ -344,13 +344,13 @@ impl RichWalker {
                     self.inline(&v.summary, depth + 1);
                     self.blocks(&v.blocks, depth + 1);
                 }
-                RichBlockKind::Document(v) => self.caption(&v.caption, depth + 1),
-                RichBlockKind::Map(v) => self.caption(&v.caption, depth + 1),
-                RichBlockKind::Animation(v) => self.caption(&v.caption, depth + 1),
-                RichBlockKind::Audio(v) => self.caption(&v.caption, depth + 1),
-                RichBlockKind::Photo(v) => self.caption(&v.caption, depth + 1),
-                RichBlockKind::Video(v) => self.caption(&v.caption, depth + 1),
-                RichBlockKind::VoiceNote(v) => self.caption(&v.caption, depth + 1),
+                RichBlockKind::Document(v) => self.caption(v.caption.as_deref(), depth + 1),
+                RichBlockKind::Map(v) => self.caption(v.caption.as_deref(), depth + 1),
+                RichBlockKind::Animation(v) => self.caption(v.caption.as_deref(), depth + 1),
+                RichBlockKind::Audio(v) => self.caption(v.caption.as_deref(), depth + 1),
+                RichBlockKind::Photo(v) => self.caption(v.caption.as_deref(), depth + 1),
+                RichBlockKind::Video(v) => self.caption(v.caption.as_deref(), depth + 1),
+                RichBlockKind::VoiceNote(v) => self.caption(v.caption.as_deref(), depth + 1),
                 RichBlockKind::Divider(_)
                 | RichBlockKind::Anchor(_)
                 | RichBlockKind::Thinking(_)

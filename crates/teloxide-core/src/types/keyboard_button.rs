@@ -140,7 +140,7 @@ impl<'de> Deserialize<'de> for KeyboardButton {
                 let text = text.ok_or_else(|| de::Error::missing_field("text"))?;
                 Ok(KeyboardButton {
                     text,
-                    request,
+                    request: request.map(Box::new),
                     icon_custom_emoji_id: icon_custom_emoji_id.flatten(),
                     style: style.flatten(),
                 })

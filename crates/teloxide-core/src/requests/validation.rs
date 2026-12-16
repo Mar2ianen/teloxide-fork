@@ -957,7 +957,7 @@ pub(crate) fn validate_reply_markup(
             for (row_index, row) in markup.keyboard.iter().enumerate() {
                 for (button_index, button) in row.iter().enumerate() {
                     if let Some(crate::types::ButtonRequest::RequestUsers(request_users)) =
-                        &button.request
+                        button.request.as_deref()
                     {
                         if !(1..=10).contains(&request_users.max_quantity) {
                             let mut path = RequestFieldPath::field(field);

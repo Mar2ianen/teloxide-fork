@@ -1370,6 +1370,51 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn tx_commit_rejects_cross_key_read_dependencies() {
+        let storage = InMemKvStorage::new();
+        let k1 = key("dialogue", "left");
+        let k2 = key("dialogue", "right");
+        storage.put(k1.clone(), b"left-base".to_vec()).await.unwrap();
+
+        let left = storage.begin().await.unwrap();
+        let right = storage.begin().await.unwrap();
+        assert!(matches!(left.observe(&k2).await.unwrap(), Observed::Absent { .. }));
+        assert_eq!(right.get(&k1).await.unwrap().as_deref(), Some(b"left-base".as_slice()));
+        left.put(k1.clone(), b"left-committed".to_vec()).await.unwrap();
+        right.put(k2.clone(), b"right-stale".to_vec()).await.unwrap();
+
+        left.commit().await.unwrap();
+        // The writes were disjoint, but right's read of k1 is stale.
+        assert!(matches!(right.commit().await, Err(StorageError::VersionConflict)));
+        assert_eq!(storage.get(&k1).await.unwrap().as_deref(), Some(b"left-committed".as_slice()));
+        assert!(storage.get(&k2).await.unwrap().is_none());
+    }
+
+    #[tokio::test]
+    async fn tx_commit_conflict_applies_none_of_its_writes() {
+        let storage = InMemKvStorage::new();
+        let first = key("dialogue", "first");
+        let second = key("dialogue", "second");
+        let new = key("dialogue", "new");
+        storage.put(first.clone(), b"first-base".to_vec()).await.unwrap();
+        storage.put(second.clone(), b"second-base".to_vec()).await.unwrap();
+        let first_before = storage.observe(&first).await.unwrap();
+        let new_before = storage.observe(&new).await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        tx.remove(&first).await.unwrap();
+        tx.put(second.clone(), b"second-stale".to_vec()).await.unwrap();
+        tx.put(new.clone(), b"new-stale".to_vec()).await.unwrap();
+        storage.put(second.clone(), b"outside".to_vec()).await.unwrap();
+        let second_outside = storage.observe(&second).await.unwrap();
+
+        assert!(matches!(tx.commit().await, Err(StorageError::VersionConflict)));
+        assert_eq!(storage.observe(&first).await.unwrap(), first_before);
+        assert_eq!(storage.observe(&second).await.unwrap(), second_outside);
+        assert_eq!(storage.observe(&new).await.unwrap(), new_before);
+    }
+
+    #[tokio::test]
     async fn tx_cas_within_snapshot() {
         let storage = InMemKvStorage::new();
         let k = key("dialogue", "chat-1");

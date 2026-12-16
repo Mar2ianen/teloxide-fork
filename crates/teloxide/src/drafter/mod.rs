@@ -29,8 +29,8 @@ mod source;
 mod telegram;
 
 pub use backend::{
-    CleanupFailure, DraftId, DrafterBackend, DrafterCapabilities, DrafterGeneration, DrafterMode,
-    PreviewAck,
+    CleanupFailure, DraftId, DrafterBackend, DrafterCapabilities, DrafterFutureSend,
+    DrafterGeneration, DrafterMode, PreviewAck,
 };
 pub use config::{DraftConfig, DraftSchedule};
 pub use error::{

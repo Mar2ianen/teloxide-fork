@@ -1,0 +1,43 @@
+[package]
+name = "telorite-workers-starter"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Standalone starter: not part of the root workspace or its lockfile.
+# Build with bash build-starter.sh (requires experiments setup first:
+# cd ../experiments/cloudflare-tokio && bash setup-workers.sh).
+[workspace]
+resolver = "2"
+
+[dependencies]
+futures-util = { version = "0.3", default-features = false }
+teloxide = { path = "../crates/teloxide", default-features = false, features = ["macros", "workers"] }
+teloxide-storage = { path = "../crates/teloxide-storage", default-features = false, features = ["cloudflare-sqlite-storage"] }
+wasm-bindgen = "=0.2.130"
+reqwest = { version = "=0.13.5", default-features = false, features = ["json", "multipart"] }
+serde = { version = "1", features = ["derive"] }
+sha2 = "0.11"
+serde_json = "1"
+tokio = { version = "=1.54.1", default-features = false, features = ["rt", "macros", "sync", "time", "net", "io-util"] }
+worker = { path = "../experiments/.cloudflare-tooling/workers-rs/worker", features = ["experimental_tokio"] }
+
+[profile.release]
+opt-level = "s"
+
+# Cloudflare's experimental runtime patches. Keep them identical to
+# experiments/cloudflare-tokio/Cargo.toml; never copy into the root
+# workspace manifests.
+[patch.crates-io]
+worker = { path = "../experiments/.cloudflare-tooling/workers-rs/worker" }
+reqwest = { path = "../experiments/.cloudflare-tooling/reqwest-0.13.5" }
+tokio = { git = "https://github.com/guybedford/tokio", rev = "139555e3a8802bd35203a839bfc00898dc9a6118" }
+tokio-macros = { git = "https://github.com/guybedford/tokio", rev = "139555e3a8802bd35203a839bfc00898dc9a6118" }
+mio = { git = "https://github.com/tokio-rs/mio", rev = "5e2b24a46287dfe06ad025b6ff5b997497bdb606" }
+wasm-bindgen = { path = "../experiments/.cloudflare-tooling/workers-rs/wasm-bindgen" }
+wasm-bindgen-futures = { path = "../experiments/.cloudflare-tooling/workers-rs/wasm-bindgen/crates/futures" }
+wasm-bindgen-macro = { path = "../experiments/.cloudflare-tooling/workers-rs/wasm-bindgen/crates/macro" }
+wasm-bindgen-macro-support = { path = "../experiments/.cloudflare-tooling/workers-rs/wasm-bindgen/crates/macro-support" }
+wasm-bindgen-shared = { path = "../experiments/.cloudflare-tooling/workers-rs/wasm-bindgen/crates/shared" }
+js-sys = { path = "../experiments/.cloudflare-tooling/workers-rs/wasm-bindgen/crates/js-sys" }
+web-sys = { path = "../experiments/.cloudflare-tooling/workers-rs/wasm-bindgen/crates/web-sys" }

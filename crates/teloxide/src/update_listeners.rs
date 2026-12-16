@@ -93,6 +93,23 @@ pub trait UpdateListener:
     }
 }
 
+/// `Send` bound for [`AsUpdateStream::Stream`]: required on native
+/// targets (and on Emscripten+workers, where requests run inside a
+/// `spawn_local` bridge), dropped on other wasm32 targets where the
+/// in-flight request future is `!Send` (host Fetch is `Rc`-backed; the
+/// Workers service is single-threaded). Not an `unsafe impl Send` for
+/// JS values. The cfg condition matches `RequestFuture` in teloxide-core.
+#[doc(hidden)]
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
+pub trait ListenerStreamSend: Send {}
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
+impl<T: Send + ?Sized> ListenerStreamSend for T {}
+#[doc(hidden)]
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+pub trait ListenerStreamSend {}
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+impl<T: ?Sized> ListenerStreamSend for T {}
+
 /// [`UpdateListener`]'s supertrait/extension.
 ///
 /// This trait is a workaround to not require GAT.
@@ -107,8 +124,11 @@ pub trait AsUpdateStream<'a> {
     /// The stream of updates from Telegram.
     // NB: `Send` is not strictly required here, but it makes it easier to return
     //     `impl AsUpdateStream` and also you want `Send` streams almost (?) always
-    //     anyway.
-    type Stream: Stream<Item = Result<Update, Self::StreamErr>> + Send + 'a;
+    //     anyway. On wasm32 targets other than Emscripten+workers the
+    //     bound is dropped: the in-flight getUpdates future is !Send
+    //     (host Fetch), and the Workers service is single-threaded (see
+    //     `ListenerStreamSend`).
+    type Stream: Stream<Item = Result<Update, Self::StreamErr>> + ListenerStreamSend + 'a;
 
     /// Creates the update [`Stream`].
     ///

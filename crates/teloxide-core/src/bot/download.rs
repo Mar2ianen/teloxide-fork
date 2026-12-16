@@ -2,15 +2,16 @@ use std::path::Path;
 
 use bytes::Bytes;
 use futures::StreamExt;
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+#[cfg(not(target_arch = "wasm32"))]
 use futures::{future::BoxFuture, stream::BoxStream};
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
+#[cfg(target_arch = "wasm32")]
 use futures::{future::LocalBoxFuture as BoxFuture, stream::LocalBoxStream as BoxStream};
 
-use tokio::{
-    fs::File,
-    io::{AsyncReadExt, AsyncWrite, AsyncWriteExt},
-};
+#[cfg(not(target_family = "wasm"))]
+use tokio::fs::File;
+use tokio::io::AsyncWrite;
+#[cfg(not(target_family = "wasm"))]
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use crate::{
     bot::Bot,
@@ -30,6 +31,10 @@ impl Download for Bot {
         path: &'dst str,
         destination: &'dst mut (dyn AsyncWrite + Unpin + Send),
     ) -> Self::Fut<'dst> {
+        // Local filesystem copies exist only on native targets; on wasm
+        // there is no virtual FS to copy from (path uploads are rejected
+        // as Unsupported by the Fetch multipart adapter).
+        #[cfg(not(target_family = "wasm"))]
         if is_local_download(&self.api_url, Path::new(path)) {
             return Box::pin(copy_file(path, destination));
         }
@@ -61,6 +66,7 @@ impl Download for Bot {
 }
 
 // An absolute path from a loopback Bot API may refer to a local file.
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 fn is_local_download(api_url: &reqwest::Url, path: &Path) -> bool {
     path.is_absolute()
         && match api_url.host() {
@@ -71,6 +77,7 @@ fn is_local_download(api_url: &reqwest::Url, path: &Path) -> bool {
         }
 }
 
+#[cfg(not(target_family = "wasm"))]
 async fn copy_file<'o, D>(path: &'o str, dst: &'o mut D) -> Result<(), DownloadError>
 where
     D: ?Sized + AsyncWrite + Unpin,

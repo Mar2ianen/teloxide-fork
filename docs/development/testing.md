@@ -28,6 +28,47 @@ git diff --check
 
 Use `--locked` when the documented pinned invocation requires it. Verify the actual exact-head CI: stable, beta, pinned nightly, MSRV, unit/integration/doc tests, examples, no-default-features, rustdoc, clippy with warnings denied and format checks. Preserve all existing downstream, deep-quality and formal gates. Run relevant feature combinations, including downstream feature unification for wire changes (`serde_json/arbitrary_precision`, `preserve_order` and combination when applicable). Do not globally disable a feature or change dependency resolution to hide a failure.
 
+## WebAssembly / Cloudflare Workers checks
+
+Opt-in and separate from the native gate above (see
+`docs/cloudflare-workers.md` for the compatibility matrix):
+
+```sh
+# Compile matrix (wasm32-unknown-unknown, repo-pinned nightly):
+cargo check -p teloxide-core --target wasm32-unknown-unknown --no-default-features --features workers
+cargo check -p teloxide-core --target wasm32-unknown-unknown --features full
+cargo check -p teloxide --target wasm32-unknown-unknown --no-default-features --features workers,drafter,macros
+cargo check -p teloxide --target wasm32-unknown-unknown --no-default-features --features workers,drafter,macros,throttle,typed-reply-filter,update-queue-limit,rich-text-projection
+cargo check -p teloxide-storage --target wasm32-unknown-unknown --features dialogue,atomic-dialogue-storage,cbor-serializer,bincode-serializer
+cargo check -p teloxide-storage --target wasm32-unknown-unknown --features turso-storage  # compile only; runtime unsupported in Workers
+cargo check -p teloxide-auth --target wasm32-unknown-unknown --features storage,oidc,wasm-js,axum-adapter,rmcp-adapter
+cargo check -p teloxide-statistics --target wasm32-unknown-unknown --all-features
+cargo check -p teloxide-moderation --target wasm32-unknown-unknown
+cargo check -p teloxide-renderer --target wasm32-unknown-unknown --features rich-text-projection
+
+# Runtime lane (Emscripten + patched Tokio, local workerd), from the repo root:
+cd experiments/cloudflare-tokio && bash setup-workers.sh && bash build-workers.sh
+npm ci --ignore-scripts --no-audit --no-fund
+mkdir -p target/tmp
+TMPDIR=$PWD/target/tmp node probe-workerd.cjs
+TMPDIR=$PWD/target/tmp node probe-sqlite.cjs
+TMPDIR=$PWD/target/tmp node probe-durable-storage.cjs build/index.js
+cd ../..
+bash workers-starter/build-starter.sh
+mkdir -p workers-starter/target/tmp
+MINIFLARE_ROOT=$PWD/experiments/cloudflare-tokio TMPDIR=$PWD/workers-starter/target/tmp node workers-starter/probe-starter.cjs workers-starter/build/index.js
+```
+
+`TMPDIR` must point at an existing directory (create it with
+`mkdir -p` first, as above) that is not quota-limited on this machine
+(the shared `/tmp` is quota-limited; workerd's SQLite persistence
+fails there with `SQLITE_IOERR_WRITE`). The starter probe also needs
+`MINIFLARE_ROOT` pointing at `experiments/cloudflare-tokio` (run from
+the repo root as documented) to load Miniflare. The experimental workflow
+(`experimental-cloudflare-tokio.yml`) runs the native/plain lanes on
+PRs to `next`; treat its absence or failure as a hard signal for the
+Workers surface, not as a native-gate substitute.
+
 ## Test design
 
 - Minimized reproducer on the original base; then focused regression on the candidate. Verify the old failure and intended new behavior. Assert observable invariants, not implementation details or just absence of crashes.

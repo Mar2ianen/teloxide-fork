@@ -1,6 +1,6 @@
 //! Network-specific API.
 
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+#[cfg(not(target_family = "wasm"))]
 use std::time::Duration;
 
 #[cfg(not(target_family = "wasm"))]
@@ -37,7 +37,7 @@ pub const TELEGRAM_API_URL: &str = "https://api.telegram.org";
 /// ## Panics
 ///
 /// If `TELOXIDE_PROXY` exists, but isn't correct url.
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+#[cfg(not(target_family = "wasm"))]
 #[must_use]
 pub fn client_from_env() -> reqwest::Client {
     use reqwest::Proxy;
@@ -54,9 +54,11 @@ pub fn client_from_env() -> reqwest::Client {
     .expect("creating reqwest::Client")
 }
 
-/// Constructs a host-Fetch client on Emscripten. Proxy behavior is provided by
-/// the Worker host, not TELOXIDE_PROXY.
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
+/// Constructs a bare client on wasm targets. Proxy behavior is provided by
+/// the host (Worker Fetch), not TELOXIDE_PROXY; on wasm32-unknown-unknown
+/// there is no HTTP backend at all and building/using this client is
+/// unsupported at runtime.
+#[cfg(target_family = "wasm")]
 #[must_use]
 pub fn client_from_env() -> reqwest::Client {
     default_reqwest_settings().build().expect("creating reqwest::Client")
@@ -81,7 +83,7 @@ pub fn client_from_env() -> reqwest::Client {
 ///    guaranteed to work over long time durations.
 ///
 /// [issue 223]: https://github.com/teloxide/teloxide/issues/223
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+#[cfg(not(target_family = "wasm"))]
 pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(5))
@@ -89,8 +91,11 @@ pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
         .tcp_nodelay(true)
 }
 
-/// Creates a host-Fetch client builder. The timeout is set on each request.
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
+/// Creates a bare client builder for wasm targets. The timeout is set on
+/// each request on Emscripten+workers (see `with_default_timeout`).
+/// Builder-only settings (timeouts, tcp_nodelay, proxies) are not
+/// honored by the host Fetch backend.
+#[cfg(target_family = "wasm")]
 pub fn default_reqwest_settings() -> reqwest::ClientBuilder {
     reqwest::Client::builder()
 }

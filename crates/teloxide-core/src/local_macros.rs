@@ -43,9 +43,30 @@ macro_rules! req_future {
                 $body
             }
 
-            #[cfg(not(feature = "nightly"))]
+            #[cfg(all(
+                not(feature = "nightly"),
+                not(all(
+                    target_arch = "wasm32",
+                    not(all(target_os = "emscripten", feature = "workers"))
+                ))
+            ))]
             pub(crate) type $i<$T>
             $(where $($wh)*)?  = ::core::pin::Pin<Box<dyn ::core::future::Future<Output = $Out> + ::core::marker::Send + 'static>>;
+
+            // On other wasm32 targets the host Fetch future is !Send (JS
+            // values are Rc-backed); the Workers service is single-threaded
+            // so the Send bound is dropped there, mirroring DownloadSend in
+            // net/download.rs. Emscripten+workers keeps Send: requests run
+            // in a spawn_local bridge returning owned data only.
+            #[cfg(all(
+                not(feature = "nightly"),
+                all(
+                    target_arch = "wasm32",
+                    not(all(target_os = "emscripten", feature = "workers"))
+                )
+            ))]
+            pub(crate) type $i<$T>
+            $(where $($wh)*)?  = ::core::pin::Pin<Box<dyn ::core::future::Future<Output = $Out> + 'static>>;
 
             #[cfg(not(feature = "nightly"))]
             pub(crate) fn def<$T>($( $arg: $ArgTy ),*) -> $i<$T>

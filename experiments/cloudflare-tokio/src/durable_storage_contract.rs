@@ -1,10 +1,13 @@
 //! Synthetic local fixture for the actual Storage V2 adapter. Do not deploy.
-use std::sync::{Mutex, OnceLock};
+use std::{
+    sync::{Mutex, OnceLock},
+    time::Duration,
+};
 
 use teloxide_storage::{
     v2::{
-        ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, Observed, Scope, ScopedKey,
-        StorageError, Version, VersionedStorage,
+        ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, LeaseStorage, Observed,
+        Scope, ScopedKey, StorageError, Version, VersionedStorage,
     },
     DurableObjectSqliteStorage,
 };
@@ -34,8 +37,16 @@ impl DurableObject for DurableStorageContract {
         let race_key = key("race", "expected");
         match (req.method(), req.path().as_str()) {
             (Method::Post, "/probe/durable-storage/contract") => {
-                self.contract(storage).await.map_err(failure)?;
-                Response::from_json(&true)
+                let outcome = self.contract(storage).await.map_err(failure)?;
+                Response::from_json(&serde_json::json!({
+                    "versioned_cas": outcome.versioned_cas,
+                    "leases": outcome.leases,
+                    "transactions": outcome.transactions,
+                    "lease_fencing_first": outcome.fencing_first,
+                    "lease_fencing_second": outcome.fencing_second,
+                    "lease_fencing_third": outcome.fencing_third,
+                    "lease_fencing_fourth": outcome.fencing_fourth,
+                }))
             }
             (Method::Post, "/probe/durable-storage/prepare") => {
                 storage.put(race_key.clone(), PAYLOAD.to_vec()).await.map_err(failure)?;
@@ -53,6 +64,17 @@ impl DurableObject for DurableStorageContract {
             (Method::Get, "/probe/durable-storage/race") => {
                 Response::from_json(&storage.get(&race_key).await.map_err(failure)?)
             }
+            (Method::Get, "/probe/durable-storage/lease-after-restart") => {
+                // The fourth lease was left expiring (50 ms TTL); outlive it
+                // here so the restarted acquire is deterministic.
+                tokio::time::sleep(Duration::from_millis(75)).await;
+                let lease = storage
+                    .acquire(key("contract", "lease"), Duration::from_secs(60))
+                    .await
+                    .map_err(failure)?
+                    .expect("lease acquisition after restart");
+                Response::from_json(&serde_json::json!({ "fencing": lease.fencing_token() }))
+            }
             (Method::Get, "/probe/durable-storage/persisted") => {
                 let key = key("contract", "restart");
                 Response::from_json(&storage.get(&key).await.map_err(failure)?)
@@ -66,9 +88,14 @@ impl DurableStorageContract {
     async fn contract(
         &self,
         storage: &DurableObjectSqliteStorage,
-    ) -> std::result::Result<(), StorageError> {
+    ) -> std::result::Result<ContractOutcome, StorageError> {
         let caps = KvStorage::capabilities(storage);
-        assert!(caps.versioned_cas && !caps.leases && !caps.transactions);
+        // Transactions are deliberately not implemented (see the backend
+        // docs): no standard capability claim without real atomicity, and
+        // no preliminary fencing tokens from a transactional lease.
+        assert!(caps.versioned_cas && caps.leases && !caps.transactions);
+        assert!(LeaseStorage::capabilities(storage).leases);
+        assert!(!LeaseStorage::capabilities(storage).transactions);
         let a = key("scope:a", "ключ:'?{}");
         let b = key("scope:b", "ключ:'?{}");
         let memory = InMemKvStorage::new();
@@ -92,7 +119,8 @@ impl DurableStorageContract {
         };
         assert_eq!(value, PAYLOAD);
         storage.put(b.clone(), Vec::new()).await?;
-        assert_eq!(storage.get(&b).await?, Some(Vec::new())); // distinct from tombstone
+        assert_eq!(storage.get(&b).await?, Some(Vec::new())); // distinct from
+                                                              // tombstone
         assert_changed(
             storage.replace_if_version(&b, before.clone(), vec![9]).await?,
             Some(Vec::new()),
@@ -167,9 +195,64 @@ impl DurableStorageContract {
         assert!(storage.put(max.clone(), vec![9]).await.is_err());
         assert_eq!(storage.get(&max).await?, Some(vec![42]));
 
+        // Leases: exclusion, renew, release, fencing monotonicity, expiry.
+        let lease_key = key("contract", "lease");
+        let first = storage
+            .acquire(lease_key.clone(), Duration::from_secs(60))
+            .await?
+            .expect("first lease acquisition");
+        assert!(storage.acquire(lease_key.clone(), Duration::from_secs(60)).await?.is_none());
+        assert!(storage.renew(&first, Duration::from_secs(60)).await?);
+        assert!(storage.release(&first).await?);
+        let second = storage
+            .acquire(lease_key.clone(), Duration::from_secs(60))
+            .await?
+            .expect("lease reacquisition after release");
+        assert!(second.fencing_token() > first.fencing_token());
+        assert!(!storage.renew(&first, Duration::from_secs(60)).await?);
+        assert!(!storage.release(&first).await?);
+        assert!(storage.release(&second).await?);
+        let short = storage
+            .acquire(lease_key.clone(), Duration::from_millis(50))
+            .await?
+            .expect("short lease acquisition");
+        assert!(short.fencing_token() > second.fencing_token());
+        tokio::time::sleep(Duration::from_millis(75)).await;
+        assert!(!storage.renew(&short, Duration::from_secs(60)).await?);
+        let third = storage
+            .acquire(lease_key.clone(), Duration::from_millis(50))
+            .await?
+            .expect("lease acquisition after expiry");
+        assert!(third.fencing_token() > short.fencing_token());
+        // `third` is deliberately left to expire; the after-restart route
+        // outlives it and must observe a strictly larger fencing token.
+
+        // No transaction scope is exercised: the backend does not
+        // implement TransactionalStorage. The positive contract pinned by
+        // this fixture is the autocommit one above (single-statement CAS
+        // and leases with persisted, strictly increasing fencing),
+        // including the cross-handle and restart routes in the probe.
         storage.put(key("contract", "restart"), PAYLOAD.to_vec()).await?;
-        Ok(())
+        Ok(ContractOutcome {
+            versioned_cas: caps.versioned_cas,
+            leases: caps.leases,
+            transactions: caps.transactions,
+            fencing_first: first.fencing_token(),
+            fencing_second: second.fencing_token(),
+            fencing_third: short.fencing_token(),
+            fencing_fourth: third.fencing_token(),
+        })
     }
+}
+
+struct ContractOutcome {
+    versioned_cas: bool,
+    leases: bool,
+    transactions: bool,
+    fencing_first: u64,
+    fencing_second: u64,
+    fencing_third: u64,
+    fencing_fourth: u64,
 }
 
 fn key(scope: &str, key: &str) -> ScopedKey {

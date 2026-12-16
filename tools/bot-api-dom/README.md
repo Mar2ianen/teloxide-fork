@@ -59,8 +59,8 @@ cargo run --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml -- \
 
 ## Bool representation (B012)
 
-The provider merges a `True` type cell and a prose default into one
-`Bool { default }`. The IR separates them: a `True` cell becomes
+The provider keeps a `True` type cell and a prose default separate.
+In the IR a `True` cell becomes
 `{"kind":"bool","const":true}` (presence stays in `required`), a prose
 default becomes `"default"`. The genuinely ambiguous combination is an
 error (`E_BOOL_AMBIGUOUS`). Four trailing `…, defaults to X` clauses that

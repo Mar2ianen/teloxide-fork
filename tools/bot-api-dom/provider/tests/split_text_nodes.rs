@@ -24,7 +24,7 @@ fn comment_split_inside_default_word_preserves_meaning() {
         panic!("BotFullInfo must have fields");
     };
     let flag = fields.iter().find(|f| f.name == "flag").unwrap();
-    assert_eq!(flag.kind, Type::Bool { default: Some(false) });
+    assert_eq!(flag.kind, Type::Bool { const_value: None, default: Some(false) });
     let word = fields.iter().find(|f| f.name == "word").unwrap();
     assert!(
         word.description.contains("Some text"),

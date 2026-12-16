@@ -208,6 +208,7 @@ pub enum Type {
         one_of: Vec<String>,
     },
     Bool {
+        const_value: Option<bool>,
         default: Option<bool>,
     },
     Float,
@@ -271,9 +272,10 @@ impl Type {
                 max_len: None,
                 one_of: vec![],
             },
-            "Boolean" => Self::Bool { default: None },
+            "Boolean" => Self::Bool { const_value: None, default: None },
             "True" => Self::Bool {
-                default: Some(true),
+                const_value: Some(true),
+                default: None,
             },
             "Float" | "Float number" => Self::Float,
             _ => {
@@ -393,8 +395,10 @@ impl Type {
                 }
             }
             Type::Bool {
+                const_value,
                 default: type_default,
             } => Type::Bool {
+                const_value,
                 default: default
                     .as_deref()
                     .map(str::to_lowercase)

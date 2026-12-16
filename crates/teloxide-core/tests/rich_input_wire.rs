@@ -100,3 +100,27 @@ fn existing_ron_struct_and_inline_geo_paths_keep_working() {
         assert_eq!(location.horizontal_accuracy, None);
     }
 }
+
+#[test]
+fn legacy_geo_input_message_content_decodes_by_shape_in_ron() {
+    let location: InputMessageContent = ron::from_str("(latitude:1.25,longitude:2.5)").unwrap();
+    assert!(matches!(
+        location,
+        InputMessageContent::Location(location)
+            if (location.latitude, location.longitude) == (1.25, 2.5)
+    ));
+    let venue: InputMessageContent =
+        ron::from_str(r#"(latitude:1.25,longitude:2.5,title:"Library",address:"Main Street")"#)
+            .unwrap();
+    assert!(matches!(
+        venue,
+        InputMessageContent::Venue(venue)
+            if (venue.latitude, venue.longitude) == (1.25, 2.5)
+            && venue.title == "Library"
+            && venue.address == "Main Street"
+    ));
+    assert!(ron::from_str::<InputMessageContent>(
+        r#"(latitude:1.25,longitude:2.5,address:"Main Street")"#
+    )
+    .is_err());
+}

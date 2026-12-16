@@ -210,3 +210,43 @@ fn checklist_task_completed_by_chat_survives_cbor_round_trip() {
     assert!(decoded.completed_by_chat.is_some());
     assert!(decoded.is_completed());
 }
+
+#[test]
+fn legacy_geo_input_message_content_decodes_by_shape_in_cbor() {
+    use teloxide::types::InputMessageContent;
+
+    let location = object([
+        ("latitude", CborValue::Float(1.25)),
+        ("longitude", CborValue::Float(2.5)),
+        ("horizontal_accuracy", CborValue::Null),
+    ]);
+    let venue = object([
+        ("latitude", CborValue::Float(1.25)),
+        ("longitude", CborValue::Float(2.5)),
+        ("title", CborValue::Text("Library".into())),
+        ("address", CborValue::Text("Main Street".into())),
+    ]);
+    let incomplete_venue = object([
+        ("latitude", CborValue::Float(1.25)),
+        ("longitude", CborValue::Float(2.5)),
+        ("address", CborValue::Text("Main Street".into())),
+    ]);
+
+    let decode = |value: &CborValue| {
+        serde_cbor::from_slice::<InputMessageContent>(&serde_cbor::to_vec(value).unwrap())
+    };
+    assert!(matches!(
+        decode(&location).unwrap(),
+        InputMessageContent::Location(location)
+            if (location.latitude, location.longitude) == (1.25, 2.5)
+            && location.horizontal_accuracy.is_none()
+    ));
+    assert!(matches!(
+        decode(&venue).unwrap(),
+        InputMessageContent::Venue(venue)
+            if (venue.latitude, venue.longitude) == (1.25, 2.5)
+            && venue.title == "Library"
+            && venue.address == "Main Street"
+    ));
+    assert!(decode(&incomplete_venue).is_err());
+}

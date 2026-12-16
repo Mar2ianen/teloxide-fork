@@ -163,4 +163,44 @@ mod tests {
         assert!(!missing_story.contains("can_post_stories"));
         assert!(serde_json::from_str::<ChatAdministratorRights>(&missing_story).is_err());
     }
+
+    #[test]
+    fn administrator_representations_keep_distinct_story_defaults() {
+        // Standalone rights require story fields; ChatMember preserves its
+        // default for old payloads. Both distinguish an absent direct-message
+        // permission from an explicit false.
+        let missing_story = ir_required_only_json().replace(r#""can_post_stories": false, "#, "");
+        assert!(!missing_story.contains("can_post_stories"));
+        assert!(serde_json::from_str::<ChatAdministratorRights>(&missing_story).is_err());
+
+        let member_json = format!(
+            r#"{{"user":{{"id":1,"is_bot":false,"first_name":"A"}},"status":"administrator","can_be_edited":false,{}}}"#,
+            ir_required_only_json().trim_start_matches('{').trim_end_matches('}')
+        );
+        let member: crate::types::ChatMember = serde_json::from_str(&member_json).unwrap();
+        let crate::types::ChatMemberKind::Administrator(admin) = member.kind else {
+            panic!("expected administrator");
+        };
+        assert!(!admin.can_post_stories);
+        assert_eq!(admin.can_manage_direct_messages, None);
+
+        let mut member_with_false: serde_json::Value = serde_json::from_str(&member_json).unwrap();
+        member_with_false["can_manage_direct_messages"] = json!(false);
+        let member: crate::types::ChatMember = serde_json::from_value(member_with_false).unwrap();
+        let crate::types::ChatMemberKind::Administrator(admin) = member.kind else {
+            panic!("expected administrator");
+        };
+        assert_eq!(admin.can_manage_direct_messages, Some(false));
+
+        let member_missing_story = format!(
+            r#"{{"user":{{"id":1,"is_bot":false,"first_name":"A"}},"status":"administrator","can_be_edited":false,{}}}"#,
+            missing_story.trim_start_matches('{').trim_end_matches('}')
+        );
+        let member: crate::types::ChatMember = serde_json::from_str(&member_missing_story).unwrap();
+        let crate::types::ChatMemberKind::Administrator(admin) = member.kind else {
+            panic!("expected administrator");
+        };
+        assert!(!admin.can_post_stories);
+        assert_eq!(admin.can_manage_direct_messages, None);
+    }
 }

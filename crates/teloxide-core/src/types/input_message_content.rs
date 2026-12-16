@@ -132,24 +132,58 @@ impl InputMessageContent {
     where
         E: de::Error,
     {
-        let html = value.get("html").is_some();
-        let shared = value.get("widget_id").is_some();
-        let legacy =
-            ["message_text", "latitude", "longitude", "phone_number", "prices", "rich_message"]
-                .iter()
-                .any(|key| value.get(key).is_some());
-        if (html && shared) || ((html || shared) && legacy) {
-            return Err(E::custom("widget content must select exactly one message shape"));
+        // Eight-shape exclusivity on the legacy path too (audit
+        // B1-D07): the rich branch above already enforces it via the
+        // shared selector; without this, untagged decoding silently
+        // picks the first matching legacy shape and ignores the rest.
+        // `rich_message` cannot occur here (handled by the caller).
+        let has = |key: &str| value.get(key).is_some();
+        // Venue is the complete shape (latitude+longitude+address are
+        // all mandatory there), so address presence selects Venue and
+        // Location means lat/long WITHOUT address — otherwise every
+        // legitimate Venue payload counts as two shapes (B1F review).
+        let venue = has("address");
+        let shapes = [
+            has("message_text"),
+            (has("latitude") || has("longitude")) && !venue,
+            venue,
+            has("phone_number") || has("first_name"),
+            ["prices", "payload", "currency", "provider_token"].into_iter().any(has),
+            has("html"),
+            has("widget_id"),
+            false,
+        ];
+        let selected = super::message_policy::select_input_content_shape(&shapes);
+        if selected == super::message_policy::CONFLICTING_DISCRIMINATORS {
+            return Err(E::custom("input message content has conflicting shapes"));
         }
-        if html {
-            return serde_json::from_value(value).map(Self::Widget).map_err(E::custom);
+        // Dispatch explicitly by the selected shape: untagged fallback
+        // would re-introduce first-match-wins for complete shapes
+        // (e.g. an incomplete Venue payload decoding as Location and
+        // silently dropping `address`). No discriminator falls through
+        // to the legacy untagged decoder for its error.
+        match selected {
+            1 => serde_json::from_value::<InputMessageContentText>(value)
+                .map(Self::Text)
+                .map_err(E::custom),
+            2 => serde_json::from_value::<InputMessageContentLocation>(value)
+                .map(Self::Location)
+                .map_err(E::custom),
+            3 => serde_json::from_value::<InputMessageContentVenue>(value)
+                .map(Self::Venue)
+                .map_err(E::custom),
+            4 => serde_json::from_value::<InputMessageContentContact>(value)
+                .map(Self::Contact)
+                .map_err(E::custom),
+            5 => serde_json::from_value::<InputMessageContentInvoice>(value)
+                .map(Self::Invoice)
+                .map_err(E::custom),
+            6 => serde_json::from_value(value).map(Self::Widget).map_err(E::custom),
+            7 => serde_json::from_value(value).map(Self::SharedWidget).map_err(E::custom),
+            _ => serde_json::from_value::<LegacyInputMessageContent>(value)
+                .map(Into::into)
+                .map_err(E::custom),
         }
-        if shared {
-            return serde_json::from_value(value).map(Self::SharedWidget).map_err(E::custom);
-        }
-        serde_json::from_value::<LegacyInputMessageContent>(value)
-            .map(Into::into)
-            .map_err(E::custom)
     }
 }
 
@@ -757,6 +791,63 @@ impl InputMessageContentInvoice {
 mod tests {
     use super::*;
     use crate::types::{InputMediaPhoto, InputRichBlock, InputRichBlockPhoto, InputRichMessage};
+
+    #[test]
+    fn conflicting_legacy_shapes_are_rejected() {
+        // Audit B1-D07: the legacy (non-rich) path must enforce the same
+        // eight-shape exclusivity as the rich path. Previously untagged
+        // order silently picked Text and ignored location fields.
+        let conflicts = [
+            // text + location
+            r#"{"message_text":"hi","latitude":1.0,"longitude":2.0}"#,
+            // text + contact
+            r#"{"message_text":"hi","phone_number":"+123","first_name":"n"}"#,
+            // contact + invoice
+            r#"{"phone_number":"+123","prices":[{"label":"x","amount":1}],"payload":"p","currency":"XTR"}"#,
+            // text + invoice
+            r#"{"message_text":"hi","prices":[{"label":"x","amount":1}],"payload":"p","currency":"XTR"}"#,
+        ];
+        for payload in conflicts {
+            let err = serde_json::from_str::<InputMessageContent>(payload)
+                .expect_err(&format!("conflicting payload must fail: {payload}"));
+            assert!(
+                err.to_string().contains("conflicting shapes"),
+                "unexpected error for {payload}: {err}"
+            );
+        }
+
+        // Single shapes still decode.
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(r#"{"message_text":"hi"}"#).unwrap(),
+            InputMessageContent::Text(_)
+        ));
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(r#"{"latitude":1.0,"longitude":2.0}"#)
+                .unwrap(),
+            InputMessageContent::Location(_)
+        ));
+        // Venue is the complete shape: lat/long + address + title must
+        // select Venue, not a location/venue "conflict" (B1F review).
+        assert!(matches!(
+            serde_json::from_str::<InputMessageContent>(
+                r#"{"latitude":1.0,"longitude":2.0,"title":"t","address":"a"}"#
+            )
+            .unwrap(),
+            InputMessageContent::Venue(_)
+        ));
+        // Incomplete Venue (address but no title) must not silently
+        // decode as Location dropping the address.
+        assert!(serde_json::from_str::<InputMessageContent>(
+            r#"{"latitude":1.0,"longitude":2.0,"address":"somewhere"}"#
+        )
+        .is_err());
+        // Address combined with another shape still conflicts.
+        let err = serde_json::from_str::<InputMessageContent>(
+            r#"{"latitude":1.0,"longitude":2.0,"title":"t","address":"a","message_text":"hi"}"#,
+        )
+        .expect_err("venue+text must fail");
+        assert!(err.to_string().contains("conflicting shapes"), "{err}");
+    }
 
     #[test]
     fn cloned_rich_content_with_upload_is_equal() {

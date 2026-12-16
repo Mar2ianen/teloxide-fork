@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- [**BC**] Preserve unfamiliar poll response tags in `ReportedPollType`.
+  `SendPoll` still takes the closed `PollType`; see the migration guide
+  for Rust and saved RON response changes (#657).
+
 ### Added
 - Expose active usernames in private and channel `ChatFullInfo`, alongside supergroups.
 

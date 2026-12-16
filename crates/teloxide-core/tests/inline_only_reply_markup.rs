@@ -44,6 +44,7 @@ fn inline_only_methods_serialize_the_same_inline_keyboard() {
 
 #[test]
 fn send_message_still_accepts_reply_keyboard_removal() {
-    let payload = SendMessage::new(ChatId(1), "test").reply_markup(ReplyMarkup::kb_remove());
+    let payload =
+        SendMessage::new("test").chat_id(ChatId(1)).reply_markup(ReplyMarkup::kb_remove());
     assert_eq!(to_value(payload).unwrap()["reply_markup"], json!({"remove_keyboard": true}));
 }

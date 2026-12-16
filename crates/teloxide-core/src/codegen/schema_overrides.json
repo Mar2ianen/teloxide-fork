@@ -2036,11 +2036,6 @@
       "RawTy": "TopicId"
      }
     },
-    "media": {
-     "ArrayOf": {
-      "RawTy": "InputMediaGroupItem"
-     }
-    },
     "message_effect_id": {
      "Option": {
       "RawTy": "EffectId"

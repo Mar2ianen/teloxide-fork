@@ -13,31 +13,22 @@ use super::{
 /// restricted union instead. The wire format of the permitted items is
 /// identical to the corresponding [`InputMedia`] variants.
 ///
-/// Animation cannot enter a media group. This pins rejection of the
-/// whole [`InputMedia`] item type (E0271), not an Animation-specific
-/// runtime check:
+/// An animation cannot enter a media group:
 ///
 /// ```compile_fail,E0271
 /// use teloxide_core::payloads::SendMediaGroup;
-/// use teloxide_core::types::{ChatId, InputFile, InputMedia, InputMediaAnimation};
-/// let _group = SendMediaGroup::new(
-///     ChatId(1),
-///     [InputMedia::Animation(InputMediaAnimation::new(InputFile::url(
-///         "https://example.com/a.gif".parse().unwrap(),
-///     )))],
-/// );
+/// use teloxide_core::types::{ChatId, InputFile, InputMediaAnimation};
+/// let animation = InputMediaAnimation::new(InputFile::file_id("id".into()));
+/// let _ = SendMediaGroup::new(ChatId(1), [animation]);
 /// ```
 ///
-/// The pre-#137 collection type is rejected too, even when every item
-/// wraps an otherwise-permitted variant:
+/// Even a general media collection containing a photo must be converted:
 ///
 /// ```compile_fail,E0271
 /// use teloxide_core::payloads::SendMediaGroup;
 /// use teloxide_core::types::{ChatId, InputFile, InputMedia, InputMediaPhoto};
-/// let old: Vec<InputMedia> = vec![InputMedia::Photo(InputMediaPhoto::new(
-///     InputFile::file_id("id".into()),
-/// ))];
-/// let _group = SendMediaGroup::new(ChatId(1), old);
+/// let photo = InputMedia::Photo(InputMediaPhoto::new(InputFile::file_id("id".into())));
+/// let _ = SendMediaGroup::new(ChatId(1), vec![photo]);
 /// ```
 ///
 /// Every permitted type converts into a group item, and a group item
@@ -181,6 +172,11 @@ mod tests {
         for media in cases {
             let item = InputMediaGroupItem::try_from(media.clone()).unwrap();
             assert_eq!(serde_json::to_value(&item).unwrap(), serde_json::to_value(&media).unwrap());
+            assert_eq!(
+                serde_json::to_string(&item).unwrap(),
+                serde_json::to_string(&media).unwrap()
+            );
+            assert_eq!(ron::to_string(&item).unwrap(), ron::to_string(&media).unwrap());
             assert_eq!(InputMedia::from(item), media);
         }
     }

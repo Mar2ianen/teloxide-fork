@@ -198,8 +198,8 @@ mod tests {
         use crate::{
             payloads::*,
             types::{
-                ChatId, InputFile, InputMedia, InputMediaPhoto, InputPaidMedia,
-                InputPaidMediaPhoto, InputRichMessage, LabeledPrice, MessageId,
+                ChatId, InputFile, InputMediaPhoto, InputPaidMedia, InputPaidMediaPhoto,
+                InputRichMessage, LabeledPrice, MessageId,
             },
         };
 

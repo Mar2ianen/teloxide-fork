@@ -128,9 +128,8 @@ mod tests {
     use crate::{
         payloads::{self, setters::*},
         types::{
-            ChatId, InputFile, InputMedia, InputMediaAnimation, InputMediaAudio,
-            InputMediaDocument, InputMediaPhoto, InputMediaVideo, InputSticker, MessageEntity,
-            MessageEntityKind, ParseMode, StickerFormat, UserId,
+            ChatId, InputFile, InputMediaPhoto, InputMediaVideo, InputSticker, MessageEntity,
+            MessageEntityKind, StickerFormat, UserId,
         },
     };
 

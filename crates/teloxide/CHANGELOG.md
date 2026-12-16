@@ -64,6 +64,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] `send_media_group` now takes `InputMediaGroupItem` rather than
+  `InputMedia`, so animations cannot enter an album. Permitted media retain
+  their wire representation. See BC-021-32 in `MIGRATION_GUIDE.md`.
+
+
 - [**BC**] `EncryptedPassportElement` now dispatches on the wire `type`
   discriminator (13 element types) instead of untagged structural
   matching, and serialization emits `type`. The temporary-registration

@@ -42,7 +42,9 @@ fn canned_result(path: &str) -> Value {
     } else if lower.ends_with("/sendgift") || lower.ends_with("/sendgiftchat") {
         // Reply identically so only the request oracle can detect the wrong endpoint.
         json!({ "ok": true, "result": true })
-    } else if lower.ends_with("/answercallbackquery") {
+    } else if lower.ends_with("/answercallbackquery")
+        || lower.ends_with("/editephemeralmessagemedia")
+    {
         json!({ "ok": true, "result": true })
     } else if lower.ends_with("/sendmediagroup") {
         let message = json!({
@@ -437,4 +439,55 @@ async fn both_gift_destinations_use_the_official_send_gift_endpoint() {
     }
     assert_eq!(request_json_body(&user), json!({"user_id": 13, "gift_id": "fixture-gift"}));
     assert_eq!(request_json_body(&chat), json!({"chat_id": -100_123, "gift_id": "fixture-gift"}));
+}
+
+#[cfg(feature = "erased")]
+#[tokio::test]
+async fn ephemeral_media_edit_sends_attachment_through_bot_and_erased_requester() {
+    use teloxide_core::{
+        requests::RequesterExt,
+        types::{InputFile, InputMedia, InputMediaPhoto, UserId},
+    };
+
+    const PHOTO: &[u8] = b"ephemeral-photo\xff\0\r\n";
+    let (url, rx, server) = spawn_server(2, false);
+    let bot = bot_at(url);
+    let media = || {
+        InputMedia::Photo(InputMediaPhoto::new(InputFile::memory(PHOTO).file_name("ephemeral.jpg")))
+    };
+    bot.edit_ephemeral_message_media(ChatId(-100), UserId(7), 42, media()).await.unwrap();
+    RequesterExt::erase(bot.clone())
+        .edit_ephemeral_message_media(ChatId(-100), UserId(7), 42, media())
+        .await
+        .unwrap();
+    let raws = [recv_request(&rx), recv_request(&rx)];
+    server.join().unwrap();
+
+    for raw in &raws {
+        assert!(request_path(raw).to_ascii_lowercase().ends_with("/editephemeralmessagemedia"));
+        let (head, body) = request_head_and_body(raw);
+        let ct: mime::Mime = head
+            .lines()
+            .filter_map(|line| line.split_once(':'))
+            .find_map(|(name, value)| {
+                name.eq_ignore_ascii_case("content-type").then_some(value.trim())
+            })
+            .expect("Content-Type")
+            .parse()
+            .unwrap();
+        assert_eq!(ct.essence_str(), "multipart/form-data", "new media requires a file part");
+        let boundary = ct.get_param(mime::BOUNDARY).expect("multipart boundary");
+        let parts = multipart::raw_parts(body, boundary.as_str());
+        assert_eq!(parts.len(), 5);
+        let part = |name| parts.iter().find(|p| p.0 == name).expect("expected multipart part");
+        assert_eq!(part("chat_id").2, b"-100");
+        assert_eq!(part("receiver_user_id").2, b"7");
+        assert_eq!(part("ephemeral_message_id").2, b"42");
+        let media: Value = serde_json::from_slice(&part("media").2).unwrap();
+        let attachment = media["media"].as_str().unwrap().strip_prefix("attach://").unwrap();
+        assert_eq!(media, json!({"type": "photo", "media": format!("attach://{attachment}")}));
+        let (_, filename, bytes) = part(attachment);
+        assert_eq!(filename, "ephemeral.jpg");
+        assert_eq!(bytes, PHOTO);
+    }
 }

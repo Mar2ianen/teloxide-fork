@@ -1286,6 +1286,44 @@
       }
     },
     {
+      "id": "BC-021-33",
+      "pull_requests": [],
+      "affected_api": "Bot::edit_ephemeral_message_media concrete request type",
+      "old_contract": "JsonRequest<EditEphemeralMessageMedia>; a new file could not be uploaded with its attach:// reference",
+      "new_contract": "MultipartRequest<EditEphemeralMessageMedia>; file bytes travel in the multipart body referenced by the media field",
+      "reason": "Use the transport supported by Telegram for a new InputMedia file.",
+      "categories": [
+        "source",
+        "wire"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "An explicit JsonRequest annotation fails with E0308. Inferred calls and abstract Request bounds do not change.",
+      "migration": "Drop the explicit type annotation, use MultipartRequest<EditEphemeralMessageMedia>, or expose an abstract Request type.",
+      "constraints": "The method name and payload fields are unchanged. Only the concrete request type and HTTP encoding change.",
+      "format_compatibility": {
+        "json": "The JSON media field inside multipart retains the payload shape; attach:// references now resolve to uploaded parts.",
+        "ron": "not_applicable",
+        "cbor": "not_applicable",
+        "persistence": "not_applicable"
+      },
+      "integration_status": "pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [
+          "crates/teloxide-core/src/requests/multipart.rs: legacy explicit JsonRequest"
+        ],
+        "compile_pass": [
+          "crates/teloxide-core/src/requests/multipart.rs: MultipartRequest"
+        ],
+        "behavioral": [],
+        "wire": [
+          "ephemeral_media_edit_sends_attachment_through_bot_and_erased_requester"
+        ],
+        "formal": []
+      }
+    },
+    {
       "id": "BC-021-L01",
       "pull_requests": [
         691

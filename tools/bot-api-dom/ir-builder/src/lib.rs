@@ -413,6 +413,30 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
             ));
         }
 
+        if let (Some(literal), Some(choices)) = (
+            map.get("const").and_then(Value::as_str),
+            map.get("one_of").and_then(Value::as_array),
+        ) {
+            if !choices.is_empty() && !choices.iter().any(|value| value.as_str() == Some(literal)) {
+                errors.push(Diagnostic::new(
+                    "E_STRING_CONST_NOT_IN_ENUM",
+                    path,
+                    format!("string const {literal:?} is not in the nonempty one_of set"),
+                ));
+            }
+        }
+
+        // Parsed length bounds lack a counting unit. Validate their shape and
+        // consistency, but do not assume Unicode scalars, UTF-16, or UTF-8 bytes.
+        for key in ["min_len", "max_len"] {
+            if map.get(key).is_some_and(|value| !value.is_null() && value.as_u64().is_none()) {
+                errors.push(Diagnostic::new(
+                    "E_STRING_LENGTH_BOUND",
+                    path,
+                    format!("string {key} must be a nonnegative integer"),
+                ));
+            }
+        }
         let min_len = map.get("min_len").and_then(Value::as_u64);
         let max_len = map.get("max_len").and_then(Value::as_u64);
         if let (Some(min_len), Some(max_len)) = (min_len, max_len) {

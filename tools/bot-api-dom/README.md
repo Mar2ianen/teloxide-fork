@@ -63,12 +63,12 @@ The provider keeps a `True` type cell and a prose default separate.
 In the IR a `True` cell becomes
 `{"kind":"bool","const":true}` (presence stays in `required`), a prose
 default becomes `"default"`. The genuinely ambiguous combination is an
-error (`E_BOOL_AMBIGUOUS`). Four trailing `…, defaults to X` clauses that
-the provider's sentence patterns miss (`sendPoll.is_anonymous`,
-`sendPoll.allows_multiple_answers`, `sendPoll.allows_revoting`,
-`promoteChatMember.can_restrict_members`) are applied by one explicit
-rule in the IR builder over provider-extracted descriptions; they are
-enumerated in `COMPLETENESS.md`.
+error (`E_BOOL_AMBIGUOUS`). The IR builder recovers unconditional trailing
+defaults for `sendPoll.is_anonymous` and `sendPoll.allows_multiple_answers`.
+It keeps qualified defaults in prose: `sendPoll.allows_revoting` depends on the
+poll type, and the documented default for `promoteChatMember.can_restrict_members`
+applies only to channel administrator promotions. Neither field gets a global
+IR default. See `COMPLETENESS.md`.
 
 `REPLACEMENT-READINESS.md` records the full-coverage equivalence
 evidence (DOM vs `custom_v2.json`: 196 pinned object entries and 69

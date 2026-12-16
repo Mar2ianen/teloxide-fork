@@ -35,10 +35,10 @@ Independent counter: `docs/bot-api-10.5/audit.py` HTML tables
   `Boolean` ×181. All 95 `True` cells are `const:true` in the IR;
   none became a default. Prose bool defaults: provider-extracted ×4
   (`ReplyKeyboardMarkup.is_persistent/resize_keyboard/one_time_keyboard`,
-  `answerCallbackQuery.show_alert`, all `false`) + IR-rule ×4
-  (`sendPoll.is_anonymous=true`, `sendPoll.allows_multiple_answers=false`,
-  `sendPoll.allows_revoting=false`,
-  `promoteChatMember.can_restrict_members=true`).
+  `answerCallbackQuery.show_alert`, all `false`) + IR-rule ×2
+  (`sendPoll.is_anonymous=true`, `sendPoll.allows_multiple_answers=false`).
+  The qualified defaults for `sendPoll.allows_revoting` and
+  `promoteChatMember.can_restrict_members` stay in prose.
 - Prose conditional rules (`field_rules`): 106 rule instances over
   2,989 fields+arguments, carried as named rules, not promoted to
   unconditional requiredness (B013: prose conditions stay conditional).

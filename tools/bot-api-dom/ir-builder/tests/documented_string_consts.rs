@@ -74,3 +74,37 @@ fn reject_ambiguous_or_nonstring_const_mutations() {
         assert!(errors.iter().any(|d| d.code == code && d.path == path), "{errors:?}");
     }
 }
+
+#[test]
+fn string_values_need_one_consistent_length_measure() {
+    fn has_error(value: Value, min: Value, max: Value, code: &str) -> bool {
+        let mut ty = value;
+        ty["kind"] = json!("string");
+        ty["min_len"] = min;
+        ty["max_len"] = max;
+        let mut ir = frozen();
+        let objects = ir["objects"].as_array_mut().unwrap();
+        let i = objects.iter().position(|o| o["name"] == "ChatMemberOwner").unwrap();
+        let fields = objects[i]["fields"].as_array_mut().unwrap();
+        let j = fields.iter().position(|f| f["name"] == "status").unwrap();
+        fields[j]["type"] = ty;
+        let (errors, _) = tba_dom_ir::validate_ir(&ir);
+        errors.iter().any(|d| d.code == code && d.path == format!("/objects/{i}/fields/{j}/type"))
+    }
+    for (value, code) in [
+        (json!({"const":"😀"}), "E_STRING_CONST_OUT_OF_RANGE"),
+        (json!({"default":"😀"}), "E_STRING_DEFAULT_OUT_OF_RANGE"),
+        (json!({"one_of":["abc", "😀"]}), "E_STRING_ENUM_OUT_OF_RANGE"),
+    ] {
+        // 😀 occupies 1 scalar, 2 UTF-16 code units, or 4 UTF-8 bytes.
+        assert!(has_error(value.clone(), json!(3), json!(3), code));
+        assert!(!has_error(value, json!(2), json!(4), code));
+    }
+    assert!(has_error(
+        json!({"const":"abc"}),
+        Value::Null,
+        json!(2),
+        "E_STRING_CONST_OUT_OF_RANGE"
+    ));
+    assert!(has_error(json!({"const":""}), json!(1), Value::Null, "E_STRING_CONST_OUT_OF_RANGE"));
+}

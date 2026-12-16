@@ -1016,6 +1016,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_suspended_operation_is_rejected_after_transaction_closes() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-suspended-admission");
+        let initial = SqliteKvStorage::open(&path).await.unwrap();
+        initial.pool.close().await;
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        let storage = SqliteKvStorage { pool };
+        let key = key("dialogue", "chat-1");
+        storage.put(key.clone(), b"base".to_vec()).await.unwrap();
+
+        for commit in [false, true] {
+            let tx = storage.begin().await.unwrap();
+            tx.put(key.clone(), b"owner".to_vec()).await.unwrap();
+
+            // Hold the admission gate outside the transaction owner. The
+            // operation has been polled, but has not started its SQL write.
+            let state = Arc::clone(&tx.state);
+            let held = state.native.lock().await;
+            let mut pending = tx.put(key.clone(), b"late".to_vec());
+            assert!(futures::poll!(&mut pending).is_pending());
+
+            let finish = if commit {
+                Some(tx.commit())
+            } else {
+                drop(tx);
+                None
+            };
+            drop(held);
+            drop(state);
+
+            // An already-polled waiter must not acquire access after owner
+            // drop or once a (still unpolled) commit has closed admission.
+            assert!(matches!(pending.await, Err(StorageError::Unsupported(_))));
+            if let Some(finish) = finish {
+                finish.await.unwrap();
+            }
+
+            let next = tokio::time::timeout(Duration::from_secs(3), storage.begin())
+                .await
+                .expect("the next transaction must recover the pool's only connection")
+                .unwrap();
+            let expected = if commit { b"owner".as_slice() } else { b"base".as_slice() };
+            assert_eq!(next.get(&key).await.unwrap().as_deref(), Some(expected));
+            next.rollback().await.unwrap();
+        }
+
+        storage.pool.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
     async fn sqlite_tx_second_begin_waits_for_first_commit() {
         use crate::v2::{Transaction, TransactionalStorage};
         let path = temp_db_path("tx-concurrent");

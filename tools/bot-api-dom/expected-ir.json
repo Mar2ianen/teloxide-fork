@@ -3103,7 +3103,9 @@
               }
             ],
             "kind": "or",
-            "rules": []
+            "rules": [
+              "MultipartReference"
+            ]
           }
         },
         {

@@ -173,6 +173,32 @@ fn field_ir(
     }))
 }
 
+fn retain_send_video_cover_multipart_reference(
+    method: &str,
+    name: &str,
+    kind: &Type,
+    description: &str,
+    multipart: bool,
+    field: &mut Value,
+) {
+    if (method, name) != ("sendVideo", "cover") || !multipart {
+        return;
+    }
+    let Type::Or(items) = kind else { return };
+    let is_input_file = |ty: &Type| matches!(ty, Type::Object(name) if name == "InputFile");
+    let is_string = |ty: &Type| matches!(ty, Type::String { .. });
+    let [first, second] = items.as_slice() else { return };
+    if ((is_input_file(first) && is_string(second)) || (is_string(first) && is_input_file(second)))
+        && description.contains("“attach://<file_attach_name>” to upload a new one")
+        && description.contains("using multipart/form-data under <file_attach_name> name")
+    {
+        field["type"]["rules"]
+            .as_array_mut()
+            .expect("field_ir always supplies a type rules array")
+            .push(json!("MultipartReference"));
+    }
+}
+
 /// Build the neutral IR from a provider parse of the frozen HTML.
 pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic> {
     let mut objects = Vec::new();
@@ -279,6 +305,14 @@ pub fn build_ir(parsed: &Parsed, html_sha256: &str) -> Result<Value, Diagnostic>
             })?;
             reviewed_integer_ranges::apply(&method.name, &arg.name, &arg.description, &mut field)?;
             reviewed_field_literals::apply(&method.name, &arg.name, &arg.description, &mut field);
+            retain_send_video_cover_multipart_reference(
+                &method.name,
+                &arg.name,
+                &arg.kind,
+                &arg.description,
+                multipart,
+                &mut field,
+            );
             arg_values.push(field);
         }
         let return_type =

@@ -22,11 +22,17 @@
 
 use std::{
     future::Future,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
-use futures::future::BoxFuture;
+use futures::{
+    future::BoxFuture,
+    lock::{Mutex, OwnedMutexGuard},
+};
 
 use crate::v2::{
     deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
@@ -541,7 +547,57 @@ impl TursoKvStorage {
 /// finishing rolls back via connection drop in the core engine — callers
 /// should still finish explicitly.
 pub struct TursoTx {
+    state: Arc<TursoTxState>,
+}
+
+struct TursoTxState {
     conn: turso::Connection,
+    gate: Arc<Mutex<()>>,
+    closing: AtomicBool,
+}
+
+struct TursoTxOperation {
+    state: Arc<TursoTxState>,
+    _guard: OwnedMutexGuard<()>,
+}
+
+impl std::ops::Deref for TursoTxOperation {
+    type Target = turso::Connection;
+
+    fn deref(&self) -> &Self::Target {
+        &self.state.conn
+    }
+}
+
+impl TursoTx {
+    fn operation(
+        &self,
+    ) -> impl Future<Output = Result<TursoTxOperation, StorageError>> + Send + 'static {
+        let state = Arc::downgrade(&self.state);
+        let gate = Arc::clone(&self.state.gate);
+        async move {
+            // While waiting, only the gate is kept alive, not the database
+            // connection. Finalization closes admission before waiting.
+            let guard = gate.lock_owned().await;
+            let state =
+                state.upgrade().ok_or(StorageError::Unsupported("transaction already finished"))?;
+            if state.closing.load(Ordering::Acquire) {
+                return Err(StorageError::Unsupported("transaction already finished"));
+            }
+            // An MVCC conflict can already have ended the transaction. An
+            // operation on that handle must not silently run in autocommit.
+            if state.conn.is_autocommit().map_err(backend_err)? {
+                return Err(StorageError::VersionConflict);
+            }
+            Ok(TursoTxOperation { state, _guard: guard })
+        }
+    }
+}
+
+impl Drop for TursoTx {
+    fn drop(&mut self) {
+        self.state.closing.store(true, Ordering::Release);
+    }
 }
 
 impl TursoKvStorage {
@@ -552,7 +608,15 @@ impl TursoKvStorage {
             let conn = self.db.connect().map_err(backend_err)?;
             let _ = conn.busy_timeout(BUSY_TIMEOUT);
             match conn.execute(begin_sql, ()).await {
-                Ok(_) => return Ok(TursoTx { conn }),
+                Ok(_) => {
+                    return Ok(TursoTx {
+                        state: Arc::new(TursoTxState {
+                            conn,
+                            gate: Arc::new(Mutex::new(())),
+                            closing: AtomicBool::new(false),
+                        }),
+                    })
+                }
                 Err(err) => {
                     let retryable = is_conflict(&err);
                     last_err = Some(backend_err(err));
@@ -581,18 +645,26 @@ impl crate::v2::Transaction for TursoTx {
     type Error = StorageError;
 
     fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        let state = Arc::clone(&self.state);
+        drop(self);
         Box::pin(async move {
-            self.conn.execute("COMMIT", ()).await.map_err(backend_err)?;
+            let _guard = Arc::clone(&state.gate).lock_owned().await;
+            if state.conn.is_autocommit().map_err(backend_err)? {
+                return Err(StorageError::VersionConflict);
+            }
+            state.conn.execute("COMMIT", ()).await.map_err(backend_err)?;
             Ok(())
         })
     }
 
     fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        let state = Arc::clone(&self.state);
+        drop(self);
         Box::pin(async move {
-            // Idempotent: a conflict may already have auto-rolled-back the
-            // transaction (MVCC), in which case ROLLBACK reports no active
-            // transaction — that is a successful rollback.
-            match self.conn.execute("ROLLBACK", ()).await {
+            let _guard = Arc::clone(&state.gate).lock_owned().await;
+            // A conflict may already have rolled back the MVCC transaction.
+            // Retain the backend's idempotent no-active-transaction handling.
+            match state.conn.execute("ROLLBACK", ()).await {
                 Ok(_) => Ok(()),
                 Err(err) if err.to_string().contains("no transaction is active") => Ok(()),
                 Err(err) => Err(backend_err(err)),
@@ -609,10 +681,11 @@ impl KvStorage for TursoTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let conn = operation.await?;
             let mut rows = conn
                 .query(
                     "SELECT value FROM teloxide_storage_v2 WHERE scope = ? AND key = ?",
@@ -631,8 +704,9 @@ impl KvStorage for TursoTx {
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         Box::pin(async move {
+            let conn = operation.await?;
             conn.execute(
                 "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, ?, ?, 1) \
                  ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, version = version \
@@ -646,10 +720,11 @@ impl KvStorage for TursoTx {
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
+            let conn = operation.await?;
             conn.execute(
                 "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
                  ? AND key = ? AND value IS NOT NULL",
@@ -666,11 +741,12 @@ impl VersionedStorage for TursoTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn = operation.await?;
             let current =
                 TursoKvStorage::read_current(&conn, &scope, &raw_key).await.map_err(backend_err)?;
             let observed = match current {
@@ -692,8 +768,9 @@ impl VersionedStorage for TursoTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         Box::pin(async move {
+            let conn = operation.await?;
             for _ in 0..4 {
                 let inserted = conn
                     .execute(
@@ -729,11 +806,12 @@ impl VersionedStorage for TursoTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn = operation.await?;
             let expected_version =
                 expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
             let updated = match expected_version {
@@ -761,11 +839,12 @@ impl VersionedStorage for TursoTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
+            let conn = operation.await?;
             let expected_version =
                 expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
             let updated = match expected_version {
@@ -797,8 +876,9 @@ impl LeaseStorage for TursoTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         Box::pin(async move {
+            let conn = operation.await?;
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(now, ttl)?;
             let local_deadline = Instant::now()
@@ -831,9 +911,10 @@ impl LeaseStorage for TursoTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         let lease = lease.clone();
         Box::pin(async move {
+            let conn = operation.await?;
             let updated = conn
                 .execute(
                     "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? \
@@ -853,9 +934,10 @@ impl LeaseStorage for TursoTx {
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let operation = self.operation();
         let lease = lease.clone();
         Box::pin(async move {
+            let conn = operation.await?;
             let updated = conn
                 .execute(
                     "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = ? \
@@ -1012,6 +1094,110 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn turso_tx_releases_dedicated_connection_without_polling_escaped_operations() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        for mvcc in [false, true] {
+            let path = temp_db_path("tx-dedicated");
+            let storage = TursoKvStorage::open_inner(&path, mvcc).await.unwrap();
+            let key = key("dialogue", "chat-1");
+            storage.put(key.clone(), b"base".to_vec()).await.unwrap();
+            for finish in ["drop", "rollback", "commit", "cancel-commit"] {
+                let tx = storage.begin().await.unwrap();
+                tx.put(key.clone(), finish.as_bytes().to_vec()).await.unwrap();
+                let state = Arc::downgrade(&tx.state);
+                let late_put = tx.put(key.clone(), b"unexpected".to_vec());
+                let late_observe = tx.observe(&key);
+                match finish {
+                    "drop" => drop(tx),
+                    "rollback" => tx.rollback().await.unwrap(),
+                    "commit" => tx.commit().await.unwrap(),
+                    "cancel-commit" => drop(tx.commit()),
+                    _ => unreachable!(),
+                }
+                assert!(
+                    state.upgrade().is_none(),
+                    "mvcc={mvcc} {finish}: escaped future kept the connection"
+                );
+
+                // Use a fresh transaction, including a write, before polling
+                // either escaped future. This also proves WAL writer-lock
+                // release and MVCC write ownership release.
+                tokio::time::timeout(Duration::from_secs(2), async {
+                    let next = storage.begin().await.unwrap();
+                    let expected = if matches!(finish, "commit" | "cancel-commit") {
+                        b"commit".as_slice()
+                    } else {
+                        b"base".as_slice()
+                    };
+                    assert_eq!(
+                        next.get(&key).await.unwrap().as_deref(),
+                        Some(expected),
+                        "mvcc={mvcc} {finish}"
+                    );
+                    next.put(key.clone(), b"check-write".to_vec()).await.unwrap();
+                    next.rollback().await.unwrap();
+                })
+                .await
+                .expect("fresh transaction must not wait on the dropped handle");
+                assert!(matches!(late_put.await, Err(StorageError::Unsupported(_))));
+                assert!(matches!(late_observe.await, Err(StorageError::Unsupported(_))));
+            }
+            drop(storage);
+            cleanup(&path);
+        }
+    }
+
+    #[tokio::test]
+    async fn turso_tx_waiting_operation_does_not_keep_dropped_connection_alive() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-waiter");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        let tx = storage.begin().await.unwrap();
+        let state = Arc::downgrade(&tx.state);
+        let gate = Arc::clone(&tx.state.gate).lock_owned().await;
+        let mut waiting = tx.put(k.clone(), b"old".to_vec());
+        assert!(futures::poll!(&mut waiting).is_pending());
+        drop(tx);
+        assert!(state.upgrade().is_none());
+
+        // The helper gate remains held, independently of the connection.
+        // A fresh writer must still get the outgoing WAL lock.
+        let next = tokio::time::timeout(Duration::from_secs(2), storage.begin())
+            .await
+            .expect("the stale waiter must not retain the WAL lock")
+            .unwrap();
+        next.put(k, b"new".to_vec()).await.unwrap();
+        next.rollback().await.unwrap();
+        drop(gate);
+        assert!(matches!(waiting.await, Err(StorageError::Unsupported(_))));
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_tx_rejects_work_after_backend_ends_transaction() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-ended");
+        let storage = TursoKvStorage::open_mvcc(&path).await.unwrap();
+        let k = key("dialogue", "chat-1");
+        let tx = storage.begin().await.unwrap();
+
+        // Simulate the backend's ended state independently of whether a
+        // specific interleaving surfaces a typed write-write conflict.
+        tx.state.conn.execute("ROLLBACK", ()).await.unwrap();
+        assert!(tx.state.conn.is_autocommit().unwrap());
+        assert!(matches!(
+            tx.put(k.clone(), b"no".to_vec()).await,
+            Err(StorageError::VersionConflict)
+        ));
+        assert!(matches!(tx.commit().await, Err(StorageError::VersionConflict)));
+        assert_eq!(storage.get(&k).await.unwrap(), None);
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
     async fn turso_mvcc_concurrent_tx_conflict_then_whole_retry() {
         use crate::v2::{Transaction, TransactionalStorage};
         let path = temp_db_path("tx-mvcc");
@@ -1028,6 +1214,9 @@ mod tests {
         tx1.commit().await.unwrap();
         // Loser: MVCC write-write conflict dooms the tx; rollback is clean.
         let loser = tx2.replace_if_version(&k, version, b"loser".to_vec()).await;
+        if loser.is_err() && tx2.state.conn.is_autocommit().unwrap() {
+            assert!(matches!(tx2.get(&k).await, Err(StorageError::VersionConflict)));
+        }
         let _ = tx2.rollback().await;
         assert!(
             loser.is_err()

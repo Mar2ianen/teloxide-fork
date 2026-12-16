@@ -7,14 +7,17 @@
 //! fencing counter never decreases.
 
 use std::{
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
 use sqlx::{
     postgres::{PgPool, PgPoolOptions},
-    Executor as _, Row as _,
+    Row as _,
 };
 
 use crate::v2::{
@@ -404,14 +407,51 @@ impl LeaseStorage for PostgresKvStorage {
 /// Transaction scope for [`PostgresKvStorage`]: one pooled connection held
 /// under an open PostgreSQL transaction (default read-committed isolation).
 pub struct PgTx {
-    conn: std::sync::Arc<tokio::sync::Mutex<sqlx::pool::PoolConnection<sqlx::Postgres>>>,
+    state: Arc<PgTxState>,
+}
+
+type NativePgTx = sqlx::Transaction<'static, sqlx::Postgres>;
+
+struct PgTxState {
+    closing: AtomicBool,
+    native: tokio::sync::Mutex<Option<NativePgTx>>,
+}
+
+const FINISHED_TX: StorageError = StorageError::Unsupported("transaction already finished");
+
+impl PgTxState {
+    async fn lock_active(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, Option<NativePgTx>>, StorageError> {
+        if self.closing.load(Ordering::Acquire) {
+            return Err(FINISHED_TX);
+        }
+        let guard = self.native.lock().await;
+        if self.closing.load(Ordering::Acquire) || guard.is_none() {
+            return Err(FINISHED_TX);
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for PgTx {
+    fn drop(&mut self) {
+        self.state.closing.store(true, Ordering::Release);
+    }
 }
 
 impl PostgresKvStorage {
     async fn begin_tx(&self) -> Result<PgTx, StorageError> {
-        let mut conn = self.pool.acquire().await.map_err(backend_err)?;
-        conn.execute("BEGIN").await.map_err(backend_err)?;
-        Ok(PgTx { conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)) })
+        // Use the driver's transaction depth and rollback guard instead of a
+        // raw BEGIN, so a cancelled begin or a dropped owner cannot leave a
+        // transaction open for the next borrower of this pool connection.
+        let native = self.pool.begin().await.map_err(backend_err)?;
+        Ok(PgTx {
+            state: Arc::new(PgTxState {
+                closing: AtomicBool::new(false),
+                native: tokio::sync::Mutex::new(Some(native)),
+            }),
+        })
     }
 }
 
@@ -432,18 +472,20 @@ impl crate::v2::Transaction for PgTx {
     type Error = StorageError;
 
     fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        let state = Arc::clone(&self.state);
+        drop(self);
         Box::pin(async move {
-            let mut conn = self.conn.lock().await;
-            conn.execute("COMMIT").await.map_err(backend_err)?;
-            Ok(())
+            let tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
+            tx.commit().await.map_err(backend_err)
         })
     }
 
     fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        let state = Arc::clone(&self.state);
+        drop(self);
         Box::pin(async move {
-            let mut conn = self.conn.lock().await;
-            conn.execute("ROLLBACK").await.map_err(backend_err)?;
-            Ok(())
+            let tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
+            tx.rollback().await.map_err(backend_err)
         })
     }
 }
@@ -456,16 +498,18 @@ impl KvStorage for PgTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let row =
                 sqlx::query("SELECT value FROM teloxide_storage_v2 WHERE scope = $1 AND key = $2")
                     .bind(scope)
                     .bind(raw_key)
-                    .fetch_optional(&mut **guard)
+                    .fetch_optional(&mut **tx)
                     .await
                     .map_err(backend_err)?;
             Ok(row.and_then(|r| r.get::<Option<Vec<u8>>, _>(0)))
@@ -473,9 +517,11 @@ impl KvStorage for PgTx {
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
                 "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES ($1, $2, $3, \
                  1) ON CONFLICT (scope, key) DO UPDATE SET value = EXCLUDED.value, version = \
@@ -484,7 +530,7 @@ impl KvStorage for PgTx {
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(value)
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(())
@@ -492,18 +538,20 @@ impl KvStorage for PgTx {
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
                 "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
                  $1 AND key = $2 AND value IS NOT NULL",
             )
             .bind(scope)
             .bind(raw_key)
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(())
@@ -515,18 +563,20 @@ impl VersionedStorage for PgTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let row = sqlx::query(
                 "SELECT value, version FROM teloxide_storage_v2 WHERE scope = $1 AND key = $2",
             )
             .bind(&scope)
             .bind(&raw_key)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let observed = match row {
@@ -553,9 +603,11 @@ impl VersionedStorage for PgTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             // Bounded retry: a concurrent tombstone between the insert
             // attempt and the read-back is the only way the read-back can
             // still show absence; each retry re-runs the insert.
@@ -569,7 +621,7 @@ impl VersionedStorage for PgTx {
                 .bind(key.scope().as_str())
                 .bind(key.key())
                 .bind(&value)
-                .fetch_optional(&mut **guard)
+                .fetch_optional(&mut **tx)
                 .await
                 .map_err(backend_err)?;
                 if inserted.is_some() {
@@ -580,7 +632,7 @@ impl VersionedStorage for PgTx {
                 )
                 .bind(key.scope().as_str())
                 .bind(key.key())
-                .fetch_optional(&mut **guard)
+                .fetch_optional(&mut **tx)
                 .await
                 .map_err(backend_err)?;
                 if let Some(r) = row {
@@ -603,12 +655,14 @@ impl VersionedStorage for PgTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
                 expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
             let updated_rows = match expected_version {
@@ -620,7 +674,7 @@ impl VersionedStorage for PgTx {
                 .bind(&scope)
                 .bind(&raw_key)
                 .bind(expected_version)
-                .execute(&mut **guard)
+                .execute(&mut **tx)
                 .await
                 .map_err(backend_err)?
                 .rows_affected(),
@@ -634,7 +688,7 @@ impl VersionedStorage for PgTx {
             )
             .bind(&scope)
             .bind(&raw_key)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
@@ -651,12 +705,14 @@ impl VersionedStorage for PgTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
                 expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
             let updated_rows = match expected_version {
@@ -667,7 +723,7 @@ impl VersionedStorage for PgTx {
                 .bind(&scope)
                 .bind(&raw_key)
                 .bind(expected_version)
-                .execute(&mut **guard)
+                .execute(&mut **tx)
                 .await
                 .map_err(backend_err)?
                 .rows_affected(),
@@ -681,7 +737,7 @@ impl VersionedStorage for PgTx {
             )
             .bind(&scope)
             .bind(&raw_key)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
@@ -702,9 +758,11 @@ impl LeaseStorage for PgTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let now = now_unix_ms();
             let deadline = deadline_unix_ms(now, ttl)?;
             let local_deadline = Instant::now()
@@ -721,7 +779,7 @@ impl LeaseStorage for PgTx {
             .bind(key.key())
             .bind(deadline)
             .bind(now)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let lease = row.map(|r| {
@@ -737,10 +795,12 @@ impl LeaseStorage for PgTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let lease = lease.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
                  key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
@@ -750,7 +810,7 @@ impl LeaseStorage for PgTx {
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)
             .bind(now_unix_ms())
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(updated.rows_affected() == 1)
@@ -758,10 +818,12 @@ impl LeaseStorage for PgTx {
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let lease = lease.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = $1 AND \
                  key = $2 AND fencing = $3",
@@ -769,7 +831,7 @@ impl LeaseStorage for PgTx {
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(updated.rows_affected() == 1)
@@ -811,6 +873,54 @@ mod tests {
         tx.put(k.clone(), b"committed".to_vec()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"committed".as_slice()));
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_tx_pool_reuse_does_not_wait_for_unpolled_operations() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let url = test_url();
+        let migration = PostgresKvStorage::open(&url).await.unwrap();
+        migration.pool.close().await;
+        let pool = PgPoolOptions::new().max_connections(1).connect(&url).await.unwrap();
+        let storage = PostgresKvStorage { pool };
+        let key = key(&format!("v2-tx-pool-{}", std::process::id()), "chat-1");
+        storage.put(key.clone(), b"base".to_vec()).await.unwrap();
+
+        for finish in ["drop", "rollback", "commit", "cancel-commit"] {
+            let tx = storage.begin().await.unwrap();
+            tx.put(key.clone(), finish.as_bytes().to_vec()).await.unwrap();
+            let late_get = tx.get(&key);
+            let late_put = tx.put(key.clone(), b"unexpected".to_vec());
+            let late_observe = tx.observe(&key);
+            match finish {
+                "drop" => drop(tx),
+                "rollback" => tx.rollback().await.unwrap(),
+                "commit" => tx.commit().await.unwrap(),
+                "cancel-commit" => drop(tx.commit()),
+                _ => unreachable!(),
+            }
+
+            // Borrow the single connection before polling the escaped
+            // operations: neither a leaked owner nor an open transaction
+            // may affect the next borrower.
+            let next = tokio::time::timeout(Duration::from_secs(3), storage.begin())
+                .await
+                .expect("the first transaction returned the pool's only connection")
+                .unwrap();
+            let expected = if matches!(finish, "commit" | "cancel-commit") {
+                b"commit".as_slice()
+            } else {
+                b"base".as_slice()
+            };
+            assert_eq!(next.get(&key).await.unwrap().as_deref(), Some(expected), "{finish}");
+            assert!(matches!(late_get.await, Err(StorageError::Unsupported(_))));
+            assert!(matches!(late_put.await, Err(StorageError::Unsupported(_))));
+            assert!(matches!(late_observe.await, Err(StorageError::Unsupported(_))));
+            next.rollback().await.unwrap();
+        }
+
+        storage.pool.close().await;
     }
 
     #[tokio::test]

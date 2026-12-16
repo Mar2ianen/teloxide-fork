@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- [**BC**] Preserve `has_protected_content` in private `ChatFullInfo` responses.
+  Exhaustive `ChatFullInfoPrivate` literals now need this field; see the migration guide.
+
 - [**BC**] `Bot::edit_ephemeral_message_media` returns a `MultipartRequest` so new files are uploaded with their media reference. Explicit request type annotations must be updated (BC-021-33).
 
 - [**BC**] Checklist, game and live-location edits accept only `InlineKeyboardMarkup` where the Bot API requires it. Ordinary messages retain `ReplyMarkup` (BC-021-34).

@@ -20,6 +20,15 @@ use crate::{
 const DELAY_ON_SERVER_ERROR: Duration = Duration::from_secs(10);
 const RESPONSE_DESERIALIZATION_RED_ZONE: usize = 2 * 1024 * 1024;
 const RESPONSE_DESERIALIZATION_STACK_SIZE: usize = 8 * 1024 * 1024;
+// The synthetic channel payload and the user payload are two Rust
+// shapes for the same Telegram method. Preserve NAME for diagnostics
+// and current behavior for the existing Inline request adapters.
+fn telegram_method_name(name: &str) -> &str {
+    match name {
+        "SendGiftChat" => "SendGift",
+        name => name.trim_end_matches("Inline"),
+    }
+}
 
 pub async fn request_multipart<T>(
     client: &Client,
@@ -43,7 +52,7 @@ where
     // so this is fine.
     //
     // [#460]: https://github.com/teloxide/teloxide/issues/460
-    let method_name = method_name.trim_end_matches("Inline");
+    let method_name = telegram_method_name(method_name);
 
     let builder =
         client.post(crate::net::method_url(api_url, token, method_name)).multipart(params);
@@ -81,7 +90,7 @@ where
     // so this is fine.
     //
     // [#460]: https://github.com/teloxide/teloxide/issues/460
-    let method_name = method_name.trim_end_matches("Inline");
+    let method_name = telegram_method_name(method_name);
 
     let builder = client
         .post(crate::net::method_url(api_url, token, method_name))

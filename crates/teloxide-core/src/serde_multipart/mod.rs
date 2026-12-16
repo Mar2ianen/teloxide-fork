@@ -248,6 +248,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn send_animation_preserves_nested_keyboard_and_optional_entities() {
+        use crate::types::{InlineKeyboardButton, InlineKeyboardMarkup};
+        use http_body_util::BodyExt as _;
+
+        let markup = InlineKeyboardMarkup::new([
+            [InlineKeyboardButton::callback("Next", "next-page")],
+            [InlineKeyboardButton::url("Guide", "https://example.com/guide".parse().unwrap())],
+        ]);
+        let request = payloads::SendAnimation::new(InputFile::file_id("animation-id".into()))
+            .chat_id(ChatId(42))
+            .caption("Preview")
+            .reply_markup(markup);
+
+        for (request, expected_entities) in
+            [(request.clone(), None), (request.caption_entities([]), Some("[]"))]
+        {
+            let form = to_form_ref(&request).unwrap().await;
+            let separator = format!("--{}", form.boundary());
+            let mut request = reqwest::Client::new()
+                .post("http://localhost.invalid")
+                .multipart(form)
+                .build()
+                .unwrap();
+            let bytes = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+            let body = std::str::from_utf8(&bytes).unwrap();
+            let fields = body
+                .split(&separator)
+                .filter_map(|part| part.split_once("\r\n\r\n"))
+                .map(|(header, value)| (header, value.strip_suffix("\r\n").unwrap()))
+                .collect::<Vec<_>>();
+            let field = |key| {
+                let name = format!("name=\"{key}\"");
+                let mut matching = fields.iter().filter(|(header, _)| header.contains(&name));
+                let value = matching.next().map(|(_, value)| *value);
+                assert!(matching.next().is_none(), "duplicate field {key}");
+                value
+            };
+            assert_eq!(field("animation"), Some("animation-id"));
+            assert_eq!(field("caption"), Some("Preview"));
+            assert_eq!(field("caption_entities"), expected_entities);
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(field("reply_markup").unwrap()).unwrap(),
+                serde_json::json!({"inline_keyboard": [
+                    [{"text": "Next", "callback_data": "next-page"}],
+                    [{"text": "Guide", "url": "https://example.com/guide"}]
+                ]})
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn test_send_animation() {
         to_form_ref(
             &payloads::SendAnimation::new(InputFile::file("../../media/teloxide-core-logo.png"))

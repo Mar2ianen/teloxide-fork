@@ -18,8 +18,8 @@ use futures::future::BoxFuture;
 use redis::AsyncCommands;
 
 use crate::v2::{
-    add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome,
-    KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
+    Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
 };
 
 // Counters (ver/fencing) must never pass through Lua numbers:
@@ -345,7 +345,10 @@ impl LeaseStorage for RedisKvStorage {
         let this = self.clone_handle();
         Box::pin(async move {
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(now, ttl)?;
+            let local_deadline = Instant::now()
+                .checked_add(ttl)
+                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
             let outcome = this
                 .eval(
                     LUA_ACQUIRE,
@@ -354,9 +357,8 @@ impl LeaseStorage for RedisKvStorage {
                 )
                 .await?;
             let fencing = lua_int(&outcome[0]).unwrap_or(0);
-            let lease = (fencing > 0).then(|| {
-                Lease::from_parts(key.clone(), fencing as u64, add_duration(Instant::now(), ttl))
-            });
+            let lease = (fencing > 0)
+                .then(|| Lease::from_parts(key.clone(), fencing as u64, local_deadline));
             Ok(lease)
         })
     }
@@ -376,7 +378,7 @@ impl LeaseStorage for RedisKvStorage {
                     &[
                         lease.fencing_token().to_string().into_bytes(),
                         now_unix_ms().to_string().into_bytes(),
-                        deadline_unix_ms(ttl).to_string().into_bytes(),
+                        deadline_unix_ms(now_unix_ms(), ttl)?.to_string().into_bytes(),
                     ],
                 )
                 .await?;

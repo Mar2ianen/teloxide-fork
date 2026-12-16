@@ -190,6 +190,124 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
     assert_eq!(by_name.len(), 2 + ids.len(), "chat_id + media + one part per file");
 }
 
+// Album composition follows the pinned Bot API sendMediaGroup description.
+// Synthetic bytes verify request encoding, not Telegram's codec/size
+// acceptance.
+#[tokio::test]
+async fn media_group_wire_binds_parts_for_separate_visual_audio_and_document_albums() {
+    use crate::{
+        payloads::SendMediaGroup,
+        types::{InputMedia, InputMediaAudio, InputMediaDocument, InputMediaPhoto},
+    };
+
+    type Slot = (usize, &'static str, &'static [u8], &'static str);
+
+    async fn assert_album(
+        album: Vec<InputMedia>,
+        kinds: &[&str],
+        slots: &[Slot],
+        inline: Option<(usize, &str)>,
+    ) {
+        let payload = SendMediaGroup::new(ChatId(1), album);
+        let mut owned = payload.clone();
+        let client = Client::new();
+        for form in
+            [to_form_ref(&payload).unwrap().await, super::to_form(&mut owned).unwrap().await]
+        {
+            let boundary = form.boundary().to_owned();
+            let mut request =
+                client.post("http://localhost.invalid").multipart(form).build().unwrap();
+            let body = request.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+            let parts = raw_parts(&body, &boundary);
+            let by_name: BTreeMap<_, _> = parts
+                .iter()
+                .map(|(name, filename, bytes)| (name.as_str(), (filename, bytes)))
+                .collect();
+            assert_eq!(parts.len(), by_name.len(), "duplicate multipart field");
+            assert_eq!(parts.len(), 2 + slots.len(), "no orphan file parts");
+
+            let entries: Vec<Value> = serde_json::from_slice(by_name["media"].1).unwrap();
+            let actual: Vec<_> = entries.iter().map(|e| e["type"].as_str().unwrap()).collect();
+            assert_eq!(actual, kinds);
+            if let Some((index, remote_id)) = inline {
+                assert_eq!(entries[index]["media"], remote_id, "remote ID must remain inline");
+            }
+
+            let mut ids = BTreeSet::new();
+            for &(index, field, expected_bytes, expected_filename) in slots {
+                let id = entries[index][field]
+                    .as_str()
+                    .and_then(|value| value.strip_prefix("attach://"))
+                    .unwrap_or_else(|| panic!("media[{index}].{field} must reference a file part"));
+                assert!(ids.insert(id), "unexpectedly shared attachment id");
+                let (filename, bytes) = by_name
+                    .get(id)
+                    .unwrap_or_else(|| panic!("media[{index}].{field} references missing {id}"));
+                assert_eq!(filename.as_str(), expected_filename, "media[{index}].{field}");
+                assert_eq!(bytes.as_slice(), expected_bytes, "media[{index}].{field}");
+            }
+            assert!(by_name.contains_key("chat_id"));
+        }
+    }
+
+    assert_album(
+        vec![
+            InputMedia::Photo(InputMediaPhoto::new(file(b"photo", "photo.jpg"))),
+            InputMedia::LivePhoto(InputMediaLivePhoto::new(
+                file(b"live-motion", "live.mp4"),
+                file(b"live-still", "live.jpg"),
+            )),
+            InputMedia::Video(
+                InputMediaVideo::new(file(b"video", "clip.mp4"))
+                    .thumbnail(file(b"video-thumbnail", "thumb.jpg"))
+                    .cover(file(b"video-cover", "cover.jpg")),
+            ),
+        ],
+        &["photo", "live_photo", "video"],
+        &[
+            (0, "media", b"photo", "photo.jpg"),
+            (1, "media", b"live-motion", "live.mp4"),
+            (1, "photo", b"live-still", "live.jpg"),
+            (2, "media", b"video", "clip.mp4"),
+            (2, "thumbnail", b"video-thumbnail", "thumb.jpg"),
+            (2, "cover", b"video-cover", "cover.jpg"),
+        ],
+        None,
+    )
+    .await;
+
+    assert_album(
+        vec![
+            InputMedia::Audio(
+                InputMediaAudio::new(file(b"audio", "song.mp3"))
+                    .thumbnail(file(b"audio-thumbnail", "song.jpg")),
+            ),
+            InputMedia::Audio(InputMediaAudio::new(InputFile::file_id("remote-audio".into()))),
+        ],
+        &["audio", "audio"],
+        &[(0, "media", b"audio", "song.mp3"), (0, "thumbnail", b"audio-thumbnail", "song.jpg")],
+        Some((1, "remote-audio")),
+    )
+    .await;
+
+    assert_album(
+        vec![
+            InputMedia::Document(
+                InputMediaDocument::new(file(b"document", "article.pdf"))
+                    .thumbnail(file(b"document-thumbnail", "article.jpg")),
+            ),
+            InputMedia::Document(InputMediaDocument::new(InputFile::file_id("remote-doc".into()))),
+        ],
+        &["document", "document"],
+        &[
+            (0, "media", b"document", "article.pdf"),
+            (0, "thumbnail", b"document-thumbnail", "article.jpg"),
+        ],
+        Some((1, "remote-doc")),
+    )
+    .await;
+}
+
 #[tokio::test]
 async fn edit_message_media_thumbnail_attach_ids_match_file_parts() {
     // Hunt (multipart wire differential): EditMessageMedia carries a

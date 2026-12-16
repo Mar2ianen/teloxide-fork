@@ -9,22 +9,24 @@
 
 use std::{
     path::Path,
-    sync::Arc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc,
+    },
     time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
 use sqlx::{
     sqlite::{SqliteConnectOptions, SqlitePool},
-    Executor as _, Row as _,
+    Row as _,
 };
 
 use crate::{
     sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
-        add_duration, deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome,
-        InsertOutcome, KvStorage, Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version,
-        VersionedStorage,
+        deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
+        Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
     },
 };
 
@@ -347,7 +349,10 @@ impl LeaseStorage for SqliteKvStorage {
         let pool = self.pool.clone();
         Box::pin(async move {
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(now, ttl)?;
+            let local_deadline = Instant::now()
+                .checked_add(ttl)
+                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -364,7 +369,7 @@ impl LeaseStorage for SqliteKvStorage {
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing as u64, Instant::now() + ttl)
+                Lease::from_parts(key.clone(), fencing as u64, local_deadline)
             });
             Ok(lease)
         })
@@ -383,7 +388,7 @@ impl LeaseStorage for SqliteKvStorage {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
@@ -418,18 +423,52 @@ impl LeaseStorage for SqliteKvStorage {
 /// Transaction scope for [`SqliteKvStorage`]: one pooled connection held
 /// under `BEGIN IMMEDIATE` for the transaction's lifetime.
 pub struct SqliteTx {
-    conn: std::sync::Arc<tokio::sync::Mutex<sqlx::pool::PoolConnection<sqlx::Sqlite>>>,
+    state: Arc<SqliteTxState>,
+}
+
+type NativeSqliteTx = sqlx::Transaction<'static, sqlx::Sqlite>;
+
+struct SqliteTxState {
+    closing: AtomicBool,
+    native: tokio::sync::Mutex<Option<NativeSqliteTx>>,
+}
+
+const FINISHED_TX: StorageError = StorageError::Unsupported("transaction already finished");
+
+impl SqliteTxState {
+    async fn lock_active(
+        &self,
+    ) -> Result<tokio::sync::MutexGuard<'_, Option<NativeSqliteTx>>, StorageError> {
+        if self.closing.load(Ordering::Acquire) {
+            return Err(FINISHED_TX);
+        }
+        let guard = self.native.lock().await;
+        if self.closing.load(Ordering::Acquire) || guard.is_none() {
+            return Err(FINISHED_TX);
+        }
+        Ok(guard)
+    }
+}
+
+impl Drop for SqliteTx {
+    fn drop(&mut self) {
+        self.state.closing.store(true, Ordering::Release);
+    }
 }
 
 impl SqliteKvStorage {
     async fn begin_tx(&self) -> Result<SqliteTx, StorageError> {
         let mut last_err: Option<StorageError> = None;
         for attempt in 0..5 {
-            let mut conn = self.pool.acquire().await.map_err(backend_err)?;
-            match conn.execute("BEGIN IMMEDIATE").await {
-                Ok(_) => {
+            // SQLx must track this BEGIN itself so cancellation and Drop
+            // queue rollback before the connection returns to the pool.
+            match self.pool.begin_with("BEGIN IMMEDIATE").await {
+                Ok(native) => {
                     return Ok(SqliteTx {
-                        conn: std::sync::Arc::new(tokio::sync::Mutex::new(conn)),
+                        state: Arc::new(SqliteTxState {
+                            closing: AtomicBool::new(false),
+                            native: tokio::sync::Mutex::new(Some(native)),
+                        }),
                     })
                 }
                 Err(err) => {
@@ -465,18 +504,20 @@ impl crate::v2::Transaction for SqliteTx {
     type Error = StorageError;
 
     fn commit(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        let state = Arc::clone(&self.state);
+        drop(self);
         Box::pin(async move {
-            let mut conn = self.conn.lock().await;
-            conn.execute("COMMIT").await.map_err(backend_err)?;
-            Ok(())
+            let tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
+            tx.commit().await.map_err(backend_err)
         })
     }
 
     fn rollback(self) -> BoxFuture<'static, Result<(), StorageError>> {
+        let state = Arc::clone(&self.state);
+        drop(self);
         Box::pin(async move {
-            let mut conn = self.conn.lock().await;
-            conn.execute("ROLLBACK").await.map_err(backend_err)?;
-            Ok(())
+            let tx = state.native.lock().await.take().ok_or(FINISHED_TX)?;
+            tx.rollback().await.map_err(backend_err)
         })
     }
 }
@@ -489,16 +530,18 @@ impl KvStorage for SqliteTx {
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let row =
                 sqlx::query("SELECT value FROM teloxide_storage_v2 WHERE scope = ? AND key = ?")
                     .bind(scope)
                     .bind(raw_key)
-                    .fetch_optional(&mut **guard)
+                    .fetch_optional(&mut **tx)
                     .await
                     .map_err(backend_err)?;
             Ok(row.and_then(|r| r.get::<Option<Vec<u8>>, _>(0)))
@@ -506,9 +549,11 @@ impl KvStorage for SqliteTx {
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
                 "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, ?, ?, 1) \
                  ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, version = version \
@@ -517,7 +562,7 @@ impl KvStorage for SqliteTx {
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(value)
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(())
@@ -525,18 +570,20 @@ impl KvStorage for SqliteTx {
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             sqlx::query(
                 "UPDATE teloxide_storage_v2 SET value = NULL, version = version + 1 WHERE scope = \
                  ? AND key = ? AND value IS NOT NULL",
             )
             .bind(scope)
             .bind(raw_key)
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(())
@@ -548,18 +595,20 @@ impl VersionedStorage for SqliteTx {
     type Error = StorageError;
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let row = sqlx::query(
                 "SELECT value, version FROM teloxide_storage_v2 WHERE scope = ? AND key = ?",
             )
             .bind(&scope)
             .bind(&raw_key)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let observed = match row {
@@ -586,10 +635,12 @@ impl VersionedStorage for SqliteTx {
         key: ScopedKey,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         Box::pin(async move {
             for _ in 0..4 {
-                let mut guard = conn.lock().await;
+                let state = state.upgrade().ok_or(FINISHED_TX)?;
+                let mut guard = state.lock_active().await?;
+                let tx = guard.as_mut().expect("lock_active checked");
                 let inserted = sqlx::query(
                     "INSERT INTO teloxide_storage_v2 (scope, key, value, version) VALUES (?, ?, \
                      ?, 1) ON CONFLICT(scope, key) DO UPDATE SET value = excluded.value, version \
@@ -599,7 +650,7 @@ impl VersionedStorage for SqliteTx {
                 .bind(key.scope().as_str())
                 .bind(key.key())
                 .bind(&value)
-                .fetch_optional(&mut **guard)
+                .fetch_optional(&mut **tx)
                 .await
                 .map_err(backend_err)?;
                 if inserted.is_some() {
@@ -610,7 +661,7 @@ impl VersionedStorage for SqliteTx {
                 )
                 .bind(key.scope().as_str())
                 .bind(key.key())
-                .fetch_optional(&mut **guard)
+                .fetch_optional(&mut **tx)
                 .await
                 .map_err(backend_err)?;
                 if let Some(r) = row {
@@ -633,12 +684,14 @@ impl VersionedStorage for SqliteTx {
         expected: Version,
         value: Vec<u8>,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
                 expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
             let updated_rows = match expected_version {
@@ -650,7 +703,7 @@ impl VersionedStorage for SqliteTx {
                 .bind(&scope)
                 .bind(&raw_key)
                 .bind(expected_version)
-                .execute(&mut **guard)
+                .execute(&mut **tx)
                 .await
                 .map_err(backend_err)?
                 .rows_affected(),
@@ -664,7 +717,7 @@ impl VersionedStorage for SqliteTx {
             )
             .bind(&scope)
             .bind(&raw_key)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
@@ -681,12 +734,14 @@ impl VersionedStorage for SqliteTx {
         key: &ScopedKey,
         expected: Version,
     ) -> BoxFuture<'static, Result<ConditionalOutcome, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
         let key_owned = key.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let expected_version =
                 expected.counter_for(0, &key_owned).and_then(|c| i64::try_from(c).ok());
             let updated_rows = match expected_version {
@@ -697,7 +752,7 @@ impl VersionedStorage for SqliteTx {
                 .bind(&scope)
                 .bind(&raw_key)
                 .bind(expected_version)
-                .execute(&mut **guard)
+                .execute(&mut **tx)
                 .await
                 .map_err(backend_err)?
                 .rows_affected(),
@@ -711,7 +766,7 @@ impl VersionedStorage for SqliteTx {
             )
             .bind(&scope)
             .bind(&raw_key)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let current = row.and_then(|r| {
@@ -732,11 +787,16 @@ impl LeaseStorage for SqliteTx {
         key: ScopedKey,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(now, ttl)?;
+            let local_deadline = Instant::now()
+                .checked_add(ttl)
+                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -748,16 +808,12 @@ impl LeaseStorage for SqliteTx {
             .bind(key.key())
             .bind(deadline)
             .bind(now)
-            .fetch_optional(&mut **guard)
+            .fetch_optional(&mut **tx)
             .await
             .map_err(backend_err)?;
             let lease = row.map(|r| {
                 let fencing: i64 = r.get(0);
-                Lease::from_parts(
-                    key.clone(),
-                    fencing.max(0) as u64,
-                    add_duration(Instant::now(), ttl),
-                )
+                Lease::from_parts(key.clone(), fencing.max(0) as u64, local_deadline)
             });
             Ok(lease)
         })
@@ -768,20 +824,22 @@ impl LeaseStorage for SqliteTx {
         lease: &Lease,
         ttl: Duration,
     ) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let lease = lease.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)
             .bind(now_unix_ms())
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(updated.rows_affected() == 1)
@@ -789,10 +847,12 @@ impl LeaseStorage for SqliteTx {
     }
 
     fn release(&self, lease: &Lease) -> BoxFuture<'static, Result<bool, StorageError>> {
-        let conn = self.conn.clone();
+        let state = Arc::downgrade(&self.state);
         let lease = lease.clone();
         Box::pin(async move {
-            let mut guard = conn.lock().await;
+            let state = state.upgrade().ok_or(FINISHED_TX)?;
+            let mut guard = state.lock_active().await?;
+            let tx = guard.as_mut().expect("lock_active checked");
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = 0 WHERE scope = ? AND \
                  key = ? AND fencing = ?",
@@ -800,7 +860,7 @@ impl LeaseStorage for SqliteTx {
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)
-            .execute(&mut **guard)
+            .execute(&mut **tx)
             .await
             .map_err(backend_err)?;
             Ok(updated.rows_affected() == 1)
@@ -906,23 +966,72 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn sqlite_tx_pool_reuse_does_not_wait_for_unpolled_operations() {
+        use crate::v2::{Transaction, TransactionalStorage};
+        let path = temp_db_path("tx-pool-reuse");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        drop(storage);
+        let pool = sqlx::sqlite::SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(SqliteConnectOptions::new().filename(&path))
+            .await
+            .unwrap();
+        let storage = SqliteKvStorage { pool };
+        let key = key("dialogue", "chat-1");
+        storage.put(key.clone(), b"base".to_vec()).await.unwrap();
+
+        for finish in ["drop", "rollback", "commit", "cancel-commit"] {
+            let tx = storage.begin().await.unwrap();
+            tx.put(key.clone(), finish.as_bytes().to_vec()).await.unwrap();
+            let late_get = tx.get(&key);
+            let late_put = tx.put(key.clone(), b"unexpected".to_vec());
+            let late_observe = tx.observe(&key);
+            match finish {
+                "drop" => drop(tx),
+                "rollback" => tx.rollback().await.unwrap(),
+                "commit" => tx.commit().await.unwrap(),
+                "cancel-commit" => drop(tx.commit()),
+                _ => unreachable!(),
+            }
+
+            // None of the escaped futures has been polled yet.
+            let next = tokio::time::timeout(Duration::from_secs(2), storage.begin())
+                .await
+                .expect("the first transaction returned the pool's only connection")
+                .unwrap();
+            let expected = if matches!(finish, "commit" | "cancel-commit") {
+                b"commit".as_slice()
+            } else {
+                b"base".as_slice()
+            };
+            assert_eq!(next.get(&key).await.unwrap().as_deref(), Some(expected), "{finish}");
+            assert!(matches!(late_get.await, Err(StorageError::Unsupported(_))));
+            assert!(matches!(late_put.await, Err(StorageError::Unsupported(_))));
+            assert!(matches!(late_observe.await, Err(StorageError::Unsupported(_))));
+            next.rollback().await.unwrap();
+        }
+
+        storage.pool.close().await;
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
     async fn sqlite_tx_second_begin_waits_for_first_commit() {
         use crate::v2::{Transaction, TransactionalStorage};
         let path = temp_db_path("tx-concurrent");
         let storage = SqliteKvStorage::open(&path).await.unwrap();
         let tx1 = storage.begin().await.unwrap();
         let storage2 = storage.clone();
-        let second = tokio::spawn(async move { storage2.begin().await });
+        let mut second = tokio::spawn(async move { storage2.begin().await });
         // Second BEGIN IMMEDIATE must not complete while tx1 holds the lock.
-        match tokio::time::timeout(Duration::from_millis(80), second).await {
-            Err(_) => {}
-            Ok(res) => {
-                let tx2 = res.unwrap().unwrap();
-                tx2.rollback().await.unwrap();
-                panic!("second begin completed while first transaction held the write lock");
-            }
-        }
+        assert!(tokio::time::timeout(Duration::from_millis(80), &mut second).await.is_err());
         tx1.commit().await.unwrap();
+        let tx2 = tokio::time::timeout(Duration::from_secs(2), second)
+            .await
+            .expect("the second begin acquires the writer lock after commit")
+            .unwrap()
+            .unwrap();
+        tx2.rollback().await.unwrap();
         drop(storage);
         let _ = std::fs::remove_file(&path);
     }

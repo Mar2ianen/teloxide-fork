@@ -347,7 +347,7 @@ impl LeaseStorage for SqliteKvStorage {
         let pool = self.pool.clone();
         Box::pin(async move {
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(ttl)?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -383,7 +383,7 @@ impl LeaseStorage for SqliteKvStorage {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline_unix_ms(ttl)?)
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
@@ -736,7 +736,7 @@ impl LeaseStorage for SqliteTx {
         Box::pin(async move {
             let mut guard = conn.lock().await;
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(ttl)?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
@@ -776,7 +776,7 @@ impl LeaseStorage for SqliteTx {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline_unix_ms(ttl)?)
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)

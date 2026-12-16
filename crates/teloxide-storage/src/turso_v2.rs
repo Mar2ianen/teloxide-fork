@@ -424,7 +424,7 @@ impl LeaseStorage for TursoKvStorage {
                 let key = key.clone();
                 async move {
                     let now = now_unix_ms();
-                    let deadline = deadline_unix_ms(ttl);
+                    let deadline = deadline_unix_ms(ttl)?;
                     let mut rows = conn
                         .query(
                             "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
@@ -469,7 +469,7 @@ impl LeaseStorage for TursoKvStorage {
                             "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE \
                              scope = ? AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
                             (
-                                deadline_unix_ms(ttl),
+                                deadline_unix_ms(ttl)?,
                                 lease.key().scope().as_str().to_owned(),
                                 lease.key().key().to_owned(),
                                 lease.fencing_token() as i64,
@@ -786,7 +786,7 @@ impl LeaseStorage for TursoTx {
         let conn = self.conn.clone();
         Box::pin(async move {
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(ttl)?;
             let mut rows = conn
                 .query(
                     "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
@@ -826,7 +826,7 @@ impl LeaseStorage for TursoTx {
                     "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? \
                      AND key = ? AND fencing = ? AND deadline_unix_ms > ?",
                     (
-                        deadline_unix_ms(ttl),
+                        deadline_unix_ms(ttl)?,
                         lease.key().scope().as_str().to_owned(),
                         lease.key().key().to_owned(),
                         lease.fencing_token() as i64,

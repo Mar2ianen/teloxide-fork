@@ -330,7 +330,7 @@ impl LeaseStorage for PostgresKvStorage {
         let pool = self.pool.clone();
         Box::pin(async move {
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(ttl)?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES ($1, $2, 1, $3) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
@@ -366,7 +366,7 @@ impl LeaseStorage for PostgresKvStorage {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
                  key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline_unix_ms(ttl)?)
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
@@ -703,7 +703,7 @@ impl LeaseStorage for PgTx {
         Box::pin(async move {
             let mut guard = conn.lock().await;
             let now = now_unix_ms();
-            let deadline = deadline_unix_ms(ttl);
+            let deadline = deadline_unix_ms(ttl)?;
             let row = sqlx::query(
                 "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
                  VALUES ($1, $2, 1, $3) ON CONFLICT (scope, key) DO UPDATE SET fencing = \
@@ -743,7 +743,7 @@ impl LeaseStorage for PgTx {
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = $1 WHERE scope = $2 AND \
                  key = $3 AND fencing = $4 AND deadline_unix_ms > $5",
             )
-            .bind(deadline_unix_ms(ttl))
+            .bind(deadline_unix_ms(ttl)?)
             .bind(lease.key().scope().as_str())
             .bind(lease.key().key())
             .bind(lease.fencing_token() as i64)

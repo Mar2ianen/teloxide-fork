@@ -369,6 +369,22 @@ mod test {
     use super::*;
 
     #[test]
+    fn unknown_entity_does_not_change_visible_text_or_known_formatting() {
+        let unknown: MessageEntity = serde_json::from_str(
+            r#"{"type":"future_kind","offset":1,"length":2,"extra":{"flag":true}}"#,
+        )
+        .unwrap();
+        let bold = MessageEntity { kind: MEK::Bold, offset: 3, length: 1 };
+        let text = "a😀β";
+        let expected = Renderer::new(text, std::slice::from_ref(&bold));
+        let entities = [unknown, bold.clone()];
+        let actual = Renderer::new(text, &entities);
+        assert_eq!(actual.as_html(), expected.as_html());
+        assert_eq!(actual.as_markdown(), expected.as_markdown());
+        assert_eq!(actual.as_html(), "a😀<b>β</b>");
+    }
+
+    #[test]
     fn plain_and_tagged_literal_body_match_for_all_unicode_scalars() {
         let text: String = (0..=0x10ffff).filter_map(char::from_u32).collect();
         let entity =

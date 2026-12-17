@@ -21,14 +21,74 @@ fn unknown_entity_does_not_discard_update_text_or_neighboring_utf16_ranges() {
     }"#,
     )
     .unwrap();
+    let archived = serde_json::to_value(&update).unwrap();
+    let reread: Update = serde_json::from_value(archived.clone()).unwrap();
+    assert_eq!(serde_json::to_value(reread).unwrap(), archived);
+    assert_eq!(
+        archived["message"]["entities"][0],
+        serde_json::json!({"type":"future_kind","offset":1,"length":2,"extra":{"flags":[1,null]}})
+    );
     let UpdateKind::Message(message) = update.kind else {
         panic!("unknown entity must not turn a message update into a fallback");
     };
     assert_eq!(message.text(), Some("a😀β"));
     let entities = message.parse_entities().unwrap();
     assert_eq!(entities.len(), 2);
-    assert_eq!(entities[0].kind(), &MessageEntityKind::Unknown);
+    let MessageEntityKind::Unknown(kind) = entities[0].kind() else {
+        panic!("expected unrecognized kind");
+    };
+    assert_eq!(kind.tag(), "future_kind");
+    assert_eq!(kind.extra()["extra"], serde_json::json!({"flags":[1,null]}));
     assert_eq!(entities[0].text(), "😀");
     assert_eq!(entities[1].kind(), &MessageEntityKind::Bold);
     assert_eq!(entities[1].text(), "β");
+}
+
+#[tokio::test]
+async fn typed_requests_reject_unknown_message_entities_before_transport() {
+    use teloxide_core::{
+        payloads::{SendMessageSetters, SendPhotoSetters},
+        requests::{Request, Requester},
+        types::InputFile,
+        Bot, RequestError,
+    };
+
+    let entity = serde_json::from_str::<teloxide_core::types::MessageEntity>(
+        r#"{"type":"future_kind","offset":0,"length":1,"extension":"stored"}"#,
+    )
+    .unwrap();
+    // A reply from the service cannot be mistaken for a typed serialization
+    // rejection.
+    let bot = Bot::new("TEST").set_api_url("http://127.0.0.1:9".parse().unwrap());
+    let json =
+        bot.send_message(teloxide_core::types::ChatId(1), "x").entities(vec![entity.clone()]);
+    assert!(matches!(json.send_ref().await, Err(RequestError::Serialization(_))));
+
+    let multipart = bot
+        .send_photo(teloxide_core::types::ChatId(1), InputFile::memory(b"fixture".to_vec()))
+        .caption("x")
+        .caption_entities(vec![entity.clone()]);
+    assert!(multipart.send_ref().await.unwrap_err().is_multipart_serialization_error());
+    assert!(multipart.send().await.unwrap_err().is_multipart_serialization_error());
+
+    assert_eq!(serde_json::to_value(entity).unwrap()["extension"], "stored");
+}
+
+#[test]
+fn recognized_entities_preserve_ron_wire_roundtrip() {
+    use teloxide_core::types::MessageEntity;
+
+    for fixture in [
+        r#"{"type":"bold","offset":0,"length":1}"#,
+        r#"{"type":"pre","offset":0,"length":1,"language":"rust"}"#,
+        r#"{"type":"date_time","offset":0,"length":1,"unix_time":42,"date_time_format":"t"}"#,
+        r#"{"type":"text_link","offset":0,"length":1,"url":"https://example.test/"}"#,
+        r#"{"type":"text_mention","offset":0,"length":1,"user":{"id":1,"is_bot":false,"first_name":"fixture"}}"#,
+    ] {
+        let entity = serde_json::from_str::<MessageEntity>(fixture).unwrap();
+        let ron = ron::to_string(&entity).unwrap();
+        let reread =
+            ron::from_str::<MessageEntity>(&ron).unwrap_or_else(|error| panic!("{ron}: {error}"));
+        assert_eq!(reread, entity);
+    }
 }

@@ -57,7 +57,7 @@ fn kind(tag: u8) -> MessageEntityKind {
         0 => MessageEntityKind::Bold,
         1 => MessageEntityKind::Italic,
         2 => MessageEntityKind::Code,
-        3 => MessageEntityKind::Unknown,
+        3 => serde_json::from_str::<MessageEntityKind>(r#"{"type":"unknown"}"#).unwrap(),
         4 => MessageEntityKind::Pre { language: Some("rust".to_owned()) },
         5 => MessageEntityKind::TextLink {
             url: "https://example.com/fuzz".parse().expect("static URL is valid"),

@@ -1605,3 +1605,29 @@ Pass the keyboard directly rather than wrapping it in
 arbitrary `ReplyMarkup`; do not reinterpret a reply keyboard or keyboard
 removal as an inline keyboard. The JSON for an inline keyboard is unchanged.
 Methods such as `send_message` still accept the full `ReplyMarkup` union.
+
+### Unknown message entities (BC-021-27)
+
+`MessageEntityKind::Unknown` now carries metadata. Ordinary Serde archiving
+keeps the original Bot API tag and its extension fields alongside the existing
+UTF-16 range; typed `Bot` requests reject unknown entities during serialization
+instead of replaying them. Keep the text, and omit or explicitly translate the
+entity before sending.
+
+Before (0.20-era match syntax):
+
+```rust,ignore
+match &entity.kind {
+    MessageEntityKind::Unknown => archive_unrecognized_entity(),
+    _ => {}
+}
+```
+
+After:
+
+```rust,ignore
+match &entity.kind {
+    MessageEntityKind::Unknown(kind) => archive_kind(kind.tag(), kind.extra()),
+    _ => {}
+}
+```

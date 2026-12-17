@@ -69,7 +69,13 @@ a server crash. Restoring an older backup can also rewind allocator state.
 Before resuming after either event, reconcile any fencing watermark held
 by the external resource.
 
-Turso 0.8.4 also persists issued fencing tokens outside caller transactions.
+The Turso backend uses the published upstream 0.9.0-pre.10 SDK. Its optional
+FTS feature contains `ru_stem`, but Storage V2 does not enable FTS by default.
+The native tests cover opening and reopening a checkpointed database created
+with Turso 0.8.4; back up the database before upgrading and do not assume that
+older engines can reopen a file written by a newer one.
+
+Turso also persists issued fencing tokens outside caller transactions.
 WAL keeps its single writer and reserves a range as in SQLite. MVCC keeps
 `BEGIN CONCURRENT` and commits the allocator on a separate connection;
 writers on different keys can remain active together. Results from an MVCC

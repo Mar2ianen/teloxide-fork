@@ -200,11 +200,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "telorite-dptree"
-version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=37f7d9cd29e0efdc695c23698df2cd3ed1094f8c#37f7d9cd29e0efdc695c23698df2cd3ed1094f8c"
-
-[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1240,7 +1235,6 @@ checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 name = "telorite"
 version = "0.21.0-rc.2"
 dependencies = [
- "telorite-dptree",
  "either",
  "futures",
  "log",
@@ -1248,6 +1242,7 @@ dependencies = [
  "serde",
  "serde_json",
  "telorite-core",
+ "telorite-dptree",
  "telorite-renderer",
  "telorite-storage",
  "telorite-url",
@@ -1289,15 +1284,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-fuzz"
-version = "0.0.0"
-dependencies = [
- "libfuzzer-sys",
- "serde_json",
- "telorite",
- "telorite-core",
- "telorite-url",
-]
+name = "telorite-dptree"
+version = "0.6.0"
+source = "git+https://github.com/Telorite/dptree.git?rev=c1e44b342ace19ffea481bfd84c4b71dfe1337f8#c1e44b342ace19ffea481bfd84c4b71dfe1337f8"
 
 [[package]]
 name = "telorite-renderer"
@@ -1325,6 +1314,17 @@ name = "telorite-url"
 version = "0.1.0"
 dependencies = [
  "url",
+]
+
+[[package]]
+name = "teloxide-fuzz"
+version = "0.0.0"
+dependencies = [
+ "libfuzzer-sys",
+ "serde_json",
+ "telorite",
+ "telorite-core",
+ "telorite-url",
 ]
 
 [[package]]

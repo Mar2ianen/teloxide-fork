@@ -544,14 +544,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "telorite-plain-wasm-control"
-version = "0.1.0"
-dependencies = [
- "telorite-auth",
- "telorite-storage",
-]
-
-[[package]]
 name = "telorite-auth"
 version = "0.1.0"
 dependencies = [
@@ -566,6 +558,14 @@ dependencies = [
  "telorite-storage",
  "telorite-url",
  "url",
+]
+
+[[package]]
+name = "telorite-plain-wasm-control"
+version = "0.1.0"
+dependencies = [
+ "telorite-auth",
+ "telorite-storage",
 ]
 
 [[package]]

@@ -243,11 +243,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "telorite-dptree"
-version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=37f7d9cd29e0efdc695c23698df2cd3ed1094f8c#37f7d9cd29e0efdc695c23698df2cd3ed1094f8c"
-
-[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1411,7 +1406,6 @@ dependencies = [
 name = "telorite"
 version = "0.21.0-rc.2"
 dependencies = [
- "telorite-dptree",
  "either",
  "futures",
  "log",
@@ -1419,6 +1413,7 @@ dependencies = [
  "serde",
  "serde_json",
  "telorite-core",
+ "telorite-dptree",
  "telorite-renderer",
  "telorite-storage",
  "telorite-url",
@@ -1458,6 +1453,11 @@ dependencies = [
  "url",
  "uuid",
 ]
+
+[[package]]
+name = "telorite-dptree"
+version = "0.6.0"
+source = "git+https://github.com/Telorite/dptree.git?rev=c1e44b342ace19ffea481bfd84c4b71dfe1337f8#c1e44b342ace19ffea481bfd84c4b71dfe1337f8"
 
 [[package]]
 name = "telorite-renderer"

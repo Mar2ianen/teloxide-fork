@@ -128,6 +128,32 @@ impl UpdateListener for FixtureListener {
     }
 }
 
+// Fixed, ordinary three-message chain. This is a lifecycle smoke
+// test, not a stack measurement or a portable depth-limit assertion.
+fn reply_chain_lifecycle(update: &Update) -> bool {
+    fn ids(update: &Update) -> Option<[i32; 3]> {
+        let teloxide::types::UpdateKind::Message(message) = &update.kind else { return None };
+        let parent = message.reply_to_message()?;
+        let leaf = parent.reply_to_message()?;
+        if leaf.reply_to_message().is_some() {
+            return None;
+        }
+        Some([message.id.0, parent.id.0, leaf.id.0])
+    }
+
+    let expected = Some([73, 72, 71]);
+    let cloned = update.clone();
+    if ids(update) != expected || ids(&cloned) != expected {
+        return false;
+    }
+    let Ok(value) = serde_json::to_value(&cloned) else { return false };
+    drop(cloned);
+    let Ok(round_trip) = serde_json::from_value::<Update>(value) else { return false };
+    let preserved = round_trip.id == update.id && ids(&round_trip) == expected;
+    drop(round_trip);
+    preserved
+}
+
 pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
     const BODY_LIMIT: usize = 8192;
     let length = req.headers().get("content-length")?.and_then(|len| len.parse::<usize>().ok());
@@ -135,6 +161,7 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
         return Response::error("Fixture body too large", 413);
     }
     let cancel = req.headers().get("x-fixture-dispatch-cancel")?;
+    let check_replies = req.headers().get("x-fixture-reply-chain")?.as_deref() == Some("1");
     let mut body = Vec::new();
     let mut stream = req.stream()?;
     while let Some(chunk) = stream.next().await {
@@ -155,6 +182,12 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
         Ok(Fixture::Batch(updates)) if (1..=4).contains(&updates.len()) => updates,
         _ => return Response::error("Invalid fixture updates", 400),
     };
+
+    if check_replies
+        && !updates.iter().find(|update| update.id.0 == 1).is_some_and(reply_chain_lifecycle)
+    {
+        return Response::error("Fixture reply chain changed during lifecycle", 500);
+    }
 
     let bot = Bot::new("fixture").set_api_url("https://telorite-probe.invalid".parse()?);
     match cancel.as_deref() {

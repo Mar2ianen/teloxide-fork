@@ -1,5 +1,5 @@
 use std::{
-    fmt::Debug,
+    fmt::{self, Debug},
     future::{Future, IntoFuture},
     pin::Pin,
     task::{self, Poll},
@@ -69,7 +69,8 @@ bitflags::bitflags! {
         /// Trace requests (only request kind, e.g. `send_message`)
         const TRACE_REQUESTS = 1;
 
-        /// Trace requests verbosely (with all parameters).
+        /// Trace requests verbosely (with parameters, except for methods that can
+        /// carry webhook or payment-provider credentials).
         ///
         /// Implies [`TRACE_REQUESTS`]
         const TRACE_REQUESTS_VERBOSE = (1 << 1) | Self::TRACE_REQUESTS.bits();
@@ -332,6 +333,37 @@ pub struct TraceRequest<R> {
     settings: Settings,
 }
 
+// These methods can carry webhook or provider tokens, including provider
+// tokens nested in an invoice in inline query results. Omit their debug
+// payload entirely instead of parsing arbitrary Debug output for secrets.
+struct RequestTrace<'a, P>(&'a P);
+
+impl<P: Payload + Debug> Debug for RequestTrace<'_, P> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        use crate::payloads::{
+            AnswerGuestQuery, AnswerInlineQuery, AnswerWebAppQuery, CreateInvoiceLink,
+            SavePreparedInlineMessage, SendInvoice, SetWebhook,
+        };
+
+        if [
+            SetWebhook::NAME,
+            SendInvoice::NAME,
+            CreateInvoiceLink::NAME,
+            AnswerGuestQuery::NAME,
+            AnswerInlineQuery::NAME,
+            AnswerWebAppQuery::NAME,
+            SavePreparedInlineMessage::NAME,
+        ]
+        .iter()
+        .any(|method| P::NAME.eq_ignore_ascii_case(method))
+        {
+            formatter.write_str("<payload omitted: may contain credentials>")
+        } else {
+            self.0.fmt(formatter)
+        }
+    }
+}
+
 impl<R> TraceRequest<R>
 where
     R: Request,
@@ -344,7 +376,7 @@ where
             log::trace!(
                 "Sending `{}` request: {:?}",
                 <R::Payload as Payload>::NAME,
-                self.inner.payload_ref()
+                RequestTrace(self.inner.payload_ref())
             );
         } else if self.settings.contains(Settings::TRACE_REQUESTS) {
             log::trace!("Sending `{}` request", R::Payload::NAME);
@@ -446,5 +478,41 @@ where
         let ret = ready!(this.inner.poll(cx));
         (this.trace_fn)(&ret);
         Poll::Ready(ret)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::payloads::{AnswerInlineQuery, SendMessage, SetWebhook};
+
+    #[test]
+    fn verbose_request_omits_webhook_and_inline_invoice_payloads() {
+        let mut webhook = SetWebhook::new("https://example.com/hook".parse().unwrap());
+        webhook.secret_token = Some("fixture-webhook-secret".to_owned());
+        let result: InlineQueryResult = serde_json::from_str(
+            r#"{"type":"article","id":"fixture","title":"Invoice","input_message_content":{
+                "title":"Invoice","description":"Example","payload":"fixture",
+                "provider_token":"fixture-provider-secret","currency":"USD",
+                "prices":[{"label":"Example","amount":100}]}}"#,
+        )
+        .unwrap();
+        let inline = AnswerInlineQuery::new(InlineQueryId("fixture-query".to_owned()), [result]);
+        assert!(format!("{inline:?}").contains("fixture-provider-secret"));
+        assert_eq!(
+            format!("{:?}", RequestTrace(&webhook)),
+            "<payload omitted: may contain credentials>"
+        );
+        assert_eq!(
+            format!("{:?}", RequestTrace(&inline)),
+            "<payload omitted: may contain credentials>"
+        );
+        assert_eq!(webhook.secret_token.as_deref(), Some("fixture-webhook-secret"));
+    }
+
+    #[test]
+    fn verbose_request_keeps_normal_payload_debug_format() {
+        let message = SendMessage::new("ordinary fixture");
+        assert_eq!(format!("{:?}", RequestTrace(&message)), format!("{message:?}"));
     }
 }

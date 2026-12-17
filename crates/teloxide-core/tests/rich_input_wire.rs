@@ -450,3 +450,13 @@ fn tagged_inline_rich_plain_blocks_reject_noninteger_and_duplicate_sizes() {
         assert!(serde_json::from_str::<InlineQueryResult>(&outer).is_err());
     }
 }
+
+use teloxide_core::types as fixture_types;
+
+#[path = "fixtures/rich_inline_round_trip.rs"]
+mod rich_inline_fixture;
+
+#[test]
+fn rich_inline_round_trip_with_referenced_media_and_flat_blocks() {
+    assert!(rich_inline_fixture::rich_inline_round_trip());
+}

@@ -2,6 +2,8 @@ name: Pre-release semantic references
 
 # Explicit dispatch on the release candidate. Not a replacement for PR gates.
 on:
+  push:
+    branches: ['release-validation/smoke-*', 'release-validation/full-*']
   workflow_dispatch:
     inputs:
       budget:
@@ -23,7 +25,7 @@ env:
   CARGO_PROFILE_DEV_DEBUG: "0"
   CARGO_PROFILE_TEST_DEBUG: "0"
   RUST_VERSION: "1.94.0"
-  CASES: ${{ inputs.budget == 'release' && '100000' || '32' }}
+  CASES: ${{ ((github.event_name == 'workflow_dispatch' && inputs.budget == 'release') || (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/release-validation/full-'))) && '100000' || '32' }}
 
 jobs:
   entities:
@@ -122,8 +124,8 @@ jobs:
             export PROPTEST_CASES="$CASES"
             printf 'cases=%s seed=%s\n' "$PROPTEST_CASES" "$PROPTEST_RNG_SEED"
             # Limit expanded budgets to valid Telegram URL builder round-trips.
-            cargo "+$RUST_VERSION" test --locked -p telorite-url --test proptest_url -- round_trip
-            cargo "+$RUST_VERSION" test --locked -p telorite-url --test differential_417 --test cases
+            cargo "+$RUST_VERSION" test --locked --manifest-path crates/teloxide-url/Cargo.toml --test proptest_url -- round_trip
+            cargo "+$RUST_VERSION" test --locked --manifest-path crates/teloxide-url/Cargo.toml --test differential_417 --test cases
           } 2>&1 | tee "$RUNNER_TEMP/url-conformance.log"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

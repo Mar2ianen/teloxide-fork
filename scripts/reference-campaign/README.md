@@ -38,6 +38,16 @@ cases, across three fixed seeds. Three job families check:
   and the recorded URL reference corpus (not a new live reference);
 - IR tests and both codegen parity checks twice against the committed tree.
 
+GitHub only enables manual dispatch once the workflow is registered on the
+default branch. Before then, the same checks can be triggered deliberately
+by pushing the **same candidate commit** to an ephemeral branch named
+`release-validation/smoke-<label>` (32 cases) or
+`release-validation/full-<label>` (100,000 cases). A push to any other branch,
+or opening/updating a PR, does not trigger this workflow. A validation-branch
+push does not merge or publish anything. Inspect Actions on the validation
+branch; its results are not a required PR gate. Delete the validation branch
+once the report has been saved.
+
 Each lane has a job timeout and distinct artifacts; failures in one seed
 do not cancel its siblings. Artifacts retain logs, corpora and adapter lock
 files, not binaries. The CI runner uses `--prefetch` to resolve the adapter

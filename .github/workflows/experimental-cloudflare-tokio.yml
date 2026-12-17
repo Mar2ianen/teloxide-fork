@@ -22,6 +22,7 @@ on:
       - crates/teloxide-core/src/serde_multipart/**
       - crates/teloxide-macros/src/**
       - crates/teloxide-renderer/src/**
+      - crates/teloxide-renderer/tests/fixtures/quote_line_feed_routes.rs
       - crates/teloxide-storage/**
       - crates/teloxide-auth/**
       - crates/teloxide-core/tests/fixtures/callback-reply-inaccessible-pin.json

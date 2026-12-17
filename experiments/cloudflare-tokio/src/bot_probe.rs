@@ -162,6 +162,11 @@ fn reply_chain_lifecycle(update: &Update) -> bool {
 #[path = "../../../crates/teloxide-core/tests/fixtures/rich_inline_round_trip.rs"]
 mod rich_inline_fixture;
 
+use teloxide::{types as fixture_message, utils::render as fixture_render};
+
+#[path = "../../../crates/teloxide-renderer/tests/fixtures/quote_line_feed_routes.rs"]
+mod quote_line_feed_fixture;
+
 pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
     if !rich_inline_fixture::rich_inline_round_trip() {
         return Response::error("Fixture Rich inline round trip changed its wire form", 500);
@@ -174,6 +179,11 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
     }
     let cancel = req.headers().get("x-fixture-dispatch-cancel")?;
     let check_replies = req.headers().get("x-fixture-reply-chain")?;
+    if check_replies.as_deref() == Some("1") {
+        if let Err(message) = quote_line_feed_fixture::quote_line_feed_routes() {
+            return Response::error(message, 500);
+        }
+    }
     let mut body = Vec::new();
     let mut stream = req.stream()?;
     while let Some(chunk) = stream.next().await {

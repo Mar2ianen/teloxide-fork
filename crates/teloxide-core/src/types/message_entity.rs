@@ -11,7 +11,7 @@ use crate::types::{CustomEmojiId, User, UserId};
 ///
 /// [The official docs](https://core.telegram.org/bots/api#messageentity).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct MessageEntity {
     #[serde(flatten)]
@@ -545,21 +545,51 @@ impl Serialize for MessageEntityKind {
     }
 }
 
-impl<'de> Deserialize<'de> for MessageEntityKind {
-    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: serde::Deserializer<'de>,
-    {
-        use super::unique_json_value::{UniqueBinaryJsonValue, UniqueJsonValue};
+type EntityObject = serde_json::Map<String, serde_json::Value>;
 
-        let value = if deserializer.is_human_readable() {
-            UniqueJsonValue::deserialize(deserializer)?.0
-        } else {
-            UniqueBinaryJsonValue::deserialize(deserializer)?.0
+fn read_entity_object<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<EntityObject, D::Error> {
+    use super::unique_json_value::{UniqueBinaryJsonValue, UniqueJsonValue};
+
+    let value = if deserializer.is_human_readable() {
+        UniqueJsonValue::deserialize(deserializer)?.0
+    } else {
+        UniqueBinaryJsonValue::deserialize(deserializer)?.0
+    };
+    match value {
+        serde_json::Value::Object(object) => Ok(object),
+        _ => Err(serde::de::Error::custom("expected a Telegram entity object")),
+    }
+}
+
+impl<'de> Deserialize<'de> for MessageEntity {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde::de::Error as _;
+
+        // Serde's flatten reader expects identifier keys even for a RON map.
+        // Buffer the complete object once, accepting both structure identifiers
+        // and string-keyed maps, then keep the range outside the kind payload.
+        let mut object = read_entity_object(deserializer)?;
+        let mut read_range = |key| {
+            let value = object.remove(key).ok_or_else(|| D::Error::missing_field(key))?;
+            serde_json::from_value::<usize>(value).map_err(D::Error::custom)
         };
-        let serde_json::Value::Object(mut object) = value else {
-            return Err(serde::de::Error::custom("expected a Telegram entity kind object"));
-        };
+        let offset = read_range("offset")?;
+        let length = read_range("length")?;
+        let kind = MessageEntityKind::from_entity_object(object)?;
+        Ok(Self { kind, offset, length })
+    }
+}
+
+impl<'de> Deserialize<'de> for MessageEntityKind {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        Self::from_entity_object(read_entity_object(deserializer)?)
+    }
+}
+
+impl MessageEntityKind {
+    fn from_entity_object<E: serde::de::Error>(mut object: EntityObject) -> Result<Self, E> {
         let tag = object
             .get("type")
             .and_then(serde_json::Value::as_str)

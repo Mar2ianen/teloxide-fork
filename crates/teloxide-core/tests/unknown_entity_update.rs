@@ -78,22 +78,39 @@ async fn typed_requests_reject_unknown_message_entities_before_transport() {
 }
 
 #[test]
-fn recognized_entities_preserve_ron_wire_roundtrip() {
+fn recognized_entities_preserve_ron_structs_and_maps() {
     use teloxide_core::types::MessageEntity;
 
     for fixture in [
-        r#"{"type":"bold","offset":0,"length":1}"#,
-        r#"{"type":"pre","offset":0,"length":1,"language":"rust"}"#,
-        r#"{"type":"date_time","offset":0,"length":1,"unix_time":42,"date_time_format":"t"}"#,
-        r#"{"type":"text_link","offset":0,"length":1,"url":"https://example.test/"}"#,
-        r#"{"type":"text_mention","offset":0,"length":1,"user":{"id":1,"is_bot":false,"first_name":"fixture"}}"#,
+        r#"(type:"bold",offset:0,length:1)"#,
+        r#"(type:"pre",offset:0,length:1,language:Some("rust"))"#,
+        r#"(type:"date_time",offset:0,length:1,unix_time:Some(42),date_time_format:Some("t"))"#,
+        r#"(type:"text_link",offset:0,length:1,url:"https://example.test/")"#,
+        r#"(type:"text_mention",offset:0,length:1,user:(id:1,is_bot:false,first_name:"fixture"))"#,
     ] {
-        let entity = serde_json::from_str::<MessageEntity>(fixture).unwrap();
-        let ron = ron::to_string(&entity).unwrap();
+        let entity = ron::from_str::<MessageEntity>(fixture)
+            .unwrap_or_else(|error| panic!("{fixture}: {error}"));
+        let map = ron::to_string(&entity).unwrap();
         let reread =
-            ron::from_str::<MessageEntity>(&ron).unwrap_or_else(|error| panic!("{ron}: {error}"));
+            ron::from_str::<MessageEntity>(&map).unwrap_or_else(|error| panic!("{map}: {error}"));
         assert_eq!(reread, entity);
+        let kind = ron::to_string(&entity.kind).unwrap();
+        assert_eq!(ron::from_str::<MessageEntityKind>(&kind).unwrap(), entity.kind);
     }
+}
+
+#[test]
+fn ron_archive_keeps_unknown_tag_range_and_extra_fields() {
+    use teloxide_core::types::MessageEntity;
+    let input = r#"(type:"future_kind",offset:1,length:2,extra:{"flag":true})"#;
+    let entity = ron::from_str::<MessageEntity>(input).unwrap();
+    let MessageEntityKind::Unknown(kind) = &entity.kind else {
+        panic!("expected archive");
+    };
+    assert_eq!(kind.tag(), "future_kind");
+    assert_eq!(kind.extra()["extra"], serde_json::json!({"flag":true}));
+    let archived = ron::to_string(&entity).unwrap();
+    assert_eq!(ron::from_str::<MessageEntity>(&archived).unwrap(), entity);
 }
 
 #[test]

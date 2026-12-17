@@ -313,3 +313,101 @@ fn tagged_inline_decode_restores_direct_rich_mode_on_error() {
         (-0.0f64).to_bits()
     );
 }
+
+#[test]
+fn tagged_inline_rich_media_roundtrips_with_nested_tags_in_both_orders() {
+    use teloxide_core::types::InlineQueryResult;
+    for video in [
+        r#"{"type":"video","media":"video-file","width":320,"duration":2}"#,
+        r#"{"media":"video-file","width":320,"duration":2,"type":"video"}"#,
+    ] {
+        let wire = format!(
+            r#"{{"id":"a","title":"T","input_message_content":{{"rich_message":{{"html":"Hello","media":[{{"id":"p","media":{{"type":"photo","media":"photo-file"}}}},{{"id":"v","media":{video}}}]}}}},"type":"article"}}"#
+        );
+        let value: InlineQueryResult = serde_json::from_str(&wire).unwrap();
+        let exported = serde_json::to_value(&value).unwrap();
+        let media = &exported["input_message_content"]["rich_message"]["media"];
+        assert_eq!(media[0]["media"]["media"], "photo-file");
+        assert_eq!(media[1]["media"]["width"], 320);
+        assert_eq!(media[1]["media"]["duration"], 2);
+        let ron = ron::to_string(&value).unwrap();
+        assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), value);
+        let mut cb = Vec::new();
+        ciborium::into_writer(&value, &mut cb).unwrap();
+        assert_eq!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(), value);
+    }
+}
+
+#[test]
+fn tagged_inline_rich_media_keeps_typed_integer_and_duplicate_checks() {
+    use teloxide_core::types::InlineQueryResult;
+    for video in [
+        r#"{"type":"video","media":"video-file","width":320.25}"#,
+        r#"{"type":"video","media":"video-file","width":4294967296}"#,
+        r#"{"type":"video","media":"video-file","width":320,"width":640}"#,
+        r#"{"type":"video","media":"video-file","future":{"key":"one","key":"two"}}"#,
+    ] {
+        let wire = format!(
+            r#"{{"type":"article","id":"a","title":"T","input_message_content":{{"rich_message":{{"html":"Hello","media":[{{"id":"v","media":{video}}}]}}}}}}"#
+        );
+        assert!(serde_json::from_str::<InlineQueryResult>(&wire).is_err());
+    }
+}
+
+#[test]
+fn tagged_inline_rich_media_accepts_remaining_reference_kinds() {
+    use teloxide_core::types::InlineQueryResult;
+    for kind in ["animation", "audio", "document", "voice_note"] {
+        let wire = format!(
+            r#"{{"type":"article","id":"a","title":"T","input_message_content":{{"rich_message":{{"markdown":"Hello","media":[{{"id":"m","media":{{"type":"{kind}","media":"ordinary-file","caption":"caption"}}}}]}}}}}}"#
+        );
+        let value: InlineQueryResult = serde_json::from_str(&wire).unwrap();
+        let exported = serde_json::to_value(&value).unwrap();
+        let media = &exported["input_message_content"]["rich_message"]["media"][0]["media"];
+        assert_eq!(media["type"], kind);
+        assert_eq!(media["media"], "ordinary-file");
+        assert_eq!(media["caption"], "caption");
+        let ron = ron::to_string(&value).unwrap();
+        assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), value);
+        let mut cb = Vec::new();
+        ciborium::into_writer(&value, &mut cb).unwrap();
+        assert_eq!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(), value);
+    }
+}
+
+#[test]
+fn tagged_inline_rich_media_does_not_normalize_nonintegral_ron_or_cbor() {
+    use ciborium::Value;
+    use teloxide_core::types::InlineQueryResult;
+    let valid = r#"{"type":"article","id":"a","title":"T","input_message_content":{"rich_message":{"html":"Hello","media":[{"id":"v","media":{"type":"video","media":"file","width":320,"future":"note"}}]}}}"#;
+    let decoded: InlineQueryResult = serde_json::from_str(valid).unwrap();
+
+    let ron = ron::to_string(&decoded).unwrap();
+    let fractional =
+        ron.replace("width:Some(320)", "width:Some(320.5)").replace("width:320", "width:320.5");
+    assert_ne!(fractional, ron);
+    assert!(ron::from_str::<InlineQueryResult>(&fractional).is_err());
+
+    fn make_width_fractional(v: &mut Value) -> bool {
+        match v {
+            Value::Map(items) => items.iter_mut().any(|(key, value)| {
+                if key.as_text() == Some("width") {
+                    *value = Value::Float(320.5);
+                    true
+                } else {
+                    make_width_fractional(value)
+                }
+            }),
+            Value::Array(items) => items.iter_mut().any(make_width_fractional),
+            _ => false,
+        }
+    }
+
+    let mut cb = Vec::new();
+    ciborium::into_writer(&decoded, &mut cb).unwrap();
+    let mut model = ciborium::from_reader::<Value, _>(cb.as_slice()).unwrap();
+    assert!(make_width_fractional(&mut model));
+    cb.clear();
+    ciborium::into_writer(&model, &mut cb).unwrap();
+    assert!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).is_err());
+}

@@ -113,10 +113,11 @@ fn media_from_inline_value(
 
 fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types::InputRichBlock>> {
     use crate::types::{
-        InputRichBlock, InputRichBlockAnchor, InputRichBlockBlockQuotation, InputRichBlockDetails,
-        InputRichBlockDivider, InputRichBlockExpandableBlockQuotation, InputRichBlockFooter,
-        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPreformatted,
-        InputRichBlockPullQuotation, InputRichBlockSectionHeading, RichText,
+        InputRichBlock, InputRichBlockAnchor, InputRichBlockBlockQuotation, InputRichBlockCollage,
+        InputRichBlockDetails, InputRichBlockDivider, InputRichBlockExpandableBlockQuotation,
+        InputRichBlockFooter, InputRichBlockMathematicalExpression, InputRichBlockParagraph,
+        InputRichBlockPreformatted, InputRichBlockPullQuotation, InputRichBlockSectionHeading,
+        InputRichBlockSlideshow, RichBlockCaption, RichText,
     };
 
     // Only recursive text styles with no numeric leaves enter this replay
@@ -150,6 +151,18 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
     }
 
     #[derive(Deserialize)]
+    struct Caption {
+        text: StyledText,
+        credit: Option<StyledText>,
+    }
+
+    impl From<Caption> for RichBlockCaption {
+        fn from(value: Caption) -> Self {
+            Self { text: value.text.0, credit: value.credit.map(|text| text.0) }
+        }
+    }
+
+    #[derive(Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
     enum Block {
         Paragraph { text: StyledText },
@@ -160,6 +173,8 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
         ExpandableBlockquote { blocks: Vec<Block>, credit: Option<StyledText> },
         Pullquote { text: StyledText, credit: Option<StyledText> },
         Details { summary: StyledText, blocks: Vec<Block>, is_open: Option<bool> },
+        Collage { blocks: Vec<Block>, caption: Option<Caption> },
+        Slideshow { blocks: Vec<Block>, caption: Option<Caption> },
         Anchor { name: String },
         Divider {},
         MathematicalExpression { expression: String },
@@ -200,6 +215,16 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
                     summary: summary.0,
                     blocks: blocks.into_iter().map(into_public).collect(),
                     is_open,
+                })
+            }
+            Block::Collage { blocks, caption } => InputRichBlock::Collage(InputRichBlockCollage {
+                blocks: blocks.into_iter().map(into_public).collect(),
+                caption: caption.map(Into::into),
+            }),
+            Block::Slideshow { blocks, caption } => {
+                InputRichBlock::Slideshow(InputRichBlockSlideshow {
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    caption: caption.map(Into::into),
                 })
             }
             Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),

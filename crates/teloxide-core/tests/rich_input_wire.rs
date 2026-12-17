@@ -520,3 +520,44 @@ fn tagged_inline_rich_details_and_quotes_preserve_optional_fields_across_formats
         }
     }
 }
+
+#[test]
+fn tagged_inline_rich_gallery_preserves_supported_children_and_caption() {
+    use teloxide_core::types::InlineQueryResult;
+    let plain = r#"{"type":"paragraph","text":"First"}"#;
+    let styled = r#"{"text":{"type":"italic","text":"Second"},"type":"paragraph"}"#;
+    for kind in ["collage", "slideshow"] {
+        for caption in [
+            "",
+            r#","caption":null"#,
+            r#","caption":{"text":["Gallery ",{"type":"bold","text":"caption"}],"credit":{"type":"italic","text":"Credit"}}"#,
+        ] {
+            let wire = format!(
+                r#"{{"rich_message":{{"blocks":[{{"blocks":[{plain},{styled}],"type":"{kind}"{caption}}}]}}}}"#
+            );
+            let direct = serde_json::from_str::<InputMessageContent>(&wire).unwrap();
+            for outer in [
+                format!(
+                    r#"{{"type":"article","id":"a","input_message_content":{wire},"title":"T"}}"#
+                ),
+                format!(
+                    r#"{{"id":"a","input_message_content":{wire},"title":"T","type":"article"}}"#
+                ),
+            ] {
+                let result = serde_json::from_str::<InlineQueryResult>(&outer).unwrap();
+                let InlineQueryResult::Article(article) = &result else {
+                    panic!("expected article")
+                };
+                assert_eq!(article.input_message_content, direct);
+                let ron = ron::to_string(&result).unwrap();
+                assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), result);
+                let mut cb = Vec::new();
+                ciborium::into_writer(&result, &mut cb).unwrap();
+                assert_eq!(
+                    ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(),
+                    result
+                );
+            }
+        }
+    }
+}

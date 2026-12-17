@@ -2,6 +2,8 @@ use std::time::Duration;
 
 use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
+use teloxide::net::Download as _;
+use tokio::io::BufWriter;
 use worker::{Error, Response, Result};
 
 const DESTINATION: &str = "https://telorite-probe.invalid";
@@ -55,6 +57,20 @@ pub async fn exercise() -> Result<Response> {
             .map_err(request_error)?;
         receipts.push(receipt.received);
     }
+    let bot = teloxide::Bot::with_client("fixture", client.clone()).set_api_url(
+        DESTINATION
+            .parse()
+            .map_err(|error| Error::RustError(format!("Invalid fixture destination: {error}")))?,
+    );
+    let mut download = BufWriter::new(Vec::new());
+    bot.download_file("document.txt", &mut download)
+        .await
+        .map_err(|error| Error::RustError(error.to_string()))?;
+    if download.into_inner() != b"ordinary file bytes" {
+        return Response::error("Successful Fetch download did not flush its writer", 500);
+    }
+    receipts.push("download".to_owned());
+
     let deadline = client
         .get(format!("{DESTINATION}/controlled-timeout"))
         .timeout(Duration::from_millis(25))

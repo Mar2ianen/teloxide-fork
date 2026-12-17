@@ -5,7 +5,10 @@ pub(super) fn rich_inline_round_trip() -> bool {
     let source = serde_json::json!({
         "blocks": [
             {"type": "paragraph", "text": "Workerd fixture"},
-            {"type": "heading", "text": "Checked size", "size": 2}
+            {"type": "heading", "text": "Checked size", "size": 2},
+            {"type": "blockquote", "blocks": [
+                {"type": "paragraph", "text": [{"type": "bold", "text": "Quoted"}]}
+            ]}
         ],
         "media": [{"id": "cover", "media": {"type": "photo", "media": "fixture-file-id"}}]
     });

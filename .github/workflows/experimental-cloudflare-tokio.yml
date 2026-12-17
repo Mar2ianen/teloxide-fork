@@ -18,6 +18,7 @@ on:
       - crates/teloxide-renderer/src/**
       - crates/teloxide-storage/**
       - crates/teloxide-auth/**
+      - crates/teloxide-core/tests/fixtures/rich_inline_round_trip.rs
       - experiments/.gitignore
       - experiments/cloudflare-tokio/**
       - .github/workflows/experimental-cloudflare-tokio.yml

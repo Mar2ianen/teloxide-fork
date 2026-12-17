@@ -25,6 +25,7 @@ release checklist. The entries below cover verified slices, not entire PRs.
 | Inline Rich content | Tagged results can read HTML/Markdown, six referenced media forms, selected scalar blocks and quotes with basic text styles. | [#867](https://github.com/Mar2ianen/teloxide-fork/pull/867), [#868](https://github.com/Mar2ianen/teloxide-fork/pull/868), [#869](https://github.com/Mar2ianen/teloxide-fork/pull/869), [#870](https://github.com/Mar2ianen/teloxide-fork/pull/870), [#871](https://github.com/Mar2ianen/teloxide-fork/pull/871) |
 | Message lifecycle | An ordinary reply-to-pin chain is checked on native and Workerd; mentioned-user traversal processes replies iteratively. | [#866](https://github.com/Mar2ianen/teloxide-fork/pull/866), [#868](https://github.com/Mar2ianen/teloxide-fork/pull/868) |
 | Ephemeral text edits | JSON-only text edits reject local uploads before HTTP. File IDs, URLs and direct multipart media edits are unchanged. | [#872](https://github.com/Mar2ianen/teloxide-fork/pull/872) |
+| Poll option formatting | Tagged formatting keys are decoded explicitly; malformed values cannot be silently discarded. Valid JSON, RON and CBOR and existing egress are unchanged. | [#873](https://github.com/Mar2ianen/teloxide-fork/pull/873) |
 
 ## Remaining scope
 

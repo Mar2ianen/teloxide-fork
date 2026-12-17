@@ -25,6 +25,7 @@
 | Inline Rich | Декодирование вариантов с тегом поддерживает HTML/Markdown, шесть видов медиа по ссылке, часть скалярных блоков и цитаты с базовыми стилями. | [#867](https://github.com/Mar2ianen/teloxide-fork/pull/867), [#868](https://github.com/Mar2ianen/teloxide-fork/pull/868), [#869](https://github.com/Mar2ianen/teloxide-fork/pull/869), [#870](https://github.com/Mar2ianen/teloxide-fork/pull/870), [#871](https://github.com/Mar2ianen/teloxide-fork/pull/871) |
 | Жизненный цикл сообщений | Обычная цепочка ответа на закрепление проверена нативно и в Workerd. Обход упомянутых пользователей больше не рекурсивный. | [#866](https://github.com/Mar2ianen/teloxide-fork/pull/866), [#868](https://github.com/Mar2ianen/teloxide-fork/pull/868) |
 | Редактирование ephemeral-текста | JSON-запрос отклоняет локальный файл до HTTP; File ID, URL и multipart-редактирование медиа не изменились. | [#872](https://github.com/Mar2ianen/teloxide-fork/pull/872) |
+| Формат вариантов опроса | Ошибка известного поля форматирования больше не скрывается. Валидные JSON, RON и CBOR и исходящая сериализация не меняются. | [#873](https://github.com/Mar2ianen/teloxide-fork/pull/873) |
 
 ## Что осталось
 

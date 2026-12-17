@@ -8,6 +8,9 @@ on:
       - "verification/storage-extraction/**"
       - "verification/storage/source_link.rs"
       - "crates/teloxide-storage/src/scope_validity.rs"
+      - "crates/teloxide-core/lean/lean-toolchain"
+      - "crates/teloxide-core/lean/lakefile.toml"
+      - "crates/teloxide-core/lean/lake-manifest.json"
 
 permissions:
   contents: read

@@ -1036,8 +1036,10 @@ where
             rotated.rotated_at_unix = Some(now_unix);
             match self.storage.replace_if_version(&key, version, encode(&rotated)?).await? {
                 ConditionalOutcome::Applied => {
-                    // Rotation kills the superseded access token too.
-                    self.revoke_family_access_tokens(&family.token_hashes).await;
+                    // Revoke superseded access before minting the replacement.
+                    // On storage failure the refresh token stays consumed: a
+                    // partial revocation must not be reported as a successful rotation.
+                    self.revoke_family_access_tokens(&family.token_hashes).await?;
                     let identity = AuthenticatedIdentity {
                         provider: record.provider.clone(),
                         subject: record.subject.clone(),
@@ -1064,11 +1066,13 @@ where
         Err(OAuthError::Storage(StorageError::VersionConflict))
     }
 
-    async fn revoke_family_access_tokens(&self, hashes: &[String]) {
+    async fn revoke_family_access_tokens(&self, hashes: &[String]) -> Result<(), OAuthError> {
+        let mut first_error = None;
         for hash in hashes {
-            let Ok(key) = self.key(format!("tok:{hash}")) else { continue };
-            let _ = self
-                .cas_loop(&key, TokenRecord::placeholder(), |tok| {
+            // Complete the remaining independent revocations even when one fails.
+            let result = async {
+                let key = self.key(format!("tok:{hash}"))?;
+                self.cas_loop(&key, TokenRecord::placeholder(), |tok| {
                     if tok.kind == TokenKind::Access && !tok.revoked {
                         tok.revoked = true;
                         true
@@ -1076,8 +1080,14 @@ where
                         false
                     }
                 })
-                .await;
+                .await
+            }
+            .await;
+            if let Err(error) = result {
+                first_error.get_or_insert(error);
+            }
         }
+        first_error.map_or(Ok(()), Err)
     }
 
     async fn mint_token_pair_with_hashes(

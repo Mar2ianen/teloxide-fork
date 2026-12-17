@@ -138,7 +138,7 @@ teloxide-macros = { package = "telorite-macros", path = "../teloxide-macros", ve
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 
-dptree = { package = "telorite-dptree", version = "=0.6.0", git = "https://github.com/Telorite/dptree.git", rev = "c1e44b342ace19ffea481bfd84c4b71dfe1337f8" }
+dptree = { package = "telorite-dptree", version = "=0.6.0" }
 
 tokio-stream = "0.1.8"
 

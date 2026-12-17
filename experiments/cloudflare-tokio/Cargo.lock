@@ -1353,7 +1353,8 @@ dependencies = [
 [[package]]
 name = "telorite-dptree"
 version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=c1e44b342ace19ffea481bfd84c4b71dfe1337f8#c1e44b342ace19ffea481bfd84c4b71dfe1337f8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ff7d9952e4710756ca5c09d718105e5de5bac68e12b099d1b83a406d532a4fd"
 
 [[package]]
 name = "telorite-macros"

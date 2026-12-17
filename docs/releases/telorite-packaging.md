@@ -25,8 +25,8 @@ actual direct dependency, including arbitrary Cargo aliases.
 ## Archive rehearsal and publication prerequisites
 
 - Workspace path aliases normalize to versioned registry dependencies in the
-  Cargo archives. The versioned telorite-dptree dependency is prepared and
-  reviewed separately in [Telorite/dptree #15](https://github.com/Telorite/dptree/pull/15).
+  Cargo archives. The facade uses telorite-dptree 0.6.0 directly from crates.io;
+  the dptree import name is unchanged. See [Telorite/dptree #15](https://github.com/Telorite/dptree/pull/15).
 - An offline rehearsal can supply later packages with earlier local archives
   in a temporary Cargo vendor source. This verifies archive resolution without
   uploading anything. Run the normal package and CI checks as well.

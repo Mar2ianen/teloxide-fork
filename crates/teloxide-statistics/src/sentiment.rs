@@ -27,23 +27,31 @@ pub struct SentimentCounts {
 }
 
 impl SentimentCounts {
+    /// Counts one reaction in its category, saturating that counter at
+    /// `u64::MAX`.
     pub fn add(&mut self, emoji: &str) {
-        match classify(emoji) {
-            ReactionSentiment::Positive => self.positive += 1,
-            ReactionSentiment::Negative => self.negative += 1,
-            ReactionSentiment::Undefined => self.undefined += 1,
-            ReactionSentiment::Unknown => self.unknown += 1,
-        }
+        let count = match classify(emoji) {
+            ReactionSentiment::Positive => &mut self.positive,
+            ReactionSentiment::Negative => &mut self.negative,
+            ReactionSentiment::Undefined => &mut self.undefined,
+            ReactionSentiment::Unknown => &mut self.unknown,
+        };
+        *count = count.saturating_add(1);
     }
 
+    /// Sums the category counts, saturating at `u64::MAX`.
     pub fn total(&self) -> u64 {
-        self.positive + self.negative + self.undefined + self.unknown
+        self.positive
+            .saturating_add(self.negative)
+            .saturating_add(self.undefined)
+            .saturating_add(self.unknown)
     }
 
     /// Share of positive reactions among decisive (positive + negative) ones.
+    /// Uses the full sum of the two stored counts, not a saturated total.
     /// `None` when there are no decisive reactions.
     pub fn positivity(&self) -> Option<f64> {
-        let decisive = self.positive + self.negative;
+        let decisive = u128::from(self.positive) + u128::from(self.negative);
         if decisive == 0 {
             return None;
         }
@@ -178,5 +186,50 @@ mod tests {
         assert_eq!(counts.total(), 5);
         assert_eq!(counts.positivity(), Some(2.0 / 3.0));
         assert_eq!(SentimentCounts::default().positivity(), None);
+    }
+
+    #[test]
+    fn adding_each_reaction_category_keeps_persisted_counts_representable() {
+        let almost_full = u64::MAX - 1;
+        let mut counts: SentimentCounts = serde_json::from_value(serde_json::json!({
+            "positive": almost_full,
+            "negative": almost_full,
+            "undefined": almost_full,
+            "unknown": almost_full,
+        }))
+        .unwrap();
+
+        for emoji in ["👍", "👎", "🤔", "unlisted"] {
+            counts.add(emoji);
+            counts.add(emoji);
+        }
+
+        assert_eq!(
+            counts,
+            SentimentCounts {
+                positive: u64::MAX,
+                negative: u64::MAX,
+                undefined: u64::MAX,
+                unknown: u64::MAX,
+            },
+        );
+    }
+
+    #[test]
+    fn reaction_total_never_wraps_at_the_output_bound() {
+        let counts = SentimentCounts { positive: u64::MAX, unknown: 1, ..Default::default() };
+        assert_eq!(counts.total(), u64::MAX);
+    }
+
+    #[test]
+    fn positivity_uses_the_unsaturated_sum_of_decisive_counts() {
+        let counts = SentimentCounts {
+            positive: u64::MAX,
+            negative: u64::MAX,
+            unknown: u64::MAX,
+            ..Default::default()
+        };
+        assert_eq!(counts.positivity(), Some(0.5));
+        assert_eq!(SentimentCounts { unknown: u64::MAX, ..Default::default() }.positivity(), None,);
     }
 }

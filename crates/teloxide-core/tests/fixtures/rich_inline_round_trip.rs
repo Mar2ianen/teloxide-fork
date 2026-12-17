@@ -13,7 +13,11 @@ pub(super) fn rich_inline_round_trip() -> bool {
                 {"type": "expandable_blockquote", "blocks": [
                     {"type": "pullquote", "text": {"type": "italic", "text": "Example"}}
                 ]}
-            ]}
+            ]},
+            {"type": "collage", "blocks": [
+                {"type": "paragraph", "text": "First"},
+                {"type": "paragraph", "text": "Second"}
+            ], "caption": {"text": "Caption", "credit": {"type": "italic", "text": "Credit"}}}
         ],
         "media": [{"id": "cover", "media": {"type": "photo", "media": "fixture-file-id"}}]
     });

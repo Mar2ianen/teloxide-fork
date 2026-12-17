@@ -32,6 +32,9 @@ jobs:
           tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
           test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
           echo "LEAN_RUST_TOOL_DIR=$tool_dir" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
       - name: Extract current production source and check its Lean obligation
         shell: bash
         run: |
@@ -43,7 +46,10 @@ jobs:
             export ELAN_TOOLCHAIN="$(cat lean/lean-toolchain)"
             elan toolchain install "$ELAN_TOOLCHAIN"
             lean --version
-            charon --version
+            for cmd in charon aeneas lake cargo rustc; do
+              command -v "$cmd" >/dev/null || { echo "missing tool in devshell: $cmd" >&2; exit 1; }
+            done
+            rustc --version
             cargo lean-rust extract
             cargo lean-rust check
             # This diagnostic job must not succeed on a merely generated or

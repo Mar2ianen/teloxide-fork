@@ -226,4 +226,58 @@ mod tests {
         assert!(observed.contains(&AllowedUpdate::WidgetQuery));
         assert!(observed.contains(&AllowedUpdate::SharedWidgetQuery));
     }
+
+    #[tokio::test]
+    async fn reported_branch_interest_matches_runtime_reachability() {
+        use std::ops::ControlFlow;
+
+        use crate::{
+            dispatching::UpdateFilterExt,
+            types::{AllowedUpdate, Update},
+        };
+
+        let callback: Update = serde_json::from_str(
+            r#"{"update_id":1,"callback_query":{"id":"fixture",
+                "from":{"id":7,"is_bot":false,"first_name":"Example"},
+                "chat_instance":"fixture","data":"press"}}"#,
+        )
+        .unwrap();
+        let message: Update = serde_json::from_str(
+            r#"{"update_id":2,"message":{"message_id":1,"date":1700000000,
+                "chat":{"type":"private","id":7,"first_name":"Example"},"text":"hello"}}"#,
+        )
+        .unwrap();
+
+        // A branch below a filter runs only if that filter invokes its
+        // continuation. A filter miss returns from the whole subtree.
+        let nested = Update::filter_message()
+            .branch(dptree::entry().endpoint(|| async { "message" }))
+            .branch(Update::filter_callback_query().endpoint(|| async { "callback" }));
+        assert_eq!(nested.description().allowed_updates(), [AllowedUpdate::Message]);
+        assert!(matches!(
+            nested.dispatch(dptree::deps![message.clone()]).await,
+            ControlFlow::Break("message")
+        ));
+        assert!(matches!(
+            nested.dispatch(dptree::deps![callback.clone()]).await,
+            ControlFlow::Continue(_)
+        ));
+
+        // Sibling filters under an unfiltered entry do permit fallback.
+        let siblings = dptree::entry()
+            .branch(Update::filter_message().endpoint(|| async { "message" }))
+            .branch(Update::filter_callback_query().endpoint(|| async { "callback" }));
+        let observed = siblings.description().allowed_updates();
+        assert_eq!(observed.len(), 2);
+        assert!(observed.contains(&AllowedUpdate::Message));
+        assert!(observed.contains(&AllowedUpdate::CallbackQuery));
+        assert!(matches!(
+            siblings.dispatch(dptree::deps![message]).await,
+            ControlFlow::Break("message")
+        ));
+        assert!(matches!(
+            siblings.dispatch(dptree::deps![callback]).await,
+            ControlFlow::Break("callback")
+        ));
+    }
 }

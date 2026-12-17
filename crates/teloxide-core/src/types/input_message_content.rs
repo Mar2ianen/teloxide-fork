@@ -131,12 +131,17 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
                 match value {
                     Value::String(_) => true,
                     Value::Array(values) => values.iter().all(supported),
-                    Value::Object(object) => {
-                        matches!(
-                            object.get("type").and_then(Value::as_str),
-                            Some("bold" | "italic" | "underline" | "strikethrough" | "spoiler")
-                        ) && object.get("text").is_some_and(supported)
-                    }
+                    Value::Object(object) => match object.get("type").and_then(Value::as_str) {
+                        Some(
+                            "bold" | "italic" | "underline" | "strikethrough" | "spoiler"
+                            | "subscript" | "superscript" | "marked" | "code" | "url"
+                            | "email_address" | "phone_number" | "bank_card_number" | "ton_address"
+                            | "mention" | "hashtag" | "cashtag" | "bot_command" | "anchor_link"
+                            | "reference" | "reference_link",
+                        ) => object.get("text").is_some_and(supported),
+                        Some("custom_emoji" | "mathematical_expression" | "anchor") => true,
+                        _ => false,
+                    },
                     _ => false,
                 }
             }

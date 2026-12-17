@@ -37,6 +37,9 @@ jobs:
       matrix:
         seed: [156159, 271828, 314159]
     env:
+      # The pinned upstream wire adapter resolves takecell 0.1.2 (MSRV 1.96).
+      # URL, formatter and generator toolchains remain independent.
+      RUST_VERSION: "1.96.1"
       SEED: ${{ matrix.seed }}
       UPSTREAM_REV: fc4a1592fc9c610ea04c40b36f6e84b78d98ee50
       TDLIB_REV: f10611ee1f03f91ddae8185483a1ccfd3d664668

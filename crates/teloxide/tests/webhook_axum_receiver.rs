@@ -6,7 +6,7 @@
 #![cfg(feature = "webhooks-axum")]
 
 use futures::{FutureExt, StreamExt};
-use teloxide::{
+use telorite::{
     types::UpdateKind,
     update_listeners::{
         webhooks::{self, Options},

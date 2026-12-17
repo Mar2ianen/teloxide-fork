@@ -1,4 +1,4 @@
-use teloxide::{
+use telorite::{
     prelude::*,
     types::{
         InlineQueryResult, InlineQueryResultArticle, InputMessageContent, InputMessageContentText,

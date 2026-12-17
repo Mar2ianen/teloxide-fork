@@ -195,14 +195,14 @@ dependencies = [
 name = "downstream-get-or-default"
 version = "0.1.0"
 dependencies = [
- "teloxide",
+ "telorite",
  "tokio",
 ]
 
 [[package]]
-name = "dptree"
+name = "telorite-dptree"
 version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=62de4ec39a14eb919355474d2f5ff0550579ceb1#62de4ec39a14eb919355474d2f5ff0550579ceb1"
+source = "git+https://github.com/Telorite/dptree.git?rev=c53dc956824b75ae238af76ad14cd650ddd17f32#c53dc956824b75ae238af76ad14cd650ddd17f32"
 
 [[package]]
 name = "dyn-clone"
@@ -1237,20 +1237,20 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
-name = "teloxide"
+name = "telorite"
 version = "0.21.0-rc.2"
 dependencies = [
- "dptree",
+ "telorite-dptree",
  "either",
  "futures",
  "log",
  "pin-project",
  "serde",
  "serde_json",
- "teloxide-core",
- "teloxide-renderer",
- "teloxide-storage",
- "teloxide-url",
+ "telorite-core",
+ "telorite-renderer",
+ "telorite-storage",
+ "telorite-url",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -1258,7 +1258,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-core"
+name = "telorite-core"
 version = "0.17.0-rc.3"
 dependencies = [
  "bitflags",
@@ -1280,7 +1280,7 @@ dependencies = [
  "stacker",
  "take_mut",
  "takecell",
- "teloxide-url",
+ "telorite-url",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -1289,28 +1289,28 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-renderer"
+name = "telorite-renderer"
 version = "0.1.0"
 dependencies = [
- "teloxide-core",
- "teloxide-url",
+ "telorite-core",
+ "telorite-url",
 ]
 
 [[package]]
-name = "teloxide-storage"
+name = "telorite-storage"
 version = "0.1.0"
 dependencies = [
  "futures",
  "log",
  "serde",
  "serde_json",
- "teloxide-core",
+ "telorite-core",
  "thiserror",
  "tokio",
 ]
 
 [[package]]
-name = "teloxide-url"
+name = "telorite-url"
 version = "0.1.0"
 dependencies = [
  "url",

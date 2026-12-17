@@ -2,9 +2,9 @@ use std::{future::Future, time::Duration};
 
 use futures::{Stream, StreamExt};
 use serde_json::{json, Value};
-use teloxide::{sugar::bot::BotMessagesExt, types::StarTransaction, Bot};
+use telorite::{sugar::bot::BotMessagesExt, types::StarTransaction, Bot};
 #[cfg(feature = "star-transaction-stream")]
-use teloxide::{sugar::bot::StarTransactionStreamError, RequestError};
+use telorite::{sugar::bot::StarTransactionStreamError, RequestError};
 use tokio::{
     io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpListener,

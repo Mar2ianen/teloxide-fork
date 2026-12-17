@@ -7,7 +7,7 @@
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use teloxide::utils::command::{BotCommands, ParseError};
+use telorite::utils::command::{BotCommands, ParseError};
 
 static CALLS: AtomicUsize = AtomicUsize::new(0);
 

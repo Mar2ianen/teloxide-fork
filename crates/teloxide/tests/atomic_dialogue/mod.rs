@@ -11,7 +11,7 @@ use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Barrier;
 
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{AtomicStorage, Dialogue, Storage},
     types::ChatId,
 };

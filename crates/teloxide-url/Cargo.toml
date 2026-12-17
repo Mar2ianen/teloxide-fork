@@ -1,5 +1,5 @@
 [package]
-name = "teloxide-url"
+name = "telorite-url"
 version = "0.1.0"
 description = "Canonical Telegram URL semantics: WHATWG parsing, Telegram deep-link classification/builders, and bounded text extraction"
 rust-version.workspace = true

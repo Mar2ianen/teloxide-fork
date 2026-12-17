@@ -1,6 +1,6 @@
 #![cfg(feature = "time-rendering")]
 
-use teloxide::utils::time::{
+use telorite::utils::time::{
     LlmMarkdownFormatter, MainMarkdownFormatter, ParsedLlmMarkdown, ParsedMainMarkdown,
     RenderedMessage,
 };

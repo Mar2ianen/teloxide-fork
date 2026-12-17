@@ -1,4 +1,4 @@
-use teloxide::{prelude::*, types::ParseMode, utils::html};
+use telorite::{prelude::*, types::ParseMode, utils::html};
 use teloxide_core::adaptors::DefaultParseMode;
 
 /// We use a type alias to be able to write just `bot: Bot` in handlers, instead
@@ -9,8 +9,8 @@ use teloxide_core::adaptors::DefaultParseMode;
 /// after each API call manually (e.g.
 /// `bot.send_message(...).parse_mode(...).await?`).
 ///
-/// [requester adaptor]: teloxide::requests::Requester#adaptors
-type Bot = DefaultParseMode<teloxide::Bot>;
+/// [requester adaptor]: telorite::requests::Requester#adaptors
+type Bot = DefaultParseMode<telorite::Bot>;
 
 #[tokio::main]
 async fn main() -> ResponseResult<()> {
@@ -18,7 +18,7 @@ async fn main() -> ResponseResult<()> {
 
     // We specify default parse mode to be `Html`, so that later we can use
     // `html::user_mention`
-    let bot = teloxide::Bot::from_env().parse_mode(ParseMode::Html);
+    let bot = telorite::Bot::from_env().parse_mode(ParseMode::Html);
 
     // Create a handler for our bot, that will process updates from Telegram
     let handler = dptree::entry()

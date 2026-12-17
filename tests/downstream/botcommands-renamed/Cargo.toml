@@ -12,4 +12,4 @@ publish = false
 [dependencies]
 # The dependency is renamed on purpose: expansion of `BotCommands` must
 # resolve the runtime crate under this name, not the literal `teloxide`.
-tl = { package = "teloxide", path = "../../../crates/teloxide", default-features = false, features = ["macros"] }
+tl = { package = "telorite", path = "../../../crates/teloxide", default-features = false, features = ["macros"] }

@@ -39,7 +39,7 @@ jobs:
       # mutants-offset-helpers. The runner's mutation catalog is different.
       - name: Exercise UTF-16 offset properties against mutations
         run: |
-          cargo +stable gamma run --no-config -p teloxide-core --features full \
+          cargo +stable gamma run --no-config -p telorite-core --features full \
             --file crates/teloxide-core/src/types/utf16_offset.rs --mutators relational \
             --test-package teloxide-core --test-lib --whole-test-binaries --jobs 2 \
             --minimum-test-timeout 240 \

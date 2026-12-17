@@ -57,23 +57,23 @@ jobs:
         working-directory: .
         run: |
           cargo "+$CI_RUST" check --locked --target wasm32-unknown-unknown \
-            -p teloxide-storage --lib --no-default-features
+            -p telorite-storage --lib --no-default-features
           cargo "+$CI_RUST" check --locked --target wasm32-unknown-unknown \
-            -p teloxide-auth --lib --no-default-features --features storage,wasm-js
-          for package in teloxide-storage teloxide-auth; do
+            -p telorite-auth --lib --no-default-features --features storage,wasm-js
+          for package in telorite-storage telorite-auth; do
             features=()
-            if [[ "$package" == teloxide-auth ]]; then features=(--features storage,wasm-js); fi
+            if [[ "$package" == telorite-auth ]]; then features=(--features storage,wasm-js); fi
             graph="$RUNNER_TEMP/portable-$package.txt"
             cargo "+$CI_RUST" tree --locked --target wasm32-unknown-unknown \
               -p "$package" --no-default-features "${features[@]}" -e normal --prefix none --format '{p}' > "$graph"
-            if grep -E '^(tokio|sqlx[^ ]*|turso[^ ]*|redis|deadpool-redis|teloxide-core) v' "$graph"; then
+            if grep -E '^(tokio|sqlx[^ ]*|turso[^ ]*|redis|deadpool-redis|telorite-core) v' "$graph"; then
               echo "Portable $package resolved a native backend/runtime dependency" >&2
               exit 1
             fi
           done
       - name: Run isolated native Storage V2 tests
         working-directory: .
-        run: cargo "+$CI_RUST" test --locked -p teloxide-storage --lib --no-default-features v2::tests
+        run: cargo "+$CI_RUST" test --locked -p telorite-storage --lib --no-default-features v2::tests
       - name: Execute isolated plain-WASM Storage V2 and auth fixture
         run: |
           export CARGO_TARGET_DIR="$RUNNER_TEMP/plain-target"
@@ -99,7 +99,7 @@ jobs:
         working-directory: .
         run: |
           cargo "+$CI_RUST" check --locked --target wasm32-unknown-emscripten \
-            -p teloxide-storage --lib --no-default-features
+            -p telorite-storage --lib --no-default-features
       - run: bash build-workers.sh
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Run real workerd with a controlled Bot API fixture

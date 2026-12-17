@@ -5,7 +5,7 @@ use std::sync::{
     Arc,
 };
 
-use teloxide::prelude::*;
+use telorite::prelude::*;
 
 #[tokio::main]
 async fn main() {

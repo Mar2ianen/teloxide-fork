@@ -547,12 +547,12 @@ dependencies = [
 name = "telorite-plain-wasm-control"
 version = "0.1.0"
 dependencies = [
- "teloxide-auth",
- "teloxide-storage",
+ "telorite-auth",
+ "telorite-storage",
 ]
 
 [[package]]
-name = "teloxide-auth"
+name = "telorite-auth"
 version = "0.1.0"
 dependencies = [
  "base64",
@@ -563,13 +563,13 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtle",
- "teloxide-storage",
- "teloxide-url",
+ "telorite-storage",
+ "telorite-url",
  "url",
 ]
 
 [[package]]
-name = "teloxide-storage"
+name = "telorite-storage"
 version = "0.1.0"
 dependencies = [
  "futures",
@@ -580,7 +580,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-url"
+name = "telorite-url"
 version = "0.1.0"
 dependencies = [
  "url",

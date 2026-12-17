@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::{from_slice, to_vec, Value};
-use teloxide::types::{InaccessibleMessage, MaybeInaccessibleMessage};
+use telorite::types::{InaccessibleMessage, MaybeInaccessibleMessage};
 
 const INACCESSIBLE_MESSAGE: &str = r#"{
     "chat": {"id": 42, "first_name": "Вадим", "type": "private"},

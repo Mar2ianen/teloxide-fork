@@ -15,33 +15,30 @@ use proc_macro2::{Ident, Span, TokenStream, TokenTree};
 use quote::{quote, quote_spanned};
 use syn::{ext::IdentExt, DeriveInput};
 
-/// The path the generated code uses to refer to the `teloxide` runtime
-/// crate, resolved once per expansion: a renamed dependency keeps working,
-/// and a caller-local `teloxide` module cannot shadow the absolute path.
+/// Resolve the runtime's actual dependency name, including Cargo aliases.
 fn teloxide_crate_path() -> Result<TokenStream> {
-    match proc_macro_crate::crate_name("teloxide") {
-        // The package also contains examples and doctests, where `crate`
-        // is not the library. The library provides this same absolute alias.
-        Ok(proc_macro_crate::FoundCrate::Itself) => Ok(quote!(::teloxide)),
-        Ok(proc_macro_crate::FoundCrate::Name(name)) => {
+    use proc_macro_crate::{crate_name, Error, FoundCrate};
+
+    let (resolved, own_name) = match crate_name("telorite") {
+        Err(Error::CrateNotFound { .. }) => (crate_name("teloxide"), quote!(::teloxide)),
+        found => (found, quote!(::telorite)),
+    };
+    match resolved {
+        // Examples, doctests and the library all use the canonical path.
+        Ok(FoundCrate::Itself) => Ok(own_name),
+        Ok(FoundCrate::Name(name)) => {
             let ident = syn::Ident::new(&name, proc_macro2::Span::call_site());
             Ok(quote!(::#ident))
         }
-        // `teloxide` is not a direct dependency of the crate being
-        // compiled (e.g. only re-exported through a middle crate):
-        // `::teloxide` paths would not resolve (E0433, misleadingly
-        // suggesting `std` items). Diagnose the missing direct
-        // dependency instead (#535). Other lookup failures (no
-        // manifest available in this context) keep the historical
-        // `::teloxide` fallback.
-        Err(proc_macro_crate::Error::CrateNotFound { .. }) => Err(compile_error_at(
-            "the `BotCommands` derive requires a direct `teloxide` dependency: generated code \
-             refers to `::teloxide` paths, which do not resolve when `teloxide` is only available \
-             transitively through a re-exporting crate. Add `teloxide` to your crate's \
-             [dependencies].",
+        Err(Error::CrateNotFound { .. }) => Err(compile_error_at(
+            concat!(
+                "the `BotCommands` derive requires a direct `telorite` dependency (or a direct ",
+                "`teloxide` dependency for the original runtime); add it to [dependencies], ",
+                "not only through a re-exporting crate"
+            ),
             proc_macro2::Span::call_site(),
         )),
-        Err(_) => Ok(quote!(::teloxide)),
+        Err(_) => Ok(own_name),
     }
 }
 

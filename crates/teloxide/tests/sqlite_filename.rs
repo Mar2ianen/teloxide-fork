@@ -1,7 +1,7 @@
 #![cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
 
 use std::{fs, path::PathBuf};
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{serializer::Json, SqliteStorage, Storage},
     types::ChatId,
 };

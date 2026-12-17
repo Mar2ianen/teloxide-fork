@@ -27,7 +27,7 @@ where
 ///
 /// ## Examples
 /// ```
-/// use teloxide::error_handlers::OnError;
+/// use telorite::error_handlers::OnError;
 ///
 /// # #[tokio::main]
 /// # async fn main_() {
@@ -43,7 +43,7 @@ where
 ///
 /// Use an arbitrary error handler:
 /// ```
-/// use teloxide::error_handlers::{IgnoringErrorHandler, OnError};
+/// use telorite::error_handlers::{IgnoringErrorHandler, OnError};
 ///
 /// # #[tokio::main]
 /// # async fn main_() {
@@ -114,7 +114,7 @@ where
 /// ```
 /// # #[tokio::main]
 /// # async fn main_() {
-/// use teloxide::error_handlers::{ErrorHandler, IgnoringErrorHandler};
+/// use telorite::error_handlers::{ErrorHandler, IgnoringErrorHandler};
 ///
 /// IgnoringErrorHandler::new().handle_error(()).await;
 /// IgnoringErrorHandler::new().handle_error(404).await;
@@ -146,7 +146,7 @@ impl<E> ErrorHandler<E> for IgnoringErrorHandler {
 /// # async fn main_() {
 /// use std::convert::{Infallible, TryInto};
 ///
-/// use teloxide::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
+/// use telorite::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
 ///
 /// let result: Result<String, Infallible> = "str".try_into();
 /// match result {
@@ -161,7 +161,7 @@ impl<E> ErrorHandler<E> for IgnoringErrorHandler {
 /// An ordinary error cannot be passed to this handler:
 ///
 /// ```compile_fail
-/// use teloxide::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
+/// use telorite::error_handlers::{ErrorHandler, IgnoringErrorHandlerSafe};
 ///
 /// let _future = IgnoringErrorHandlerSafe::new().handle_error(0_u8);
 /// ```
@@ -191,7 +191,7 @@ impl ErrorHandler<Infallible> for IgnoringErrorHandlerSafe {
 /// ```
 /// # #[tokio::main]
 /// # async fn main_() {
-/// use teloxide::error_handlers::{ErrorHandler, LoggingErrorHandler};
+/// use telorite::error_handlers::{ErrorHandler, LoggingErrorHandler};
 ///
 /// LoggingErrorHandler::new().handle_error(()).await;
 /// LoggingErrorHandler::with_custom_text("Omg1").handle_error(404).await;

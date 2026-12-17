@@ -286,7 +286,7 @@ where
     /// Grouping updates by user who caused this update to happen:
     ///
     /// ```
-    /// use teloxide::{dispatching::Dispatcher, dptree, Bot};
+    /// use telorite::{dispatching::Dispatcher, dptree, Bot};
     ///
     /// let bot = Bot::new("TOKEN");
     /// let handler = dptree::entry() /* ... */;
@@ -299,7 +299,7 @@ where
     /// Not grouping updates at all, always processing updates concurrently:
     ///
     /// ```
-    /// use teloxide::{dispatching::Dispatcher, dptree, Bot};
+    /// use telorite::{dispatching::Dispatcher, dptree, Bot};
     ///
     /// let bot = Bot::new("TOKEN");
     /// let handler = dptree::entry() /* ... */;

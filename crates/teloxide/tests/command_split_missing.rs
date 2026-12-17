@@ -1,6 +1,6 @@
 #![cfg(feature = "macros")]
 
-use teloxide::utils::command::{BotCommands, ParseError};
+use telorite::utils::command::{BotCommands, ParseError};
 
 #[derive(BotCommands, Debug, PartialEq)]
 #[command(rename_rule = "lowercase", separator = "|", parse_with = "split")]

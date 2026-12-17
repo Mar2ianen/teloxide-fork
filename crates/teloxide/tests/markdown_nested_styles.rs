@@ -1,4 +1,4 @@
-use teloxide::utils::markdown::{italic, underline};
+use telorite::utils::markdown::{italic, underline};
 
 #[test]
 fn nested_italic_and_underline_use_an_empty_bold_separator() {

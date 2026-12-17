@@ -105,7 +105,7 @@ pub struct TracingDrafterObserver;
 impl DrafterObserver for TracingDrafterObserver {
     fn record(&self, event: DrafterEvent) {
         tracing::debug!(
-            target: "teloxide::drafter",
+            target: "telorite::drafter",
             instance_id = event.instance_id,
             event = ?event.kind,
             mode = ?event.mode,
@@ -124,7 +124,7 @@ impl DrafterObserver for TracingDrafterObserver {
     fn record_error(&self, error: DrafterErrorEvent) {
         let event = error.event;
         tracing::debug!(
-            target: "teloxide::drafter",
+            target: "telorite::drafter",
             instance_id = event.instance_id,
             event = ?event.kind,
             mode = ?event.mode,

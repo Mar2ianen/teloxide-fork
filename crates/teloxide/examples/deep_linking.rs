@@ -11,7 +11,7 @@
 //!
 //! <https://core.telegram.org/bots/features#deep-linking>
 use dptree::{case, deps};
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{self, InMemStorage},
     macros::BotCommands,
     prelude::*,

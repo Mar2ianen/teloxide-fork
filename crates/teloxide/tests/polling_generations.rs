@@ -18,7 +18,7 @@ use std::{
 use futures::StreamExt;
 use serde_json::{json, Value};
 use support::read_http_request;
-use teloxide::{
+use telorite::{
     prelude::*,
     update_listeners::{AsUpdateStream, Polling, UpdateListener},
 };

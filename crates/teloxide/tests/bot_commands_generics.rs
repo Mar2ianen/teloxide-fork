@@ -5,7 +5,7 @@
 use std::{marker::PhantomData, str::FromStr};
 
 #[cfg(feature = "macros")]
-use teloxide::utils::command::BotCommands;
+use telorite::utils::command::BotCommands;
 
 #[cfg(feature = "macros")]
 #[derive(Debug, PartialEq)]
@@ -102,11 +102,11 @@ fn generic_enum_preserves_lifetime() {
 #[cfg(feature = "macros")]
 #[allow(non_upper_case_globals)] // Intentionally reuse the old generated bindings.
 fn const_parameter_renaming_does_not_change_the_derive() {
-    fn custom(input: String) -> Result<(u8,), teloxide::utils::command::ParseError> {
+    fn custom(input: String) -> Result<(u8,), telorite::utils::command::ParseError> {
         input
             .parse()
             .map(|value| (value,))
-            .map_err(|error| teloxide::utils::command::ParseError::IncorrectFormat(Box::new(error)))
+            .map_err(|error| telorite::utils::command::ParseError::IncorrectFormat(Box::new(error)))
     }
 
     macro_rules! rename {

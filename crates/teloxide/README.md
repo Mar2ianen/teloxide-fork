@@ -67,7 +67,7 @@ The scheduler is explicit and opt-in. It can be shared by every requester that
 should use the same admission and rate-limit budget:
 
 ```rust,no_run
-use teloxide::{outbound::{OutboundQueue, OutboundSettings}, prelude::*};
+use telorite::{outbound::{OutboundQueue, OutboundSettings}, prelude::*};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -98,7 +98,7 @@ TELOXIDE_TOKEN=... TELOXIDE_USER_ID=... \
 cargo run -p teloxide --features drafter --example drafter
 ```
 
-The canonical semantic API is under `teloxide::utils::rich_text`. The
+The canonical semantic API is under `telorite::utils::rich_text`. The
 `time-rendering` feature remains as a feature-level compatibility alias, but
 the former time-only formatter constructors and methods were replaced by the
 shared semantic API. For the full public API and feature matrix see
@@ -135,7 +135,7 @@ through the high-level facade:
 
 ```rust,no_run
 # #[cfg(feature = "drafter")] {
-use teloxide::{
+use telorite::{
     drafter::{
         DraftConfig, InProcessRateLimiter, TelegramDraftOptions, TelegramDrafter,
         TelegramSendOptions,
@@ -250,7 +250,7 @@ This bot replies with a dice to each received message:
 [[`examples/throw_dice.rs`](crates/teloxide/examples/throw_dice.rs)]
 
 ```rust,no_run
-use teloxide::prelude::*;
+use telorite::prelude::*;
 
 #[tokio::main]
 async fn main() {
@@ -259,7 +259,7 @@ async fn main() {
 
     let bot = Bot::from_env();
 
-    teloxide::repl(bot, |bot: Bot, msg: Message| async move {
+    telorite::repl(bot, |bot: Bot, msg: Message| async move {
         bot.send_dice(msg.chat.id).await?;
         Ok(())
     })
@@ -286,7 +286,7 @@ Commands are strongly typed and defined declaratively, similar to how we define 
 
 ```rust,no_run
 # #[cfg(feature = "macros")] {
-use teloxide::{prelude::*, utils::command::BotCommands};
+use telorite::{prelude::*, utils::command::BotCommands};
 
 #[tokio::main]
 async fn main() {
@@ -341,7 +341,7 @@ Below is a bot that asks you three questions and then sends the answers back to 
 [[`examples/dialogue.rs`](crates/teloxide/examples/dialogue.rs)]
 
 ```rust,ignore
-use teloxide::{dispatching::dialogue::InMemStorage, prelude::*};
+use telorite::{dispatching::dialogue::InMemStorage, prelude::*};
 
 type MyDialogue = Dialogue<State, InMemStorage<State>>;
 type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;

@@ -37,7 +37,7 @@ impl std::error::Error for DraftPushError {}
 /// represent, without treating it as a zero duration or a protocol TTL limit.
 ///
 /// ```compile_fail,E0004
-/// use teloxide::drafter::DraftConfigError;
+/// use telorite::drafter::DraftConfigError;
 /// fn field(error: DraftConfigError) -> Option<&'static str> {
 ///     match error {
 ///         DraftConfigError::ZeroDuration(field) => Some(field),
@@ -48,7 +48,7 @@ impl std::error::Error for DraftPushError {}
 /// ```
 ///
 /// ```
-/// use teloxide::drafter::DraftConfigError;
+/// use telorite::drafter::DraftConfigError;
 /// fn field(error: DraftConfigError) -> Option<&'static str> {
 ///     match error {
 ///         DraftConfigError::ZeroDuration(field)

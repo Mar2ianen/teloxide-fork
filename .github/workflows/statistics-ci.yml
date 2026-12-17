@@ -62,5 +62,5 @@ jobs:
             default) ;;
             *) args=(--no-default-features --features '${{ matrix.features }}') ;;
           esac
-          cargo test --locked -p teloxide-statistics --all-targets "${args[@]}"
-          cargo clippy --locked -p teloxide-statistics --all-targets "${args[@]}" -- -D warnings
+          cargo test --locked -p telorite-statistics --all-targets "${args[@]}"
+          cargo clippy --locked -p telorite-statistics --all-targets "${args[@]}" -- -D warnings

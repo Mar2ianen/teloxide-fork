@@ -1,7 +1,7 @@
 //! Dialogue storage types, owned by the `teloxide-storage` crate.
 //!
 //! Re-exported here so the historical
-//! `teloxide::dispatching::dialogue::*` paths (and every persisted format
+//! `telorite::dispatching::dialogue::*` paths (and every persisted format
 //! behind them) are unchanged. The list is explicit on purpose: the V2
 //! surface (`teloxide_storage::v2`) is not re-exported through teloxide.
 

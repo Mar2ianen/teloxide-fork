@@ -20,6 +20,16 @@ For tagged prereleases, see [teloxide 0.21.0-rc.2](https://github.com/Mar2ianen/
 and the separate [teloxide-core 0.17.0-rc.3](https://github.com/Mar2ianen/teloxide-fork/releases/tag/core-v0.17.0-rc.3).
 The Git examples below pin a reviewed commit from `next`, not either release tag.
 
+## Package names for this fork
+
+The fork's crates.io namespace uses `telorite` and `telorite-*`, distinct from
+the upstream `teloxide` packages. The facade's canonical Rust import is
+`telorite`. If you prefer to keep existing `teloxide::` imports, use a Cargo
+dependency alias such as `teloxide = { package = "telorite", version = "…" }`
+with a version that has actually been published. The supporting crates retain
+their existing Rust library identifiers; use explicit Cargo aliases for
+existing imports when needed. This change does not itself publish any crates.
+
 ## Highlights
 
  - **Declarative design.** `teloxide` is based upon [`dptree`], a functional [chain of responsibility] pattern that allows you to express pipelines of message processing in a highly declarative and extensible style.

@@ -3,7 +3,7 @@
 //! Run with `TELOXIDE_TOKEN=... TELOXIDE_USER_ID=... \
 //! cargo run -p teloxide --features drafter --example drafter`.
 
-use teloxide::{
+use telorite::{
     drafter::{DraftConfig, InProcessRateLimiter, TelegramDrafter},
     types::UserId,
     Bot,

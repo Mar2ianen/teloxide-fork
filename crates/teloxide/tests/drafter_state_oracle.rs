@@ -1,6 +1,6 @@
 //! GOAL #375 — bounded, independent oracle over the *observable* Drafter
 //! contract. This file is test-only and lives outside the production
-//! crate on purpose: it drives the public `teloxide::drafter` API with a
+//! crate on purpose: it drives the public `telorite::drafter` API with a
 //! scripted journal backend and asserts producer-level invariants on the
 //! journal + observer events. It does not copy the production state
 //! machine; the checker below encodes the documented contract
@@ -64,7 +64,7 @@ use std::{
     time::Duration,
 };
 
-use teloxide::drafter::{
+use telorite::drafter::{
     CleanupFailure, DeliveryCertainty, DraftAccumulator, DraftConfig, DraftId, DraftPushError,
     DraftRevision, Drafter, DrafterAcquireError, DrafterBackend, DrafterCapabilities,
     DrafterErrorClass, DrafterErrorDisposition, DrafterErrorEvent, DrafterEvent, DrafterEventKind,
@@ -943,7 +943,7 @@ async fn run_snapshot_trace(
             stop.await.unwrap();
             assert!(matches!(
                 handle.stop().await,
-                Err(teloxide::drafter::DraftAbortError::WorkerStopped)
+                Err(telorite::drafter::DraftAbortError::WorkerStopped)
             ));
             assert!(matches!(sink.update("late".to_owned()), Err(DraftPushError::Closed)));
         }
@@ -1275,7 +1275,7 @@ async fn oracle_ambiguous_finish_is_terminal_unknown_not_retried() {
     wait_for_preview(&journal).await;
     let result = drafter.finish("final".to_owned()).await;
     match result {
-        Err(teloxide::drafter::DraftFinishError::Backend { delivery, class, .. }) => {
+        Err(telorite::drafter::DraftFinishError::Backend { delivery, class, .. }) => {
             assert_eq!(delivery, DeliveryCertainty::Unknown);
             assert_eq!(class, DrafterErrorClass::Ambiguous);
         }
@@ -1360,7 +1360,7 @@ async fn oracle_preview_timeout_is_unknown_and_terminal_only_when_unsafe() {
                 allow_no_preview_success = true;
                 assert!(matches!(
                     drafter.flush().await,
-                    Err(teloxide::drafter::DraftFlushError::PreviewDisabled)
+                    Err(telorite::drafter::DraftFlushError::PreviewDisabled)
                 ));
                 assert!(clone_previews(&previews).is_empty(), "timed-out revision delivered");
                 assert!(

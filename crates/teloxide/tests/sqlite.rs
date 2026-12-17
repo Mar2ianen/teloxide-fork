@@ -7,7 +7,7 @@ use std::{
     fs,
     sync::Arc,
 };
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{Serializer, SqliteStorage, SqliteStorageError, Storage},
     types::ChatId,
 };
@@ -17,7 +17,7 @@ async fn test_sqlite_json() {
     fs::create_dir("./test_db1").unwrap();
     let storage = SqliteStorage::open(
         "./test_db1/test_db1.sqlite",
-        teloxide::dispatching::dialogue::serializer::Json,
+        telorite::dispatching::dialogue::serializer::Json,
     )
     .await
     .unwrap();
@@ -30,7 +30,7 @@ async fn test_sqlite_bincode() {
     fs::create_dir("./test_db2").unwrap();
     let storage = SqliteStorage::open(
         "./test_db2/test_db2.sqlite",
-        teloxide::dispatching::dialogue::serializer::Bincode,
+        telorite::dispatching::dialogue::serializer::Bincode,
     )
     .await
     .unwrap();
@@ -43,7 +43,7 @@ async fn test_sqlite_cbor() {
     fs::create_dir("./test_db3").unwrap();
     let storage = SqliteStorage::open(
         "./test_db3/test_db3.sqlite",
-        teloxide::dispatching::dialogue::serializer::Cbor,
+        telorite::dispatching::dialogue::serializer::Cbor,
     )
     .await
     .unwrap();
@@ -108,7 +108,7 @@ where
 #[tokio::test(flavor = "multi_thread")]
 async fn atomic_across_sqlite_pools_preserves_undecodable_row() {
     use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-    use teloxide::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
+    use telorite::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
 
     let dir = format!("./test_db_atomic_{}", std::process::id());
     fs::create_dir(&dir).unwrap();

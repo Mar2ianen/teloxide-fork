@@ -20,7 +20,7 @@
 
 use std::env;
 
-use teloxide::{prelude::*, update_listeners::webhooks};
+use telorite::{prelude::*, update_listeners::webhooks};
 
 #[tokio::main]
 async fn main() {
@@ -45,7 +45,7 @@ async fn main() {
         .await
         .expect("Couldn't setup webhook");
 
-    teloxide::repl_with_listener(
+    telorite::repl_with_listener(
         bot,
         |bot: Bot, msg: Message| async move {
             bot.send_message("pong").chat_id(msg.chat.id).await?;

@@ -2,7 +2,7 @@
 
 use chrono::{DateTime, TimeZone, Utc};
 use serde_cbor::{from_slice, to_vec, Value as CborValue};
-use teloxide::types::UntilDate;
+use telorite::types::UntilDate;
 
 fn date(timestamp: i64) -> UntilDate {
     UntilDate::Date(Utc.timestamp_opt(timestamp, 0).unwrap())

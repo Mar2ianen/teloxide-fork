@@ -1,4 +1,4 @@
-use teloxide::types::{ButtonRequest, KeyboardButton, KeyboardButtonPollType};
+use telorite::types::{ButtonRequest, KeyboardButton, KeyboardButtonPollType};
 
 #[test]
 fn keyboard_button_preserves_typed_cbor_actions() {

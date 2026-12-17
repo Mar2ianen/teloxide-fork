@@ -24,7 +24,7 @@
 //!
 //! ```no_run
 //! # #[cfg(feature = "macros")] {
-//! # use teloxide::utils::command::BotCommands;
+//! # use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands, Clone)]
 //! #[command(rename_rule = "lowercase", description = "These commands are supported:")]
 //! enum Command {
@@ -47,9 +47,9 @@
 //! ```no_run
 //! # #[cfg(feature = "macros")] {
 //! # // That's a lot of context needed to compile this, oof
-//! # use teloxide::dispatching::{UpdateHandler, UpdateFilterExt, dialogue, dialogue::InMemStorage};
-//! # use teloxide::utils::command::BotCommands;
-//! # use teloxide::types::Update;
+//! # use telorite::dispatching::{UpdateHandler, UpdateFilterExt, dialogue, dialogue::InMemStorage};
+//! # use telorite::utils::command::BotCommands;
+//! # use telorite::types::Update;
 //! # #[derive(Clone, Default)] pub enum State { #[default] Start, ReceiveFullName, ReceiveProductChoice { full_name: String } }
 //! # #[derive(BotCommands, Clone)] enum Command { Help, Start, Cancel }
 //! # type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
@@ -63,7 +63,7 @@
 //! fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'static>> {
 //!     use dptree::case;
 //!
-//!     let command_handler = teloxide::filter_command::<Command, _>()
+//!     let command_handler = telorite::filter_command::<Command, _>()
 //!         .branch(
 //!             case![State::Start]
 //!                 .branch(case![Command::Help].endpoint(help))
@@ -108,9 +108,9 @@
 //! Finally, we define our endpoints:
 //!
 //! ```no_run
-//! # use teloxide::Bot;
-//! # use teloxide::types::{Message, CallbackQuery};
-//! # use teloxide::dispatching::dialogue::{InMemStorage, Dialogue};
+//! # use telorite::Bot;
+//! # use telorite::types::{Message, CallbackQuery};
+//! # use telorite::dispatching::dialogue::{InMemStorage, Dialogue};
 //! # enum State{}
 //! #
 //! type MyDialogue = Dialogue<State, InMemStorage<State>>;
@@ -153,11 +153,11 @@
 //!
 //! ```no_run
 //! # #[cfg(feature = "ctrlc_handler")] {
-//! # use teloxide::Bot;
-//! # use teloxide::requests::RequesterExt;
-//! # use teloxide::dispatching::{Dispatcher, dialogue::InMemStorage};
+//! # use telorite::Bot;
+//! # use telorite::requests::RequesterExt;
+//! # use telorite::dispatching::{Dispatcher, dialogue::InMemStorage};
 //! # enum State {}
-//! # fn schema() -> teloxide::dispatching::UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'static>> { teloxide::dptree::entry() }
+//! # fn schema() -> telorite::dispatching::UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'static>> { telorite::dptree::entry() }
 //! #[tokio::main]
 //! async fn main() {
 //!     let bot = Bot::from_env();

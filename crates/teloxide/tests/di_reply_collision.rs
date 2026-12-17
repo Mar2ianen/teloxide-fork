@@ -9,14 +9,14 @@
 #[cfg(feature = "typed-reply-filter")]
 use std::sync::{Arc, Mutex};
 
-use teloxide::{
+use telorite::{
     dispatching::{MessageFilterExt, UpdateFilterExt},
     dptree,
     types::{Message, Update},
 };
 
 #[cfg(feature = "typed-reply-filter")]
-use teloxide::{
+use telorite::{
     dispatching::ReplyToMessage,
     types::{MessageKind, UpdateKind},
 };
@@ -208,7 +208,7 @@ async fn legacy_reply_filter_still_injects_the_replied_message() {
 #[cfg(all(feature = "typed-reply-filter", feature = "tracing"))]
 #[tokio::test]
 async fn tracing_preserves_typed_reply_and_fallback_dependencies() {
-    use teloxide::dispatching::{UpdateHandler, UpdateHandlerTracingExt};
+    use telorite::dispatching::{UpdateHandler, UpdateHandlerTracingExt};
     use tracing::Span;
 
     let typed: UpdateHandler<()> = dptree::entry()

@@ -8,7 +8,7 @@ use std::{
 
 use futures::{channel::oneshot, future::BoxFuture};
 use log::{Level, LevelFilter, Log, Metadata, Record};
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{Storage, TraceStorage},
     types::ChatId,
 };
@@ -96,7 +96,7 @@ impl Storage<Dialogue> for Backend {
 }
 
 #[cfg(feature = "atomic-dialogue-storage")]
-impl teloxide::dispatching::dialogue::AtomicStorage<Dialogue> for Backend {
+impl telorite::dispatching::dialogue::AtomicStorage<Dialogue> for Backend {
     fn insert_dialogue_if_absent(
         self: Arc<Self>,
         _: ChatId,
@@ -205,7 +205,7 @@ async fn updates_format_only_with_trace_and_log_only_success() {
 
     #[cfg(feature = "atomic-dialogue-storage")]
     {
-        use teloxide::dispatching::dialogue::AtomicStorage as _;
+        use telorite::dispatching::dialogue::AtomicStorage as _;
         drop(storage.clone().insert_dialogue_if_absent(ChatId(910_006), Dialogue(formats.clone())));
         assert_eq!(backend.inserts.load(Relaxed), 0);
         assert!(storage

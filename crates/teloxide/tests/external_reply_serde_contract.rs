@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value;
-use teloxide::types::{ExternalReplyInfo, ExternalReplyInfoKind};
+use telorite::types::{ExternalReplyInfo, ExternalReplyInfoKind};
 
 fn object<const N: usize>(entries: [(&'static str, Value); N]) -> Value {
     Value::Map(

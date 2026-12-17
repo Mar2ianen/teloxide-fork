@@ -4,7 +4,7 @@
 //! harness.
 use std::time::Duration;
 
-use teloxide::{
+use telorite::{
     outbound::{Outbound, OutboundQueue, OutboundSettings},
     prelude::*,
     types::{SharedWidgetQuery, WidgetQuery, WidgetQueryType},

@@ -20,3 +20,20 @@ CI builds the oracle with the existing Formal job’s pinned toolchain. The orac
 needs no third-party Lean packages. The Rust test checks that the
 oracle exits successfully and returns one well-formed Boolean verdict per
 input in order; an absent oracle is a failure when the test is selected.
+
+## Production source entrypoint
+
+`source_link.rs::model_scope_valid` delegates to the same Rust source file as
+`Scope::new`, with no copy of the predicate or storage dependencies in the
+harness. Its source link can be compiled independently:
+
+```sh
+rustc --edition 2021 --crate-type lib verification/storage/source_link.rs \
+  -o "${TMPDIR:-/tmp}/libteloxide_scope_source_link.rlib"
+```
+
+This checks linkage, not extraction or refinement. The older #627 proof
+unfolded an extracted indexed loop; the current predicate uses an iterator
+and early return, so its extracted model and obligations must be regenerated
+and verified before claiming that proof applies. This does not change the
+existing oracle or Formal job.

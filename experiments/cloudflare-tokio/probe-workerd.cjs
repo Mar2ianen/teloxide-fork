@@ -248,7 +248,13 @@ async function procMemory() {
       assert.deepEqual(https.statuses, [200, 200]);
       assert.equal(arrivals, 2, "both Fetch requests hit the controlled outbound service");
       const command = {
-        update_id: 1, message: { ...fixtureMessage, text: "/ping@fixture_bot", from },
+        update_id: 1, message: {
+          ...fixtureMessage, text: "/ping@fixture_bot", from,
+          reply_to_message: {
+            ...fixtureMessage, message_id: 72, text: "previous",
+            reply_to_message: { ...fixtureMessage, message_id: 71, text: "first" },
+          },
+        },
       };
       const chatCallback = { update_id: 2, callback_query: {
         id: "fixture-callback", from, message: fixtureMessage, chat_instance: "fixture-chat", data: "fixture",
@@ -266,7 +272,9 @@ async function procMemory() {
         body,
         signal: AbortSignal.timeout(15000),
       });
-      const bot = await dispatchFixture(JSON.stringify([command, chatCallback]));
+      const bot = await dispatchFixture(JSON.stringify([command, chatCallback]), {
+        "x-fixture-reply-chain": "1",
+      });
       const result = await bot.text();
       assert.equal(bot.status, 200, result);
       assert.deepEqual(JSON.parse(result), {

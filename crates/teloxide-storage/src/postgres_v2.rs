@@ -6,7 +6,9 @@
 //! operations are single statements; leases are guarded upserts whose
 //! fencing counter never decreases and is not reused after a rollback.
 //! Stop pre-sequence lease writers before migrating: mixed writer versions
-//! do not share the fencing allocator.
+//! do not share the fencing allocator. PostgreSQL does not promise that
+//! values observed before commit survive a server crash; external users
+//! must not treat a token from an uncommitted transaction as durable.
 
 use std::{
     sync::{
@@ -63,6 +65,8 @@ async fn acquire_lease(
         .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
     // Separate statement after the lock: READ COMMITTED observes the preceding
     // owner even when this operation waited for the key's first insert.
+    // At stronger configured isolation, PostgreSQL may abort an attempted
+    // write on a stale snapshot; propagate its serialization error normally.
     let live: bool = sqlx::query_scalar(
         "SELECT EXISTS(SELECT 1 FROM teloxide_storage_v2_leases WHERE scope = $1 AND key = $2 AND \
          deadline_unix_ms > $3)",
@@ -76,20 +80,24 @@ async fn acquire_lease(
     if live {
         return Ok(None);
     }
-    let fencing: i64 = sqlx::query_scalar(
+    let fencing: Option<i64> = sqlx::query_scalar(
         "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms)
          VALUES ($1, $2, nextval('teloxide_storage_v2_lease_fencing_v1'), $3)
          ON CONFLICT (scope, key) DO UPDATE SET fencing = EXCLUDED.fencing,
-         deadline_unix_ms = EXCLUDED.deadline_unix_ms RETURNING fencing",
+         deadline_unix_ms = EXCLUDED.deadline_unix_ms
+         WHERE teloxide_storage_v2_leases.deadline_unix_ms <= $4
+           AND teloxide_storage_v2_leases.fencing < EXCLUDED.fencing
+         RETURNING fencing",
     )
     .bind(key.scope().as_str())
     .bind(key.key())
     .bind(deadline)
-    .fetch_one(db)
+    .bind(now)
+    .fetch_optional(db)
     .await
     .map_err(backend_err)?;
     // nextval is not reverted by transaction rollback.
-    Ok(Some(Lease::from_parts(key, fencing as u64, local_deadline)))
+    Ok(fencing.map(|fencing| Lease::from_parts(key, fencing as u64, local_deadline)))
 }
 
 impl PostgresKvStorage {
@@ -150,10 +158,12 @@ CREATE TABLE IF NOT EXISTS teloxide_storage_v2_leases (
                 .execute(&mut *migration)
                 .await
                 .map_err(backend_err)?;
-            sqlx::query("CREATE SEQUENCE teloxide_storage_v2_lease_fencing_v1 AS BIGINT")
-                .execute(&mut *migration)
-                .await
-                .map_err(backend_err)?;
+            sqlx::query(
+                "CREATE SEQUENCE teloxide_storage_v2_lease_fencing_v1 AS BIGINT CACHE 1 NO CYCLE",
+            )
+            .execute(&mut *migration)
+            .await
+            .map_err(backend_err)?;
             sqlx::query(
                 "SELECT setval('teloxide_storage_v2_lease_fencing_v1', MAX(fencing), true)
                  FROM teloxide_storage_v2_leases HAVING MAX(fencing) >= 1",

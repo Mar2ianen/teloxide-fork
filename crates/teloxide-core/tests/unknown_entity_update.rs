@@ -120,3 +120,23 @@ fn conflicting_entity_type_fields_are_not_an_archivable_kind() {
     let wire = r#"{"type":"bold","offset":0,"length":1,"type":"future_kind"}"#;
     assert!(serde_json::from_str::<MessageEntity>(wire).is_err());
 }
+
+#[test]
+fn entity_ranges_keep_unsigned_integer_and_required_field_contract() {
+    use teloxide_core::types::MessageEntity;
+
+    let zero =
+        serde_json::from_str::<MessageEntity>(r#"{"type":"bold","offset":0,"length":0}"#).unwrap();
+    assert_eq!((zero.offset, zero.length), (0, 0));
+
+    for fixture in [
+        r#"{"type":"bold","length":1}"#,
+        r#"{"type":"bold","offset":0}"#,
+        r#"{"type":"bold","offset":0,"offset":1,"length":1}"#,
+        r#"{"type":"bold","offset":0,"length":1,"length":2}"#,
+        r#"{"type":"bold","offset":-0,"length":1}"#,
+        r#"{"type":"bold","offset":0,"length":0.0}"#,
+    ] {
+        assert!(serde_json::from_str::<MessageEntity>(fixture).is_err(), "{fixture}");
+    }
+}

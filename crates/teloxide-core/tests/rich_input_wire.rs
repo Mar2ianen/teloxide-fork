@@ -191,7 +191,7 @@ fn tagged_inline_article_preserves_rich_text_sources() {
 
     for source in [r#""html":"<b>Hello</b>""#, r#""markdown":"**Hello**""#] {
         let content = format!(
-            r#""input_message_content":{{"rich_message":{{{source},"is_rtl":false,"skip_entity_detection":true,"future_field":{"x":1}}}}}"#
+            r#""input_message_content":{{"rich_message":{{{source},"is_rtl":false,"skip_entity_detection":true,"future_field":"ignored"}}}}"#
         );
         for wire in [
             format!(r#"{{"type":"article","id":"a","title":"T","description":"D",{content}}}"#),

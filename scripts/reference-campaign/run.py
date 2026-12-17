@@ -192,9 +192,17 @@ def main():
         cmd = [*cargo, "test", "--offline", "--locked", "--manifest-path", str(harness),
                "--features", "tdlib-oracle"]
         run(f"tdlib-primitives-{seed}", [*cmd, "--test", "tdlib_primitives", "--", "--nocapture"], extra)
-        for shape in ["html", "markdown"]:
+        for shape, test in [
+            ("html", "tdlib_renderer_roundtrip_html"),
+            ("markdown", "tdlib_renderer_roundtrip_markdown"),
+            ("inline-boundaries", "tdlib_markdown_generated_inline_boundaries"),
+            ("plain-unicode", "tdlib_renderer_roundtrip_generated_plain_text"),
+            ("private-use", "tdlib_renderer_roundtrip_generated_private_use"),
+            ("blockquote", "tdlib_renderer_roundtrip_blockquotes"),
+            ("html-pre", "tdlib_renderer_roundtrip_html_pre"),
+        ]:
             run(f"tdlib-{shape}-{seed}", [*cmd, "--test", "tdlib_roundtrip",
-                 f"tdlib_renderer_roundtrip_{shape}", "--", "--exact", "--nocapture"], extra)
+                 test, "--", "--exact", "--nocapture"], extra)
 
 
 if __name__ == "__main__":

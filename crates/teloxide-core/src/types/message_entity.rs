@@ -1439,16 +1439,20 @@ mod tests {
 
     #[test]
     fn unknown_entity_kind_falls_back_instead_of_failing() {
-        use serde_json::from_str;
-
+        let entity = serde_json::from_str::<MessageEntity>(
+            r#"{"type":"some_future_kind","offset":0,"length":1}"#,
+        )
+        .unwrap();
         assert_eq!(
+            entity,
             MessageEntity {
-                kind: serde_json::from_str::<MessageEntityKind>(r#"{"type":"unknown"}"#).unwrap(),
+                kind: MessageEntityKind::Unknown(UnknownMessageEntityKind {
+                    tag: "some_future_kind".to_owned(),
+                    extra: serde_json::Map::new(),
+                }),
                 offset: 0,
-                length: 1
+                length: 1,
             },
-            from_str::<MessageEntity>(r#"{"type": "some_future_kind", "offset": 0, "length": 1}"#)
-                .unwrap()
         );
     }
 

@@ -257,3 +257,59 @@ fn tagged_article_rich_text_matches_direct_nullable_and_duplicate_flags() {
         }
     }
 }
+
+#[test]
+fn tagged_inline_rich_text_handles_cached_remote_and_ignored_content() {
+    use teloxide_core::types::InlineQueryResult;
+
+    let caption = r#""input_message_content":{"rich_message":{"html":"<b>Hello</b>"}}"#;
+    for (fields, cached) in [
+        (r#""id":"p","photo_file_id":"file","caption":"caption""#, true),
+        (
+            r#""id":"p","photo_url":"https://example.test/photo","thumbnail_url":"https://example.test/thumbnail""#,
+            false,
+        ),
+    ] {
+        for json in [
+            format!(r#"{{"type":"photo",{fields},{caption}}}"#),
+            format!(r#"{{{caption},{fields},"type":"photo"}}"#),
+        ] {
+            let result: InlineQueryResult = serde_json::from_str(&json).unwrap();
+            assert_eq!(matches!(result, InlineQueryResult::CachedPhoto(_)), cached);
+            assert_eq!(matches!(result, InlineQueryResult::Photo(_)), !cached);
+            let ron = ron::to_string(&result).unwrap();
+            assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), result);
+            let mut cbor = Vec::new();
+            ciborium::into_writer(&result, &mut cbor).unwrap();
+            assert_eq!(
+                ciborium::from_reader::<InlineQueryResult, _>(cbor.as_slice()).unwrap(),
+                result
+            );
+            let encoded = serde_json::to_value(result).unwrap();
+            assert_eq!(encoded["input_message_content"]["rich_message"]["html"], "<b>Hello</b>");
+        }
+    }
+
+    let missing = r#"{"type":"photo","id":"p","photo_file_id":"file"}"#;
+    let InlineQueryResult::CachedPhoto(photo) = serde_json::from_str(missing).unwrap() else {
+        panic!("expected cached photo");
+    };
+    assert!(photo.input_message_content.is_none());
+
+    let game = r#"{"input_message_content":42,"id":"g","game_short_name":"game","type":"game"}"#;
+    assert!(matches!(serde_json::from_str(game), Ok(InlineQueryResult::Game(_))));
+}
+
+#[test]
+fn tagged_inline_decode_restores_direct_rich_mode_on_error() {
+    use teloxide_core::types::InlineQueryResult;
+    let rejected = r#"{"type":"photo","id":"p","photo_file_id":"file","input_message_content":{"rich_message":{"html":"Hello","markdown":"Hello"}}}"#;
+    assert!(serde_json::from_str::<InlineQueryResult>(rejected).is_err());
+    let ordinary_wire = rich_with_map("-0.0");
+    let rich = decode_rich(&ordinary_wire).unwrap();
+    let encoded = serde_json::to_value(rich).unwrap();
+    assert_eq!(
+        encoded["blocks"][0]["location"]["latitude"].as_f64().unwrap().to_bits(),
+        (-0.0f64).to_bits()
+    );
+}

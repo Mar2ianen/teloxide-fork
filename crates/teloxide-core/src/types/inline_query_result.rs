@@ -16,7 +16,7 @@ use crate::types::{
 /// This object represents one result of an inline query.
 ///
 /// [The official docs](https://core.telegram.org/bots/api#inlinequeryresult).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, From)]
+#[derive(Clone, Debug, PartialEq, Serialize, From)]
 #[serde(tag = "type")]
 #[serde(rename_all = "snake_case")]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
@@ -52,6 +52,32 @@ pub enum InlineQueryResult {
     Venue(InlineQueryResultVenue),
     Video(InlineQueryResultVideo),
     Voice(InlineQueryResultVoice),
+}
+
+std::thread_local! {
+    static BUFFERED_INLINE_RESULT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+pub(super) fn is_buffered_inline_result() -> bool {
+    BUFFERED_INLINE_RESULT.get()
+}
+
+impl<'de> Deserialize<'de> for InlineQueryResult {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        // The raw variant decoder buffers each tagged result before reading
+        // its fields. Scope this distinction to synchronous Serde replay.
+        BUFFERED_INLINE_RESULT.with(|context| {
+            struct Restore<'a>(&'a std::cell::Cell<bool>, bool);
+            impl Drop for Restore<'_> {
+                fn drop(&mut self) {
+                    self.0.set(self.1);
+                }
+            }
+
+            let _restore = Restore(context, context.replace(true));
+            raw::InlineQueryResult::deserialize(deserializer).map(Into::into)
+        })
+    }
 }
 
 impl InlineQueryResult {
@@ -136,21 +162,6 @@ impl InputFileLike for InlineQueryResult {
 mod raw {
     use super::*;
 
-    #[derive(Deserialize)]
-    #[serde(remote = "InlineQueryResultArticle")]
-    struct BufferedArticle {
-        id: String,
-        title: String,
-        #[serde(deserialize_with = "InputMessageContent::deserialize_tagged_article")]
-        input_message_content: InputMessageContent,
-        reply_markup: Option<crate::types::InlineKeyboardMarkup>,
-        url: Option<reqwest::Url>,
-        description: Option<String>,
-        thumbnail_url: Option<reqwest::Url>,
-        thumbnail_width: Option<u32>,
-        thumbnail_height: Option<u32>,
-    }
-
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
@@ -227,9 +238,7 @@ mod raw {
         CachedSticker(InlineQueryResultCachedSticker),
 
         // Types which have only a non-cached variant must be listed here
-        Article(
-            #[serde(deserialize_with = "BufferedArticle::deserialize")] InlineQueryResultArticle,
-        ),
+        Article(InlineQueryResultArticle),
         Contact(InlineQueryResultContact),
         Game(InlineQueryResultGame),
         Location(InlineQueryResultLocation),

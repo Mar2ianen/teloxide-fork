@@ -1,0 +1,34 @@
+{
+  "update_id": 3,
+  "message": {
+    "message_id": 93,
+    "date": 1760000000,
+    "chat": {
+      "id": 42,
+      "type": "private"
+    },
+    "from": {
+      "id": 8,
+      "is_bot": false,
+      "first_name": "Fixture user"
+    },
+    "text": "not a command",
+    "reply_to_message": {
+      "message_id": 92,
+      "date": 1759999999,
+      "chat": {
+        "id": 42,
+        "type": "private"
+      },
+      "pinned_message": {
+        "message_id": 91,
+        "date": 1760000000,
+        "chat": {
+          "id": 42,
+          "type": "private"
+        },
+        "text": "pinned leaf"
+      }
+    }
+  }
+}

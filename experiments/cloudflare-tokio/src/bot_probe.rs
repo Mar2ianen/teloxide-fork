@@ -128,6 +128,11 @@ impl UpdateListener for FixtureListener {
     }
 }
 
+use teloxide::types as fixture_types;
+
+#[path = "../../../crates/teloxide-core/tests/fixtures/mixed_message_lifecycle.rs"]
+mod mixed_message_fixture;
+
 // Fixed, ordinary three-message chain. This is a lifecycle smoke
 // test, not a stack measurement or a portable depth-limit assertion.
 fn reply_chain_lifecycle(update: &Update) -> bool {
@@ -161,7 +166,7 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
         return Response::error("Fixture body too large", 413);
     }
     let cancel = req.headers().get("x-fixture-dispatch-cancel")?;
-    let check_replies = req.headers().get("x-fixture-reply-chain")?.as_deref() == Some("1");
+    let check_replies = req.headers().get("x-fixture-reply-chain")?;
     let mut body = Vec::new();
     let mut stream = req.stream()?;
     while let Some(chunk) = stream.next().await {
@@ -183,10 +188,19 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
         _ => return Response::error("Invalid fixture updates", 400),
     };
 
-    if check_replies
+    if check_replies.as_deref() == Some("1")
         && !updates.iter().find(|update| update.id.0 == 1).is_some_and(reply_chain_lifecycle)
     {
         return Response::error("Fixture reply chain changed during lifecycle", 500);
+    }
+
+    if check_replies.as_deref() == Some("2")
+        && !updates
+            .iter()
+            .find(|update| update.id.0 == 3)
+            .is_some_and(mixed_message_fixture::mixed_message_lifecycle)
+    {
+        return Response::error("Fixture reply/pin chain changed during lifecycle", 500);
     }
 
     let bot = Bot::new("fixture").set_api_url("https://telorite-probe.invalid".parse()?);

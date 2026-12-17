@@ -38,14 +38,18 @@ def patch_manifest(path: Path) -> int:
         if not (local / "Cargo.toml").exists():
             raise RuntimeError(f"missing local dependency: {local}")
 
-        # Keep requested features/default-features. Only replace Git source
-        # selection with an explicit local path.
+        # Keep requested features/default-features. Keep the dependency key, preserving the consumer's Rust import.
+        # Use the actual local Cargo package name, which can differ.
         body = re.sub(
-            r"\b(?:git|rev|branch|tag)\s*=\s*\"[^\"]*\"\s*,?\s*",
+            r"\b(?:git|rev|branch|tag|package)\s*=\s*\"[^\"]*\"\s*,?\s*",
             "",
             body,
         ).strip().strip(",").strip()
+        manifest = tomllib.loads((local / "Cargo.toml").read_text())
+        package = manifest["package"]["name"]
         source_field = f'path = "{local.as_posix()}"'
+        if package != name:
+            source_field += f', package = "{package}"'
         new_body = f"{source_field}, {body}" if body else source_field
         count += 1
         return f'{match["indent"]}{name} = {{ {new_body} }}{match["suffix"]}'

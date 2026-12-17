@@ -1143,7 +1143,7 @@ checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 [[package]]
 name = "telorite-dptree"
 version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=c53dc956824b75ae238af76ad14cd650ddd17f32#c53dc956824b75ae238af76ad14cd650ddd17f32"
+source = "git+https://github.com/Telorite/dptree.git?rev=37f7d9cd29e0efdc695c23698df2cd3ed1094f8c#37f7d9cd29e0efdc695c23698df2cd3ed1094f8c"
 
 [[package]]
 name = "dunce"

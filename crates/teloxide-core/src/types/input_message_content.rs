@@ -111,6 +111,60 @@ fn media_from_inline_value(
     })
 }
 
+fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types::InputRichBlock>> {
+    use crate::types::{
+        InputRichBlock, InputRichBlockAnchor, InputRichBlockDivider, InputRichBlockFooter,
+        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPreformatted,
+        InputRichBlockSectionHeading, RichText,
+    };
+
+    // The first buffered block lane is deliberately limited to flat blocks
+    // whose text is a plain scalar and whose numeric leaves are typed integers.
+    // In particular, do not replay coordinate numbers or recursive objects.
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum Block {
+        Paragraph { text: String },
+        Footer { text: String },
+        Heading { text: String, size: u8 },
+        Pre { text: String, language: Option<String> },
+        Anchor { name: String },
+        Divider {},
+        MathematicalExpression { expression: String },
+    }
+
+    serde_json::from_value::<Vec<Block>>(value).map(|blocks| {
+        blocks
+            .into_iter()
+            .map(|block| match block {
+                Block::Paragraph { text } => InputRichBlock::Paragraph(InputRichBlockParagraph {
+                    text: RichText::Text(text),
+                }),
+                Block::Footer { text } => {
+                    InputRichBlock::Footer(InputRichBlockFooter { text: RichText::Text(text) })
+                }
+                Block::Heading { text, size } => {
+                    InputRichBlock::Heading(InputRichBlockSectionHeading {
+                        text: RichText::Text(text),
+                        size,
+                    })
+                }
+                Block::Pre { text, language } => InputRichBlock::Pre(InputRichBlockPreformatted {
+                    text: RichText::Text(text),
+                    language,
+                }),
+                Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),
+                Block::Divider {} => InputRichBlock::Divider(InputRichBlockDivider::default()),
+                Block::MathematicalExpression { expression } => {
+                    InputRichBlock::MathematicalExpression(InputRichBlockMathematicalExpression {
+                        expression,
+                    })
+                }
+            })
+            .collect()
+    })
+}
+
 impl<'de> Deserialize<'de> for InputMessageContent {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -136,7 +190,7 @@ impl InputMessageContent {
             markdown: Option<String>,
             is_rtl: Option<bool>,
             skip_entity_detection: Option<bool>,
-            blocks: Option<de::IgnoredAny>,
+            blocks: Option<super::unique_json_value::UniqueBinaryJsonValue>,
             media: Option<super::unique_json_value::UniqueBinaryJsonValue>,
         }
 
@@ -218,17 +272,15 @@ impl InputMessageContent {
                     RichInput::Raw(raw) => InputRichMessage::from_wire(raw.get()),
                     RichInput::Binary(value) => InputRichMessage::from_buffered_value(value),
                     RichInput::Text(source) => {
-                        if source.blocks.is_some() {
-                            return Err(de::Error::custom(
-                                "tagged inline rich content supports HTML or Markdown only",
-                            ));
-                        }
-                        let mut message = match (source.html, source.markdown) {
-                            (Some(html), None) => InputRichMessage::html(html),
-                            (None, Some(markdown)) => InputRichMessage::markdown(markdown),
+                        let mut message = match (source.blocks, source.html, source.markdown) {
+                            (Some(blocks), None, None) => InputRichMessage::blocks(
+                                blocks_from_inline_value(blocks.0).map_err(de::Error::custom)?,
+                            ),
+                            (None, Some(html), None) => InputRichMessage::html(html),
+                            (None, None, Some(markdown)) => InputRichMessage::markdown(markdown),
                             _ => {
                                 return Err(de::Error::custom(
-                                    "expected exactly one of html or markdown",
+                                    "expected exactly one of blocks, html, or markdown",
                                 ))
                             }
                         };

@@ -672,3 +672,42 @@ fn tagged_inline_rich_media_blocks_match_direct_wire_across_formats() {
         }
     }
 }
+
+#[test]
+fn tagged_inline_rich_buttons_clock_and_user_keep_typed_fields() {
+    use serde_json::json;
+    use teloxide_core::types::InlineQueryResult;
+    let wire = json!({"rich_message":{"blocks":[
+        {"type":"buttons","align":"left","buttons":[
+            {"text":[{"type":"date_time","text":"epoch","unix_time":-1,"date_time_format":"t"}],
+             "callback_data":"open","style":"primary"},
+            {"text":{"type":"text_mention","text":"Example","user":{
+                "id":123,"is_bot":false,"first_name":"Example"
+            }},"copy_text":{"text":"sample"}}
+        ]},
+        {"type":"paragraph","text":{"type":"button","button":{
+            "text":{"type":"bold","text":"Details"},"url":"https://example.com/"
+        }}}
+    ]}});
+    let direct = serde_json::from_str::<InputMessageContent>(&wire.to_string()).unwrap();
+    let outer = json!({"type":"article","id":"a","input_message_content":wire,"title":"T"});
+    let result = serde_json::from_str::<InlineQueryResult>(&outer.to_string()).unwrap();
+    let InlineQueryResult::Article(article) = &result else { panic!("expected article") };
+    assert_eq!(article.input_message_content, direct);
+    assert_eq!(
+        ron::from_str::<InlineQueryResult>(&ron::to_string(&result).unwrap()).unwrap(),
+        result
+    );
+    let mut cb = Vec::new();
+    ciborium::into_writer(&result, &mut cb).unwrap();
+    assert_eq!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(), result);
+
+    let json = outer.to_string();
+    for invalid in [
+        json.replace(r#""unix_time":-1"#, r#""unix_time":-1.5"#),
+        json.replace(r#""id":123"#, r#""id":-123"#),
+        json.replace(r#""type":"bold""#, r#""type":"future_text""#),
+    ] {
+        assert!(serde_json::from_str::<InlineQueryResult>(&invalid).is_err());
+    }
+}

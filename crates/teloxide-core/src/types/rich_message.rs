@@ -301,12 +301,17 @@ where
     S: Serializer,
     T: Serialize,
 {
-    let mut object = serde_json::to_value(value).map_err(serde::ser::Error::custom)?;
-    let map = object
-        .as_object_mut()
-        .ok_or_else(|| serde::ser::Error::custom("rich-text object must serialize to an object"))?;
-    map.insert("type".to_owned(), Value::String(type_name.to_owned()));
-    object.serialize(serializer)
+    // Keep typed numerics native for RON/CBOR instead of passing them
+    // through serde_json::Number's arbitrary-precision serialization.
+    #[derive(Serialize)]
+    struct Tagged<'a, T> {
+        #[serde(rename = "type")]
+        type_name: &'static str,
+        #[serde(flatten)]
+        payload: &'a T,
+    }
+
+    Tagged { type_name, payload: value }.serialize(serializer)
 }
 
 impl Serialize for RichTextObject {

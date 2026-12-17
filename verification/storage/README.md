@@ -33,7 +33,18 @@ rustc --edition 2021 --crate-type lib verification/storage/source_link.rs \
 ```
 
 This checks linkage, not extraction or refinement. The older #627 proof
-unfolded an extracted indexed loop; the current predicate uses an iterator
-and early return, so its extracted model and obligations must be regenerated
-and verified before claiming that proof applies. This does not change the
-existing oracle or Formal job.
+unfolded a different extracted function shape and depends on declared
+standard-library semantics. Do not reuse its obligation status for this
+predicate. The existing oracle and required Formal job remain unchanged.
+
+The diagnostic extraction job targets `source_link.rs::model_scope_bytes_valid`
+and follows the exact production byte predicate used by `Scope::new`.
+The claim excludes the Rust string-to-UTF-8 slice wrapper. The standalone
+harness can check compatibility with the earlier Rust predicate (including
+the UTF-8 wrapper) without requiring the Lean toolchain:
+
+```sh
+rustc --edition 2021 --test verification/storage/source_link.rs \
+  -o "${TMPDIR:-/tmp}/teloxide-scope-source-link-tests"
+"${TMPDIR:-/tmp}/teloxide-scope-source-link-tests"
+```

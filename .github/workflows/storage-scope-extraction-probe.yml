@@ -1,0 +1,76 @@
+name: Storage scope extraction probe
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [next]
+    paths:
+      - ".github/workflows/storage-scope-extraction-probe.yml"
+      - "verification/storage-extraction/**"
+      - "verification/storage/source_link.rs"
+      - "crates/teloxide-storage/src/scope_validity.rs"
+      - "crates/teloxide-core/lean/lean-toolchain"
+      - "crates/teloxide-core/lean/lakefile.toml"
+      - "crates/teloxide-core/lean/lake-manifest.json"
+
+permissions:
+  contents: read
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  extract-current-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Build the exact pinned extraction tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
+          echo "LEAN_RUST_TOOL_DIR=$tool_dir" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+      - name: Extract current production source and check its Lean obligation
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
+            export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
+            cd verification/storage-extraction
+            export ELAN_TOOLCHAIN="$(cat lean/lean-toolchain)"
+            elan toolchain install "$ELAN_TOOLCHAIN"
+            lean --version
+            for cmd in charon aeneas lake cargo rustc; do
+              command -v "$cmd" >/dev/null || { echo "missing tool in devshell: $cmd" >&2; exit 1; }
+            done
+            rustc --version
+            cargo lean-rust extract
+            # Register this proof only in the diagnostic lane that extracts its model.
+            install -m 0644 ScopeRefines.lean lean/Proofs/StorageScopeRefines.lean
+            cargo lean-rust check
+            # This diagnostic job must not succeed on a merely generated or
+            # unfinished obligation. It introduces no new allowed axioms.
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+          '
+      - name: Keep the generated scope model for proof review
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storage-scope-extraction
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            crates/teloxide-core/lean/LeanRustGen/**/teloxide_storage_verification*
+            crates/teloxide-core/lean/LeanRustGen/**/teloxide_storage_verification/**
+            verification/storage-extraction/lean-rust.lock

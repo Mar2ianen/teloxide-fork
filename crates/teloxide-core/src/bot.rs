@@ -1,15 +1,37 @@
-use std::{future::Future, sync::Arc};
+use std::{any::Any, future::Future, sync::Arc};
 
 use reqwest::Client;
 use serde::{de::DeserializeOwned, Serialize};
 
 use crate::{
     net,
-    requests::{MultipartPayload, Payload, ResponseResult},
+    requests::{
+        MultipartPayload, Payload, RequestFieldPath, RequestValidationError, ResponseResult,
+    },
     serde_multipart,
-    types::with_strict_message_entities,
+    types::{with_strict_message_entities, InputFileLike},
     RequestError,
 };
+
+fn validate_json_transport(payload: &dyn Any) -> Result<(), RequestValidationError> {
+    // The text edit uses JSON, unlike the media edit. Do not silently serialize
+    // a local upload as an attachment reference without an accompanying part.
+    let Some(rich) = payload
+        .downcast_ref::<crate::payloads::EditEphemeralMessageText>()
+        .and_then(|edit| edit.rich_message.as_ref())
+    else {
+        return Ok(());
+    };
+
+    let mut needs_attachment = false;
+    rich.copy_into(true, &mut |_| needs_attachment = true);
+    if needs_attachment {
+        return Err(RequestValidationError::DirectUploadNotAllowed {
+            path: RequestFieldPath::field("rich_message"),
+        });
+    }
+    Ok(())
+}
 
 mod api;
 mod download;
@@ -251,7 +273,7 @@ impl Bot {
         payload: &P,
     ) -> impl Future<Output = ResponseResult<P::Output>> + 'static
     where
-        P: Payload + Serialize,
+        P: Payload + Serialize + 'static,
         P::Output: DeserializeOwned + 'static,
     {
         let client = self.client.clone();
@@ -259,7 +281,7 @@ impl Bot {
         let api_url = Arc::clone(&self.api_url);
 
         let timeout_hint = payload.timeout_hint();
-        let params = match payload.validate() {
+        let params = match payload.validate().and_then(|()| validate_json_transport(payload)) {
             Ok(()) => {
                 stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
                     with_strict_message_entities(|| serde_json::to_vec(payload))

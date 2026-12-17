@@ -421,7 +421,12 @@ pub(crate) fn with_strict_message_entities<T>(f: impl FnOnce() -> T) -> T {
 #[serde_with::skip_serializing_none]
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", tag = "type")]
-enum MessageEntityKindWire {
+enum MessageEntityKindWire<
+    Label = String,
+    Link = reqwest::Url,
+    UserPayload = User,
+    Emoji = CustomEmojiId,
+> {
     Mention,
     Hashtag,
     Cashtag,
@@ -439,12 +444,15 @@ enum MessageEntityKindWire {
     Strikethrough,
     Spoiler,
     Code,
-    Pre { language: Option<String> },
-    TextLink { url: reqwest::Url },
-    TextMention { user: User },
-    CustomEmoji { custom_emoji_id: CustomEmojiId },
-    DateTime { unix_time: Option<i64>, date_time_format: Option<String> },
+    Pre { language: Option<Label> },
+    TextLink { url: Link },
+    TextMention { user: UserPayload },
+    CustomEmoji { custom_emoji_id: Emoji },
+    DateTime { unix_time: Option<i64>, date_time_format: Option<Label> },
 }
+
+type BorrowedEntityWire<'a> =
+    MessageEntityKindWire<&'a str, &'a reqwest::Url, &'a User, &'a CustomEmojiId>;
 
 impl MessageEntityKind {
     fn from_wire(wire: MessageEntityKindWire) -> Self {
@@ -478,7 +486,7 @@ impl MessageEntityKind {
         }
     }
 
-    fn to_wire(&self) -> MessageEntityKindWire {
+    fn to_wire(&self) -> BorrowedEntityWire<'_> {
         match self {
             MessageEntityKind::Mention => MessageEntityKindWire::Mention,
             MessageEntityKind::Hashtag => MessageEntityKindWire::Hashtag,
@@ -498,21 +506,17 @@ impl MessageEntityKind {
             MessageEntityKind::Spoiler => MessageEntityKindWire::Spoiler,
             MessageEntityKind::Code => MessageEntityKindWire::Code,
             MessageEntityKind::Pre { language } => {
-                MessageEntityKindWire::Pre { language: language.clone() }
+                MessageEntityKindWire::Pre { language: language.as_deref() }
             }
-            MessageEntityKind::TextLink { url } => {
-                MessageEntityKindWire::TextLink { url: url.clone() }
-            }
-            MessageEntityKind::TextMention { user } => {
-                MessageEntityKindWire::TextMention { user: user.clone() }
-            }
+            MessageEntityKind::TextLink { url } => MessageEntityKindWire::TextLink { url },
+            MessageEntityKind::TextMention { user } => MessageEntityKindWire::TextMention { user },
             MessageEntityKind::CustomEmoji { custom_emoji_id } => {
-                MessageEntityKindWire::CustomEmoji { custom_emoji_id: custom_emoji_id.clone() }
+                MessageEntityKindWire::CustomEmoji { custom_emoji_id }
             }
             MessageEntityKind::DateTime { unix_time, date_time_format } => {
                 MessageEntityKindWire::DateTime {
                     unix_time: *unix_time,
-                    date_time_format: date_time_format.clone(),
+                    date_time_format: date_time_format.as_deref(),
                 }
             }
             MessageEntityKind::Unknown(_) => unreachable!("known entities only"),

@@ -4,7 +4,10 @@ use super::fixture_types;
 pub(super) fn rich_inline_round_trip() -> bool {
     let source = serde_json::json!({
         "blocks": [
-            {"type": "paragraph", "text": "Workerd fixture"},
+            {"type": "paragraph", "text": ["Workerd fixture ", {
+                "type": "url", "url": "https://example.com/",
+                "text": {"type": "marked", "text": "link"}
+            }]},
             {"type": "heading", "text": "Checked size", "size": 2},
             {"type": "blockquote", "blocks": [
                 {"type": "paragraph", "text": [{"type": "bold", "text": "Quoted"}]}

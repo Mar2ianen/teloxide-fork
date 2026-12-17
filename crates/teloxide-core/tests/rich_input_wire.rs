@@ -592,3 +592,52 @@ fn tagged_inline_rich_list_and_table_keep_typed_values_across_formats() {
         assert!(serde_json::from_str::<InlineQueryResult>(&invalid).is_err());
     }
 }
+
+#[test]
+fn tagged_inline_rich_preserves_string_only_text_forms_across_formats() {
+    use serde_json::json;
+    use teloxide_core::types::InlineQueryResult;
+    let mut text = vec![
+        json!({"type": "custom_emoji", "custom_emoji_id": "42", "alternative_text": "🌻"}),
+        json!({"type": "mathematical_expression", "expression": "x^2"}),
+        json!({"type": "anchor", "name": "start"}),
+    ];
+    for kind in ["subscript", "superscript", "marked", "code"] {
+        text.push(json!({"type": kind, "text": ["a", {"type": "italic", "text": "b"}]}));
+    }
+    for (kind, field, value) in [
+        ("url", "url", "https://example.com/"),
+        ("email_address", "email_address", "test@example.com"),
+        ("phone_number", "phone_number", "+123456789"),
+        ("bank_card_number", "bank_card_number", "example"),
+        ("ton_address", "address", "example"),
+        ("mention", "username", "example"),
+        ("hashtag", "hashtag", "example"),
+        ("cashtag", "cashtag", "EXAMPLE"),
+        ("bot_command", "bot_command", "start"),
+        ("anchor_link", "anchor_name", "start"),
+        ("reference", "name", "ref"),
+        ("reference_link", "reference_name", "ref"),
+    ] {
+        text.push(
+            json!({"type": kind, "text": {"type": "marked", "text": "example"}, (field): value}),
+        );
+    }
+    let wire = json!({"rich_message":{"blocks":[{"type":"paragraph","text":text}]}});
+    let direct = serde_json::from_str::<InputMessageContent>(&wire.to_string()).unwrap();
+    let outer = json!({"type":"article","id":"a","input_message_content":wire,"title":"T"});
+    let result = serde_json::from_str::<InlineQueryResult>(&outer.to_string()).unwrap();
+    let InlineQueryResult::Article(article) = &result else { panic!("expected article") };
+    assert_eq!(article.input_message_content, direct);
+    assert_eq!(serde_json::to_value(&result).unwrap(), outer);
+    assert_eq!(
+        ron::from_str::<InlineQueryResult>(&ron::to_string(&result).unwrap()).unwrap(),
+        result
+    );
+    let mut cb = Vec::new();
+    ciborium::into_writer(&result, &mut cb).unwrap();
+    assert_eq!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(), result);
+
+    let invalid = outer.to_string().replace(r#""custom_emoji_id":"42""#, r#""custom_emoji_id":42"#);
+    assert!(serde_json::from_str::<InlineQueryResult>(&invalid).is_err());
+}

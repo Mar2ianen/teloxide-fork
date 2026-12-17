@@ -1,11 +1,11 @@
 # Storage scope oracle
 
-This executable Lean specification tests the public Rust `Scope::new`
-admission rule. It compares UTF-8 bytes against the ASCII namespace grammar
-independently of the Rust implementation. It covers the 128-byte boundary,
-punctuation and ASCII sweeps, Unicode, exhaustive short inputs, and 2,000
-deterministically generated cases. It does **not** prove refinement, cover
-`ScopedKey`, or replace the existing Formal gate.
+This executable Lean specification tests two public Rust admission rules:
+`Scope::new` over the ASCII namespace grammar and `ScopedKey::new` over Unicode
+scalar values. It compares UTF-8 bytes for scopes and independently computes
+UTF-8 widths for keys. The tests cover the 128-byte scope and 512-byte key
+boundaries, mixed Unicode, C0 and C1 control code points, and deterministic
+cases. This oracle supplies executable evidence, not a refinement proof.
 
 With the pinned Lean/Lake 4.35.0 on PATH (for example via elan), from the
 repository root:
@@ -17,7 +17,7 @@ TELOXIDE_STORAGE_LEAN_ORACLE="$PWD/verification/storage/oracle/.lake/build/bin/s
 ```
 
 CI builds the oracle with the existing Formal job’s pinned toolchain. The oracle
-needs no third-party Lean packages. The Rust test checks that the
+needs no third-party Lean packages. The Rust tests check that the
 oracle exits successfully and returns one well-formed Boolean verdict per
 input in order; an absent oracle is a failure when the test is selected.
 
@@ -35,11 +35,12 @@ rustc --edition 2021 --crate-type lib verification/storage/source_link.rs \
 This checks linkage, not extraction or refinement. The older #627 proof
 unfolded a different extracted function shape and depends on declared
 standard-library semantics. Do not reuse its obligation status for this
-predicate. The existing oracle and required Formal job remain unchanged.
+predicate. The executable oracle and extraction proof are separate lanes.
 
 The diagnostic extraction job targets `source_link.rs::model_scope_bytes_valid`
 and follows the exact production byte predicate used by `Scope::new`.
-The claim excludes the Rust string-to-UTF-8 slice wrapper. The standalone
+The Lean refinement proof landed in [#874](https://github.com/Mar2ianen/teloxide-fork/pull/874).
+It does not cover the Rust string-to-UTF-8 slice wrapper or `ScopedKey`. The standalone
 harness can check compatibility with the earlier Rust predicate (including
 the UTF-8 wrapper) without requiring the Lean toolchain:
 

@@ -16,7 +16,7 @@ release checklist. The entries below cover verified slices, not entire PRs.
 | Outbound scheduler | Regression coverage preserves in-flight debits when limits are rebuilt. | [Regression](https://github.com/Mar2ianen/teloxide-fork/commit/497cc585) |
 | Storage V2 | SQLite, PostgreSQL and Turso fencing preserve monotonic tokens across rollback. The upstream Turso upgrade retains the 0.8.4 fixture. | [SQLite/PostgreSQL #848](https://github.com/Mar2ianen/teloxide-fork/pull/848), [Turso #849](https://github.com/Mar2ianen/teloxide-fork/pull/849), [upgrade #850](https://github.com/Mar2ianen/teloxide-fork/pull/850) |
 | Legacy dialogue | PostgreSQL and Redis distinguish decoding failures from other reads. This is classification, not a new conditional recovery mechanism. | [Classification](https://github.com/Mar2ianen/teloxide-fork/commit/a2e3bc7f) |
-| Formal | The independent Lean oracle checks Rust `Scope::new` over the documented test domain. The standalone extraction entry point shares the production predicate; neither is a refinement proof or a `ScopedKey` oracle. | [Oracle boundary](../../verification/storage/README.md) · [#859](https://github.com/Mar2ianen/teloxide-fork/pull/859) |
+| Formal | Lean proves refinement of the extracted Scope byte predicate. The executable oracle checks both constructors and does not prove ScopedKey refinement. | [Oracle](../../verification/storage/README.md) · [#874](https://github.com/Mar2ianen/teloxide-fork/pull/874) |
 | Multipart uploads | File-open failures return local I/O errors before dispatch; errors after streaming starts are unchanged. | [#858](https://github.com/Mar2ianen/teloxide-fork/pull/858) |
 | OAuth rotation | A storage error while revoking superseded access stops minting the replacement pair. | [#857](https://github.com/Mar2ianen/teloxide-fork/pull/857) |
 | Unknown message entities | Archives preserve the tag, extension fields, and UTF-16 range; typed JSON and multipart requests reject unrecognized entities before transport. | [#860](https://github.com/Mar2ianen/teloxide-fork/pull/860) |
@@ -41,10 +41,8 @@ release checklist. The entries below cover verified slices, not entire PRs.
   [#734](https://github.com/Mar2ianen/teloxide-fork/pull/734): the native and Workerd
   fixtures do not establish a shared limit covering decode, clone, serialization
   and destruction of all recursive message variants.
-- [#627](https://github.com/Mar2ianen/teloxide-fork/pull/627) and
-  [#865](https://github.com/Mar2ianen/teloxide-fork/pull/865): keep the landed
-  executable oracle distinct from a refinement proof. #865 targets the
-  production byte predicate only, not the string wrapper or ScopedKey.
+- [#627](https://github.com/Mar2ianen/teloxide-fork/pull/627):
+  #874 does not prove refinement of the string wrapper or ScopedKey.
 - [#818](https://github.com/Mar2ianen/teloxide-fork/pull/818) is intended for the
   0.21.1 line, outside the 0.21 audit.
 

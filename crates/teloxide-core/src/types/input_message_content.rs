@@ -115,9 +115,10 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
     use crate::types::{
         InputRichBlock, InputRichBlockAnchor, InputRichBlockBlockQuotation, InputRichBlockCollage,
         InputRichBlockDetails, InputRichBlockDivider, InputRichBlockExpandableBlockQuotation,
-        InputRichBlockFooter, InputRichBlockMathematicalExpression, InputRichBlockParagraph,
-        InputRichBlockPreformatted, InputRichBlockPullQuotation, InputRichBlockSectionHeading,
-        InputRichBlockSlideshow, RichBlockCaption, RichText,
+        InputRichBlockFooter, InputRichBlockList, InputRichBlockListItem,
+        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPreformatted,
+        InputRichBlockPullQuotation, InputRichBlockSectionHeading, InputRichBlockSlideshow,
+        InputRichBlockTable, RichBlockCaption, RichBlockTableCell, RichText,
     };
 
     // Only recursive text styles with no numeric leaves enter this replay
@@ -163,21 +164,97 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
     }
 
     #[derive(Deserialize)]
+    struct ListItem {
+        blocks: Vec<Block>,
+        has_checkbox: Option<bool>,
+        is_checked: Option<bool>,
+        value: Option<i64>,
+        #[serde(rename = "type")]
+        type_field: Option<String>,
+    }
+
+    #[derive(Deserialize)]
+    struct TableCell {
+        text: Option<StyledText>,
+        is_header: Option<bool>,
+        colspan: Option<u32>,
+        rowspan: Option<u32>,
+        align: String,
+        valign: String,
+    }
+
+    impl From<TableCell> for RichBlockTableCell {
+        fn from(cell: TableCell) -> Self {
+            Self {
+                text: cell.text.map(|text| text.0),
+                is_header: cell.is_header,
+                colspan: cell.colspan,
+                rowspan: cell.rowspan,
+                align: cell.align,
+                valign: cell.valign,
+            }
+        }
+    }
+
+    #[derive(Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
     enum Block {
-        Paragraph { text: StyledText },
-        Footer { text: StyledText },
-        Heading { text: StyledText, size: u8 },
-        Pre { text: StyledText, language: Option<String> },
-        Blockquote { blocks: Vec<Block>, credit: Option<StyledText> },
-        ExpandableBlockquote { blocks: Vec<Block>, credit: Option<StyledText> },
-        Pullquote { text: StyledText, credit: Option<StyledText> },
-        Details { summary: StyledText, blocks: Vec<Block>, is_open: Option<bool> },
-        Collage { blocks: Vec<Block>, caption: Option<Caption> },
-        Slideshow { blocks: Vec<Block>, caption: Option<Caption> },
-        Anchor { name: String },
+        Paragraph {
+            text: StyledText,
+        },
+        Footer {
+            text: StyledText,
+        },
+        Heading {
+            text: StyledText,
+            size: u8,
+        },
+        Pre {
+            text: StyledText,
+            language: Option<String>,
+        },
+        Blockquote {
+            blocks: Vec<Block>,
+            credit: Option<StyledText>,
+        },
+        ExpandableBlockquote {
+            blocks: Vec<Block>,
+            credit: Option<StyledText>,
+        },
+        Pullquote {
+            text: StyledText,
+            credit: Option<StyledText>,
+        },
+        Details {
+            summary: StyledText,
+            blocks: Vec<Block>,
+            is_open: Option<bool>,
+        },
+        Collage {
+            blocks: Vec<Block>,
+            caption: Option<Caption>,
+        },
+        Slideshow {
+            blocks: Vec<Block>,
+            caption: Option<Caption>,
+        },
+        List {
+            items: Vec<ListItem>,
+        },
+        Table {
+            cells: Vec<Vec<TableCell>>,
+            is_bordered: Option<bool>,
+            is_striped: Option<bool>,
+            is_compact: Option<bool>,
+            caption: Option<StyledText>,
+        },
+        Anchor {
+            name: String,
+        },
         Divider {},
-        MathematicalExpression { expression: String },
+        MathematicalExpression {
+            expression: String,
+        },
     }
 
     fn into_public(block: Block) -> InputRichBlock {
@@ -225,6 +302,30 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
                 InputRichBlock::Slideshow(InputRichBlockSlideshow {
                     blocks: blocks.into_iter().map(into_public).collect(),
                     caption: caption.map(Into::into),
+                })
+            }
+            Block::List { items } => InputRichBlock::List(InputRichBlockList {
+                items: items
+                    .into_iter()
+                    .map(|item| InputRichBlockListItem {
+                        blocks: item.blocks.into_iter().map(into_public).collect(),
+                        has_checkbox: item.has_checkbox,
+                        is_checked: item.is_checked,
+                        value: item.value,
+                        type_field: item.type_field,
+                    })
+                    .collect(),
+            }),
+            Block::Table { cells, is_bordered, is_striped, is_compact, caption } => {
+                InputRichBlock::Table(InputRichBlockTable {
+                    cells: cells
+                        .into_iter()
+                        .map(|row| row.into_iter().map(Into::into).collect())
+                        .collect(),
+                    is_bordered,
+                    is_striped,
+                    is_compact,
+                    caption: caption.map(|text| text.0),
                 })
             }
             Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),

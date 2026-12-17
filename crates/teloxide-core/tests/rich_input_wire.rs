@@ -561,3 +561,34 @@ fn tagged_inline_rich_gallery_preserves_supported_children_and_caption() {
         }
     }
 }
+
+#[test]
+fn tagged_inline_rich_list_and_table_keep_typed_values_across_formats() {
+    use teloxide_core::types::InlineQueryResult;
+    let wire = r#"{"rich_message":{"blocks":[{"items":[{"blocks":[{"type":"paragraph","text":"Item"}],"has_checkbox":true,"is_checked":false,"value":-2,"type":"square"},{"blocks":[{"type":"table","cells":[[{"text":{"type":"bold","text":"Header"},"is_header":true,"colspan":2,"align":"left","valign":"top"},{"text":null,"rowspan":1,"align":"right","valign":"bottom"}]],"is_bordered":true,"is_striped":false,"caption":["A ","table"]}]}],"type":"list"}]}}"#;
+    let direct = serde_json::from_str::<InputMessageContent>(wire).unwrap();
+    let outer =
+        format!(r#"{{"id":"a","input_message_content":{wire},"title":"T","type":"article"}}"#);
+    let result = serde_json::from_str::<InlineQueryResult>(&outer).unwrap();
+    let InlineQueryResult::Article(article) = &result else { panic!("expected article") };
+    assert_eq!(article.input_message_content, direct);
+    assert_eq!(
+        serde_json::from_str::<InlineQueryResult>(&serde_json::to_string(&result).unwrap())
+            .unwrap(),
+        result
+    );
+    assert_eq!(
+        ron::from_str::<InlineQueryResult>(&ron::to_string(&result).unwrap()).unwrap(),
+        result
+    );
+    let mut cb = Vec::new();
+    ciborium::into_writer(&result, &mut cb).unwrap();
+    assert_eq!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(), result);
+    for invalid in [
+        outer.replace(r#""value":-2"#, r#""value":-2.5"#),
+        outer.replace(r#""colspan":2"#, r#""colspan":-1"#),
+        outer.replace(r#""colspan":2"#, r#""colspan":2,"colspan":3"#),
+    ] {
+        assert!(serde_json::from_str::<InlineQueryResult>(&invalid).is_err());
+    }
+}

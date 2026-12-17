@@ -348,6 +348,21 @@ fn parse_tme_segments(segments: &[String], url: &Url) -> TelegramLink {
     if first_lower == "share" && segments.get(1).is_some_and(|s| s.eq_ignore_ascii_case("url")) {
         return TelegramLink::Share { url: get_query(url, "url") };
     }
+    // Telegram also documents /share?url=… and the legacy /msg/url.
+    // Require an actual target and preserve existing bot-start links for
+    // these overlapping profile and direct Mini App spellings.
+    let share_alias = match segments {
+        [_] => first_lower == "share",
+        [_, second] => first_lower == "msg" && second.eq_ignore_ascii_case("url"),
+        _ => false,
+    };
+    if share_alias {
+        if let Some(target) = get_query(url, "url").filter(|target| !target.is_empty()) {
+            if start_param(url).is_none() {
+                return TelegramLink::Share { url: Some(target) };
+            }
+        }
+    }
     if RESERVED_ROUTES.contains(&first_lower.as_str()) {
         return if segments.len() == 1 {
             TelegramLink::Reserved { route: first_lower }

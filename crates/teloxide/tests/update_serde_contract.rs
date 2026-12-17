@@ -250,3 +250,23 @@ fn legacy_geo_input_message_content_decodes_by_shape_in_cbor() {
     ));
     assert!(decode(&incomplete_venue).is_err());
 }
+
+#[test]
+fn message_entities_preserve_kind_and_range_in_cbor_archives() {
+    use teloxide::types::{MessageEntity, MessageEntityKind};
+
+    for fixture in [
+        r#"{"type":"bold","offset":1,"length":2}"#,
+        r#"{"type":"pre","offset":0,"length":4,"language":"rust"}"#,
+        r#"{"type":"future_kind","offset":1,"length":2,"extra":{"flags":[1,null]}}"#,
+    ] {
+        let entity = serde_json::from_str::<MessageEntity>(fixture).expect("JSON entity");
+        let archive = serde_cbor::to_vec(&entity).expect("encode CBOR entity");
+        let restored: MessageEntity = serde_cbor::from_slice(&archive).expect("CBOR entity");
+        assert_eq!(restored, entity);
+        if let MessageEntityKind::Unknown(kind) = restored.kind {
+            assert_eq!(kind.tag(), "future_kind");
+            assert_eq!(kind.extra()["extra"], serde_json::json!({"flags":[1,null]}));
+        }
+    }
+}

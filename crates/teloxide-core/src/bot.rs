@@ -6,7 +6,9 @@ use serde::{de::DeserializeOwned, Serialize};
 use crate::{
     net,
     requests::{MultipartPayload, Payload, ResponseResult},
-    serde_multipart, RequestError,
+    serde_multipart,
+    types::with_strict_message_entities,
+    RequestError,
 };
 
 mod api;
@@ -259,12 +261,14 @@ impl Bot {
         let timeout_hint = payload.timeout_hint();
         let params = match payload.validate() {
             Ok(()) => {
-                stacker::maybe_grow(256 * 1024, 1024 * 1024, || serde_json::to_vec(payload))
-                    // Current payloads serialize infallibly in practice, but a
-                    // future payload shape may fail. The request never reaches
-                    // the network, so surface that as a local serialization
-                    // error instead of panicking.
-                    .map_err(|err| RequestError::Serialization(Arc::new(err)))
+                stacker::maybe_grow(256 * 1024, 1024 * 1024, || {
+                    with_strict_message_entities(|| serde_json::to_vec(payload))
+                })
+                // Current payloads serialize infallibly in practice, but a
+                // future payload shape may fail. The request never reaches
+                // the network, so surface that as a local serialization
+                // error instead of panicking.
+                .map_err(|err| RequestError::Serialization(Arc::new(err)))
             }
             Err(error) => Err(RequestError::Validation(error)),
         };
@@ -298,7 +302,8 @@ impl Bot {
 
         let timeout_hint = payload.timeout_hint();
         let params = match payload.validate() {
-            Ok(()) => serde_multipart::to_form(payload).map_err(RequestError::from),
+            Ok(()) => with_strict_message_entities(|| serde_multipart::to_form(payload))
+                .map_err(RequestError::from),
             Err(error) => Err(RequestError::Validation(error)),
         };
 
@@ -331,7 +336,8 @@ impl Bot {
 
         let timeout_hint = payload.timeout_hint();
         let params = match payload.validate() {
-            Ok(()) => serde_multipart::to_form_ref(payload).map_err(RequestError::from),
+            Ok(()) => with_strict_message_entities(|| serde_multipart::to_form_ref(payload))
+                .map_err(RequestError::from),
             Err(error) => Err(RequestError::Validation(error)),
         };
 

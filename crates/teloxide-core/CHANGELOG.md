@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- [**BC**] Preserve the tag and extension fields when archiving unknown
+  message entities; typed Bot requests reject them before transport (#662).
+  See the migration guide for the new unknown-entity match arm.
+
 - [**BC**] Preserve unfamiliar poll response tags in `ReportedPollType`.
   `SendPoll` still takes the closed `PollType`; see the migration guide
   for Rust and saved RON response changes (#657).

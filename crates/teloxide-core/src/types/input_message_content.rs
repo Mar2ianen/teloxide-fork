@@ -113,9 +113,10 @@ fn media_from_inline_value(
 
 fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types::InputRichBlock>> {
     use crate::types::{
-        InputRichBlock, InputRichBlockAnchor, InputRichBlockBlockQuotation, InputRichBlockDivider,
-        InputRichBlockFooter, InputRichBlockMathematicalExpression, InputRichBlockParagraph,
-        InputRichBlockPreformatted, InputRichBlockSectionHeading, RichText,
+        InputRichBlock, InputRichBlockAnchor, InputRichBlockBlockQuotation, InputRichBlockDetails,
+        InputRichBlockDivider, InputRichBlockExpandableBlockQuotation, InputRichBlockFooter,
+        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPreformatted,
+        InputRichBlockPullQuotation, InputRichBlockSectionHeading, RichText,
     };
 
     // Only recursive text styles with no numeric leaves enter this replay
@@ -156,6 +157,9 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
         Heading { text: StyledText, size: u8 },
         Pre { text: StyledText, language: Option<String> },
         Blockquote { blocks: Vec<Block>, credit: Option<StyledText> },
+        ExpandableBlockquote { blocks: Vec<Block>, credit: Option<StyledText> },
+        Pullquote { text: StyledText, credit: Option<StyledText> },
+        Details { summary: StyledText, blocks: Vec<Block>, is_open: Option<bool> },
         Anchor { name: String },
         Divider {},
         MathematicalExpression { expression: String },
@@ -177,6 +181,25 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
                 InputRichBlock::Blockquote(InputRichBlockBlockQuotation {
                     blocks: blocks.into_iter().map(into_public).collect(),
                     credit: credit.map(|text| text.0),
+                })
+            }
+            Block::ExpandableBlockquote { blocks, credit } => {
+                InputRichBlock::ExpandableBlockquote(InputRichBlockExpandableBlockQuotation {
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    credit: credit.map(|text| text.0),
+                })
+            }
+            Block::Pullquote { text, credit } => {
+                InputRichBlock::Pullquote(InputRichBlockPullQuotation {
+                    text: text.0,
+                    credit: credit.map(|text| text.0),
+                })
+            }
+            Block::Details { summary, blocks, is_open } => {
+                InputRichBlock::Details(InputRichBlockDetails {
+                    summary: summary.0,
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    is_open,
                 })
             }
             Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),
@@ -309,7 +332,7 @@ impl InputMessageContent {
                             _ => {
                                 return Err(de::Error::custom(
                                     "expected exactly one of blocks, html, or markdown",
-                                ))
+                                ));
                             }
                         };
                         message.media = source

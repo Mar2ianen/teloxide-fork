@@ -908,8 +908,11 @@ mod tests {
         let url = test_url();
         let pool = PgPoolOptions::new().connect(&url).await.unwrap();
         // Disposable schema, so other postgres tests can run concurrently.
-        let schema = format!("v2_fencing_legacy_{}", std::process::id());
-        sqlx::query(&format!("CREATE SCHEMA {schema}")).execute(&pool).await.unwrap();
+        let schema = "teloxide_v2_fencing_legacy_fixture";
+        sqlx::query("CREATE SCHEMA teloxide_v2_fencing_legacy_fixture")
+            .execute(&pool)
+            .await
+            .unwrap();
         let sep = if url.contains('?') { '&' } else { '?' };
         let isolated = format!("{url}{sep}options=-csearch_path%3D{schema}");
         let legacy = PgPoolOptions::new().connect(&isolated).await.unwrap();
@@ -940,7 +943,10 @@ mod tests {
         reopened.pool.close().await;
         storage.pool.close().await;
         legacy.close().await;
-        sqlx::query(&format!("DROP SCHEMA {schema} CASCADE")).execute(&pool).await.unwrap();
+        sqlx::query("DROP SCHEMA teloxide_v2_fencing_legacy_fixture CASCADE")
+            .execute(&pool)
+            .await
+            .unwrap();
     }
 
     #[tokio::test]

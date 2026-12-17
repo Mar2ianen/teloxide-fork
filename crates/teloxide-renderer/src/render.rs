@@ -189,16 +189,32 @@ impl<'a> Renderer<'a> {
             // vector and then just store the index here?
             tags.push(Tag::start(kind.clone(), entity.offset, index));
 
+            let range_end = entity.offset.saturating_add(entity.length);
+            let mut end_kind = kind.clone();
             if matches!(kind, Kind::Blockquote | Kind::ExpandableBlockquote) {
-                let range_end = entity.offset.saturating_add(entity.length);
                 let start = newline_offsets.partition_point(|&off| off <= entity.offset);
-                let end = newline_offsets.partition_point(|&off| off <= range_end);
-                for new_line_offset in &newline_offsets[start..end] {
+                let offsets = &newline_offsets[start..];
+                let end = offsets.partition_point(|&off| off < range_end);
+                for new_line_offset in &offsets[..end] {
                     tags.push(Tag::mid_new_line(kind.clone(), *new_line_offset, index));
+                }
+                // TDLib includes the terminating LF in MarkdownV2 quote ranges.
+                // It is not an interior line break: never prefix the next line.
+                if matches!(kind, Kind::ExpandableBlockquote)
+                    && offsets.get(end) == Some(&range_end)
+                {
+                    // Markdown closes before that LF, after nested end tags;
+                    // HTML closes at the literal range end and keeps the LF inside.
+                    tags.push(Tag::mid_new_line(
+                        Kind::ExpandableBlockquoteEndBeforeLf,
+                        range_end - 1,
+                        index,
+                    ));
+                    end_kind = Kind::ExpandableBlockquoteEndAfterLf;
                 }
             }
 
-            tags.push(Tag::end(kind, entity.offset.saturating_add(entity.length), index));
+            tags.push(Tag::end(end_kind, range_end, index));
         }
 
         tags.sort_unstable_by(|left, right| left.cmp_position(right, entities));
@@ -640,8 +656,8 @@ mod test {
 
     #[test]
     fn blockquote_newline_selection_matches_skip_take_oracle() {
-        // Independent oracle: the pre-optimization per-quote selection
-        // (skip/take over UTF-16 units). Every bounded range — including
+        // Independent oracle: per-quote skip/take over UTF-16 units,
+        // excluding a terminating LF. Every bounded range — including
         // zero-length, out-of-bounds offsets/lengths, endpoints exactly
         // on newlines, unsorted and overlapping entity sets, and both
         // quote kinds — must select identical mid-newline offsets.
@@ -650,7 +666,10 @@ mod test {
                 .enumerate()
                 .skip(offset)
                 .take(length)
-                .filter_map(|(o, unit)| (unit == u16::from(b'\n')).then_some(o + 1))
+                .filter_map(|(o, unit)| {
+                    (unit == u16::from(b'\n') && o + 1 < offset.saturating_add(length))
+                        .then_some(o + 1)
+                })
                 .collect()
         }
 
@@ -658,7 +677,11 @@ mod test {
             renderer
                 .tags
                 .iter()
-                .filter(|tag| tag.place == Place::MidNewLine && tag.index == index)
+                .filter(|tag| {
+                    tag.place == Place::MidNewLine
+                        && tag.index == index
+                        && matches!(tag.kind, Kind::Blockquote | Kind::ExpandableBlockquote)
+                })
                 .map(|tag| tag.offset)
                 .collect()
         }

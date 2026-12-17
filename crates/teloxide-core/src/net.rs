@@ -111,6 +111,7 @@ fn method_url(base: reqwest::Url, token: &str, method_name: &str) -> reqwest::Ur
         // `Bot::set_api_url` rejects cannot-be-a-base URLs at configuration
         // time, so this expect guards a documented invariant.
         let mut segments = url.path_segments_mut().expect("API URL must be a base URL");
+        segments.pop_if_empty();
         segments.push(&format!("bot{token}"));
         segments.push(method_name);
     }
@@ -126,6 +127,7 @@ fn file_url(base: reqwest::Url, token: &str, file_path: &str) -> reqwest::Url {
         // See `method_url`: cannot-be-a-base URLs are rejected in
         // `Bot::set_api_url`.
         let mut segments = url.path_segments_mut().expect("API URL must be a base URL");
+        segments.pop_if_empty();
         segments.push("file");
         segments.push(&format!("bot{token}"));
         // A Bot API file path is relative and slash-separated. Preserve its
@@ -196,6 +198,28 @@ mod tests {
 	    "https://example.com/telegram/file/bot535362388:AAF7-g0gYncWnm5IyfZlpPRqRRv6kNAGlao/AgADAgADyqoxG2g8aEsu_KjjVsGF4-zetw8ABAEAAwIAA20AA_8QAwABFgQ"
 	);
     }
+    #[test]
+    fn api_base_path_treats_a_final_slash_as_a_separator() {
+        for (base_path, prefix) in [
+            ("/", ""),
+            ("/telegram", "/telegram"),
+            ("/telegram/", "/telegram"),
+            ("/gateway//telegram/", "/gateway//telegram"),
+        ] {
+            let base = reqwest::Url::parse(&format!("https://example.com{base_path}")).unwrap();
+            assert_eq!(
+                method_url(base.clone(), "fixture-token", "getMe").path(),
+                format!("{prefix}/botfixture-token/getMe"),
+                "{base_path}"
+            );
+            assert_eq!(
+                file_url(base, "fixture-token", "photos/my photo.jpg").path(),
+                format!("{prefix}/file/botfixture-token/photos/my%20photo.jpg"),
+                "{base_path}"
+            );
+        }
+    }
+
     #[test]
     fn file_url_preserves_nested_path_segments() {
         // Ordinary nested file paths keep their separators (previously the

@@ -80,3 +80,31 @@ fn unitless_unicode_length_requires_at_least_one_count_to_fit_each_value() {
         }
     }
 }
+
+#[test]
+fn string_enum_entries_must_be_strings() {
+    for values in [json!("member"), json!(null), json!(["member", 7]), json!([null])] {
+        assert_eq!(
+            errors(json!({"kind":"string", "one_of":values})),
+            ["E_STRING_ENUM_VALUE"],
+            "{values}"
+        );
+    }
+    for values in [json!([]), json!(["", "0", "🙂"])] {
+        assert!(errors(json!({"kind":"string", "one_of":values})).is_empty(), "{values}");
+    }
+}
+
+#[test]
+fn string_default_must_belong_to_nonempty_enum() {
+    assert_eq!(
+        errors(json!({"kind":"string", "default":"owner", "one_of":["member"]})),
+        ["E_STRING_DEFAULT_NOT_IN_ENUM"]
+    );
+    for choices in [json!([]), json!(["member", "owner"])] {
+        assert!(
+            errors(json!({"kind":"string", "default":"owner", "one_of":choices})).is_empty(),
+            "{choices}"
+        );
+    }
+}

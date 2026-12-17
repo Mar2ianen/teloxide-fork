@@ -168,6 +168,14 @@ renderers' spelling — both parse to `UserId`), `custom_emoji_url`,
 `bot_start_url`, `invite_url` (all-digit hashes excluded), `joinchat_url`,
 `resolve_post_url`, `privatepost_url`, `story_url`, `share_url`.
 
+A syntactically valid username may still collide with a first path
+segment reserved by the parser (`c`, `joinchat`, or a `Reserved`
+route). The profile, username-message and bot-start path builders reject
+these names; the query-form `tg://resolve` builders retain them. Direct
+Mini App links also reject the path pair `share/url`, and the share
+builder enforces the parser's byte limit on the complete, form-encoded
+link rather than the unescaped share target.
+
 Invariants (enforced by unit + property tests):
 
 - `parse_telegram_link(build(x)) == x` for representable `x` in canonical

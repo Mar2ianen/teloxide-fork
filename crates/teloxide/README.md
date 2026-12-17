@@ -11,6 +11,11 @@ documented in the audit above. A workspace version or Git tag is not a claim
 that the upstream crates.io package contains this fork's features; use an
 explicitly reviewed fork revision.
 
+[**Experimental: `teloxide-statistics`**](crates/teloxide-statistics/README.md).
+The separate statistics crate is available for evaluation in the 0.21 line.
+This is not a production-stability guarantee; pin a reviewed revision if you
+use it.
+
 For tagged prereleases, see [teloxide 0.21.0-rc.2](https://github.com/Mar2ianen/teloxide-fork/releases/tag/v0.21.0-rc.2)
 and the separate [teloxide-core 0.17.0-rc.3](https://github.com/Mar2ianen/teloxide-fork/releases/tag/core-v0.17.0-rc.3).
 The Git examples below pin a reviewed commit from `next`, not either release tag.

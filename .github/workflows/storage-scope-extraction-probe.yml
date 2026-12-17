@@ -40,6 +40,8 @@ jobs:
             export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
             export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
             cd verification/storage-extraction
+            export ELAN_TOOLCHAIN="$(cat lean/lean-toolchain)"
+            elan toolchain install "$ELAN_TOOLCHAIN"
             lean --version
             charon --version
             cargo lean-rust extract

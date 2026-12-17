@@ -482,27 +482,64 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
         }
         let min = map.get("min").and_then(Value::as_i64);
         let max = map.get("max").and_then(Value::as_i64);
-        if let (Some(min), Some(max)) = (min, max) {
-            if min > max {
+        if matches!((min, max), (Some(lo), Some(hi)) if lo > hi) {
+            errors.push(Diagnostic::new(
+                "E_RANGE_INVERTED",
+                path,
+                "integer minimum exceeds maximum",
+            ));
+        }
+        let outside = |n| min.is_some_and(|lo| n < lo) || max.is_some_and(|hi| n > hi);
+        let choices = map.get("one_of").and_then(Value::as_array);
+        if let Some(choices) = choices {
+            for n in choices.iter().filter_map(Value::as_i64).filter(|&n| outside(n)) {
                 errors.push(Diagnostic::new(
-                    "E_RANGE_INVERTED",
+                    "E_ENUM_OUT_OF_RANGE",
                     path,
-                    format!("integer min {min} exceeds max {max}"),
+                    format!("enumeration value {n} is outside the integer range"),
                 ));
             }
         }
-        if let Some(one_of) = map.get("one_of").and_then(Value::as_array) {
-            for v in one_of {
-                if let Some(n) = v.as_i64() {
-                    if let (Some(min), Some(max)) = (min, max) {
-                        if n < min || n > max {
-                            errors.push(Diagnostic::new(
-                                "E_ENUM_OUT_OF_RANGE",
-                                path,
-                                format!("enumeration value {n} outside [{min}, {max}]"),
-                            ));
-                        }
-                    }
+        let int_const = map.get("const").and_then(Value::as_i64);
+        if has_const && int_const.is_none() {
+            errors.push(Diagnostic::new(
+                "E_INTEGER_CONST_VALUE",
+                path,
+                "integer const must be a signed 64-bit integer",
+            ));
+        }
+        if has_const && has_default {
+            errors.push(Diagnostic::new(
+                "E_INTEGER_CONST_AND_DEFAULT",
+                path,
+                "integer node carries both const and default",
+            ));
+        }
+        for (field, value, range_code, enum_code) in [
+            ("const", int_const, "E_INTEGER_CONST_OUT_OF_RANGE", "E_INTEGER_CONST_NOT_IN_ENUM"),
+            (
+                "default",
+                map.get("default").and_then(Value::as_i64),
+                "E_INTEGER_DEFAULT_OUT_OF_RANGE",
+                "E_INTEGER_DEFAULT_NOT_IN_ENUM",
+            ),
+        ] {
+            if let Some(n) = value {
+                if outside(n) {
+                    errors.push(Diagnostic::new(
+                        range_code,
+                        path,
+                        format!("integer {field} {n} is outside the integer range"),
+                    ));
+                }
+                if choices.is_some_and(|choices| {
+                    !choices.is_empty() && !choices.iter().any(|v| v.as_i64() == Some(n))
+                }) {
+                    errors.push(Diagnostic::new(
+                        enum_code,
+                        path,
+                        format!("integer {field} {n} is not in the nonempty one_of set"),
+                    ));
                 }
             }
         }

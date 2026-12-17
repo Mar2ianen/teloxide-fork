@@ -47,6 +47,70 @@ impl From<LegacyInputMessageContent> for InputMessageContent {
     }
 }
 
+fn media_from_inline_value(
+    value: serde_json::Value,
+) -> serde_json::Result<Vec<crate::types::InputRichMessageMedia>> {
+    use super::input_media::WireFileReference;
+    use crate::types::{
+        InputMediaVoiceNote, InputRichMessageMedia, InputRichMessageMediaContent, MessageEntity,
+        ParseMode,
+    };
+
+    // The Rich wire voice-note DTO is internal to the generated module.
+    #[derive(Deserialize)]
+    struct VoiceNote {
+        media: WireFileReference,
+        caption: Option<String>,
+        parse_mode: Option<ParseMode>,
+        caption_entities: Option<Vec<MessageEntity>>,
+        duration: Option<u32>,
+    }
+
+    // These six DTOs have only integral numeric leaves. Unlike Rich
+    // blocks, they need neither raw floating-point token provenance nor
+    // a generic arbitrary-precision number reconstruction.
+    #[derive(Deserialize)]
+    struct Media {
+        id: String,
+        media: MediaKind,
+    }
+
+    #[derive(Deserialize)]
+    #[serde(tag = "type", rename_all = "snake_case")]
+    enum MediaKind {
+        Animation(super::input_media::WireInputMediaAnimation),
+        Audio(super::input_media::WireInputMediaAudio),
+        Document(super::input_media::WireInputMediaDocument),
+        Photo(super::input_media::WireInputMediaPhoto),
+        Video(super::input_media::WireInputMediaVideo),
+        VoiceNote(VoiceNote),
+    }
+
+    serde_json::from_value::<Vec<Media>>(value).map(|media| {
+        media
+            .into_iter()
+            .map(|item| {
+                use InputRichMessageMediaContent as Output;
+                let media = match item.media {
+                    MediaKind::Animation(x) => Output::Animation(x.into()),
+                    MediaKind::Audio(x) => Output::Audio(x.into()),
+                    MediaKind::Document(x) => Output::Document(x.into()),
+                    MediaKind::Photo(x) => Output::Photo(x.into()),
+                    MediaKind::Video(x) => Output::Video(x.into()),
+                    MediaKind::VoiceNote(x) => Output::VoiceNote(InputMediaVoiceNote {
+                        media: x.media.into(),
+                        caption: x.caption,
+                        parse_mode: x.parse_mode,
+                        caption_entities: x.caption_entities,
+                        duration: x.duration,
+                    }),
+                };
+                InputRichMessageMedia::new(item.id, media)
+            })
+            .collect()
+    })
+}
+
 impl<'de> Deserialize<'de> for InputMessageContent {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -73,7 +137,7 @@ impl InputMessageContent {
             is_rtl: Option<bool>,
             skip_entity_detection: Option<bool>,
             blocks: Option<de::IgnoredAny>,
-            media: Option<de::IgnoredAny>,
+            media: Option<super::unique_json_value::UniqueBinaryJsonValue>,
         }
 
         struct ContentVisitor {
@@ -154,10 +218,9 @@ impl InputMessageContent {
                     RichInput::Raw(raw) => InputRichMessage::from_wire(raw.get()),
                     RichInput::Binary(value) => InputRichMessage::from_buffered_value(value),
                     RichInput::Text(source) => {
-                        if source.blocks.is_some() || source.media.is_some() {
+                        if source.blocks.is_some() {
                             return Err(de::Error::custom(
-                                "tagged inline rich content supports HTML or Markdown without \
-                                 blocks or media",
+                                "tagged inline rich content supports HTML or Markdown only",
                             ));
                         }
                         let mut message = match (source.html, source.markdown) {
@@ -169,6 +232,11 @@ impl InputMessageContent {
                                 ))
                             }
                         };
+                        message.media = source
+                            .media
+                            .map(|media| media_from_inline_value(media.0))
+                            .transpose()
+                            .map_err(de::Error::custom)?;
                         message.is_rtl = source.is_rtl;
                         message.skip_entity_detection = source.skip_entity_detection;
                         Ok(message)

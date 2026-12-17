@@ -503,6 +503,14 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
             ));
         }
 
+        if has_default && !map.get("default").is_some_and(Value::is_string) {
+            errors.push(Diagnostic::new(
+                "E_STRING_DEFAULT_VALUE",
+                path,
+                "string default must be a string",
+            ));
+        }
+
         if let (Some(literal), Some(choices)) =
             (map.get("const").and_then(Value::as_str), map.get("one_of").and_then(Value::as_array))
         {

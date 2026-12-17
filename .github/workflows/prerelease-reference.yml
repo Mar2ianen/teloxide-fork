@@ -120,6 +120,9 @@ jobs:
         seed: [156159, 271828, 314159]
     env:
       PROPTEST_RNG_SEED: ${{ matrix.seed }}
+      # The existing valid-username generator filters candidates; its stock
+      # 65,536 rejection budget expires at about 81,000 successful cases.
+      PROPTEST_MAX_LOCAL_REJECTS: '1000000'
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:

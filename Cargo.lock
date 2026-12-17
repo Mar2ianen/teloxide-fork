@@ -1141,11 +1141,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aaf95b3e5c8f23aa320147307562d361db0ae0d51242340f558153b4eb2439b"
 
 [[package]]
-name = "dptree"
-version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=62de4ec39a14eb919355474d2f5ff0550579ceb1#62de4ec39a14eb919355474d2f5ff0550579ceb1"
-
-[[package]]
 name = "dunce"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4261,13 +4256,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "55937e1799185b12863d447f42597ed69d9928686b8d88a1df17376a097d8369"
 
 [[package]]
-name = "teloxide"
+name = "telorite"
 version = "0.21.0-rc.2"
 dependencies = [
  "axum",
  "chrono",
  "deadpool-redis",
- "dptree",
  "either",
  "futures",
  "jiff 0.2.46",
@@ -4281,11 +4275,12 @@ dependencies = [
  "serde_cbor",
  "serde_json",
  "sqlx",
- "teloxide-core",
- "teloxide-macros",
- "teloxide-renderer",
- "teloxide-storage",
- "teloxide-url",
+ "telorite-core",
+ "telorite-dptree",
+ "telorite-macros",
+ "telorite-renderer",
+ "telorite-storage",
+ "telorite-url",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -4296,7 +4291,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-auth"
+name = "telorite-auth"
 version = "0.1.0"
 dependencies = [
  "axum",
@@ -4310,15 +4305,15 @@ dependencies = [
  "serde_json",
  "sha2",
  "subtle",
- "teloxide-storage",
- "teloxide-url",
+ "telorite-storage",
+ "telorite-url",
  "tokio",
  "tower",
  "url",
 ]
 
 [[package]]
-name = "teloxide-core"
+name = "telorite-core"
 version = "0.17.0-rc.3"
 dependencies = [
  "aho-corasick",
@@ -4351,7 +4346,7 @@ dependencies = [
  "stacker",
  "take_mut",
  "takecell",
- "teloxide-url",
+ "telorite-url",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -4361,7 +4356,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-macros"
+name = "telorite-dptree"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ff7d9952e4710756ca5c09d718105e5de5bac68e12b099d1b83a406d532a4fd"
+
+[[package]]
+name = "telorite-macros"
 version = "0.11.2-rc.1"
 dependencies = [
  "heck",
@@ -4372,7 +4373,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-moderation"
+name = "telorite-moderation"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -4384,29 +4385,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-renderer"
+name = "telorite-renderer"
 version = "0.1.0"
 dependencies = [
  "serde_json",
- "teloxide-core",
- "teloxide-url",
+ "telorite-core",
+ "telorite-url",
  "url",
 ]
 
 [[package]]
-name = "teloxide-statistics"
+name = "telorite-statistics"
 version = "0.2.0"
 dependencies = [
  "anyhow",
  "serde",
  "serde_json",
- "teloxide-storage",
- "teloxide-url",
+ "telorite-storage",
+ "telorite-url",
  "tokio",
 ]
 
 [[package]]
-name = "teloxide-storage"
+name = "telorite-storage"
 version = "0.1.0"
 dependencies = [
  "bincode",
@@ -4419,8 +4420,8 @@ dependencies = [
  "serde_cbor",
  "serde_json",
  "sqlx",
- "teloxide-core",
- "teloxide-statistics",
+ "telorite-core",
+ "telorite-statistics",
  "thiserror",
  "tokio",
  "turso",
@@ -4428,7 +4429,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-url"
+name = "telorite-url"
 version = "0.1.0"
 dependencies = [
  "proptest",

@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use teloxide::{
+use telorite::{
     dispatching::{Dispatcher, WorkerQueueSizeError},
     dptree,
     update_listeners::{Polling, PollingConfigError},

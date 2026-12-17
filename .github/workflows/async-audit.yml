@@ -46,7 +46,7 @@ jobs:
             -W clippy::large_futures
       - name: Async diagnostics with opt-in queue accounting
         run: |
-          cargo clippy --locked -p teloxide --all-targets --features full,nightly,update-queue-limit -- \
+          cargo clippy --locked -p telorite --all-targets --features full,nightly,update-queue-limit -- \
             -D unknown_lints \
             -W clippy::await_holding_lock \
             -W clippy::await_holding_refcell_ref \

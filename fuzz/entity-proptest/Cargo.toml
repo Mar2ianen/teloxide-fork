@@ -13,9 +13,9 @@ tba-oracle = ["tdlib-oracle", "dep:serde_json"]
 netsim-oracle = ["dep:tokio", "dep:reqwest"]
 
 [dependencies]
-teloxide = { path = "../../crates/teloxide", default-features = false, optional = true }
+teloxide = { package = "telorite", path = "../../crates/teloxide", default-features = false, optional = true }
 proptest = "=1.11.0"
-teloxide-core = { path = "../../crates/teloxide-core", default-features = false }
+teloxide-core = { package = "telorite-core", path = "../../crates/teloxide-core", default-features = false }
 
 serde_json = { version = "=1.0.149", optional = true }
 tokio = { version = "=1.47.1", features = ["rt", "time"], optional = true }

@@ -1,5 +1,5 @@
 [package]
-name = "teloxide-statistics"
+name = "telorite-statistics"
 version = "0.2.0"
 edition = "2024"
 rust-version.workspace = true
@@ -26,8 +26,8 @@ path = "src/lib.rs"
 
 [dependencies]
 # Workspace-internal path dep (monorepo D3 transfer).
-teloxide-storage = { version = "0.1.0", path = "../teloxide-storage", optional = true, default-features = false }
-teloxide-url = { version = "0.1.0", path = "../teloxide-url" }
+teloxide-storage = { package = "telorite-storage", version = "0.1.0", path = "../teloxide-storage", optional = true, default-features = false }
+teloxide-url = { package = "telorite-url", version = "0.1.0", path = "../teloxide-url" }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", optional = true }
 anyhow = { version = "1", optional = true }

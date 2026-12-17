@@ -8,7 +8,7 @@
 //!
 //! ```
 //! # #[cfg(feature = "macros")] {
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //!
 //! type UnitOfTime = u8;
 //!
@@ -27,7 +27,7 @@
 //! # Using parse_command
 //!
 //! ```
-//! use teloxide::utils::command::parse_command;
+//! use telorite::utils::command::parse_command;
 //!
 //! let (command, args) = parse_command("/ban@MyBotName 3 hours", "MyBotName").unwrap();
 //! assert_eq!(command, "ban");
@@ -37,7 +37,7 @@
 //! # Using parse_command_with_prefix
 //!
 //! ```
-//! use teloxide::utils::command::parse_command_with_prefix;
+//! use telorite::utils::command::parse_command_with_prefix;
 //!
 //! let text = "!ban 3 hours";
 //! let (command, args) = parse_command_with_prefix("!", text, "").unwrap();
@@ -48,44 +48,44 @@
 //! Conflicting or unreachable command routes are rejected by the derive:
 //!
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! enum Ambiguous { #[command(rename = "same")] First, #[command(rename = "same")] Second }
 //! ```
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! enum Ambiguous { #[command(alias = "second")] First, #[command(rename = "second")] Second }
 //! ```
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! enum Ambiguous { #[command(rename = "first")] First, #[command(alias = "first", hide)] Second }
 //! ```
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! enum Ambiguous { #[command(alias = "same")] First, #[command(alias = "same")] Second }
 //! ```
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! #[command(command_separator = "|")]
 //! enum Unreachable { #[command(alias = "a|b")] Variant }
 //! ```
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! enum Unreachable { #[command(alias = "a@b")] Variant }
 //! ```
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! #[command(command_separator = "")]
 //! enum Unreachable { Variant }
 //! ```
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! enum Unreachable { #[command(rename = "")] Variant }
 //! ```
@@ -94,14 +94,14 @@
 //! rejected instead of being silently ignored (#536):
 //!
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! #[command(rename_rule = "lowercase")]
 //! enum Bad { Variant(#[command(rename = "zzz")] String) }
 //! ```
 //!
 //! ```compile_fail
-//! use teloxide::utils::command::BotCommands;
+//! use telorite::utils::command::BotCommands;
 //! #[derive(BotCommands)]
 //! #[command(rename_rule = "lowercase")]
 //! enum Bad { #[command()] Empty }
@@ -129,7 +129,7 @@ use help_username::replace_help_username;
 /// # Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// type UnitOfTime = u8;
 ///
@@ -166,7 +166,7 @@ use help_username::replace_help_username;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(rename_rule = "lowercase")]
@@ -186,7 +186,7 @@ use help_username::replace_help_username;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(rename_rule = "lowercase", parse_with = "split")]
@@ -205,7 +205,7 @@ use help_username::replace_help_username;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(rename_rule = "lowercase", parse_with = "split", separator = "|")]
@@ -224,7 +224,7 @@ use help_username::replace_help_username;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(
@@ -252,7 +252,7 @@ use help_username::replace_help_username;
 /// ```
 /// # #[cfg(feature = "macros")] {
 /// # use std::num::ParseIntError;
-/// use teloxide::utils::command::BotCommands;
+/// use telorite::utils::command::BotCommands;
 ///
 /// #[derive(BotCommands, PartialEq, Debug)]
 /// #[command(rename_rule = "lowercase")]
@@ -304,7 +304,7 @@ use help_username::replace_help_username;
 /// ## Example
 /// ```
 /// # #[cfg(feature = "macros")] {
-/// use teloxide::utils::command::{BotCommands, ParseError};
+/// use telorite::utils::command::{BotCommands, ParseError};
 ///
 /// fn accept_two_digits(input: String) -> Result<(u8,), ParseError> {
 ///     match input.len() {
@@ -443,7 +443,7 @@ impl<'a> CommandDescriptions<'a> {
     /// ## Examples
     ///
     /// ```
-    /// use teloxide::utils::command::{CommandDescription, CommandDescriptions};
+    /// use telorite::utils::command::{CommandDescription, CommandDescriptions};
     ///
     /// let descriptions = CommandDescriptions::new(&[
     ///     CommandDescription {
@@ -494,7 +494,7 @@ impl<'a> CommandDescriptions<'a> {
 ///
 /// ## Example
 /// ```
-/// use teloxide::utils::command::parse_command;
+/// use telorite::utils::command::parse_command;
 ///
 /// let text = "/mute@my_admin_bot 5 hours";
 /// let (command, args) = parse_command(text, "my_admin_bot").unwrap();
@@ -504,7 +504,7 @@ impl<'a> CommandDescriptions<'a> {
 ///
 /// If the name of a bot does not match, it will return `None`:
 /// ```
-/// use teloxide::utils::command::parse_command;
+/// use telorite::utils::command::parse_command;
 ///
 /// let result = parse_command("/ban@MyNameBot1 3 hours", "MyNameBot2");
 /// assert!(result.is_none());
@@ -527,7 +527,7 @@ where
 ///
 /// ## Example
 /// ```
-/// use teloxide::utils::command::parse_command_with_prefix;
+/// use telorite::utils::command::parse_command_with_prefix;
 ///
 /// let text = "!mute 5 hours";
 /// let (command, args) = parse_command_with_prefix("!", text, "").unwrap();
@@ -537,7 +537,7 @@ where
 ///
 /// If the name of a bot does not match, it will return `None`:
 /// ```
-/// use teloxide::utils::command::parse_command_with_prefix;
+/// use telorite::utils::command::parse_command_with_prefix;
 ///
 /// let result = parse_command_with_prefix("!", "!ban@MyNameBot1 3 hours", "MyNameBot2");
 /// assert!(result.is_none());

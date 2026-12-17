@@ -105,3 +105,44 @@ fn share_builder_bounds_the_encoded_url_not_just_the_target() {
     );
     assert!(share_url(&oversized_after_encoding).is_none());
 }
+
+#[test]
+fn documented_share_aliases_preserve_the_existing_target_contract() {
+    let expected =
+        TelegramLink::Share { url: Some("https://example.org/café?q=a+b#section".into()) };
+    let query = "url=https%3A%2F%2Fexample.org%2Fcaf%C3%A9%3Fq%3Da%2Bb%23section&text=Note";
+    for base in [
+        "https://t.me/share",
+        "https://t.me/share/url",
+        "https://t.me/share/url/",
+        "https://t.me/msg/url",
+        "tg://msg_url",
+    ] {
+        let raw = format!("{base}?{query}#preview");
+        assert_eq!(parse_telegram_link(&raw), Some(expected.clone()), "{raw}");
+        let normalized = normalize_telegram_url(&raw).unwrap();
+        assert_eq!(parse_telegram_link(&normalized), Some(expected.clone()), "{raw}");
+        assert_eq!(normalize_telegram_url(&normalized), Some(normalized));
+    }
+}
+
+#[test]
+fn share_aliases_do_not_take_over_existing_profiles_start_links_or_other_paths() {
+    assert_eq!(
+        parse_telegram_link("https://t.me/share"),
+        Some(TelegramLink::Profile { username: "share".into() })
+    );
+    for raw in [
+        "https://t.me/share?url=",
+        "https://t.me/share?start=hello&url=https%3A%2F%2Fexample.org",
+        "https://t.me/msg/url",
+        "https://t.me/msg/url?startapp=hello&url=https%3A%2F%2Fexample.org",
+        "https://t.me/msg/url/extra?url=https%3A%2F%2Fexample.org",
+    ] {
+        assert!(!matches!(parse_telegram_link(raw), Some(TelegramLink::Share { .. })), "{raw}");
+    }
+    assert_eq!(
+        parse_telegram_link("https://t.me/share/url"),
+        Some(TelegramLink::Share { url: None })
+    );
+}

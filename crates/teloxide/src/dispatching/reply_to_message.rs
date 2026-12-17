@@ -13,9 +13,9 @@ use crate::types::Message;
 /// and the replied one is available under [`ReplyToMessage`].
 ///
 /// ```
-/// # use teloxide::dispatching::{MessageFilterExt, ReplyToMessage, UpdateFilterExt};
-/// # use teloxide::dptree;
-/// # use teloxide::types::{Message, Update};
+/// # use telorite::dispatching::{MessageFilterExt, ReplyToMessage, UpdateFilterExt};
+/// # use telorite::dptree;
+/// # use telorite::types::{Message, Update};
 /// let handler = dptree::entry()
 ///     .chain(Update::filter_message())
 ///     .chain(Message::filter_reply_to_message_typed())

@@ -34,7 +34,7 @@ artifact_json="$output_dir/cargo-artifacts.jsonl"
 (
   cd "$repo"
   cargo +stable bench --locked --no-run --message-format=json \
-    -p teloxide-core --features full --benches
+    -p telorite-core --features full --benches
 ) >"$artifact_json"
 
 mapfile -t binaries < <(

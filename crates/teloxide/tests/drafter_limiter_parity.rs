@@ -23,7 +23,7 @@
 
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
-use teloxide::{
+use telorite::{
     drafter::{
         DrafterOutboundLimiter, DrafterPermitCompletion, DrafterPriority, DrafterRateLimitKey,
         DrafterRateLimitScope, DrafterRateLimiter, DrafterRequestClass, InProcessRateLimiter,

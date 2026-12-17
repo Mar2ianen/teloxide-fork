@@ -15,8 +15,8 @@
 use std::{collections::HashMap, fmt::Debug, sync::Arc};
 
 #[cfg(feature = "atomic-dialogue-storage")]
-use teloxide::dispatching::dialogue::AtomicStorage;
-use teloxide::{dispatching::dialogue::Storage, types::ChatId};
+use telorite::dispatching::dialogue::AtomicStorage;
+use telorite::{dispatching::dialogue::Storage, types::ChatId};
 
 const KEYS: [ChatId; 4] = [ChatId(1), ChatId(11), ChatId(256), ChatId(999)];
 const VALUES: [&str; 5] = ["", "a", "bb", "ccc", "dddd"];

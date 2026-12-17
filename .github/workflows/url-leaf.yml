@@ -79,7 +79,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}/miri-tmp
         run: |
           mkdir -p "$TMPDIR"
-          cargo miri test -p teloxide-url --lib
+          cargo miri test -p telorite-url --lib
 
   bench-threshold:
     name: bench regression threshold
@@ -95,7 +95,7 @@ jobs:
       - name: Run leaf bench and enforce generous absolute thresholds
         run: |
           set -euo pipefail
-          out="$(cargo run --release -q -p teloxide-url --example bench_parse)"
+          out="$(cargo run --release -q -p telorite-url --example bench_parse)"
           echo "$out"
           check() {
             local key="$1" limit="$2"

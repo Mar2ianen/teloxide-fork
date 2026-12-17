@@ -92,6 +92,15 @@ impl<E: Error> Error for OutboundRequestError<E> {
 }
 
 impl<E: AsResponseParameters> AsResponseParameters for OutboundRequestError<E> {
+    fn is_api_error(&self) -> bool {
+        // Queue admission errors never reach Telegram. Once admitted, keep
+        // the inner requester's certainty about a server-side rejection.
+        match self {
+            Self::Inner(error) => error.is_api_error(),
+            Self::Acquire(_) => false,
+        }
+    }
+
     fn response_parameters(&self) -> Option<ResponseParameters> {
         match self {
             Self::Inner(error) => error.response_parameters(),
@@ -2420,6 +2429,32 @@ mod tests {
     fn outbound_error_accepts_non_static_inner_errors() {
         fn assert_error<E: Error>() {}
         assert_error::<OutboundRequestError<BorrowedError<'_>>>();
+    }
+
+    #[test]
+    fn outbound_preserves_confirmed_api_rejection_but_not_local_or_uncertain_outcomes() {
+        for confirmed in [
+            RequestError::Api(crate::errors::ApiError::Unknown("offline fixture".into())),
+            RequestError::RetryAfter(Seconds::from_seconds(2)),
+            RequestError::MigrateToChatId(ChatId(42)),
+        ] {
+            let expected = confirmed.response_parameters();
+            let wrapped = OutboundRequestError::Inner(confirmed);
+            assert!(wrapped.is_api_error(), "{wrapped:?}");
+            assert_eq!(wrapped.response_parameters(), expected);
+        }
+
+        // A malformed response does not prove that the operation was rejected.
+        let malformed = serde_json::from_str::<serde_json::Value>("{").unwrap_err();
+        let ambiguous = OutboundRequestError::Inner(RequestError::InvalidJson {
+            source: Arc::new(malformed),
+            raw: "{".into(),
+        });
+        let local = OutboundRequestError::<RequestError>::Acquire(OutboundAcquireError::QueueFull);
+        for wrapped in [ambiguous, local] {
+            assert!(!wrapped.is_api_error(), "{wrapped:?}");
+            assert!(wrapped.response_parameters().is_none());
+        }
     }
 
     /// Кастомная ошибка requester-а: `RetryAfter` классифицируется через

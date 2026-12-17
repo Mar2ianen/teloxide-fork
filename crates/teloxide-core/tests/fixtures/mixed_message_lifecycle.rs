@@ -30,3 +30,36 @@ pub fn mixed_message_lifecycle(update: &Update) -> bool {
     drop(round_trip);
     preserved
 }
+
+fn callback_matches_fixture(update: &Update) -> bool {
+    let UpdateKind::CallbackQuery(callback) = &update.kind else { return false };
+    let Some(message) = callback.regular_message() else { return false };
+    let Some(parent) = message.reply_to_message() else { return false };
+    let Some(pin) = parent.pinned_message() else { return false };
+    update.id.0 == 2
+        && callback.id.0 == "fixture-callback"
+        && callback.data.as_deref() == Some("fixture")
+        && callback.inline_message_id.is_none()
+        && message.id.0 == 93
+        && parent.id.0 == 92
+        && pin.id().0 == 91
+        && pin.chat().id.0 == 42
+        && pin.regular_message().is_none()
+        && parent.reply_to_message().is_none()
+}
+
+pub fn callback_message_lifecycle(update: &Update) -> bool {
+    if !callback_matches_fixture(update) {
+        return false;
+    }
+    let cloned = update.clone();
+    if !callback_matches_fixture(&cloned) {
+        return false;
+    }
+    let Ok(wire) = serde_json::to_string(&cloned) else { return false };
+    drop(cloned);
+    let Ok(decoded) = serde_json::from_str::<Update>(&wire) else { return false };
+    let preserved = callback_matches_fixture(&decoded);
+    drop(decoded);
+    preserved
+}

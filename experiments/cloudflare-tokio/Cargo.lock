@@ -205,11 +205,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "dptree"
-version = "0.6.0"
-source = "git+https://github.com/Telorite/dptree.git?rev=62de4ec39a14eb919355474d2f5ff0550579ceb1#62de4ec39a14eb919355474d2f5ff0550579ceb1"
-
-[[package]]
 name = "dyn-clone"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1288,36 +1283,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "20f34339676cdcab560c9a82300c4c2581f68b9369aedf0fae86f2ff9565ff3e"
 
 [[package]]
-name = "telorite-cloudflare-tokio-probe"
-version = "0.1.0"
-dependencies = [
- "futures-util",
- "reqwest",
- "serde",
- "serde_json",
- "teloxide",
- "teloxide-storage",
- "tokio",
- "wasm-bindgen",
- "worker",
-]
-
-[[package]]
-name = "teloxide"
+name = "telorite"
 version = "0.21.0-rc.2"
 dependencies = [
- "dptree",
  "either",
  "futures",
  "log",
  "pin-project",
  "serde",
  "serde_json",
- "teloxide-core",
- "teloxide-macros",
- "teloxide-renderer",
- "teloxide-storage",
- "teloxide-url",
+ "telorite-core",
+ "telorite-dptree",
+ "telorite-macros",
+ "telorite-renderer",
+ "telorite-storage",
+ "telorite-url",
  "thiserror",
  "tokio",
  "tokio-stream",
@@ -1325,7 +1305,22 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-core"
+name = "telorite-cloudflare-tokio-probe"
+version = "0.1.0"
+dependencies = [
+ "futures-util",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "telorite",
+ "telorite-storage",
+ "tokio",
+ "wasm-bindgen",
+ "worker",
+]
+
+[[package]]
+name = "telorite-core"
 version = "0.17.0-rc.3"
 dependencies = [
  "bitflags",
@@ -1347,7 +1342,7 @@ dependencies = [
  "stacker",
  "take_mut",
  "takecell",
- "teloxide-url",
+ "telorite-url",
  "thiserror",
  "tokio",
  "tokio-util",
@@ -1356,7 +1351,13 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-macros"
+name = "telorite-dptree"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7ff7d9952e4710756ca5c09d718105e5de5bac68e12b099d1b83a406d532a4fd"
+
+[[package]]
+name = "telorite-macros"
 version = "0.11.2-rc.1"
 dependencies = [
  "heck",
@@ -1367,29 +1368,29 @@ dependencies = [
 ]
 
 [[package]]
-name = "teloxide-renderer"
+name = "telorite-renderer"
 version = "0.1.0"
 dependencies = [
- "teloxide-core",
- "teloxide-url",
+ "telorite-core",
+ "telorite-url",
 ]
 
 [[package]]
-name = "teloxide-storage"
+name = "telorite-storage"
 version = "0.1.0"
 dependencies = [
  "futures",
  "log",
  "serde",
  "serde_json",
- "teloxide-core",
+ "telorite-core",
  "thiserror",
  "tokio",
  "worker",
 ]
 
 [[package]]
-name = "teloxide-url"
+name = "telorite-url"
 version = "0.1.0"
 dependencies = [
  "url",

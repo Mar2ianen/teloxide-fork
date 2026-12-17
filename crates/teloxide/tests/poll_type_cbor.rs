@@ -1,5 +1,5 @@
 use serde_json::json;
-use teloxide::types::{Poll, PollType, ReportedPollType, Update, UpdateKind};
+use telorite::types::{Poll, PollType, ReportedPollType, Update, UpdateKind};
 
 #[test]
 fn cbor_poll_and_update_round_trip_unknown_and_preserve_known_wire_strings() {

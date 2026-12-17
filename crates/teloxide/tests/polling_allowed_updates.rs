@@ -5,7 +5,7 @@ use std::{io::Write, time::Duration};
 use futures::StreamExt;
 use serde_json::{json, Value};
 use support::read_http_request;
-use teloxide::{
+use telorite::{
     prelude::*,
     types::AllowedUpdate,
     update_listeners::{AsUpdateStream, Polling, UpdateListener},

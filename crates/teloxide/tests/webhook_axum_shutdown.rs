@@ -19,7 +19,7 @@ use axum::{
     routing::post,
     Json, Router,
 };
-use teloxide::{
+use telorite::{
     update_listeners::{
         webhooks::{self, Options},
         AsUpdateStream, UpdateListener,

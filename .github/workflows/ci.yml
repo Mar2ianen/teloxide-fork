@@ -117,7 +117,7 @@ jobs:
       - name: rustdoc
         run: |
           cargo docs # from .cargo/config.toml
-          RUSTDOCFLAGS=-Dwarnings cargo doc --locked -p teloxide-core --no-deps
+          RUSTDOCFLAGS=-Dwarnings cargo doc --locked -p telorite-core --no-deps
 
   test:
     name: Test
@@ -234,41 +234,41 @@ jobs:
       - name: Native Storage V2 conformance
         if: ${{ matrix.rust == 'stable' }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide-storage --lib \
+          cargo +${{ matrix.toolchain }} test --locked -p telorite-storage --lib \
             --no-default-features --features full,turso-storage v2
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide-storage \
+          cargo +${{ matrix.toolchain }} test --locked -p telorite-storage \
             --no-default-features --features full,turso-storage --test statistics_conformance
 
       - name: Test opt-in Star transaction pagination at MSRV
         if: ${{ matrix.rust == 'msrv' }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
+          cargo +${{ matrix.toolchain }} test --locked -p telorite --no-default-features \
             --features star-transaction-stream --test star_transaction_pagination
 
       - name: Test opt-in command cleanup at MSRV
         if: ${{ matrix.rust == 'msrv' }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide --no-default-features \
+          cargo +${{ matrix.toolchain }} test --locked -p telorite --no-default-features \
             --features command-cleanup,native-tls --lib dispatching::command_cleanup::tests
 
       - name: Test opt-in atomic dialogue storage
         if: ${{ matrix.rust == 'stable' }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide \
+          cargo +${{ matrix.toolchain }} test --locked -p telorite \
             --features "full atomic-dialogue-storage" --lib --test dialogue_atomic \
             --test dialogue_contract_model --test sqlite --test postgres --test redis
 
       - name: Test opt-in dispatcher queue accounting
         if: ${{ matrix.rust == 'stable' }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide --features full,update-queue-limit --lib dispatching::dispatcher::tests
+          cargo +${{ matrix.toolchain }} test --locked -p telorite --features full,update-queue-limit --lib dispatching::dispatcher::tests
 
       - name: Test opt-in rich text projection
         if: ${{ matrix.rust == 'stable' }}
         run: |
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide-renderer \
+          cargo +${{ matrix.toolchain }} test --locked -p telorite-renderer \
             --features rich-text-projection --lib rich_text_projection::tests
-          cargo +${{ matrix.toolchain }} test --locked -p teloxide \
+          cargo +${{ matrix.toolchain }} test --locked -p telorite \
             --no-default-features --features rich-text-projection --test rich_text_projection_opt_in
 
       - name: Test documentation tests
@@ -356,14 +356,14 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
-          cargo +stable test --locked -p teloxide --test di_reply_collision
+          cargo +stable test --locked -p telorite --test di_reply_collision
 
       - name: Run typed reply filter integration tests
         env:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
-          cargo +stable test --locked -p teloxide \
+          cargo +stable test --locked -p telorite \
             --features typed-reply-filter,tracing --test di_reply_collision
 
       - name: Run typed reply filter doctests
@@ -371,5 +371,5 @@ jobs:
           CARGO_PROFILE_DEV_DEBUG: "0"
           CARGO_PROFILE_TEST_DEBUG: "0"
         run: |
-          cargo +stable test --locked -p teloxide \
+          cargo +stable test --locked -p telorite \
             --features typed-reply-filter --doc

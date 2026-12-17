@@ -16,7 +16,7 @@ pub(crate) fn default_distribution_function(update: &Update) -> Option<DefaultKe
 /// change dialogue storage keys or the default dispatcher policy.
 ///
 /// ```
-/// use teloxide::{
+/// use telorite::{
 ///     dispatching::{chat_key_with_business_connections, Dispatcher},
 ///     dptree, Bot,
 /// };

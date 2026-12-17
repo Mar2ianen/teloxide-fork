@@ -5,41 +5,41 @@ repo="$(git rev-parse --show-toplevel)"
 mkdir -p "$repo/target/tmp"
 export TMPDIR="$repo/target/tmp"
 
-list_file="$repo/target/tmp/teloxide-core-package-files.txt"
-metadata_file="$repo/target/tmp/teloxide-core-package-metadata.json"
+list_file="$repo/target/tmp/telorite-core-package-files.txt"
+metadata_file="$repo/target/tmp/telorite-core-package-metadata.json"
 
-# teloxide-core depends on the workspace-local teloxide-url leaf, which is
-# published to crates.io before teloxide-core at release time but does not
-# exist in the index yet, so a plain `cargo package -p teloxide-core`
+# telorite-core depends on the workspace-local telorite-url leaf, which is
+# published to crates.io before telorite-core at release time but does not
+# exist in the index yet, so a plain `cargo package -p telorite-core`
 # cannot resolve it. Simulate that publish order: package the leaf, vendor
 # the registry dependencies, add the packaged leaf to the vendor directory
-# with its archive checksum, and package teloxide-core against the vendor
-# source replacement. The packaged teloxide-core manifest still records
-# the version-only teloxide-url dependency.
+# with its archive checksum, and package telorite-core against the vendor
+# source replacement. The packaged telorite-core manifest still records
+# the version-only telorite-url dependency.
 vendor_dir="$repo/target/tmp/vendor"
-cargo package --locked --allow-dirty -p teloxide-url
+cargo package --locked --allow-dirty -p telorite-url
 rm -rf "$vendor_dir"
 cargo vendor --locked "$vendor_dir" >/dev/null
 leaf_version="$(
   cargo metadata --locked --no-deps --format-version 1 |
-    python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"] == "teloxide-url"))'
+    python3 -c 'import json,sys; m=json.load(sys.stdin); print(next(p["version"] for p in m["packages"] if p["name"] == "telorite-url"))'
 )"
-leaf_crate="$repo/target/package/teloxide-url-$leaf_version.crate"
-leaf_dir="$repo/target/package/teloxide-url-$leaf_version"
-rm -rf "$vendor_dir/teloxide-url"
-cp -r "$leaf_dir" "$vendor_dir/teloxide-url"
-rm -f "$vendor_dir/teloxide-url/Cargo.lock"
+leaf_crate="$repo/target/package/telorite-url-$leaf_version.crate"
+leaf_dir="$repo/target/package/telorite-url-$leaf_version"
+rm -rf "$vendor_dir/telorite-url"
+cp -r "$leaf_dir" "$vendor_dir/telorite-url"
+rm -f "$vendor_dir/telorite-url/Cargo.lock"
 leaf_sha256="$(sha256sum "$leaf_crate" | cut -d' ' -f1)"
-printf '{"files":{},"package":"%s"}' "$leaf_sha256" >"$vendor_dir/teloxide-url/.cargo-checksum.json"
+printf '{"files":{},"package":"%s"}' "$leaf_sha256" >"$vendor_dir/telorite-url/.cargo-checksum.json"
 package_config=(
   --config 'source.crates-io.replace-with="vendored-sources"'
   --config "source.vendored-sources.directory=\"$vendor_dir\""
 )
 
-cargo package --locked --allow-dirty -p teloxide-core --list "${package_config[@]}" >"$list_file"
+cargo package --locked --allow-dirty -p telorite-core --list "${package_config[@]}" >"$list_file"
 
 if grep -Eq '^(lean|verification|fuzz|target)/' "$list_file"; then
-  echo "verification-only files unexpectedly enter the teloxide-core package:" >&2
+  echo "verification-only files unexpectedly enter the telorite-core package:" >&2
   grep -E '^(lean|verification|fuzz|target)/' "$list_file" >&2
   exit 1
 fi
@@ -65,15 +65,15 @@ import json
 import sys
 
 metadata = json.load(open(sys.argv[1], encoding="utf-8"))
-packages = [package for package in metadata["packages"] if package["name"] == "teloxide-core"]
+packages = [package for package in metadata["packages"] if package["name"] == "telorite-core"]
 if len(packages) != 1:
-    raise SystemExit(f"expected one teloxide-core manifest, got {len(packages)}")
+    raise SystemExit(f"expected one telorite-core manifest, got {len(packages)}")
 print(packages[0]["version"])
 PY
 )"
 
-cargo package --locked --allow-dirty -p teloxide-core "${package_config[@]}"
-archive="$repo/target/package/teloxide-core-$version.crate"
+cargo package --locked --allow-dirty -p telorite-core "${package_config[@]}"
+archive="$repo/target/package/telorite-core-$version.crate"
 test -s "$archive"
 
 python3 - "$archive" "$list_file" "$unicode_license_source" "$unicode_license_relative" <<'PY'

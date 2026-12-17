@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::{from_slice, to_vec, Value};
-use teloxide::types::Percentage;
+use telorite::types::Percentage;
 
 #[test]
 fn percentage_cbor_accepts_the_documented_range_and_preserves_wire() {

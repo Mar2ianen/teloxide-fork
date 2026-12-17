@@ -6,7 +6,7 @@ use std::{
     fmt::{Debug, Display},
     sync::Arc,
 };
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{RedisStorage, RedisStorageError, Serializer, Storage},
     types::ChatId,
 };
@@ -16,7 +16,7 @@ use teloxide::{
 async fn test_redis_json() {
     let storage = RedisStorage::open(
         "redis://127.0.0.1:7777",
-        teloxide::dispatching::dialogue::serializer::Json,
+        telorite::dispatching::dialogue::serializer::Json,
     )
     .await
     .unwrap();
@@ -28,7 +28,7 @@ async fn test_redis_json() {
 async fn test_redis_bincode() {
     let storage = RedisStorage::open(
         "redis://127.0.0.1:7778",
-        teloxide::dispatching::dialogue::serializer::Bincode,
+        telorite::dispatching::dialogue::serializer::Bincode,
     )
     .await
     .unwrap();
@@ -40,7 +40,7 @@ async fn test_redis_bincode() {
 async fn test_redis_cbor() {
     let storage = RedisStorage::open(
         "redis://127.0.0.1:7779",
-        teloxide::dispatching::dialogue::serializer::Cbor,
+        telorite::dispatching::dialogue::serializer::Cbor,
     )
     .await
     .unwrap();
@@ -50,7 +50,7 @@ async fn test_redis_cbor() {
 #[tokio::test]
 #[cfg_attr(not(CI_REDIS), ignore)]
 async fn redis_legacy_recovery_keeps_a_concurrent_insert() {
-    use teloxide::dispatching::dialogue::{serializer::Json, DialogueRecovery, ObservedDialogue};
+    use telorite::dispatching::dialogue::{serializer::Json, DialogueRecovery, ObservedDialogue};
 
     let url = "redis://127.0.0.1:7777";
     let reader = RedisStorage::open(url, Json).await.unwrap();
@@ -80,7 +80,7 @@ async fn redis_legacy_recovery_keeps_a_concurrent_insert() {
 #[cfg_attr(not(CI_REDIS), ignore)]
 async fn atomic_across_redis_pools_preserves_undecodable_value() {
     use deadpool_redis::redis::{AsyncCommands, Client};
-    use teloxide::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
+    use telorite::dispatching::dialogue::{serializer::Json, AtomicInitError, Dialogue};
 
     let url = "redis://127.0.0.1:7777";
     let first = RedisStorage::open(url, Json).await.unwrap();
@@ -175,7 +175,7 @@ async fn redis_remove_uses_single_del_command() {
         },
     };
 
-    use teloxide::dispatching::dialogue::serializer::Json;
+    use telorite::dispatching::dialogue::serializer::Json;
 
     // Minimal RESP fake: records every command name and answers
     // SET/GET/DEL/PING from an in-memory map, so the exact wire shape of

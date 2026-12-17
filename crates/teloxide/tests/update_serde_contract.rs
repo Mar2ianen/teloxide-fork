@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value as CborValue;
-use teloxide::types::{Update, UpdateKind};
+use telorite::types::{Update, UpdateKind};
 
 fn object<const N: usize>(entries: [(&'static str, CborValue); N]) -> CborValue {
     CborValue::Map(
@@ -191,10 +191,10 @@ fn rich_input_message_content_keeps_cbor_deserialization() {
         }
     });
     let cbor = serde_cbor::to_vec(&fixture).expect("encode rich content");
-    let content = serde_cbor::from_slice::<teloxide::types::InputMessageContent>(&cbor)
+    let content = serde_cbor::from_slice::<telorite::types::InputMessageContent>(&cbor)
         .expect("CBOR rich input content");
 
-    let teloxide::types::InputMessageContent::Rich(content) = content else {
+    let telorite::types::InputMessageContent::Rich(content) = content else {
         panic!("expected Rich content");
     };
     assert!(content.rich_message.blocks_ref().is_some());
@@ -203,9 +203,9 @@ fn rich_input_message_content_keeps_cbor_deserialization() {
 #[test]
 fn checklist_task_completed_by_chat_survives_cbor_round_trip() {
     let wire = r#"{"id":1,"text":"t","completed_by_chat":{"id":-100123,"title":"chan","type":"channel"},"completion_date":1700000000}"#;
-    let task: teloxide::types::ChecklistTask = serde_json::from_str(wire).expect("JSON task");
+    let task: telorite::types::ChecklistTask = serde_json::from_str(wire).expect("JSON task");
     let cbor = serde_cbor::to_vec(&task).expect("encode CBOR task");
-    let decoded: teloxide::types::ChecklistTask = serde_cbor::from_slice(&cbor).expect("CBOR task");
+    let decoded: telorite::types::ChecklistTask = serde_cbor::from_slice(&cbor).expect("CBOR task");
     assert_eq!(decoded, task);
     assert!(decoded.completed_by_chat.is_some());
     assert!(decoded.is_completed());
@@ -213,7 +213,7 @@ fn checklist_task_completed_by_chat_survives_cbor_round_trip() {
 
 #[test]
 fn legacy_geo_input_message_content_decodes_by_shape_in_cbor() {
-    use teloxide::types::InputMessageContent;
+    use telorite::types::InputMessageContent;
 
     let location = object([
         ("latitude", CborValue::Float(1.25)),
@@ -253,7 +253,7 @@ fn legacy_geo_input_message_content_decodes_by_shape_in_cbor() {
 
 #[test]
 fn message_entities_preserve_kind_and_range_in_cbor_archives() {
-    use teloxide::types::{MessageEntity, MessageEntityKind};
+    use telorite::types::{MessageEntity, MessageEntityKind};
 
     for fixture in [
         r#"{"type":"bold","offset":1,"length":2}"#,

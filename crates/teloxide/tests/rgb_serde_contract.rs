@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value as CborValue;
-use teloxide::types::{Argb, BackgroundFill, BackgroundFillSolid, Rgb};
+use telorite::types::{Argb, BackgroundFill, BackgroundFillSolid, Rgb};
 
 fn solid(color: CborValue) -> CborValue {
     CborValue::Map(

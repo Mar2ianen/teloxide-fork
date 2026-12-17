@@ -9,7 +9,7 @@ use std::sync::{
 
 use futures::future::BoxFuture;
 
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{
         AtomicInitError, AtomicStorage, Dialogue, InMemStorage, Storage, TraceStorage,
     },

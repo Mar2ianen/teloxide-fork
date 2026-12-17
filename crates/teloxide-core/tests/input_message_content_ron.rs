@@ -102,3 +102,37 @@ fn nested_venue_preserves_place_metadata_with_either_tag_order_in_json_and_ron()
         assert_eq!(ron::from_str::<InlineQueryResult>(&fixture(&wire_ron)).unwrap(), expected);
     }
 }
+
+#[test]
+fn nested_location_preserves_fractional_optional_fields_with_either_tag_order() {
+    use teloxide_core::types::InlineQueryResultArticle;
+
+    let json = r#"{"latitude":-1.25,"longitude":2.5,"horizontal_accuracy":3.125,"heading":4,"proximity_alert_radius":5}"#;
+    let ron = r#"(latitude:-1.25,longitude:2.5,horizontal_accuracy:Some(3.125),heading:Some(4),proximity_alert_radius:Some(5))"#;
+    let location: InputMessageContent = serde_json::from_str(json).unwrap();
+    let InputMessageContent::Location(coords) = &location else {
+        panic!("expected Location without Venue markers");
+    };
+    assert_eq!(
+        (coords.latitude, coords.longitude, coords.horizontal_accuracy),
+        (-1.25, 2.5, Some(3.125))
+    );
+    assert_eq!(ron::from_str::<InputMessageContent>(ron).unwrap(), location);
+
+    let expected =
+        InlineQueryResult::Article(InlineQueryResultArticle::new("id", "title", location));
+    for (content, from_ron) in [(json, false), (ron, true)] {
+        let fields = format!(r#""id":"id","title":"title","input_message_content":{content}"#);
+        for wire in [
+            format!(r#"{{"type":"article",{fields}}}"#),
+            format!(r#"{{{fields},"type":"article"}}"#),
+        ] {
+            let decoded: InlineQueryResult = if from_ron {
+                ron::from_str(&wire).unwrap()
+            } else {
+                serde_json::from_str(&wire).unwrap()
+            };
+            assert_eq!(decoded, expected, "{wire}");
+        }
+    }
+}

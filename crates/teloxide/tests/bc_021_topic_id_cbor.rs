@@ -1,4 +1,4 @@
-use teloxide::types::{DirectMessagesTopic, TopicId};
+use telorite::types::{DirectMessagesTopic, TopicId};
 
 #[test]
 fn wide_topic_id_round_trips_through_cbor() {

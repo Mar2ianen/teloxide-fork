@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value as CborValue;
-use teloxide::types::{SuggestedPostPaid, Update, UpdateKind};
+use telorite::types::{SuggestedPostPaid, Update, UpdateKind};
 
 fn object<const N: usize>(entries: [(&'static str, CborValue); N]) -> CborValue {
     CborValue::Map(

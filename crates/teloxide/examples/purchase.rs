@@ -12,7 +12,7 @@
 // - John Doe, product 'Banana' has been purchased successfully!
 // ```
 
-use teloxide::{
+use telorite::{
     dispatching::{dialogue, dialogue::InMemStorage, UpdateHandler},
     prelude::*,
     types::{InlineKeyboardButton, InlineKeyboardMarkup},
@@ -62,7 +62,7 @@ async fn main() {
 fn schema() -> UpdateHandler<Box<dyn std::error::Error + Send + Sync + 'static>> {
     use dptree::case;
 
-    let command_handler = teloxide::filter_command::<Command, _>()
+    let command_handler = telorite::filter_command::<Command, _>()
         .branch(
             case![State::Start]
                 .branch(case![Command::Help].endpoint(help))

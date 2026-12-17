@@ -1,4 +1,4 @@
-use teloxide::types::{EncryptedPassportElement, PassportElementType};
+use telorite::types::{EncryptedPassportElement, PassportElementType};
 
 fn cbor_round_trip(json: &str) -> EncryptedPassportElement {
     let element: EncryptedPassportElement = serde_json::from_str(json).unwrap();

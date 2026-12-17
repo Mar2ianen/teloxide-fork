@@ -10,8 +10,8 @@ resolver = "2"
 
 [dependencies]
 futures-util = { version = "0.3", default-features = false }
-teloxide = { path = "../../crates/teloxide", default-features = false, features = ["macros", "workers"] }
-teloxide-storage = { path = "../../crates/teloxide-storage", default-features = false, features = ["cloudflare-sqlite-storage"] }
+teloxide = { package = "telorite", path = "../../crates/teloxide", default-features = false, features = ["macros", "workers"] }
+teloxide-storage = { package = "telorite-storage", path = "../../crates/teloxide-storage", default-features = false, features = ["cloudflare-sqlite-storage"] }
 wasm-bindgen = "=0.2.130"
 reqwest = { version = "=0.13.5", default-features = false, features = ["json", "multipart"] }
 serde = { version = "1", features = ["derive"] }

@@ -1,4 +1,4 @@
-use teloxide::utils::command::{parse_command, parse_command_with_prefix};
+use telorite::utils::command::{parse_command, parse_command_with_prefix};
 
 #[test]
 fn literal_prefix_is_consumed_before_tokenizing_arguments() {
@@ -24,7 +24,7 @@ fn plain_helper_rejects_empty_headers_and_malformed_destinations() {
 #[cfg(feature = "macros")]
 #[test]
 fn derived_parser_rejects_malformed_destinations_without_retokenizing_args() {
-    use teloxide::utils::command::{BotCommands, ParseError};
+    use telorite::utils::command::{BotCommands, ParseError};
 
     #[derive(BotCommands, Debug, PartialEq)]
     #[command(rename_rule = "lowercase", command_separator = "|")]
@@ -107,7 +107,7 @@ fn command_header_grammar_matrix() {
 #[cfg(feature = "macros")]
 #[test]
 fn derived_command_header_preserves_arguments_across_destination_classes() {
-    use teloxide::utils::command::{BotCommands, ParseError};
+    use telorite::utils::command::{BotCommands, ParseError};
 
     #[derive(BotCommands, Debug, PartialEq)]
     #[command(rename_rule = "lowercase", command_separator = "|")]
@@ -155,7 +155,7 @@ fn plain_header_preserves_literal_prefix_and_non_whitespace_scalars() {
 #[cfg(feature = "macros")]
 #[test]
 fn derived_header_keeps_literal_separator_remainder_and_error_precedence() {
-    use teloxide::utils::command::{BotCommands, ParseError};
+    use telorite::utils::command::{BotCommands, ParseError};
 
     #[derive(BotCommands, Debug, PartialEq)]
     #[command(prefix = "бот ", rename_rule = "lowercase", command_separator = "::")]

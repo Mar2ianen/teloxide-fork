@@ -13,7 +13,7 @@
 //    Age: 223
 //    Location: Middle-earth
 // ```
-use teloxide::{dispatching::dialogue::InMemStorage, prelude::*};
+use telorite::{dispatching::dialogue::InMemStorage, prelude::*};
 
 type MyDialogue = Dialogue<State, InMemStorage<State>>;
 type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;

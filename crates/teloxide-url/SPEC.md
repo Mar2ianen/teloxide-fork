@@ -147,6 +147,13 @@ Route classification (`TelegramLink`):
   spelling (see `parse_custom_emoji_uri`); a candidate marker, not proof
   of a custom-emoji occurrence.
 - `Share` — `/share/url?url=…`, `tg://msg_url?url=`, `tg://share?url=`.
+  The documented aliases `/share?url=…` and `/msg/url?url=…` classify
+  as Share only with a nonempty `url` and no bot-start parameter. Bare
+  profile/Mini App links and the existing `/share/url` behavior stay
+  unchanged. The typed link carries the decoded target URL only, not
+  the optional draft `text`. The pinned TDLib implementation handles
+  `/share/url` and `/msg/url`; bare `/share?url=…` follows the official
+  [deep-link documentation](https://core.telegram.org/api/links#share-links).
 - `Reserved` — bare reserved first segments (oauth, login, proxy, socks,
   iv, boost, invoice, giftcode, addstickers, addemoji) and the sensitive
   `tg://login|proxy|socks|confirmphone|passport` routes. Reserved routes

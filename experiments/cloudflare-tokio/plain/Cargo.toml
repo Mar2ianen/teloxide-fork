@@ -14,5 +14,5 @@ crate-type = ["cdylib"]
 auth = ["dep:teloxide-auth"]
 
 [dependencies]
-teloxide-auth = { path = "../../../crates/teloxide-auth", default-features = false, features = ["storage", "wasm-js"], optional = true }
-teloxide-storage = { path = "../../../crates/teloxide-storage", default-features = false }
+teloxide-auth = { package = "telorite-auth", path = "../../../crates/teloxide-auth", default-features = false, features = ["storage", "wasm-js"], optional = true }
+teloxide-storage = { package = "telorite-storage", path = "../../../crates/teloxide-storage", default-features = false }

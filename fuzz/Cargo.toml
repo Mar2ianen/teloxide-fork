@@ -10,9 +10,9 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 serde_json = "1"
-teloxide = { path = "../crates/teloxide", default-features = false, optional = true }
-teloxide-core = { path = "../crates/teloxide-core", default-features = false }
-teloxide-url = { path = "../crates/teloxide-url" }
+teloxide = { package = "telorite", path = "../crates/teloxide", default-features = false, optional = true }
+teloxide-core = { package = "telorite-core", path = "../crates/teloxide-core", default-features = false }
+teloxide-url = { package = "telorite-url", path = "../crates/teloxide-url" }
 
 [features]
 renderer = ["dep:teloxide"]

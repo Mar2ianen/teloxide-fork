@@ -1,7 +1,7 @@
 // Set the `DB_REMEMBER_REDIS` environmental variable if you want to use Redis.
 // Otherwise, the default is Sqlite.
 
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{
         serializer::{Bincode, Json},
         ErasedStorage, RedisStorage, SqliteStorage, Storage,

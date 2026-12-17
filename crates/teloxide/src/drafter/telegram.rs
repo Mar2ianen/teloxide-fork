@@ -710,12 +710,12 @@ impl<R> NativeTextBackend<R> {
     /// the final message through the signed chat-ID interface.
     ///
     /// ```compile_fail,E0308
-    /// use teloxide::{drafter::NativeTextBackend, types::UserId};
+    /// use telorite::{drafter::NativeTextBackend, types::UserId};
     /// let _: NativeTextBackend<()> = NativeTextBackend::new((), UserId(42));
     /// ```
     ///
     /// ```
-    /// use teloxide::{
+    /// use telorite::{
     ///     drafter::NativeTextBackend,
     ///     types::{UserId, UserIdOutOfChatRange},
     /// };

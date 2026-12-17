@@ -201,6 +201,15 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
         return Response::error("Fixture reply chain changed during lifecycle", 500);
     }
 
+    if check_replies.as_deref() == Some("1")
+        && !updates
+            .iter()
+            .find(|update| update.id.0 == 2)
+            .is_some_and(mixed_message_fixture::callback_message_lifecycle)
+    {
+        return Response::error("Fixture callback reply/pin changed during lifecycle", 500);
+    }
+
     if check_replies.as_deref() == Some("2")
         && !updates
             .iter()

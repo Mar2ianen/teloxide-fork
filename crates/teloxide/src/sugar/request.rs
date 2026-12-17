@@ -55,9 +55,9 @@ macro_rules! impl_request_link_preview_ext {
 /// `SendChatAction`) intentionally do not:
 ///
 /// ```compile_fail
-/// # use teloxide::{prelude::*, types::ChatAction};
-/// # let bot = teloxide::Bot::new("TOKEN");
-/// let _ = bot.send_chat_action(teloxide::types::ChatId(1), ChatAction::Typing).reply_to(1);
+/// # use telorite::{prelude::*, types::ChatAction};
+/// # let bot = telorite::Bot::new("TOKEN");
+/// let _ = bot.send_chat_action(telorite::types::ChatId(1), ChatAction::Typing).reply_to(1);
 /// ```
 pub trait RequestReplyExt<P> {
     /// Replaces `.reply_parameters(ReplyParameters::new(msg.id))`

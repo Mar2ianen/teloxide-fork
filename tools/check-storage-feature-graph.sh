@@ -6,7 +6,7 @@ cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 assert_graph() {
     local profile=$1 sqlite=$2 postgres=$3 names want actual driver
-    names=$(cargo tree --locked -p teloxide --no-default-features \
+    names=$(cargo tree --locked -p telorite --no-default-features \
         --features "$profile" --edges normal,build --prefix none --format '{p}' |
         awk '{print $1}')
     for driver in sqlite postgres; do

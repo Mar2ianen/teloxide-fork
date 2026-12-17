@@ -22,7 +22,7 @@ use std::{
     },
 };
 
-use teloxide::{
+use telorite::{
     dispatching::{
         dialogue::{enter, Dialogue, GetChatId, Storage},
         DpHandlerDescription,

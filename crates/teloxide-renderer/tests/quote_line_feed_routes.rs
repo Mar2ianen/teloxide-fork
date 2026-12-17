@@ -1,5 +1,7 @@
 use teloxide_core::types as fixture_message;
-use teloxide_renderer::render as fixture_render;
+use teloxide_renderer::{
+    html as fixture_html, markdown as fixture_markdown, render as fixture_render,
+};
 
 #[path = "fixtures/quote_line_feed_routes.rs"]
 mod fixture;

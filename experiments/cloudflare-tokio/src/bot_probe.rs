@@ -162,7 +162,10 @@ fn reply_chain_lifecycle(update: &Update) -> bool {
 #[path = "../../../crates/teloxide-core/tests/fixtures/rich_inline_round_trip.rs"]
 mod rich_inline_fixture;
 
-use teloxide::{types as fixture_message, utils::render as fixture_render};
+use teloxide::{
+    types as fixture_message,
+    utils::{html as fixture_html, markdown as fixture_markdown, render as fixture_render},
+};
 
 #[path = "../../../crates/teloxide-renderer/tests/fixtures/quote_line_feed_routes.rs"]
 mod quote_line_feed_fixture;

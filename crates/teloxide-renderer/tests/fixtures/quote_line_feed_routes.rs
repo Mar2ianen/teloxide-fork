@@ -1,4 +1,5 @@
 use super::{
+    fixture_html, fixture_markdown,
     fixture_message::Message,
     fixture_render::{RenderMessageTextHelper, Renderer},
 };
@@ -16,6 +17,19 @@ pub fn quote_line_feed_routes() -> Result<(), String> {
             "<blockquote expandable>one<b>🪐</b>\n</blockquote>plain",
         ),
     ] {
+        // The standalone helpers have their own formatting implementation.
+        let (fragment_md, fragment_html) = if kind == "blockquote" {
+            (fixture_markdown::blockquote("one*🪐*\n"), fixture_html::blockquote("one<b>🪐</b>\n"))
+        } else {
+            (
+                fixture_markdown::expandable_blockquote("one*🪐*\n"),
+                fixture_html::expandable_blockquote("one<b>🪐</b>\n"),
+            )
+        };
+        if format!("{fragment_md}plain") != markdown || format!("{fragment_html}plain") != html {
+            return Err(format!("{kind}: standalone helper diverged from Renderer"));
+        }
+
         let entities = serde_json::json!([
             {"type": kind, "offset": 0, "length": 6},
             {"type": "bold", "offset": 3, "length": 2}

@@ -29,6 +29,10 @@ enum Action {
     Updates(Vec<u32>),
     /// Respond with an explicit Telegram API error (400).
     ApiError,
+    /// Respond with a parameterized Bot API rejection.
+    ApiErrorWithParameters(u16, Value),
+    /// Send a response whose payload cannot be decoded as a Bot API envelope.
+    InvalidJson,
     /// Respond with the given HTTP status and an `ok:false` envelope
     /// carrying that `error_code` (used to exercise the core 5xx delay
     /// inside a polling cycle).
@@ -126,6 +130,28 @@ async fn serve_inner(
                         socket,
                         "HTTP/1.1 400 Bad Request\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
                         response.len()
+                    )
+                    .unwrap();
+                }
+                Action::ApiErrorWithParameters(status, parameters) => {
+                    let response = json!({
+                        "ok": false,
+                        "error_code": status,
+                        "description": "offline fixture",
+                        "parameters": parameters,
+                    })
+                    .to_string();
+                    write!(
+                        socket,
+                        "HTTP/1.1 {status} Rejected\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{response}",
+                        response.len()
+                    )
+                    .unwrap();
+                }
+                Action::InvalidJson => {
+                    write!(
+                        socket,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 1\r\nConnection: close\r\n\r\n{{"
                     )
                     .unwrap();
                 }
@@ -401,9 +427,19 @@ async fn ambiguous_initial_drop_response_loss_is_not_replayed() {
 async fn outbound_polling_replays_only_the_confirmed_rejection() {
     use teloxide::outbound::{OutboundQueue, OutboundSettings};
 
-    for (initial, should_replay) in
-        [(Exchange::api_error(-1), true), (Exchange::drop_connection(-1), false)]
-    {
+    let initial_drop =
+        |action| Exchange { offset: -1, graceful: false, expected_timeout: Some(0), action };
+    for (kind, action, retry_offset) in [
+        ("API rejection", Action::ApiError, -1),
+        ("retry after", Action::ApiErrorWithParameters(429, json!({"retry_after": 0})), -1),
+        (
+            "migration",
+            Action::ApiErrorWithParameters(400, json!({"migrate_to_chat_id": -1000000000042_i64})),
+            -1,
+        ),
+        ("lost response", Action::DropConnection, 0),
+        ("invalid envelope", Action::InvalidJson, 0),
+    ] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
         let queue = OutboundQueue::new_spawn(OutboundSettings::default()).unwrap();
@@ -413,9 +449,9 @@ async fn outbound_polling_replays_only_the_confirmed_rejection() {
             .backoff_strategy(|_| Duration::ZERO)
             .build();
 
-        let mut exchanges = vec![initial];
-        if should_replay {
-            exchanges.push(Exchange::new(-1, &[41]));
+        let mut exchanges = vec![initial_drop(action)];
+        if retry_offset < 0 {
+            exchanges.push(Exchange::new(retry_offset, &[41]));
             exchanges.push(Exchange::new(42, &[42]));
         } else {
             exchanges.push(Exchange::new(0, &[42]));
@@ -433,7 +469,7 @@ async fn outbound_polling_replays_only_the_confirmed_rejection() {
             });
         })
         .await
-        .expect("outbound polling follows the scripted request sequence");
+        .unwrap_or_else(|_| panic!("{kind}: outbound polling did not follow the expected offsets"));
     }
 }
 

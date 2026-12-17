@@ -287,10 +287,11 @@ async function procMemory() {
       assert.deepEqual(JSON.parse(oneBody), {
         bot_id: 7, dispatched: 1, sqlite_revision: 2, events: [["callback", 5]],
       });
+      const mixed = JSON.parse(await readFile(resolve(__dirname, "../../crates/teloxide-core/tests/fixtures/message-reply-pinned.json"), "utf8"));
       const policy = await dispatchFixture(JSON.stringify([
-        { update_id: 3, message: { ...fixtureMessage, text: "not a command", from } },
+        mixed,
         { update_id: 4, message: { ...fixtureMessage, text: "/fail@fixture_bot", from } },
-      ]));
+      ]), { "x-fixture-reply-chain": "2" });
       const policyBody = await policy.text();
       assert.equal(policy.status, 200, policyBody);
       assert.deepEqual(JSON.parse(policyBody), {

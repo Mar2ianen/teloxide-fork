@@ -136,3 +136,23 @@ fn pinned_message_update_retains_regular_and_inaccessible_leaves_after_clone_and
         );
     }
 }
+
+use teloxide_core::types as fixture_types;
+
+#[path = "fixtures/mixed_message_lifecycle.rs"]
+mod mixed_message_fixture;
+
+#[test]
+fn mixed_reply_and_pin_lifecycle_matches_workerd_fixture() {
+    const STACK: usize = 2 * 1024 * 1024;
+    std::thread::Builder::new()
+        .stack_size(STACK)
+        .spawn(|| {
+            let json = include_str!("fixtures/message-reply-pinned.json");
+            let update: Update = serde_json::from_str(json).unwrap();
+            assert!(mixed_message_fixture::mixed_message_lifecycle(&update));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

@@ -156,3 +156,11 @@ fn mixed_reply_and_pin_lifecycle_matches_workerd_fixture() {
         .join()
         .unwrap();
 }
+
+#[test]
+fn ordinary_callback_reply_and_inaccessible_pin_survive_full_lifecycle() {
+    let wire = include_str!("fixtures/callback-reply-inaccessible-pin.json");
+    let update: Update = serde_json::from_str(wire).unwrap();
+    assert!(mixed_message_fixture::callback_message_lifecycle(&update));
+    drop(update);
+}

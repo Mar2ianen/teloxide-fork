@@ -261,9 +261,9 @@ async function procMemory() {
           },
         },
       };
-      const chatCallback = { update_id: 2, callback_query: {
-        id: "fixture-callback", from, message: fixtureMessage, chat_instance: "fixture-chat", data: "fixture",
-      } };
+      const chatCallback = JSON.parse(await readFile(resolve(
+        __dirname, "../../crates/teloxide-core/tests/fixtures/callback-reply-inaccessible-pin.json",
+      ), "utf8"));
       const inlineCallback = { update_id: 5, callback_query: {
         id: "fixture-callback", from, inline_message_id: "fixture-inline", chat_instance: "fixture-chat", data: "fixture",
       } };

@@ -224,15 +224,15 @@ impl<'de> Visitor<'de> for UniqueValueVisitor<'_> {
     {
         let mut values = serde_json::Map::new();
         let first_owned = std::cell::Cell::new(false);
-        while let Some(key) = object.next_key::<String>()? {
-            if values.contains_key(&key) {
+        while let Some(key) = object.next_key::<super::wire_decode::Key<'de>>()? {
+            if values.contains_key(key.as_str()) {
                 return Err(de::Error::custom("duplicate decoded JSON object key"));
             }
             let value = object.next_value_seed(UniqueValueSeed {
                 human_readable: self.human_readable,
                 owned_string: (self.human_readable && values.is_empty()).then_some(&first_owned),
             })?;
-            values.insert(key, value);
+            values.insert(key.into_owned(), value);
         }
 
         // In the pinned serde_json's generic visitor, genuine AP numeric

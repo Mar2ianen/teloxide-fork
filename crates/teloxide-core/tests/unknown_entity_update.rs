@@ -60,12 +60,15 @@ async fn typed_requests_reject_unknown_message_entities_before_transport() {
     // A reply from the service cannot be mistaken for a typed serialization
     // rejection.
     let bot = Bot::new("TEST").set_api_url("http://127.0.0.1:9".parse().unwrap());
-    let json =
-        bot.send_message(teloxide_core::types::ChatId(1), "x").entities(vec![entity.clone()]);
+    let json = bot
+        .send_message("x")
+        .chat_id(teloxide_core::types::ChatId(1))
+        .entities(vec![entity.clone()]);
     assert!(matches!(json.send_ref().await, Err(RequestError::Serialization(_))));
 
     let multipart = bot
-        .send_photo(teloxide_core::types::ChatId(1), InputFile::memory(b"fixture".to_vec()))
+        .send_photo(InputFile::memory(b"fixture".to_vec()))
+        .chat_id(teloxide_core::types::ChatId(1))
         .caption("x")
         .caption_entities(vec![entity.clone()]);
     assert!(multipart.send_ref().await.unwrap_err().is_multipart_serialization_error());

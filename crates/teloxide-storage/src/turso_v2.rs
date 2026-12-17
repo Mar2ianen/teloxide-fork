@@ -1,7 +1,7 @@
 //! Native Turso implementation of the Storage V2 contracts.
 //!
-//! Uses the real embedded `turso` Rust SDK (pinned `=0.9.0-pre.10`), not SQLite or
-//! libSQL compatibility layers. The opened [`turso::Database`] handle is
+//! Uses the real embedded `turso` Rust SDK (pinned `=0.9.0-pre.10`), not SQLite
+//! or libSQL compatibility layers. The opened [`turso::Database`] handle is
 //! cloned into the storage and shared by all components; every operation
 //! uses a fresh `connect()` (no global `Mutex<Connection>`).
 //!

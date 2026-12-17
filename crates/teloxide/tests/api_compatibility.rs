@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex};
 
 use futures::future::BoxFuture;
-use teloxide::{
+use telorite::{
     dispatching::{dialogue::GetChatId, Dispatcher, UpdateFilterExt},
     dptree,
     error_handlers::{ErrorHandler, OnError},

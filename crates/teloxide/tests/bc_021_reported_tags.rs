@@ -1,5 +1,5 @@
 use serde_cbor::Value;
-use teloxide::types::{AllowedUpdate, WebhookInfo};
+use telorite::types::{AllowedUpdate, WebhookInfo};
 
 #[test]
 fn cbor_webhook_report_retains_unknown_without_outgoing_conversion() {

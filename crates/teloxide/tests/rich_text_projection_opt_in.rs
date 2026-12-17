@@ -1,6 +1,6 @@
 #![cfg(feature = "rich-text-projection")]
 
-use teloxide::{types::RichMessage, utils::rich_text_projection::project_rich_message};
+use telorite::{types::RichMessage, utils::rich_text_projection::project_rich_message};
 
 #[test]
 fn public_facade_projects_an_empty_message() {

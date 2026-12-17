@@ -5,10 +5,10 @@
 use std::num::ParseIntError;
 
 #[cfg(feature = "macros")]
-use teloxide::utils::command::{BotCommands, ParseError};
+use telorite::utils::command::{BotCommands, ParseError};
 
 // We put tests here because macro expand in unit tests in module
-// teloxide::utils::command was a failure
+// telorite::utils::command was a failure
 
 #[test]
 #[cfg(feature = "macros")]
@@ -22,7 +22,7 @@ fn registration_serializes_names_without_the_default_prefix() {
         Start,
     }
 
-    let payload = teloxide::payloads::SetMyCommands::new(Commands::bot_commands());
+    let payload = telorite::payloads::SetMyCommands::new(Commands::bot_commands());
     assert_eq!(
         serde_json::to_value(payload).unwrap(),
         serde_json::json!({
@@ -70,7 +70,7 @@ fn raw_identifiers_use_semantic_command_names() {
         "/type — Set the type.\n/showhelp — Show help.\n/explicit — Use the explicit name."
     );
 
-    let payload = teloxide::payloads::SetMyCommands::new(Commands::bot_commands());
+    let payload = telorite::payloads::SetMyCommands::new(Commands::bot_commands());
     assert_eq!(
         serde_json::to_value(payload).unwrap(),
         serde_json::json!({
@@ -100,7 +100,7 @@ fn registration_ignores_custom_prefix_and_aliases_without_changing_parsing_or_he
         OtherWay,
     }
 
-    let payload = teloxide::payloads::SetMyCommands::new(Commands::bot_commands());
+    let payload = telorite::payloads::SetMyCommands::new(Commands::bot_commands());
     assert_eq!(
         serde_json::to_value(&payload).unwrap(),
         serde_json::json!({
@@ -362,7 +362,7 @@ fn parse_with_command_separator4() {
 #[cfg(feature = "macros")]
 fn parse_custom_parser() {
     mod parser {
-        use teloxide::utils::command::ParseError;
+        use telorite::utils::command::ParseError;
 
         pub fn custom_parse_function(s: String) -> Result<(u8, String), ParseError> {
             let vec = s.split_whitespace().collect::<Vec<_>>();
@@ -748,7 +748,7 @@ fn expression_doc_attributes_are_ignored_not_rejected() {
 #[test]
 #[cfg(feature = "macros")]
 fn prefix_and_bot_name_boundaries_match_generated_parse() {
-    use teloxide::utils::command::parse_command_with_prefix;
+    use telorite::utils::command::parse_command_with_prefix;
 
     #[derive(BotCommands, Debug, PartialEq)]
     #[command(rename_rule = "snake_case")]

@@ -1,5 +1,5 @@
 use serde::{de::DeserializeOwned, Serialize};
-use teloxide::types::{ChatAdministratorRights, StickerKind, UserRating};
+use telorite::types::{ChatAdministratorRights, StickerKind, UserRating};
 
 fn cbor<T: Serialize + DeserializeOwned + PartialEq + std::fmt::Debug>(value: &T) -> T {
     let encoded = serde_cbor::to_vec(value).unwrap();

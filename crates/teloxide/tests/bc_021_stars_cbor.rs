@@ -1,4 +1,4 @@
-use teloxide::types::StarAmount;
+use telorite::types::StarAmount;
 
 #[test]
 fn numerically_equal_star_amounts_keep_distinct_cbor_shapes() {
@@ -16,7 +16,7 @@ fn numerically_equal_star_amounts_keep_distinct_cbor_shapes() {
 
 #[test]
 fn ton_payout_rejects_negative_cbor_and_preserves_valid_values() {
-    use teloxide::types::SuggestedPostPaid;
+    use telorite::types::SuggestedPostPaid;
 
     let manual = |amount| SuggestedPostPaid {
         suggested_post_message: None,

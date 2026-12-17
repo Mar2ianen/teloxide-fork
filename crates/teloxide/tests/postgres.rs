@@ -6,7 +6,7 @@ use std::{
     fmt::{Debug, Display},
     sync::Arc,
 };
-use teloxide::{
+use telorite::{
     dispatching::dialogue::{
         serializer::Json, PostgresStorage, PostgresStorageError, Serializer, Storage,
     },
@@ -42,7 +42,7 @@ async fn test_postgres_bincode() {
     let storage = PostgresStorage::open(
         "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_bincode",
         2,
-        teloxide::dispatching::dialogue::serializer::Bincode,
+        telorite::dispatching::dialogue::serializer::Bincode,
     )
     .await
     .unwrap();
@@ -56,7 +56,7 @@ async fn test_postgres_cbor() {
     let storage = PostgresStorage::open(
         "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_cbor",
         2,
-        teloxide::dispatching::dialogue::serializer::Cbor,
+        telorite::dispatching::dialogue::serializer::Cbor,
     )
     .await
     .unwrap();
@@ -120,7 +120,7 @@ where
 #[tokio::test]
 #[cfg_attr(not(CI_POSTGRES), ignore)]
 async fn postgres_legacy_recovery_keeps_a_concurrent_insert() {
-    use teloxide::dispatching::dialogue::{DialogueRecovery, ObservedDialogue};
+    use telorite::dispatching::dialogue::{DialogueRecovery, ObservedDialogue};
 
     let reader = open_json_storage(1).await;
     let writer = open_json_storage(1).await;
@@ -148,7 +148,7 @@ async fn postgres_legacy_recovery_keeps_a_concurrent_insert() {
 #[tokio::test]
 #[cfg_attr(not(CI_POSTGRES), ignore)]
 async fn atomic_across_postgres_pools_preserves_undecodable_row() {
-    use teloxide::dispatching::dialogue::{AtomicInitError, Dialogue};
+    use telorite::dispatching::dialogue::{AtomicInitError, Dialogue};
 
     let first = open_json_storage(1).await;
     let second = open_json_storage(1).await;

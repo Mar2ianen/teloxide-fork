@@ -3,7 +3,7 @@
 
 use rand::RngExt;
 
-use teloxide::{
+use telorite::{
     dispatching::HandlerExt, prelude::*, sugar::request::RequestReplyExt, types::Dice,
     utils::command::BotCommands,
 };
@@ -147,10 +147,10 @@ enum GroupCommand {
 async fn simple_commands_handler(
     cfg: ConfigParameters,
     bot: Bot,
-    me: teloxide::types::Me,
+    me: telorite::types::Me,
     msg: Message,
     cmd: SimpleCommand,
-) -> Result<(), teloxide::RequestError> {
+) -> Result<(), telorite::RequestError> {
     let text = match cmd {
         SimpleCommand::Help => {
             if msg.from.unwrap().id == cfg.bot_maintainer {

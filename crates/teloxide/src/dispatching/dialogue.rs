@@ -33,7 +33,7 @@
 //! state is `ReceiveAge`, `receive_age` is invoked:
 //!
 //! ```no_run
-//! # use teloxide::{dispatching::dialogue::InMemStorage, prelude::*};
+//! # use telorite::{dispatching::dialogue::InMemStorage, prelude::*};
 //! # type MyDialogue = Dialogue<State, InMemStorage<State>>;
 //! # type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 //! # #[derive(Clone, Debug)] enum State { ReceiveLocation { full_name: String, age: u8 } }
@@ -65,7 +65,7 @@
 //! underlying storage:
 //!
 //! ```no_run
-//! # use teloxide::{dispatching::dialogue::InMemStorage, prelude::*};
+//! # use telorite::{dispatching::dialogue::InMemStorage, prelude::*};
 //! # type MyDialogue = Dialogue<State, InMemStorage<State>>;
 //! # type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;
 //! # #[derive(Clone, Debug)] enum State {}

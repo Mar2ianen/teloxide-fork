@@ -1,5 +1,5 @@
 [package]
-name = "teloxide-core"
+name = "telorite-core"
 version = "0.17.0-rc.3"
 description = "Core part of the `teloxide` library - telegram bot API client"
 
@@ -55,6 +55,9 @@ cache_me = []
 full = ["throttle", "trace_adaptor", "erased", "cache_me"]
 
 
+[lib]
+name = "teloxide_core"
+
 [dependencies]
 futures = "0.3.5"
 tokio = { version = "1.39", features = ["fs", "io-util", "macros", "sync", "time"] }
@@ -68,7 +71,7 @@ reqwest = { version = "0.13.3", features = [
 ], default-features = false }
 url = { version = "2", features = ["serde"] }
 # Leaf owner of Telegram URL semantics (#215); core producers delegate here.
-teloxide-url = { path = "../teloxide-url", version = "0.1.0" }
+teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
 log = "0.4"
 
 serde = { version = "1.0.114", features = ["derive"] }

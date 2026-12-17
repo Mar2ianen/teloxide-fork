@@ -54,7 +54,7 @@ use std::{
     sync::atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
-use teloxide::{
+use telorite::{
     dispatching::{MessageFilterExt, UpdateFilterExt},
     dptree,
     prelude::DependencyMap,

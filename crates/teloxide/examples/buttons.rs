@@ -1,5 +1,5 @@
 use std::error::Error;
-use teloxide::{
+use telorite::{
     payloads::SendMessageSetters,
     prelude::*,
     sugar::bot::BotMessagesExt,

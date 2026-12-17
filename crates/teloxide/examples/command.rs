@@ -1,4 +1,4 @@
-use teloxide::{prelude::*, utils::command::BotCommands};
+use telorite::{prelude::*, utils::command::BotCommands};
 
 #[tokio::main]
 async fn main() {

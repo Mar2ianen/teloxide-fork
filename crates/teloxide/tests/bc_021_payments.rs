@@ -1,5 +1,5 @@
 use serde::{de::DeserializeOwned, Serialize};
-use teloxide::types::{LabeledPrice, OrderInfo, PreCheckoutQuery, SuccessfulPayment};
+use telorite::types::{LabeledPrice, OrderInfo, PreCheckoutQuery, SuccessfulPayment};
 
 fn check_formats<T>(value: &T)
 where

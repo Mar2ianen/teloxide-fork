@@ -6,6 +6,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## Unreleased
 
+- **Package names:** this fork uses `telorite` and `telorite-*` for the
+  planned crates.io distribution. The facade's canonical Rust import is
+  `telorite`; Cargo aliases can retain existing `teloxide::` imports.
+  See the [package transition](docs/releases/telorite-packaging.md).
+
 ### Added
 
 - [**BC**] Preserve the tag and extension fields when archiving unknown

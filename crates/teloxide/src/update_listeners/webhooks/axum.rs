@@ -308,7 +308,7 @@ where
 ///
 /// ```
 /// use axum::{extract::State, routing::get, Router};
-/// use teloxide::update_listeners::webhooks::{axum_no_setup, Options};
+/// use telorite::update_listeners::webhooks::{axum_no_setup, Options};
 ///
 /// #[derive(Clone)]
 /// struct AppState {

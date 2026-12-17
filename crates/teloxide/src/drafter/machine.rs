@@ -371,7 +371,7 @@ fn emit_event(observer: &Arc<dyn DrafterObserver>, event: DrafterEvent) {
     if catch_unwind(AssertUnwindSafe(|| observer.record(event))).is_err() {
         #[cfg(feature = "tracing")]
         tracing::warn!(
-            target: "teloxide::drafter",
+            target: "telorite::drafter",
             "drafter observer panicked; event was dropped"
         );
     }
@@ -381,7 +381,7 @@ fn emit_error_event(observer: &Arc<dyn DrafterObserver>, error: DrafterErrorEven
     if catch_unwind(AssertUnwindSafe(|| observer.record_error(error))).is_err() {
         #[cfg(feature = "tracing")]
         tracing::warn!(
-            target: "teloxide::drafter",
+            target: "telorite::drafter",
             "drafter observer panicked; classified error event was dropped"
         );
     }

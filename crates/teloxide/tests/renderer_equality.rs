@@ -1,4 +1,4 @@
-use teloxide::{
+use telorite::{
     types::{CustomEmojiId, MessageEntity, MessageEntityKind as Kind, User, UserId},
     utils::render::Renderer,
 };

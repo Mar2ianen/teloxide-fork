@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::{from_slice, to_vec};
-use teloxide::types::ChatAction;
+use telorite::types::ChatAction;
 
 const DOCUMENTED: [(&str, ChatAction); 11] = [
     ("typing", ChatAction::Typing),

@@ -1,10 +1,13 @@
 [package]
-name = "teloxide-moderation"
+name = "telorite-moderation"
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.94"
 license = "MIT"
 description = "Shared moderation sanction executor: detector proposes, policy permits, this crate executes through store/Telegram ports"
+
+[lib]
+name = "teloxide_moderation"
 
 [dependencies]
 async-trait = "0.1"

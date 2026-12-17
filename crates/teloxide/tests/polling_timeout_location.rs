@@ -3,7 +3,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use teloxide::{update_listeners::Polling, Bot};
+use telorite::{update_listeners::Polling, Bot};
 
 #[test]
 fn invalid_polling_timeout_reports_the_public_call_site() {

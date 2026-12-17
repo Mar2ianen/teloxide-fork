@@ -1,7 +1,7 @@
 use std::str::FromStr;
 
 use chrono::Duration;
-use teloxide::{prelude::*, types::ChatPermissions, utils::command::BotCommands};
+use telorite::{prelude::*, types::ChatPermissions, utils::command::BotCommands};
 
 // Derive BotCommands to parse text with a command into this enumeration.
 //
@@ -56,7 +56,7 @@ async fn main() {
     pretty_env_logger::init();
     log::info!("Starting admin bot...");
 
-    let bot = teloxide::Bot::from_env();
+    let bot = telorite::Bot::from_env();
 
     Command::repl(bot, action).await;
 }

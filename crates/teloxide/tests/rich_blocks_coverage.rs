@@ -5,7 +5,7 @@
 //! negative discriminator fixtures.
 
 use serde::{ser::SerializeMap, Serialize, Serializer};
-use teloxide::types::{
+use telorite::types::{
     InputFile, InputMediaAnimation, InputMediaAudio, InputMediaDocument, InputMediaPhoto,
     InputMediaVideo, InputMediaVoiceNote, InputMessageContent, InputRichBlock,
     InputRichBlockAnchor, InputRichBlockAnimation, InputRichBlockAudio,

@@ -1,4 +1,4 @@
-use teloxide::{types::MessageEntity, utils::render::Renderer};
+use telorite::{types::MessageEntity, utils::render::Renderer};
 
 #[test]
 fn shared_edges_follow_containment_for_every_input_permutation() {

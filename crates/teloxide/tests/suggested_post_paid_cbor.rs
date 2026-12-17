@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value;
-use teloxide::types::SuggestedPostPaid;
+use telorite::types::SuggestedPostPaid;
 
 fn ton(amount: Option<i64>) -> SuggestedPostPaid {
     SuggestedPostPaid {

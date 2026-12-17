@@ -1,4 +1,4 @@
-use teloxide::{
+use telorite::{
     types::{MessageEntity, MessageEntityKind},
     utils::render::Renderer,
 };

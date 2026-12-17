@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value;
-use teloxide::types::File;
+use telorite::types::File;
 
 #[test]
 fn native_cbor_preserves_omitted_and_explicit_file_paths() {
@@ -27,7 +27,7 @@ fn native_cbor_preserves_omitted_and_explicit_file_paths() {
 
 #[test]
 fn nested_file_metadata_preserves_wide_and_missing_sizes() {
-    use teloxide::types::Document;
+    use telorite::types::Document;
 
     for size in [0_u64, u64::from(u32::MAX), (1_u64 << 52) - 1] {
         let wire = serde_json::json!({

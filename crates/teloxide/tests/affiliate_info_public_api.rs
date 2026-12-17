@@ -1,4 +1,4 @@
-use teloxide::types::{AffiliateInfo, UserId};
+use telorite::types::{AffiliateInfo, UserId};
 
 #[test]
 fn affiliate_info_exposes_all_fields_to_downstream_crates() {

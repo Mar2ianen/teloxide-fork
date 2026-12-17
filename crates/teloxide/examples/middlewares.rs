@@ -1,6 +1,6 @@
-use teloxide::prelude::*;
+use telorite::prelude::*;
 
-type HandlerResult = Result<(), teloxide::RequestError>;
+type HandlerResult = Result<(), telorite::RequestError>;
 
 #[tokio::main]
 async fn main() {

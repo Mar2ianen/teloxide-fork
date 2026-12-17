@@ -8,7 +8,7 @@
 //! [[`examples/throw_dice.rs`](https://github.com/teloxide/teloxide/blob/master/crates/teloxide/examples/throw_dice.rs)]
 //! ```no_run
 //! # #[cfg(feature = "ctrlc_handler")]
-//! use teloxide::prelude::*;
+//! use telorite::prelude::*;
 //!
 //! # #[cfg(feature = "ctrlc_handler")]
 //! # #[tokio::main]
@@ -18,7 +18,7 @@
 //!
 //! let bot = Bot::from_env();
 //!
-//! teloxide::repl(bot, |bot: Bot, msg: Message| async move {
+//! telorite::repl(bot, |bot: Bot, msg: Message| async move {
 //!     bot.send_dice(msg.chat.id).await?;
 //!     Ok(())
 //! })
@@ -55,7 +55,7 @@
 //! Here is a quick example (filter text message and inject it's text into the
 //! handler function):
 //! ```no_run
-//! use teloxide::{prelude::*, types::User};
+//! use telorite::{prelude::*, types::User};
 //!
 //! pub type Error = Box<dyn std::error::Error + Send + Sync>;
 //!
@@ -136,7 +136,7 @@
 
 // Proc-macro expansions use the same path in this library and in its examples.
 #[cfg(feature = "macros")]
-extern crate self as teloxide;
+extern crate self as telorite;
 
 #[cfg(feature = "ctrlc_handler")]
 pub use repls::{repl, repl_with_listener};

@@ -1,4 +1,4 @@
-use teloxide::utils::render::Renderer;
+use telorite::utils::render::Renderer;
 
 #[test]
 fn actual_renderer_matches_the_lean_literal_model_for_every_scalar() {

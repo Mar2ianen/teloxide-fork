@@ -1,5 +1,5 @@
 [package]
-name = "teloxide"
+name = "telorite"
 version = "0.21.0-rc.2"
 description = "An elegant Telegram bots framework for Rust"
 
@@ -130,15 +130,15 @@ full = [
 
 [dependencies]
 # Keep workspace paths for local builds and versions for crates.io publishing.
-teloxide-core = { path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
-teloxide-renderer = { path = "../teloxide-renderer", version = "0.1.0" }
-teloxide-url = { path = "../teloxide-url", version = "0.1.0" }
-teloxide-macros = { path = "../teloxide-macros", version = "0.11.2-rc.1", optional = true }
+teloxide-core = { package = "telorite-core", path = "../teloxide-core", version = "0.17.0-rc.3", default-features = false }
+teloxide-renderer = { package = "telorite-renderer", path = "../teloxide-renderer", version = "0.1.0" }
+teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
+teloxide-macros = { package = "telorite-macros", path = "../teloxide-macros", version = "0.11.2-rc.1", optional = true }
 
 serde_json = "1.0"
 serde = { version = "1.0", features = ["derive"] }
 
-dptree = { git = "https://github.com/Telorite/dptree.git", rev = "62de4ec39a14eb919355474d2f5ff0550579ceb1" }
+dptree = { package = "telorite-dptree", version = "=0.6.0" }
 
 tokio-stream = "0.1.8"
 
@@ -150,7 +150,7 @@ futures = "0.3.15"
 pin-project = "1.0"
 either = "1.9.0"
 
-teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false, features = ["dialogue"] }
+teloxide-storage = { package = "telorite-storage", path = "../teloxide-storage", version = "0.1.0", default-features = false, features = ["dialogue"] }
 axum = { version = "0.8.0", optional = true }
 tower = { version = "0.5.0", optional = true }
 tower-http = { version = "0.6.2", features = ["trace"], optional = true }

@@ -1,5 +1,5 @@
 [package]
-name = "teloxide-auth"
+name = "telorite-auth"
 version = "0.1.0"
 description = "Authentication and OAuth primitives for teloxide applications: Telegram identity providers, principals, grants, and a storage-backed OAuth2 authorization server core"
 
@@ -29,6 +29,9 @@ axum-adapter = ["dep:axum", "dep:tower", "storage"]
 # Tower middleware validating bearer tokens before an RMCP service.
 rmcp-adapter = ["dep:rmcp", "dep:axum", "dep:tower", "storage"]
 
+[lib]
+name = "teloxide_auth"
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -38,8 +41,8 @@ subtle = "2"
 base64 = "0.23"
 rand = "0.10"
 url = "2"
-teloxide-url = { path = "../teloxide-url", version = "0.1.0" }
-teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false, optional = true }
+teloxide-url = { package = "telorite-url", path = "../teloxide-url", version = "0.1.0" }
+teloxide-storage = { package = "telorite-storage", path = "../teloxide-storage", version = "0.1.0", default-features = false, optional = true }
 rsa = { version = "0.10", features = ["pkcs1v15"], optional = true }
 axum = { version = "0.8", features = ["json", "http1", "tokio"], optional = true }
 tower = { version = "0.5", features = ["util"], optional = true }
@@ -52,4 +55,4 @@ getrandom = { version = "0.4", features = ["wasm_js"], optional = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
-teloxide-storage = { path = "../teloxide-storage", version = "0.1.0", default-features = false }
+teloxide-storage = { package = "telorite-storage", path = "../teloxide-storage", version = "0.1.0", default-features = false }

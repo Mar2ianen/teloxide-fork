@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::{from_slice, to_vec, Value};
-use teloxide::types::WebhookInfo;
+use telorite::types::WebhookInfo;
 
 fn no_webhook() -> WebhookInfo {
     WebhookInfo {

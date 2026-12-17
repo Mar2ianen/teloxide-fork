@@ -4,9 +4,9 @@
 
 mod dialogue_contract;
 
-use teloxide::dispatching::dialogue::InMemStorage;
+use telorite::dispatching::dialogue::InMemStorage;
 #[cfg(feature = "atomic-dialogue-storage")]
-use teloxide::types::ChatId;
+use telorite::types::ChatId;
 
 #[tokio::test(flavor = "multi_thread")]
 async fn inmem_reference_model() {
@@ -28,8 +28,8 @@ mod sqlite {
     use std::{fmt, fs};
 
     #[cfg(feature = "atomic-dialogue-storage")]
-    use teloxide::dispatching::dialogue::AtomicStorage as _;
-    use teloxide::{
+    use telorite::dispatching::dialogue::AtomicStorage as _;
+    use telorite::{
         dispatching::dialogue::{serializer::Json, Serializer, SqliteStorage, Storage},
         types::ChatId,
     };

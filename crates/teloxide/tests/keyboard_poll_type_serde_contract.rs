@@ -1,7 +1,7 @@
 #![cfg(feature = "cbor-serializer")]
 
 use serde_cbor::Value as CborValue;
-use teloxide::types::{ButtonRequest, KeyboardButton, KeyboardButtonPollType};
+use telorite::types::{ButtonRequest, KeyboardButton, KeyboardButtonPollType};
 
 fn object<const N: usize>(entries: [(&'static str, CborValue); N]) -> CborValue {
     CborValue::Map(

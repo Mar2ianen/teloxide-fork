@@ -1,5 +1,9 @@
 # teloxide-statistics
 
+> **Experimental in the Teloxide 0.21 line.** This crate is available for
+> evaluation, not covered by a production-stability guarantee. Pin a reviewed
+> revision when integrating it and review changes before upgrading.
+
 **A Rust library for computing Telegram community statistics.** Reaction
 sentiment, engagement, retention and reputation are computed in memory; SQL,
 Telegram requests and message delivery stay in the application.

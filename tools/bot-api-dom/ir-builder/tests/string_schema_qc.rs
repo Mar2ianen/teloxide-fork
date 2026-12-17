@@ -45,3 +45,38 @@ fn reported_lengths_without_documented_units_do_not_reject_literals() {
         .is_empty());
     }
 }
+
+#[test]
+fn string_default_must_have_a_string_wire_type() {
+    for default in [json!(true), json!(1), json!(1.5), json!(["x"]), json!({"value":"x"})] {
+        assert_eq!(
+            errors(json!({"kind":"string", "default":default})),
+            ["E_STRING_DEFAULT_VALUE"],
+            "{default}"
+        );
+    }
+    for default in [json!(""), json!("0"), json!("false"), json!("😀"), Value::Null] {
+        assert!(errors(json!({"kind":"string", "default":default})).is_empty(), "{default}");
+    }
+}
+
+#[test]
+fn unitless_unicode_length_requires_at_least_one_count_to_fit_each_value() {
+    // The expected lengths are specified independently of the validator.
+    // In particular, 3 lies between the shortest and longest measurements
+    // of 😀 but is not a possible count in any supported unit.
+    for (text, possible_lengths) in [("abc", [3, 3, 3]), ("éé", [2, 2, 4]), ("😀", [1, 2, 4])] {
+        for n in 0..=5 {
+            for (slot, code) in [
+                ("const", "E_STRING_CONST_OUT_OF_RANGE"),
+                ("default", "E_STRING_DEFAULT_OUT_OF_RANGE"),
+                ("one_of", "E_STRING_ENUM_OUT_OF_RANGE"),
+            ] {
+                let mut ty = json!({"kind":"string", "min_len":n, "max_len":n});
+                ty[slot] = if slot == "one_of" { json!([text]) } else { json!(text) };
+                let expected = if possible_lengths.contains(&n) { vec![] } else { vec![code] };
+                assert_eq!(errors(ty), expected, "{text:?} {slot} {n}");
+            }
+        }
+    }
+}

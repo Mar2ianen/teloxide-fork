@@ -29,6 +29,7 @@ dependency alias such as `teloxide = { package = "telorite", version = "…" }`
 with a version that has actually been published. The supporting crates retain
 their existing Rust library identifiers; use explicit Cargo aliases for
 existing imports when needed. This change does not itself publish any crates.
+See the [package transition](https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/releases/telorite-packaging.md) for all package names and the release order.
 
 ## Highlights
 

@@ -11,9 +11,25 @@ documented in the audit above. A workspace version or Git tag is not a claim
 that the upstream crates.io package contains this fork's features; use an
 explicitly reviewed fork revision.
 
+[**Experimental: `teloxide-statistics`**](crates/teloxide-statistics/README.md).
+The separate statistics crate is available for evaluation in the 0.21 line.
+This is not a production-stability guarantee; pin a reviewed revision if you
+use it.
+
 For tagged prereleases, see [teloxide 0.21.0-rc.2](https://github.com/Mar2ianen/teloxide-fork/releases/tag/v0.21.0-rc.2)
 and the separate [teloxide-core 0.17.0-rc.3](https://github.com/Mar2ianen/teloxide-fork/releases/tag/core-v0.17.0-rc.3).
 The Git examples below pin a reviewed commit from `next`, not either release tag.
+
+## Package names for this fork
+
+The fork's crates.io namespace uses `telorite` and `telorite-*`, distinct from
+the upstream `teloxide` packages. The facade's canonical Rust import is
+`telorite`. If you prefer to keep existing `teloxide::` imports, use a Cargo
+dependency alias such as `teloxide = { package = "telorite", version = "…" }`
+with a version that has actually been published. The supporting crates retain
+their existing Rust library identifiers; use explicit Cargo aliases for
+existing imports when needed. This change does not itself publish any crates.
+See the [package transition](https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/releases/telorite-packaging.md) for all package names and the release order.
 
 ## Highlights
 
@@ -67,7 +83,7 @@ The scheduler is explicit and opt-in. It can be shared by every requester that
 should use the same admission and rate-limit budget:
 
 ```rust,no_run
-use telorite::{outbound::{OutboundQueue, OutboundSettings}, prelude::*};
+use teloxide::{outbound::{OutboundQueue, OutboundSettings}, prelude::*};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -98,7 +114,7 @@ TELOXIDE_TOKEN=... TELOXIDE_USER_ID=... \
 cargo run -p teloxide --features drafter --example drafter
 ```
 
-The canonical semantic API is under `telorite::utils::rich_text`. The
+The canonical semantic API is under `teloxide::utils::rich_text`. The
 `time-rendering` feature remains as a feature-level compatibility alias, but
 the former time-only formatter constructors and methods were replaced by the
 shared semantic API. For the full public API and feature matrix see
@@ -135,7 +151,7 @@ through the high-level facade:
 
 ```rust,no_run
 # #[cfg(feature = "drafter")] {
-use telorite::{
+use teloxide::{
     drafter::{
         DraftConfig, InProcessRateLimiter, TelegramDraftOptions, TelegramDrafter,
         TelegramSendOptions,
@@ -250,7 +266,7 @@ This bot replies with a dice to each received message:
 [[`examples/throw_dice.rs`](crates/teloxide/examples/throw_dice.rs)]
 
 ```rust,no_run
-use telorite::prelude::*;
+use teloxide::prelude::*;
 
 #[tokio::main]
 async fn main() {
@@ -259,7 +275,7 @@ async fn main() {
 
     let bot = Bot::from_env();
 
-    telorite::repl(bot, |bot: Bot, msg: Message| async move {
+    teloxide::repl(bot, |bot: Bot, msg: Message| async move {
         bot.send_dice(msg.chat.id).await?;
         Ok(())
     })
@@ -286,7 +302,7 @@ Commands are strongly typed and defined declaratively, similar to how we define 
 
 ```rust,no_run
 # #[cfg(feature = "macros")] {
-use telorite::{prelude::*, utils::command::BotCommands};
+use teloxide::{prelude::*, utils::command::BotCommands};
 
 #[tokio::main]
 async fn main() {
@@ -341,7 +357,7 @@ Below is a bot that asks you three questions and then sends the answers back to 
 [[`examples/dialogue.rs`](crates/teloxide/examples/dialogue.rs)]
 
 ```rust,ignore
-use telorite::{dispatching::dialogue::InMemStorage, prelude::*};
+use teloxide::{dispatching::dialogue::InMemStorage, prelude::*};
 
 type MyDialogue = Dialogue<State, InMemStorage<State>>;
 type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;

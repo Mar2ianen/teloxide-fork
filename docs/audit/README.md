@@ -45,7 +45,8 @@ release checklist. The entries below cover verified slices, not entire PRs.
   fixtures do not establish a shared limit covering decode, clone, serialization
   and destruction of all recursive message variants.
 - [#627](https://github.com/Mar2ianen/teloxide-fork/pull/627):
-  #874 does not prove refinement of the string wrapper or ScopedKey. #881
+  closed without merging. #874 does not prove refinement of the string wrapper
+  or ScopedKey. #881
   compares ScopedKey admission with an independent Lean oracle; it is not an
   extracted refinement proof.
 - [#818](https://github.com/Mar2ianen/teloxide-fork/pull/818) is intended for the

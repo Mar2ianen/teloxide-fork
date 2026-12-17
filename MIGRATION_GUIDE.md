@@ -274,6 +274,23 @@ Use `result.horizontal_accuracy(10.5)` instead of
 from `thumbnail_url` the same way. The call now infers normally and the wire
 format is unchanged. See [#712](https://github.com/Mar2ianen/teloxide-fork/pull/712).
 
+### teloxide-core — webhook connections on a local Bot API server
+
+`SetWebhook.max_connections` stays `u8` in 0.21. The
+[hosted Bot API](https://core.telegram.org/bots/api#setwebhook) accepts
+1–100 connections (default 40); no Rust change is needed for hosted bots.
+The [self-hosted Bot API in local mode](https://core.telegram.org/bots/api#using-a-local-bot-api-server)
+supports up to 100,000, so values above 255 cannot be set via the typed setter.
+
+For a value above 255, register the webhook directly against **your local Bot
+API endpoint** using the documented `setWebhook` HTTP method and an integer
+`max_connections`. Include the webhook URL and any other settings the bot needs
+(e.g. `secret_token` or `allowed_updates`); use multipart if you upload a
+certificate. Do not truncate the number to fit `u8` or replay registration
+through the typed setter. Teloxide can still read back the configured value
+with `get_webhook_info()`: the response field is `Option<u32>`. Receiving
+updates is unchanged. See [BC-021-26](docs/releases/0.21-api-decisions.md#bc-021-26-setwebhookmax_connections-and-webhook-options).
+
 ### teloxide — cancelling a Dispatcher task
 
 Dropping an active dispatch future releases already admitted shutdown waiters.

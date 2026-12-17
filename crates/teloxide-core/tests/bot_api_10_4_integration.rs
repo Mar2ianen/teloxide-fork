@@ -10,7 +10,7 @@ use teloxide_core::{
     outbound::{OutboundPayload, OutboundScope},
     payloads::*,
     prelude::*,
-    requests::{InvalidValueReason, Payload, RequestFieldPath, RequestValidationError},
+    requests::{HasPayload, InvalidValueReason, Payload, RequestFieldPath, RequestValidationError},
     types::*,
     RequestError,
 };
@@ -922,4 +922,72 @@ async fn remaining_inline_requests_use_canonical_unsuffixed_endpoints() {
         serde_json::from_str::<Value>(multipart_field(&request, "media").unwrap()).unwrap(),
         json!({"type":"photo","media":"existing-photo"})
     );
+}
+
+fn ephemeral_text_rich_photo(file: InputFile) -> InputRichMessage {
+    InputRichMessage::html(r#"<img src="tg://photo?id=cover">"#).media([
+        InputRichMessageMedia::new(
+            "cover",
+            InputRichMessageMediaContent::Photo(InputMediaPhoto::new(file)),
+        ),
+    ])
+}
+
+#[tokio::test]
+async fn ephemeral_text_json_rejects_local_uploads_and_preserves_remote_references() {
+    struct LocalFile(std::path::PathBuf);
+    impl Drop for LocalFile {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_file(&self.0);
+        }
+    }
+
+    let path = LocalFile(
+        std::env::temp_dir()
+            .join(format!("teloxide-ephemeral-text-fixture-{}.png", std::process::id())),
+    );
+    let mut local_file = std::fs::File::create_new(&path.0).unwrap();
+    local_file.write_all(b"ordinary-local-rich-bytes").unwrap();
+    drop(local_file);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let bot = Bot::new("123:test").set_api_url(url.parse().unwrap());
+    let request: teloxide_core::requests::JsonRequest<EditEphemeralMessageText> = bot
+        .edit_ephemeral_message_text(ChatId(7), UserId(7), 12)
+        .rich_message(ephemeral_text_rich_photo(InputFile::file(path.0.clone())));
+    assert!(request.payload_ref().validate().is_ok());
+
+    async fn assert_local_rejection<F>(future: F)
+    where
+        F: std::future::Future<Output = Result<True, RequestError>>,
+    {
+        let result = tokio::time::timeout(Duration::from_secs(3), future).await.unwrap();
+        assert!(matches!(
+            result,
+            Err(RequestError::Validation(RequestValidationError::DirectUploadNotAllowed { path }))
+                if path == RequestFieldPath::field("rich_message")
+        ));
+    }
+    assert_local_rejection(request.send_ref()).await;
+    assert_local_rejection(request.send()).await;
+    assert_eq!(listener.accept().unwrap_err().kind(), std::io::ErrorKind::WouldBlock);
+
+    for (file, expected) in [
+        (InputFile::file_id(FileId("fixture-file".into())), "fixture-file"),
+        (
+            InputFile::url("https://example.test/cover.png".parse().unwrap()),
+            "https://example.test/cover.png",
+        ),
+    ] {
+        let captured = capture_send_ref(|bot| {
+            bot.edit_ephemeral_message_text(ChatId(7), UserId(7), 12)
+                .rich_message(ephemeral_text_rich_photo(file))
+        })
+        .await;
+        assert!(std::str::from_utf8(&captured).unwrap().contains("content-type: application/json"));
+        let body = json_request(&captured, "editEphemeralMessageText");
+        assert_eq!(body["rich_message"]["media"][0]["media"]["media"], expected);
+    }
 }

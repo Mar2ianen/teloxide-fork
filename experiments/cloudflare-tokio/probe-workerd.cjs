@@ -30,9 +30,9 @@ const fixtureMe = {
 };
 const fixtureMessage = { message_id: 73, date: 1760000000, chat: { id: 42, type: "private" }, text: "pong" };
 
-async function botApiFixture(request, method) {
+async function botApiFixture(request, method, recordMethod = true) {
   assert.equal(request.method, "POST");
-  botMethods.push(method);
+  if (recordMethod) botMethods.push(method);
   let result;
   if (method === "SendDocument" || method === "SendPhoto") {
     const field = method === "SendDocument" ? "document" : "photo";
@@ -77,6 +77,22 @@ async function outboundFixture(request) {
     }
   }
   if (url.origin === "https://telorite-probe.invalid") {
+    switch (url.pathname) {
+      case "/gateway//telegram/botfixture/GetMe":
+        transportReceipts.push("prefix-json");
+        return botApiFixture(request, "GetMe", false);
+      case "/gateway//telegram/botfixture/SendPhoto":
+        transportReceipts.push("prefix-multipart");
+        return botApiFixture(request, "SendPhoto", false);
+      case "/gateway//telegram/file/botfixture/writer/my%20photo.jpg":
+        assert.equal(request.method, "GET");
+        transportReceipts.push("prefix-writer");
+        return new Response("prefixed writer");
+      case "/gateway//telegram/file/botfixture/stream/my%20photo.jpg":
+        assert.equal(request.method, "GET");
+        transportReceipts.push("prefix-stream");
+        return new Response("prefixed stream");
+    }
     if (url.pathname === "/file/botfixture/document.txt") {
       assert.equal(request.method, "GET");
       transportReceipts.push("download");
@@ -320,7 +336,10 @@ async function procMemory() {
       assert.equal((await dispatchFixture("x".repeat(8193))).status, 413);
       assert.equal(botMethods.length, 11);
       const [transport] = await request("/probe/fetch-fixture");
-      assert.deepEqual(transport, ["json", "document", "photo", "download"]);
+      assert.deepEqual(transport, [
+        "json", "document", "photo", "download",
+        "prefix-json", "prefix-multipart", "prefix-writer", "prefix-stream",
+      ]);
       assert.deepEqual(transportReceipts, transport);
 
       const tcp = await Promise.all(Array.from({ length: 3 }, () => request("/probe/tcp")));

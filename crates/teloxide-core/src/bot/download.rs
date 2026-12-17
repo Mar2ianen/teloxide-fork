@@ -143,6 +143,72 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn local_download_reports_destination_write_and_flush_errors() {
+        struct Destination {
+            bytes: Vec<u8>,
+            limit: usize,
+            flush_attempted: bool,
+        }
+
+        impl AsyncWrite for Destination {
+            fn poll_write(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+                data: &[u8],
+            ) -> std::task::Poll<std::io::Result<usize>> {
+                let count = data.len().min(self.limit - self.bytes.len());
+                if count == 0 {
+                    return std::task::Poll::Ready(Err(std::io::ErrorKind::StorageFull.into()));
+                }
+                self.bytes.extend_from_slice(&data[..count]);
+                std::task::Poll::Ready(Ok(count))
+            }
+
+            fn poll_flush(
+                mut self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                self.flush_attempted = true;
+                std::task::Poll::Ready(Err(std::io::ErrorKind::BrokenPipe.into()))
+            }
+
+            fn poll_shutdown(
+                self: std::pin::Pin<&mut Self>,
+                _: &mut std::task::Context<'_>,
+            ) -> std::task::Poll<std::io::Result<()>> {
+                std::task::Poll::Ready(Ok(()))
+            }
+        }
+
+        struct RemoveFile(std::path::PathBuf);
+        impl Drop for RemoveFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
+        let contents = b"example document";
+        let path = std::env::temp_dir().join(format!("teloxide-download-{}", uuid::Uuid::new_v4()));
+        let mut file = File::options().write(true).create_new(true).open(&path).await.unwrap();
+        let cleanup = RemoveFile(path);
+        file.write_all(contents).await.unwrap();
+        file.flush().await.unwrap();
+        drop(file);
+
+        let bot = Bot::new("123:test").set_api_url("http://127.0.0.1:9/".parse().unwrap());
+        for (limit, expected, flushed) in [
+            (3, std::io::ErrorKind::StorageFull, false),
+            (contents.len(), std::io::ErrorKind::BrokenPipe, true),
+        ] {
+            let mut destination = Destination { bytes: Vec::new(), limit, flush_attempted: false };
+            let result = bot.download_file(cleanup.0.to_str().unwrap(), &mut destination).await;
+            assert!(matches!(result, Err(DownloadError::Io(err)) if err.kind() == expected));
+            assert_eq!(destination.bytes, contents[..limit]);
+            assert_eq!(destination.flush_attempted, flushed);
+        }
+    }
+
     /// #342 measurement harness (not a correctness gate): pinned future
     /// size and copy times through the loopback production path.
     /// Run explicitly:

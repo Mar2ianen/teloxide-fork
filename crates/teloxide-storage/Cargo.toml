@@ -109,9 +109,9 @@ deadpool-redis = { version = "0.23", features = [
 ], optional = true }
 serde_cbor = { version = "0.11", optional = true }
 bincode = { version = "1.3", optional = true }
-turso = { version = "=0.8.4", default-features = false, optional = true }
-# turso_core allows roaring 0.11.x; 0.11.4+ requires rustc 1.90 (above the
-# workspace MSRV on this branch). Pinned via the turso-storage feature.
+turso = { version = "=0.9.0-pre.10", default-features = false, optional = true }
+# Retain the existing roaring pin in the Turso feature graph so this SDK
+# upgrade does not also replace the bitmap dependency.
 roaring = { version = "=0.11.3", optional = true }
 
 [target.'cfg(target_os = "emscripten")'.dependencies]

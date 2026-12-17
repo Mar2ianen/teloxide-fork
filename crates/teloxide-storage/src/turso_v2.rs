@@ -1,16 +1,16 @@
 //! Native Turso implementation of the Storage V2 contracts.
 //!
-//! Uses the real embedded `turso` Rust SDK (pinned `=0.8.4`), not SQLite or
-//! libSQL compatibility layers. The opened [`turso::Database`] handle is
+//! Uses the real embedded `turso` Rust SDK (pinned `=0.9.0-pre.10`), not SQLite
+//! or libSQL compatibility layers. The opened [`turso::Database`] handle is
 //! cloned into the storage and shared by all components; every operation
 //! uses a fresh `connect()` (no global `Mutex<Connection>`).
 //!
-//! Concurrency model (verified against 0.8.4 by probe + tests):
+//! Concurrency model (covered by native backend tests):
 //! - Default WAL mode is single-writer: a competing writer gets a typed
 //!   `Error::Busy` unless `busy_timeout` applies; we set a 5s busy timeout per
 //!   connection and retry conflict failures with backoff.
 //! - MVCC mode (`open_mvcc`) gives snapshot isolation with eager write-write
-//!   conflicts. The 0.8.4 binding surfaces conflicts as the untyped
+//!   conflicts. The binding surfaces conflicts as the untyped
 //!   `Error("Write-write conflict")` (plus `BusySnapshot`); both are treated as
 //!   retryable at the statement level. Single-statement conditional operations
 //!   never hold transactions open, which also keeps the binding's lazy

@@ -64,6 +64,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The opt-in Turso Storage V2 backend uses upstream `0.9.0-pre.10` from
+  crates.io instead of the older SDK, without enabling FTS by default (#636).
+
 - [**BC**] Preserve `has_protected_content` in private `ChatFullInfo` responses.
   Exhaustive `ChatFullInfoPrivate` literals now need this field; see the migration guide.
 

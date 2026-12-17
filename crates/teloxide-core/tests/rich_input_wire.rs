@@ -156,3 +156,31 @@ fn public_geo_decoders_preserve_signed_zero_instead_of_normalizing_it() {
     }
     assert_location(ron::from_str("(latitude:-0.0,longitude:-0.0)").unwrap(), -0.0);
 }
+
+#[test]
+fn concrete_inline_article_preserves_rich_content_in_both_field_orders() {
+    use teloxide_core::types::{InlineQueryResult, InlineQueryResultArticle};
+
+    for (number, expected) in [("-0.0", -0.0f64), ("1.25", 1.25)] {
+        let map = rich_with_map(number);
+        for wire in [
+            format!(r#"{{"id":"a","title":"T","input_message_content":{{"rich_message":{map}}}}}"#),
+            format!(r#"{{"input_message_content":{{"rich_message":{map}}},"title":"T","id":"a"}}"#),
+        ] {
+            let article: InlineQueryResultArticle = serde_json::from_str(&wire).unwrap();
+            let InputMessageContent::Rich(content) = &article.input_message_content else {
+                panic!("expected rich article content");
+            };
+            let decoded = serde_json::to_value(&content.rich_message).unwrap();
+            let location = &decoded["blocks"][0]["location"];
+            assert_eq!(location["latitude"].as_f64().unwrap().to_bits(), expected.to_bits());
+            assert_eq!(location["longitude"], 3.125);
+
+            // The enum's outgoing representation embeds the same structured
+            // object; this does not assert enum deserialization support.
+            let outgoing = serde_json::to_value(InlineQueryResult::Article(article)).unwrap();
+            assert_eq!(outgoing["type"], "article");
+            assert_eq!(outgoing["input_message_content"]["rich_message"], decoded);
+        }
+    }
+}

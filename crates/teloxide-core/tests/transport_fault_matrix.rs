@@ -441,6 +441,47 @@ async fn fault_matrix_non_5xx_multipart_matches_json_classes() {
     assert_request_paths(&seen, &[SEND_PHOTO_PATH; 4]);
 }
 
+#[tokio::test]
+async fn custom_api_prefix_preserves_all_http_transport_entrypoints() {
+    use futures::TryStreamExt as _;
+    use teloxide_core::net::Download as _;
+
+    const FILE: &str = "ordinary file bytes";
+    for suffix in ["", "/"] {
+        let (url, seen) = start(vec![
+            Spec::new(200, USER_OK),
+            Spec::new(400, BAD_REQUEST),
+            Spec::new(200, FILE),
+            Spec::new(200, FILE),
+        ]);
+        let bot = bot(&format!("{url}/gateway//telegram{suffix}"));
+        assert!(bot.get_me().await.is_ok());
+        let photo = bot.send_photo(InputFile::memory(&b"fixture"[..])).chat_id(ChatId(1)).await;
+        assert_eq!(classify(&photo), Class::Api);
+
+        let path = "photos/my photo.jpg";
+        let mut writer = Vec::new();
+        bot.download_file(path, &mut writer).await.unwrap();
+        assert_eq!(writer, FILE.as_bytes());
+
+        let chunks: Vec<_> = bot.download_file_stream(path).try_collect().await.unwrap();
+        assert_eq!(chunks.into_iter().flatten().collect::<Vec<_>>(), FILE.as_bytes());
+
+        let seen = seen.lock().unwrap();
+        let routes: Vec<_> = seen.iter().map(|line| line.split_once(" HTTP/").unwrap().0).collect();
+        assert_eq!(
+            routes,
+            [
+                "POST /gateway//telegram/bot123:test/GetMe",
+                "POST /gateway//telegram/bot123:test/SendPhoto",
+                "GET /gateway//telegram/file/bot123:test/photos/my%20photo.jpg",
+                "GET /gateway//telegram/file/bot123:test/photos/my%20photo.jpg",
+            ],
+            "base suffix {suffix:?}"
+        );
+    }
+}
+
 /// Runs one 5xx call under the paused clock and asserts the single
 /// 10s core delay in virtual time: neither 0s (delay removed) nor 20s
 /// (double delay).

@@ -18,7 +18,8 @@ pub(super) fn rich_inline_round_trip() -> bool {
                 ]}
             ]},
             {"type": "collage", "blocks": [
-                {"type": "paragraph", "text": "First"},
+                {"type": "photo", "photo": {"media": "fixture-gallery-file"},
+                    "caption": {"text": "Photo", "credit": null}},
                 {"type": "paragraph", "text": "Second"}
             ], "caption": {"text": "Caption", "credit": {"type": "italic", "text": "Credit"}}},
             {"type": "list", "items": [{

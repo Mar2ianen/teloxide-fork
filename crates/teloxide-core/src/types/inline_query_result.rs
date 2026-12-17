@@ -136,6 +136,21 @@ impl InputFileLike for InlineQueryResult {
 mod raw {
     use super::*;
 
+    #[derive(Deserialize)]
+    #[serde(remote = "InlineQueryResultArticle")]
+    struct BufferedArticle {
+        id: String,
+        title: String,
+        #[serde(deserialize_with = "InputMessageContent::deserialize_tagged_article")]
+        input_message_content: InputMessageContent,
+        reply_markup: Option<crate::types::InlineKeyboardMarkup>,
+        url: Option<reqwest::Url>,
+        description: Option<String>,
+        thumbnail_url: Option<reqwest::Url>,
+        thumbnail_width: Option<u32>,
+        thumbnail_height: Option<u32>,
+    }
+
     #[derive(Serialize, Deserialize)]
     #[cfg_attr(test, derive(schemars::JsonSchema))]
     #[serde(untagged)]
@@ -212,7 +227,9 @@ mod raw {
         CachedSticker(InlineQueryResultCachedSticker),
 
         // Types which have only a non-cached variant must be listed here
-        Article(InlineQueryResultArticle),
+        Article(
+            #[serde(deserialize_with = "BufferedArticle::deserialize")] InlineQueryResultArticle,
+        ),
         Contact(InlineQueryResultContact),
         Game(InlineQueryResultGame),
         Location(InlineQueryResultLocation),

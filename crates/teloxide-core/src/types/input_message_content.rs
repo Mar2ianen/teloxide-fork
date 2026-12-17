@@ -52,13 +52,43 @@ impl<'de> Deserialize<'de> for InputMessageContent {
     where
         D: Deserializer<'de>,
     {
+        Self::decode_with_mode(deserializer, false)
+    }
+}
+
+impl InputMessageContent {
+    pub(super) fn deserialize_tagged_article<'de, D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        Self::decode_with_mode(deserializer, true)
+    }
+
+    fn decode_with_mode<'de, D>(deserializer: D, tagged_article: bool) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        // Tagged Serde replay cannot recover original JSON tokens. A
+        // text-source Rich message does not need numeric token provenance.
+        #[derive(Deserialize)]
+        struct RichTextSource {
+            html: Option<String>,
+            markdown: Option<String>,
+            is_rtl: Option<bool>,
+            skip_entity_detection: Option<bool>,
+            blocks: Option<de::IgnoredAny>,
+            media: Option<de::IgnoredAny>,
+        }
+
         struct ContentVisitor {
             human_readable: bool,
+            tagged_article: bool,
         }
 
         enum RichInput {
             Raw(Box<RawValue>),
             Binary(Value),
+            Text(RichTextSource),
         }
 
         impl<'de> de::Visitor<'de> for ContentVisitor {
@@ -96,7 +126,9 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                     if rich.is_some() {
                         return Err(de::Error::duplicate_field("rich_message"));
                     }
-                    rich = Some(if self.human_readable {
+                    rich = Some(if self.tagged_article && self.human_readable {
+                        RichInput::Text(map.next_value()?)
+                    } else if self.human_readable {
                         RichInput::Raw(map.next_value()?)
                     } else {
                         let UniqueBinaryJsonValue(value) = map.next_value()?;
@@ -125,6 +157,26 @@ impl<'de> Deserialize<'de> for InputMessageContent {
                 match rich {
                     RichInput::Raw(raw) => InputRichMessage::from_wire(raw.get()),
                     RichInput::Binary(value) => InputRichMessage::from_buffered_value(value),
+                    RichInput::Text(source) => {
+                        if source.blocks.is_some() || source.media.is_some() {
+                            return Err(de::Error::custom(
+                                "tagged article rich content supports HTML or Markdown without \
+                                 blocks or media",
+                            ));
+                        }
+                        let mut message = match (source.html, source.markdown) {
+                            (Some(html), None) => InputRichMessage::html(html),
+                            (None, Some(markdown)) => InputRichMessage::markdown(markdown),
+                            _ => {
+                                return Err(de::Error::custom(
+                                    "expected exactly one of html or markdown",
+                                ))
+                            }
+                        };
+                        message.is_rtl = source.is_rtl;
+                        message.skip_entity_detection = source.skip_entity_detection;
+                        Ok(message)
+                    }
                 }
                 .map(InputRichMessageContent::new)
                 .map(InputMessageContent::Rich)
@@ -133,7 +185,7 @@ impl<'de> Deserialize<'de> for InputMessageContent {
         }
 
         let human_readable = deserializer.is_human_readable();
-        deserializer.deserialize_any(ContentVisitor { human_readable })
+        deserializer.deserialize_any(ContentVisitor { human_readable, tagged_article })
     }
 }
 

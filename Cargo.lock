@@ -4325,6 +4325,7 @@ dependencies = [
  "bitflags",
  "bytes",
  "chrono",
+ "ciborium",
  "cool_asserts",
  "derive_more",
  "either",

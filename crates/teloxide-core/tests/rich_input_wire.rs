@@ -184,3 +184,55 @@ fn concrete_inline_article_preserves_rich_content_in_both_field_orders() {
         }
     }
 }
+
+#[test]
+fn tagged_inline_article_preserves_rich_text_sources() {
+    use teloxide_core::types::InlineQueryResult;
+
+    for source in [r#""html":"<b>Hello</b>""#, r#""markdown":"**Hello**""#] {
+        let content = format!(
+            r#""input_message_content":{{"rich_message":{{{source},"is_rtl":false,"skip_entity_detection":true,"future_field":{"x":1}}}}}"#
+        );
+        for wire in [
+            format!(r#"{{"type":"article","id":"a","title":"T","description":"D",{content}}}"#),
+            format!(r#"{{{content},"title":"T","id":"a","description":"D","type":"article"}}"#),
+        ] {
+            let result: InlineQueryResult = serde_json::from_str(&wire).unwrap();
+            let encoded = serde_json::to_value(result).unwrap();
+            let rich = &encoded["input_message_content"]["rich_message"];
+            assert_eq!(encoded["description"], "D");
+            assert_eq!(rich["is_rtl"], false);
+            assert_eq!(rich["skip_entity_detection"], true);
+            let expected: serde_json::Value =
+                serde_json::from_str(&format!("{{{source}}}")).unwrap();
+            for (key, value) in expected.as_object().unwrap() {
+                assert_eq!(&rich[key], value);
+            }
+        }
+    }
+}
+
+#[test]
+fn tagged_inline_article_rich_text_sources_roundtrip_ron_and_cbor() {
+    use teloxide_core::types::{
+        InlineQueryResult, InlineQueryResultArticle, InputRichMessageContent,
+    };
+
+    for message in [InputRichMessage::html("<b>Hello</b>"), InputRichMessage::markdown("**Hello**")]
+    {
+        let expected = InlineQueryResult::Article(InlineQueryResultArticle::new(
+            "a",
+            "T",
+            InputMessageContent::Rich(InputRichMessageContent::new(message)),
+        ));
+
+        let ron = ron::to_string(&expected).unwrap();
+        let decoded: InlineQueryResult = ron::from_str(&ron).unwrap();
+        assert_eq!(decoded, expected, "{ron}");
+
+        let mut cbor = Vec::new();
+        ciborium::into_writer(&expected, &mut cbor).unwrap();
+        let decoded: InlineQueryResult = ciborium::from_reader(cbor.as_slice()).unwrap();
+        assert_eq!(decoded, expected);
+    }
+}

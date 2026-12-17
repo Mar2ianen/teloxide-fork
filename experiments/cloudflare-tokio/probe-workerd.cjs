@@ -77,6 +77,11 @@ async function outboundFixture(request) {
     }
   }
   if (url.origin === "https://telorite-probe.invalid") {
+    if (url.pathname === "/file/botfixture/document.txt") {
+      assert.equal(request.method, "GET");
+      transportReceipts.push("download");
+      return new Response("ordinary file bytes");
+    }
     if (url.pathname === "/controlled-timeout") {
       assert.equal(request.method, "GET");
       return new Promise((reply) => setTimeout(() => reply(new Response("too late")), 300));
@@ -315,7 +320,7 @@ async function procMemory() {
       assert.equal((await dispatchFixture("x".repeat(8193))).status, 413);
       assert.equal(botMethods.length, 11);
       const [transport] = await request("/probe/fetch-fixture");
-      assert.deepEqual(transport, ["json", "document", "photo"]);
+      assert.deepEqual(transport, ["json", "document", "photo", "download"]);
       assert.deepEqual(transportReceipts, transport);
 
       const tcp = await Promise.all(Array.from({ length: 3 }, () => request("/probe/tcp")));

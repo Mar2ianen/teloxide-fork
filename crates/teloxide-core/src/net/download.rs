@@ -45,6 +45,10 @@ pub trait Download {
     /// If the bot uses a [local bot api](https://github.com/tdlib/telegram-bot-api), this function
     /// just copies the file into `destination`.
     ///
+    /// [`Bot`](crate::Bot) flushes `destination` after the complete file is
+    /// written. A flush error is returned as an I/O error. The writer is
+    /// not shut down.
+    ///
     /// To download as a stream of chunks, see [`download_file_stream`].
     ///
     /// ## Examples
@@ -98,7 +102,8 @@ pub trait Download {
     fn download_file_stream(&self, path: &str) -> Self::Stream;
 }
 
-/// Download a file from Telegram into `dst`.
+/// Download a file from Telegram into `dst` and flush it on success without
+/// shutting it down.
 ///
 /// Note: if you don't need to use a different (from you're bot) client and
 /// don't need to get *all* performance (and you don't, c'mon it's very io-bound
@@ -114,27 +119,29 @@ where
     D: ?Sized + AsyncWrite + Unpin,
 {
     #[cfg(all(target_os = "emscripten", feature = "workers"))]
-    {
-        let chunks = download_file_stream(client, api_url, token, path);
-        return async move {
+    let chunks = download_file_stream(client, api_url, token, path);
+    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+    let request = client.get(file_url(api_url, token, path)).send();
+
+    async move {
+        #[cfg(all(target_os = "emscripten", feature = "workers"))]
+        {
             let mut chunks = std::pin::pin!(chunks);
             while let Some(chunk) = chunks.next().await {
                 dst.write_all(&chunk?).await.map_err(Arc::new)?;
             }
-            Ok(())
-        };
-    }
-
-    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-    client.get(file_url(api_url, token, path)).send().then(move |r| async move {
-        let mut res = r?.error_for_status()?;
-
-        while let Some(chunk) = res.chunk().await? {
-            dst.write_all(&chunk).await.map_err(Arc::new)?;
+        }
+        #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+        {
+            let mut res = request.await?.error_for_status()?;
+            while let Some(chunk) = res.chunk().await? {
+                dst.write_all(&chunk).await.map_err(Arc::new)?;
+            }
         }
 
+        dst.flush().await.map_err(Arc::new)?;
         Ok(())
-    })
+    }
 }
 
 /// Stream an already opened local file from its current cursor to EOF.

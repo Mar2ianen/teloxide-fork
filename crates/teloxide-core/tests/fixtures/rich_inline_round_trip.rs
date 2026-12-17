@@ -8,6 +8,11 @@ pub(super) fn rich_inline_round_trip() -> bool {
             {"type": "heading", "text": "Checked size", "size": 2},
             {"type": "blockquote", "blocks": [
                 {"type": "paragraph", "text": [{"type": "bold", "text": "Quoted"}]}
+            ]},
+            {"type": "details", "summary": "Details", "is_open": false, "blocks": [
+                {"type": "expandable_blockquote", "blocks": [
+                    {"type": "pullquote", "text": {"type": "italic", "text": "Example"}}
+                ]}
             ]}
         ],
         "media": [{"id": "cover", "media": {"type": "photo", "media": "fixture-file-id"}}]

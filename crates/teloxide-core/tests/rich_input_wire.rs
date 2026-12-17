@@ -490,3 +490,33 @@ fn tagged_inline_rich_quote_rejects_duplicate_nested_fields() {
     let wire = r#"{"type":"article","id":"a","title":"T","input_message_content":{"rich_message":{"blocks":[{"type":"blockquote","blocks":[{"type":"paragraph","text":{"type":"bold","text":"one","text":"two"}}]}]}}}"#;
     assert!(serde_json::from_str::<InlineQueryResult>(wire).is_err());
 }
+
+#[test]
+fn tagged_inline_rich_details_and_quotes_preserve_optional_fields_across_formats() {
+    use teloxide_core::types::InlineQueryResult;
+    let pullquote = r#"{"type":"pullquote","text":{"type":"italic","text":"Quote"},"credit":["First ","Last"]}"#;
+    let expandable =
+        format!(r#"{{"blocks":[{pullquote}],"credit":null,"type":"expandable_blockquote"}}"#);
+    for optional in ["", r#","is_open":null"#, r#","is_open":false"#, r#","is_open":true"#] {
+        let wire = format!(
+            r#"{{"rich_message":{{"blocks":[{{"summary":{{"type":"bold","text":"Details"}},"blocks":[{expandable}],"type":"details"{optional}}}]}}}}"#
+        );
+        let direct = serde_json::from_str::<InputMessageContent>(&wire).unwrap();
+        for outer in [
+            format!(r#"{{"type":"article","id":"a","input_message_content":{wire},"title":"T"}}"#),
+            format!(r#"{{"id":"a","input_message_content":{wire},"title":"T","type":"article"}}"#),
+        ] {
+            let result: InlineQueryResult = serde_json::from_str(&outer).unwrap();
+            let InlineQueryResult::Article(article) = &result else { panic!("expected article") };
+            assert_eq!(article.input_message_content, direct);
+            let ron = ron::to_string(&result).unwrap();
+            assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), result);
+            let mut cb = Vec::new();
+            ciborium::into_writer(&result, &mut cb).unwrap();
+            assert_eq!(
+                ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(),
+                result
+            );
+        }
+    }
+}

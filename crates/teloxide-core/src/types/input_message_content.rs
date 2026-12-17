@@ -113,56 +113,84 @@ fn media_from_inline_value(
 
 fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types::InputRichBlock>> {
     use crate::types::{
-        InputRichBlock, InputRichBlockAnchor, InputRichBlockDivider, InputRichBlockFooter,
-        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPreformatted,
-        InputRichBlockSectionHeading, RichText,
+        InputRichBlock, InputRichBlockAnchor, InputRichBlockBlockQuotation, InputRichBlockDivider,
+        InputRichBlockFooter, InputRichBlockMathematicalExpression, InputRichBlockParagraph,
+        InputRichBlockPreformatted, InputRichBlockSectionHeading, RichText,
     };
 
-    // The first buffered block lane is deliberately limited to flat blocks
-    // whose text is a plain scalar and whose numeric leaves are typed integers.
-    // In particular, do not replay coordinate numbers or recursive objects.
+    // Only recursive text styles with no numeric leaves enter this replay
+    // path. In particular, do not normalize coordinates or fields in an
+    // unknown text extension through the buffered value.
+    struct StyledText(RichText);
+    impl<'de> Deserialize<'de> for StyledText {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            fn supported(value: &Value) -> bool {
+                match value {
+                    Value::String(_) => true,
+                    Value::Array(values) => values.iter().all(supported),
+                    Value::Object(object) => {
+                        matches!(
+                            object.get("type").and_then(Value::as_str),
+                            Some("bold" | "italic" | "underline" | "strikethrough" | "spoiler")
+                        ) && object.get("text").is_some_and(supported)
+                    }
+                    _ => false,
+                }
+            }
+
+            // The outer block reader already captured/checked duplicates
+            // without arbitrary-precision number reconstruction.
+            let value = Value::deserialize(deserializer)?;
+            if !supported(&value) {
+                return Err(de::Error::custom("unsupported buffered Rich text form"));
+            }
+            serde_json::from_value(value).map(Self).map_err(de::Error::custom)
+        }
+    }
+
     #[derive(Deserialize)]
     #[serde(tag = "type", rename_all = "snake_case")]
     enum Block {
-        Paragraph { text: String },
-        Footer { text: String },
-        Heading { text: String, size: u8 },
-        Pre { text: String, language: Option<String> },
+        Paragraph { text: StyledText },
+        Footer { text: StyledText },
+        Heading { text: StyledText, size: u8 },
+        Pre { text: StyledText, language: Option<String> },
+        Blockquote { blocks: Vec<Block>, credit: Option<StyledText> },
         Anchor { name: String },
         Divider {},
         MathematicalExpression { expression: String },
     }
 
-    serde_json::from_value::<Vec<Block>>(value).map(|blocks| {
-        blocks
-            .into_iter()
-            .map(|block| match block {
-                Block::Paragraph { text } => InputRichBlock::Paragraph(InputRichBlockParagraph {
-                    text: RichText::Text(text),
-                }),
-                Block::Footer { text } => {
-                    InputRichBlock::Footer(InputRichBlockFooter { text: RichText::Text(text) })
-                }
-                Block::Heading { text, size } => {
-                    InputRichBlock::Heading(InputRichBlockSectionHeading {
-                        text: RichText::Text(text),
-                        size,
-                    })
-                }
-                Block::Pre { text, language } => InputRichBlock::Pre(InputRichBlockPreformatted {
-                    text: RichText::Text(text),
-                    language,
-                }),
-                Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),
-                Block::Divider {} => InputRichBlock::Divider(InputRichBlockDivider::default()),
-                Block::MathematicalExpression { expression } => {
-                    InputRichBlock::MathematicalExpression(InputRichBlockMathematicalExpression {
-                        expression,
-                    })
-                }
-            })
-            .collect()
-    })
+    fn into_public(block: Block) -> InputRichBlock {
+        match block {
+            Block::Paragraph { text } => {
+                InputRichBlock::Paragraph(InputRichBlockParagraph { text: text.0 })
+            }
+            Block::Footer { text } => InputRichBlock::Footer(InputRichBlockFooter { text: text.0 }),
+            Block::Heading { text, size } => {
+                InputRichBlock::Heading(InputRichBlockSectionHeading { text: text.0, size })
+            }
+            Block::Pre { text, language } => {
+                InputRichBlock::Pre(InputRichBlockPreformatted { text: text.0, language })
+            }
+            Block::Blockquote { blocks, credit } => {
+                InputRichBlock::Blockquote(InputRichBlockBlockQuotation {
+                    blocks: blocks.into_iter().map(into_public).collect(),
+                    credit: credit.map(|text| text.0),
+                })
+            }
+            Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),
+            Block::Divider {} => InputRichBlock::Divider(InputRichBlockDivider::default()),
+            Block::MathematicalExpression { expression } => {
+                InputRichBlock::MathematicalExpression(InputRichBlockMathematicalExpression {
+                    expression,
+                })
+            }
+        }
+    }
+
+    serde_json::from_value::<Vec<Block>>(value)
+        .map(|blocks| blocks.into_iter().map(into_public).collect())
 }
 
 impl<'de> Deserialize<'de> for InputMessageContent {

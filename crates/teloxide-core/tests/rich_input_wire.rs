@@ -460,3 +460,33 @@ mod rich_inline_fixture;
 fn rich_inline_round_trip_with_referenced_media_and_flat_blocks() {
     assert!(rich_inline_fixture::rich_inline_round_trip());
 }
+
+#[test]
+fn tagged_inline_rich_quote_preserves_nested_styles_across_formats() {
+    use teloxide_core::types::InlineQueryResult;
+    for italics in
+        [r#"{"type":"italic","text":"and italic"}"#, r#"{"text":"and italic","type":"italic"}"#]
+    {
+        let wire = format!(
+            r#"{{"rich_message":{{"blocks":[{{"type":"blockquote","credit":{{"type":"underline","text":"Source"}},"blocks":[{{"type":"paragraph","text":["Plain",{{"type":"bold","text":["bold",{italics}]}}]}},{{"type":"heading","text":"Heading","size":2}}]}}]}}}}"#
+        );
+        let direct = serde_json::from_str::<InputMessageContent>(&wire).unwrap();
+        let outer =
+            format!(r#"{{"id":"a","input_message_content":{wire},"title":"T","type":"article"}}"#);
+        let result: InlineQueryResult = serde_json::from_str(&outer).unwrap();
+        let InlineQueryResult::Article(article) = &result else { panic!("expected article") };
+        assert_eq!(article.input_message_content, direct);
+        let ron = ron::to_string(&result).unwrap();
+        assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), result);
+        let mut cb = Vec::new();
+        ciborium::into_writer(&result, &mut cb).unwrap();
+        assert_eq!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(), result);
+    }
+}
+
+#[test]
+fn tagged_inline_rich_quote_rejects_duplicate_nested_fields() {
+    use teloxide_core::types::InlineQueryResult;
+    let wire = r#"{"type":"article","id":"a","title":"T","input_message_content":{"rich_message":{"blocks":[{"type":"blockquote","blocks":[{"type":"paragraph","text":{"type":"bold","text":"one","text":"two"}}]}]}}}"#;
+    assert!(serde_json::from_str::<InlineQueryResult>(wire).is_err());
+}

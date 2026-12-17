@@ -17,13 +17,10 @@ use tokio::io::AsyncRead;
 )))]
 use {
     bytes::BytesMut,
-    futures::{
-        future::{ready, Either},
-        stream,
-    },
+    futures::stream,
     rc_box::ArcBox,
     reqwest::Body,
-    std::{convert::Infallible, future::Future, iter, pin::Pin, task},
+    std::{convert::Infallible, iter, pin::Pin, task},
     tokio::{
         io::{AsyncReadExt, ReadBuf},
         sync::watch,
@@ -341,39 +338,19 @@ mod serialization_tests {
     )
 )))]
 impl InputFile {
-    pub(crate) fn into_part(mut self) -> Option<impl Future<Output = Part>> {
+    pub(crate) async fn into_part(mut self) -> io::Result<Option<Part>> {
         let filename = self.take_or_guess_filename();
-
-        match self.inner {
-            // Url and FileId are serialized just as strings, they don't need additional parts
-            Url(_) | FileId(_) => None,
-
-            File(path_to_file) => {
-                let fut = async {
-                    let body = match tokio::fs::File::open(path_to_file).await {
-                        Ok(file) => {
-                            let file = FramedRead::new(file, BytesDecoder);
-
-                            Body::wrap_stream(file)
-                        }
-                        Err(err) => {
-                            // explicit type needed for `Bytes: From<?T>` in `wrap_stream`
-                            let err = Err::<Bytes, _>(err);
-                            Body::wrap_stream(stream::iter([err]))
-                        }
-                    };
-
-                    Part::stream(body).file_name(filename)
-                };
-
-                Some(Either::Left(fut))
+        let part = match self.inner {
+            Url(_) | FileId(_) => return Ok(None),
+            File(path) => {
+                let file = tokio::fs::File::open(path).await?;
+                Part::stream(Body::wrap_stream(FramedRead::new(file, BytesDecoder)))
+                    .file_name(filename)
             }
-            Bytes(data) => {
-                let stream = Part::stream(data).file_name(filename);
-                Some(Either::Right(Either::Left(ready(stream))))
-            }
-            Read(read) => Some(Either::Right(Either::Right(read.into_part(filename)))),
-        }
+            Bytes(data) => Part::stream(data).file_name(filename),
+            Read(read) => read.into_part(filename).await,
+        };
+        Ok(Some(part))
     }
 }
 
@@ -727,6 +704,8 @@ impl InputFileLike for InputSticker {
 )))]
 #[cfg(test)]
 mod tests {
+    use std::future::Future as _;
+
     use super::*;
     use std::{future::poll_fn, task::Poll};
     use tokio::io::AsyncWriteExt;
@@ -754,31 +733,20 @@ mod tests {
 
     #[tokio::test]
     async fn removed_local_upload_is_reported_as_not_found() {
-        use http_body_util::BodyExt as _;
-        use reqwest::multipart::Form;
+        use crate::{prelude::*, RequestError};
 
         let path =
             std::env::temp_dir().join(format!("teloxide-upload-{}.bin", uuid::Uuid::new_v4()));
         tokio::fs::write(&path, b"local data").await.unwrap();
-        let file = InputFile::file(&path);
-        tokio::fs::remove_file(path).await.unwrap();
+        tokio::fs::remove_file(&path).await.unwrap();
 
-        let form = Form::new().part("document", file.into_part().unwrap().await);
-        let mut request = reqwest::Client::new()
-            .post("http://localhost.invalid")
-            .multipart(form)
-            .build()
-            .unwrap();
-        let err = request.body_mut().take().unwrap().collect().await.unwrap_err();
-        let mut cause: Option<&(dyn std::error::Error + 'static)> = Some(&err);
-        while let Some(error) = cause {
-            if let Some(io) = error.downcast_ref::<io::Error>() {
-                assert_eq!(io.kind(), io::ErrorKind::NotFound);
-                return;
-            }
-            cause = error.source();
+        let bot = Bot::new("offline-test").set_api_url("http://127.0.0.1:1".parse().unwrap());
+        let request = bot.send_document(InputFile::file(&path)).chat_id(ChatId(42));
+        for error in [request.send_ref().await.unwrap_err(), request.send().await.unwrap_err()] {
+            assert!(
+                matches!(error, RequestError::Io(ref io) if io.kind() == io::ErrorKind::NotFound)
+            );
         }
-        panic!("missing local file was not reported as an I/O error: {err}");
     }
 
     #[tokio::test]
@@ -790,15 +758,14 @@ mod tests {
         let single = InputFile::read(io::Cursor::new(bytes.clone())).file_name("single.bin");
         let shared = InputFile::read(io::Cursor::new(bytes.clone())).file_name("shared.bin");
         let late = shared.clone();
-        let (first, second) =
-            tokio::join!(shared.clone().into_part().unwrap(), shared.into_part().unwrap());
+        let (first, second) = tokio::join!(shared.clone().into_part(), shared.into_part());
         // The last clone is now the sole owner of an already consumed reader.
         // It must use the retained result, rather than stream from EOF.
-        let late = late.into_part().unwrap().await;
+        let late = late.into_part().await.unwrap().unwrap();
         let form = Form::new()
-            .part("single", single.into_part().unwrap().await)
-            .part("first", first)
-            .part("second", second)
+            .part("single", single.into_part().await.unwrap().unwrap())
+            .part("first", first.unwrap().unwrap())
+            .part("second", second.unwrap().unwrap())
             .part("late", late);
         let mut request = reqwest::Client::new()
             .post("http://localhost.invalid")
@@ -1083,8 +1050,9 @@ mod tests {
             let part = InputFile::read(make())
                 .file_name("bench.bin")
                 .into_part()
-                .expect("reader has a part")
-                .await;
+                .await
+                .unwrap()
+                .expect("reader has a part");
             let mut request = client
                 .post("http://localhost.invalid")
                 .multipart(reqwest::multipart::Form::new().part("file", part))
@@ -1175,7 +1143,7 @@ mod tests {
             writer.write_all(&payload).await.unwrap();
             let shared_file = InputFile::read(reader).file_name("gated.bin");
             let keepalive = shared_file.clone();
-            let mut shared_fut = Box::pin(shared_file.into_part().expect("reader part"));
+            let mut shared_fut = Box::pin(shared_file.into_part());
             let shared_ready_before_eof = poll_fn(|cx| match shared_fut.as_mut().poll(cx) {
                 Poll::Ready(_) => Poll::Ready(true),
                 Poll::Pending => Poll::Ready(false),
@@ -1183,7 +1151,7 @@ mod tests {
             .await;
             assert!(!shared_ready_before_eof, "shared part must wait for the terminal outcome");
             writer.shutdown().await.unwrap();
-            let part = shared_fut.await;
+            let part = shared_fut.await.unwrap().expect("reader part");
             let mut request = client
                 .post("http://localhost.invalid")
                 .multipart(reqwest::multipart::Form::new().part("file", part))
@@ -1202,7 +1170,7 @@ mod tests {
             let (reader, mut writer) = tokio::io::duplex(8192);
             writer.write_all(&payload).await.unwrap();
             let mut exclusive_fut =
-                Box::pin(InputFile::read(reader).file_name("gated.bin").into_part().unwrap());
+                Box::pin(InputFile::read(reader).file_name("gated.bin").into_part());
             // Capture the part from this single poll: awaiting the future
             // again afterwards would poll a completed future.
             let exclusive_part = poll_fn(|cx| match exclusive_fut.as_mut().poll(cx) {
@@ -1212,7 +1180,7 @@ mod tests {
             .await;
             let exclusive_ready_before_eof = exclusive_part.is_some();
             assert!(exclusive_ready_before_eof, "exclusive part is constructed without reading");
-            let part = exclusive_part.expect("ready checked above");
+            let part = exclusive_part.expect("ready checked above").unwrap().expect("reader part");
             let mut request = client
                 .post("http://localhost.invalid")
                 .multipart(reqwest::multipart::Form::new().part("file", part))

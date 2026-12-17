@@ -26,7 +26,7 @@
 //! (lockout), but online guessing against a public endpoint is the
 //! transport's responsibility.
 
-use std::sync::Arc;
+use std::{collections::HashSet, sync::Arc};
 
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
@@ -317,6 +317,7 @@ struct MintParams<'a> {
     family_id: String,
     access_token: String,
     refresh_token: Option<String>,
+    retired_hashes: HashSet<String>,
     now_unix: i64,
 }
 
@@ -880,6 +881,7 @@ where
             } else {
                 None
             },
+            retired_hashes: HashSet::new(),
             now_unix,
         })
         .await
@@ -1039,7 +1041,12 @@ where
                     // Revoke superseded access before minting the replacement.
                     // On storage failure the refresh token stays consumed: a
                     // partial revocation must not be reported as a successful rotation.
-                    self.revoke_family_access_tokens(&family.token_hashes).await?;
+                    let mut retired_hashes = self
+                        .revoke_family_access_tokens(&record.family_id, &family.token_hashes)
+                        .await?;
+                    // Keep the consumed token record for reuse detection.
+                    // Only its membership in the family revocation index is retired.
+                    retired_hashes.insert(refresh_hash);
                     let identity = AuthenticatedIdentity {
                         provider: record.provider.clone(),
                         subject: record.subject.clone(),
@@ -1056,6 +1063,7 @@ where
                             family_id: record.family_id.clone(),
                             access_token: new_access,
                             refresh_token: Some(new_refresh),
+                            retired_hashes,
                             now_unix,
                         })
                         .await;
@@ -1066,13 +1074,22 @@ where
         Err(OAuthError::Storage(StorageError::VersionConflict))
     }
 
-    async fn revoke_family_access_tokens(&self, hashes: &[String]) -> Result<(), OAuthError> {
+    async fn revoke_family_access_tokens(
+        &self,
+        family_id: &str,
+        hashes: &[String],
+    ) -> Result<HashSet<String>, OAuthError> {
         let mut first_error = None;
+        let mut retired = HashSet::new();
         for hash in hashes {
             // Complete the remaining independent revocations even when one fails.
             let result = async {
                 let key = self.key(format!("tok:{hash}"))?;
+                let mut belongs_to_family = false;
                 self.cas_loop(&key, TokenRecord::placeholder(), |tok| {
+                    // The placeholder has no family, so absent records are not
+                    // retired: another mint might still be inserting them.
+                    belongs_to_family = tok.kind == TokenKind::Access && tok.family_id == family_id;
                     if tok.kind == TokenKind::Access && !tok.revoked {
                         tok.revoked = true;
                         true
@@ -1080,14 +1097,21 @@ where
                         false
                     }
                 })
-                .await
+                .await?;
+                Ok::<_, OAuthError>(belongs_to_family)
             }
             .await;
-            if let Err(error) = result {
-                first_error.get_or_insert(error);
+            match result {
+                Ok(true) => {
+                    retired.insert(hash.clone());
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    first_error.get_or_insert(error);
+                }
             }
         }
-        first_error.map_or(Ok(()), Err)
+        first_error.map_or(Ok(retired), Err)
     }
 
     async fn mint_token_pair_with_hashes(
@@ -1102,6 +1126,7 @@ where
             family_id,
             access_token,
             refresh_token,
+            retired_hashes,
             now_unix,
         } = params;
         // Resolve the family expiry first: new families get the absolute
@@ -1153,6 +1178,9 @@ where
             |fam| {
                 if fam.revoked {
                     return false;
+                }
+                if !retired_hashes.is_empty() {
+                    fam.token_hashes.retain(|hash| !retired_hashes.contains(hash));
                 }
                 fam.token_hashes.push(access_hash.clone());
                 if let Some((_, hash, _)) = &refresh_pair {
@@ -2270,7 +2298,7 @@ mod tests {
         let pair3 = srv
             .refresh(
                 RefreshRequest {
-                    refresh_token: pair2.refresh_token.unwrap(),
+                    refresh_token: pair2.refresh_token.clone().unwrap(),
                     client_id: client.client_id.clone(),
                     client_secret: Some(secret),
                 },
@@ -2279,6 +2307,20 @@ mod tests {
             .await
             .unwrap();
         assert!(!pair3.access_token.is_empty());
+
+        let old_refresh_key = srv
+            .key(format!("tok:{}", sha256_hex(pair.refresh_token.as_ref().unwrap().as_bytes())))
+            .unwrap();
+        let old_record = srv.get_record::<TokenRecord>(&old_refresh_key).await.unwrap().unwrap();
+        assert!(old_record.revoked && old_record.replaced_by.is_some());
+        let index = srv.family_record(&old_record.family_id).await.unwrap().unwrap();
+        assert_eq!(
+            index.token_hashes,
+            [
+                sha256_hex(pair3.access_token.as_bytes()),
+                sha256_hex(pair3.refresh_token.as_ref().unwrap().as_bytes())
+            ],
+        );
     }
 
     #[tokio::test]

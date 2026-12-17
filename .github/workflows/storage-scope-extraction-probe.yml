@@ -48,3 +48,14 @@ jobs:
             # unfinished obligation. It introduces no new allowed axioms.
             LEAN_RUST_REQUIRE=proved cargo build --locked
           '
+      - name: Keep the generated scope model for proof review
+        if: ${{ always() }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storage-scope-extraction
+          if-no-files-found: warn
+          retention-days: 7
+          path: |
+            crates/teloxide-core/lean/LeanRustGen/**/teloxide_storage_verification*
+            crates/teloxide-core/lean/LeanRustGen/**/teloxide_storage_verification/**
+            verification/storage-extraction/lean-rust.lock

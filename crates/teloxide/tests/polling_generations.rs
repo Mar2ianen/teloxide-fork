@@ -425,7 +425,7 @@ async fn ambiguous_initial_drop_response_loss_is_not_replayed() {
 
 #[tokio::test]
 async fn outbound_polling_replays_only_the_confirmed_rejection() {
-    use teloxide::outbound::{OutboundQueue, OutboundSettings};
+    use telorite::outbound::{OutboundQueue, OutboundSettings};
 
     let initial_drop =
         |action| Exchange { offset: -1, graceful: false, expected_timeout: Some(0), action };

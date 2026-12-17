@@ -51,6 +51,26 @@ Dropping a commit future after the database has received the commit is
 not proof that the commit was undone. If the outcome is uncertain, check
 the stored state before retrying work with external effects.
 
+### Upgrading SQLite and PostgreSQL V2 lease writers
+
+Stop old lease writers before opening the database with the new version.
+The first open initializes the allocator above existing lease tokens. Old
+writers do not share that allocator; do not run the two versions against the
+same lease tables.
+
+A rollback removes the lease changes, not the fact that its fencing tokens
+were issued. Tokens can have gaps. SQLite reserves a committed range before
+taking the write lock for a transaction, and retries if another writer
+supersedes the range first. A single transaction can use at most 2^20
+lease acquisition attempts; on range exhaustion, start a new transaction.
+PostgreSQL uses a sequence under a transaction-scoped lock for the key.
+A PostgreSQL token exposed before commit is not guaranteed to survive
+a server crash. Restoring an older backup can also rewind allocator state.
+Before resuming after either event, reconcile any fencing watermark held
+by the external resource.
+
+These changes do not cover the Turso backend.
+
 ## Cloudflare Workers
 
 The primary Teloxide Wasm target is `wasm32-unknown-emscripten` with

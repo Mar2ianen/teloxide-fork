@@ -236,3 +236,24 @@ fn tagged_inline_article_rich_text_sources_roundtrip_ron_and_cbor() {
         assert_eq!(decoded, expected);
     }
 }
+
+#[test]
+fn tagged_article_rich_text_matches_direct_nullable_and_duplicate_flags() {
+    use teloxide_core::types::InlineQueryResult;
+    for (fields, valid) in [
+        (r#""html":"Hello","blocks":null,"media":null,"future_flag":true"#, true),
+        (r#""markdown":"Hello","is_rtl":true,"is_rtl":false"#, false),
+        (r#""html":"Hello","skip_entity_detection":false,"skip_entity_detection":true"#, false),
+    ] {
+        let wire = format!(r#"{{"rich_message":{{{fields}}}}}"#);
+        let direct = serde_json::from_str::<InputMessageContent>(&wire);
+        let tagged =
+            format!(r#"{{"type":"article","id":"a","title":"T","input_message_content":{wire}}}"#);
+        let replayed = serde_json::from_str::<InlineQueryResult>(&tagged);
+        assert_eq!(direct.is_ok(), valid);
+        assert_eq!(replayed.is_ok(), valid);
+        if let Ok(InlineQueryResult::Article(article)) = replayed {
+            assert_eq!(article.input_message_content, direct.unwrap());
+        }
+    }
+}

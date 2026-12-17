@@ -912,13 +912,13 @@ impl LeaseStorage for SqliteTx {
             let (now, deadline, local_deadline) = lease_deadlines(ttl)?;
             // Draw under the native transaction guard. Burn the draw even
             // if the async operation is cancelled after starting its query.
-            let previous = state
-                .last_fencing
-                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
-                    (previous < state.range_end).then(|| previous + 1)
-                })
-                .map_err(|_| FENCING_EXHAUSTED)?;
-            acquire_with_fencing(tx, key, now, deadline, local_deadline, previous + 1).await
+            let previous = state.last_fencing.load(Ordering::Relaxed);
+            if previous >= state.range_end {
+                return Err(FENCING_EXHAUSTED);
+            }
+            let token = previous + 1;
+            state.last_fencing.store(token, Ordering::Relaxed);
+            acquire_with_fencing(tx, key, now, deadline, local_deadline, token).await
         })
     }
 

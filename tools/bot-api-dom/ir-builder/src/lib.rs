@@ -568,15 +568,31 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
             ));
         }
 
-        if let (Some(literal), Some(choices)) =
-            (map.get("const").and_then(Value::as_str), map.get("one_of").and_then(Value::as_array))
-        {
-            if !choices.is_empty() && !choices.iter().any(|value| value.as_str() == Some(literal)) {
-                errors.push(Diagnostic::new(
-                    "E_STRING_CONST_NOT_IN_ENUM",
-                    path,
-                    format!("string const {literal:?} is not in the nonempty one_of set"),
-                ));
+        let choices = map
+            .get("one_of")
+            .and_then(Value::as_array)
+            .filter(|items| items.iter().all(Value::is_string));
+        if map.contains_key("one_of") && choices.is_none() {
+            errors.push(Diagnostic::new(
+                "E_STRING_ENUM_VALUE",
+                path,
+                "string one_of must be an array of strings",
+            ));
+        }
+        if let Some(choices) = choices.filter(|choices| !choices.is_empty()) {
+            for (slot, code) in [
+                ("const", "E_STRING_CONST_NOT_IN_ENUM"),
+                ("default", "E_STRING_DEFAULT_NOT_IN_ENUM"),
+            ] {
+                if let Some(text) = map.get(slot).and_then(Value::as_str) {
+                    if !choices.iter().any(|value| value.as_str() == Some(text)) {
+                        errors.push(Diagnostic::new(
+                            code,
+                            path,
+                            format!("string {slot} {text:?} is not in the nonempty one_of set"),
+                        ));
+                    }
+                }
             }
         }
 

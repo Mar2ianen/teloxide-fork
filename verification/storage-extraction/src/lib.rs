@@ -15,7 +15,7 @@ lean_rust::lean! {
     def punctuation (b : U8) : Bool :=
       [45, 46, 58, 95].contains b.val
 
-    def scope_valid (s : Str) : Bool :=
+    def scope_valid (s : Slice U8) : Bool :=
       (1 ≤ s.val.length && s.val.length ≤ 128) &&
         s.val.all (fun b => asciiAlnum b || punctuation b) &&
         s.val.head?.any asciiAlnum && s.val.getLast?.any asciiAlnum
@@ -25,6 +25,6 @@ lean_rust::lean! {
 /// Creates a refinement obligation for the shipped (current) Rust body.
 /// No semantic axioms or copied legacy proof are installed by this probe.
 #[lean_rust::model(refines = scope_spec::scope_valid, check = false)]
-pub fn model_scope_valid(scope: &str) -> bool {
-    production::model_scope_valid(scope)
+pub fn model_scope_bytes_valid(bytes: &[u8]) -> bool {
+    production::model_scope_bytes_valid(bytes)
 }

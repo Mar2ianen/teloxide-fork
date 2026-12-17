@@ -178,12 +178,26 @@ pub trait DrafterRateLimiter: Send + Sync + 'static {
     }
 }
 
+// Keep flood-control delays relative so that an unrepresentable
+// absolute deadline never becomes a shorter penalty.
+#[derive(Clone, Copy)]
+struct Penalty {
+    started: Instant,
+    delay: Duration,
+}
+
+impl Penalty {
+    fn remaining(self, now: Instant) -> Duration {
+        self.delay.saturating_sub(now.saturating_duration_since(self.started))
+    }
+}
+
 #[derive(Default)]
 struct LimiterState {
     global_next: Option<Instant>,
-    global_penalty_until: Option<Instant>,
+    global_penalty_until: Option<Penalty>,
     chat_next: HashMap<ChatId, Instant>,
-    chat_penalty_until: HashMap<ChatId, Instant>,
+    chat_penalty_until: HashMap<ChatId, Penalty>,
     next_waiter_id: u64,
     operation_count: u64,
     waiters: Vec<LimiterWaiter>,
@@ -204,7 +218,7 @@ struct WaiterGuard {
 }
 
 enum AcquireWait {
-    Until(Instant),
+    Until(Option<Instant>),
     YieldToPriority,
     Acquired,
 }
@@ -234,21 +248,13 @@ pub struct InProcessRateLimiter {
     global_interval: Duration,
 }
 
-/// Add a representable duration exactly. On overflow, use a one-day
-/// fallback instead of panicking during the limiter state transition.
-fn saturating_deadline(now: Instant, duration: Duration) -> Instant {
-    now.checked_add(duration)
-        .or_else(|| now.checked_add(Duration::from_secs(60 * 60 * 24)))
-        .unwrap_or(now)
-}
-
 impl InProcessRateLimiter {
     /// Creates a limiter with the given per-chat and global minimum
     /// intervals between admissions.
     ///
-    /// Absurdly large intervals are not rejected (the constructor is
-    /// infallible by design); deadlines computed from them saturate
-    /// instead of panicking — see `saturating_deadline`.
+    /// If either interval cannot form a clock deadline, acquisition
+    /// returns [`DrafterAcquireError::InvalidConfiguration`] without
+    /// reserving either budget. The constructor stays infallible.
     #[must_use]
     pub fn new(per_chat_interval: Duration, global_interval: Duration) -> Self {
         Self {
@@ -278,9 +284,15 @@ impl DrafterRateLimiter for InProcessRateLimiter {
         priority: DrafterPriority,
         _request_class: DrafterRequestClass,
     ) -> Result<DrafterPermit, DrafterAcquireError> {
+        let now = Instant::now();
+        if now.checked_add(self.per_chat_interval).is_none()
+            || now.checked_add(self.global_interval).is_none()
+        {
+            return Err(DrafterAcquireError::InvalidConfiguration);
+        }
         let (id, mut waiter) = {
             let mut state = self.state.lock().expect("drafter limiter mutex poisoned");
-            state.record_operation(Instant::now());
+            state.record_operation(now);
             let id = state.next_waiter_id;
             state.next_waiter_id = state.next_waiter_id.wrapping_add(1);
             state.waiters.push(LimiterWaiter { id, key, priority });
@@ -303,39 +315,48 @@ impl DrafterRateLimiter for InProcessRateLimiter {
                 else {
                     return Ok(DrafterPermit::new());
                 };
-                let own_deadline = state.availability_deadline(current.key, now);
+                let own_wait = state.availability_delay(current.key, now);
                 let has_priority_waiter = state.waiters.iter().any(|other| {
                     other.id != current.id
                         && (other.priority > current.priority
                             || (other.priority == current.priority && other.id < current.id))
-                        && state.availability_deadline(other.key, now) <= now
+                        && state.availability_delay(other.key, now).is_zero()
                 });
-                if !has_priority_waiter && own_deadline <= now {
+                if !has_priority_waiter && own_wait.is_zero() {
                     // Compute both reservation deadlines before any state
                     // mutation, so a non-representable interval can never
                     // leave a partially committed admission behind.
-                    let chat_deadline = saturating_deadline(now, self.per_chat_interval);
-                    let global_deadline = saturating_deadline(now, self.global_interval);
+                    let chat_deadline = now
+                        .checked_add(self.per_chat_interval)
+                        .ok_or(DrafterAcquireError::InvalidConfiguration)?;
+                    let global_deadline = now
+                        .checked_add(self.global_interval)
+                        .ok_or(DrafterAcquireError::InvalidConfiguration)?;
                     state.waiters.retain(|waiter| waiter.id != id);
                     state.chat_next.insert(key.chat_id, chat_deadline);
                     state.global_next = Some(global_deadline);
                     waiter.active = false;
                     self.notify.notify_waiters();
                     AcquireWait::Acquired
-                } else if has_priority_waiter && own_deadline <= now {
+                } else if has_priority_waiter && own_wait.is_zero() {
                     AcquireWait::YieldToPriority
                 } else {
-                    AcquireWait::Until(own_deadline)
+                    // This cap bounds the timer checkpoint, not admission.
+                    AcquireWait::Until(
+                        now.checked_add(own_wait)
+                            .or_else(|| now.checked_add(Duration::from_secs(86_400))),
+                    )
                 }
             };
 
             match wait {
-                AcquireWait::Until(deadline) => {
+                AcquireWait::Until(Some(deadline)) => {
                     tokio::select! {
                         _ = tokio::time::sleep_until(deadline) => {},
                         _ = self.notify.notified() => {},
                     }
                 }
+                AcquireWait::Until(None) => self.notify.notified().await,
                 AcquireWait::YieldToPriority => {
                     tokio::task::yield_now().await;
                 }
@@ -346,17 +367,20 @@ impl DrafterRateLimiter for InProcessRateLimiter {
 
     fn penalize(&self, scope: DrafterRateLimitScope, retry_after: Duration) {
         let now = Instant::now();
-        let deadline = saturating_deadline(now, retry_after);
+        let penalty = Penalty { started: now, delay: retry_after };
         let mut state = self.state.lock().expect("drafter limiter mutex poisoned");
         state.record_operation(now);
         match scope {
             DrafterRateLimitScope::Global => {
-                state.global_penalty_until =
-                    Some(state.global_penalty_until.unwrap_or(deadline).max(deadline));
+                if state.global_penalty_until.is_none_or(|old| old.remaining(now) < retry_after) {
+                    state.global_penalty_until = Some(penalty);
+                }
             }
             DrafterRateLimitScope::Chat(chat_id) => {
-                let current = state.chat_penalty_until.entry(chat_id).or_insert(deadline);
-                *current = (*current).max(deadline);
+                let current = state.chat_penalty_until.entry(chat_id).or_insert(penalty);
+                if current.remaining(now) < retry_after {
+                    *current = penalty;
+                }
             }
         }
         self.notify.notify_waiters();
@@ -371,20 +395,20 @@ impl LimiterState {
             || self.chat_penalty_until.len() > 4096
         {
             self.chat_next.retain(|_, deadline| *deadline > now);
-            self.chat_penalty_until.retain(|_, deadline| *deadline > now);
+            self.chat_penalty_until.retain(|_, penalty| !penalty.remaining(now).is_zero());
         }
     }
 
-    fn availability_deadline(&self, key: DrafterRateLimitKey, now: Instant) -> Instant {
-        let chat_deadline = self
-            .chat_next
-            .get(&key.chat_id)
-            .copied()
-            .unwrap_or(now)
-            .max(self.chat_penalty_until.get(&key.chat_id).copied().unwrap_or(now));
-        let global_deadline =
-            self.global_next.unwrap_or(now).max(self.global_penalty_until.unwrap_or(now));
-        chat_deadline.max(global_deadline)
+    fn availability_delay(&self, key: DrafterRateLimitKey, now: Instant) -> Duration {
+        let reservation = [self.chat_next.get(&key.chat_id).copied(), self.global_next]
+            .into_iter()
+            .flatten()
+            .max()
+            .map_or(Duration::ZERO, |deadline| deadline.saturating_duration_since(now));
+        [self.chat_penalty_until.get(&key.chat_id).copied(), self.global_penalty_until]
+            .into_iter()
+            .flatten()
+            .fold(reservation, |wait, penalty| wait.max(penalty.remaining(now)))
     }
 }
 
@@ -564,58 +588,55 @@ mod tests {
         assert!(state.chat_penalty_until.len() < 10);
     }
     #[tokio::test(start_paused = true)]
-    async fn absurd_intervals_and_penalties_saturate_without_panicking() {
-        // Absurd (non-representable) intervals must not panic inside the
-        // locked admission transition or poison the limiter state.
-        let limiter = InProcessRateLimiter::new(Duration::MAX, Duration::ZERO);
+    async fn unrepresentable_intervals_reject_before_reserving_either_budget() {
         let key = DrafterRateLimitKey { chat_id: ChatId(1) };
-
-        // First admission succeeds; its reservation deadline saturates.
-        let _ =
-            limiter.acquire(key, DrafterPriority::ChangedPreview, DrafterRequestClass::Send).await;
-
-        // An absurd penalty likewise saturates (and the operation
-        // bookkeeping no longer derives `now` by subtracting the delay
-        // back from the deadline, which could underflow).
-        limiter.penalize(DrafterRateLimitScope::Chat(key.chat_id), Duration::MAX);
-
-        // The limiter is still usable and unpoisoned: a follow-up acquire
-        // waits (paused clock does not move on its own) instead of
-        // panicking, and completes once time advances past the cap.
-        let waiter = {
-            let limiter = limiter.clone();
-            tokio::spawn(async move {
+        for (chat, global) in [(Duration::MAX, Duration::ZERO), (Duration::ZERO, Duration::MAX)] {
+            let limiter = InProcessRateLimiter::new(chat, global);
+            assert!(matches!(
                 limiter
                     .acquire(key, DrafterPriority::ChangedPreview, DrafterRequestClass::Send)
-                    .await
-            })
-        };
-        tokio::task::yield_now().await;
-        assert!(!waiter.is_finished());
-
-        tokio::time::advance(Duration::from_secs(60 * 60 * 24 + 1)).await;
-        tokio::task::yield_now().await;
-        assert!(waiter.is_finished());
-        waiter.await.unwrap().unwrap();
+                    .await,
+                Err(DrafterAcquireError::InvalidConfiguration)
+            ));
+            let state = limiter.state.lock().unwrap();
+            assert!(state.waiters.is_empty());
+            assert!(state.chat_next.is_empty());
+            assert!(state.global_next.is_none());
+        }
     }
 
     #[tokio::test(start_paused = true)]
-    async fn overflowing_global_interval_blocks_other_chats_only_until_fallback() {
-        let now = Instant::now();
-        let two_days = Duration::from_secs(2 * 24 * 60 * 60);
-        assert_eq!(saturating_deadline(now, two_days), now + two_days);
-        let limiter = InProcessRateLimiter::new(Duration::ZERO, Duration::MAX);
-        let first = DrafterRateLimitKey { chat_id: ChatId(1) };
-        let second = DrafterRateLimitKey { chat_id: ChatId(2) };
-        let _ = limiter
-            .acquire(first, DrafterPriority::ChangedPreview, DrafterRequestClass::Send)
-            .await
-            .unwrap();
-        let waiter =
-            limiter.acquire(second, DrafterPriority::ChangedPreview, DrafterRequestClass::Send);
-        tokio::pin!(waiter);
+    async fn huge_penalties_do_not_expire_after_a_day_or_leak_waiters() {
+        let limiter = InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO);
+        let penalized = DrafterRateLimitKey { chat_id: ChatId(1) };
+        let other = DrafterRateLimitKey { chat_id: ChatId(2) };
+        limiter.penalize(DrafterRateLimitScope::Chat(penalized.chat_id), Duration::MAX);
+        let mut waiter = Box::pin(limiter.acquire(
+            penalized,
+            DrafterPriority::ChangedPreview,
+            DrafterRequestClass::Send,
+        ));
         assert!(futures::poll!(waiter.as_mut()).is_pending());
-        tokio::time::advance(Duration::from_secs(24 * 60 * 60)).await;
-        assert!(matches!(futures::poll!(waiter.as_mut()), std::task::Poll::Ready(Ok(_))));
+        assert!(limiter
+            .acquire(other, DrafterPriority::Final, DrafterRequestClass::Send)
+            .await
+            .is_ok());
+
+        let two_days = Duration::from_secs(2 * 24 * 60 * 60);
+        tokio::time::advance(two_days).await;
+        // A shorter observed penalty cannot clear the earlier, longer one.
+        limiter.penalize(DrafterRateLimitScope::Chat(penalized.chat_id), Duration::ZERO);
+        assert!(futures::poll!(waiter.as_mut()).is_pending());
+        drop(waiter);
+        assert!(limiter.state.lock().unwrap().waiters.is_empty());
+
+        limiter.penalize(DrafterRateLimitScope::Global, Duration::MAX);
+        let mut global =
+            Box::pin(limiter.acquire(other, DrafterPriority::Final, DrafterRequestClass::Send));
+        assert!(futures::poll!(global.as_mut()).is_pending());
+        tokio::time::advance(two_days).await;
+        assert!(futures::poll!(global.as_mut()).is_pending());
+        drop(global);
+        assert!(limiter.state.lock().unwrap().waiters.is_empty());
     }
 }

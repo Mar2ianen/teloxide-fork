@@ -47,24 +47,33 @@ impl From<LegacyInputMessageContent> for InputMessageContent {
     }
 }
 
+// The Rich wire voice-note DTO is internal to the generated module.
+// Both inline reference lists and blocks use the same typed buffered form.
+#[derive(Deserialize)]
+struct BufferedVoiceNote {
+    media: super::input_media::WireFileReference,
+    caption: Option<String>,
+    parse_mode: Option<ParseMode>,
+    caption_entities: Option<Vec<MessageEntity>>,
+    duration: Option<u32>,
+}
+
+impl From<BufferedVoiceNote> for crate::types::InputMediaVoiceNote {
+    fn from(item: BufferedVoiceNote) -> Self {
+        Self {
+            media: item.media.into(),
+            caption: item.caption,
+            parse_mode: item.parse_mode,
+            caption_entities: item.caption_entities,
+            duration: item.duration,
+        }
+    }
+}
+
 fn media_from_inline_value(
     value: serde_json::Value,
 ) -> serde_json::Result<Vec<crate::types::InputRichMessageMedia>> {
-    use super::input_media::WireFileReference;
-    use crate::types::{
-        InputMediaVoiceNote, InputRichMessageMedia, InputRichMessageMediaContent, MessageEntity,
-        ParseMode,
-    };
-
-    // The Rich wire voice-note DTO is internal to the generated module.
-    #[derive(Deserialize)]
-    struct VoiceNote {
-        media: WireFileReference,
-        caption: Option<String>,
-        parse_mode: Option<ParseMode>,
-        caption_entities: Option<Vec<MessageEntity>>,
-        duration: Option<u32>,
-    }
+    use crate::types::{InputRichMessageMedia, InputRichMessageMediaContent};
 
     // These six DTOs have only integral numeric leaves. Unlike Rich
     // blocks, they need neither raw floating-point token provenance nor
@@ -83,7 +92,7 @@ fn media_from_inline_value(
         Document(super::input_media::WireInputMediaDocument),
         Photo(super::input_media::WireInputMediaPhoto),
         Video(super::input_media::WireInputMediaVideo),
-        VoiceNote(VoiceNote),
+        VoiceNote(BufferedVoiceNote),
     }
 
     serde_json::from_value::<Vec<Media>>(value).map(|media| {
@@ -97,13 +106,7 @@ fn media_from_inline_value(
                     MediaKind::Document(x) => Output::Document(x.into()),
                     MediaKind::Photo(x) => Output::Photo(x.into()),
                     MediaKind::Video(x) => Output::Video(x.into()),
-                    MediaKind::VoiceNote(x) => Output::VoiceNote(InputMediaVoiceNote {
-                        media: x.media.into(),
-                        caption: x.caption,
-                        parse_mode: x.parse_mode,
-                        caption_entities: x.caption_entities,
-                        duration: x.duration,
-                    }),
+                    MediaKind::VoiceNote(x) => Output::VoiceNote(x.into()),
                 };
                 InputRichMessageMedia::new(item.id, media)
             })
@@ -112,13 +115,19 @@ fn media_from_inline_value(
 }
 
 fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types::InputRichBlock>> {
+    use super::input_media::{
+        WireInputMediaAnimation, WireInputMediaAudio, WireInputMediaDocument, WireInputMediaPhoto,
+        WireInputMediaVideo,
+    };
     use crate::types::{
-        InputRichBlock, InputRichBlockAnchor, InputRichBlockBlockQuotation, InputRichBlockCollage,
-        InputRichBlockDetails, InputRichBlockDivider, InputRichBlockExpandableBlockQuotation,
+        InputRichBlock, InputRichBlockAnchor, InputRichBlockAnimation, InputRichBlockAudio,
+        InputRichBlockBlockQuotation, InputRichBlockCollage, InputRichBlockDetails,
+        InputRichBlockDivider, InputRichBlockDocument, InputRichBlockExpandableBlockQuotation,
         InputRichBlockFooter, InputRichBlockList, InputRichBlockListItem,
-        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPreformatted,
-        InputRichBlockPullQuotation, InputRichBlockSectionHeading, InputRichBlockSlideshow,
-        InputRichBlockTable, RichBlockCaption, RichBlockTableCell, RichText,
+        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPhoto,
+        InputRichBlockPreformatted, InputRichBlockPullQuotation, InputRichBlockSectionHeading,
+        InputRichBlockSlideshow, InputRichBlockTable, InputRichBlockVideo, InputRichBlockVoiceNote,
+        RichBlockCaption, RichBlockTableCell, RichText,
     };
 
     // Only recursive text styles with no numeric leaves enter this replay
@@ -253,6 +262,30 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
             is_compact: Option<bool>,
             caption: Option<StyledText>,
         },
+        Animation {
+            animation: WireInputMediaAnimation,
+            caption: Option<Caption>,
+        },
+        Audio {
+            audio: WireInputMediaAudio,
+            caption: Option<Caption>,
+        },
+        Document {
+            document: WireInputMediaDocument,
+            caption: Option<Caption>,
+        },
+        Photo {
+            photo: WireInputMediaPhoto,
+            caption: Option<Caption>,
+        },
+        Video {
+            video: WireInputMediaVideo,
+            caption: Option<Caption>,
+        },
+        VoiceNote {
+            voice_note: BufferedVoiceNote,
+            caption: Option<Caption>,
+        },
         Anchor {
             name: String,
         },
@@ -331,6 +364,36 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
                     is_striped,
                     is_compact,
                     caption: caption.map(|text| text.0),
+                })
+            }
+            Block::Animation { animation, caption } => {
+                InputRichBlock::Animation(InputRichBlockAnimation {
+                    animation: animation.into(),
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::Audio { audio, caption } => InputRichBlock::Audio(InputRichBlockAudio {
+                audio: audio.into(),
+                caption: caption.map(Into::into),
+            }),
+            Block::Document { document, caption } => {
+                InputRichBlock::Document(InputRichBlockDocument {
+                    document: document.into(),
+                    caption: caption.map(Into::into),
+                })
+            }
+            Block::Photo { photo, caption } => InputRichBlock::Photo(InputRichBlockPhoto {
+                photo: photo.into(),
+                caption: caption.map(Into::into),
+            }),
+            Block::Video { video, caption } => InputRichBlock::Video(InputRichBlockVideo {
+                video: video.into(),
+                caption: caption.map(Into::into),
+            }),
+            Block::VoiceNote { voice_note, caption } => {
+                InputRichBlock::VoiceNote(InputRichBlockVoiceNote {
+                    voice_note: voice_note.into(),
+                    caption: caption.map(Into::into),
                 })
             }
             Block::Anchor { name } => InputRichBlock::Anchor(InputRichBlockAnchor { name }),

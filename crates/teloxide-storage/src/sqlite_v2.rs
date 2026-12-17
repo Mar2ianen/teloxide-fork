@@ -6,11 +6,18 @@
 //! dialogue generation table). All conditional operations are single
 //! statements, so they are atomic across connections of the pool; SQLite's
 //! single-writer lock serializes competing writers.
+//!
+//! Lease fencing ranges are reserved in a committed row of the same database
+//! before opening a write transaction. Rollback undoes lease ownership and
+//! deadlines, but does not restore tokens already handed to callers. Stop old
+//! binaries before opening the database with this allocator. Restoring a
+//! snapshot does not recover tokens issued after the snapshot; see fencing
+//! requirements of the external resource before resuming after a restore.
 
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -80,6 +87,26 @@ CREATE TABLE IF NOT EXISTS teloxide_storage_v2_leases (
     PRIMARY KEY (scope, key)
 );
         ",
+        )
+        .execute(&mut *migration)
+        .await
+        .map_err(backend_err)?;
+        // The allocator lives in the same database and is seeded once from
+        // all legacy lease rows (including released/expired leases).
+        sqlx::query(
+            "CREATE TABLE IF NOT EXISTS teloxide_storage_v2_fencing (
+                 singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                 high_water INTEGER NOT NULL CHECK (typeof(high_water) = 'integer' AND high_water \
+             >= 0)
+             )",
+        )
+        .execute(&mut *migration)
+        .await
+        .map_err(backend_err)?;
+        sqlx::query(
+            "INSERT INTO teloxide_storage_v2_fencing (singleton, high_water)
+             SELECT 1, (SELECT max(0, coalesce(max(fencing), 0)) FROM teloxide_storage_v2_leases)
+             WHERE NOT EXISTS (SELECT 1 FROM teloxide_storage_v2_fencing WHERE singleton = 1)",
         )
         .execute(&mut *migration)
         .await
@@ -348,29 +375,16 @@ impl LeaseStorage for SqliteKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
-            let now = now_unix_ms();
-            let deadline = deadline_unix_ms(now, ttl)?;
-            let local_deadline = Instant::now()
-                .checked_add(ttl)
-                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
-            let row = sqlx::query(
-                "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
-                 VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
-                 teloxide_storage_v2_leases.fencing + 1, deadline_unix_ms = \
-                 excluded.deadline_unix_ms WHERE teloxide_storage_v2_leases.deadline_unix_ms <= ? \
-                 RETURNING fencing",
-            )
-            .bind(key.scope().as_str())
-            .bind(key.key())
-            .bind(deadline)
-            .bind(now)
-            .fetch_optional(&pool)
-            .await
-            .map_err(backend_err)?;
-            let lease = row.map(|r| {
-                let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing as u64, local_deadline)
-            });
+            let (now, deadline, local_deadline) = lease_deadlines(ttl)?;
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(backend_err)?;
+            let fencing = allocate_fencing(&mut tx, 1).await?;
+            let lease =
+                acquire_with_fencing(&mut tx, key, now, deadline, local_deadline, fencing).await?;
+            if lease.is_some() {
+                tx.commit().await.map_err(backend_err)?;
+            } else {
+                tx.rollback().await.map_err(backend_err)?;
+            }
             Ok(lease)
         })
     }
@@ -428,9 +442,88 @@ pub struct SqliteTx {
 
 type NativeSqliteTx = sqlx::Transaction<'static, sqlx::Sqlite>;
 
+// A write transaction owns its range only while holding the SQLite writer
+// lock and only if no intervening writer has advanced the committed counter.
+// 2^20 allows over a million grants per transaction and more than 8 trillion
+// fresh reservations in an otherwise empty allocator. Neither counter wraps.
+const FENCING_RANGE: i64 = 1 << 20;
+const FENCING_EXHAUSTED: StorageError =
+    StorageError::Unsupported("lease fencing token space exhausted");
+
+async fn allocate_fencing(tx: &mut NativeSqliteTx, count: i64) -> Result<i64, StorageError> {
+    sqlx::query_scalar(
+        "UPDATE teloxide_storage_v2_fencing SET high_water = high_water + ?
+         WHERE singleton = 1 AND high_water <= ? RETURNING high_water",
+    )
+    .bind(count)
+    .bind(i64::MAX - count)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(backend_err)?
+    .ok_or(FENCING_EXHAUSTED)
+}
+
+fn lease_deadlines(ttl: Duration) -> Result<(i64, i64, Instant), StorageError> {
+    let now = now_unix_ms();
+    let deadline = deadline_unix_ms(now, ttl)?;
+    let local_deadline = Instant::now()
+        .checked_add(ttl)
+        .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
+    Ok((now, deadline, local_deadline))
+}
+
+async fn acquire_with_fencing(
+    tx: &mut NativeSqliteTx,
+    key: ScopedKey,
+    now: i64,
+    deadline: i64,
+    local_deadline: Instant,
+    fencing: i64,
+) -> Result<Option<Lease>, StorageError> {
+    let granted = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms)
+         VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET
+         fencing = excluded.fencing, deadline_unix_ms = excluded.deadline_unix_ms
+         WHERE teloxide_storage_v2_leases.deadline_unix_ms <= ?
+         AND teloxide_storage_v2_leases.fencing < excluded.fencing RETURNING fencing",
+    )
+    .bind(key.scope().as_str())
+    .bind(key.key())
+    .bind(fencing)
+    .bind(deadline)
+    .bind(now)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(backend_err)?;
+    Ok(granted.map(|fencing| Lease::from_parts(key, fencing as u64, local_deadline)))
+}
+
+async fn begin_reserved_fencing(
+    pool: &SqlitePool,
+    range_end: i64,
+) -> Result<Option<NativeSqliteTx>, StorageError> {
+    let mut native = pool.begin_with("BEGIN IMMEDIATE").await.map_err(backend_err)?;
+    let current: i64 = sqlx::query_scalar(
+        "SELECT high_water FROM teloxide_storage_v2_fencing WHERE singleton = 1",
+    )
+    .fetch_one(&mut *native)
+    .await
+    .map_err(backend_err)?;
+    if current == range_end {
+        Ok(Some(native))
+    } else {
+        // Another connection reserved or issued newer tokens in the gap.
+        // Discard the old range rather than using it after that writer.
+        native.rollback().await.map_err(backend_err)?;
+        Ok(None)
+    }
+}
+
 struct SqliteTxState {
     closing: AtomicBool,
     native: tokio::sync::Mutex<Option<NativeSqliteTx>>,
+    last_fencing: AtomicI64,
+    range_end: i64,
 }
 
 const FINISHED_TX: StorageError = StorageError::Unsupported("transaction already finished");
@@ -458,31 +551,55 @@ impl Drop for SqliteTx {
 
 impl SqliteKvStorage {
     async fn begin_tx(&self) -> Result<SqliteTx, StorageError> {
-        let mut last_err: Option<StorageError> = None;
+        let mut last_err = StorageError::VersionConflict;
         for attempt in 0..5 {
-            // SQLx must track this BEGIN itself so cancellation and Drop
-            // queue rollback before the connection returns to the pool.
-            match self.pool.begin_with("BEGIN IMMEDIATE").await {
-                Ok(native) => {
-                    return Ok(SqliteTx {
-                        state: Arc::new(SqliteTxState {
-                            closing: AtomicBool::new(false),
-                            native: tokio::sync::Mutex::new(Some(native)),
-                        }),
-                    })
+            match self.try_begin_tx().await {
+                Ok(Some(tx)) => return Ok(tx),
+                Ok(None) => last_err = StorageError::VersionConflict,
+                Err(StorageError::Backend(err))
+                    if err.to_string().contains("database is locked")
+                        || err.to_string().contains("database table is locked") =>
+                {
+                    last_err = StorageError::Backend(err);
                 }
-                Err(err) => {
-                    let retryable = err.to_string().contains("database is locked")
-                        || err.to_string().contains("database table is locked");
-                    last_err = Some(backend_err(err));
-                    if !retryable {
-                        return Err(last_err.unwrap());
-                    }
-                    tokio::time::sleep(Duration::from_millis(1 << attempt.min(4))).await;
-                }
+                Err(err) => return Err(err),
             }
+            tokio::time::sleep(Duration::from_millis(1 << attempt)).await;
         }
-        Err(last_err.unwrap_or(StorageError::VersionConflict))
+        Err(last_err)
+    }
+
+    async fn try_begin_tx(&self) -> Result<Option<SqliteTx>, StorageError> {
+        // Commit the reservation before any caller can see a token. The
+        // reservation connection returns to the pool before acquiring the
+        // transaction's connection, including when the pool has size one.
+        let mut reservation = self.pool.begin_with("BEGIN IMMEDIATE").await.map_err(backend_err)?;
+        let range_start: i64 = sqlx::query_scalar(
+            "SELECT high_water FROM teloxide_storage_v2_fencing WHERE singleton = 1",
+        )
+        .fetch_one(&mut *reservation)
+        .await
+        .map_err(backend_err)?;
+        let count = FENCING_RANGE.min(i64::MAX - range_start);
+        let (native, range_end) = if count == 0 {
+            // Exhausted fencing must not disable transactions that only use KV.
+            (reservation, range_start)
+        } else {
+            let range_end = allocate_fencing(&mut reservation, count).await?;
+            reservation.commit().await.map_err(backend_err)?;
+            let Some(native) = begin_reserved_fencing(&self.pool, range_end).await? else {
+                return Ok(None);
+            };
+            (native, range_end)
+        };
+        Ok(Some(SqliteTx {
+            state: Arc::new(SqliteTxState {
+                closing: AtomicBool::new(false),
+                native: tokio::sync::Mutex::new(Some(native)),
+                last_fencing: AtomicI64::new(range_start),
+                range_end,
+            }),
+        }))
     }
 }
 
@@ -792,30 +909,16 @@ impl LeaseStorage for SqliteTx {
             let state = state.upgrade().ok_or(FINISHED_TX)?;
             let mut guard = state.lock_active().await?;
             let tx = guard.as_mut().expect("lock_active checked");
-            let now = now_unix_ms();
-            let deadline = deadline_unix_ms(now, ttl)?;
-            let local_deadline = Instant::now()
-                .checked_add(ttl)
-                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
-            let row = sqlx::query(
-                "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms) \
-                 VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET fencing = \
-                 teloxide_storage_v2_leases.fencing + 1, deadline_unix_ms = \
-                 excluded.deadline_unix_ms WHERE teloxide_storage_v2_leases.deadline_unix_ms <= ? \
-                 RETURNING fencing",
-            )
-            .bind(key.scope().as_str())
-            .bind(key.key())
-            .bind(deadline)
-            .bind(now)
-            .fetch_optional(&mut **tx)
-            .await
-            .map_err(backend_err)?;
-            let lease = row.map(|r| {
-                let fencing: i64 = r.get(0);
-                Lease::from_parts(key.clone(), fencing.max(0) as u64, local_deadline)
-            });
-            Ok(lease)
+            let (now, deadline, local_deadline) = lease_deadlines(ttl)?;
+            // Draw under the native transaction guard. Burn the draw even
+            // if the async operation is cancelled after starting its query.
+            let previous = state
+                .last_fencing
+                .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |previous| {
+                    (previous < state.range_end).then(|| previous + 1)
+                })
+                .map_err(|_| FENCING_EXHAUSTED)?;
+            acquire_with_fencing(tx, key, now, deadline, local_deadline, previous + 1).await
         })
     }
 
@@ -973,6 +1076,122 @@ mod tests {
 
         storage.pool.close().await;
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_fencing_survives_rollback_drop_and_reopen() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("tx-fencing-reopen");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let other = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "maintenance");
+        let ttl = Duration::from_secs(60);
+
+        let tx = storage.begin().await.unwrap();
+        let first = tx.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        tx.rollback().await.unwrap();
+
+        let tx = other.begin().await.unwrap();
+        let second = tx.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        assert!(second.fencing_token() > first.fencing_token());
+        drop(tx);
+        other.pool.close().await;
+        storage.pool.close().await;
+
+        let reopened = SqliteKvStorage::open(&path).await.unwrap();
+        let third = reopened.acquire(k, ttl).await.unwrap().unwrap();
+        assert!(third.fencing_token() > second.fencing_token());
+        reopened.pool.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn sqlite_discards_range_superseded_before_writer_lock() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("tx-fencing-reservation-race");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let other = SqliteKvStorage::open(&path).await.unwrap();
+        let mut reservation = storage.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let old_end = allocate_fencing(&mut reservation, FENCING_RANGE).await.unwrap();
+        reservation.commit().await.unwrap();
+
+        let k = key("jobs", "maintenance");
+        let ttl = Duration::from_secs(60);
+        let direct = other.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        assert!(direct.fencing_token() > old_end as u64);
+        assert!(begin_reserved_fencing(&storage.pool, old_end).await.unwrap().is_none());
+        assert!(other.release(&direct).await.unwrap());
+
+        let tx = storage.begin().await.unwrap();
+        let next = tx.acquire(k, ttl).await.unwrap().unwrap();
+        assert!(next.fencing_token() > direct.fencing_token());
+        tx.commit().await.unwrap();
+        other.pool.close().await;
+        storage.pool.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn sqlite_fencing_migrates_an_existing_lease_table() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("tx-fencing-migration");
+        let legacy = SqlitePool::connect_with(
+            SqliteConnectOptions::new().create_if_missing(true).filename(&path),
+        )
+        .await
+        .unwrap();
+        sqlx::query(
+            "CREATE TABLE teloxide_storage_v2_leases (
+                scope TEXT NOT NULL, key TEXT NOT NULL, fencing INTEGER NOT NULL,
+                deadline_unix_ms INTEGER NOT NULL, PRIMARY KEY (scope, key))",
+        )
+        .execute(&legacy)
+        .await
+        .unwrap();
+        let old_fencing = 42_000_000i64;
+        sqlx::query("INSERT INTO teloxide_storage_v2_leases VALUES ('jobs', 'maintenance', ?, 0)")
+            .bind(old_fencing)
+            .execute(&legacy)
+            .await
+            .unwrap();
+        legacy.close().await;
+
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "maintenance");
+        let tx = storage.begin().await.unwrap();
+        let lease = tx.acquire(k, Duration::from_secs(60)).await.unwrap().unwrap();
+        assert!(lease.fencing_token() > old_fencing as u64);
+        tx.commit().await.unwrap();
+        storage.pool.close().await;
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[tokio::test]
+    async fn sqlite_fencing_exhaustion_does_not_disable_kv() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let storage = SqliteKvStorage::open(":memory:").await.unwrap();
+        sqlx::query("UPDATE teloxide_storage_v2_fencing SET high_water = ? WHERE singleton = 1")
+            .bind(i64::MAX - 1)
+            .execute(&storage.pool)
+            .await
+            .unwrap();
+        let k = key("jobs", "maintenance");
+        let ttl = Duration::from_secs(60);
+        let tx = storage.begin().await.unwrap();
+        let final_lease = tx.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        assert_eq!(final_lease.fencing_token(), i64::MAX as u64);
+        tx.rollback().await.unwrap();
+
+        let tx = storage.begin().await.unwrap();
+        assert!(matches!(tx.acquire(k.clone(), ttl).await, Err(StorageError::Unsupported(_))));
+        tx.put(k.clone(), b"kv still works".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"kv still works".as_slice()));
+        assert!(matches!(storage.acquire(k, ttl).await, Err(StorageError::Unsupported(_))));
     }
 
     #[tokio::test]

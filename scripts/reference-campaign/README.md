@@ -25,3 +25,22 @@ directory when reporting a failure. The smoke option --corpus-only checks
 generation without building adapters. A full run requires both offline Cargo
 graphs pre-fetched. Adding repeated --seed values is the way to scale; do not
 type the same seed twice. Start with --cases 32 before allocating a long run.
+
+## GitHub Actions
+
+Dispatch **Pre-release semantic references** on the exact candidate branch.
+Run `smoke` first; `release` expands each selected property to 100,000
+cases, across three fixed seeds. Three job families check:
+
+- ordinary shared-domain wire values against pinned Teloxide, and rendered
+  MarkdownV2/HTML plus text primitives against pinned TDLib;
+- valid Telegram URL builder/parser round-trips, fixed link/offset cases,
+  and the recorded URL reference corpus (not a new live reference);
+- IR tests and both codegen parity checks twice against the committed tree.
+
+Each lane has a job timeout and distinct artifacts; failures in one seed
+do not cancel its siblings. Artifacts retain logs, corpora and adapter lock
+files, not binaries. The CI runner uses `--prefetch` to resolve the adapter
+lockfiles and preload the Cargo cache; compilation and comparisons then
+run offline. Existing pull-request gates are unchanged. This workflow does
+not publish, deploy, or contact the live Telegram Bot API.

@@ -80,6 +80,8 @@ def main():
     parser.add_argument("--seed", type=int, action="append")
     parser.add_argument("--timeout", type=int, default=3600, help="per command, in seconds")
     parser.add_argument("--toolchain", default="stable")
+    parser.add_argument("--prefetch", action="store_true",
+                        help="allow Cargo dependency resolution/download before offline tests")
     parser.add_argument("--corpus-only", action="store_true", help="generate cases without running adapters")
     args = parser.parse_args()
     seeds = [156159, 271828, 314159] if args.seed is None else args.seed
@@ -159,10 +161,15 @@ def main():
             f'package = {json.dumps(crate)}\npath = {json.dumps(str(core))}\ndefault-features = false\n'
         )
         manifest_args = ["--manifest-path", str(project / "Cargo.toml")]
-        run(f"lock-{name}", [*cargo, "generate-lockfile", "--offline", *manifest_args])
+        lock_options = [] if args.prefetch else ["--offline"]
+        run(f"lock-{name}", [*cargo, "generate-lockfile", *lock_options, *manifest_args])
+        if args.prefetch:
+            run(f"fetch-{name}", [*cargo, "fetch", "--locked", *manifest_args])
         run(f"build-{name}", [*cargo, "build", "--locked", "--offline", *manifest_args])
 
     harness = root / "fuzz/entity-proptest/Cargo.toml"
+    if args.prefetch:
+        run("fetch-tdlib-harness", [*cargo, "fetch", "--locked", "--manifest-path", str(harness)])
     for seed in seeds:
         fixture = out / f"{seed}.jsonl"
         for name in ["candidate", "upstream"]:

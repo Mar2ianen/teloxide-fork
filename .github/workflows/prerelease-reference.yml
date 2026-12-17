@@ -1,0 +1,170 @@
+name: Pre-release semantic references
+
+# Explicit dispatch on the release candidate. Not a replacement for PR gates.
+on:
+  workflow_dispatch:
+    inputs:
+      budget:
+        description: "Cases per property per seed (smoke=32, release=100000)"
+        type: choice
+        options: [smoke, release]
+        default: release
+
+permissions:
+  contents: read
+
+concurrency:
+  group: prerelease-reference-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_VERSION: "1.94.0"
+  CASES: ${{ inputs.budget == 'release' && '100000' || '32' }}
+
+jobs:
+  entities:
+    name: Wire and TDLib formatting (seed ${{ matrix.seed }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [156159, 271828, 314159]
+    env:
+      SEED: ${{ matrix.seed }}
+      UPSTREAM_REV: fc4a1592fc9c610ea04c40b36f6e84b78d98ee50
+      TDLIB_REV: f10611ee1f03f91ddae8185483a1ccfd3d664668
+      TBA_REV: 5df614c91dab8662cfbb24a501ec89949fdcfebb
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Install native test tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends g++ cmake ninja-build gperf libssl-dev zlib1g-dev
+      - name: Build pinned references
+        shell: bash
+        run: |
+          set -euo pipefail
+          upstream="$RUNNER_TEMP/upstream"
+          git init -q "$upstream"
+          git -C "$upstream" fetch --no-tags --depth=1 https://github.com/teloxide/teloxide.git "$UPSTREAM_REV"
+          git -C "$upstream" checkout --detach FETCH_HEAD
+          test "$(git -C "$upstream" rev-parse HEAD)" = "$UPSTREAM_REV"
+          src="$RUNNER_TEMP/tdlib-source"
+          build="$RUNNER_TEMP/tdlib-oracle"
+          mkdir -p "$src"
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://codeload.github.com/tdlib/td/tar.gz/$TDLIB_REV" -o "$RUNNER_TEMP/tdlib.tar.gz"
+          printf '%s  %s\n' \
+            'adf30aca2355566c37c2ce280440fd1fc46688345e54907a679449c117487ce0' \
+            "$RUNNER_TEMP/tdlib.tar.gz" | sha256sum --check
+          tar --extract --gzip --file "$RUNNER_TEMP/tdlib.tar.gz" --directory "$src" --strip-components=1
+          tba="$RUNNER_TEMP/tba-source"
+          mkdir -p "$tba/telegram-bot-api"
+          # The extractor verifies the Git blob of Client.cpp.
+          curl --fail --silent --show-error --location --retry 3 --max-time 120 \
+            "https://raw.githubusercontent.com/tdlib/telegram-bot-api/$TBA_REV/telegram-bot-api/Client.cpp" \
+            -o "$tba/telegram-bot-api/Client.cpp"
+          CXX=g++ JOBS=2 bash fuzz/entity-proptest/tdlib-oracle/build.sh "$src" "$build" "$tba"
+      - name: Compare ordinary shared wire cases and valid formatting
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/reference-campaign/run.py --prefetch \
+            --toolchain "$RUST_VERSION" --timeout 1200 \
+            --upstream "$RUNNER_TEMP/upstream" --oracle "$RUNNER_TEMP/tdlib-oracle/render-oracle" \
+            --out "$RUNNER_TEMP/reference-results" --cases "$CASES" --seed "$SEED"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reference-entities-${{ matrix.seed }}
+          path: |
+            ${{ runner.temp }}/reference-results/*.log
+            ${{ runner.temp }}/reference-results/*.json*
+            ${{ runner.temp }}/reference-results/status.tsv
+            ${{ runner.temp }}/reference-results/*/Cargo.lock
+          if-no-files-found: ignore
+          retention-days: 14
+
+  url:
+    name: URL conformance (seed ${{ matrix.seed }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        seed: [156159, 271828, 314159]
+    env:
+      PROPTEST_RNG_SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+      - name: Telegram link builders and recorded reference comparisons
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            git rev-parse HEAD
+            rustc "+$RUST_VERSION" --version
+            export PROPTEST_CASES="$CASES"
+            printf 'cases=%s seed=%s\n' "$PROPTEST_CASES" "$PROPTEST_RNG_SEED"
+            # Limit expanded budgets to valid Telegram URL builder round-trips.
+            cargo "+$RUST_VERSION" test --locked -p telorite-url --test proptest_url -- round_trip
+            cargo "+$RUST_VERSION" test --locked -p telorite-url --test differential_417 --test cases
+          } 2>&1 | tee "$RUNNER_TEMP/url-conformance.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reference-url-${{ matrix.seed }}
+          path: ${{ runner.temp }}/url-conformance.log
+          if-no-files-found: error
+          retention-days: 14
+
+  codegen:
+    name: IR and codegen reproducibility
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check frozen IR, method parity, and full artifact parity twice
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            git rev-parse HEAD
+            # Install the formatter recorded in rust-toolchain.toml.
+            rustc --version
+            export RUSTFMT="$(rustup which rustfmt)"
+            "$RUSTFMT" --version
+            rustup toolchain install 1.85.1 --profile minimal
+            cargo test --locked --manifest-path tools/bot-api-dom/ir-builder/Cargo.toml
+            for pass in 1 2; do
+              printf '\nCodegen parity pass %s\n' "$pass"
+              cargo run --locked --manifest-path tools/tba-backend-parity/Cargo.toml -- --check
+              tools/tba-full-codegen/run.sh --check
+              git diff --exit-code
+              test -z "$(git status --porcelain --untracked-files=normal)"
+            done
+          } 2>&1 | tee "$RUNNER_TEMP/codegen-conformance.log"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reference-codegen
+          path: ${{ runner.temp }}/codegen-conformance.log
+          if-no-files-found: error
+          retention-days: 14

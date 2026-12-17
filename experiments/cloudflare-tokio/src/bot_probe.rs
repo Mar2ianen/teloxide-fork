@@ -159,7 +159,14 @@ fn reply_chain_lifecycle(update: &Update) -> bool {
     preserved
 }
 
+#[path = "../../../crates/teloxide-core/tests/fixtures/rich_inline_round_trip.rs"]
+mod rich_inline_fixture;
+
 pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
+    if !rich_inline_fixture::rich_inline_round_trip() {
+        return Response::error("Fixture Rich inline round trip changed its wire form", 500);
+    }
+
     const BODY_LIMIT: usize = 8192;
     let length = req.headers().get("content-length")?.and_then(|len| len.parse::<usize>().ok());
     if length.is_some_and(|len| len > BODY_LIMIT) {

@@ -411,3 +411,52 @@ fn tagged_inline_rich_media_does_not_normalize_nonintegral_ron_or_cbor() {
     ciborium::into_writer(&model, &mut cb).unwrap();
     assert!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).is_err());
 }
+
+#[test]
+fn tagged_inline_rich_plain_blocks_match_direct_wire_and_roundtrip() {
+    use teloxide_core::types::InlineQueryResult;
+    for heading in [
+        r#"{"type":"heading","text":"Title","size":2}"#,
+        r#"{"text":"Title","size":2,"type":"heading"}"#,
+    ] {
+        let wire = format!(
+            r#"{{"rich_message":{{"blocks":[{heading},{{"type":"paragraph","text":"Hello"}},{{"type":"footer","text":"End"}},{{"type":"pre","text":"line","language":"rust"}},{{"type":"anchor","name":"section"}},{{"type":"divider"}},{{"type":"mathematical_expression","expression":"x+1"}}]}}}}"#
+        );
+        let direct = serde_json::from_str::<InputMessageContent>(&wire).unwrap();
+        let outer =
+            format!(r#"{{"id":"a","input_message_content":{wire},"title":"T","type":"article"}}"#);
+        let result: InlineQueryResult = serde_json::from_str(&outer).unwrap();
+        let InlineQueryResult::Article(article) = &result else { panic!("expected article") };
+        assert_eq!(article.input_message_content, direct);
+        let ron = ron::to_string(&result).unwrap();
+        assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), result);
+        let mut cb = Vec::new();
+        ciborium::into_writer(&result, &mut cb).unwrap();
+        assert_eq!(ciborium::from_reader::<InlineQueryResult, _>(cb.as_slice()).unwrap(), result);
+    }
+}
+
+#[test]
+fn tagged_inline_rich_plain_blocks_reject_noninteger_and_duplicate_sizes() {
+    use teloxide_core::types::InlineQueryResult;
+    for heading in [
+        r#"{"type":"heading","text":"Title","size":2.5}"#,
+        r#"{"type":"heading","text":"Title","size":256}"#,
+        r#"{"type":"heading","text":"Title","size":2,"size":3}"#,
+    ] {
+        let outer = format!(
+            r#"{{"type":"article","id":"a","title":"T","input_message_content":{{"rich_message":{{"blocks":[{heading}]}}}}}}"#
+        );
+        assert!(serde_json::from_str::<InlineQueryResult>(&outer).is_err());
+    }
+}
+
+use teloxide_core::types as fixture_types;
+
+#[path = "fixtures/rich_inline_round_trip.rs"]
+mod rich_inline_fixture;
+
+#[test]
+fn rich_inline_round_trip_with_referenced_media_and_flat_blocks() {
+    assert!(rich_inline_fixture::rich_inline_round_trip());
+}

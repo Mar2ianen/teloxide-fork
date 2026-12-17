@@ -1,0 +1,25 @@
+//! Same public tagged wire round trip on native and Workerd.
+
+use super::fixture_types;
+pub(super) fn rich_inline_round_trip() -> bool {
+    let source = serde_json::json!({
+        "blocks": [
+            {"type": "paragraph", "text": "Workerd fixture"},
+            {"type": "heading", "text": "Checked size", "size": 2}
+        ],
+        "media": [{"id": "cover", "media": {"type": "photo", "media": "fixture-file-id"}}]
+    });
+    let wire = serde_json::json!({
+        "id": "workerd-rich",
+        "title": "Rich inline fixture",
+        "input_message_content": {"rich_message": source},
+        "type": "article"
+    });
+    let Ok(article) =
+        serde_json::from_slice::<fixture_types::InlineQueryResult>(wire.to_string().as_bytes())
+    else {
+        return false;
+    };
+    let Ok(encoded) = serde_json::to_value(&article) else { return false };
+    encoded == wire
+}

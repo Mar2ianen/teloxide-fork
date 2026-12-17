@@ -16,7 +16,7 @@
 | Планировщик исходящих запросов | Регрессионный тест проверяет, что пересборка лимитов сохраняет учёт запросов в работе. | [Тест](https://github.com/Mar2ianen/teloxide-fork/commit/497cc585) |
 | Storage V2 | SQLite, PostgreSQL и Turso сохраняют монотонность fencing-токенов при откате. При переходе на upstream Turso сохранена тестовая база 0.8.4. | [SQLite/PostgreSQL #848](https://github.com/Mar2ianen/teloxide-fork/pull/848), [Turso #849](https://github.com/Mar2ianen/teloxide-fork/pull/849), [обновление #850](https://github.com/Mar2ianen/teloxide-fork/pull/850) |
 | Старые хранилища диалогов | PostgreSQL и Redis отличают ошибки декодирования от других ошибок чтения. Это классификация, не новое условное восстановление. | [Классификация](https://github.com/Mar2ianen/teloxide-fork/commit/a2e3bc7f) |
-| Formal | Независимый Lean-оракул проверяет Rust `Scope::new` на описанном домене. Точка входа для экстракции компилирует тот же Rust-предикат; это ещё не доказательство соответствия и не оракул для `ScopedKey`. | [Границы оракула](../../verification/storage/README.md) · [#859](https://github.com/Mar2ianen/teloxide-fork/pull/859) |
+| Formal | Lean доказал соответствие извлечённого байтового предиката Scope спецификации. Исполняемый оракул проверяет оба конструктора и не доказывает соответствие ScopedKey. | [Oracle](../../verification/storage/README.md) · [#874](https://github.com/Mar2ianen/teloxide-fork/pull/874) |
 | Multipart-загрузки | Ошибка открытия файла возвращается до отправки HTTP. Обработка ошибок после начала streaming не изменилась. | [#858](https://github.com/Mar2ianen/teloxide-fork/pull/858) |
 | Ротация OAuth | Ошибка хранилища при отзыве предыдущего токена останавливает выдачу новой пары. | [#857](https://github.com/Mar2ianen/teloxide-fork/pull/857) |
 | Неизвестные сущности | Архив сохраняет тег, поля и UTF-16-диапазон; типизированные JSON- и multipart-запросы отклоняют такие сущности до отправки. | [#860](https://github.com/Mar2ianen/teloxide-fork/pull/860) |
@@ -41,10 +41,8 @@
   [#734](https://github.com/Mar2ianen/teloxide-fork/pull/734): нативные тесты и
   сценарии Workerd не устанавливают общий лимит для декодирования,
   клонирования, сериализации и освобождения всех рекурсивных вариантов.
-- [#627](https://github.com/Mar2ianen/teloxide-fork/pull/627) и
-  [#865](https://github.com/Mar2ianen/teloxide-fork/pull/865): влитый
-  исполняемый оракул отделён от доказательства соответствия. #865 проверяет
-  только байтовый предикат, не строковую обёртку и не ScopedKey.
+- [#627](https://github.com/Mar2ianen/teloxide-fork/pull/627):
+  доказательство #874 не охватывает строковую обёртку и ScopedKey.
 - [#818](https://github.com/Mar2ianen/teloxide-fork/pull/818) запланирован для
   0.21.1 и не входит в эту сверку 0.21.
 

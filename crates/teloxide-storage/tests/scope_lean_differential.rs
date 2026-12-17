@@ -10,7 +10,7 @@ use std::{
 };
 
 use serde::Deserialize;
-use teloxide_storage::v2::Scope;
+use teloxide_storage::v2::{Scope, ScopedKey};
 
 /// Fixed edge cases: empty input, every punctuation byte at both
 /// edges, length boundaries 127/128/129, non-ASCII and control bytes.
@@ -143,7 +143,7 @@ fn generated_cases(count: usize, seed: u64) -> Vec<String> {
     cases
 }
 
-fn oracle_verdicts(cases: &[String]) -> Vec<bool> {
+fn oracle_verdicts(cases: &[String], key_mode: bool) -> Vec<bool> {
     let oracle = std::env::var("TELOXIDE_STORAGE_LEAN_ORACLE")
         .expect("TELOXIDE_STORAGE_LEAN_ORACLE must point at the storageOracle binary");
     let mut child = Command::new(&oracle)
@@ -155,7 +155,12 @@ fn oracle_verdicts(cases: &[String]) -> Vec<bool> {
     let output = std::thread::scope(|scope| {
         let writer = scope.spawn(move || -> std::io::Result<()> {
             for case in cases {
-                let request = serde_json::json!({ "bytes": case.as_bytes() });
+                let request = if key_mode {
+                    let codepoints = case.chars().map(u32::from).collect::<Vec<_>>();
+                    serde_json::json!({ "codepoints": codepoints })
+                } else {
+                    serde_json::json!({ "bytes": case.as_bytes() })
+                };
                 writeln!(stdin, "{request}")?;
             }
             Ok(())
@@ -192,7 +197,7 @@ fn scope_validity_matches_lean_oracle() {
     cases.extend(exhaustive_short_cases());
     cases.extend(generated_cases(2_000, 0x5c09_3e11_7a2b_4d6f));
 
-    let expected = oracle_verdicts(&cases);
+    let expected = oracle_verdicts(&cases, false);
     assert_eq!(expected.len(), cases.len(), "oracle must answer every case exactly once");
 
     let mut mismatches: Vec<String> = Vec::new();
@@ -220,5 +225,38 @@ fn scope_validity_matches_lean_oracle() {
             "scope validity diverged from the Lean oracle in {} case(s):\n{report}",
             mismatches.len()
         );
+    }
+}
+
+#[test]
+#[ignore = "requires the Lean storage oracle binary (TELOXIDE_STORAGE_LEAN_ORACLE)"]
+fn scoped_key_validity_matches_lean_oracle() {
+    let scope = Scope::new("oracle:keys").unwrap();
+    let mut cases = fixed_cases();
+    for value in (0x00..=0x20).chain(0x7e..=0xa0) {
+        let c = char::from_u32(value).unwrap();
+        cases.extend([c.to_string(), format!("a{c}z")]);
+    }
+    for (c, width) in [('a', 1), ('é', 2), ('€', 3), ('😀', 4)] {
+        for bytes in 510..=514 {
+            cases.push(format!(
+                "{}{}",
+                c.to_string().repeat(bytes / width),
+                "a".repeat(bytes % width)
+            ));
+        }
+    }
+    // Ordinary format/separator characters are not Unicode Cc controls.
+    cases.extend(["\u{200d}", "\u{2028}", "\u{2029}", "\u{feff}", "a:b/c"].map(str::to_owned));
+    cases.extend(generated_cases(2_000, 0x2267_3731_772f_781d));
+    let expected = oracle_verdicts(&cases, true);
+    assert_eq!(expected.len(), cases.len(), "oracle must answer every case exactly once");
+    for (index, (case, expected)) in cases.iter().zip(expected).enumerate() {
+        let actual = ScopedKey::new(scope.clone(), case);
+        assert_eq!(actual.is_ok(), expected, "case {index}: {case:?}");
+        if let Ok(key) = actual {
+            assert_eq!(key.scope(), &scope);
+            assert_eq!(key.key(), case);
+        }
     }
 }

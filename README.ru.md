@@ -14,6 +14,10 @@
 
 [Telorite](https://github.com/Telorite) · [CI](https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml) · [English](README.md) · [Покрытие Bot API 10.5](docs/bot-api-10.5/README.md) · [MIT](LICENSE)
 
+[**Экспериментальный компонент: `teloxide-statistics`**](crates/teloxide-statistics/README.md).
+В линейке 0.21 отдельный крейт статистики доступен для пробного использования.
+Стабильность для продакшена не гарантируется; для интеграции закрепи проверенную ревизию.
+
 ## Быстрый старт
 
 Полная инструкция по установке, примеры ботов, список features и дополнительные материалы находятся в [английском README](README.md). Используйте фактически выпущенный тег нужного крейта и его release notes. Версии форка и upstream не обязательно совпадают; наличие Git-тега не гарантирует публикацию на crates.io.

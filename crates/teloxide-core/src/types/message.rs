@@ -3629,42 +3629,98 @@ impl Message {
     ///
     /// [`chat`]: Self::forward_from_chat
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
-        use crate::util::flatten;
+        MentionedMessageUsers {
+            next_message: Some(self),
+            prefix: None,
+            suffix: None,
+            after_reply: Vec::new(),
+            prefix_for: Self::direct_mentioned_users,
+            suffix_for: MessageUserSources::remaining_users,
+        }
+    }
 
-        let sources = MessageUserSources::from_kind(&self.kind);
-        let forwarded_user = match sources.forward_origin {
-            Some(MessageOrigin::User { sender_user, .. }) => Some(sender_user),
-            Some(
-                MessageOrigin::HiddenUser { .. }
-                | MessageOrigin::Chat { .. }
-                | MessageOrigin::Channel { .. },
-            )
-            | None => None,
-        };
-
+    fn direct_mentioned_users(&self) -> impl Iterator<Item = &User> {
         self.from
             .iter()
             .chain(self.via_bot.as_ref())
             .chain(self.sender_business_bot.as_ref())
             .chain(self.receiver_user.as_ref())
             .chain(self.direct_messages_topic.as_ref().and_then(|topic| topic.user.as_ref()))
-            .chain(flatten(sources.reply.map(Self::mentioned_users_rec)))
-            .chain(forwarded_user)
-            .chain(sources.other_users)
-            .chain(flatten(sources.proximity))
-            .chain(flatten(sources.media.map(MediaKind::mentioned_users)))
+    }
+}
+
+// Direct users precede the reply; other sources follow it. Keep the
+// delayed suffixes instead of recursively calling a boxed iterator.
+struct MentionedMessageUsers<'a, P, S, Prefix, Suffix> {
+    next_message: Option<&'a Message>,
+    prefix: Option<P>,
+    suffix: Option<S>,
+    after_reply: Vec<MessageUserSources<'a>>,
+    prefix_for: Prefix,
+    suffix_for: Suffix,
+}
+
+impl<'a, P, S, Prefix, Suffix> Iterator for MentionedMessageUsers<'a, P, S, Prefix, Suffix>
+where
+    P: Iterator<Item = &'a User>,
+    S: Iterator<Item = &'a User>,
+    Prefix: Fn(&'a Message) -> P,
+    Suffix: Fn(MessageUserSources<'a>) -> S,
+{
+    type Item = &'a User;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        loop {
+            if let Some(user) = self.prefix.as_mut().and_then(Iterator::next) {
+                return Some(user);
+            }
+            if let Some(message) = self.next_message.take() {
+                let sources = MessageUserSources::from_kind(&message.kind);
+                self.prefix = Some((self.prefix_for)(message));
+                if let Some(reply) = sources.reply {
+                    self.after_reply.push(sources);
+                    self.next_message = Some(reply);
+                } else {
+                    self.suffix = Some((self.suffix_for)(sources));
+                }
+                continue;
+            }
+            if let Some(user) = self.suffix.as_mut().and_then(Iterator::next) {
+                return Some(user);
+            }
+            self.suffix = Some((self.suffix_for)(self.after_reply.pop()?));
+        }
     }
 
-    /// `Message::mentioned_users` is recursive (due to replies), as such we
-    /// can't use `->impl Iterator` everywhere, as it would make an infinite
-    /// type. So we need to box somewhere.
-    pub(crate) fn mentioned_users_rec(&self) -> Box<dyn Iterator<Item = &User> + Send + Sync + '_> {
-        Box::new(self.mentioned_users())
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let mut lower = 0_usize;
+        let mut upper = Some(0_usize);
+        let mut add = |(min, max): (usize, Option<usize>)| {
+            lower = lower.saturating_add(min);
+            upper = upper.zip(max).and_then(|(left, right)| left.checked_add(right));
+        };
+        if let Some(prefix) = &self.prefix {
+            add(prefix.size_hint());
+        }
+        if let Some(suffix) = &self.suffix {
+            add(suffix.size_hint());
+        }
+        for &sources in &self.after_reply {
+            add((self.suffix_for)(sources).size_hint());
+        }
+        let mut next = self.next_message;
+        while let Some(message) = next {
+            let sources = MessageUserSources::from_kind(&message.kind);
+            next = sources.reply;
+            add((self.prefix_for)(message).size_hint());
+            add((self.suffix_for)(sources).size_hint());
+        }
+        (lower, upper)
     }
 }
 
 // Only one MessageKind can contribute these mutually exclusive sources.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct MessageUserSources<'a> {
     reply: Option<&'a Message>,
     forward_origin: Option<&'a MessageOrigin>,
@@ -3674,6 +3730,25 @@ struct MessageUserSources<'a> {
 }
 
 impl<'a> MessageUserSources<'a> {
+    fn remaining_users(self) -> impl Iterator<Item = &'a User> {
+        use crate::util::flatten;
+
+        let forwarded_user = match self.forward_origin {
+            Some(MessageOrigin::User { sender_user, .. }) => Some(sender_user),
+            Some(
+                MessageOrigin::HiddenUser { .. }
+                | MessageOrigin::Chat { .. }
+                | MessageOrigin::Channel { .. },
+            )
+            | None => None,
+        };
+        forwarded_user
+            .into_iter()
+            .chain(self.other_users)
+            .chain(flatten(self.proximity))
+            .chain(flatten(self.media.map(MediaKind::mentioned_users)))
+    }
+
     fn from_kind(kind: &'a MessageKind) -> Self {
         match kind {
             MessageKind::Common(common) => Self {
@@ -3853,6 +3928,36 @@ mod tests {
             .chain(flatten(message.video_chat_participants_invited().map(|i| &i.users)));
 
         sender_and_reply.chain(related_users).chain(mentioned_in_content).chain(event_users)
+    }
+
+    #[test]
+    fn mentioned_users_yields_nested_suffixes_in_reply_order() {
+        let user = |id| serde_json::json!({ "id": id, "is_bot": false, "first_name": "User" });
+        let chat = serde_json::json!({ "id": 10, "type": "private", "first_name": "User" });
+        let mention = |id| {
+            serde_json::json!({
+                "type": "text_mention", "offset": 0, "length": 1, "user": user(id)
+            })
+        };
+        let message = |id, reply: Option<Value>| {
+            let mut value = serde_json::json!({
+                "message_id": id, "date": 123, "chat": chat, "from": user(id), "text": "x",
+                "entities": [mention(id + 10)]
+            });
+            if let Some(reply) = reply {
+                value["reply_to_message"] = reply;
+            }
+            value
+        };
+        let outer: Message =
+            serde_json::from_value(message(1, Some(message(2, Some(message(3, None)))))).unwrap();
+        let mut users = outer.mentioned_users().map(|user| user.id.0);
+        // Partial consumption must not skip the inner suffix or revisit ancestors.
+        assert_eq!(users.next(), Some(1));
+        assert_eq!(users.by_ref().collect::<Vec<_>>(), [2, 3, 13, 12, 11]);
+        assert_eq!(users.next(), None);
+        fn requires_send_sync(_: impl Send + Sync) {}
+        requires_send_sync(outer.mentioned_users());
     }
 
     #[test]

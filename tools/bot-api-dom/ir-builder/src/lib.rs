@@ -457,6 +457,29 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
         }
     }
     if map.get("kind").and_then(Value::as_str) == Some("integer") {
+        // These slots mirror the provider's Option<i64> and Vec<i64>.
+        for (field, code) in [
+            ("default", "E_INTEGER_DEFAULT_VALUE"),
+            ("min", "E_INTEGER_BOUND_VALUE"),
+            ("max", "E_INTEGER_BOUND_VALUE"),
+        ] {
+            if map.get(field).is_some_and(|v| !v.is_null() && v.as_i64().is_none()) {
+                errors.push(Diagnostic::new(
+                    code,
+                    path,
+                    format!("integer {field} must be a signed 64-bit integer"),
+                ));
+            }
+        }
+        if map.get("one_of").is_some_and(|values| {
+            !values.as_array().is_some_and(|items| items.iter().all(|v| v.as_i64().is_some()))
+        }) {
+            errors.push(Diagnostic::new(
+                "E_INTEGER_ENUM_VALUE",
+                path,
+                "integer one_of must be an array of signed 64-bit integers",
+            ));
+        }
         let min = map.get("min").and_then(Value::as_i64);
         let max = map.get("max").and_then(Value::as_i64);
         if let (Some(min), Some(max)) = (min, max) {
@@ -482,9 +505,6 @@ fn check_type_node(ty: &Value, path: &str, errors: &mut Vec<Diagnostic>) {
                     }
                 }
             }
-        }
-        if let Some(items) = map.get("one_of") {
-            let _ = items; // covered above
         }
     }
     if map.get("kind").and_then(Value::as_str) == Some("string") {

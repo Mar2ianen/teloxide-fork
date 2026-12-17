@@ -142,6 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Multipart uploads report local file-open failures as `RequestError::Io` before
+  dispatch. I/O failures after streaming starts keep their transport behavior (#778).
+
 - [**BC**] `Bot::edit_ephemeral_message_media` returns a `MultipartRequest` so new files are uploaded with their media reference. Explicit request type annotations must be updated (BC-021-33).
 
 

@@ -103,7 +103,7 @@ fn collect_attach_ids(value: &Value, into: &mut Vec<String>) {
 // representation.
 #[tokio::test]
 async fn send_poll_attach_ids_match_multipart_file_parts() {
-    let form = to_form_ref(&populated_poll()).unwrap().await;
+    let form = to_form_ref(&populated_poll()).unwrap().await.unwrap();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
 
@@ -166,7 +166,7 @@ async fn multipart_binary_contents_and_duplicate_filenames_preserved() {
             )),
         ],
     );
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -215,9 +215,10 @@ async fn media_group_wire_binds_parts_for_separate_visual_audio_and_document_alb
         let payload = SendMediaGroup::new(ChatId(1), album);
         let mut owned = payload.clone();
         let client = Client::new();
-        for form in
-            [to_form_ref(&payload).unwrap().await, super::to_form(&mut owned).unwrap().await]
-        {
+        for form in [
+            to_form_ref(&payload).unwrap().await.unwrap(),
+            super::to_form(&mut owned).unwrap().await.unwrap(),
+        ] {
             let boundary = form.boundary().to_owned();
             let mut request =
                 client.post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -334,7 +335,7 @@ async fn edit_message_media_thumbnail_attach_ids_match_file_parts() {
                 .thumbnail(file(b"thumb-bytes", "thumb.jpg")),
         ),
     );
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -380,7 +381,10 @@ async fn multipart_preserves_all_input_file_sources() {
     );
 
     let mut owned = payload.clone();
-    for form in [to_form_ref(&payload).unwrap().await, super::to_form(&mut owned).unwrap().await] {
+    for form in [
+        to_form_ref(&payload).unwrap().await.unwrap(),
+        super::to_form(&mut owned).unwrap().await.unwrap(),
+    ] {
         let boundary = form.boundary().to_owned();
         let mut request =
             Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -441,9 +445,10 @@ async fn multipart_source_product_preserves_the_wire_mapping() {
         };
         let mut owned = payload();
         let borrowed = payload();
-        for form in
-            [to_form_ref(&borrowed).unwrap().await, super::to_form(&mut owned).unwrap().await]
-        {
+        for form in [
+            to_form_ref(&borrowed).unwrap().await.unwrap(),
+            super::to_form(&mut owned).unwrap().await.unwrap(),
+        ] {
             let boundary = form.boundary().to_owned();
             let mut request =
                 client.post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -482,7 +487,7 @@ async fn multipart_source_product_preserves_the_wire_mapping() {
 // attach references, and the corresponding multipart file parts.
 #[tokio::test]
 async fn send_paid_media_video_attach_ids_match_multipart_file_parts() {
-    let form = to_form_ref(&populated_paid_media()).unwrap().await;
+    let form = to_form_ref(&populated_paid_media()).unwrap().await.unwrap();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
 
@@ -521,7 +526,7 @@ async fn post_story_attach_id_matches_multipart_file_part() {
         }),
         Seconds::from_seconds(6 * 3600),
     );
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
     let boundary = request.headers()[CONTENT_TYPE]
@@ -561,7 +566,7 @@ async fn edit_story_attach_id_matches_multipart_file_part() {
             is_animation: None,
         }),
     );
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
     let boundary = request.headers()[CONTENT_TYPE]
@@ -627,8 +632,10 @@ async fn multipart_preserves_empty_json_objects() {
         populated: Optional { value: Some(7) },
     };
 
-    for form in [to_form_ref(&payload).unwrap().await, super::to_form(&mut payload).unwrap().await]
-    {
+    for form in [
+        to_form_ref(&payload).unwrap().await.unwrap(),
+        super::to_form(&mut payload).unwrap().await.unwrap(),
+    ] {
         let boundary = form.boundary().to_owned();
         let mut request =
             Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -825,7 +832,7 @@ async fn manual_map_payload_serializes_ordered_entries() {
         fn move_files(&mut self, _: &mut dyn FnMut(InputFile)) {}
     }
 
-    let form = to_form_ref(&ManualMap).unwrap().await;
+    let form = to_form_ref(&ManualMap).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -868,7 +875,7 @@ async fn string_key_flatten_map_still_serializes() {
         name: "n".to_owned(),
         extra: BTreeMap::from([("k1".to_owned(), "v1".to_owned())]),
     };
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -912,7 +919,7 @@ async fn json_parts_escape_keys_and_preserve_nested_values() {
     }
 
     let payload = TestPayload { nested: Nested, sequence: vec![Nested, Nested] };
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -998,7 +1005,7 @@ async fn json_parts_discard_failed_values_before_continuing() {
         first_array: RecoverArray(false),
         later_array: RecoverArray(true),
     };
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -1109,7 +1116,7 @@ async fn media_group_wire(files: Vec<InputFile>) -> (Vec<String>, Vec<(String, S
         ChatId(1),
         files.into_iter().map(|file| InputMediaGroupItem::Photo(InputMediaPhoto::new(file))),
     );
-    let form = to_form_ref(&payload).unwrap().await;
+    let form = to_form_ref(&payload).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
@@ -1193,7 +1200,7 @@ async fn owned_path_preserves_clone_before_init_independence() {
             .into_iter()
             .map(|file| InputMediaGroupItem::Photo(InputMediaPhoto::new(file))),
     );
-    let form = super::to_form(&mut payload).unwrap().await;
+    let form = super::to_form(&mut payload).unwrap().await.unwrap();
     let boundary = form.boundary().to_owned();
     let mut request =
         Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();

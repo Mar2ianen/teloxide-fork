@@ -26,7 +26,7 @@ use serializers::MultipartSerializer;
 /// Serializes given value into [`Form`] **taking all input files out**.
 ///
 /// [`Form`]:  reqwest::multipart::Form
-pub(crate) fn to_form<T>(val: &mut T) -> Result<impl Future<Output = Form>, Error>
+pub(crate) fn to_form<T>(val: &mut T) -> Result<impl Future<Output = std::io::Result<Form>>, Error>
 where
     T: Serialize + MultipartPayload,
 {
@@ -38,7 +38,9 @@ where
 /// Serializes given value into [`Form`].
 ///
 /// [`Form`]: reqwest::multipart::Form
-pub(crate) fn to_form_ref<T: ?Sized>(val: &T) -> Result<impl Future<Output = Form>, Error>
+pub(crate) fn to_form_ref<T: ?Sized>(
+    val: &T,
+) -> Result<impl Future<Output = std::io::Result<Form>>, Error>
 where
     T: Serialize + MultipartPayload,
 {
@@ -67,7 +69,7 @@ where
 fn finish_form(
     form: Form,
     attachments: Vec<InputFile>,
-) -> Result<impl Future<Output = Form>, Error> {
+) -> Result<impl Future<Output = std::io::Result<Form>>, Error> {
     #[cfg(all(
         target_arch = "wasm32",
         any(
@@ -86,7 +88,7 @@ fn finish_form(
                 form = form.part(id, part);
             }
         }
-        Ok(std::future::ready(form))
+        Ok(std::future::ready(Ok(form)))
     }
     #[cfg(not(all(
         target_arch = "wasm32",
@@ -107,14 +109,14 @@ fn finish_form(
         all(target_os = "emscripten", feature = "workers")
     )
 )))]
-async fn append_attachments(mut form: Form, attachments: Vec<InputFile>) -> Form {
+async fn append_attachments(mut form: Form, attachments: Vec<InputFile>) -> std::io::Result<Form> {
     for file in attachments {
         let id = file.id().to_owned();
-        if let Some(part) = file.into_part() {
-            form = form.part(id, part.await);
+        if let Some(part) = file.into_part().await? {
+            form = form.part(id, part);
         }
     }
-    form
+    Ok(form)
 }
 
 #[cfg(test)]
@@ -205,7 +207,8 @@ mod tests {
                 }]),
         )
         .unwrap()
-        .await;
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -224,7 +227,7 @@ mod tests {
                 InputMediaGroupItem::Video(InputMediaVideo::new(InputFile::file_id("17".into()))),
             ],
         );
-        to_form_ref(&payload).unwrap().await;
+        to_form_ref(&payload).unwrap().await.unwrap();
     }
 
     #[tokio::test]
@@ -233,10 +236,7 @@ mod tests {
             UserId(0),
             "name",
             InputSticker {
-                sticker: InputFile::file(
-                    "../../media/
-                teloxide-core-logo.png",
-                ),
+                sticker: InputFile::file("../../media/teloxide-core-logo.png"),
                 emoji_list: vec!["✈️⚙️".to_owned()],
                 keywords: vec![],
                 mask_position: None,
@@ -244,7 +244,8 @@ mod tests {
             },
         ))
         .unwrap()
-        .await;
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -264,7 +265,7 @@ mod tests {
         for (request, expected_entities) in
             [(request.clone(), None), (request.caption_entities([]), Some("[]"))]
         {
-            let form = to_form_ref(&request).unwrap().await;
+            let form = to_form_ref(&request).unwrap().await.unwrap();
             let separator = format!("--{}", form.boundary());
             let mut request = reqwest::Client::new()
                 .post("http://localhost.invalid")
@@ -309,7 +310,8 @@ mod tests {
                 )),
         )
         .unwrap()
-        .await;
+        .await
+        .unwrap();
     }
 
     fn entities() -> impl Iterator<Item = MessageEntity> {

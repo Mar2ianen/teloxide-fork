@@ -245,6 +245,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Multipart uploads report local file-open failures as `RequestError::Io` before
+  dispatch. I/O failures after streaming starts keep their transport behavior (#778).
+
 - SQLite, PostgreSQL and Turso Storage V2 no longer reuse lease fencing tokens
   after transaction rollback. Turso retains concurrent MVCC transactions. Stop old lease writers before upgrading; see the
   storage README for crash and restore caveats (#778).

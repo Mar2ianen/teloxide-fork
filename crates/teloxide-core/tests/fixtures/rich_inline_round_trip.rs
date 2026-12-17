@@ -17,7 +17,15 @@ pub(super) fn rich_inline_round_trip() -> bool {
             {"type": "collage", "blocks": [
                 {"type": "paragraph", "text": "First"},
                 {"type": "paragraph", "text": "Second"}
-            ], "caption": {"text": "Caption", "credit": {"type": "italic", "text": "Credit"}}}
+            ], "caption": {"text": "Caption", "credit": {"type": "italic", "text": "Credit"}}},
+            {"type": "list", "items": [{
+                "type": "square", "value": -2, "has_checkbox": true, "is_checked": false,
+                "blocks": [{"type": "table", "cells": [[{
+                    "text": {"type": "bold", "text": "Header"}, "is_header": true,
+                    "colspan": 2, "rowspan": null, "align": "left", "valign": "top"
+                }]], "is_bordered": true, "is_striped": false, "is_compact": null,
+                "caption": "Table"}]
+            }]}
         ],
         "media": [{"id": "cover", "media": {"type": "photo", "media": "fixture-file-id"}}]
     });

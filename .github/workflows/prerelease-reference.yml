@@ -31,7 +31,7 @@ jobs:
   entities:
     name: Wire and TDLib formatting (seed ${{ matrix.seed }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 100
+    timeout-minutes: 115
     strategy:
       fail-fast: false
       matrix:
@@ -53,6 +53,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends g++ cmake ninja-build gperf libssl-dev zlib1g-dev
       - name: Build pinned references
+        id: tdlib
         shell: bash
         run: |
           set -euo pipefail
@@ -85,6 +86,17 @@ jobs:
             --toolchain "$RUST_VERSION" --timeout 1200 \
             --upstream "$RUNNER_TEMP/upstream" --oracle "$RUNNER_TEMP/tdlib-oracle/render-oracle" \
             --out "$RUNNER_TEMP/reference-results" --cases "$CASES" --seed "$SEED"
+      - name: Compare URL detection with pinned TDLib
+        if: "!cancelled() && steps.tdlib.outcome == 'success'"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/url-build"
+          cargo "+$RUST_VERSION" build --locked --manifest-path crates/teloxide-url/Cargo.toml --example dump_find
+          python3 scripts/reference-campaign/url-entities.py \
+            --candidate "$CARGO_TARGET_DIR/debug/examples/dump_find" \
+            --oracle "$RUNNER_TEMP/tdlib-oracle/render-oracle" \
+            --out "$RUNNER_TEMP/reference-url-entities" --cases "$CASES" --seed "$SEED"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:
@@ -94,6 +106,7 @@ jobs:
             ${{ runner.temp }}/reference-results/*.json*
             ${{ runner.temp }}/reference-results/status.tsv
             ${{ runner.temp }}/reference-results/*/Cargo.lock
+            ${{ runner.temp }}/reference-url-entities/
           if-no-files-found: ignore
           retention-days: 14
 

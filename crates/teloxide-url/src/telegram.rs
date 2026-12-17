@@ -686,6 +686,16 @@ fn append_context(url: &mut Url, comment_id: Option<i32>, thread_id: Option<i32>
     }
 }
 
+// These first path segments are always dispatched as routes before username
+// classification, unlike a domain parameter in a tg://resolve link.
+fn is_tme_path_username(username: &str) -> bool {
+    is_valid_telegram_username(username)
+        && !["c", "joinchat"]
+            .iter()
+            .chain(RESERVED_ROUTES.iter())
+            .any(|route| username.eq_ignore_ascii_case(route))
+}
+
 fn context_valid(comment_id: Option<i32>, thread_id: Option<i32>) -> bool {
     comment_id.is_none_or(|v| v > 0) && thread_id.is_none_or(|v| v > 0)
 }
@@ -693,7 +703,7 @@ fn context_valid(comment_id: Option<i32>, thread_id: Option<i32>) -> bool {
 /// `https://t.me/<username>` (username case preserved; parsing
 /// canonicalizes usernames to lowercase)
 pub fn profile_url(username: &str) -> Option<Url> {
-    if !is_valid_telegram_username(username) {
+    if !is_tme_path_username(username) {
         return None;
     }
     Url::parse(&format!("https://t.me/{}", escape_path_segment(username))).ok()
@@ -747,7 +757,7 @@ pub fn message_url_username(
     if username.eq_ignore_ascii_case("s") {
         return None;
     }
-    if !is_valid_telegram_username(username)
+    if !is_tme_path_username(username)
         || message_id <= 0
         || !positive_opt(topic_id).map_or(topic_id.is_none(), |_| true)
         || topic_id.is_some_and(|v| v <= 0)
@@ -799,7 +809,7 @@ pub fn bot_start_url(
     payload: &str,
     app: Option<&str>,
 ) -> Option<Url> {
-    if !is_valid_telegram_username(username) {
+    if !is_tme_path_username(username) {
         return None;
     }
     if !payload.is_empty() && !is_valid_start_parameter(payload) {
@@ -834,7 +844,13 @@ pub fn bot_start_url(
             Some(app_name) => {
                 // Direct-app path form `/s/<app>` collides with the `/s/`
                 // preview prefix the parser strips; not representable.
-                if username.eq_ignore_ascii_case("s") || !is_valid_web_app_name(app_name) {
+                // The legacy share route also wins over a direct Mini App
+                // for this exact username/app combination.
+                if username.eq_ignore_ascii_case("s")
+                    || (username.eq_ignore_ascii_case("share")
+                        && app_name.eq_ignore_ascii_case("url"))
+                    || !is_valid_web_app_name(app_name)
+                {
                     return None;
                 }
                 let base = format!("https://t.me/{user}/{}", escape_path_segment(app_name));
@@ -937,6 +953,7 @@ pub fn share_url(raw_url: &str) -> Option<Url> {
         return None;
     }
     build_url("https://t.me/share/url", &[("url", raw_url)])
+        .filter(|url| url.as_str().len() <= crate::MAX_URL_BYTES)
 }
 
 /// Canonicalize a Telegram link: WHATWG-normalize first (scheme/host

@@ -92,6 +92,7 @@ rgb = "0.8.48"
 
 
 [dev-dependencies]
+ciborium = "0.2.2"
 # Exact-pinned: schemars 1.2 generates an empty schema for InputPollOption,
 # which breaks the codegen schema checker (test_rust_objects). Revisit when
 # the checker is adapted to the newer schemars output.

@@ -14,6 +14,7 @@ on:
       - crates/teloxide-core/src/bot.rs
       - crates/teloxide-core/src/bot/download.rs
       - crates/teloxide-core/src/types/input_file.rs
+      - crates/teloxide-core/src/types/input_poll_option.rs
       - crates/teloxide-core/src/serde_multipart/**
       - crates/teloxide-macros/src/**
       - crates/teloxide-renderer/src/**

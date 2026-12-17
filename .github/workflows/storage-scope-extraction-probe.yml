@@ -51,6 +51,8 @@ jobs:
             done
             rustc --version
             cargo lean-rust extract
+            # Register this proof only in the diagnostic lane that extracts its model.
+            install -m 0644 ScopeRefines.lean lean/Proofs/StorageScopeRefines.lean
             cargo lean-rust check
             # This diagnostic job must not succeed on a merely generated or
             # unfinished obligation. It introduces no new allowed axioms.

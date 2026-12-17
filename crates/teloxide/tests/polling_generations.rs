@@ -398,6 +398,46 @@ async fn ambiguous_initial_drop_response_loss_is_not_replayed() {
 }
 
 #[tokio::test]
+async fn outbound_polling_replays_only_the_confirmed_rejection() {
+    use teloxide::outbound::{OutboundQueue, OutboundSettings};
+
+    for (initial, should_replay) in
+        [(Exchange::api_error(-1), true), (Exchange::drop_connection(-1), false)]
+    {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+        let queue = OutboundQueue::new_spawn(OutboundSettings::default()).unwrap();
+        let bot = Bot::new("123:offline").set_api_url(url).outbound(queue);
+        let mut polling = Polling::builder(bot)
+            .drop_pending_updates()
+            .backoff_strategy(|_| Duration::ZERO)
+            .build();
+
+        let mut exchanges = vec![initial];
+        if should_replay {
+            exchanges.push(Exchange::new(-1, &[41]));
+            exchanges.push(Exchange::new(42, &[42]));
+        } else {
+            exchanges.push(Exchange::new(0, &[42]));
+        }
+        exchanges.push(Exchange::graceful(43, &[]));
+
+        tokio::time::timeout(Duration::from_secs(10), async {
+            tokio::join!(serve(listener, exchanges), async {
+                let token = polling.stop_token();
+                let mut stream = Box::pin(polling.as_stream());
+                assert!(stream.next().await.unwrap().is_err());
+                assert_eq!(stream.next().await.unwrap().unwrap().id.0, 42);
+                token.stop();
+                assert!(stream.next().await.is_none());
+            });
+        })
+        .await
+        .expect("outbound polling follows the scripted request sequence");
+    }
+}
+
+#[tokio::test]
 async fn dropping_a_stream_cannot_replay_an_initial_drop_with_no_response() {
     cancelled_initial_drop_is_not_replayed(false).await;
 }

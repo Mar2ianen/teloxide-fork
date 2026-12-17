@@ -9,6 +9,11 @@ pub(super) fn rich_inline_round_trip() -> bool {
                 "text": {"type": "marked", "text": "link"}
             }]},
             {"type": "heading", "text": "Checked size", "size": 2},
+            {"type": "buttons", "align": "left", "buttons": [{
+                "text": {"type": "date_time", "text": "time", "unix_time": 1,
+                    "date_time_format": "t"},
+                "callback_data": "fixture"
+            }]},
             {"type": "blockquote", "blocks": [
                 {"type": "paragraph", "text": [{"type": "bold", "text": "Quoted"}]}
             ]},

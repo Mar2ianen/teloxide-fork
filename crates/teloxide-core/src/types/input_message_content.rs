@@ -121,45 +121,61 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
     };
     use crate::types::{
         InputRichBlock, InputRichBlockAnchor, InputRichBlockAnimation, InputRichBlockAudio,
-        InputRichBlockBlockQuotation, InputRichBlockCollage, InputRichBlockDetails,
-        InputRichBlockDivider, InputRichBlockDocument, InputRichBlockExpandableBlockQuotation,
-        InputRichBlockFooter, InputRichBlockList, InputRichBlockListItem,
-        InputRichBlockMathematicalExpression, InputRichBlockParagraph, InputRichBlockPhoto,
-        InputRichBlockPreformatted, InputRichBlockPullQuotation, InputRichBlockSectionHeading,
-        InputRichBlockSlideshow, InputRichBlockTable, InputRichBlockVideo, InputRichBlockVoiceNote,
-        RichBlockCaption, RichBlockTableCell, RichText,
+        InputRichBlockBlockQuotation, InputRichBlockButtons, InputRichBlockCollage,
+        InputRichBlockDetails, InputRichBlockDivider, InputRichBlockDocument,
+        InputRichBlockExpandableBlockQuotation, InputRichBlockFooter, InputRichBlockList,
+        InputRichBlockListItem, InputRichBlockMathematicalExpression, InputRichBlockParagraph,
+        InputRichBlockPhoto, InputRichBlockPreformatted, InputRichBlockPullQuotation,
+        InputRichBlockSectionHeading, InputRichBlockSlideshow, InputRichBlockTable,
+        InputRichBlockVideo, InputRichBlockVoiceNote, RichBlockCaption, RichBlockTableCell,
+        RichMessageButton, RichText,
     };
 
-    // Only recursive text styles with no numeric leaves enter this replay
-    // path. In particular, do not normalize coordinates or fields in an
-    // unknown text extension through the buffered value.
+    // Only known text leaves enter this replay. Their typed fields may
+    // contain integers, never float coordinates or unknown text extensions.
+    fn supported(value: &Value) -> bool {
+        match value {
+            Value::String(_) => true,
+            Value::Array(values) => values.iter().all(supported),
+            Value::Object(object) => match object.get("type").and_then(Value::as_str) {
+                Some(
+                    "bold" | "italic" | "underline" | "strikethrough" | "spoiler" | "subscript"
+                    | "superscript" | "marked" | "code" | "url" | "email_address" | "phone_number"
+                    | "bank_card_number" | "ton_address" | "mention" | "hashtag" | "cashtag"
+                    | "bot_command" | "anchor_link" | "reference" | "reference_link" | "date_time"
+                    | "text_mention",
+                ) => object.get("text").is_some_and(supported),
+                Some("custom_emoji" | "mathematical_expression" | "anchor") => true,
+                Some("button") => object.get("button").is_some_and(supported_button_text),
+                _ => false,
+            },
+            _ => false,
+        }
+    }
+
+    fn supported_button_text(value: &Value) -> bool {
+        value.get("text").is_some_and(supported)
+    }
+
     struct StyledText(RichText);
     impl<'de> Deserialize<'de> for StyledText {
         fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-            fn supported(value: &Value) -> bool {
-                match value {
-                    Value::String(_) => true,
-                    Value::Array(values) => values.iter().all(supported),
-                    Value::Object(object) => match object.get("type").and_then(Value::as_str) {
-                        Some(
-                            "bold" | "italic" | "underline" | "strikethrough" | "spoiler"
-                            | "subscript" | "superscript" | "marked" | "code" | "url"
-                            | "email_address" | "phone_number" | "bank_card_number" | "ton_address"
-                            | "mention" | "hashtag" | "cashtag" | "bot_command" | "anchor_link"
-                            | "reference" | "reference_link",
-                        ) => object.get("text").is_some_and(supported),
-                        Some("custom_emoji" | "mathematical_expression" | "anchor") => true,
-                        _ => false,
-                    },
-                    _ => false,
-                }
-            }
-
             // The outer block reader already captured/checked duplicates
             // without arbitrary-precision number reconstruction.
             let value = Value::deserialize(deserializer)?;
             if !supported(&value) {
                 return Err(de::Error::custom("unsupported buffered Rich text form"));
+            }
+            serde_json::from_value(value).map(Self).map_err(de::Error::custom)
+        }
+    }
+
+    struct BufferedButton(RichMessageButton);
+    impl<'de> Deserialize<'de> for BufferedButton {
+        fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+            let value = Value::deserialize(deserializer)?;
+            if !supported_button_text(&value) {
+                return Err(de::Error::custom("unsupported buffered Rich button text form"));
             }
             serde_json::from_value(value).map(Self).map_err(de::Error::custom)
         }
@@ -261,6 +277,10 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
             is_striped: Option<bool>,
             is_compact: Option<bool>,
             caption: Option<StyledText>,
+        },
+        Buttons {
+            buttons: Vec<BufferedButton>,
+            align: Option<String>,
         },
         Animation {
             animation: WireInputMediaAnimation,
@@ -366,6 +386,10 @@ fn blocks_from_inline_value(value: Value) -> serde_json::Result<Vec<crate::types
                     caption: caption.map(|text| text.0),
                 })
             }
+            Block::Buttons { buttons, align } => InputRichBlock::Buttons(InputRichBlockButtons {
+                buttons: buttons.into_iter().map(|button| button.0).collect(),
+                align,
+            }),
             Block::Animation { animation, caption } => {
                 InputRichBlock::Animation(InputRichBlockAnimation {
                     animation: animation.into(),

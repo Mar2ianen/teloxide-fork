@@ -95,3 +95,11 @@ fn recognized_entities_preserve_ron_wire_roundtrip() {
         assert_eq!(reread, entity);
     }
 }
+
+#[test]
+fn conflicting_entity_type_fields_are_not_an_archivable_kind() {
+    use teloxide_core::types::MessageEntity;
+
+    let wire = r#"{"type":"bold","offset":0,"length":1,"type":"future_kind"}"#;
+    assert!(serde_json::from_str::<MessageEntity>(wire).is_err());
+}

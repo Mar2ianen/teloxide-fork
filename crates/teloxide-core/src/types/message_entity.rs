@@ -550,8 +550,14 @@ impl<'de> Deserialize<'de> for MessageEntityKind {
     where
         D: serde::Deserializer<'de>,
     {
-        let serde_json::Value::Object(mut object) = serde_json::Value::deserialize(deserializer)?
-        else {
+        use super::unique_json_value::{UniqueBinaryJsonValue, UniqueJsonValue};
+
+        let value = if deserializer.is_human_readable() {
+            UniqueJsonValue::deserialize(deserializer)?.0
+        } else {
+            UniqueBinaryJsonValue::deserialize(deserializer)?.0
+        };
+        let serde_json::Value::Object(mut object) = value else {
             return Err(serde::de::Error::custom("expected a Telegram entity kind object"));
         };
         let tag = object

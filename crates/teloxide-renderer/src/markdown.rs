@@ -79,6 +79,8 @@ pub fn strike(s: &str) -> String {
 /// Builds an inline link with an anchor.
 ///
 /// Escapes closing parentheses, backslashes, and backticks inside the URL.
+/// The anchor is already-formatted MarkdownV2 and is inserted unchanged.
+/// Use `link(url, &escape(label))` for a plain-text label.
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn link(url: &str, text: &str) -> String {

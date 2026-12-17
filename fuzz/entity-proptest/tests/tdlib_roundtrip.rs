@@ -834,6 +834,79 @@ fn tdlib_renderer_roundtrip_blockquotes() {
 }
 
 #[test]
+fn tdlib_markup_nested_quote_boundary_matrix() {
+    // All entity ranges are computed on the original UTF-16 text, not on
+    // renderer output. TDLib MarkdownV2 owns the quote's terminating LF;
+    // the same LF in HTML is outside the closing tag.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for prefix in ["", "🦀before\n", "e\u{301} & before\n\n"] {
+            for body in ["🪐", "e\u{301}", "👩‍💻"] {
+                for (kind, tag) in [
+                    (Kind::Blockquote, "blockquote"),
+                    (Kind::ExpandableBlockquote, "expandable_blockquote"),
+                ] {
+                    for suffix in ["", "\nafter", "\n\nafter"] {
+                        let text = format!("{prefix}left & <\n{body} [right]{suffix}");
+                        let start = prefix.encode_utf16().count();
+                        let inner_start = start + "left & <\n".encode_utf16().count();
+                        let inner_len = body.encode_utf16().count();
+                        let outer_len = inner_start - start + inner_len + " [right]".len();
+                        let parsed_len = outer_len
+                            + usize::from(
+                                matches!(format, Format::MarkdownV2) && !suffix.is_empty(),
+                            );
+                        let rows = [
+                            format!("{tag} {start} {parsed_len}"),
+                            format!("bold {inner_start} {inner_len}"),
+                        ];
+                        assert_payload_rows(
+                            &mut batch,
+                            &text,
+                            &[
+                                MessageEntity::new(kind.clone(), start, outer_len),
+                                MessageEntity::bold(inner_start, inner_len),
+                            ],
+                            &[&rows[0], &rows[1]],
+                        );
+                    }
+                }
+            }
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
+fn tdlib_link_helpers_distinguish_plain_and_formatted_labels() {
+    // Upstream teloxide #1342: the MarkdownV2 helper accepts anchor markup;
+    // the HTML helper escapes a plain anchor itself. Both must preserve the
+    // literal text, the destination, and the UTF-16 length in their plain mode.
+    use teloxide::utils::{html, markdown};
+
+    const URL: &str = "https://example.com/report?x=y&n=2";
+    const PLAIN: &str = "🪐 Report?x=y & [notes]";
+    const STYLED: &str = "🪐 Report";
+    for (format, rendered) in [
+        (Format::MarkdownV2, markdown::link(URL, &markdown::escape(PLAIN))),
+        (Format::Html, html::link(URL, PLAIN)),
+    ] {
+        let expected = Entity::from_row(&format!("text_link 0 23 {URL}")).unwrap();
+        assert_eq!(one_shot(format, &rendered).unwrap(), (PLAIN.to_owned(), vec![expected]));
+    }
+
+    let rendered = markdown::link(URL, &markdown::bold(STYLED));
+    let expected = vec![
+        Entity::from_row("bold 0 9").unwrap(),
+        Entity::from_row(&format!("text_link 0 9 {URL}")).unwrap(),
+    ];
+    assert_eq!(
+        one_shot(Format::MarkdownV2, &rendered).unwrap(),
+        (STYLED.to_owned(), expected)
+    );
+}
+
+#[test]
 fn tdlib_batch_keeps_case_boundaries_after_rejection() {
     let mut batch = Batch::new(Format::MarkdownV2);
     for case in ["", "🦀*bold*\r\nsecond\n", "open *markup", "a\n\nb*ok*"] {

@@ -47,6 +47,34 @@ async fn test_redis_cbor() {
     test_redis(storage).await;
 }
 
+#[tokio::test]
+#[cfg_attr(not(CI_REDIS), ignore)]
+async fn redis_legacy_recovery_keeps_a_concurrent_insert() {
+    use teloxide::dispatching::dialogue::{serializer::Json, DialogueRecovery, ObservedDialogue};
+
+    let url = "redis://127.0.0.1:7777";
+    let reader = RedisStorage::open(url, Json).await.unwrap();
+    let writer = RedisStorage::open(url, Json).await.unwrap();
+    let chat = ChatId(i64::from(std::process::id()) + 10_482_900);
+
+    let observed = Storage::<String>::observe_dialogue(reader.clone(), chat).await.unwrap();
+    assert!(matches!(observed, ObservedDialogue::Absent(_)));
+    writer.clone().update_dialogue(chat, "winner".to_owned()).await.unwrap();
+    let recovery =
+        reader.clone().recover_dialogue(chat, "default".to_owned(), observed).await.unwrap();
+    assert!(matches!(recovery, DialogueRecovery::Existing(state) if state == "winner"));
+    assert_eq!(
+        Storage::<String>::get_dialogue(reader.clone(), chat).await.unwrap().as_deref(),
+        Some("winner")
+    );
+    Storage::<String>::remove_dialogue(writer.clone(), chat).await.unwrap();
+
+    let observed = Storage::<String>::observe_dialogue(reader.clone(), chat).await.unwrap();
+    let recovery = reader.recover_dialogue(chat, "fresh".to_owned(), observed).await.unwrap();
+    assert!(matches!(recovery, DialogueRecovery::Recovered(state) if state == "fresh"));
+    Storage::<String>::remove_dialogue(writer, chat).await.unwrap();
+}
+
 #[cfg(feature = "atomic-dialogue-storage")]
 #[tokio::test]
 #[cfg_attr(not(CI_REDIS), ignore)]

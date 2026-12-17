@@ -105,6 +105,18 @@ async fn get_dialogue(
     Ok(bytes)
 }
 
+async fn insert_absent(pool: &PgPool, chat_id: i64, bytes: Vec<u8>) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES ($1, $2) ON CONFLICT(chat_id) \
+         DO NOTHING",
+    )
+    .bind(chat_id)
+    .bind(bytes)
+    .execute(pool)
+    .await?;
+    Ok(result.rows_affected() != 0)
+}
+
 // FIXME: these methods' bodies are almostly the same as SqliteStorage ones
 // (except actual queries) Maybe combine them somehow?
 
@@ -171,6 +183,42 @@ where
         })
     }
 
+    fn recover_dialogue(
+        self: Arc<Self>,
+        ChatId(chat_id): ChatId,
+        fresh: D,
+        observed: super::ObservedDialogue<D>,
+    ) -> BoxFuture<'static, Result<super::DialogueRecovery<D>, Self::Error>>
+    where
+        D: Clone + Send + 'static,
+    {
+        Box::pin(async move {
+            use super::{DialogueRecovery, ObservedDialogue};
+            match observed {
+                ObservedDialogue::Present(existing) => {
+                    return Ok(DialogueRecovery::Existing(existing));
+                }
+                // Do not infer identity from the bytes (or an MVCC tuple
+                // address). This backend cannot yet version corrupt rows.
+                ObservedDialogue::Undecodable(_) => return Ok(DialogueRecovery::Unsupported),
+                ObservedDialogue::Absent(_) => {}
+            }
+            let bytes =
+                self.serializer.serialize(&fresh).map_err(PostgresStorageError::SerdeError)?;
+            if insert_absent(&self.pool, chat_id, bytes).await? {
+                return Ok(DialogueRecovery::Recovered(fresh));
+            }
+            // Even if the winner disappears or cannot be decoded, do not
+            // return Unsupported or retry an insertion: enter must not upsert.
+            let bytes = get_dialogue(&self.pool, ChatId(chat_id))
+                .await?
+                .ok_or(PostgresStorageError::DialogueNotFound)?;
+            let existing =
+                self.serializer.deserialize(&bytes).map_err(PostgresStorageError::SerdeError)?;
+            Ok(DialogueRecovery::Existing(existing))
+        })
+    }
+
     fn is_decode_error(&self, error: &Self::Error) -> bool {
         matches!(error, PostgresStorageError::SerdeError(_))
     }
@@ -194,15 +242,7 @@ where
         Box::pin(async move {
             let bytes =
                 self.serializer.serialize(&dialogue).map_err(PostgresStorageError::SerdeError)?;
-            let result = sqlx::query(
-                "INSERT INTO teloxide_dialogues (chat_id, dialogue) VALUES ($1, $2) ON \
-                 CONFLICT(chat_id) DO NOTHING",
-            )
-            .bind(chat_id.0)
-            .bind(bytes)
-            .execute(&self.pool)
-            .await?;
-            Ok(result.rows_affected() != 0)
+            Ok(insert_absent(&self.pool, chat_id.0, bytes).await?)
         })
     }
 }
@@ -229,10 +269,26 @@ mod tests {
             let writer = results.pop().unwrap().unwrap();
             let reader = results.pop().unwrap().unwrap();
             assert!(results.iter().all(Result::is_ok));
-            writer.update_dialogue(ChatId(1), "state".to_owned()).await.unwrap();
+            writer.clone().update_dialogue(ChatId(1), "state".to_owned()).await.unwrap();
             assert_eq!(
-                Storage::<String>::get_dialogue(reader, ChatId(1)).await.unwrap().as_deref(),
+                Storage::<String>::get_dialogue(Arc::clone(&reader), ChatId(1))
+                    .await
+                    .unwrap()
+                    .as_deref(),
                 Some("state")
+            );
+            let chat = ChatId(2);
+            let observed =
+                Storage::<String>::observe_dialogue(Arc::clone(&reader), chat).await.unwrap();
+            assert!(matches!(observed, crate::ObservedDialogue::Absent(_)));
+            writer.update_dialogue(chat, "winner".to_owned()).await.unwrap();
+            assert!(matches!(
+                reader.clone().recover_dialogue(chat, "default".to_owned(), observed).await.unwrap(),
+                crate::DialogueRecovery::Existing(value) if value == "winner"
+            ));
+            assert_eq!(
+                Storage::<String>::get_dialogue(reader, chat).await.unwrap().as_deref(),
+                Some("winner")
             );
         };
         use futures::FutureExt as _;

@@ -109,6 +109,39 @@ where
         })
     }
 
+    fn recover_dialogue(
+        self: Arc<Self>,
+        ChatId(chat_id): ChatId,
+        fresh: D,
+        observed: super::ObservedDialogue<D>,
+    ) -> BoxFuture<'static, Result<super::DialogueRecovery<D>, Self::Error>>
+    where
+        D: Clone + Send + 'static,
+    {
+        Box::pin(async move {
+            use super::{DialogueRecovery, ObservedDialogue};
+            match observed {
+                ObservedDialogue::Present(existing) => {
+                    return Ok(DialogueRecovery::Existing(existing));
+                }
+                // A missing value can be initialized with SETNX; an
+                // undecodable value still needs a durable version token.
+                ObservedDialogue::Undecodable(_) => return Ok(DialogueRecovery::Unsupported),
+                ObservedDialogue::Absent(_) => {}
+            }
+            let bytes = self.serializer.serialize(&fresh).map_err(RedisStorageError::SerdeError)?;
+            if self.pool.get().await?.set_nx::<_, _, bool>(chat_id, bytes).await? {
+                return Ok(DialogueRecovery::Recovered(fresh));
+            }
+            // Never upsert after contention, even if the winner was removed.
+            let existing = self
+                .get_dialogue(ChatId(chat_id))
+                .await?
+                .ok_or(RedisStorageError::DialogueNotFound)?;
+            Ok(DialogueRecovery::Existing(existing))
+        })
+    }
+
     fn is_decode_error(&self, error: &Self::Error) -> bool {
         matches!(error, RedisStorageError::SerdeError(_))
     }

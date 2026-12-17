@@ -97,3 +97,42 @@ fn assert_reply_chain_lifecycle(wraps: usize) {
     assert_update_chain(&decoded, wraps);
     drop(decoded);
 }
+
+#[test]
+fn pinned_message_update_retains_regular_and_inaccessible_leaves_after_clone_and_round_trip() {
+    for (date, regular) in [(0, false), (1_700_000_000, true)] {
+        let leaf_text = if regular { r#","text":"pinned text""# } else { "" };
+        let wire = format!(
+            r#"{{"update_id":43,"message":{{"message_id":2,"date":1700000000,
+                "chat":{{"id":42,"type":"private","first_name":"F"}},
+                "pinned_message":{{"message_id":1,"date":{date},
+                    "chat":{{"id":42,"type":"private","first_name":"F"}}{leaf_text}}}
+            }}}}"#
+        );
+        let original: Update = serde_json::from_str(&wire).unwrap();
+        let cloned = original.clone();
+        drop(original);
+        let encoded = serde_json::to_string(&cloned).unwrap();
+        let decoded: Update = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, cloned);
+        drop(cloned);
+        assert_eq!(decoded.id.0, 43);
+        let teloxide_core::types::UpdateKind::Message(outer) = &decoded.kind else {
+            panic!("expected message update");
+        };
+        assert_eq!(outer.id.0, 2);
+        let pinned = outer.pinned_message().expect("pinned message was lost");
+        assert_eq!(pinned.id().0, 1);
+        assert_eq!(pinned.chat().id.0, 42);
+        assert_eq!(pinned.regular_message().is_some(), regular);
+        assert_eq!(
+            pinned.regular_message().and_then(Message::text),
+            regular.then_some("pinned text")
+        );
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&encoded).unwrap()["message"]
+                ["pinned_message"]["date"],
+            date
+        );
+    }
+}

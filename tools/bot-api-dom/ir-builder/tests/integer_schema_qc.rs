@@ -42,3 +42,40 @@ fn integer_enum_requires_integer_elements() {
     assert!(errors(json!({"kind":"integer","one_of":[i64::MIN,0,i64::MAX]})).is_empty());
     assert!(errors(json!({"kind":"integer","one_of":[]})).is_empty());
 }
+
+#[test]
+fn integer_constraints_agree_with_literals_defaults_and_choices() {
+    for (node, code) in [
+        (json!({"const":"0"}), "E_INTEGER_CONST_VALUE"),
+        (json!({"const":0,"default":0}), "E_INTEGER_CONST_AND_DEFAULT"),
+        (json!({"const":-1,"min":0}), "E_INTEGER_CONST_OUT_OF_RANGE"),
+        (json!({"default":3,"max":2}), "E_INTEGER_DEFAULT_OUT_OF_RANGE"),
+        (json!({"one_of":[2],"max":1}), "E_ENUM_OUT_OF_RANGE"),
+        (json!({"const":2,"one_of":[1,3]}), "E_INTEGER_CONST_NOT_IN_ENUM"),
+        (json!({"default":2,"one_of":[1,3]}), "E_INTEGER_DEFAULT_NOT_IN_ENUM"),
+    ] {
+        let mut ty = node;
+        ty["kind"] = json!("integer");
+        assert_eq!(errors(ty.clone()), [code], "{ty}");
+    }
+    for node in [
+        json!({"const":0,"min":0,"max":0,"one_of":[0]}),
+        json!({"default":-1,"max":-1,"one_of":[-1]}),
+        json!({"const":null,"default":null,"one_of":[]}),
+    ] {
+        let mut ty = node;
+        ty["kind"] = json!("integer");
+        assert!(errors(ty.clone()).is_empty(), "{ty}");
+    }
+}
+
+#[test]
+fn integer_conflict_is_checked_in_nested_array_alternatives() {
+    assert_eq!(
+        errors(json!({"kind":"array","items":{"kind":"or","items":[
+            {"kind":"bool"},
+            {"kind":"integer","max":10,"default":11}
+        ]}})),
+        ["E_INTEGER_DEFAULT_OUT_OF_RANGE"]
+    );
+}

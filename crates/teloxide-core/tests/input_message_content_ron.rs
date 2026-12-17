@@ -64,3 +64,41 @@ fn standalone_venue_preserves_all_place_metadata() {
     let ron = ron::to_string(&expected).unwrap();
     assert_eq!(ron::from_str::<InputMessageContent>(&ron).unwrap(), expected);
 }
+
+#[test]
+fn nested_venue_preserves_place_metadata_with_either_tag_order_in_json_and_ron() {
+    use serde_json::json;
+    use teloxide_core::types::{InlineQueryResultArticle, InputMessageContentVenue};
+
+    let content = InputMessageContent::Venue(InputMessageContentVenue {
+        foursquare_id: Some("venue-1".into()),
+        foursquare_type: Some("food/icecream".into()),
+        google_place_id: Some("place-2".into()),
+        google_place_type: Some("ice_cream_shop".into()),
+        ..InputMessageContentVenue::new(1.25, -2.5, "T", "A")
+    });
+    let wire_json = json!({
+        "latitude": 1.25, "longitude": -2.5, "title": "T", "address": "A",
+        "foursquare_id": "venue-1", "foursquare_type": "food/icecream",
+        "google_place_id": "place-2", "google_place_type": "ice_cream_shop"
+    });
+    let wire_ron = ron::to_string(&content).unwrap();
+    let expected =
+        InlineQueryResult::Article(InlineQueryResultArticle::new("id", "title", content));
+
+    for type_first in [true, false] {
+        let fixture = |venue: &dyn std::fmt::Display| {
+            let fields = format!(r#""id":"id","title":"title","input_message_content":{venue}"#);
+            if type_first {
+                format!(r#"{{"type":"article",{fields}}}"#)
+            } else {
+                format!(r#"{{{fields},"type":"article"}}"#)
+            }
+        };
+        assert_eq!(
+            serde_json::from_str::<InlineQueryResult>(&fixture(&wire_json)).unwrap(),
+            expected
+        );
+        assert_eq!(ron::from_str::<InlineQueryResult>(&fixture(&wire_ron)).unwrap(), expected);
+    }
+}

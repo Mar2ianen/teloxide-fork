@@ -43,6 +43,10 @@ fn write_tag(tag: &Tag, buf: &mut String) {
             Place::MidNewLine => buf.push_str(MARKDOWN.expandable_blockquote.repeat),
             Place::End => buf.push_str(MARKDOWN.expandable_blockquote.end),
         },
+        Kind::ExpandableBlockquoteEndBeforeLf => {
+            buf.push_str(MARKDOWN.expandable_blockquote.end);
+        }
+        Kind::ExpandableBlockquoteEndAfterLf => (),
         Kind::Italic => write_underscore_tag(MARKDOWN.italic.get_tag(tag.place), buf),
         Kind::Underline => write_underscore_tag(MARKDOWN.underline.get_tag(tag.place), buf),
         Kind::Strikethrough => buf.push_str(MARKDOWN.strikethrough.get_tag(tag.place)),

@@ -900,10 +900,37 @@ fn tdlib_link_helpers_distinguish_plain_and_formatted_labels() {
         Entity::from_row("bold 0 9").unwrap(),
         Entity::from_row(&format!("text_link 0 9 {URL}")).unwrap(),
     ];
-    assert_eq!(
-        one_shot(Format::MarkdownV2, &rendered).unwrap(),
-        (STYLED.to_owned(), expected)
-    );
+    assert_eq!(one_shot(Format::MarkdownV2, &rendered).unwrap(), (STYLED.to_owned(), expected));
+}
+
+#[test]
+fn tdlib_quotes_can_own_their_terminating_line_feed() {
+    // TDLib can return an entity including the final LF. It is not a
+    // continuation: a following plain or adjacent quoted line is independent.
+    for format in [Format::MarkdownV2, Format::Html] {
+        let mut batch = Batch::new(format);
+        for (kind, tag) in [
+            (Kind::Blockquote, "blockquote"),
+            (Kind::ExpandableBlockquote, "expandable_blockquote"),
+        ] {
+            let blank_row = format!("{tag} 0 5");
+            assert_payload_rows(
+                &mut batch,
+                "one\n\nplain",
+                &[MessageEntity::new(kind.clone(), 0, 5)],
+                &[&blank_row],
+            );
+            let mut entities = vec![MessageEntity::new(kind, 0, 6), MessageEntity::bold(3, 2)];
+            let quote = format!("{tag} 0 6");
+            let mut rows = vec![quote.as_str(), "bold 3 2"];
+            assert_payload_rows(&mut batch, "one🪐\nplain", &entities, &rows);
+            assert_payload_rows(&mut batch, "one🪐\n", &entities, &rows);
+            entities.push(MessageEntity::new(Kind::Blockquote, 6, 4));
+            rows.push("blockquote 6 4");
+            assert_payload_rows(&mut batch, "one🪐\nnext", &entities, &rows);
+        }
+        batch.finish().unwrap();
+    }
 }
 
 #[test]

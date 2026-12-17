@@ -34,6 +34,8 @@ fn write_tag(tag: &Tag, buf: &mut String) {
             Place::MidNewLine => (), // HTML doesn't need an explicit tag for that
             Place::End => buf.push_str(HTML.expandable_blockquote.end),
         },
+        Kind::ExpandableBlockquoteEndBeforeLf => (),
+        Kind::ExpandableBlockquoteEndAfterLf => buf.push_str(HTML.expandable_blockquote.end),
         Kind::Italic => buf.push_str(HTML.italic.get_tag(tag.place)),
         Kind::Underline => buf.push_str(HTML.underline.get_tag(tag.place)),
         Kind::Strikethrough => buf.push_str(HTML.strikethrough.get_tag(tag.place)),

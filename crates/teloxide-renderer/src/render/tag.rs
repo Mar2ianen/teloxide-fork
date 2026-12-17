@@ -49,7 +49,13 @@ impl Tag<'_> {
                     other.index,
                     true,
                 ),
-                Place::MidNewLine => self.index.cmp(&other.index),
+                Place::MidNewLine => {
+                    // For a final blank quoted line, write its `>` before the
+                    // expandable terminator at the same UTF-16 offset.
+                    matches!(self.kind, Kind::ExpandableBlockquoteEndBeforeLf)
+                        .cmp(&matches!(other.kind, Kind::ExpandableBlockquoteEndBeforeLf))
+                        .then_with(|| self.index.cmp(&other.index))
+                }
             }
         })
     }
@@ -73,6 +79,8 @@ pub enum Kind<'a> {
     Bold,
     Blockquote,
     ExpandableBlockquote,
+    ExpandableBlockquoteEndBeforeLf,
+    ExpandableBlockquoteEndAfterLf,
     Italic,
     Underline,
     Strikethrough,
@@ -191,6 +199,11 @@ impl TagWriter {
                     Place::MidNewLine => self.expandable_blockquote.repeat.len(),
                     Place::End => self.expandable_blockquote.end.len(),
                 },
+                // Only one of the positions emits an end token per format;
+                // this capacity estimate can include both.
+                Kind::ExpandableBlockquoteEndBeforeLf | Kind::ExpandableBlockquoteEndAfterLf => {
+                    self.expandable_blockquote.end.len()
+                }
                 Kind::Italic => self.italic.get_tag(tag.place).len(),
                 Kind::Underline => self.underline.get_tag(tag.place).len(),
                 Kind::Strikethrough => self.strikethrough.get_tag(tag.place).len(),

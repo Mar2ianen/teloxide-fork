@@ -52,19 +52,15 @@ impl<'de> Deserialize<'de> for InputMessageContent {
     where
         D: Deserializer<'de>,
     {
-        Self::decode_with_mode(deserializer, false)
+        Self::decode_with_mode(
+            deserializer,
+            super::inline_query_result::is_buffered_inline_result(),
+        )
     }
 }
 
 impl InputMessageContent {
-    pub(super) fn deserialize_tagged_article<'de, D>(deserializer: D) -> Result<Self, D::Error>
-    where
-        D: Deserializer<'de>,
-    {
-        Self::decode_with_mode(deserializer, true)
-    }
-
-    fn decode_with_mode<'de, D>(deserializer: D, tagged_article: bool) -> Result<Self, D::Error>
+    fn decode_with_mode<'de, D>(deserializer: D, buffered_inline: bool) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
@@ -82,7 +78,7 @@ impl InputMessageContent {
 
         struct ContentVisitor {
             human_readable: bool,
-            tagged_article: bool,
+            buffered_inline: bool,
         }
 
         enum RichInput {
@@ -126,7 +122,7 @@ impl InputMessageContent {
                     if rich.is_some() {
                         return Err(de::Error::duplicate_field("rich_message"));
                     }
-                    rich = Some(if self.tagged_article && self.human_readable {
+                    rich = Some(if self.buffered_inline && self.human_readable {
                         RichInput::Text(map.next_value()?)
                     } else if self.human_readable {
                         RichInput::Raw(map.next_value()?)
@@ -160,7 +156,7 @@ impl InputMessageContent {
                     RichInput::Text(source) => {
                         if source.blocks.is_some() || source.media.is_some() {
                             return Err(de::Error::custom(
-                                "tagged article rich content supports HTML or Markdown without \
+                                "tagged inline rich content supports HTML or Markdown without \
                                  blocks or media",
                             ));
                         }
@@ -185,7 +181,7 @@ impl InputMessageContent {
         }
 
         let human_readable = deserializer.is_human_readable();
-        deserializer.deserialize_any(ContentVisitor { human_readable, tagged_article })
+        deserializer.deserialize_any(ContentVisitor { human_readable, buffered_inline })
     }
 }
 

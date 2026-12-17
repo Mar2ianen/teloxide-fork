@@ -69,7 +69,13 @@ a server crash. Restoring an older backup can also rewind allocator state.
 Before resuming after either event, reconcile any fencing watermark held
 by the external resource.
 
-These changes do not cover the Turso backend.
+Turso 0.8.4 also persists issued fencing tokens outside caller transactions.
+WAL keeps its single writer and reserves a range as in SQLite. MVCC keeps
+`BEGIN CONCURRENT` and commits the allocator on a separate connection;
+writers on different keys can remain active together. Results from an MVCC
+transaction describe its snapshot: wait for a successful commit before acting
+on lease ownership. Keep the same journal mode while V2 handles are open.
+Experimental multiprocess WAL is not supported.
 
 ## Cloudflare Workers
 

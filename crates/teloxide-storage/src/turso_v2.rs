@@ -24,7 +24,7 @@
 use std::{
     future::Future,
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicI64, Ordering},
         Arc,
     },
     time::{Duration, Instant},
@@ -42,6 +42,150 @@ use crate::v2::{
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_ATTEMPTS: usize = 5;
+const WAL_FENCING_RANGE: i64 = 1 << 20;
+const FENCING_EXHAUSTED: StorageError =
+    StorageError::Unsupported("lease fencing token space exhausted");
+
+async fn read_fencing(conn: &turso::Connection) -> Result<i64, turso::Error> {
+    let mut rows = conn
+        .query("SELECT high_water FROM teloxide_storage_v2_fencing WHERE singleton = 1", ())
+        .await?;
+    let high_water: i64 = rows
+        .next()
+        .await?
+        .ok_or_else(|| {
+            turso::Error::ConversionFailure("missing Storage V2 fencing allocator".into())
+        })?
+        .get(0)?;
+    if high_water < 0 {
+        return Err(turso::Error::ConversionFailure(
+            "negative Storage V2 fencing watermark".into(),
+        ));
+    }
+    Ok(high_water)
+}
+
+async fn reserve_fencing(conn: &turso::Connection, count: i64) -> Result<(i64, i64), turso::Error> {
+    let before = read_fencing(conn).await?;
+    let after = before + count.min(i64::MAX - before);
+    if after != before {
+        let changed = conn
+            .execute(
+                "UPDATE teloxide_storage_v2_fencing SET high_water = ?
+             WHERE singleton = 1 AND high_water = ?",
+                (after, before),
+            )
+            .await?;
+        if changed != 1 {
+            return Err(turso::Error::BusySnapshot("Storage V2 fencing allocator changed".into()));
+        }
+    }
+    Ok((before, after))
+}
+
+// A shard orders acquisition for the same key across independently
+// opened SDK handles without relying on path identity. It is not held
+// for transaction lifetime, and ordinary KV operations never use it.
+async fn lock_mvcc_lease_acquisition(key: &ScopedKey) -> futures::lock::MutexGuard<'static, ()> {
+    use std::{
+        hash::{DefaultHasher, Hash, Hasher},
+        sync::OnceLock,
+    };
+    const SHARDS: usize = 128;
+    static GATES: OnceLock<[Mutex<()>; SHARDS]> = OnceLock::new();
+    let mut hash = DefaultHasher::new();
+    key.hash(&mut hash);
+    GATES.get_or_init(|| std::array::from_fn(|_| Mutex::new(())))
+        [(hash.finish() % SHARDS as u64) as usize]
+        .lock()
+        .await
+}
+
+async fn allocate_mvcc_fencing(db: &turso::Database) -> Result<i64, StorageError> {
+    let mut last_err = StorageError::VersionConflict;
+    for attempt in 0..MAX_ATTEMPTS {
+        let conn = db.connect().map_err(backend_err)?;
+        let outcome = async {
+            conn.execute("BEGIN CONCURRENT", ()).await?;
+            let (before, token) = reserve_fencing(&conn, 1).await?;
+            if token == before {
+                conn.execute("ROLLBACK", ()).await?;
+                return Ok(Err(FENCING_EXHAUSTED));
+            }
+            conn.execute("COMMIT", ()).await?;
+            Ok::<_, turso::Error>(Ok(token))
+        }
+        .await;
+        // A failed allocator attempt must relinquish its snapshot
+        // before any retries. This connection is dedicated and unpooled.
+        drop(conn);
+        match outcome {
+            Ok(token) => return token,
+            Err(error) if is_conflict(&error) => last_err = backend_err(error),
+            Err(error) => return Err(backend_err(error)),
+        }
+        tokio::time::sleep(Duration::from_millis(1 << attempt)).await;
+    }
+    Err(last_err)
+}
+
+fn lease_deadlines(ttl: Duration) -> Result<(i64, i64, Instant), StorageError> {
+    let now = now_unix_ms();
+    let deadline = deadline_unix_ms(now, ttl)?;
+    let local_deadline = Instant::now()
+        .checked_add(ttl)
+        .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
+    Ok((now, deadline, local_deadline))
+}
+
+async fn acquire_fenced(
+    conn: &turso::Connection,
+    key: ScopedKey,
+    (now, deadline, local_deadline): (i64, i64, Instant),
+    fencing: i64,
+) -> Result<Option<Lease>, turso::Error> {
+    let mut rows = conn
+        .query(
+            "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, deadline_unix_ms)
+         VALUES (?, ?, ?, ?) ON CONFLICT(scope, key) DO UPDATE SET
+         fencing = excluded.fencing, deadline_unix_ms = excluded.deadline_unix_ms
+         WHERE teloxide_storage_v2_leases.deadline_unix_ms <= ?
+         AND teloxide_storage_v2_leases.fencing < excluded.fencing RETURNING fencing",
+            (key.scope().as_str(), key.key(), fencing, deadline, now),
+        )
+        .await?;
+    let granted = rows.next().await?.is_some();
+    // Step the RETURNING statement to completion before committing or
+    // sending a result to the caller.
+    if granted && rows.next().await?.is_some() {
+        return Err(turso::Error::ConversionFailure(
+            "multiple Storage V2 lease rows returned".into(),
+        ));
+    }
+    Ok(granted.then(|| Lease::from_parts(key, fencing as u64, local_deadline)))
+}
+
+struct WalFencingRange {
+    last: AtomicI64,
+    end: i64,
+}
+
+impl WalFencingRange {
+    fn new(start: i64, end: i64) -> Self {
+        Self { last: AtomicI64::new(start), end }
+    }
+
+    fn draw(&self) -> Result<i64, StorageError> {
+        // The owning transaction's operation gate serializes these draws.
+        let previous = self.last.load(Ordering::Relaxed);
+        if previous >= self.end {
+            return Err(FENCING_EXHAUSTED);
+        }
+        let token = previous + 1;
+        self.last.store(token, Ordering::Relaxed);
+        Ok(token)
+    }
+}
 
 /// Turso-backed V2 storage (KV + versioned CAS + leases).
 pub struct TursoKvStorage {
@@ -71,7 +215,11 @@ impl TursoKvStorage {
     }
 
     async fn open_inner(path: &str, mvcc: bool) -> Result<Arc<Self>, StorageError> {
-        let db = turso::Builder::new_local(path).build().await.map_err(backend_err)?;
+        let db = turso::Builder::new_local(path)
+            .experimental_multiprocess_wal(false)
+            .build()
+            .await
+            .map_err(backend_err)?;
         let storage = Arc::new(Self { db, mvcc });
         if mvcc {
             storage
@@ -81,6 +229,24 @@ impl TursoKvStorage {
                 })
                 .await?;
         }
+        // Opening an existing file without requesting a mode change can
+        // still give us an MVCC database. Select the transaction protocol
+        // from the engine's active mode rather than the constructor name.
+        let effective_mvcc = storage
+            .with_conn(|conn| async move {
+                let mut rows = conn.query("PRAGMA journal_mode", ()).await?;
+                let mode: String = rows
+                    .next()
+                    .await?
+                    .ok_or_else(|| turso::Error::ConversionFailure("missing journal_mode".into()))?
+                    .get(0)?;
+                Ok(mode.eq_ignore_ascii_case("mvcc"))
+            })
+            .await?;
+        if mvcc && !effective_mvcc {
+            return Err(StorageError::Unsupported("Turso did not enable MVCC"));
+        }
+        let storage = Arc::new(Self { db: storage.db.clone(), mvcc: effective_mvcc });
         storage
             .with_conn(|conn| async move {
                 conn.execute(
@@ -102,6 +268,25 @@ impl TursoKvStorage {
                         deadline_unix_ms INTEGER NOT NULL,
                         PRIMARY KEY (scope, key)
                     )",
+                    (),
+                )
+                .await?;
+                conn.execute(
+                    "CREATE TABLE IF NOT EXISTS teloxide_storage_v2_fencing (
+                        singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
+                        high_water INTEGER NOT NULL CHECK (typeof(high_water) = 'integer' AND \
+                     high_water >= 0)
+                    )",
+                    (),
+                )
+                .await?;
+                conn.execute(
+                    "INSERT INTO teloxide_storage_v2_fencing (singleton, high_water)
+                     SELECT 1, (SELECT max(0, coalesce(max(fencing), 0)) FROM \
+                     teloxide_storage_v2_leases)
+                     WHERE NOT EXISTS (SELECT 1 FROM teloxide_storage_v2_fencing WHERE singleton = \
+                     1)
+                     ON CONFLICT(singleton) DO NOTHING",
                     (),
                 )
                 .await?;
@@ -428,42 +613,43 @@ impl LeaseStorage for TursoKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
+            if !this.mvcc {
+                let deadlines = lease_deadlines(ttl)?;
+                return this
+                    .with_conn(|conn| {
+                        let key = key.clone();
+                        async move {
+                            conn.execute("BEGIN IMMEDIATE", ()).await?;
+                            let (before, token) = reserve_fencing(&conn, 1).await?;
+                            if token == before {
+                                conn.execute("ROLLBACK", ()).await?;
+                                return Ok(Err(FENCING_EXHAUSTED));
+                            }
+                            let lease = acquire_fenced(&conn, key, deadlines, token).await?;
+                            conn.execute(if lease.is_some() { "COMMIT" } else { "ROLLBACK" }, ())
+                                .await?;
+                            Ok(Ok(lease))
+                        }
+                    })
+                    .await?;
+            }
+            lease_deadlines(ttl)?;
             this.with_conn(|conn| {
                 let key = key.clone();
+                let db = this.db.clone();
                 async move {
-                    let now = now_unix_ms();
-                    // Keep domain errors separate from retryable database errors.
-                    let deadline = match deadline_unix_ms(now, ttl) {
-                        Ok(deadline) => deadline,
+                    // with_conn retries SQL conflicts after this future
+                    // drops the shard. Each attempt gets a fresh token.
+                    let _guard = lock_mvcc_lease_acquisition(&key).await;
+                    let token = match allocate_mvcc_fencing(&db).await {
+                        Ok(token) => token,
+                        Err(error) => return Ok(Err(error)),
+                    };
+                    let deadlines = match lease_deadlines(ttl) {
+                        Ok(deadlines) => deadlines,
                         Err(err) => return Ok(Err(err)),
                     };
-                    let Some(local_deadline) = Instant::now().checked_add(ttl) else {
-                        return Ok(Err(StorageError::Unsupported(
-                            "lease ttl out of representable range",
-                        )));
-                    };
-                    let mut rows = conn
-                        .query(
-                            "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
-                             deadline_unix_ms) VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO \
-                             UPDATE SET fencing = teloxide_storage_v2_leases.fencing + 1, \
-                             deadline_unix_ms = excluded.deadline_unix_ms WHERE \
-                             teloxide_storage_v2_leases.deadline_unix_ms <= ? RETURNING fencing",
-                            (key.scope().as_str().to_owned(), key.key().to_owned(), deadline, now),
-                        )
-                        .await?;
-                    let lease = match rows.next().await? {
-                        Some(row) => {
-                            let fencing: i64 = row.get(0)?;
-                            Some(Lease::from_parts(
-                                key.clone(),
-                                fencing.max(0) as u64,
-                                local_deadline,
-                            ))
-                        }
-                        None => None,
-                    };
-                    Ok(Ok(lease))
+                    Ok(Ok(acquire_fenced(&conn, key, deadlines, token).await?))
                 }
             })
             .await?
@@ -554,8 +740,10 @@ pub struct TursoTx {
 
 struct TursoTxState {
     conn: turso::Connection,
+    db: turso::Database,
     gate: Arc<Mutex<()>>,
     closing: AtomicBool,
+    wal_fencing: Option<WalFencingRange>,
 }
 
 struct TursoTxOperation {
@@ -604,32 +792,56 @@ impl Drop for TursoTx {
 
 impl TursoKvStorage {
     async fn begin_tx(&self) -> Result<TursoTx, StorageError> {
-        let begin_sql = if self.mvcc { "BEGIN CONCURRENT" } else { "BEGIN IMMEDIATE" };
-        let mut last_err: Option<StorageError> = None;
+        let mut last_err = StorageError::VersionConflict;
         for attempt in 0..MAX_ATTEMPTS {
             let conn = self.db.connect().map_err(backend_err)?;
             let _ = conn.busy_timeout(BUSY_TIMEOUT);
-            match conn.execute(begin_sql, ()).await {
-                Ok(_) => {
+            match self.begin_native(&conn).await {
+                Ok(Some(wal_fencing)) => {
                     return Ok(TursoTx {
                         state: Arc::new(TursoTxState {
                             conn,
+                            db: self.db.clone(),
                             gate: Arc::new(Mutex::new(())),
                             closing: AtomicBool::new(false),
+                            wal_fencing,
                         }),
                     })
                 }
-                Err(err) => {
-                    let retryable = is_conflict(&err);
-                    last_err = Some(backend_err(err));
-                    if !retryable {
-                        return Err(last_err.unwrap());
-                    }
-                    tokio::time::sleep(Duration::from_millis(1 << attempt.min(4))).await;
-                }
+                Ok(None) => last_err = StorageError::VersionConflict,
+                Err(err) if is_conflict(&err) => last_err = backend_err(err),
+                Err(err) => return Err(backend_err(err)),
+            }
+            // A dedicated connection can still hold a transaction after an
+            // error. Drop it before retrying instead of waiting on ourselves.
+            drop(conn);
+            tokio::time::sleep(Duration::from_millis(1 << attempt.min(4))).await;
+        }
+        Err(last_err)
+    }
+
+    // Outer None requests a retry; inner None denotes a native MVCC Tx.
+    async fn begin_native(
+        &self,
+        conn: &turso::Connection,
+    ) -> Result<Option<Option<WalFencingRange>>, turso::Error> {
+        if self.mvcc {
+            conn.execute("BEGIN CONCURRENT", ()).await?;
+            return Ok(Some(None));
+        }
+        conn.execute("BEGIN IMMEDIATE", ()).await?;
+        let (start, end) = reserve_fencing(conn, WAL_FENCING_RANGE).await?;
+        if start != end {
+            conn.execute("COMMIT", ()).await?;
+            conn.execute("BEGIN IMMEDIATE", ()).await?;
+            if read_fencing(conn).await? != end {
+                // Starting with an older range would be invalid even if the
+                // intervening writer rolled back its own lease.
+                conn.execute("ROLLBACK", ()).await?;
+                return Ok(None);
             }
         }
-        Err(last_err.unwrap_or(StorageError::VersionConflict))
+        Ok(Some(Some(WalFencingRange::new(start, end))))
     }
 }
 
@@ -879,30 +1091,15 @@ impl LeaseStorage for TursoTx {
         let operation = self.operation();
         Box::pin(async move {
             let conn = operation.await?;
-            let now = now_unix_ms();
-            let deadline = deadline_unix_ms(now, ttl)?;
-            let local_deadline = Instant::now()
-                .checked_add(ttl)
-                .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
-            let mut rows = conn
-                .query(
-                    "INSERT INTO teloxide_storage_v2_leases (scope, key, fencing, \
-                     deadline_unix_ms) VALUES (?, ?, 1, ?) ON CONFLICT(scope, key) DO UPDATE SET \
-                     fencing = teloxide_storage_v2_leases.fencing + 1, deadline_unix_ms = \
-                     excluded.deadline_unix_ms WHERE teloxide_storage_v2_leases.deadline_unix_ms \
-                     <= ? RETURNING fencing",
-                    (key.scope().as_str().to_owned(), key.key().to_owned(), deadline, now),
-                )
-                .await
-                .map_err(backend_err)?;
-            let lease = match rows.next().await.map_err(backend_err)? {
-                Some(row) => {
-                    let fencing: i64 = row.get(0).map_err(backend_err)?;
-                    Some(Lease::from_parts(key.clone(), fencing.max(0) as u64, local_deadline))
-                }
-                None => None,
-            };
-            Ok(lease)
+            if let Some(range) = &conn.state.wal_fencing {
+                let deadlines = lease_deadlines(ttl)?;
+                let token = range.draw()?;
+                return acquire_fenced(&conn, key, deadlines, token).await.map_err(backend_err);
+            }
+            lease_deadlines(ttl)?;
+            let _guard = lock_mvcc_lease_acquisition(&key).await;
+            let token = allocate_mvcc_fencing(&conn.state.db).await?;
+            acquire_fenced(&conn, key, lease_deadlines(ttl)?, token).await.map_err(backend_err)
         })
     }
 
@@ -1060,6 +1257,102 @@ mod tests {
         let outcome = storage.replace_if_version(&k, version, b"stale".to_vec()).await.unwrap();
         assert!(matches!(outcome, ConditionalOutcome::Changed { .. }));
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"same".as_slice()));
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_wal_fencing_survives_rollback_drop_and_reopen() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("wal-fencing-rollback");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let other = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "maintenance");
+        let ttl = Duration::from_secs(60);
+        let tx = storage.begin().await.unwrap();
+        let first = tx.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        tx.rollback().await.unwrap();
+
+        let tx = other.begin().await.unwrap();
+        let second = tx.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        assert!(second.fencing_token() > first.fencing_token());
+        drop(tx);
+        drop(other);
+        drop(storage);
+
+        let reopened = TursoKvStorage::open(&path).await.unwrap();
+        let third = reopened.acquire(k, ttl).await.unwrap().unwrap();
+        assert!(third.fencing_token() > second.fencing_token());
+        drop(reopened);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_fencing_seeds_legacy_database_in_wal_and_mvcc() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        for mvcc in [false, true] {
+            let path = temp_db_path("wal-fencing-legacy");
+            let db = turso::Builder::new_local(&path).build().await.unwrap();
+            let conn = db.connect().unwrap();
+            conn.execute(
+                "CREATE TABLE teloxide_storage_v2_leases (
+                    scope TEXT NOT NULL, key TEXT NOT NULL, fencing INTEGER NOT NULL,
+                    deadline_unix_ms INTEGER NOT NULL, PRIMARY KEY (scope, key))",
+                (),
+            )
+            .await
+            .unwrap();
+            let previous = 42_000_000i64;
+            conn.execute(
+                "INSERT INTO teloxide_storage_v2_leases VALUES ('jobs', 'maintenance', ?, 0)",
+                (previous,),
+            )
+            .await
+            .unwrap();
+            drop(conn);
+            drop(db);
+
+            let storage = TursoKvStorage::open_inner(&path, mvcc).await.unwrap();
+            let tx = storage.begin().await.unwrap();
+            let lease = tx
+                .acquire(key("jobs", "maintenance"), Duration::from_secs(60))
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(lease.fencing_token() > previous as u64);
+            tx.commit().await.unwrap();
+            drop(storage);
+            cleanup(&path);
+        }
+    }
+
+    #[tokio::test]
+    async fn turso_wal_exhausted_fencing_does_not_disable_kv() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("wal-fencing-exhausted");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let conn = storage.db.connect().unwrap();
+        conn.execute(
+            "UPDATE teloxide_storage_v2_fencing SET high_water = ? WHERE singleton = 1",
+            (i64::MAX - 1,),
+        )
+        .await
+        .unwrap();
+        drop(conn);
+        let k = key("jobs", "maintenance");
+        let ttl = Duration::from_secs(60);
+        let tx = storage.begin().await.unwrap();
+        let final_lease = tx.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        assert_eq!(final_lease.fencing_token(), i64::MAX as u64);
+        tx.rollback().await.unwrap();
+        let tx = storage.begin().await.unwrap();
+        assert!(matches!(tx.acquire(k.clone(), ttl).await, Err(StorageError::Unsupported(_))));
+        tx.put(k.clone(), b"kv still works".to_vec()).await.unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"kv still works".as_slice()));
         drop(storage);
         cleanup(&path);
     }
@@ -1266,6 +1559,67 @@ mod tests {
         ));
         assert!(matches!(tx.commit().await, Err(StorageError::VersionConflict)));
         assert_eq!(storage.get(&k).await.unwrap(), None);
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_mvcc_fencing_keeps_two_user_writers_concurrent() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("tx-mvcc-fencing");
+        let a = TursoKvStorage::open_mvcc(&path).await.unwrap();
+        let b = TursoKvStorage::open(&path).await.unwrap();
+        assert!(b.mvcc, "ordinary reopen must retain the existing MVCC mode");
+        let one = key("jobs", "one");
+        let two = key("jobs", "two");
+        let ttl = Duration::from_secs(60);
+
+        tokio::time::timeout(Duration::from_secs(8), async {
+            let tx_a = a.begin().await.unwrap();
+            let tx_b = b.begin().await.unwrap();
+            tx_a.put(one.clone(), b"a".to_vec()).await.unwrap();
+            tx_b.put(two.clone(), b"b".to_vec()).await.unwrap();
+            let first = tx_a.acquire(one.clone(), ttl).await.unwrap().unwrap();
+            let other = tx_b.acquire(two.clone(), ttl).await.unwrap().unwrap();
+            assert!(other.fencing_token() > first.fencing_token());
+            tx_b.commit().await.unwrap();
+            tx_a.rollback().await.unwrap();
+            assert_eq!(b.get(&one).await.unwrap(), None);
+            assert_eq!(a.get(&two).await.unwrap().as_deref(), Some(b"b".as_slice()));
+            let after = b.acquire(one, ttl).await.unwrap().unwrap();
+            assert!(after.fencing_token() > first.fencing_token());
+        })
+        .await
+        .unwrap();
+        drop(a);
+        drop(b);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_mvcc_same_key_never_commits_two_leases_or_reuses_draws() {
+        use crate::v2::{Transaction, TransactionalStorage};
+
+        let path = temp_db_path("tx-mvcc-fencing-same-key");
+        let storage = TursoKvStorage::open_mvcc(&path).await.unwrap();
+        let k = key("jobs", "same");
+        let ttl = Duration::from_secs(60);
+        let older = storage.begin().await.unwrap();
+        let newer = storage.begin().await.unwrap();
+
+        // Both snapshots predate the first lease row. The second snapshot
+        // may see a provisional grant before MVCC resolves the commit race.
+        let first = older.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        let second = newer.acquire(k.clone(), ttl).await.unwrap().unwrap();
+        assert!(second.fencing_token() > first.fencing_token());
+        newer.commit().await.unwrap();
+        assert!(older.commit().await.is_err());
+        assert!(!storage.release(&first).await.unwrap());
+        assert!(storage.release(&second).await.unwrap());
+
+        let next = storage.acquire(k, ttl).await.unwrap().unwrap();
+        assert!(next.fencing_token() > second.fencing_token());
         drop(storage);
         cleanup(&path);
     }

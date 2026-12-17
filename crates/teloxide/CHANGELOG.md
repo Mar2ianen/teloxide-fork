@@ -242,8 +242,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- SQLite and PostgreSQL Storage V2 no longer reuse lease fencing tokens after
-  transaction rollback. Stop old lease writers before upgrading; see the
+- SQLite, PostgreSQL and Turso Storage V2 no longer reuse lease fencing tokens
+  after transaction rollback. Turso retains concurrent MVCC transactions. Stop old lease writers before upgrading; see the
   storage README for crash and restore caveats (#778).
 
 - Apply the default parse mode to poll descriptions independently of

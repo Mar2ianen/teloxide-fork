@@ -14,7 +14,8 @@ async fn reported_tags_do_not_leak_into_webhook_or_polling_request_allowlists() 
             (
                 "getwebhookinfo",
                 json!({
-                    "url": "",
+                    "url": "http://127.0.0.1:8080/telegram",
+                    "max_connections": 100_000,
                     "has_custom_certificate": false,
                     "pending_update_count": 0,
                     "allowed_updates": ["message", "future_update", "guest_message"],
@@ -89,6 +90,8 @@ async fn reported_tags_do_not_leak_into_webhook_or_polling_request_allowlists() 
         reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
     let bot = Bot::with_client("123:test", client).set_api_url(endpoint.parse().unwrap());
     let info = bot.get_webhook_info().await.unwrap();
+    // Local servers can report limits above the typed setWebhook input.
+    assert_eq!(info.max_connections, Some(100_000));
     let tags = info.allowed_updates.unwrap();
     assert_eq!(tags[1].as_str(), "future_update");
     assert_eq!(tags[1].known(), None);

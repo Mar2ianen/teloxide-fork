@@ -298,12 +298,28 @@ impl PreviewRetryDelay {
     fn remaining(self, now: Instant) -> Duration {
         self.delay.saturating_sub(now.saturating_duration_since(self.started))
     }
+}
 
-    fn recheck_at(self, now: Instant) -> Instant {
-        // This is a timer checkpoint, not a deadline that admits work.
-        let interval = self.remaining(now).min(Duration::from_secs(24 * 60 * 60));
-        now + interval
+// Retry and preview readiness are separate from wake scheduling. An
+// unrepresentable wake time must not make pending work ready early.
+const PREVIEW_RECHECK_INTERVAL: Duration = Duration::from_secs(86_400);
+
+fn preview_wait_remaining(now: Instant, started: Instant, delay: Duration) -> Duration {
+    if now < started {
+        started.duration_since(now).saturating_add(delay)
+    } else {
+        delay.saturating_sub(now.duration_since(started))
     }
+}
+
+fn preview_checkpoint(now: Instant, remaining: Duration) -> Option<Instant> {
+    let checked = |delay| {
+        let deadline = now.checked_add(delay)?;
+        // Tokio rounds a deadline up to the nearest millisecond.
+        deadline.checked_add(Duration::from_nanos(999_999))?;
+        Some(deadline)
+    };
+    checked(remaining).or_else(|| checked(PREVIEW_RECHECK_INTERVAL))
 }
 
 struct Worker<S, B, L>
@@ -544,34 +560,30 @@ where
             return None;
         }
 
+        let now = Instant::now();
         let current_revision = self.source.current_revision();
-        if current_revision > self.last_delivered {
+        let base_wait = if current_revision > self.last_delivered {
             let flush_requested =
                 self.flush_waiters.iter().any(|waiter| waiter.target > self.last_delivered);
-            let mut deadline = if flush_requested {
-                Instant::now()
+            if flush_requested {
+                Duration::ZERO
             } else {
-                self.source.dirty_since().unwrap_or_else(Instant::now) + self.config.coalesce_window
-            };
-            if let Some(last_attempt) = self.last_attempt {
-                deadline = deadline.max(last_attempt + self.config.min_update_interval);
+                preview_wait_remaining(
+                    now,
+                    self.source.dirty_since().unwrap_or(now),
+                    self.config.coalesce_window,
+                )
             }
-            if let Some(retry_not_before) = self.retry_not_before {
-                deadline = deadline.max(retry_not_before.recheck_at(Instant::now()));
-            }
-            return Some(deadline);
-        }
-
-        self.next_watchdog.map(|watchdog| {
-            let mut deadline = watchdog;
-            if let Some(last_attempt) = self.last_attempt {
-                deadline = deadline.max(last_attempt + self.config.min_update_interval);
-            }
-            if let Some(retry_not_before) = self.retry_not_before {
-                deadline = deadline.max(retry_not_before.recheck_at(Instant::now()));
-            }
-            deadline
-        })
+        } else {
+            self.next_watchdog?.saturating_duration_since(now)
+        };
+        let cadence_wait = self.last_attempt.map_or(Duration::ZERO, |last_attempt| {
+            preview_wait_remaining(now, last_attempt, self.config.min_update_interval)
+        });
+        let retry_wake = self
+            .retry_not_before
+            .map_or(Duration::ZERO, |retry| retry.remaining(now).min(PREVIEW_RECHECK_INTERVAL));
+        preview_checkpoint(now, base_wait.max(cadence_wait).max(retry_wake))
     }
 
     async fn run_due_preview(&mut self) -> PreviewRunResult<B> {
@@ -589,23 +601,22 @@ where
         let changed = current_revision > self.last_delivered;
         let flush_requested =
             self.flush_waiters.iter().any(|waiter| waiter.target > self.last_delivered);
+        let cadence_due = self.last_attempt.is_none_or(|last_attempt| {
+            preview_wait_remaining(now, last_attempt, self.config.min_update_interval).is_zero()
+        });
+        let retry_due = self.retry_not_before.is_none_or(|retry| retry.remaining(now).is_zero());
         let changed_due = changed
             && (flush_requested
-                || self
-                    .source
-                    .dirty_since()
-                    .is_some_and(|since| now >= since + self.config.coalesce_window))
-            && self
-                .last_attempt
-                .is_none_or(|last_attempt| now >= last_attempt + self.config.min_update_interval)
-            && self.retry_not_before.is_none_or(|retry| retry.remaining(now).is_zero());
+                || self.source.dirty_since().is_some_and(|since| {
+                    preview_wait_remaining(now, since, self.config.coalesce_window).is_zero()
+                }))
+            && cadence_due
+            && retry_due;
         let refresh_due = !changed
             && self.capabilities.expires_without_refresh
             && self.next_watchdog.is_some_and(|deadline| now >= deadline)
-            && self
-                .last_attempt
-                .is_none_or(|last_attempt| now >= last_attempt + self.config.min_update_interval)
-            && self.retry_not_before.is_none_or(|retry| retry.remaining(now).is_zero());
+            && cadence_due
+            && retry_due;
         if !changed_due && !refresh_due {
             self.complete_flushes();
             return PreviewRunResult::Idle;
@@ -1419,6 +1430,20 @@ where
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preview_wake_does_not_make_an_unrepresentable_wait_due() {
+        let now = tokio::time::Instant::now();
+        let long = std::time::Duration::from_secs(48 * 60 * 60);
+        let day = super::PREVIEW_RECHECK_INTERVAL;
+        assert_eq!(super::preview_checkpoint(now, long), Some(now + long));
+        let delay = std::time::Duration::MAX;
+        let checkpoint = super::preview_checkpoint(now, delay).expect("one-day checkpoint");
+        assert_eq!(checkpoint, now + day);
+        assert_eq!(super::preview_wait_remaining(checkpoint, now, delay), delay - day);
+        assert_eq!(super::preview_wait_remaining(now + long, now, long), std::time::Duration::ZERO);
+        assert_eq!(super::preview_wait_remaining(now, now + day, std::time::Duration::ZERO), day);
+    }
+
     use std::{
         convert::Infallible,
         fmt,

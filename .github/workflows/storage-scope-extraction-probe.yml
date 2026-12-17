@@ -1,0 +1,50 @@
+name: Storage scope extraction probe
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [next]
+    paths:
+      - ".github/workflows/storage-scope-extraction-probe.yml"
+      - "verification/storage-extraction/**"
+
+permissions:
+  contents: read
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  extract-current-scope:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+      - name: Build the exact pinned extraction tooling
+        shell: bash
+        run: |
+          set -euo pipefail
+          tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
+          echo "LEAN_RUST_TOOL_DIR=$tool_dir" >> "$GITHUB_ENV"
+      - name: Extract current production source and check its Lean obligation
+        shell: bash
+        run: |
+          set -euo pipefail
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
+            export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
+            cd verification/storage-extraction
+            lean --version
+            charon --version
+            cargo lean-rust extract
+            cargo lean-rust check
+            # This diagnostic job must not succeed on a merely generated or
+            # unfinished obligation. It introduces no new allowed axioms.
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+          '

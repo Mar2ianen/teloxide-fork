@@ -185,9 +185,8 @@
 //!
 //! ## Dispatching or REPLs?
 //!
-//! The difference between dispatching and the REPLs ([`crate::repl`] & co) is
-//! that dispatching gives you a greater degree of flexibility at the cost of a
-//! bit more complicated setup.
+//! Dispatching gives you more flexibility than the REPLs (available with
+//! `ctrlc_handler`), at the cost of a more involved setup.
 //!
 //! Here are things that dispatching can do, but REPLs can't:
 //!  - Handle different kinds of [`Update`]

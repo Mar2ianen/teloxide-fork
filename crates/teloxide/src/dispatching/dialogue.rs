@@ -5,7 +5,8 @@
 //! method for manipulating the dialogue state. [`Storage`] is where all
 //! dialogue states are stored; it can be either [`InMemStorage`], which is a
 //! simple hash map from [`std::collections`], or an advanced database wrapper
-//! such as [`SqliteStorage`]. In the latter case, your dialogues are
+//! such as `SqliteStorage` (with a SQLite storage feature enabled). In the
+//! latter case, your dialogues are
 //! _persistent_, meaning that you can safely restart your bot and all ongoing
 //! dialogues will remain in the database -- this is a preferred method for
 //! production bots.

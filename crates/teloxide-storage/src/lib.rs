@@ -111,12 +111,11 @@ pub type ErasedStorage<D> =
 /// Currently we support the following storages out of the box:
 ///
 /// - [`InMemStorage`] -- a storage based on [`std::collections::HashMap`].
-/// - [`RedisStorage`] -- a Redis-based storage.
-/// - [`SqliteStorage`] -- an SQLite-based persistent storage.
+/// - `RedisStorage` -- a Redis-based storage (feature `redis-storage`).
+/// - `SqliteStorage` -- an SQLite-based persistent storage (feature
+///   `sqlite-storage-rustls` or `sqlite-storage-nativetls`).
 ///
 /// [`InMemStorage`]: crate::InMemStorage
-/// [`RedisStorage`]: crate::RedisStorage
-/// [`SqliteStorage`]: crate::SqliteStorage
 #[cfg(feature = "dialogue")]
 pub trait Storage<D> {
     type Error;
@@ -242,7 +241,7 @@ pub trait Storage<D> {
     }
 }
 
-/// The result of [`Storage::observe_dialogue`]: the dialogue state as
+/// The result of `Storage::observe_dialogue`: the dialogue state as
 /// observed at one backend read, with a version token for the absent /
 /// undecodable cases that conditional recovery binds to.
 #[derive(Clone, Debug)]
@@ -262,7 +261,7 @@ pub enum ObservedDialogue<D> {
 /// [`ObservedDialogue::Absent`] / [`ObservedDialogue::Undecodable`].
 ///
 /// Constructed only by supported storage implementations and passed back to
-/// [`Storage::recover_dialogue`] unchanged. The token must distinguish
+/// `Storage::recover_dialogue` unchanged. The token must distinguish
 /// delete→recreate of the same key even when the stored bytes are
 /// identical, or the backend must not claim conditional recovery.
 pub struct ObservedVersion(std::sync::Arc<dyn std::any::Any + Send + Sync>);
@@ -303,7 +302,7 @@ impl ObservedVersion {
     }
 }
 
-/// Outcome of [`Storage::recover_dialogue`].
+/// Outcome of `Storage::recover_dialogue`.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DialogueRecovery<D> {
     /// A decodable value is currently stored (a concurrent winner or

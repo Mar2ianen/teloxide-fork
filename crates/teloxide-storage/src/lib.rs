@@ -111,12 +111,11 @@ pub type ErasedStorage<D> =
 /// Currently we support the following storages out of the box:
 ///
 /// - [`InMemStorage`] -- a storage based on [`std::collections::HashMap`].
-/// - [`RedisStorage`] -- a Redis-based storage.
-/// - [`SqliteStorage`] -- an SQLite-based persistent storage.
+/// - `RedisStorage` -- a Redis-based storage (feature `redis-storage`).
+/// - `SqliteStorage` -- an SQLite-based persistent storage (feature
+///   `sqlite-storage-rustls` or `sqlite-storage-nativetls`).
 ///
 /// [`InMemStorage`]: crate::InMemStorage
-/// [`RedisStorage`]: crate::RedisStorage
-/// [`SqliteStorage`]: crate::SqliteStorage
 #[cfg(feature = "dialogue")]
 pub trait Storage<D> {
     type Error;

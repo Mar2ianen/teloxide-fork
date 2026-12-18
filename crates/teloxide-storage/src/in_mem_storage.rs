@@ -23,7 +23,7 @@ pub enum InMemStorageError {
 /// ## Note
 /// All your dialogues will be lost after you restart your bot. If you need to
 /// store them somewhere on a drive, you should use e.g.
-/// [`super::SqliteStorage`] or implement your own.
+/// `SqliteStorage` with a SQLite storage feature enabled, or implement your own.
 #[derive(Debug)]
 pub struct InMemStorage<D> {
     map: Mutex<HashMap<ChatId, Arc<Mutex<D>>>>,

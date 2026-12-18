@@ -2549,6 +2549,9 @@ mod tests {
                     .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
                     .await;
             }
+            // Finish this delivery control with a graceful drain. Dropping
+            // the dispatcher now aborts its workers, not an implicit drain.
+            dispatcher.await_workers_shutdown().await;
         });
 
         // The first two updates enter handlers; the third blocks the
@@ -2564,8 +2567,6 @@ mod tests {
 
         // Release everything; the remaining updates must keep the global
         // bound while flowing through.
-        gate.add_permits(5);
-        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 5).await;
         gate.add_permits(5);
         dispatching.await.expect("the dispatching task panicked");
 
@@ -3471,6 +3472,9 @@ mod tests {
                     .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
                     .await;
             }
+            // Finish this delivery control with a graceful drain. Dropping
+            // the dispatcher now aborts its workers, not an implicit drain.
+            dispatcher.await_workers_shutdown().await;
         });
 
         // Update 1 runs; update 2 is admitted and queued in the worker
@@ -3488,18 +3492,13 @@ mod tests {
         // Let everything through: the queued update runs after the running
         // one, then the backpressured update is admitted.
         gate.add_permits(5);
-        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 3).await;
-        gate.add_permits(5);
         tokio::time::timeout(Duration::from_secs(5), dispatching)
             .await
             .expect("the dispatching task must finish in time")
             .expect("the dispatching task panicked");
 
         let state = state.lock().expect("test mutex is not poisoned");
-        assert_eq!(
-            state.entered.iter().copied().collect::<std::collections::BTreeSet<_>>(),
-            [UpdateId(1), UpdateId(2), UpdateId(3)].into_iter().collect()
-        );
+        assert_eq!(state.entered, [UpdateId(1), UpdateId(2), UpdateId(3)]);
         assert_eq!(state.running, 0);
         // Every permit is back in the semaphore: none leaked.
         assert_eq!(semaphore.available_permits(), 2);

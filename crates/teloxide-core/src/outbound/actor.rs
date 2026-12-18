@@ -2290,12 +2290,12 @@ mod tests {
             let heavy = handle.acquire(request(3, OutboundPriority::NORMAL));
             tokio::pin!(heavy);
             assert!(futures::poll!(heavy.as_mut()).is_pending());
-            until_pending(&handle, 1).await;
+            until_pending(handle, 1).await;
 
             let light = handle.acquire(request(1, OutboundPriority::HIGHEST));
             tokio::pin!(light);
             assert!(futures::poll!(light.as_mut()).is_pending());
-            until_pending(&handle, 2).await;
+            until_pending(handle, 2).await;
 
             // The refund lets the heavy owner grant before the original expiry,
             // so its new debit must now delay the parked light request.

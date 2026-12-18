@@ -13,6 +13,9 @@ use serde_json::{Map, Value};
 use url::Url;
 
 mod nesting;
+
+// Integration candidate only: pending real Workerd evidence and release review.
+const CANDIDATE_MESSAGE_DEPTH: NonZeroUsize = NonZeroUsize::new(9).unwrap();
 pub(in crate::types) mod wire;
 pub use nesting::{MessageDepthError, RejectedMessageValue};
 
@@ -195,11 +198,8 @@ impl Message {
 
     /// Assemble a message after checking the number of typed nodes on each
     /// path. The proposed parts can be recovered if the check fails.
-    pub fn try_from_parts_with_limit(
-        parts: MessageParts,
-        limit: NonZeroUsize,
-    ) -> Result<Self, RejectedMessageValue<MessageParts>> {
-        if let Err(reason) = nesting::check_kind(&parts.kind, limit) {
+    pub fn try_from_parts(parts: MessageParts) -> Result<Self, RejectedMessageValue<MessageParts>> {
+        if let Err(reason) = nesting::check_kind(&parts.kind, CANDIDATE_MESSAGE_DEPTH) {
             return Err(RejectedMessageValue::new(reason, parts));
         }
         let MessageParts {
@@ -243,12 +243,11 @@ impl Message {
     /// Replace the typed content after checking the number of nodes on each
     /// path. Success returns the previous content; on failure this message
     /// remains unchanged and the proposed content can be recovered.
-    pub fn try_replace_kind_with_limit(
+    pub fn try_replace_kind(
         &mut self,
         kind: MessageKind,
-        limit: NonZeroUsize,
     ) -> Result<MessageKind, RejectedMessageValue<MessageKind>> {
-        if let Err(reason) = nesting::check_kind(&kind, limit) {
+        if let Err(reason) = nesting::check_kind(&kind, CANDIDATE_MESSAGE_DEPTH) {
             return Err(RejectedMessageValue::new(reason, kind));
         }
         Ok(std::mem::replace(&mut self.kind, kind))

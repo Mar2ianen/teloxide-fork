@@ -195,6 +195,9 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
         if let Err(field) = service_message_fixture::recursive_service_message_lifecycle() {
             return Response::error(format!("Fixture recursive service changed at {field}"), 500);
         }
+        if let Err(reason) = mixed_message_fixture::nine_message_candidate_lifecycle() {
+            return Response::error(reason, 500);
+        }
         if let Err(route) = mixed_message_fixture::message_update_entry_points() {
             return Response::error(format!("Fixture reply lifecycle changed at {route}"), 500);
         }

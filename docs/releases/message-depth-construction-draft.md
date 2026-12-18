@@ -1,7 +1,6 @@
 # Draft: constructing messages with a checked depth
 
-Prototype only. The explicit limit below is a caller-provided test parameter,
-not a release default. A common wire and construction limit is not yet selected.
+Prototype only. The candidate uses nine typed nodes for wire and construction. This is not a release decision; it matches ordinary native fixture coverage and requires real Workerd validation.
 
 Read `&message.kind` as `message.kind()`. Use `message.into_kind()` to consume
 only the kind, or `message.into_parts()` to keep all owned fields. Unrelated
@@ -19,8 +18,8 @@ Construction prototype:
 ```rust,ignore
 let mut parts = old.into_parts();
 parts.kind = proposed;
-let updated = Message::try_from_parts_with_limit(parts, limit)?;
-let previous = current.try_replace_kind_with_limit(next, limit)?;
+let updated = Message::try_from_parts(parts)?;
+let previous = current.try_replace_kind(next)?;
 ```
 
 The error returns its rejected input via `into_value()`; failed replacement

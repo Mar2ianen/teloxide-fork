@@ -156,3 +156,40 @@ pub fn message_update_entry_points() -> Result<(), &'static str> {
 
     Ok(())
 }
+
+/// Same nine ordinary message nodes exercised in native and Workerd.
+pub fn nine_message_candidate_lifecycle() -> Result<(), &'static str> {
+    use super::fixture_types::{Message, MessageKind};
+    use serde_json::json;
+    let chat = json!({"id":42,"type":"private","first_name":"F"});
+    let mut leaf = json!({"message_id":1,"date":1_700_000_000,"chat":chat,"text":"leaf"});
+    for id in 2..=9 {
+        leaf = json!({"message_id":id,"date":1_700_000_000,"chat":chat,"text":"reply","reply_to_message":leaf});
+    }
+    let message: Message = serde_json::from_value(leaf).map_err(|_| "decode nine")?;
+    let clone = message.clone();
+    drop(message);
+    let wire = serde_json::to_string(&clone).map_err(|_| "encode nine")?;
+    let decoded: Message = serde_json::from_str(&wire).map_err(|_| "round-trip nine")?;
+    if decoded != clone {
+        return Err("nine changed");
+    }
+
+    let mut parts = clone.clone().into_parts();
+    let MessageKind::Common(common) = &mut parts.kind else {
+        return Err("reply variant");
+    };
+    common.reply_to_message = Some(Box::new(decoded));
+    let mut current = clone.clone();
+    let Err(rejected) = current.try_replace_kind(parts.kind) else {
+        return Err("replacement accepted extra node");
+    };
+    if current != clone {
+        return Err("failed replacement changed message");
+    }
+    parts.kind = rejected.into_value();
+    if Message::try_from_parts(parts).is_ok() {
+        return Err("construction accepted extra node");
+    }
+    Ok(())
+}

@@ -14,7 +14,7 @@ use crate::types::{
 
 // Draft until the common production bound is approved. The configurable
 // limit exists only in unit tests; no caller can raise the eventual bound.
-const RELEASE_LIMIT: Option<NonZeroUsize> = None;
+const RELEASE_LIMIT: Option<NonZeroUsize> = Some(super::CANDIDATE_MESSAGE_DEPTH);
 
 thread_local! {
     static ACTIVE_DEPTH: Cell<usize> = const { Cell::new(0) };

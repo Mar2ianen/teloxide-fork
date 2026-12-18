@@ -170,3 +170,8 @@ fn message_update_envelope_matrix_preserves_a_reply_across_lifecycle() {
     mixed_message_fixture::message_update_entry_points()
         .unwrap_or_else(|route| panic!("Message reply lifecycle changed at {route}"));
 }
+
+#[test]
+fn nine_message_candidate_native_matches_workerd() {
+    mixed_message_fixture::nine_message_candidate_lifecycle().unwrap();
+}

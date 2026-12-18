@@ -109,7 +109,7 @@ where
     ///
     /// ## Note
     ///
-    /// `teloxide` normally (when using [`Dispatcher`] or [`repl`]s) sets this
+    /// `teloxide` normally (when using [`Dispatcher`] or a REPL) sets this
     /// automatically via [`hint_allowed_updates`], so you rarely need to use
     /// `allowed_updates` explicitly.
     ///
@@ -118,7 +118,6 @@ where
     /// An error does not tell us whether Telegram applied the setting.
     ///
     /// [`Dispatcher`]: crate::dispatching::Dispatcher
-    /// [`repl`]: fn@crate::repl
     /// [`hint_allowed_updates`]: crate::update_listeners::UpdateListener::hint_allowed_updates
     pub fn allowed_updates(self, allowed_updates: Vec<AllowedUpdate>) -> Self {
         Self { allowed_updates: Some(allowed_updates), ..self }

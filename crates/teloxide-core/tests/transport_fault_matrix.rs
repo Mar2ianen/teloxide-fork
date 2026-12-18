@@ -37,8 +37,8 @@
 //!   offset behavior on transport failure is covered by the scripted polling
 //!   tests; only its delay composition is measured by the teloxide-side test
 //!   named under D1 above.
-//! - Non-UTF8 bodies and 4xx empty/non-JSON proxy pages: NOT RUN (200
-//!   empty/non-JSON rows below only).
+//! - Empty and non-JSON proxy responses over HTTP 4xx/5xx are covered across
+//!   all three request routes; non-UTF8 bodies are not covered.
 //! - Multipart 2xx-success: NOT RUN. Multipart 5xx is RUN (500+error envelope
 //!   under the paused clock); error-class parity is below.
 //! - Cells arriving with PR #792 (32 MiB streaming cap, non-UTF8 ->
@@ -563,6 +563,44 @@ async fn fault_matrix_5xx_under_paused_clock() {
             GET_UPDATES_PATH,
             SEND_PHOTO_PATH,
         ],
+    );
+}
+
+/// A proxy response is not a Telegram API error or a RetryAfter hint.
+/// Exercise all public request shapes, preserving one request per call.
+#[tokio::test(flavor = "current_thread")]
+async fn proxy_error_bodies_remain_invalid_json_across_http_routes() {
+    tokio::time::pause();
+    let statuses = [400, 403, 429, 500, 502];
+    let bodies = ["", "<html><title>Proxy error</title></html>"];
+    let rows: Vec<_> =
+        statuses.into_iter().flat_map(|status| bodies.map(|body| (status, body))).collect();
+    let specs = rows
+        .iter()
+        .flat_map(|&(status, body)| (0..3).map(move |_| Spec::new(status, body)))
+        .collect();
+    let (url, seen) = start(specs);
+    let bot = bot_no_timeout(&url);
+    for &(status, body) in &rows {
+        let photo =
+            bot.send_photo(InputFile::file_id(FileId("fixture".to_owned()))).chat_id(ChatId(1));
+        if status >= 500 {
+            assert_5xx_single_delay(bot.get_me().send(), Class::InvalidJson).await;
+            assert_5xx_single_delay(photo.send(), Class::InvalidJson).await;
+            assert_5xx_single_delay(bot.get_updates().send(), Class::InvalidJson).await;
+        } else {
+            assert_eq!(classify(&bot.get_me().await), Class::InvalidJson, "JSON {status} {body:?}");
+            assert_eq!(classify(&photo.await), Class::InvalidJson, "multipart {status} {body:?}");
+            assert_eq!(
+                classify(&bot.get_updates().await),
+                Class::InvalidJson,
+                "getUpdates {status} {body:?}"
+            );
+        }
+    }
+    assert_request_paths(
+        &seen,
+        &[GET_ME_PATH, SEND_PHOTO_PATH, GET_UPDATES_PATH].repeat(rows.len()),
     );
 }
 

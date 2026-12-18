@@ -106,3 +106,96 @@ fn complete_venue_and_plain_location_keep_existing_public_wire() {
         }
     }
 }
+
+// Minimal valid variant fixtures from the typed decoder draft (#312).
+const MINIMAL_INLINE_WIRES: [&str; 20] = [
+    r#"{"type":"audio","id":"id","audio_file_id":"audio_file_id"}"#,
+    r#"{"type":"audio","id":"id","audio_url":"https://audio-url.test/","title":"title"}"#,
+    r#"{"type":"document","id":"id","title":"title","document_file_id":"document_file_id"}"#,
+    r#"{"type":"document","id":"id","title":"title","document_url":"https://document-url.test/","mime_type":"application/pdf"}"#,
+    r#"{"type":"gif","id":"id","gif_file_id":"gif_file_id"}"#,
+    r#"{"type":"gif","id":"id","gif_url":"https://gif-url.test/","thumbnail_url":"https://thumb-url.test/"}"#,
+    r#"{"type":"mpeg4_gif","id":"id","mpeg4_file_id":"mpeg4_file_id"}"#,
+    r#"{"type":"mpeg4_gif","id":"id","mpeg4_url":"https://mpeg4-url.test/","thumbnail_url":"https://thumb-url.test/"}"#,
+    r#"{"type":"photo","id":"id","photo_file_id":"photo_file_id"}"#,
+    r#"{"type":"photo","id":"id","photo_url":"https://photo-url.test/","thumbnail_url":"https://thumb-url.test/"}"#,
+    r#"{"type":"sticker","id":"id","sticker_file_id":"sticker_file_id"}"#,
+    r#"{"type":"video","id":"id","video_file_id":"video_file_id","title":"title"}"#,
+    r#"{"type":"video","id":"id","video_url":"https://video-url.test/","mime_type":"video/mp4","thumbnail_url":"https://thumb-url.test/","title":"title"}"#,
+    r#"{"type":"voice","id":"id","voice_file_id":"voice_file_id","title":"title"}"#,
+    r#"{"type":"voice","id":"id","voice_url":"https://voice-url.test/","title":"title"}"#,
+    r#"{"type":"article","id":"id","title":"title","input_message_content":{"message_text":"message_text"}}"#,
+    r#"{"type":"contact","id":"id","phone_number":"phone_number","first_name":"first_name"}"#,
+    r#"{"type":"game","id":"id","game_short_name":"game_short_name"}"#,
+    r#"{"type":"location","id":"id","latitude":1.0,"longitude":1.0,"title":"title"}"#,
+    r#"{"type":"venue","id":"id","latitude":1.0,"longitude":1.0,"title":"title","address":"address"}"#,
+];
+
+fn with_tag_order(value: &Value, type_first: bool) -> String {
+    let mut fields = value.as_object().unwrap().clone();
+    let tag = fields.remove("type").unwrap();
+    let encoded = serde_json::to_string(&fields).unwrap();
+    let body = &encoded[1..encoded.len() - 1];
+    if type_first {
+        format!(r#"{{"type":{tag},{body}}}"#)
+    } else {
+        format!(r#"{{{body},"type":{tag}}}"#)
+    }
+}
+
+#[test]
+fn all_inline_delegates_keep_the_same_venue_contract() {
+    // All nineteen data-bearing variants delegate to InputMessageContent.
+    // Cached/remote kinds add another untagged buffer before that delegate.
+    // Game is the only variant that doesn't have the field.
+    let mut carriers = 0;
+    for wire in MINIMAL_INLINE_WIRES {
+        let template: Value = serde_json::from_str(wire).unwrap();
+        let kind = template["type"].as_str().unwrap();
+        for marker in ["foursquare_id", "foursquare_type", "google_place_id", "google_place_type"] {
+            let venue = json!({
+                "latitude":1.25, "longitude":2.5, "title":"Library", "address":"Main Street",
+                (marker):"metadata"
+            });
+            let mut positive = template.clone();
+            positive["input_message_content"] = venue;
+            let first = with_tag_order(&positive, true);
+            let last = with_tag_order(&positive, false);
+            let expected: InlineQueryResult =
+                serde_json::from_str(&first).unwrap_or_else(|error| panic!("{first}: {error}"));
+            assert_eq!(
+                serde_json::from_str::<InlineQueryResult>(&last).unwrap(),
+                expected,
+                "{last}"
+            );
+            let encoded = serde_json::to_value(&expected).unwrap();
+            let ron = ron::to_string(&expected).unwrap();
+            assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), expected, "{ron}");
+            assert_eq!(from_cbor::<InlineQueryResult>(&encoded).unwrap(), expected, "{encoded}");
+            if kind == "game" {
+                assert!(matches!(expected, InlineQueryResult::Game(_)));
+                assert!(encoded.get("input_message_content").is_none());
+                continue;
+            }
+
+            assert_eq!(encoded["input_message_content"][marker], "metadata", "{first}");
+            assert_eq!(encoded["input_message_content"]["address"], "Main Street", "{first}");
+            // Drop only the required address, keeping the identifying metadata.
+            let mut incomplete = positive;
+            incomplete["input_message_content"].as_object_mut().unwrap().remove("address");
+            for type_first in [true, false] {
+                let wire = with_tag_order(&incomplete, type_first);
+                assert!(serde_json::from_str::<InlineQueryResult>(&wire).is_err(), "{wire}");
+            }
+            assert!(from_cbor::<InlineQueryResult>(&incomplete).is_err(), "{incomplete}");
+            let incomplete_ron = ron.replace(r#"address:"Main Street","#, "");
+            assert_ne!(incomplete_ron, ron);
+            assert!(
+                ron::from_str::<InlineQueryResult>(&incomplete_ron).is_err(),
+                "{incomplete_ron}"
+            );
+        }
+        carriers += usize::from(kind != "game");
+    }
+    assert_eq!(carriers, 19);
+}

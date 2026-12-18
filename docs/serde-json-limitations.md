@@ -48,6 +48,48 @@ shape: with `arbitrary_precision`, `serde_json` normalizes
 identifier. Decode from text (or construct a typed `UpdateId`) when the
 original representation matters.
 
+## Reading saved inline results from JSON
+
+`InlineQueryResult` is an outgoing Bot API type. The four methods that accept
+it do not return it, and neither webhook nor polling updates contain it.
+There is no Telorite transport decoder to switch for this type.
+
+If your application reads saved inline results and owns the original JSON
+bytes, select the variant in a first pass, then deserialize those same bytes
+into the concrete DTO. For the two affected outer coordinate variants:
+
+```rust
+use serde::Deserialize;
+use teloxide_core::types::InlineQueryResult;
+
+fn decode_saved_inline_result(bytes: &[u8]) -> serde_json::Result<InlineQueryResult> {
+    #[derive(Deserialize)]
+    struct Discriminator {
+        #[serde(rename = "type")]
+        kind: String,
+    }
+
+    match serde_json::from_slice::<Discriminator>(bytes)?.kind.as_str() {
+        "location" => serde_json::from_slice(bytes).map(InlineQueryResult::Location),
+        "venue" => serde_json::from_slice(bytes).map(InlineQueryResult::Venue),
+        _ => serde_json::from_slice(bytes),
+    }
+}
+```
+
+This recipe does not require the tag to appear first. It rejects duplicate
+tags, uses the concrete DTO's field validation, and leaves other variants on
+their existing decode path. Do not insert a `serde_json::Value` conversion:
+it cannot restore details of the original input. The recipe is JSON-only
+and does not change standard `Deserialize`, the Telegram wire format, RON,
+or CBOR. Telorite does not expose a second public decoder.
+
+If decoding a concrete DTO works but the same valid input fails through an
+internally tagged Serde enum, see [serde#1183](https://github.com/serde-rs/serde/issues/1183)
+and add new information there instead of filing a duplicate Telorite issue.
+If Telorite chooses the wrong variant, rejects valid Bot API input in a
+concrete DTO, or changes the wire format, report that to Telorite.
+
 ## Baseline comparison
 
 The full `teloxide-core` library tests were run on baseline

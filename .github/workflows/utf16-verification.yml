@@ -21,7 +21,7 @@ env:
 
 jobs:
   formal-and-executable-oracle:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 90
     env:
       TELOXIDE_UTF16_REGRESSION_DIR: ${{ github.workspace }}/crates/teloxide-core/target/test-tmp/utf16-differential-failures

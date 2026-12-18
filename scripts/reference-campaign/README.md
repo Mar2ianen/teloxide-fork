@@ -54,3 +54,6 @@ files, not binaries. The CI runner uses `--prefetch` to resolve the adapter
 lockfiles and preload the Cargo cache; compilation and comparisons then
 run offline. Existing pull-request gates are unchanged. This workflow does
 not publish, deploy, or contact the live Telegram Bot API.
+
+For independent offline runs over multiple days, see the
+[sealed local campaign runbook](MULTIDAY.md). It does not replace these jobs.

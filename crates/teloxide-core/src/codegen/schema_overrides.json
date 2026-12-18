@@ -3126,7 +3126,6 @@
    "sibling": "setGameScore",
    "tg_category": "Games",
    "tg_doc": "https://core.telegram.org/bots/api#setgamescore",
-   "validation": null,
    "validation": "crate::requests::validation::validate_set_game_score_inline"
   },
   "stopMessageLiveLocationInline": {

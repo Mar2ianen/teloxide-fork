@@ -3,6 +3,7 @@ import LeanRustGen.Model.teloxide_utf16_verification.Funs
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.cache_invalidation_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.chat_permissions_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_name_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_route_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatcher_worker_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_address_spec
@@ -281,3 +282,9 @@ def teloxide_utf16_verification.model_outbound_retire_window.impl : type_of% @ou
 def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @drafter_preview_address_spec.routeCode := @drafter_preview_address_spec.routeCode
 
 @[csimp] theorem teloxide_utf16_verification.model_drafter_preview_address.csimp : @drafter_preview_address_spec.routeCode = @teloxide_utf16_verification.model_drafter_preview_address.impl := rfl
+
+/-- `command_route_spec.step` runs the Rust function `crate::model_command_route_step`: `teloxide_utf16_verification.model_command_route_step.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_command_route_step(_,_,_)"]
+def teloxide_utf16_verification.model_command_route_step.impl : type_of% @command_route_spec.step := @command_route_spec.step
+
+@[csimp] theorem teloxide_utf16_verification.model_command_route_step.csimp : @command_route_spec.step = @teloxide_utf16_verification.model_command_route_step.impl := rfl

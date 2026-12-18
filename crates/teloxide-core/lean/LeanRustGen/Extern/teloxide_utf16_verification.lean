@@ -136,3 +136,6 @@ def teloxide_utf16_verification.model_outbound_retire_window.rs : type_of% @telo
 
 @[extern "rs:crate::model_drafter_preview_address(_,_,_,_)"]
 def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @teloxide_utf16_verification.model_drafter_preview_address := @teloxide_utf16_verification.model_drafter_preview_address
+
+@[extern "rs:crate::model_command_route_step(_,_,_)"]
+def teloxide_utf16_verification.model_command_route_step.rs : type_of% @teloxide_utf16_verification.model_command_route_step := @teloxide_utf16_verification.model_command_route_step

@@ -915,3 +915,58 @@ pub fn model_drafter_preview_address(
         PreviewAddress::Ephemeral => 2,
     }
 }
+
+#[path = "command_route_policy.rs"]
+mod command_route_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.CommandRoute"])]
+    pub mod command_route_spec;
+    r#"
+    open Aeneas Aeneas.Std
+    open Teloxide.CommandRoute
+
+    def step
+        (legacy : Option (Bool × (U64 × U64)))
+        (counted : Option (Option (U64 × U64)))
+        (hit : Option (U64 × U64)) : U8 × Option (U64 × U64) :=
+      let state := match legacy, counted with
+        | some (true, value), _ => Decision.legacy value
+        | some (false, err), _ => Decision.legacyError err
+        | none, none => Decision.unknown
+        | none, some (some value) => Decision.unique value
+        | none, some none => Decision.ambiguous
+      match advance state hit with
+      | .unknown => (0#u8, none)
+      | .unique value => (1#u8, some value)
+      | .ambiguous => (2#u8, none)
+      | .legacy value => (3#u8, some value)
+      | .legacyError err => (4#u8, some err)
+    "#
+}
+
+/// Opaque route and argument/error identities stay independently observable.
+#[lean_rust::model(refines = command_route_spec::step)]
+pub fn model_command_route_step(
+    legacy: Option<(bool, (u64, u64))>,
+    counted: Option<Option<(u64, u64)>>,
+    hit: Option<(u64, u64)>,
+) -> (u8, Option<(u64, u64)>) {
+    use command_route_policy::{command_route_step, CommandRoute};
+    let state = match legacy {
+        Some((true, value)) => CommandRoute::Legacy(value),
+        Some((false, err)) => CommandRoute::LegacyError(err),
+        None => match counted {
+            None => CommandRoute::Unknown,
+            Some(Some(value)) => CommandRoute::Unique(value),
+            Some(None) => CommandRoute::Ambiguous,
+        },
+    };
+    match command_route_step(state, hit) {
+        CommandRoute::Unknown => (0, None),
+        CommandRoute::Unique(value) => (1, Some(value)),
+        CommandRoute::Ambiguous => (2, None),
+        CommandRoute::Legacy(value) => (3, Some(value)),
+        CommandRoute::LegacyError(err) => (4, Some(err)),
+    }
+}

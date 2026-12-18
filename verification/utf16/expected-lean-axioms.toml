@@ -669,3 +669,35 @@ axioms = ["propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_drafter_preview_address.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.legacy_preserves_route_and_arguments"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.CommandRoute.legacy_error_never_falls_back"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.CommandRoute.unique_iff_one_viable"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.ambiguous_iff_at_least_two"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.ambiguity_ignores_declaration_order"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.CommandRoute.advance_select"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.CommandRoute.fold_refines_selection"
+axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_command_route_step.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

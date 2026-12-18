@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "command_route_policy.rs": (
+        "../../../crates/teloxide-macros/src/command_route_policy.rs",
+        "crates/teloxide-macros/src/command_route_policy.rs",
+    ),
     "drafter_preview_address_policy.rs": (
         "../../../crates/teloxide/src/drafter/preview_address_policy.rs",
         "crates/teloxide/src/drafter/preview_address_policy.rs",
@@ -156,6 +160,22 @@ def main() -> None:
             fail(f"{source_link} resolves to {resolved_link}, not canonical path {production}")
 
         print(f"PASS: {source_link.relative_to(root)} is the exact production-source symlink")
+
+    # This is an integration anchor, not a proof of proc-macro expansion.
+    # The kernel proof is over the linked Rust source. Its actual typed
+    # arguments/results are checked by the macro's integration tests.
+    macro = (root / "crates/teloxide-macros/src/bot_commands.rs").read_text()
+    if macro.count('include_str!("command_route_policy.rs")') != 1:
+        fail("command macro must emit the exact verified command_route_policy.rs source")
+    for clause in (
+        "command_route_step(#selected, ::std::option::Option::None)",
+        "\n                    #selected = command_route_step(",
+        "CommandRoute::Legacy((#command, #args, _)) => (#command, #args)",
+        "CommandRoute::LegacyError((#username, _, _)) => return #wrong_bot",
+    ):
+        if macro.count(clause) != 1:
+            fail(f"command-route production bridge must be reviewed: {clause!r}")
+    print("PASS: command macro emits the verified selector and retains its two legacy exits")
 
 
 if __name__ == "__main__":

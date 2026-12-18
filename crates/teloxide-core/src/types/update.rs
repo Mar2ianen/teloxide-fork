@@ -633,13 +633,18 @@ impl Update {
         Some(from)
     }
 
-    /// Returns all users that are "contained" in this `Update` structure.
+    /// Yields typed users from the supported sources for this update kind,
+    /// retaining duplicates.
     ///
-    /// This might be useful to track information about users.
+    /// Message-bearing updates use
+    /// [`Message::mentioned_users`](crate::types::Message::mentioned_users).
+    /// Callback queries, polls and chat-member updates use their own
+    /// traversal. Other supported updates yield typed users from direct
+    /// fields or from the reaction actor, poll voter or boost source.
+    /// Join requests also yield the invite-link creator when present.
     ///
-    /// Note that this function may return quite a few users as it scans
-    /// replies, pinned messages, message entities, "via bot" fields and more.
-    /// Also note that this function can return duplicate users.
+    /// This does not recursively scan every payload: chat actors, bare IDs,
+    /// and opaque errors or quarantined updates do not yield users.
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
         use either::Either::{Left as L, Right as R};
         use std::iter::once;

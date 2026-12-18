@@ -63,3 +63,96 @@ pub fn callback_message_lifecycle(update: &Update) -> bool {
     drop(decoded);
     preserved
 }
+
+/// Covers each update envelope whose payload is a Message. Use a single reply
+/// and verify the actual variant, not just the presence of a nested JSON field.
+pub fn message_update_entry_points() -> Result<(), &'static str> {
+    use serde_json::{json, Value};
+
+    fn matches_fixture(update: &Update, route: &str, chat_id: i64) -> bool {
+        let message = match (&update.kind, route) {
+            (UpdateKind::Message(m), "message")
+            | (UpdateKind::EditedMessage(m), "edited_message")
+            | (UpdateKind::ChannelPost(m), "channel_post")
+            | (UpdateKind::EditedChannelPost(m), "edited_channel_post")
+            | (UpdateKind::GuestMessage(m), "guest_message")
+            | (UpdateKind::BusinessMessage(m), "business_message")
+            | (UpdateKind::EditedBusinessMessage(m), "edited_business_message") => m,
+            _ => return false,
+        };
+        let Some(reply) = message.reply_to_message() else { return false };
+        update.id.0 == 23
+            && message.id.0 == 93
+            && message.chat.id.0 == chat_id
+            && message.text() == Some("outer 🧪")
+            && reply.id.0 == 92
+            && reply.chat.id.0 == chat_id
+            && reply.text() == Some("quoted 🌱")
+            && reply.reply_to_message().is_none()
+    }
+
+    for (route, channel, edited) in [
+        ("message", false, false),
+        ("edited_message", false, true),
+        ("channel_post", true, false),
+        ("edited_channel_post", true, true),
+        ("guest_message", false, false),
+        ("business_message", false, false),
+        ("edited_business_message", false, true),
+    ] {
+        let (chat, chat_id) = if channel {
+            (
+                json!({"id": -1_000_000_000_042i64, "type":"channel", "title":"Lab"}),
+                -1_000_000_000_042,
+            )
+        } else {
+            (json!({"id":42, "type":"private", "first_name":"F"}), 42)
+        };
+        let mut message = json!({
+            "message_id":93, "date":1_700_000_000, "chat":chat,
+            "text":"outer 🧪",
+            "reply_to_message":{
+                "message_id":92, "date":1_699_999_999, "chat":chat,
+                "text":"quoted 🌱"
+            }
+        });
+        if edited {
+            message["edit_date"] = json!(1_700_000_001);
+        }
+        if route == "guest_message" {
+            message["guest_query_id"] = json!("fixture-guest");
+        }
+        if matches!(route, "business_message" | "edited_business_message") {
+            message["business_connection_id"] = json!("fixture-business");
+        }
+        let mut value = json!({"update_id":23});
+        value[route] = message;
+        let wire = serde_json::to_string(&value).map_err(|_| route)?;
+
+        for original in [
+            serde_json::from_str::<Update>(&wire).map_err(|_| route)?,
+            serde_json::from_value::<Update>(value).map_err(|_| route)?,
+        ] {
+            if !matches_fixture(&original, route, chat_id) {
+                return Err(route);
+            }
+            let cloned = original.clone();
+            drop(original);
+
+            let wire = serde_json::to_string(&cloned).map_err(|_| route)?;
+            let value: Value = serde_json::to_value(&cloned).map_err(|_| route)?;
+            for decoded in [
+                serde_json::from_str::<Update>(&wire).map_err(|_| route)?,
+                serde_json::from_value::<Update>(value).map_err(|_| route)?,
+            ] {
+                if decoded != cloned || !matches_fixture(&decoded, route, chat_id) {
+                    return Err(route);
+                }
+                drop(decoded);
+            }
+            drop(cloned);
+        }
+    }
+
+    Ok(())
+}

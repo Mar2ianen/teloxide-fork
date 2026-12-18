@@ -186,6 +186,9 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
         if let Err(message) = quote_line_feed_fixture::quote_line_feed_routes() {
             return Response::error(message, 500);
         }
+        if let Err(route) = mixed_message_fixture::message_update_entry_points() {
+            return Response::error(format!("Fixture reply lifecycle changed at {route}"), 500);
+        }
     }
     let mut body = Vec::new();
     let mut stream = req.stream()?;

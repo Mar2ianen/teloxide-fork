@@ -10,6 +10,24 @@ For the approved 0.21 contracts not yet integrated, see the
 [machine-readable breaking-change ledger](docs/releases/0.21-breaking-changes.json).
 An approval is not evidence that the implementation is merged or verified.
 
+### Message nesting and size
+
+No migration is required: the public `Message` types and fields are unchanged,
+and 0.21 introduces no common numeric nesting limit.
+[#895](https://github.com/Telorite/telorite/pull/895) is not yet merged. Its
+`Clone` walks typed child messages (such as replies and pinned messages)
+iteratively. Serde encoding and decoding, and destruction (`Drop`), still
+recurse through nested messages; existing format limits and platform behavior
+apply. Workerd is additional coverage, not a different public contract.
+
+For scale, `size_of::<Message>()` was **9,816 bytes** at
+[`43a46a06`](https://github.com/Telorite/telorite/commit/43a46a06b20b2b70db1a1d21142fface2b3d0117),
+with rustc 1.100.1, target `x86_64-unknown-linux-gnu`, a release build
+(`opt-level=3`, no LTO, 16 codegen units), and default features disabled for
+`telorite-core`. This is the inline size of one value in that build. It
+excludes heap allocations for fields such as strings and boxed child messages,
+and is neither the memory cost of an update nor a memory limit.
+
 ### teloxide — pinned dptree fork
 
 Teloxide's dispatcher uses the exact Git revision of dptree

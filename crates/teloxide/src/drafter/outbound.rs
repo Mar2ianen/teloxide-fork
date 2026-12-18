@@ -442,10 +442,8 @@ mod tests {
     async fn enclosed_request_keeps_its_earlier_request_timeout() {
         let limiter = DrafterOutboundLimiter::new(queue());
         let key = DrafterRateLimitKey { chat_id: ChatId(1) };
-        let initial = limiter
-            .acquire(key, DrafterPriority::Final, DrafterRequestClass::Send)
-            .await
-            .unwrap();
+        let initial =
+            limiter.acquire(key, DrafterPriority::Final, DrafterRequestClass::Send).await.unwrap();
         let now = tokio::time::Instant::now();
         let operation_deadline =
             super::super::machine::checked_timer_deadline(now, Duration::from_secs(1)).unwrap();

@@ -458,42 +458,56 @@ async fn cancel_after_business_request<B>(
     }
 }
 
+async fn cancelled_business_final_case<B>(
+    build: impl FnOnce(Bot, TelegramSendOptions) -> B,
+    payload: B::Final,
+    commit: bool,
+    final_method: &str,
+) where
+    B: DrafterBackend<Preview = String, Error: std::fmt::Debug>,
+{
+    let (bot, journal, reached, disconnected) = Journal::launch_with_pending_final();
+    let options = TelegramSendOptions::default()
+        .business_connection_id(BusinessConnectionId(BUSINESS_FIXTURE.to_owned()));
+    cancel_after_business_request(build(bot, options), payload, commit, reached, disconnected)
+        .await;
+    let calls = journal.finish();
+    assert_eq!(
+        calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(),
+        ["SendMessage", final_method]
+    );
+    assert!(has_business_field(&calls[0], None));
+    assert!(has_business_field(&calls[1], Some(BUSINESS_FIXTURE)));
+}
+
+fn text_status(bot: Bot, options: TelegramSendOptions) -> StatusThenTextBackend<Bot> {
+    StatusThenTextBackend::new(bot, ChatId(1)).final_send_options(options)
+}
+
+fn rich_status(bot: Bot, options: TelegramSendOptions) -> StatusThenRichBackend<Bot> {
+    StatusThenRichBackend::new(bot, ChatId(1)).final_send_options(options)
+}
+
 #[tokio::test]
-async fn cancelled_business_final_never_sends_cleanup_or_retries() {
-    for rich_final in [false, true] {
-        for commit in [false, true] {
-            let (bot, journal, reached, disconnected) = Journal::launch_with_pending_final();
-            let options = TelegramSendOptions::default()
-                .business_connection_id(BusinessConnectionId(BUSINESS_FIXTURE.to_owned()));
-            if rich_final {
-                cancel_after_business_request(
-                    StatusThenRichBackend::new(bot, ChatId(1)).final_send_options(options),
-                    rich("business final"),
-                    commit,
-                    reached,
-                    disconnected,
-                )
-                .await;
-            } else {
-                cancel_after_business_request(
-                    StatusThenTextBackend::new(bot, ChatId(1)).final_send_options(options),
-                    text("business final"),
-                    commit,
-                    reached,
-                    disconnected,
-                )
-                .await;
-            }
-            let calls = journal.finish();
-            let final_method = if rich_final { "SendRichMessage" } else { "SendMessage" };
-            assert_eq!(
-                calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(),
-                ["SendMessage", final_method]
-            );
-            assert!(has_business_field(&calls[0], None));
-            assert!(has_business_field(&calls[1], Some(BUSINESS_FIXTURE)));
-        }
-    }
+async fn cancelled_business_text_finish() {
+    cancelled_business_final_case(text_status, text("business final"), false, "SendMessage").await;
+}
+
+#[tokio::test]
+async fn cancelled_business_text_commit() {
+    cancelled_business_final_case(text_status, text("business final"), true, "SendMessage").await;
+}
+
+#[tokio::test]
+async fn cancelled_business_rich_finish() {
+    cancelled_business_final_case(rich_status, rich("business final"), false, "SendRichMessage")
+        .await;
+}
+
+#[tokio::test]
+async fn cancelled_business_rich_commit() {
+    cancelled_business_final_case(rich_status, rich("business final"), true, "SendRichMessage")
+        .await;
 }
 
 async fn abort_preview<B: DrafterBackend<Error: std::fmt::Debug>>(

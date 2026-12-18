@@ -81,7 +81,7 @@ jobs:
         include:
           - job: Tier 2 macOS native
             step: Run macOS ordinary lifecycle
-            runner: macos-15
+            runner: macos-26
             host: aarch64-apple-darwin
             runner_arch: ARM64
           - job: Tier 2 Windows native

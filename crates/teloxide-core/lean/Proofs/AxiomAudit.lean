@@ -1,4 +1,4 @@
-import Spec.CommandRoute
+import Proofs.CommandRoute
 import Lean
 import Proofs.Utf16
 import Proofs.MessagePolicy
@@ -45,7 +45,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.DispatcherWorker, `Proofs.DispatcherWorker,
     `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
     `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
-    `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress]
+    `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress,
+    `Spec.CommandRoute, `Proofs.CommandRoute]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -264,3 +265,4 @@ run_cmd do
 #print axioms Teloxide.CommandRoute.ambiguity_ignores_declaration_order
 #print axioms Teloxide.CommandRoute.advance_select
 #print axioms Teloxide.CommandRoute.fold_refines_selection
+#print axioms teloxide_utf16_verification.model_command_route_step.proof.refines

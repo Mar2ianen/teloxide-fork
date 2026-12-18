@@ -1,4 +1,5 @@
 import Std
+import Spec.AxiomAudit
 
 /-! Policy over previously recognized legacy results and viable literal
 candidates. Route IDs and argument/error payloads are abstract; no string,
@@ -30,18 +31,22 @@ def advance (state : Decision α) (hit : Option α) : Decision α :=
   | .legacy value => select (some (.ok value)) hit.toList
   | .legacyError err => select (some (.error err)) hit.toList
 
+@[utf16_audit]
 theorem legacy_preserves_route_and_arguments (route args : Nat) (candidates : List (Nat × Nat)) :
     select (some (.ok (route, args))) candidates = .legacy (route, args) := rfl
 
+@[utf16_audit]
 theorem legacy_error_never_falls_back (err : α) (candidates : List α) :
     select (some (.error err)) candidates = .legacyError err := rfl
 
+@[utf16_audit]
 theorem unique_iff_one_viable (xs : List α) (value : α) :
     select none xs = .unique value ↔ xs = [value] := by
   cases xs with
   | nil => simp [select]
   | cons x tail => cases tail <;> simp [select]
 
+@[utf16_audit]
 theorem ambiguous_iff_at_least_two (xs : List α) :
     select none xs = .ambiguous ↔ 2 ≤ xs.length := by
   cases xs with
@@ -51,10 +56,12 @@ theorem ambiguous_iff_at_least_two (xs : List α) :
     | nil => simp [select]
     | cons y rest => simp [select] <;> omega
 
+@[utf16_audit]
 theorem ambiguity_ignores_declaration_order (xs ys : List α) (same : xs.Perm ys) :
     select none xs = .ambiguous ↔ select none ys = .ambiguous := by
   rw [ambiguous_iff_at_least_two, ambiguous_iff_at_least_two, same.length_eq]
 
+@[utf16_audit]
 theorem advance_select (legacy : Option (Except α α)) (xs : List α) (hit : Option α) :
     advance (select legacy xs) hit = select legacy (xs ++ hit.toList) := by
   cases legacy with
@@ -64,6 +71,7 @@ theorem advance_select (legacy : Option (Except α α)) (xs : List α) (hit : Op
     | nil => rfl
     | cons x tail => cases tail <;> rfl
 
+@[utf16_audit]
 theorem fold_refines_selection (legacy : Option (Except α α)) (xs : List α)
     (events : List (Option α)) :
     events.foldl advance (select legacy xs) = select legacy (xs ++ events.filterMap id) := by

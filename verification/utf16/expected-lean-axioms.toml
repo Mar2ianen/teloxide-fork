@@ -697,3 +697,7 @@ axioms = []
 [[theorem]]
 name = "Teloxide.CommandRoute.fold_refines_selection"
 axioms = ["propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_command_route_step.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

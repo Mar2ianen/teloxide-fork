@@ -194,3 +194,88 @@ fn derived_header_keeps_literal_separator_remainder_and_error_precedence() {
         AtSeparator::Go("other@tail".to_owned()),
     );
 }
+
+#[cfg(feature = "macros")]
+#[test]
+fn overlapping_prefixes_accept_unique_literal_routes_and_preserve_arguments() {
+    use telorite::utils::command::{BotCommands, ParseError};
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(prefix = "бот ", rename_rule = "lowercase")]
+    enum Whitespace {
+        #[command(alias = "advance")]
+        Go(String),
+        #[command(prefix = "🦀 ")]
+        Halt,
+    }
+
+    assert_eq!(
+        parse_command_with_prefix("бот ", "бот go аргумент", ""),
+        Some(("go", vec!["аргумент"])),
+    );
+    for (input, rest) in [
+        ("бот go", ""),
+        ("бот go аргумент", "аргумент"),
+        ("бот advance@MyBot  two words ", " two words "),
+    ] {
+        assert_eq!(Whitespace::parse(input, "mybot").unwrap(), Whitespace::Go(rest.to_owned()));
+    }
+    assert_eq!(Whitespace::parse("🦀 halt", "").unwrap(), Whitespace::Halt);
+    for (input, suffix) in [
+        ("бот go@ arg", ""),
+        ("бот go@else arg", "else"),
+        ("бот go@mybot@extra arg", "mybot@extra"),
+    ] {
+        assert!(matches!(
+            Whitespace::parse(input, "mybot"),
+            Err(ParseError::WrongBotName(name)) if name == suffix
+        ));
+    }
+    assert!(matches!(
+        Whitespace::parse("бот gone arg", ""),
+        Err(ParseError::UnknownCommand(name)) if name == "бот"
+    ));
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(prefix = "cmd::", rename_rule = "lowercase", command_separator = "::")]
+    enum LiteralSeparator {
+        Go(String),
+        #[command(prefix = ":", rename = ":halt")]
+        Halt(String),
+    }
+
+    for (input, expected) in [
+        ("cmd::go::body::tail", LiteralSeparator::Go("body::tail".to_owned())),
+        ("::halt@MYBOT::🦀", LiteralSeparator::Halt("🦀".to_owned())),
+    ] {
+        assert_eq!(LiteralSeparator::parse(input, "mybot").unwrap(), expected);
+    }
+}
+
+#[cfg(feature = "macros")]
+#[test]
+fn overlap_neither_overrides_a_legacy_route_nor_breaks_ambiguity_by_order() {
+    use telorite::utils::command::{BotCommands, ParseError};
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(prefix = "", rename_rule = "lowercase")]
+    enum Legacy {
+        Go(u16),
+        #[command(prefix = "go ")]
+        Special,
+        #[command(prefix = "new ")]
+        Route(String),
+        #[command(prefix = "new route ")]
+        Longer,
+    }
+
+    assert_eq!(Legacy::parse("go 1", "").unwrap(), Legacy::Go(1));
+    // A recognized legacy route keeps its argument error; a failed argument
+    // parser is never an invitation to dispatch a different command.
+    assert!(matches!(Legacy::parse("go special", ""), Err(ParseError::IncorrectFormat(_))));
+    assert_eq!(Legacy::parse("new route body", "").unwrap(), Legacy::Route("body".to_owned()),);
+    assert!(matches!(
+        Legacy::parse("new route longer", ""),
+        Err(ParseError::UnknownCommand(name)) if name == "new"
+    ));
+}

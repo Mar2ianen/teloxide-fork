@@ -28,6 +28,17 @@ inductive cache_policy.MutationDisposition where
 | NotApplied : cache_policy.MutationDisposition
 | Indeterminate : cache_policy.MutationDisposition
 
+/-- [teloxide_utf16_verification::command_route_policy::CommandRoute]
+    Source: 'src/command_route_policy.rs', lines 5:0-11:1
+    Visibility: public -/
+@[discriminant isize]
+inductive command_route_policy.CommandRoute (T : Type _) where
+| Unknown : command_route_policy.CommandRoute T
+| Unique : T → command_route_policy.CommandRoute T
+| Ambiguous : command_route_policy.CommandRoute T
+| Legacy : T → command_route_policy.CommandRoute T
+| LegacyError : T → command_route_policy.CommandRoute T
+
 /-- [teloxide_utf16_verification::dispatcher_worker_owner::WorkerEnd]
     Source: 'src/dispatcher_worker_owner.rs', lines 6:0-9:1 -/
 @[discriminant isize]

@@ -834,3 +834,22 @@ hash = "sha256:e5113465c78009996c653d6a13370f7ab7616c9503aac256dfde3eafaf943566"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/DrafterPreviewAddress.lean:9"
+
+[[model]]
+rust = "crate::model_command_route_step"
+lean = "teloxide_utf16_verification.model_command_route_step"
+items = [
+  { rust = "crate::command_route_policy::CommandRoute", hash = "sha256:ab7b2b83564d11af21405c1d5dd97ceb35e2f5987246cc8a0b4d84f2cca73790" },
+  { rust = "crate::command_route_policy::command_route_step", hash = "sha256:65406cc00771a99dca85f1384cbafb3ba3e5f385145fcc107c9f0311667ab627" },
+  { rust = "crate::model_command_route_step", hash = "sha256:5f85cf725021221d37b65ef848b7e208d60ca7fa4fb24f010ae8531826c02175" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "command_route_spec.step"
+spec_block = "crate::command_route_spec"
+spec_hash = "sha256:3b14785b52727609b1c91e04389ea92f253c89b972159e1f85a4832376ed1a2a"
+hash = "sha256:475acea94afa23dfa060063140ddb409bb81a415a09927d0e2b6f22705b5b812"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/CommandRoute.lean:9"

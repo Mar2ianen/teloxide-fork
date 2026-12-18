@@ -88,6 +88,28 @@ def command_name.registration_name
   (_prefix : Str) («name» : String) : Result String := do
   ok «name»
 
+/-- [teloxide_utf16_verification::command_route_policy::command_route_step]:
+    Source: 'src/command_route_policy.rs', lines 13:0-22:1
+    Visibility: public -/
+def command_route_policy.command_route_step
+  {T : Type _} (state : command_route_policy.CommandRoute T)
+  (matched : Option T) :
+  Result (command_route_policy.CommandRoute T)
+  := do
+  match state with
+  | command_route_policy.CommandRoute.Unknown =>
+    match matched with
+    | none => ok command_route_policy.CommandRoute.Unknown
+    | some route => ok (command_route_policy.CommandRoute.Unique route)
+  | command_route_policy.CommandRoute.Unique _ =>
+    match matched with
+    | none => ok state
+    | some _ => ok command_route_policy.CommandRoute.Ambiguous
+  | command_route_policy.CommandRoute.Ambiguous =>
+    ok command_route_policy.CommandRoute.Ambiguous
+  | command_route_policy.CommandRoute.Legacy _ => ok state
+  | command_route_policy.CommandRoute.LegacyError _ => ok state
+
 /-- [teloxide_utf16_verification::custom_emoji_policy::CUSTOM_EMOJI_OPEN_BYTES]
     Source: 'src/custom_emoji_policy.rs', lines 2:0-2:59 -/
 @[global_simps, irreducible]
@@ -1834,5 +1856,36 @@ def model_drafter_preview_address
   | drafter_preview_address_policy.PreviewAddress.Ordinary => ok 0#u8
   | drafter_preview_address_policy.PreviewAddress.Business => ok 1#u8
   | drafter_preview_address_policy.PreviewAddress.Ephemeral => ok 2#u8
+
+/-- [teloxide_utf16_verification::model_command_route_step]:
+    Source: 'src/lib.rs', lines 950:0-972:1
+    Visibility: public -/
+def model_command_route_step
+  (legacy : Option (Bool × (Std.U64 × Std.U64)))
+  (counted : Option (Option (Std.U64 × Std.U64)))
+  (hit : Option (Std.U64 × Std.U64)) :
+  Result (Std.U8 × (Option (Std.U64 × Std.U64)))
+  := do
+  let state ←
+    match legacy with
+    | none =>
+      match counted with
+      | none => ok command_route_policy.CommandRoute.Unknown
+      | some o =>
+        match o with
+        | none => ok command_route_policy.CommandRoute.Ambiguous
+        | some value => ok (command_route_policy.CommandRoute.Unique value)
+    | some p =>
+      let (b, value) := p
+      if b
+      then ok (command_route_policy.CommandRoute.Legacy value)
+      else ok (command_route_policy.CommandRoute.LegacyError value)
+  let cr ← command_route_policy.command_route_step state hit
+  match cr with
+  | command_route_policy.CommandRoute.Unknown => ok (0#u8, none)
+  | command_route_policy.CommandRoute.Unique value => ok (1#u8, some value)
+  | command_route_policy.CommandRoute.Ambiguous => ok (2#u8, none)
+  | command_route_policy.CommandRoute.Legacy value => ok (3#u8, some value)
+  | command_route_policy.CommandRoute.LegacyError err => ok (4#u8, some err)
 
 end teloxide_utf16_verification

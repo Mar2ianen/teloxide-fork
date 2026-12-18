@@ -281,11 +281,11 @@ async fn flush_distinguishes_accepted_revision_from_a_subsequent_unsent_revision
     assert!(matches!(drafter.flush().await, Err(DraftFlushError::PreviewDisabled)));
     assert!(matches!(
         drafter.commit_segment(text("snapshot B")).await,
-        Err(DraftCommitError::AcceptedWithoutId { .. })
+        Err(DraftCommitError::AcceptedWithoutId)
     ));
     assert!(matches!(
         drafter.finish(text("snapshot B")).await,
-        Err(DraftFinishError::AcceptedWithoutId { .. })
+        Err(DraftFinishError::AcceptedWithoutId)
     ));
     let calls = journal.finish();
     assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["SendMessage"]);

@@ -45,7 +45,58 @@ pub trait MultipartPayload: Payload {
     }
 }
 
+pub(crate) fn prepare_occurrences<'a, T: Clone>(
+    value: &'a T,
+    scan: impl FnOnce(&'a T, &mut dyn FnMut(&'a InputFile)) -> bool,
+    bind: impl FnOnce(&mut T, &mut dyn FnMut(&mut InputFile)),
+) -> Option<T> {
+    // Includes every legal media group (10 × 3), paid-media group, and
+    // initial sticker list (50). Larger supported payloads still use a
+    // checked typed snapshot.
+    let mut seen = [""; 50];
+    let mut len = 0;
+    let mut needs_snapshot = false;
+    let supported = scan(value, &mut |file| {
+        if !file.needs_attach() || needs_snapshot {
+            return;
+        }
+        let id = file.id();
+        if len == seen.len() || seen[..len].contains(&id) {
+            needs_snapshot = true;
+        } else {
+            seen[len] = id;
+            len += 1;
+        }
+    });
+    if !supported || !needs_snapshot {
+        return None;
+    }
+    let mut snapshot = value.clone();
+    let mut ordinal = 0;
+    bind(&mut snapshot, &mut |file| {
+        if file.needs_attach() {
+            file.bind_multipart_occurrence(ordinal);
+            ordinal += 1;
+        }
+    });
+    Some(snapshot)
+}
+
+macro_rules! prepare_typed_fields {
+    ($field:ident) => {
+        fn prepare_multipart(&self) -> Option<Self> {
+            prepare_occurrences(
+                self,
+                |value, visit| value.$field.visit_file_refs(visit),
+                |value, visit| value.$field.visit_files_mut(visit),
+            )
+        }
+    };
+}
+
 impl MultipartPayload for payloads::SendPaidMedia {
+    prepare_typed_fields!(media);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media.iter().flat_map(InputPaidMedia::files).for_each(|f| f.copy_into(false, into))
     }
@@ -70,36 +121,7 @@ impl MultipartPayload for payloads::SendPaidMedia {
 }
 
 impl MultipartPayload for payloads::SendMediaGroup {
-    fn prepare_multipart(&self) -> Option<Self> {
-        // The API permits ten items with at most three file fields each.
-        // Look up the actual names before serializing; the usual case needs
-        // neither a payload clone nor a heap collection. Even a caller-built
-        // album outside that limit remains mappable via the planned path.
-        let mut seen = [""; 30];
-        for (index, file) in self
-            .media
-            .iter()
-            .flat_map(InputMediaGroupItem::files)
-            .filter(|file| file.needs_attach())
-            .enumerate()
-        {
-            if index == seen.len() || seen[..index].contains(&file.id()) {
-                let mut prepared = self.clone();
-                for (ordinal, file) in prepared
-                    .media
-                    .iter_mut()
-                    .flat_map(InputMediaGroupItem::files_mut)
-                    .filter(|file| file.needs_attach())
-                    .enumerate()
-                {
-                    file.bind_album_occurrence(ordinal);
-                }
-                return Some(prepared);
-            }
-            seen[index] = file.id();
-        }
-        None
-    }
+    prepare_typed_fields!(media);
 
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media
@@ -128,6 +150,8 @@ impl MultipartPayload for payloads::SendMediaGroup {
 }
 
 impl MultipartPayload for payloads::EditMessageMedia {
+    prepare_typed_fields!(media);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media.files().for_each(|f| f.copy_into(false, into))
     }
@@ -146,6 +170,8 @@ impl MultipartPayload for payloads::EditMessageMedia {
 }
 
 impl MultipartPayload for payloads::EditMessageMediaInline {
+    prepare_typed_fields!(media);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media.files().for_each(|f| f.copy_into(false, into))
     }
@@ -164,6 +190,8 @@ impl MultipartPayload for payloads::EditMessageMediaInline {
 }
 
 impl MultipartPayload for payloads::CreateNewStickerSet {
+    prepare_typed_fields!(stickers);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.stickers
             .iter()

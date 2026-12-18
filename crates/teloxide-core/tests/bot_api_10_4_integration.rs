@@ -995,10 +995,15 @@ async fn ephemeral_text_json_rejects_local_uploads_and_preserves_remote_referenc
 #[path = "support/multipart.rs"]
 mod raw_multipart;
 
-fn captured_album_parts(request: &[u8]) -> Vec<(String, String, Vec<u8>)> {
+fn captured_multipart_parts(request: &[u8], method: &str) -> Vec<(String, String, Vec<u8>)> {
     let end = request.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap();
     let headers = std::str::from_utf8(&request[..end]).unwrap();
-    assert!(headers.lines().next().unwrap().to_ascii_lowercase().contains("/sendmediagroup "));
+    assert!(headers
+        .lines()
+        .next()
+        .unwrap()
+        .to_ascii_lowercase()
+        .contains(&format!("/{} ", method.to_ascii_lowercase())));
     let boundary = headers
         .lines()
         .find_map(|line| {
@@ -1083,7 +1088,7 @@ async fn album_occurrences_round_trip_through_both_public_constructors_and_send_
                     borrowed,
                 )
                 .await;
-                let parts = captured_album_parts(&wire);
+                let parts = captured_multipart_parts(&wire, "SendMediaGroup");
                 let media: Value = serde_json::from_slice(
                     &parts.iter().find(|(key, _, _)| key == "media").unwrap().2,
                 )
@@ -1152,7 +1157,7 @@ async fn custom_multipart_payload_uses_the_default_without_a_new_trait_method() 
             borrowed,
         )
         .await;
-        let parts = captured_album_parts(&wire);
+        let parts = captured_multipart_parts(&wire, "SendMediaGroup");
         let media: Value =
             serde_json::from_slice(&parts.iter().find(|(key, _, _)| key == "media").unwrap().2)
                 .unwrap();
@@ -1165,4 +1170,153 @@ async fn custom_multipart_payload_uses_the_default_without_a_new_trait_method() 
         files.sort_unstable();
         assert_eq!(files, ["first", "second"]);
     }
+}
+
+#[tokio::test]
+async fn common_multipart_carriers_rebind_every_typed_file_slot() {
+    use std::collections::BTreeSet;
+
+    use teloxide_core::requests::{MultipartPayload, MultipartRequest};
+
+    async fn check<P>(
+        build: impl Fn(Bot) -> MultipartRequest<P>,
+        slots: &[(&str, Option<&str>, &str)],
+    ) where
+        P: Clone + MultipartPayload + serde::Serialize + 'static,
+        P::Output: serde::de::DeserializeOwned,
+    {
+        for manual in [false, true] {
+            for borrowed in [false, true] {
+                let wire = capture_inner(
+                    |bot| {
+                        let request = build(bot.clone());
+                        if manual {
+                            MultipartRequest::new(bot, request.payload_ref().clone())
+                        } else {
+                            request
+                        }
+                    },
+                    borrowed,
+                )
+                .await;
+                let parts = captured_multipart_parts(&wire, P::NAME);
+                let mut ids = BTreeSet::new();
+                for &(part, pointer, filename) in slots {
+                    let bytes = &parts.iter().find(|(name, _, _)| name == part).unwrap().2;
+                    let reference = match pointer {
+                        Some(pointer) => serde_json::from_slice::<Value>(bytes)
+                            .unwrap()
+                            .pointer(pointer)
+                            .unwrap()
+                            .as_str()
+                            .unwrap()
+                            .to_owned(),
+                        None => std::str::from_utf8(bytes).unwrap().to_owned(),
+                    };
+                    let id = reference.strip_prefix("attach://").unwrap();
+                    assert!(ids.insert(id.to_owned()), "{}: duplicate reference", P::NAME);
+                    let mut matching = parts.iter().filter(|(name, _, _)| name == id);
+                    let (_, actual_name, bytes) = matching.next().unwrap();
+                    assert_eq!(actual_name, filename);
+                    assert_eq!(bytes, b"multipart fixture");
+                    assert!(matching.next().is_none(), "{}: duplicate MIME part", P::NAME);
+                }
+                assert_eq!(
+                    parts.iter().filter(|(_, filename, _)| !filename.is_empty()).count(),
+                    slots.len(),
+                    "{}: no extra upload parts",
+                    P::NAME
+                );
+            }
+        }
+    }
+
+    let source = InputFile::memory(&b"multipart fixture"[..]);
+    let _ = serde_json::to_value(&source).unwrap();
+    let file = |name| source.clone().file_name(name);
+    let primary = |field| [(field, None, "main"), ("thumbnail", None, "thumb")];
+
+    check(
+        |bot| bot.send_animation(ChatId(7), file("main")).thumbnail(file("thumb")),
+        &primary("animation"),
+    )
+    .await;
+    check(
+        |bot| bot.send_audio(ChatId(7), file("main")).thumbnail(file("thumb")),
+        &primary("audio"),
+    )
+    .await;
+    check(
+        |bot| bot.send_document(ChatId(7), file("main")).thumbnail(file("thumb")),
+        &primary("document"),
+    )
+    .await;
+    check(
+        |bot| bot.send_video_note(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
+        &primary("video_note"),
+    )
+    .await;
+    check(
+        |bot| bot.send_video(ChatId(7), file("main")).thumbnail(file("thumb")).cover(file("cover")),
+        &[("video", None, "main"), ("thumbnail", None, "thumb"), ("cover", None, "cover")],
+    )
+    .await;
+    check(
+        |bot| bot.send_live_photo(file("main"), file("photo")).chat_id(ChatId(7)),
+        &[("live_photo", None, "main"), ("photo", None, "photo")],
+    )
+    .await;
+
+    let edit = || {
+        InputMedia::Video(
+            InputMediaVideo::new(file("main")).thumbnail(file("thumb")).cover(file("cover")),
+        )
+    };
+    let slots = [
+        ("media", Some("/media"), "main"),
+        ("media", Some("/thumbnail"), "thumb"),
+        ("media", Some("/cover"), "cover"),
+    ];
+    check(|bot| bot.edit_message_media(ChatId(7), MessageId(8), edit()), &slots).await;
+    check(|bot| bot.edit_message_media_inline("inline-fixture", edit()), &slots).await;
+    check(|bot| bot.edit_ephemeral_message_media(ChatId(7), UserId(7), 8, edit()), &slots).await;
+    check(
+        |bot| {
+            bot.send_paid_media(
+                ChatId(7),
+                1,
+                [InputPaidMedia::Video(Box::new(
+                    InputPaidMediaVideo::new(file("main"))
+                        .thumbnail(file("thumb"))
+                        .cover(file("cover")),
+                ))],
+            )
+        },
+        &[
+            ("media", Some("/0/media"), "main"),
+            ("media", Some("/0/thumbnail"), "thumb"),
+            ("media", Some("/0/cover"), "cover"),
+        ],
+    )
+    .await;
+
+    let sticker = |name| InputSticker {
+        sticker: file(name),
+        format: StickerFormat::Static,
+        emoji_list: vec!["🙂".into()],
+        mask_position: None,
+        keywords: Vec::new(),
+    };
+    check(
+        |bot| {
+            bot.create_new_sticker_set(
+                UserId(7),
+                "example_by_fixture_bot",
+                "Fixture",
+                [sticker("a"), sticker("b")],
+            )
+        },
+        &[("stickers", Some("/0/sticker"), "a"), ("stickers", Some("/1/sticker"), "b")],
+    )
+    .await;
 }

@@ -1333,3 +1333,22 @@ fn album_without_a_collision_uses_original_payload() {
     assert!(independent.prepare_multipart().is_none());
     assert_eq!(serde_json::to_value(&independent).unwrap(), standalone);
 }
+
+#[test]
+fn legal_maximum_sticker_vector_avoids_a_snapshot_without_collisions() {
+    use crate::{
+        payloads::CreateNewStickerSet,
+        requests::MultipartPayload,
+        types::{InputSticker, StickerFormat, UserId},
+    };
+
+    let stickers = (0..50).map(|_| InputSticker {
+        sticker: InputFile::memory(&b"identical source bytes in independent files"[..]),
+        format: StickerFormat::Static,
+        emoji_list: vec!["🙂".into()],
+        mask_position: None,
+        keywords: Vec::new(),
+    });
+    let payload = CreateNewStickerSet::new(UserId(1), "fixture_by_demo_bot", "Fixture", stickers);
+    assert!(payload.prepare_multipart().is_none());
+}

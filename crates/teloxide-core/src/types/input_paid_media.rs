@@ -19,15 +19,20 @@ pub enum InputPaidMedia {
 
 impl InputFileLike for InputPaidMedia {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        for file in self.files() {
-            file.copy_into(only_attachments, into);
-        }
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        for file in self.files_mut() {
-            file.move_into(only_attachments, into);
-        }
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.files().for_each(visit);
+        true
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        self.files_mut().for_each(visit);
     }
 }
 

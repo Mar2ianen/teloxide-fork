@@ -14,6 +14,7 @@
   "ver": "10.5"
  },
  "signed_game_score_chat_id": true,
+ "signed_game_score": true,
  "derive_inline_reply_markup": true,
  "complete_documented_literals": true,
  "documented_numeric_domains": true,
@@ -1993,7 +1994,7 @@
     "message_id": {
      "RawTy": "MessageId"
     },
-    "score": "u64",
+    "score": "i32",
     "user_id": {
      "RawTy": "UserId"
     }
@@ -2003,7 +2004,8 @@
    },
    "sibling": "setGameScoreInline",
    "tg_category": "Games",
-   "tg_doc": "https://core.telegram.org/bots/api#setgamescore"
+   "tg_doc": "https://core.telegram.org/bots/api#setgamescore",
+   "validation": "crate::requests::validation::validate_set_game_score"
   },
   "setManagedBotAccessSettings": {
    "param_ty": {
@@ -3089,7 +3091,7 @@
       "md_links": {}
      },
      "name": "score",
-     "ty": "u64"
+     "ty": "i32"
     },
     {
      "descr": {
@@ -3124,7 +3126,8 @@
    "sibling": "setGameScore",
    "tg_category": "Games",
    "tg_doc": "https://core.telegram.org/bots/api#setgamescore",
-   "validation": null
+   "validation": null,
+   "validation": "crate::requests::validation::validate_set_game_score_inline"
   },
   "stopMessageLiveLocationInline": {
    "doc": {

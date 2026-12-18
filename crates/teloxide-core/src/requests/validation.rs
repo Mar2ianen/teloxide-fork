@@ -276,6 +276,30 @@ where
     }
 }
 
+mod game_score_policy;
+
+fn validate_game_score_value(score: i32) -> Result<(), RequestValidationError> {
+    if !game_score_policy::admissible_game_score(score) {
+        return Err(RequestValidationError::InvalidValue {
+            path: RequestFieldPath::field("score"),
+            reason: InvalidValueReason::MustBeInRange { min: 0, max: i32::MAX as usize },
+        });
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_set_game_score(
+    payload: &crate::payloads::SetGameScore,
+) -> Result<(), RequestValidationError> {
+    validate_game_score_value(payload.score)
+}
+
+pub(crate) fn validate_set_game_score_inline(
+    payload: &crate::payloads::SetGameScoreInline,
+) -> Result<(), RequestValidationError> {
+    validate_game_score_value(payload.score)
+}
+
 /// Validate the only locally checkable numeric constraint of setMySettings.
 /// The API allows 0 to disable feedback or 1, 10, 100 and 1000.
 pub(crate) fn validate_set_my_settings(

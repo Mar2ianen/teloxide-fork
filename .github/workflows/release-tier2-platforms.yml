@@ -154,6 +154,10 @@ jobs:
             chmod 700 "$bootstrap"
             "$bootstrap" -y --profile minimal --default-toolchain none
             export PATH="$HOME/.cargo/bin:$PATH"
+            # The pinned VM action rsyncs this checkout from the Linux host.
+            # Trust only that directory inside the disposable guest.
+            test "$(pwd -P)" = "$(realpath "$GITHUB_WORKSPACE")"
+            git config --global --add safe.directory "$(pwd -P)"
             sh .github/scripts/release-tier2-native.sh
 
   wasm:

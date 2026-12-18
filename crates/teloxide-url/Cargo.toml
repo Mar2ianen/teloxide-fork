@@ -5,7 +5,6 @@ description = "Canonical Telegram URL semantics: WHATWG parsing, Telegram deep-l
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 readme = "README.md"
 keywords = ["telegram", "url", "deep-link", "whatwg"]

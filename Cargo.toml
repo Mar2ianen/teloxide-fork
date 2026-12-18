@@ -12,7 +12,6 @@ rust-version = "1.94"
 edition = "2021"
 
 license = "MIT"
-homepage = "https://github.com/Telorite/telorite"
 repository = "https://github.com/Telorite/telorite"
 
 [workspace.metadata.release]

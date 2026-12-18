@@ -6,7 +6,6 @@ rust-version.workspace = true
 license = "MIT"
 description = "Independent chat statistics core for Telegram community bots: reaction sentiment, engagement math, retention cohorts, shared formatting helpers"
 repository.workspace = true
-homepage.workspace = true
 readme = "README.md"
 keywords = ["telegram", "teloxide", "statistics", "moderation"]
 categories = ["text-processing"]

@@ -59,6 +59,9 @@ def teloxide_utf16_verification.model_should_apply_default.rs : type_of% @teloxi
 @[extern "rs:crate::model_empty_json_object()"]
 def teloxide_utf16_verification.model_empty_json_object.rs : type_of% @teloxide_utf16_verification.model_empty_json_object := @teloxide_utf16_verification.model_empty_json_object
 
+@[extern "rs:crate::model_keep_attachment_name(_,_)"]
+def teloxide_utf16_verification.model_keep_attachment_name.rs : type_of% @teloxide_utf16_verification.model_keep_attachment_name := @teloxide_utf16_verification.model_keep_attachment_name
+
 @[extern "rs:crate::model_ephemeral_address(_)"]
 def teloxide_utf16_verification.model_ephemeral_address.rs : type_of% @teloxide_utf16_verification.model_ephemeral_address := @teloxide_utf16_verification.model_ephemeral_address
 
@@ -142,3 +145,6 @@ def teloxide_utf16_verification.model_command_route_step.rs : type_of% @teloxide
 
 @[extern "rs:crate::model_game_score_admission(_)"]
 def teloxide_utf16_verification.model_game_score_admission.rs : type_of% @teloxide_utf16_verification.model_game_score_admission := @teloxide_utf16_verification.model_game_score_admission
+
+@[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
+def teloxide_utf16_verification.model_drafter_timer_deadline.rs : type_of% @teloxide_utf16_verification.model_drafter_timer_deadline := @teloxide_utf16_verification.model_drafter_timer_deadline

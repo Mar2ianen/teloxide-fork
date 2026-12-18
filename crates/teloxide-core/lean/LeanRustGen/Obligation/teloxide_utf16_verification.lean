@@ -7,6 +7,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.command_r
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.custom_emoji_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatcher_worker_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_timer_deadline_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.game_score_spec
@@ -18,6 +19,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.markdown_separator_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_link_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_policy_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_occurrence_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbound_scheduler_spec
@@ -33,7 +35,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_po
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.utf16_spec
 open Aeneas Aeneas.Std Result
 open teloxide_utf16_verification
-open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec outbound_scheduler_spec drafter_preview_address_spec command_route_spec game_score_spec
+open utf16_spec nedobot_spec message_policy_spec update_policy_spec get_or_default_spec markdown_link_spec renderer_tag_order_spec parse_mode_policy_spec multipart_policy_spec multipart_occurrence_spec ephemeral_address_spec sqlite_path_spec message_link_spec pre_fence_spec custom_emoji_spec markdown_separator_spec command_name_spec star_offset_spec chat_permissions_spec help_username_spec polling_subscription_spec renderer_literal_policy_spec percentage_spec inaccessible_message_spec cache_invalidation_spec inmem_lease_spec dispatcher_worker_spec durable_object_cas_spec outbound_scheduler_spec drafter_preview_address_spec command_route_spec game_score_spec drafter_timer_deadline_spec
 
 /-- `refines` of `crate::model_byte_offset_in`. -/
 def teloxide_utf16_verification.model_byte_offset_in.obligation.refines : Prop :=
@@ -110,6 +112,10 @@ def teloxide_utf16_verification.model_should_apply_default.obligation.refines : 
 /-- `refines` of `crate::model_empty_json_object`. -/
 def teloxide_utf16_verification.model_empty_json_object.obligation.refines : Prop :=
   teloxide_utf16_verification.model_empty_json_object = ok _root_.multipart_policy_spec.empty_object_bytes
+
+/-- `refines` of `crate::model_keep_attachment_name`. -/
+def teloxide_utf16_verification.model_keep_attachment_name.obligation.refines : Prop :=
+  ∀ has_capacity already_seen, teloxide_utf16_verification.model_keep_attachment_name has_capacity already_seen = ok (_root_.multipart_occurrence_spec.keep_attachment_name has_capacity already_seen)
 
 /-- `refines` of `crate::model_ephemeral_address`. -/
 def teloxide_utf16_verification.model_ephemeral_address.obligation.refines : Prop :=
@@ -222,3 +228,7 @@ def teloxide_utf16_verification.model_command_route_step.obligation.refines : Pr
 /-- `refines` of `crate::model_game_score_admission`. -/
 def teloxide_utf16_verification.model_game_score_admission.obligation.refines : Prop :=
   ∀ score, teloxide_utf16_verification.model_game_score_admission score = ok (_root_.game_score_spec.admissible score)
+
+/-- `refines` of `crate::model_drafter_timer_deadline`. -/
+def teloxide_utf16_verification.model_drafter_timer_deadline.obligation.refines : Prop :=
+  ∀ candidate rounding_fits enclosing, teloxide_utf16_verification.model_drafter_timer_deadline candidate rounding_fits enclosing = ok (_root_.drafter_timer_deadline_spec.choose candidate rounding_fits enclosing)

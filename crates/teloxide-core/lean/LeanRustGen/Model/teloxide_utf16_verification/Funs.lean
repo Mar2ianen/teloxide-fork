@@ -149,6 +149,24 @@ def drafter_preview_address_policy.classify_preview_address
         then ok drafter_preview_address_policy.PreviewAddress.Ephemeral
         else ok drafter_preview_address_policy.PreviewAddress.Ordinary
 
+/-- [teloxide_utf16_verification::drafter_timer_deadline_policy::admit_deadline]:
+    Source: 'src/drafter_timer_deadline_policy.rs', lines 3:0-9:1 -/
+def drafter_timer_deadline_policy.admit_deadline
+  {T : Type _} (candidate : Option T) (rounding_fits : Bool) :
+  Result (Option T)
+  := do
+  if rounding_fits
+  then ok candidate
+  else ok none
+
+/-- [teloxide_utf16_verification::drafter_timer_deadline_policy::enclosed_deadline]:
+    Source: 'src/drafter_timer_deadline_policy.rs', lines 13:0-18:1 -/
+def drafter_timer_deadline_policy.enclosed_deadline
+  {T : Type _} (request : Option T) (enclosing : T) : Result T := do
+  match request with
+  | none => ok enclosing
+  | some deadline => ok deadline
+
 /-- [teloxide_utf16_verification::ephemeral_address_policy::{teloxide_utf16_verification::ephemeral_address_policy::EphemeralSendMode}::from_address]:
     Source: 'src/ephemeral_address_policy.rs', lines 10:4-17:5 -/
 def ephemeral_address_policy.EphemeralSendMode.from_address
@@ -1235,8 +1253,23 @@ def multipart_policy.EMPTY_JSON_OBJECT : Array Std.U8 2#usize :=
 def model_empty_json_object : Result (Array Std.U8 2#usize) := do
   ok multipart_policy.EMPTY_JSON_OBJECT
 
+/-- [teloxide_utf16_verification::multipart_policy::keep_attachment_name]:
+    Source: 'src/multipart_policy.rs', lines 18:0-20:1 -/
+def multipart_policy.keep_attachment_name
+  (has_capacity : Bool) (already_seen : Bool) : Result Bool := do
+  if has_capacity
+  then ok (¬ already_seen)
+  else ok false
+
+/-- [teloxide_utf16_verification::model_keep_attachment_name]:
+    Source: 'src/lib.rs', lines 402:0-404:1
+    Visibility: public -/
+def model_keep_attachment_name
+  (has_capacity : Bool) (already_seen : Bool) : Result Bool := do
+  multipart_policy.keep_attachment_name has_capacity already_seen
+
 /-- [teloxide_utf16_verification::model_ephemeral_address]:
-    Source: 'src/lib.rs', lines 406:0-414:1
+    Source: 'src/lib.rs', lines 421:0-429:1
     Visibility: public -/
 def model_ephemeral_address
   (address : Option (Bool × Bool)) : Result Std.U8 := do
@@ -1477,7 +1510,7 @@ def sqlite_path_policy.classify_sqlite_path
     else ok sqlite_path_policy.SqlitePathKind.Literal
 
 /-- [teloxide_utf16_verification::model_sqlite_path]:
-    Source: 'src/lib.rs', lines 435:0-442:1
+    Source: 'src/lib.rs', lines 450:0-457:1
     Visibility: public -/
 def model_sqlite_path (path : Slice Std.U8) : Result Std.U8 := do
   let spk ← sqlite_path_policy.classify_sqlite_path path
@@ -1500,7 +1533,7 @@ def message_link_policy.positive_link_id (id : Std.I32) : Result Bool := do
   ok (id > 0#i32)
 
 /-- [teloxide_utf16_verification::model_message_link]:
-    Source: 'src/lib.rs', lines 461:0-464:1
+    Source: 'src/lib.rs', lines 476:0-479:1
     Visibility: public -/
 def model_message_link
   (id : Std.I32) (ephemeral : Bool) (receiver : Bool) : Result Bool := do
@@ -1515,13 +1548,13 @@ def pre_fence.pre_close_bytes : Result (Array Std.U8 3#usize) := do
   ok (Array.make 3#usize [ 96#u8, 96#u8, 96#u8 ])
 
 /-- [teloxide_utf16_verification::model_pre_close]:
-    Source: 'src/lib.rs', lines 482:0-484:1
+    Source: 'src/lib.rs', lines 497:0-499:1
     Visibility: public -/
 def model_pre_close : Result (Array Std.U8 3#usize) := do
   pre_fence.pre_close_bytes
 
 /-- [teloxide_utf16_verification::model_custom_emoji_open]:
-    Source: 'src/lib.rs', lines 502:0-504:1
+    Source: 'src/lib.rs', lines 517:0-519:1
     Visibility: public -/
 def model_custom_emoji_open : Result (Array Std.U8 2#usize) := do
   ok custom_emoji_policy.CUSTOM_EMOJI_OPEN_BYTES
@@ -1541,7 +1574,7 @@ def markdown_separator_policy.italic_needs_separator
   else ok false
 
 /-- [teloxide_utf16_verification::model_markdown_italic_needs_separator]:
-    Source: 'src/lib.rs', lines 523:0-525:1
+    Source: 'src/lib.rs', lines 538:0-540:1
     Visibility: public -/
 def model_markdown_italic_needs_separator
   (input : Slice Std.U8) : Result Bool := do
@@ -1584,14 +1617,14 @@ def markdown_separator_policy.underline_needs_separator
       ok (¬ slash_odd)
 
 /-- [teloxide_utf16_verification::model_markdown_underline_needs_separator]:
-    Source: 'src/lib.rs', lines 528:0-530:1
+    Source: 'src/lib.rs', lines 543:0-545:1
     Visibility: public -/
 def model_markdown_underline_needs_separator
   (input : Slice Std.U8) : Result Bool := do
   markdown_separator_policy.underline_needs_separator input
 
 /-- [teloxide_utf16_verification::model_registration_name]:
-    Source: 'src/lib.rs', lines 548:0-550:1
+    Source: 'src/lib.rs', lines 563:0-565:1
     Visibility: public -/
 def model_registration_name (pfx : Str) (nm : String) : Result String := do
   command_name.registration_name pfx nm
@@ -1607,14 +1640,14 @@ def star_offset.advance_star_transaction_offset
   | core.result.Result.Err _ => ok none
 
 /-- [teloxide_utf16_verification::model_star_offset]:
-    Source: 'src/lib.rs', lines 571:0-573:1
+    Source: 'src/lib.rs', lines 586:0-588:1
     Visibility: public -/
 def model_star_offset
   (offset : Std.U32) (page_len : Std.Usize) : Result (Option Std.U32) := do
   star_offset.advance_star_transaction_offset offset page_len
 
 /-- [teloxide_utf16_verification::model_chat_permissions]:
-    Source: 'src/lib.rs', lines 588:0-598:1
+    Source: 'src/lib.rs', lines 603:0-613:1
     Visibility: public -/
 def model_chat_permissions
   (pin : Bool) (send : Bool) (topics : Option Bool) (reactions : Option Bool)
@@ -1627,7 +1660,7 @@ def model_chat_permissions
   ok (topics1, (reactions1, edit_tag1))
 
 /-- [teloxide_utf16_verification::model_replace_help_username]:
-    Source: 'src/lib.rs', lines 615:0-620:1
+    Source: 'src/lib.rs', lines 630:0-635:1
     Visibility: public -/
 def model_replace_help_username
   (previous : Option String) (from_me : Option String) :
@@ -1648,7 +1681,7 @@ def polling_subscription.after_response
        else ok pending
 
 /-- [teloxide_utf16_verification::model_polling_subscription]:
-    Source: 'src/lib.rs', lines 640:0-646:1
+    Source: 'src/lib.rs', lines 655:0-661:1
     Visibility: public -/
 def model_polling_subscription
   (pending : Option Std.U64) (succeeded : Bool) (stopping : Bool) :
@@ -1667,7 +1700,7 @@ def polling_subscription.after_drop_attempt
   else ok consumed
 
 /-- [teloxide_utf16_verification::model_polling_drop_attempt]:
-    Source: 'src/lib.rs', lines 649:0-655:1
+    Source: 'src/lib.rs', lines 664:0-670:1
     Visibility: public -/
 def model_polling_drop_attempt
   (consumed : Bool) (initial_drop : Bool) (explicitly_rejected : Bool) :
@@ -1703,7 +1736,7 @@ def renderer_literal_policy.markdown_reserved
   | _ => ok false
 
 /-- [teloxide_utf16_verification::model_renderer_markdown_reserved]:
-    Source: 'src/lib.rs', lines 679:0-681:1
+    Source: 'src/lib.rs', lines 694:0-696:1
     Visibility: public -/
 def model_renderer_markdown_reserved (scalar : Std.U32) : Result Bool := do
   renderer_literal_policy.markdown_reserved scalar
@@ -1719,7 +1752,7 @@ def renderer_literal_policy.html_escape_kind
   | _ => ok 0#u8
 
 /-- [teloxide_utf16_verification::model_renderer_html_escape_kind]:
-    Source: 'src/lib.rs', lines 684:0-686:1
+    Source: 'src/lib.rs', lines 699:0-701:1
     Visibility: public -/
 def model_renderer_html_escape_kind (scalar : Std.U32) : Result Std.U8 := do
   renderer_literal_policy.html_escape_kind scalar
@@ -1739,20 +1772,20 @@ def percentage_policy.checked_value
   else ok none
 
 /-- [teloxide_utf16_verification::model_percentage_checked_value]:
-    Source: 'src/lib.rs', lines 704:0-706:1
+    Source: 'src/lib.rs', lines 719:0-721:1
     Visibility: public -/
 def model_percentage_checked_value
   (value : Std.U8) : Result (Option Std.U8) := do
   percentage_policy.checked_value value
 
 /-- [teloxide_utf16_verification::model_inaccessible_message]:
-    Source: 'src/lib.rs', lines 723:0-725:1
+    Source: 'src/lib.rs', lines 738:0-740:1
     Visibility: public -/
 def model_inaccessible_message (timestamp : Std.I64) : Result Bool := do
   inaccessible_message_policy.is_inaccessible timestamp
 
 /-- [teloxide_utf16_verification::model_invalidates_cache]:
-    Source: 'src/lib.rs', lines 751:0-760:1
+    Source: 'src/lib.rs', lines 766:0-775:1
     Visibility: public -/
 def model_invalidates_cache (disposition : Std.U8) : Result Bool := do
   let md ←
@@ -1765,7 +1798,7 @@ def model_invalidates_cache (disposition : Std.U8) : Result Bool := do
   cache_policy.invalidates_cache md
 
 /-- [teloxide_utf16_verification::model_drop_disposition]:
-    Source: 'src/lib.rs', lines 765:0-771:1
+    Source: 'src/lib.rs', lines 780:0-786:1
     Visibility: public -/
 def model_drop_disposition
   (started : Bool) (resolved : Bool) : Result Std.U8 := do
@@ -1776,14 +1809,14 @@ def model_drop_disposition
   | cache_policy.MutationDisposition.Indeterminate => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_inmem_lease_admission]:
-    Source: 'src/lib.rs', lines 788:0-790:1
+    Source: 'src/lib.rs', lines 803:0-805:1
     Visibility: public -/
 def model_inmem_lease_admission
   (wasm_family : Bool) (unknown_os : Bool) : Result Bool := do
   inmem_lease_policy.admits_leases wasm_family unknown_os
 
 /-- [teloxide_utf16_verification::model_dispatcher_worker_release]:
-    Source: 'src/lib.rs', lines 807:0-819:1
+    Source: 'src/lib.rs', lines 822:0-834:1
     Visibility: public -/
 def model_dispatcher_worker_release
   (owned : Option Std.U64) (joined : Bool) :
@@ -1797,7 +1830,7 @@ def model_dispatcher_worker_release
   ok (owned1, grant)
 
 /-- [teloxide_utf16_verification::model_durable_object_admitted_revision]:
-    Source: 'src/lib.rs', lines 839:0-846:1
+    Source: 'src/lib.rs', lines 854:0-861:1
     Visibility: public -/
 def model_durable_object_admitted_revision
   (same_handle : Bool) (same_scope : Bool) (same_key : Bool)
@@ -1814,7 +1847,7 @@ def outbound_scheduler_policy.shifted_sequence
   ok (U64.checked_sub sequence minimum)
 
 /-- [teloxide_utf16_verification::model_outbound_shifted_sequence]:
-    Source: 'src/lib.rs', lines 873:0-875:1
+    Source: 'src/lib.rs', lines 888:0-890:1
     Visibility: public -/
 def model_outbound_shifted_sequence
   (sequence : Std.U64) (minimum : Std.U64) : Result (Option Std.U64) := do
@@ -1829,7 +1862,7 @@ def outbound_scheduler_policy.retire_lane
   else ok false
 
 /-- [teloxide_utf16_verification::model_outbound_retire_lane]:
-    Source: 'src/lib.rs', lines 878:0-880:1
+    Source: 'src/lib.rs', lines 893:0-895:1
     Visibility: public -/
 def model_outbound_retire_lane
   (pending_empty : Bool) (active_permits : Std.Usize) : Result Bool := do
@@ -1842,14 +1875,14 @@ def outbound_scheduler_policy.retire_window
   ok (remaining_debits = 0#usize)
 
 /-- [teloxide_utf16_verification::model_outbound_retire_window]:
-    Source: 'src/lib.rs', lines 883:0-885:1
+    Source: 'src/lib.rs', lines 898:0-900:1
     Visibility: public -/
 def model_outbound_retire_window
   (remaining_debits : Std.Usize) : Result Bool := do
   outbound_scheduler_policy.retire_window remaining_debits
 
 /-- [teloxide_utf16_verification::model_drafter_preview_address]:
-    Source: 'src/lib.rs', lines 905:0-917:1
+    Source: 'src/lib.rs', lines 920:0-932:1
     Visibility: public -/
 def model_drafter_preview_address
   (business : Bool) (modern : Bool) (receiver : Bool) (callback : Bool) :
@@ -1864,7 +1897,7 @@ def model_drafter_preview_address
   | drafter_preview_address_policy.PreviewAddress.Ephemeral => ok 2#u8
 
 /-- [teloxide_utf16_verification::model_command_route_step]:
-    Source: 'src/lib.rs', lines 950:0-972:1
+    Source: 'src/lib.rs', lines 965:0-987:1
     Visibility: public -/
 def model_command_route_step
   (legacy : Option (Bool × (Std.U64 × Std.U64)))
@@ -1895,9 +1928,21 @@ def model_command_route_step
   | command_route_policy.CommandRoute.LegacyError err => ok (4#u8, some err)
 
 /-- [teloxide_utf16_verification::model_game_score_admission]:
-    Source: 'src/lib.rs', lines 993:0-995:1
+    Source: 'src/lib.rs', lines 1007:0-1009:1
     Visibility: public -/
 def model_game_score_admission (score : Std.I32) : Result Bool := do
   game_score_policy.admissible_game_score score
+
+/-- [teloxide_utf16_verification::model_drafter_timer_deadline]:
+    Source: 'src/lib.rs', lines 1028:0-1036:1
+    Visibility: public -/
+def model_drafter_timer_deadline
+  (candidate : Option Std.U64) (rounding_fits : Bool) (enclosing : Std.U64) :
+  Result ((Option Std.U64) × Std.U64)
+  := do
+  let admitted ←
+    drafter_timer_deadline_policy.admit_deadline candidate rounding_fits
+  let i ← drafter_timer_deadline_policy.enclosed_deadline admitted enclosing
+  ok (admitted, i)
 
 end teloxide_utf16_verification

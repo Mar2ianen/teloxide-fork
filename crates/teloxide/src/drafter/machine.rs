@@ -266,12 +266,15 @@ async fn await_terminal_call<F, T, E, R>(
 where
     F: Future<Output = Result<T, E>>,
 {
-    let call = async move {
+    // Keep ownership in this frame so neither timeout wrapper moves the
+    // potentially large request future into an additional state machine.
+    let mut future = std::pin::pin!(future);
+    let call = async {
         match request_timeout {
             Some(request_timeout) => {
-                tokio::time::timeout(request_timeout, future).await.map_err(|_| ())
+                tokio::time::timeout(request_timeout, future.as_mut()).await.map_err(|_| ())
             }
-            None => Ok(future.await),
+            None => Ok(future.as_mut().await),
         }
     };
     tokio::select! {

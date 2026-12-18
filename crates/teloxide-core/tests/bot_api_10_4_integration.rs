@@ -1008,13 +1008,18 @@ async fn game_score_public_requests_reject_negatives_without_connecting() {
     for result in [
         bot.set_game_score(UserId(7), -1, chat, MessageId(13)).send().await.unwrap_err(),
         bot.set_game_score_inline(UserId(7), -1, "inline").send_ref().await.unwrap_err(),
-        bot.clone()
+    ] {
+        assert!(matches!(result, RequestError::Validation(ref e) if e == &error), "{result:?}");
+    }
+    #[cfg(feature = "erased")]
+    {
+        let result = bot
+            .clone()
             .erase()
             .set_game_score_inline(UserId(7), -1, "inline")
             .send()
             .await
-            .unwrap_err(),
-    ] {
+            .unwrap_err();
         assert!(matches!(result, RequestError::Validation(ref e) if e == &error), "{result:?}");
     }
     assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);

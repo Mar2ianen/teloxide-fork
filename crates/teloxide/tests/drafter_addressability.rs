@@ -20,6 +20,7 @@ use teloxide_core::{
     types::{BusinessConnectionId, ChatId, InputRichMessage, Message, MessageId},
     Bot,
 };
+use tokio::sync::oneshot;
 
 struct Call {
     method: String,
@@ -47,13 +48,43 @@ impl Journal {
     }
 
     fn launch_with_delete_error(message_ids: &'static [i32], delete_error: bool) -> (Bot, Self) {
+        Self::launch_inner(message_ids, delete_error, None)
+    }
+
+    fn launch_with_pending_final() -> (Bot, Self, oneshot::Receiver<()>, oneshot::Receiver<()>) {
+        let (accepted, reached) = oneshot::channel();
+        let (closed, disconnected) = oneshot::channel();
+        let (bot, journal) = Self::launch_inner(&[17], false, Some((accepted, closed)));
+        (bot, journal, reached, disconnected)
+    }
+
+    fn launch_inner(
+        message_ids: &'static [i32],
+        delete_error: bool,
+        mut pause_final: Option<(oneshot::Sender<()>, oneshot::Sender<()>)>,
+    ) -> (Bot, Self) {
+        let client_timeout = if pause_final.is_some() { 20 } else { 3 };
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
         let (stop, signal) = mpsc::channel();
         let task = thread::spawn(move || {
             let mut calls = Vec::new();
+            let mut pending_final: Option<(TcpStream, oneshot::Sender<()>)> = None;
             while matches!(signal.try_recv(), Err(mpsc::TryRecvError::Empty)) {
+                if let Some((stream, _)) = &mut pending_final {
+                    let closed = match stream.read(&mut [0_u8; 1]) {
+                        Ok(0) => true,
+                        Ok(_) => panic!("unexpected bytes after complete final request"),
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => false,
+                        Err(err) if err.kind() == std::io::ErrorKind::ConnectionReset => true,
+                        Err(err) => panic!("pending final request: {err}"),
+                    };
+                    if closed {
+                        let (_, signal) = pending_final.take().unwrap();
+                        let _ = signal.send(());
+                    }
+                }
                 let (mut stream, _) = match listener.accept() {
                     Ok(value) => value,
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -65,6 +96,15 @@ impl Journal {
                 stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
                 stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
                 let call = read_call(&stream);
+                if calls.len() == 1 {
+                    if let Some((accepted, closed)) = pause_final.take() {
+                        stream.set_nonblocking(true).unwrap();
+                        calls.push(call);
+                        pending_final = Some((stream, closed));
+                        accepted.send(()).unwrap();
+                        continue;
+                    }
+                }
                 let id = message_ids.get(calls.len()).copied().unwrap_or(72);
                 let result = if call.method == "DeleteMessage" {
                     json!(true)
@@ -98,8 +138,11 @@ impl Journal {
             }
             calls
         });
-        let client =
-            reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().unwrap();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_secs(client_timeout))
+            .build()
+            .unwrap();
         (
             Bot::with_client("123:offline", client)
                 .set_api_url(format!("http://{address}").parse().unwrap()),
@@ -359,6 +402,112 @@ async fn business_final_never_redirects_status_preview_cleanup_with_the_same_id(
         assert!(has_business_field(&calls[1], Some(BUSINESS_FIXTURE)));
         assert!(has_business_field(&calls[2], None) && calls[2].targets(17));
     }
+}
+
+async fn cancel_after_business_request<B>(
+    backend: B,
+    payload: B::Final,
+    commit: bool,
+    reached: oneshot::Receiver<()>,
+    disconnected: oneshot::Receiver<()>,
+) where
+    B: DrafterBackend<Preview = String, Error: std::fmt::Debug>,
+{
+    let (mut drafter, sink) = Drafter::snapshots(
+        backend,
+        InProcessRateLimiter::default(),
+        DraftConfig {
+            request_timeout: Duration::from_secs(20),
+            terminal_timeout: Duration::from_secs(20),
+            ..DraftConfig::default()
+        },
+    )
+    .unwrap();
+    let revision = sink.push(text("ordinary status")).unwrap();
+    assert_eq!(drafter.flush().await.unwrap(), revision);
+
+    let expiry = Duration::from_secs(5);
+    // Keep the terminal future off the test stack; the full debug build has
+    // substantially larger request futures than the minimal feature build.
+    if commit {
+        {
+            let future = Box::pin(drafter.commit_segment(payload));
+            tokio::select! {
+                _ = future => panic!("commit completed before a response"),
+                signal = tokio::time::timeout(expiry, reached) => signal.unwrap().unwrap(),
+            }
+        }
+        // Keep the owner alive: dropping only the caller future cancels the worker's
+        // commit.
+        tokio::time::timeout(expiry, disconnected).await.unwrap().unwrap();
+        assert!(matches!(
+            tokio::time::timeout(expiry, drafter.flush()).await.unwrap(),
+            Err(DraftFlushError::WorkerStopped)
+        ));
+    } else {
+        {
+            let future = Box::pin(drafter.finish(payload));
+            tokio::select! {
+                _ = future => panic!("finish completed before a response"),
+                signal = tokio::time::timeout(expiry, reached) => signal.unwrap().unwrap(),
+            }
+        }
+        // finish owns the drafter; cancellation drops it without invoking explicit
+        // abort cleanup.
+        tokio::time::timeout(expiry, disconnected).await.unwrap().unwrap();
+    }
+}
+
+async fn cancelled_business_final_case<B>(
+    build: impl FnOnce(Bot, TelegramSendOptions) -> B,
+    payload: B::Final,
+    commit: bool,
+    final_method: &str,
+) where
+    B: DrafterBackend<Preview = String, Error: std::fmt::Debug>,
+{
+    let (bot, journal, reached, disconnected) = Journal::launch_with_pending_final();
+    let options = TelegramSendOptions::default()
+        .business_connection_id(BusinessConnectionId(BUSINESS_FIXTURE.to_owned()));
+    cancel_after_business_request(build(bot, options), payload, commit, reached, disconnected)
+        .await;
+    let calls = journal.finish();
+    assert_eq!(
+        calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(),
+        ["SendMessage", final_method]
+    );
+    assert!(has_business_field(&calls[0], None));
+    assert!(has_business_field(&calls[1], Some(BUSINESS_FIXTURE)));
+}
+
+fn text_status(bot: Bot, options: TelegramSendOptions) -> StatusThenTextBackend<Bot> {
+    StatusThenTextBackend::new(bot, ChatId(1)).final_send_options(options)
+}
+
+fn rich_status(bot: Bot, options: TelegramSendOptions) -> StatusThenRichBackend<Bot> {
+    StatusThenRichBackend::new(bot, ChatId(1)).final_send_options(options)
+}
+
+#[tokio::test]
+async fn cancelled_business_text_finish() {
+    cancelled_business_final_case(text_status, text("business final"), false, "SendMessage").await;
+}
+
+#[tokio::test]
+async fn cancelled_business_text_commit() {
+    cancelled_business_final_case(text_status, text("business final"), true, "SendMessage").await;
+}
+
+#[tokio::test]
+async fn cancelled_business_rich_finish() {
+    cancelled_business_final_case(rich_status, rich("business final"), false, "SendRichMessage")
+        .await;
+}
+
+#[tokio::test]
+async fn cancelled_business_rich_commit() {
+    cancelled_business_final_case(rich_status, rich("business final"), true, "SendRichMessage")
+        .await;
 }
 
 async fn abort_preview<B: DrafterBackend<Error: std::fmt::Debug>>(

@@ -289,6 +289,18 @@ fn overlap_neither_overrides_a_legacy_route_nor_breaks_ambiguity_by_order() {
         assert!(matches!(Legacy::parse(input, ""), Err(ParseError::IncorrectFormat(_))));
     }
     assert_eq!(Legacy::parse("g 2", "").unwrap(), Legacy::Go(2));
+    // The overlap-enabled derive retains malformed legacy suffix errors for
+    // both recognized and unknown keys, before selecting any argument parser.
+    for (input, suffix) in [
+        ("go@Else special", "Else"),
+        ("g@ special", ""),
+        ("unrecognized@mybot@tail more", "mybot@tail"),
+    ] {
+        assert!(matches!(
+            Legacy::parse(input, "mybot"),
+            Err(ParseError::WrongBotName(name)) if name == suffix
+        ));
+    }
     // An error from a custom parser can itself be UnknownCommand. The
     // legacy route was selected before that error, so there is no fallback.
     assert!(matches!(

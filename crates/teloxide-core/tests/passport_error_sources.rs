@@ -119,3 +119,76 @@ fn all_passport_error_sources_keep_distinct_discriminators_and_payload_keys() {
         json!({"user_id":42,"errors":golden}),
     );
 }
+
+mod support;
+
+#[tokio::test]
+async fn set_passport_data_errors_sends_all_unspecified_element_types() {
+    use serde_json::{json, Value};
+    use std::{io::Write, net::TcpListener, thread, time::Duration};
+    use teloxide_core::prelude::*;
+
+    // Pinned Bot API Client.cpp at 5df614c91dab8662cfbb24a501ec89949fdcfebb:
+    // get_passport_element_type (20769–20810) and the unspecified source
+    // branch (12355–12364). This test checks our request, not the server.
+    let tags = [
+        "personal_details",
+        "passport",
+        "driver_license",
+        "identity_card",
+        "internal_passport",
+        "address",
+        "utility_bill",
+        "bank_statement",
+        "rental_agreement",
+        "passport_registration",
+        "temporary_registration",
+        "phone_number",
+        "email",
+    ];
+    let typed = tags.map(|tag| {
+        let kind = serde_json::from_value::<UnspecifiedType>(json!(tag)).unwrap();
+        PassportElementError {
+            message: "Synthetic fixture".into(),
+            kind: Kind::Unspecified(Unspecified::new(kind, "aA==")),
+        }
+    });
+    let wire = json!({
+        "user_id": 42,
+        "errors": tags.map(|tag| json!({
+            "message": "Synthetic fixture",
+            "source": "unspecified",
+            "type": tag,
+            "element_hash": "aA==",
+        })),
+    });
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+    let peer = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let request = support::read_http_request(&mut stream);
+        let boundary = request.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap();
+        let headers = std::str::from_utf8(&request[..boundary]).unwrap();
+        assert_eq!(
+            headers.lines().next(),
+            Some("POST /bot123:fixture/SetPassportDataErrors HTTP/1.1")
+        );
+        let actual: Value = serde_json::from_slice(&request[boundary + 4..]).unwrap();
+        assert_eq!(actual, wire);
+
+        let body = r#"{"ok":true,"result":true}"#;
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+             {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let client =
+        reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(5)).build().unwrap();
+    let bot = Bot::with_client("123:fixture", client).set_api_url(url);
+    bot.set_passport_data_errors(UserId(42), typed).await.unwrap();
+    peer.join().unwrap();
+}

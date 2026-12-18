@@ -47,7 +47,7 @@ validation.
 
 | Tier | Release evidence required |
 | --- | --- |
-| 1 | Linux native x86_64 and ARM64 (Ubuntu; ARM64 on `ubuntu-24.04-arm`). |
+| 1 | Primary native x86_64 CI on `ubuntu-26.04`, plus the release-only native ARM64 row on `ubuntu-26.04-arm`. |
 | 2 | Native macOS ARM64, Windows x86_64 and ARM64 (ARM64 on `windows-11-arm`), and FreeBSD x86_64; WASM runs the Emscripten Workerd fixtures and the plain WASM runtime controls. |
 
 A missing, failed, cancelled or skipped required row is not a pass. If a

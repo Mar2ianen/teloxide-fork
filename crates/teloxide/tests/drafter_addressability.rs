@@ -14,10 +14,10 @@ use telorite::drafter::{
     DrafterBackend, DrafterCapabilities, DrafterErrorClass, DrafterErrorDisposition, DrafterMode,
     DrafterOperation, DrafterTerminalOutcome, EditAbortPolicy, EditInPlaceBackend,
     InProcessRateLimiter, PreviewAck, PreviewOutcome, RichEditInPlaceBackend,
-    StatusThenRichBackend, StatusThenTextBackend,
+    StatusThenRichBackend, StatusThenTextBackend, TelegramSendOptions,
 };
 use teloxide_core::{
-    types::{ChatId, InputRichMessage, Message, MessageId},
+    types::{BusinessConnectionId, ChatId, InputRichMessage, Message, MessageId},
     Bot,
 };
 
@@ -43,6 +43,10 @@ struct Journal {
 
 impl Journal {
     fn launch(message_ids: &'static [i32]) -> (Bot, Self) {
+        Self::launch_with_delete_error(message_ids, false)
+    }
+
+    fn launch_with_delete_error(message_ids: &'static [i32], delete_error: bool) -> (Bot, Self) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         listener.set_nonblocking(true).unwrap();
@@ -71,10 +75,20 @@ impl Journal {
                         "text": "wire receipt",
                     })
                 };
-                let body = json!({"ok": true, "result": result}).to_string();
+                let (status, body) = if delete_error && call.method == "DeleteMessage" {
+                    (
+                        "400 Bad Request",
+                        json!({
+                            "ok": false, "error_code": 400, "description": "Bad Request: message can't be deleted"
+                        }),
+                    )
+                } else {
+                    ("200 OK", json!({"ok": true, "result": result}))
+                };
+                let body = body.to_string();
                 write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: \
                      {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
                     body
@@ -254,6 +268,161 @@ async fn nonzero_preview_id_keeps_edit_and_status_finish_routes_distinct() {
         assert!(calls[1].targets(17), "{index}");
         if index < 2 {
             assert!(calls[2].targets(17), "{index}");
+        }
+    }
+}
+
+const BUSINESS_FIXTURE: &str = "offline-business";
+
+fn has_business_field(call: &Call, expected: Option<&str>) -> bool {
+    if let Ok(value) = serde_json::from_slice::<Value>(&call.body) {
+        return match expected {
+            Some(id) => value["business_connection_id"].as_str() == Some(id),
+            None => value.get("business_connection_id").is_none(),
+        };
+    }
+    let body = String::from_utf8_lossy(&call.body);
+    let name = "name=\"business_connection_id\"";
+    match expected {
+        Some(id) => body.contains(&format!("{name}\r\n\r\n{id}\r\n")),
+        None => !body.contains(name),
+    }
+}
+
+async fn business_final<
+    B: DrafterBackend<
+        Error: std::fmt::Debug,
+        Output = Message,
+        SegmentOutput = Message,
+        Preview = String,
+    >,
+>(
+    mut backend: B,
+    payload: B::Final,
+    commit: bool,
+    cleanup_fails: bool,
+) {
+    backend.update_outcome(text("ordinary preview")).await.unwrap();
+    let result = if commit {
+        backend.commit_segment_outcome(&payload).await.unwrap()
+    } else {
+        backend.finish_outcome(&payload).await.unwrap()
+    };
+    let DrafterTerminalOutcome::Acknowledged(result) = result else {
+        panic!("expected an addressable final receipt");
+    };
+    assert_eq!(result.id, MessageId(17));
+    assert!(backend.prepare_cleanup_after_delivery());
+    backend.cleanup_after_delivery().await.unwrap();
+    assert_eq!(
+        backend.take_cleanup_failure().map(|failure| failure.message_id),
+        cleanup_fails.then_some(MessageId(17))
+    );
+    // A failed best-effort cleanup cannot be redirected by final options.
+    backend.cleanup_after_delivery().await.unwrap();
+}
+
+#[tokio::test]
+async fn business_final_never_redirects_status_preview_cleanup_with_the_same_id() {
+    for (rich_final, commit, cleanup_fails) in [false, true].into_iter().flat_map(|rich_final| {
+        [false, true].into_iter().flat_map(move |commit| {
+            [false, true].into_iter().map(move |fails| (rich_final, commit, fails))
+        })
+    }) {
+        let (bot, journal) = Journal::launch_with_delete_error(&[17, 17], cleanup_fails);
+        let options = TelegramSendOptions::default()
+            .business_connection_id(BusinessConnectionId(BUSINESS_FIXTURE.to_owned()));
+        if rich_final {
+            business_final(
+                StatusThenRichBackend::new(bot, ChatId(1)).final_send_options(options),
+                rich("final"),
+                commit,
+                cleanup_fails,
+            )
+            .await;
+        } else {
+            business_final(
+                StatusThenTextBackend::new(bot, ChatId(1)).final_send_options(options),
+                text("final"),
+                commit,
+                cleanup_fails,
+            )
+            .await;
+        }
+        let calls = journal.finish();
+        let final_method = if rich_final { "SendRichMessage" } else { "SendMessage" };
+        assert_eq!(
+            calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(),
+            ["SendMessage", final_method, "DeleteMessage"]
+        );
+        assert!(has_business_field(&calls[0], None));
+        assert!(has_business_field(&calls[1], Some(BUSINESS_FIXTURE)));
+        assert!(has_business_field(&calls[2], None) && calls[2].targets(17));
+    }
+}
+
+async fn abort_preview<B: DrafterBackend<Error: std::fmt::Debug>>(
+    mut backend: B,
+    preview: B::Preview,
+    expect_abort_error: bool,
+) {
+    backend.update_outcome(preview).await.unwrap();
+    assert_eq!(backend.preview_message_id(), Some(MessageId(17)));
+    assert!(backend.abort_request_possible());
+    assert_eq!(backend.abort().await.is_err(), expect_abort_error);
+}
+
+#[tokio::test]
+async fn nonzero_preview_abort_has_no_business_fallback_on_delete_error() {
+    for index in 0..4 {
+        for delete_fails in [false, true] {
+            let (bot, journal) = Journal::launch_with_delete_error(&[17], delete_fails);
+            match index {
+                0 => {
+                    abort_preview(
+                        StatusThenTextBackend::new(bot, ChatId(1)),
+                        text("preview"),
+                        delete_fails,
+                    )
+                    .await
+                }
+                1 => {
+                    abort_preview(
+                        StatusThenRichBackend::new(bot, ChatId(1)),
+                        text("preview"),
+                        delete_fails,
+                    )
+                    .await
+                }
+                // Edit-in-place deletion is explicitly best-effort.
+                2 => {
+                    abort_preview(
+                        EditInPlaceBackend::new(bot, ChatId(1))
+                            .abort_policy(EditAbortPolicy::DeletePreviewBestEffort),
+                        text("preview"),
+                        false,
+                    )
+                    .await
+                }
+                3 => {
+                    abort_preview(
+                        RichEditInPlaceBackend::new(bot, ChatId(1))
+                            .abort_policy(EditAbortPolicy::DeletePreviewBestEffort),
+                        rich("preview"),
+                        false,
+                    )
+                    .await
+                }
+                _ => unreachable!(),
+            }
+            let calls = journal.finish();
+            let send = if index == 3 { "SendRichMessage" } else { "SendMessage" };
+            assert_eq!(
+                calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(),
+                [send, "DeleteMessage"]
+            );
+            assert!(has_business_field(&calls[0], None));
+            assert!(has_business_field(&calls[1], None) && calls[1].targets(17));
         }
     }
 }

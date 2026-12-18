@@ -462,3 +462,11 @@ items = ["crate::game_score_policy::admissible_game_score", "crate::model_game_s
 label = "refines"
 spec = "game_score_spec.admissible"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_keep_attachment_name"
+lean_model = "teloxide_utf16_verification.model_keep_attachment_name"
+items = ["crate::model_keep_attachment_name", "crate::multipart_policy::keep_attachment_name"]
+label = "refines"
+spec = "multipart_occurrence_spec.keep_attachment_name"
+axioms = ["Quot.sound", "propext"]

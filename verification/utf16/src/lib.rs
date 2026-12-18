@@ -388,6 +388,21 @@ pub fn model_empty_json_object() -> [u8; 2] {
     *multipart_policy::EMPTY_JSON_OBJECT
 }
 
+lean_rust::lean! {
+    #[lean(imports = ["Spec.MultipartOccurrence"])]
+    pub mod multipart_occurrence_spec;
+    r#"
+    def keep_attachment_name (hasCapacity seen : Bool) : Bool :=
+      Teloxide.MultipartOccurrence.keeps hasCapacity seen
+    "#
+}
+
+/// Policy at the actual canonical attachment-name table in multipart encoding.
+#[lean_rust::model(refines = multipart_occurrence_spec::keep_attachment_name)]
+pub fn model_keep_attachment_name(has_capacity: bool, already_seen: bool) -> bool {
+    multipart_policy::keep_attachment_name(has_capacity, already_seen)
+}
+
 #[path = "ephemeral_address_policy.rs"]
 mod ephemeral_address_policy;
 

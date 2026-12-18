@@ -11,3 +11,10 @@ const EMPTY_JSON_OBJECT_TEXT: &str = match std::str::from_utf8(EMPTY_JSON_OBJECT
 pub(crate) const fn empty_json_object() -> &'static str {
     EMPTY_JSON_OBJECT_TEXT
 }
+
+/// Continue using the original form only while every upload fits and its
+/// canonical attachment name is distinct from the already accepted names.
+#[inline]
+pub(crate) const fn keep_attachment_name(has_capacity: bool, already_seen: bool) -> bool {
+    has_capacity && !already_seen
+}

@@ -11,7 +11,7 @@
 //! versions (in favor of something less automatic, but more simple).
 
 mod error;
-mod multipart_policy;
+pub(crate) mod multipart_policy;
 mod serializers;
 
 use std::future::Future;
@@ -30,23 +30,36 @@ pub(crate) fn to_form<T>(val: &mut T) -> Result<impl Future<Output = std::io::Re
 where
     T: Serialize + MultipartPayload,
 {
-    let form = val.serialize(MultipartSerializer::new())?;
-    let attachments = collect_attachments(|visit| val.move_attachments(visit));
+    let mut snapshot = val.prepare_multipart();
+    let (form, attachments) = encode_owned(snapshot.as_mut().unwrap_or(val))?;
     finish_form(form, attachments)
 }
 
 /// Serializes given value into [`Form`].
 ///
 /// [`Form`]: reqwest::multipart::Form
-pub(crate) fn to_form_ref<T: ?Sized>(
-    val: &T,
-) -> Result<impl Future<Output = std::io::Result<Form>>, Error>
+pub(crate) fn to_form_ref<T>(val: &T) -> Result<impl Future<Output = std::io::Result<Form>>, Error>
+where
+    T: Serialize + MultipartPayload,
+{
+    let (form, attachments) = match val.prepare_multipart() {
+        Some(mut snapshot) => encode_owned(&mut snapshot)?,
+        None => {
+            let form = val.serialize(MultipartSerializer::new())?;
+            let attachments = collect_attachments(|visit| val.copy_attachments(visit));
+            (form, attachments)
+        }
+    };
+    finish_form(form, attachments)
+}
+
+fn encode_owned<T>(val: &mut T) -> Result<(Form, Vec<InputFile>), Error>
 where
     T: Serialize + MultipartPayload,
 {
     let form = val.serialize(MultipartSerializer::new())?;
-    let attachments = collect_attachments(|visit| val.copy_attachments(visit));
-    finish_form(form, attachments)
+    let attachments = collect_attachments(|visit| val.move_attachments(visit));
+    Ok((form, attachments))
 }
 
 fn collect_attachments<F>(traverse: F) -> Vec<InputFile>

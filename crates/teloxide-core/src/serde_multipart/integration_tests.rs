@@ -1149,7 +1149,7 @@ async fn clone_before_id_initialization_gets_independent_attachment() {
 }
 
 #[tokio::test]
-async fn clone_after_id_initialization_shares_attachment_identity() {
+async fn album_rebinds_clones_after_shared_id_initialization() {
     let file = InputFile::memory(&b"same-bytes"[..]).file_name("a.bin");
     // First use initializes the lazy attachment id (as a prior
     // serialization would).
@@ -1159,13 +1159,10 @@ async fn clone_after_id_initialization_shares_attachment_identity() {
     let (ids, parts) = media_group_wire(vec![file, clone]).await;
     assert_attach_ids_match_parts(&ids, &parts);
     assert_eq!(ids.len(), 2);
-    assert_eq!(ids[0], ids[1], "post-init clones share the attachment id");
+    assert_ne!(ids[0], ids[1], "each album occurrence needs its own reference");
     let files = file_parts(&parts);
     assert_eq!(files.len(), 2);
-    // Two parts under the shared name, with identical content (shared
-    // identity can only arise from a shared inner source) but the
-    // respective filename metadata.
-    assert_eq!(files[0].0, files[1].0);
+    assert_ne!(files[0].0, files[1].0);
     assert_eq!(files[0].2, files[1].2);
     let mut filenames: Vec<&str> = files.iter().map(|part| part.1.as_str()).collect();
     filenames.sort_unstable();
@@ -1230,4 +1227,153 @@ async fn binary_payloads_ending_in_crlf_or_dashes_survive_byte_framing() {
     let mut contents: Vec<&[u8]> = files.iter().map(|part| part.2.as_slice()).collect();
     contents.sort_unstable();
     assert_eq!(contents, [&b"data\r\n--"[..], &b"data\r\n\xff\xfe"[..]]);
+}
+
+#[tokio::test]
+async fn media_group_rebinds_before_borrowed_and_owned_encoding() {
+    use crate::{
+        requests::{HasPayload, MultipartPayload, Requester},
+        types::{InputMediaGroupItem as Item, InputMediaPhoto},
+        Bot,
+    };
+
+    async fn parts(form: reqwest::multipart::Form) -> Vec<(String, String, Vec<u8>)> {
+        let boundary = form.boundary().to_owned();
+        let mut req =
+            Client::new().post("http://localhost.invalid").multipart(form).build().unwrap();
+        let body = req.body_mut().take().unwrap().collect().await.unwrap().to_bytes();
+        raw_parts(&body, &boundary)
+    }
+
+    let bytes = InputFile::memory(&b"same bytes\x00\xff"[..]);
+    let preinit = bytes.clone().file_name("before.bin");
+    let cached = serde_json::to_value(&bytes).unwrap();
+    let left = bytes.clone().file_name("left.bin");
+    let right = bytes.file_name("right.bin");
+    assert_eq!(serde_json::to_value(&left).unwrap(), cached);
+    assert_eq!(serde_json::to_value(&right).unwrap(), cached);
+    assert_ne!(serde_json::to_value(&preinit).unwrap(), cached);
+
+    let reader = InputFile::read(&b"reader replay"[..]);
+    let _ = serde_json::to_value(&reader).unwrap();
+    let distinct = file(b"other bytes", "cover.bin");
+    let media: [Item; 6] = [
+        InputMediaVideo::new(left).thumbnail(right).cover(distinct).into(),
+        InputMediaPhoto::new(preinit).into(),
+        InputMediaPhoto::new(reader.clone().file_name("read-a.bin")).into(),
+        InputMediaPhoto::new(reader.file_name("read-b.bin")).into(),
+        InputMediaPhoto::new(InputFile::file_id("previous-file".into())).into(),
+        InputMediaPhoto::new(InputFile::url("https://example.test/album.png".parse().unwrap()))
+            .into(),
+    ];
+    let bot = Bot::new("123:offline");
+    let original = bot.send_media_group(ChatId(1), media);
+    let unchanged = serde_json::to_value(original.payload_ref()).unwrap();
+
+    assert!(original.payload_ref().prepare_multipart().is_some());
+    let mut owned = original.payload_ref().clone();
+
+    let expected = [
+        (0, "media", "left.bin", &b"same bytes\x00\xff"[..]),
+        (0, "thumbnail", "right.bin", &b"same bytes\x00\xff"[..]),
+        (0, "cover", "cover.bin", &b"other bytes"[..]),
+        (1, "media", "before.bin", &b"same bytes\x00\xff"[..]),
+        (2, "media", "read-a.bin", &b"reader replay"[..]),
+        (3, "media", "read-b.bin", &b"reader replay"[..]),
+    ];
+    // Collect each request body before preparing the next one to assert
+    // successive reader replay, not simultaneous consumption.
+    let forms = [
+        parts(to_form_ref(original.payload_ref()).unwrap().await.unwrap()).await,
+        parts(super::to_form(&mut owned).unwrap().await.unwrap()).await,
+    ];
+    assert_eq!(serde_json::to_value(original.payload_ref()).unwrap(), unchanged);
+    for actual in forms {
+        let media: Value =
+            serde_json::from_slice(&actual.iter().find(|(name, _, _)| name == "media").unwrap().2)
+                .unwrap();
+        assert_eq!(media[4]["media"], "previous-file");
+        assert_eq!(media[5]["media"], "https://example.test/album.png");
+        let mut seen = BTreeSet::new();
+        for (index, slot, filename, bytes) in expected {
+            let name = media[index][slot].as_str().unwrap().strip_prefix("attach://").unwrap();
+            assert!(seen.insert(name), "{index}/{slot}: shared reference {name}");
+            let mut matching = actual.iter().filter(|(key, _, _)| key == name);
+            let (_, actual_name, actual_bytes) = matching.next().unwrap();
+            assert_eq!(actual_name, filename);
+            assert_eq!(actual_bytes, bytes);
+            assert!(matching.next().is_none());
+        }
+        assert_eq!(actual.len(), 2 + expected.len(), "no orphan file parts");
+    }
+}
+
+#[test]
+fn album_without_a_collision_uses_original_payload() {
+    use crate::{payloads::SendMediaGroup, requests::MultipartPayload, types::InputMediaPhoto};
+
+    let album = |files: [InputFile; 2]| {
+        SendMediaGroup::new(ChatId(1), files.map(|file| InputMediaPhoto::new(file).into()))
+    };
+    let both_remote = album([
+        InputFile::file_id("first".into()),
+        InputFile::url("https://example.test/second.jpg".parse().unwrap()),
+    ]);
+    assert!(both_remote.prepare_multipart().is_none());
+
+    let source = file(b"same", "clone.bin");
+    let cold_clone = source.clone();
+    let before = serde_json::to_value(&source).unwrap();
+    let cold = album([source, cold_clone]);
+    assert!(cold.prepare_multipart().is_none());
+    assert_eq!(serde_json::to_value(&cold).unwrap()["media"][0]["media"], before);
+
+    let independent = album([file(b"same", "same.bin"), file(b"same", "same.bin")]);
+    let standalone = serde_json::to_value(&independent).unwrap();
+    assert!(independent.prepare_multipart().is_none());
+    assert_eq!(serde_json::to_value(&independent).unwrap(), standalone);
+}
+
+#[test]
+fn legal_maximum_sticker_vector_avoids_a_snapshot_without_collisions() {
+    use crate::{
+        payloads::CreateNewStickerSet,
+        requests::MultipartPayload,
+        types::{InputSticker, StickerFormat, UserId},
+    };
+
+    let stickers = (0..50).map(|_| InputSticker {
+        sticker: InputFile::memory(&b"identical source bytes in independent files"[..]),
+        format: StickerFormat::Static,
+        emoji_list: vec!["🙂".into()],
+        mask_position: None,
+        keywords: Vec::new(),
+    });
+    let payload = CreateNewStickerSet::new(UserId(1), "fixture_by_demo_bot", "Fixture", stickers);
+    assert!(payload.prepare_multipart().is_none());
+}
+
+#[test]
+fn maximum_poll_slot_count_with_independent_uploads_uses_original_payload() {
+    use crate::{requests::MultipartPayload, types::PollType};
+
+    let video = || {
+        InputMediaVideo::new(file(b"video", "video.bin"))
+            .thumbnail(file(b"thumb", "thumb.bin"))
+            .cover(file(b"cover", "cover.bin"))
+    };
+    let options = (0..12).map(|id| {
+        InputPollOption::new(format!("Option {id}")).media(InputPollOptionMedia::Video(video()))
+    });
+    let mut poll = SendPoll::new(ChatId(1), "Quiz", options);
+    poll.type_ = Some(PollType::Quiz);
+    poll.correct_option_ids = Some(vec![0]);
+    poll.description = Some("Description".into());
+    poll.media = Some(InputPollMedia::Video(video()));
+    poll.explanation = Some("Explanation".into());
+    poll.explanation_media = Some(InputPollMedia::Video(video()));
+    let mut count = 0;
+    poll.copy_attachments(&mut |_| count += 1);
+    assert_eq!(count, 42);
+    assert!(poll.prepare_multipart().is_none());
 }

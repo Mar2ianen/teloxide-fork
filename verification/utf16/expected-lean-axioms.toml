@@ -705,3 +705,27 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_game_score_admission.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new"
+axioms = []
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.collision_rebinds"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.overflow_rebinds"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.keep_only_distinct"
+axioms = ["propext"]
+
+[[theorem]]
+name = "Teloxide.MultipartOccurrence.rebound_names_injective"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_keep_attachment_name.proof.refines"
+axioms = ["Quot.sound", "propext"]

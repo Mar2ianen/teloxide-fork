@@ -1022,7 +1022,8 @@ where
                 // (it's been supposedly waiting on the channel)
                 drop(tx);
 
-                join_idle_worker(handle)
+                // The handle owns the abort capability even before its first poll.
+                handle
             })
             .collect();
 
@@ -1143,17 +1144,11 @@ struct WorkerDeps<Err> {
 #[path = "workers_owner.rs"]
 mod workers_owner;
 
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-type WorkerHandle = tokio::task::JoinHandle<()>;
-
-// spawn_local can target the host LocalRuntime even inside a LocalSet.
-// Keep the abort guard with the handle as ownership passes from the worker
-// map to a pending send or the shutdown drain; dropping a plain JoinHandle
-// in any of those locations would detach the task into the host runtime.
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
+// A plain Tokio JoinHandle detaches on drop on both runtimes. Keep the
+// abort capability in the owning handle as it moves from a worker slot to
+// a send, an unpolled idle join, or a shutdown drain.
 struct WorkerHandle(Option<tokio::task::JoinHandle<()>>);
 
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl WorkerHandle {
     fn release(&mut self, end: workers_owner::WorkerEnd) {
         if let Some(handle) = workers_owner::release_worker(&mut self.0, end) {
@@ -1162,7 +1157,6 @@ impl WorkerHandle {
     }
 }
 
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl Future for WorkerHandle {
     type Output = Result<(), tokio::task::JoinError>;
 
@@ -1179,14 +1173,13 @@ impl Future for WorkerHandle {
     }
 }
 
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl Drop for WorkerHandle {
     fn drop(&mut self) {
         self.release(workers_owner::WorkerEnd::Abandoned);
     }
 }
 
-#[cfg(all(test, target_os = "emscripten", feature = "workers"))]
+#[cfg(test)]
 impl Deref for WorkerHandle {
     type Target = tokio::task::JoinHandle<()>;
 
@@ -1202,7 +1195,7 @@ fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> WorkerHandle
     }
     #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
     {
-        tokio::spawn(future)
+        WorkerHandle(Some(tokio::spawn(future)))
     }
 }
 
@@ -1576,43 +1569,6 @@ impl std::fmt::Display for WorkerError {
 
 impl std::error::Error for WorkerError {}
 
-// Workerd's WorkerHandle already aborts when abandoned. A native Tokio
-// JoinHandle detaches on Drop, so transfer an active abort guard alongside
-// the handle before inserting the (still unpolled) join into the drain.
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-struct AbortIdleJoin(Option<tokio::task::AbortHandle>);
-
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-impl AbortIdleJoin {
-    fn disarm(&mut self) {
-        let _ = workers_owner::release_worker(&mut self.0, workers_owner::WorkerEnd::Joined);
-    }
-}
-
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-impl Drop for AbortIdleJoin {
-    fn drop(&mut self) {
-        if let Some(handle) =
-            workers_owner::release_worker(&mut self.0, workers_owner::WorkerEnd::Abandoned)
-        {
-            handle.abort();
-        }
-    }
-}
-
-fn join_idle_worker(
-    handle: WorkerHandle,
-) -> impl Future<Output = Result<(), tokio::task::JoinError>> {
-    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-    let mut abort = AbortIdleJoin(Some(handle.abort_handle()));
-    async move {
-        let result = handle.await;
-        #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-        abort.disarm();
-        result
-    }
-}
-
 /// Awaits a terminated worker task and returns the reason it stopped.
 #[cfg(test)]
 async fn await_worker_termination(
@@ -1712,7 +1668,7 @@ mod tests {
             let worker = Worker {
                 tx,
                 rx: None,
-                handle: tokio::spawn(std::future::pending()),
+                handle: spawn_task(std::future::pending()),
                 is_waiting: Arc::new(AtomicBool::new(false)),
             };
             let abort = worker.handle.abort_handle();

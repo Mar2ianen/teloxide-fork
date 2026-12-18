@@ -176,3 +176,43 @@ fn native_ron_supported_shapes_preserve_the_same_controls() {
         assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), typed);
     }
 }
+
+#[test]
+fn game_ignores_all_undeclared_geo_fields_in_wire_formats() {
+    let game = json!({"type":"game","id":"g","game_short_name":"G"});
+    let expected = serde_json::from_str::<InlineQueryResult>(&game.to_string()).unwrap();
+    let cases = [
+        (json!("preview"), r#""preview""#),
+        (json!(true), "true"),
+        (Value::Null, "None"),
+        (json!(["draft"]), r#"["draft"]"#),
+        (json!({"note":"draft"}), r#"{"note":"draft"}"#),
+    ];
+    let keys = ["latitude", "longitude", "horizontal_accuracy"];
+    for (offset, _) in cases.iter().enumerate() {
+        let mut input = game.clone();
+        let mut ron_fields = Vec::new();
+        for (index, key) in keys.iter().enumerate() {
+            let (json_value, ron_value) = &cases[(offset + index) % cases.len()];
+            input[*key] = json_value.clone();
+            ron_fields.push(format!("{key}:{ron_value}"));
+        }
+        let fields = ron_fields.join(",");
+        let ron_base = r#"id:"g",game_short_name:"G""#;
+        for first in [true, false] {
+            let (json, cbor) = tag_order(&input, first);
+            assert_eq!(
+                serde_json::from_str::<InlineQueryResult>(&json).unwrap(),
+                expected,
+                "{json}"
+            );
+            assert_eq!(from_cbor::<InlineQueryResult>(cbor), expected);
+            let ron = if first {
+                format!(r#"(type:"game",{ron_base},{fields})"#)
+            } else {
+                format!(r#"({ron_base},{fields},type:"game")"#)
+            };
+            assert_eq!(ron::from_str::<InlineQueryResult>(&ron).unwrap(), expected, "{ron}");
+        }
+    }
+}

@@ -38,7 +38,7 @@ concurrency:
 
 jobs:
   differential:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     env:
       TDLIB_REV: f10611ee1f03f91ddae8185483a1ccfd3d664668
@@ -100,7 +100,7 @@ jobs:
             --features tba-oracle --test tba_wire -- --nocapture
 
   netsim:
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 25
     env:
       MTPROTO_REV: f2807beb89bc0d33dd4613a1d6297fa1096f7362

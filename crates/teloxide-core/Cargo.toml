@@ -10,7 +10,6 @@ homepage.workspace = true
 repository.workspace = true
 exclude = ["lean/**"]
 
-documentation = "https://docs.rs/teloxide-core/"
 readme = "README.md"
 
 keywords = ["teloxide", "telegram", "telegram-bot", "telegram-bot-api", "bot"]

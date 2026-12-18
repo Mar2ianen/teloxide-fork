@@ -7,7 +7,6 @@ edition.workspace = true
 license.workspace = true
 homepage.workspace = true
 repository.workspace = true
-documentation = "https://docs.rs/teloxide-url/"
 readme = "README.md"
 keywords = ["telegram", "url", "deep-link", "whatwg"]
 categories = ["web-programming", "parser-implementations"]

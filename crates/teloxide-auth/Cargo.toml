@@ -10,7 +10,6 @@ license.workspace = true
 homepage.workspace = true
 repository.workspace = true
 
-documentation = "https://docs.rs/teloxide-auth/"
 readme = "README.md"
 
 keywords = ["teloxide", "telegram", "auth", "oauth2", "oidc"]

@@ -1,12 +1,26 @@
 use crate::{
     payloads,
     requests::Payload,
+    serde_multipart::multipart_policy::keep_attachment_name,
     types::{InputFile, InputFileLike, InputMediaGroupItem, InputPaidMedia, InputSticker},
 };
 
 /// Payloads that need to be sent as `multipart/form-data` because they contain
 /// files inside.
 pub trait MultipartPayload: Payload {
+    /// Optionally supplies a request-local snapshot for multipart encoding.
+    ///
+    /// The snapshot supplies both serialized fields and attachments. It is
+    /// not revalidated, so it must preserve the validated values, attachment
+    /// sources and filenames. Only form-local attachment identifiers may
+    /// change. The default retains the original multipart behavior.
+    fn prepare_multipart(&self) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile));
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile));
@@ -32,7 +46,59 @@ pub trait MultipartPayload: Payload {
     }
 }
 
+pub(crate) fn prepare_occurrences<'a, T: Clone>(
+    value: &'a T,
+    scan: impl FnOnce(&'a T, &mut dyn FnMut(&'a InputFile)) -> bool,
+    bind: impl FnOnce(&mut T, &mut dyn FnMut(&mut InputFile)),
+) -> Option<T> {
+    // Includes every legal media group (10 × 3), paid-media group, and
+    // initial sticker list (50). Larger supported payloads still use a
+    // checked typed snapshot.
+    let mut seen = [""; 50];
+    let mut len = 0;
+    let mut needs_snapshot = false;
+    let supported = scan(value, &mut |file| {
+        if !file.needs_attach() || needs_snapshot {
+            return;
+        }
+        let id = file.id();
+        let has_capacity = len < seen.len();
+        if !keep_attachment_name(has_capacity, has_capacity && seen[..len].contains(&id)) {
+            needs_snapshot = true;
+        } else {
+            seen[len] = id;
+            len += 1;
+        }
+    });
+    if !supported || !needs_snapshot {
+        return None;
+    }
+    let mut snapshot = value.clone();
+    let mut ordinal = 0;
+    bind(&mut snapshot, &mut |file| {
+        if file.needs_attach() {
+            file.bind_multipart_occurrence(ordinal);
+            ordinal += 1;
+        }
+    });
+    Some(snapshot)
+}
+
+macro_rules! prepare_typed_fields {
+    ($field:ident) => {
+        fn prepare_multipart(&self) -> Option<Self> {
+            prepare_occurrences(
+                self,
+                |value, visit| value.$field.visit_file_refs(visit),
+                |value, visit| value.$field.visit_files_mut(visit),
+            )
+        }
+    };
+}
+
 impl MultipartPayload for payloads::SendPaidMedia {
+    prepare_typed_fields!(media);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media.iter().flat_map(InputPaidMedia::files).for_each(|f| f.copy_into(false, into))
     }
@@ -57,6 +123,8 @@ impl MultipartPayload for payloads::SendPaidMedia {
 }
 
 impl MultipartPayload for payloads::SendMediaGroup {
+    prepare_typed_fields!(media);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media
             .iter()
@@ -84,6 +152,8 @@ impl MultipartPayload for payloads::SendMediaGroup {
 }
 
 impl MultipartPayload for payloads::EditMessageMedia {
+    prepare_typed_fields!(media);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media.files().for_each(|f| f.copy_into(false, into))
     }
@@ -102,6 +172,8 @@ impl MultipartPayload for payloads::EditMessageMedia {
 }
 
 impl MultipartPayload for payloads::EditMessageMediaInline {
+    prepare_typed_fields!(media);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media.files().for_each(|f| f.copy_into(false, into))
     }
@@ -120,6 +192,8 @@ impl MultipartPayload for payloads::EditMessageMediaInline {
 }
 
 impl MultipartPayload for payloads::CreateNewStickerSet {
+    prepare_typed_fields!(stickers);
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.stickers
             .iter()
@@ -145,61 +219,49 @@ impl MultipartPayload for payloads::CreateNewStickerSet {
     }
 }
 
+// The same three source slots feed occurrence planning and both extraction
+// paths. The poll media types already own their variant-specific file leaves.
+macro_rules! poll_files {
+    ($poll:ident, $option:ident, $files:ident, $($borrow:tt)+) => {
+        [$poll.media.$option(), $poll.explanation_media.$option()]
+            .into_iter()
+            .flatten()
+            .flat_map(|media| media.$files())
+            .chain(
+                ($($borrow)+ $poll.options)
+                    .into_iter()
+                    .filter_map(|option| option.media.$option())
+                    .flat_map(|media| media.$files()),
+            )
+    };
+}
+
 impl MultipartPayload for payloads::SendPoll {
+    fn prepare_multipart(&self) -> Option<Self> {
+        prepare_occurrences(
+            self,
+            |poll, visit| {
+                poll_files!(poll, as_ref, files, &).for_each(visit);
+                true
+            },
+            |poll, visit| poll_files!(poll, as_mut, files_mut, &mut).for_each(visit),
+        )
+    }
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &self.media {
-            media.files().for_each(|file| file.copy_into(false, into));
-        }
-        if let Some(media) = &self.explanation_media {
-            media.files().for_each(|file| file.copy_into(false, into));
-        }
-        for option in &self.options {
-            if let Some(media) = &option.media {
-                media.files().for_each(|file| file.copy_into(false, into));
-            }
-        }
+        poll_files!(self, as_ref, files, &).for_each(|file| file.copy_into(false, into));
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &mut self.media {
-            media.files_mut().for_each(|file| file.move_into(false, into));
-        }
-        if let Some(media) = &mut self.explanation_media {
-            media.files_mut().for_each(|file| file.move_into(false, into));
-        }
-        for option in &mut self.options {
-            if let Some(media) = &mut option.media {
-                media.files_mut().for_each(|file| file.move_into(false, into));
-            }
-        }
+        poll_files!(self, as_mut, files_mut, &mut).for_each(|file| file.move_into(false, into));
     }
 
     fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &self.media {
-            media.files().for_each(|file| file.copy_into(true, into));
-        }
-        if let Some(media) = &self.explanation_media {
-            media.files().for_each(|file| file.copy_into(true, into));
-        }
-        for option in &self.options {
-            if let Some(media) = &option.media {
-                media.files().for_each(|file| file.copy_into(true, into));
-            }
-        }
+        poll_files!(self, as_ref, files, &).for_each(|file| file.copy_into(true, into));
     }
 
     fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &mut self.media {
-            media.files_mut().for_each(|file| file.move_into(true, into));
-        }
-        if let Some(media) = &mut self.explanation_media {
-            media.files_mut().for_each(|file| file.move_into(true, into));
-        }
-        for option in &mut self.options {
-            if let Some(media) = &mut option.media {
-                media.files_mut().for_each(|file| file.move_into(true, into));
-            }
-        }
+        poll_files!(self, as_mut, files_mut, &mut).for_each(|file| file.move_into(true, into));
     }
 }
 

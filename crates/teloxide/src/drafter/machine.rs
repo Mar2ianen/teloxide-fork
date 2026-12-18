@@ -90,7 +90,7 @@ enum PreviewRunResult<B: DrafterBackend> {
 }
 
 enum TerminalWait {
-    Permit(DrafterPermit),
+    Permit(DrafterPermit, Instant),
     AcquireError(DrafterAcquireError),
     Deadline,
     Cancelled,
@@ -225,18 +225,40 @@ where
         .map_err(|_| DrafterAcquireError::InvalidConfiguration)
 }
 
+#[path = "timer_deadline_policy.rs"]
+mod timer_deadline_policy;
+
+/// Check the exact timer value and the rounding headroom required by Tokio.
+pub(super) fn checked_timer_deadline(now: Instant, period: Duration) -> Option<Instant> {
+    let candidate = now.checked_add(period);
+    let rounding_fits = candidate
+        .is_some_and(|deadline| deadline.checked_add(Duration::from_nanos(999_999)).is_some());
+    timer_deadline_policy::admit_deadline(candidate, rounding_fits)
+}
+
+pub(super) fn checked_enclosed_timer_deadline(
+    now: Instant,
+    period: Duration,
+    enclosing: Instant,
+) -> Instant {
+    timer_deadline_policy::enclosed_deadline(checked_timer_deadline(now, period), enclosing)
+}
+
 async fn wait_for_terminal_permit<L, R>(
     limiter: &L,
     key: super::DrafterRateLimitKey,
     priority: DrafterPriority,
     request_class: DrafterRequestClass,
     reply: &mut oneshot::Sender<R>,
-    deadline: Instant,
+    deadline: Option<Instant>,
     retry_not_before: Option<Instant>,
 ) -> TerminalWait
 where
     L: DrafterRateLimiter,
 {
+    let Some(deadline) = deadline else {
+        return if reply.is_closed() { TerminalWait::Cancelled } else { TerminalWait::Deadline };
+    };
     if let Some(retry_not_before) = retry_not_before.filter(|retry| *retry > Instant::now()) {
         tokio::select! {
             biased;
@@ -251,7 +273,7 @@ where
         _ = reply.closed() => TerminalWait::Cancelled,
         _ = tokio::time::sleep_until(deadline) => TerminalWait::Deadline,
         permit = limiter.acquire(key, priority, request_class) => match permit {
-            Ok(permit) => TerminalWait::Permit(permit),
+            Ok(permit) => TerminalWait::Permit(permit, deadline),
             Err(error) => TerminalWait::AcquireError(error),
         },
     }
@@ -270,10 +292,12 @@ where
     // potentially large request future into an additional state machine.
     let mut future = std::pin::pin!(future);
     let call = async {
-        match request_timeout {
-            Some(request_timeout) => {
-                tokio::time::timeout(request_timeout, future.as_mut()).await.map_err(|_| ())
+        match request_timeout.and_then(|period| checked_timer_deadline(Instant::now(), period)) {
+            Some(request_deadline) => {
+                tokio::time::timeout_at(request_deadline, future.as_mut()).await.map_err(|_| ())
             }
+            // An unrepresentable inner deadline cannot be earlier than this
+            // operation's checked absolute bound; let the outer timer classify it.
             None => Ok(future.as_mut().await),
         }
     };
@@ -319,13 +343,8 @@ fn preview_wait_remaining(now: Instant, started: Instant, delay: Duration) -> Du
 }
 
 fn preview_checkpoint(now: Instant, remaining: Duration) -> Option<Instant> {
-    let checked = |delay| {
-        let deadline = now.checked_add(delay)?;
-        // Tokio rounds a deadline up to the nearest millisecond.
-        deadline.checked_add(Duration::from_nanos(999_999))?;
-        Some(deadline)
-    };
-    checked(remaining).or_else(|| checked(PREVIEW_RECHECK_INTERVAL))
+    checked_timer_deadline(now, remaining)
+        .or_else(|| checked_timer_deadline(now, PREVIEW_RECHECK_INTERVAL))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -988,8 +1007,19 @@ where
             return;
         }
         let cleanup_request_class = self.cleanup_request_class();
+        if !request_scheduling {
+            self.backend
+                .as_mut()
+                .expect("backend exists for successful cleanup")
+                .set_request_context(None);
+        }
 
-        let cleanup_deadline = Instant::now() + self.config.request_timeout;
+        let Some(cleanup_deadline) =
+            checked_timer_deadline(Instant::now(), self.config.request_timeout)
+        else {
+            self.record_cleanup_timeout();
+            return;
+        };
         if request_scheduling {
             match tokio::time::timeout_at(
                 cleanup_deadline,
@@ -1007,7 +1037,9 @@ where
                     self.backend
                         .as_mut()
                         .expect("backend exists for successful cleanup")
-                        .set_request_context(Some(context));
+                        .set_request_context(Some(
+                            context.with_enclosing_deadline(cleanup_deadline),
+                        ));
                     let result = {
                         let backend =
                             self.backend.as_mut().expect("backend exists for successful cleanup");
@@ -1032,14 +1064,9 @@ where
                 }
             }
         } else {
-            self.backend
-                .as_mut()
-                .expect("backend exists for successful cleanup")
-                .set_request_context(None);
             let result = {
                 let backend = self.backend.as_mut().expect("backend exists for cleanup");
-                tokio::time::timeout(self.config.request_timeout, backend.cleanup_after_delivery())
-                    .await
+                tokio::time::timeout_at(cleanup_deadline, backend.cleanup_after_delivery()).await
             };
             self.observe_success_cleanup_result(result);
         }
@@ -2203,8 +2230,24 @@ mod tests {
         }
     }
 
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    enum PendingTerminalRoute {
+        Commit,
+        Finish,
+        Abort,
+    }
+
     struct HangingBackend {
-        finish_attempts: Arc<Mutex<usize>>,
+        calls: Arc<Mutex<Vec<PendingTerminalRoute>>>,
+        entered: Arc<tokio::sync::Notify>,
+    }
+
+    impl HangingBackend {
+        async fn pending<T>(&self, route: PendingTerminalRoute) -> T {
+            self.calls.lock().unwrap().push(route);
+            self.entered.notify_one();
+            std::future::pending().await
+        }
     }
 
     impl DrafterBackend for HangingBackend {
@@ -2228,16 +2271,15 @@ mod tests {
         }
 
         async fn commit_segment(&mut self, _final_payload: &String) -> Result<String, Self::Error> {
-            std::future::pending().await
+            self.pending(PendingTerminalRoute::Commit).await
         }
 
         async fn finish(&mut self, _final_payload: &String) -> Result<String, Self::Error> {
-            *self.finish_attempts.lock().unwrap() += 1;
-            std::future::pending().await
+            self.pending(PendingTerminalRoute::Finish).await
         }
 
         async fn abort(&mut self) -> Result<(), Self::Error> {
-            Ok(())
+            self.pending(PendingTerminalRoute::Abort).await
         }
 
         fn classify_error(
@@ -2978,49 +3020,59 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn terminal_deadline_before_first_permit_still_aborts_preview() {
-        let abort_calls = Arc::new(Mutex::new(0));
-        let backend = ClassifiedBackend {
-            previews: Arc::new(Mutex::new(Vec::new())),
-            update_calls: 0,
-            fail_update_at: None,
-            final_attempts: Arc::new(Mutex::new(0)),
-            retry_final_once: false,
-            rejected_final: false,
-            ambiguous_final: false,
-            commit_attempts: Arc::new(Mutex::new(0)),
-            retry_commit_once: false,
-            invalid_commit_once: false,
-            cleanup_retry_once: false,
-            abort_cleanup_retry_once: false,
-            abort_calls: Arc::clone(&abort_calls),
-            preview_message_id: Some(teloxide_core::types::MessageId(91)),
-            expires_without_refresh: false,
-        };
-        let limiter = InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO);
-        limiter.penalize(DrafterRateLimitScope::Global, Duration::from_secs(10));
-        let (drafter, _sink) = Drafter::snapshots(
-            backend,
-            limiter,
-            DraftConfig {
-                request_timeout: Duration::from_secs(1),
-                terminal_timeout: Duration::from_secs(1),
-                ..DraftConfig::default()
-            },
-        )
-        .unwrap();
+        for route in [PendingTerminalRoute::Commit, PendingTerminalRoute::Finish] {
+            let commit_attempts = Arc::new(Mutex::new(0));
+            let final_attempts = Arc::new(Mutex::new(0));
+            let abort_calls = Arc::new(Mutex::new(0));
+            let backend = ClassifiedBackend {
+                previews: Arc::new(Mutex::new(Vec::new())),
+                update_calls: 0,
+                fail_update_at: None,
+                final_attempts: Arc::clone(&final_attempts),
+                retry_final_once: false,
+                rejected_final: false,
+                ambiguous_final: false,
+                commit_attempts: Arc::clone(&commit_attempts),
+                retry_commit_once: false,
+                invalid_commit_once: false,
+                cleanup_retry_once: false,
+                abort_cleanup_retry_once: false,
+                abort_calls: Arc::clone(&abort_calls),
+                preview_message_id: Some(teloxide_core::types::MessageId(91)),
+                expires_without_refresh: false,
+            };
+            let limiter = InProcessRateLimiter::new(Duration::ZERO, Duration::ZERO);
+            limiter.penalize(DrafterRateLimitScope::Global, Duration::from_secs(10));
+            let (mut drafter, _sink) = Drafter::snapshots(
+                backend,
+                limiter,
+                DraftConfig {
+                    request_timeout: Duration::from_secs(1),
+                    terminal_timeout: Duration::from_secs(1),
+                    ..DraftConfig::default()
+                },
+            )
+            .unwrap();
 
-        let finish = tokio::spawn(async move { drafter.finish("final".to_owned()).await });
-        for _ in 0..3 {
-            tokio::task::yield_now().await;
+            match route {
+                PendingTerminalRoute::Commit => assert!(matches!(
+                    drafter.commit_segment("segment".to_owned()).await,
+                    Err(DraftCommitError::DeadlineExceeded {
+                        delivery: DeliveryCertainty::NotAttempted
+                    })
+                )),
+                PendingTerminalRoute::Finish => assert!(matches!(
+                    drafter.finish("final".to_owned()).await,
+                    Err(DraftFinishError::DeadlineExceeded {
+                        delivery: DeliveryCertainty::NotAttempted
+                    })
+                )),
+                PendingTerminalRoute::Abort => unreachable!(),
+            }
+            assert_eq!(*commit_attempts.lock().unwrap(), 0);
+            assert_eq!(*final_attempts.lock().unwrap(), 0);
+            assert_eq!(*abort_calls.lock().unwrap(), 1);
         }
-        tokio::time::advance(Duration::from_secs(1)).await;
-        let result = finish.await.unwrap();
-
-        assert!(matches!(
-            result,
-            Err(DraftFinishError::DeadlineExceeded { delivery: DeliveryCertainty::NotAttempted })
-        ));
-        assert_eq!(*abort_calls.lock().unwrap(), 1);
     }
 
     #[tokio::test(start_paused = true)]
@@ -3182,38 +3234,59 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn terminal_backend_timeout_is_unknown_and_bounded() {
-        let finish_attempts = Arc::new(Mutex::new(0));
-        let backend = HangingBackend { finish_attempts: Arc::clone(&finish_attempts) };
-        let (drafter, _sink) = Drafter::snapshots(
-            backend,
-            NoopLimiter,
-            DraftConfig {
-                request_timeout: Duration::from_millis(20),
-                terminal_timeout: Duration::from_secs(1),
-                ..DraftConfig::default()
-            },
-        )
-        .unwrap();
-        let finish = tokio::spawn(async move { drafter.finish("final".to_owned()).await });
+    async fn terminal_request_timeout_matrix_preserves_public_outcomes() {
+        use PendingTerminalRoute::{Abort, Commit, Finish};
 
-        for _ in 0..3 {
-            tokio::task::yield_now().await;
-        }
-        assert_eq!(*finish_attempts.lock().unwrap(), 1);
-        tokio::time::advance(Duration::from_millis(20)).await;
-        for _ in 0..3 {
-            tokio::task::yield_now().await;
-        }
-        let result = tokio::time::timeout(Duration::from_secs(1), finish)
-            .await
-            .expect("backend timeout must finish")
+        for route in [Commit, Finish, Abort] {
+            let calls = Arc::new(Mutex::new(Vec::new()));
+            let entered = Arc::new(tokio::sync::Notify::new());
+            let backend =
+                HangingBackend { calls: Arc::clone(&calls), entered: Arc::clone(&entered) };
+            let (mut drafter, _sink) = Drafter::snapshots(
+                backend,
+                NoopLimiter,
+                DraftConfig {
+                    request_timeout: Duration::from_millis(20),
+                    terminal_timeout: Duration::from_secs(1),
+                    ..DraftConfig::default()
+                },
+            )
             .unwrap();
+            let operation = tokio::spawn(Box::pin(async move {
+                match route {
+                    Commit => assert!(matches!(
+                        drafter.commit_segment("segment".to_owned()).await,
+                        Err(DraftCommitError::RequestTimeout {
+                            delivery: DeliveryCertainty::Unknown
+                        })
+                    )),
+                    Finish => assert!(matches!(
+                        drafter.finish("final".to_owned()).await,
+                        Err(DraftFinishError::RequestTimeout {
+                            delivery: DeliveryCertainty::Unknown
+                        })
+                    )),
+                    Abort => assert!(matches!(
+                        drafter.abort().await,
+                        Err(DraftAbortError::RequestTimeout)
+                    )),
+                }
+            }));
 
-        assert!(matches!(
-            result,
-            Err(DraftFinishError::RequestTimeout { delivery: DeliveryCertainty::Unknown })
-        ));
+            tokio::time::timeout(Duration::from_secs(1), entered.notified())
+                .await
+                .expect("backend must be entered");
+            let started = Instant::now();
+            tokio::time::advance(Duration::from_millis(19)).await;
+            assert!(!operation.is_finished(), "{route:?}: deadline fired early");
+            tokio::time::advance(Duration::from_millis(1)).await;
+            tokio::time::timeout(Duration::from_secs(1), operation)
+                .await
+                .expect("request timeout must finish")
+                .unwrap();
+            assert!(started.elapsed() < Duration::from_secs(1), "{route:?}: terminal timeout used");
+            assert_eq!(calls.lock().unwrap().as_slice(), [route]);
+        }
     }
 
     #[tokio::test(start_paused = true)]

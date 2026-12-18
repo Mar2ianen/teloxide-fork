@@ -1,4 +1,7 @@
+import Proofs.OutboxHeartbeat
+import Proofs.DrafterTimerDeadline
 import Proofs.CommandRoute
+import Proofs.MultipartOccurrence
 import Lean
 import Proofs.Utf16
 import Proofs.MessagePolicy
@@ -47,7 +50,10 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.DurableObjectCas, `Proofs.DurableObjectCas,
     `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
     `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress,
-    `Spec.CommandRoute, `Proofs.CommandRoute]
+    `Spec.CommandRoute, `Proofs.CommandRoute,
+    `Spec.OutboxHeartbeat, `Proofs.OutboxHeartbeat,
+    `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
+    `Spec.DrafterTimerDeadline, `Proofs.DrafterTimerDeadline]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -268,3 +274,13 @@ run_cmd do
 #print axioms Teloxide.CommandRoute.advance_select
 #print axioms Teloxide.CommandRoute.fold_refines_selection
 #print axioms teloxide_utf16_verification.model_command_route_step.proof.refines
+
+#print axioms teloxide_utf16_verification.model_outbox_heartbeat.proof.refines
+#print axioms Teloxide.MultipartOccurrence.keeps_iff_capacity_and_new
+#print axioms Teloxide.MultipartOccurrence.collision_rebinds
+#print axioms Teloxide.MultipartOccurrence.overflow_rebinds
+#print axioms Teloxide.MultipartOccurrence.keep_only_distinct
+#print axioms Teloxide.MultipartOccurrence.rebound_names_injective
+#print axioms teloxide_utf16_verification.model_keep_attachment_name.proof.refines
+
+#print axioms teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines

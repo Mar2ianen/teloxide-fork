@@ -199,8 +199,9 @@ impl InputFile {
     /// made earlier initialize independently. A filename override does not
     /// reset an existing id. Identity is not content equality: cloned paths
     /// are opened separately, and filenames can differ for the same id.
-    /// The current serializer emits a part per visited upload, including
-    /// repeated names. This is not a guarantee of server interpretation.
+    /// This id is used by standalone serialization. Multipart payloads with
+    /// typed planning rebind repeated names in a request-local snapshot.
+    /// Unplanned payloads may still emit repeated names.
     pub(crate) fn id(&self) -> &str {
         let random = || Arc::from(&*uuid::Uuid::new_v4().as_simple().encode_lower(&mut [0; 32]));
         self.id.get_or_init(random)
@@ -227,6 +228,12 @@ impl InputFile {
     #[cfg(test)]
     pub(crate) fn attachment_id_initialized(&self) -> bool {
         self.id.get().is_some()
+    }
+
+    /// Binds an upload in a private multipart snapshot, not the caller's file.
+    pub(crate) fn bind_multipart_occurrence(&mut self, ordinal: usize) {
+        debug_assert!(self.needs_attach());
+        self.id = OnceCell::from(Arc::from(format!("file-{ordinal}")));
     }
 
     /// Takes this file out.
@@ -632,8 +639,17 @@ impl Decoder for BytesDecoder {
 /// `InputSticker`)
 pub(crate) trait InputFileLike {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
-
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile));
+
+    // A false result means this carrier has not opted into typed planning.
+    // The encoder must then discard the entire preflight, not use a partial plan.
+    fn visit_file_refs<'a>(&'a self, _: &mut dyn FnMut(&'a InputFile)) -> bool {
+        false
+    }
+
+    fn visit_files_mut(&mut self, _: &mut dyn FnMut(&mut InputFile)) {
+        unreachable!("mutable traversal is only used after successful typed preflight")
+    }
 }
 
 impl InputFileLike for InputFile {
@@ -648,12 +664,18 @@ impl InputFileLike for InputFile {
             into(self.take());
         }
     }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        visit(self);
+        true
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        visit(self);
+    }
 }
 
-impl<T> InputFileLike for Option<T>
-where
-    T: InputFileLike,
-{
+impl<T: InputFileLike> InputFileLike for Option<T> {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         if let Some(this) = self {
             this.copy_into(only_attachments, into)
@@ -665,12 +687,19 @@ where
             this.move_into(only_attachments, into)
         }
     }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.as_ref().is_none_or(|value| value.visit_file_refs(visit))
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        if let Some(value) = self {
+            value.visit_files_mut(visit);
+        }
+    }
 }
 
-impl<T> InputFileLike for Vec<T>
-where
-    T: InputFileLike,
-{
+impl<T: InputFileLike> InputFileLike for Vec<T> {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
         for value in self {
             value.copy_into(only_attachments, into);
@@ -682,15 +711,33 @@ where
             value.move_into(only_attachments, into);
         }
     }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.iter().all(|value| value.visit_file_refs(visit))
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        for value in self {
+            value.visit_files_mut(visit);
+        }
+    }
 }
 
 impl InputFileLike for InputSticker {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.copy_into(only_attachments, into)
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.sticker.move_into(only_attachments, into)
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.sticker.visit_file_refs(visit)
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        self.sticker.visit_files_mut(visit);
     }
 }
 

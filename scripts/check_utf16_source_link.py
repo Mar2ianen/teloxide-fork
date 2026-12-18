@@ -13,6 +13,14 @@ EXPECTED_LINKS = {
         "../../../crates/teloxide-core/src/requests/validation/game_score_policy.rs",
         "crates/teloxide-core/src/requests/validation/game_score_policy.rs",
     ),
+    "outbox_heartbeat_policy.rs": (
+        "../../../crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs",
+        "crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs",
+    ),
+    "drafter_timer_deadline_policy.rs": (
+        "../../../crates/teloxide/src/drafter/timer_deadline_policy.rs",
+        "crates/teloxide/src/drafter/timer_deadline_policy.rs",
+    ),
     "command_route_policy.rs": (
         "../../../crates/teloxide-macros/src/command_route_policy.rs",
         "crates/teloxide-macros/src/command_route_policy.rs",

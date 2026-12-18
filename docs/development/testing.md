@@ -14,7 +14,7 @@ CI or imply that unlisted CPU architectures are exercised.
 | macOS | 2 | No regular native CI runner. |
 | Windows | 2 | No regular native CI runner. |
 | FreeBSD | 2 | No regular native CI runner. |
-| WASM | 2 | Emscripten fixtures execute in real Workerd. The plain `wasm32-unknown-unknown` feature matrix is compile-checked, with selected Storage/Auth controls also executed under Node. |
+| WASM | 2 | Emscripten fixtures execute in real Workerd. For plain `wasm32-unknown-unknown`, regular CI checks portable Storage/Auth builds and runs selected Storage/Auth controls under Node; this is not full facade or Bot API HTTP runtime coverage. |
 
 [Native CI](../../.github/workflows/ci.yml) and the
 [WASM workflow](../../.github/workflows/experimental-cloudflare-tokio.yml)

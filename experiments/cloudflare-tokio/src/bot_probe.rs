@@ -133,6 +133,9 @@ use teloxide::types as fixture_types;
 #[path = "../../../crates/teloxide-core/tests/fixtures/mixed_message_lifecycle.rs"]
 mod mixed_message_fixture;
 
+#[path = "service_message_fixture.rs"]
+mod service_message_fixture;
+
 // Fixed, ordinary three-message chain. This is a lifecycle smoke
 // test, not a stack measurement or a portable depth-limit assertion.
 fn reply_chain_lifecycle(update: &Update) -> bool {
@@ -185,6 +188,9 @@ pub async fn exercise(mut req: Request, env: Env) -> Result<Response> {
     if check_replies.as_deref() == Some("1") {
         if let Err(message) = quote_line_feed_fixture::quote_line_feed_routes() {
             return Response::error(message, 500);
+        }
+        if let Err(field) = service_message_fixture::service_message_lifecycle() {
+            return Response::error(format!("Fixture service lifecycle changed at {field}"), 500);
         }
         if let Err(route) = mixed_message_fixture::message_update_entry_points() {
             return Response::error(format!("Fixture reply lifecycle changed at {route}"), 500);

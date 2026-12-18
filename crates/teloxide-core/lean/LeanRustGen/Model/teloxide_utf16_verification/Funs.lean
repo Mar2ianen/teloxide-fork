@@ -1895,9 +1895,28 @@ def model_command_route_step
   | command_route_policy.CommandRoute.LegacyError err => ok (4#u8, some err)
 
 /-- [teloxide_utf16_verification::model_game_score_admission]:
-    Source: 'src/lib.rs', lines 993:0-995:1
+    Source: 'src/lib.rs', lines 992:0-994:1
     Visibility: public -/
 def model_game_score_admission (score : Std.I32) : Result Bool := do
   game_score_policy.admissible_game_score score
+
+/-- [teloxide_utf16_verification::outbox_heartbeat_policy::admit_timer_deadline]:
+    Source: 'src/outbox_heartbeat_policy.rs', lines 4:0-10:1 -/
+def outbox_heartbeat_policy.admit_timer_deadline
+  {T : Type _} (candidate : Option T) (rounding_fits : Bool) :
+  Result (Option T)
+  := do
+  if rounding_fits
+  then ok candidate
+  else ok none
+
+/-- [teloxide_utf16_verification::model_outbox_heartbeat]:
+    Source: 'src/lib.rs', lines 1012:0-1014:1
+    Visibility: public -/
+def model_outbox_heartbeat
+  (candidate : Option Std.U64) (rounding_fits : Bool) :
+  Result (Option Std.U64)
+  := do
+  outbox_heartbeat_policy.admit_timer_deadline candidate rounding_fits
 
 end teloxide_utf16_verification

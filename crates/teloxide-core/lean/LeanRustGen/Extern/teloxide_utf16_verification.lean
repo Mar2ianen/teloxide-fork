@@ -142,3 +142,6 @@ def teloxide_utf16_verification.model_command_route_step.rs : type_of% @teloxide
 
 @[extern "rs:crate::model_game_score_admission(_)"]
 def teloxide_utf16_verification.model_game_score_admission.rs : type_of% @teloxide_utf16_verification.model_game_score_admission := @teloxide_utf16_verification.model_game_score_admission
+
+@[extern "rs:crate::model_outbox_heartbeat(_,_)"]
+def teloxide_utf16_verification.model_outbox_heartbeat.rs : type_of% @teloxide_utf16_verification.model_outbox_heartbeat := @teloxide_utf16_verification.model_outbox_heartbeat

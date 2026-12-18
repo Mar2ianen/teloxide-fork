@@ -871,3 +871,21 @@ hash = "sha256:0a72e2be332276b446065584ad4ccf47b049e12b58403e49d587a30740c84d7e"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/GameScoreAdmission.lean:8"
+
+[[model]]
+rust = "crate::model_outbox_heartbeat"
+lean = "teloxide_utf16_verification.model_outbox_heartbeat"
+items = [
+  { rust = "crate::model_outbox_heartbeat", hash = "sha256:c60720738f70586ffff152e822a886be8382022927537623339302c46c4f6006" },
+  { rust = "crate::outbox_heartbeat_policy::admit_timer_deadline", hash = "sha256:c4b760b3c81230ab2aa9f63e4e9037b8f2f0c3e929bc4197a84af8c0df33802a" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "outbox_heartbeat_spec.admit"
+spec_block = "crate::outbox_heartbeat_spec"
+spec_hash = "sha256:9c6234e6f7d251225c2a9ad3d40d56ffa1d0d601b8d87034d70a345c3b99672b"
+hash = "sha256:18ef3c2522851c3b6567e01cdcee9ec399950f76b0769e258d8ece56f378e524"
+status = "proved"
+axioms = ["Quot.sound", "propext"]
+proof = "lean/Proofs/OutboxHeartbeat.lean:9"

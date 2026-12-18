@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "drafter_timer_deadline_policy.rs": (
+        "../../../crates/teloxide/src/drafter/timer_deadline_policy.rs",
+        "crates/teloxide/src/drafter/timer_deadline_policy.rs",
+    ),
     "command_route_policy.rs": (
         "../../../crates/teloxide-macros/src/command_route_policy.rs",
         "crates/teloxide-macros/src/command_route_policy.rs",

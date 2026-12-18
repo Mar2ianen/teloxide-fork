@@ -225,11 +225,23 @@ where
         .map_err(|_| DrafterAcquireError::InvalidConfiguration)
 }
 
+#[path = "timer_deadline_policy.rs"]
+mod timer_deadline_policy;
+
 /// Check the exact timer value and the rounding headroom required by Tokio.
 pub(super) fn checked_timer_deadline(now: Instant, period: Duration) -> Option<Instant> {
-    let deadline = now.checked_add(period)?;
-    deadline.checked_add(Duration::from_nanos(999_999))?;
-    Some(deadline)
+    let candidate = now.checked_add(period);
+    let rounding_fits = candidate
+        .is_some_and(|deadline| deadline.checked_add(Duration::from_nanos(999_999)).is_some());
+    timer_deadline_policy::admit_deadline(candidate, rounding_fits)
+}
+
+pub(super) fn checked_enclosed_timer_deadline(
+    now: Instant,
+    period: Duration,
+    enclosing: Instant,
+) -> Instant {
+    timer_deadline_policy::enclosed_deadline(checked_timer_deadline(now, period), enclosing)
 }
 
 async fn wait_for_terminal_permit<L, R>(

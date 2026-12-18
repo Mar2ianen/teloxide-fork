@@ -1,3 +1,4 @@
+import Proofs.DrafterTimerDeadline
 import Proofs.CommandRoute
 import Lean
 import Proofs.Utf16
@@ -266,3 +267,5 @@ run_cmd do
 #print axioms Teloxide.CommandRoute.advance_select
 #print axioms Teloxide.CommandRoute.fold_refines_selection
 #print axioms teloxide_utf16_verification.model_command_route_step.proof.refines
+
+#print axioms teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines

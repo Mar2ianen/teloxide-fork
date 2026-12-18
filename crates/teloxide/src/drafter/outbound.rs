@@ -178,9 +178,11 @@ impl DrafterRequestContext {
             (Some(timeout), Some(enclosing_deadline)) => {
                 // A missing later deadline cannot outrun this checked bound.
                 // Keep representable per-request deadlines unchanged, including ties.
-                let deadline =
-                    super::machine::checked_timer_deadline(tokio::time::Instant::now(), timeout)
-                        .unwrap_or(enclosing_deadline);
+                let deadline = super::machine::checked_enclosed_timer_deadline(
+                    tokio::time::Instant::now(),
+                    timeout,
+                    enclosing_deadline,
+                );
                 tokio::time::timeout_at(deadline, request()).await
             }
             (Some(timeout), None) => tokio::time::timeout(timeout, request()).await,

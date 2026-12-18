@@ -701,3 +701,7 @@ axioms = ["propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_command_route_step.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

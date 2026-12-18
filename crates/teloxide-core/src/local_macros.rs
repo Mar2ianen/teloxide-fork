@@ -2043,9 +2043,9 @@ macro_rules! requester_forward {
     (@method set_game_score $body:ident $ty:ident) => {
         type SetGameScore = $ty![SetGameScore];
 
-        fn set_game_score<C>(&self, user_id: UserId, score: u64, chat_id: C, message_id: MessageId) -> Self::SetGameScore where C: Into<ChatId> {
+        fn set_game_score<C>(&self, user_id: UserId, score: i32, chat_id: C, message_id: MessageId) -> Self::SetGameScore where C: Into<ChatId> {
             let this = self;
-            $body!(set_game_score this (user_id: UserId, score: u64, chat_id: C, message_id: MessageId))
+            $body!(set_game_score this (user_id: UserId, score: i32, chat_id: C, message_id: MessageId))
         }
     };
     (@method get_game_high_scores $body:ident $ty:ident) => {
@@ -2132,9 +2132,9 @@ macro_rules! requester_forward {
     (@method set_game_score_inline $body:ident $ty:ident) => {
         type SetGameScoreInline = $ty![SetGameScoreInline];
 
-        fn set_game_score_inline<I>(&self, user_id: UserId, score: u64, inline_message_id: I) -> Self::SetGameScoreInline where I: Into<String> {
+        fn set_game_score_inline<I>(&self, user_id: UserId, score: i32, inline_message_id: I) -> Self::SetGameScoreInline where I: Into<String> {
             let this = self;
-            $body!(set_game_score_inline this (user_id: UserId, score: u64, inline_message_id: I))
+            $body!(set_game_score_inline this (user_id: UserId, score: i32, inline_message_id: I))
         }
     };
     (@method stop_message_live_location_inline $body:ident $ty:ident) => {

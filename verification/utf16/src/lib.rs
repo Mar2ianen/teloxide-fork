@@ -970,3 +970,25 @@ pub fn model_command_route_step(
         CommandRoute::LegacyError(err) => (4, Some(err)),
     }
 }
+
+
+#[path = "game_score_policy.rs"]
+mod game_score_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod game_score_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The signed request score can be sent only if below-zero is false.
+    def admissible (score : I32) : Bool := !(decide (score < 0#i32))
+    "#
+}
+
+/// Pure sign-admission policy shared by normal and inline game requests.
+/// The integration tests cover the separate HTTP dispatch boundary.
+#[lean_rust::model(refines = game_score_spec::admissible)]
+pub fn model_game_score_admission(score: i32) -> bool {
+    game_score_policy::admissible_game_score(score)
+}

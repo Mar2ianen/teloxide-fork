@@ -1006,14 +1006,8 @@ async fn game_score_public_requests_reject_negatives_without_connecting() {
         reason: InvalidValueReason::MustBeInRange { min: 0, max: i32::MAX as usize },
     };
     for result in [
-        bot.set_game_score(UserId(7), -1, chat, MessageId(13))
-            .send()
-            .await
-            .unwrap_err(),
-        bot.set_game_score_inline(UserId(7), -1, "inline")
-            .send_ref()
-            .await
-            .unwrap_err(),
+        bot.set_game_score(UserId(7), -1, chat, MessageId(13)).send().await.unwrap_err(),
+        bot.set_game_score_inline(UserId(7), -1, "inline").send_ref().await.unwrap_err(),
         bot.clone()
             .erase()
             .set_game_score_inline(UserId(7), -1, "inline")

@@ -1,3 +1,27 @@
+//! Validates request payloads before dispatch.
+//!
+//! Game-score inputs used to be `u64`. Both payloads now take `i32`.
+//! Convert unsigned scores without truncation before constructing a request.
+//!
+//! ```compile_fail,E0308
+//! use teloxide_core::{payloads::{SetGameScore, SetGameScoreInline}, types::{ChatId, MessageId, UserId}};
+//! let score: u64 = 10;
+//! let _ = SetGameScore::new(UserId(1), score, ChatId(2), MessageId(3));
+//! let _ = SetGameScoreInline::new(UserId(1), score, "inline".to_owned());
+//! ```
+//!
+//! ```
+//! use teloxide_core::{
+//!     payloads::{SetGameScore, SetGameScoreInline},
+//!     types::{ChatId, MessageId, UserId},
+//! };
+//! let old_score: u64 = 10;
+//! let score = i32::try_from(old_score)?;
+//! let _ = SetGameScore::new(UserId(1), score, ChatId(2), MessageId(3));
+//! let _ = SetGameScoreInline::new(UserId(1), score, "inline".to_owned());
+//! # Ok::<(), std::num::TryFromIntError>(())
+//! ```
+
 use std::fmt;
 
 mod native_keyboard_style;

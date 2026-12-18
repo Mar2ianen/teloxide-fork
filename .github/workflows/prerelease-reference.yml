@@ -30,7 +30,7 @@ env:
 jobs:
   entities:
     name: Wire and TDLib formatting (seed ${{ matrix.seed }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 115
     strategy:
       fail-fast: false
@@ -115,7 +115,7 @@ jobs:
 
   url:
     name: URL conformance (seed ${{ matrix.seed }})
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     strategy:
       fail-fast: false
@@ -156,7 +156,7 @@ jobs:
 
   codegen:
     name: IR and codegen reproducibility
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262

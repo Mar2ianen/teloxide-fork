@@ -15,6 +15,29 @@ use super::{
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct PreviewAck;
 
+/// Acknowledgement of a preview update, distinguishing an unusable identity.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum PreviewOutcome {
+    /// The backend acknowledged the preview under its ordinary contract.
+    Acknowledged,
+    /// The send was accepted without a usable message identifier.
+    /// No replacement send, edit, or cleanup should be inferred.
+    AcceptedWithoutId,
+}
+
+/// Result of a segment commit or finish at the backend boundary.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub enum DrafterTerminalOutcome<T> {
+    /// The terminal operation itself was acknowledged. This is not a
+    /// guarantee of immediate visibility or an addressable output message.
+    Acknowledged(T),
+    /// An earlier preview was accepted without an identifier. No new
+    /// terminal operation was sent and the payload was not acknowledged.
+    AcceptedWithoutId,
+}
+
 /// Cleanup failure together with the preview message it targeted.
 ///
 /// The message identifier is kept separately from the backend's active
@@ -71,6 +94,16 @@ pub trait DrafterBackend: Send + 'static {
         preview: Self::Preview,
     ) -> impl Future<Output = Result<PreviewAck, Self::Error>> + Send;
 
+    /// Updates the preview and reports whether the accepted result can
+    /// participate in this backend's normal preview lifecycle.
+    fn update_outcome(
+        &mut self,
+        preview: Self::Preview,
+    ) -> impl Future<Output = Result<PreviewOutcome, Self::Error>> + Send {
+        let update = self.update(preview);
+        async move { update.await.map(|_| PreviewOutcome::Acknowledged) }
+    }
+
     fn commit_segment(
         &mut self,
         final_payload: &Self::Final,
@@ -80,6 +113,27 @@ pub trait DrafterBackend: Send + 'static {
         &mut self,
         final_payload: &Self::Final,
     ) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send;
+
+    /// Commits the segment, distinguishing a locally blocked operation
+    /// from acknowledgement of the requested payload.
+    fn commit_segment_outcome(
+        &mut self,
+        final_payload: &Self::Final,
+    ) -> impl Future<Output = Result<DrafterTerminalOutcome<Self::SegmentOutput>, Self::Error>> + Send
+    {
+        let commit = self.commit_segment(final_payload);
+        async move { commit.await.map(DrafterTerminalOutcome::Acknowledged) }
+    }
+
+    /// Finalizes the draft with the same outcome contract as segment commit.
+    fn finish_outcome(
+        &mut self,
+        final_payload: &Self::Final,
+    ) -> impl Future<Output = Result<DrafterTerminalOutcome<Self::Output>, Self::Error>> + Send
+    {
+        let finish = self.finish(final_payload);
+        async move { finish.await.map(DrafterTerminalOutcome::Acknowledged) }
+    }
 
     fn abort(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send;
 

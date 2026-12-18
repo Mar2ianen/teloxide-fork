@@ -1,6 +1,6 @@
 //! Telegram Bot API delivery backends for the generic drafter runtime.
 
-use std::{collections::VecDeque, future::Future, time::Duration};
+use std::{collections::VecDeque, future::Future, num::NonZeroI32, time::Duration};
 
 use teloxide_core::{
     errors::{ApiError, RequestError},
@@ -8,7 +8,7 @@ use teloxide_core::{
         EditMessageTextSetters, SendMessageDraftSetters, SendMessageSetters,
         SendRichMessageDraftSetters, SendRichMessageSetters,
     },
-    requests::Requester,
+    requests::{InvalidValueReason, RequestFieldPath, RequestValidationError, Requester},
     types::{
         BusinessConnectionId, CallbackQueryId, ChatId, EffectId, EphemeralMessageParameters,
         InlineKeyboardMarkup, InputRichMessage, LinkPreviewOptions, Message, MessageEntity,
@@ -23,7 +23,7 @@ use super::{
     CleanupFailure, DeliveryCertainty, DraftConfig, DraftId, DraftSink, DraftStartError, Drafter,
     DrafterBackend, DrafterCapabilities, DrafterErrorClass, DrafterErrorDisposition, DrafterMode,
     DrafterOperation, DrafterRateLimitKey, DrafterRequestContext, DrafterRequestError,
-    InProcessRateLimiter, PreviewAck, ReplacePreview,
+    DrafterTerminalOutcome, InProcessRateLimiter, PreviewAck, PreviewOutcome, ReplacePreview,
 };
 
 fn classify_request_error(
@@ -617,10 +617,64 @@ where
     .await
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum PreviewTarget {
+    #[default]
+    NotSent,
+    AcceptedWithoutId,
+    Addressable(NonZeroI32),
+}
+
+impl PreviewTarget {
+    fn from_accepted_id(id: MessageId) -> Self {
+        match NonZeroI32::new(id.0) {
+            Some(id) => Self::Addressable(id),
+            None => Self::AcceptedWithoutId,
+        }
+    }
+
+    fn addressable(self) -> Option<NonZeroI32> {
+        match self {
+            Self::Addressable(id) => Some(id),
+            Self::NotSent | Self::AcceptedWithoutId => None,
+        }
+    }
+
+    fn outcome(self) -> PreviewOutcome {
+        match self {
+            Self::AcceptedWithoutId => PreviewOutcome::AcceptedWithoutId,
+            Self::NotSent | Self::Addressable(_) => PreviewOutcome::Acknowledged,
+        }
+    }
+
+    async fn blocks_request(self, context: &mut Option<DrafterRequestContext>) -> bool {
+        if self == Self::AcceptedWithoutId {
+            cancel_unused_context(context.take()).await;
+            true
+        } else {
+            false
+        }
+    }
+}
+
+fn no_addressable_preview() -> DrafterRequestError {
+    DrafterRequestError::Inner(RequestError::Validation(RequestValidationError::InvalidValue {
+        path: RequestFieldPath::field("message_id"),
+        reason: InvalidValueReason::MustBeNonZero,
+    }))
+}
+
+fn legacy_terminal<T>(outcome: DrafterTerminalOutcome<T>) -> Result<T, DrafterRequestError> {
+    match outcome {
+        DrafterTerminalOutcome::Acknowledged(output) => Ok(output),
+        DrafterTerminalOutcome::AcceptedWithoutId => Err(no_addressable_preview()),
+    }
+}
+
 async fn edit_text<R>(
     bot: &R,
     chat_id: ChatId,
-    message_id: MessageId,
+    message_id: NonZeroI32,
     text: String,
     options: &TelegramEditOptions,
     context: &mut Option<DrafterRequestContext>,
@@ -630,7 +684,11 @@ where
     R::EditMessageText: Send,
 {
     execute_request(context, super::DrafterRequestClass::Mutation, || async {
-        apply_edit_options(bot.edit_message_text(chat_id, message_id, text), options).await
+        apply_edit_options(
+            bot.edit_message_text(chat_id, MessageId(message_id.get()), text),
+            options,
+        )
+        .await
     })
     .await
 }
@@ -638,27 +696,30 @@ where
 async fn update_status_preview<R>(
     bot: &R,
     chat_id: ChatId,
-    preview_message_id: &mut Option<MessageId>,
+    preview_target: &mut PreviewTarget,
     preview: String,
     preview_send_options: &TelegramSendOptions,
     edit_options: &TelegramEditOptions,
     context: &mut Option<DrafterRequestContext>,
-) -> Result<PreviewAck, DrafterRequestError>
+) -> Result<PreviewOutcome, DrafterRequestError>
 where
     R: Requester<Err = RequestError>,
     R::SendMessage: Send,
     R::EditMessageText: Send,
 {
-    let result = if let Some(message_id) = *preview_message_id {
+    if preview_target.blocks_request(context).await {
+        return Ok(PreviewOutcome::AcceptedWithoutId);
+    }
+    let result = if let Some(message_id) = preview_target.addressable() {
         edit_text(bot, chat_id, message_id, preview, edit_options, context).await
     } else {
         let message = send_text(bot, chat_id, preview, preview_send_options, context).await?;
-        *preview_message_id = Some(message.id);
+        *preview_target = PreviewTarget::from_accepted_id(message.id);
         Ok(message)
     };
     match result {
-        Ok(_) => Ok(PreviewAck),
-        Err(error) if is_message_not_modified(&error) => Ok(PreviewAck),
+        Ok(_) => Ok(preview_target.outcome()),
+        Err(error) if is_message_not_modified(&error) => Ok(preview_target.outcome()),
         Err(error) => Err(error),
     }
 }
@@ -666,7 +727,7 @@ where
 async fn delete_message<R>(
     bot: &R,
     chat_id: ChatId,
-    message_id: MessageId,
+    message_id: NonZeroI32,
     context: &mut Option<DrafterRequestContext>,
 ) -> Result<(), DrafterRequestError>
 where
@@ -674,7 +735,7 @@ where
     R::DeleteMessage: Send,
 {
     execute_request(context, super::DrafterRequestClass::Mutation, || async {
-        bot.delete_message(chat_id, message_id).await.map(|_| ())
+        bot.delete_message(chat_id, MessageId(message_id.get())).await.map(|_| ())
     })
     .await
 }
@@ -682,13 +743,17 @@ where
 async fn edit_rich_text(
     bot: &Bot,
     chat_id: ChatId,
-    message_id: MessageId,
+    message_id: NonZeroI32,
     text: InputRichMessage,
     options: &TelegramEditOptions,
     context: &mut Option<DrafterRequestContext>,
 ) -> Result<Message, DrafterRequestError> {
     execute_request(context, super::DrafterRequestClass::Mutation, || async {
-        apply_edit_options(bot.edit_message_rich_text(chat_id, message_id, text), options).await
+        apply_edit_options(
+            bot.edit_message_rich_text(chat_id, MessageId(message_id.get()), text),
+            options,
+        )
+        .await
     })
     .await
 }
@@ -1064,16 +1129,16 @@ pub enum StatusCleanup {
 /// stops and propagates, entry retained). Payload-specific send/edit
 /// logic stays in the individual backends.
 struct StatusPreviewCleanup {
-    preview_message_id: Option<MessageId>,
+    preview_target: PreviewTarget,
     policy: StatusCleanup,
     failure: Option<CleanupFailure<DrafterRequestError>>,
-    pending_ids: VecDeque<MessageId>,
+    pending_ids: VecDeque<NonZeroI32>,
 }
 
 impl StatusPreviewCleanup {
     fn new() -> Self {
         Self {
-            preview_message_id: None,
+            preview_target: PreviewTarget::NotSent,
             policy: StatusCleanup::DeleteAfterFinalSuccess,
             failure: None,
             pending_ids: VecDeque::new(),
@@ -1085,18 +1150,20 @@ impl StatusPreviewCleanup {
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.preview_message_id
+        self.preview_target.addressable().map(|id| MessageId(id.get()))
     }
 
     /// Whether a cleanup request is currently possible (shared by the
     /// after-delivery and abort possible-probes).
     fn cleanup_possible(&self) -> bool {
-        self.policy == StatusCleanup::DeleteAfterFinalSuccess
-            && (self.preview_message_id.is_some() || !self.pending_ids.is_empty())
+        self.preview_target != PreviewTarget::AcceptedWithoutId
+            && self.policy == StatusCleanup::DeleteAfterFinalSuccess
+            && (self.preview_target.addressable().is_some() || !self.pending_ids.is_empty())
     }
 
     fn queue_preview_for_cleanup(&mut self) {
-        if let Some(message_id) = self.preview_message_id.take() {
+        if let Some(message_id) = self.preview_target.addressable() {
+            self.preview_target = PreviewTarget::NotSent;
             self.pending_ids.push_back(message_id);
         }
     }
@@ -1104,7 +1171,9 @@ impl StatusPreviewCleanup {
     /// Detaches the current preview into the pending queue; returns
     /// whether any cleanup work is pending.
     fn prepare_after_delivery(&mut self) -> bool {
-        if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
+        if self.preview_target == PreviewTarget::AcceptedWithoutId
+            || self.policy != StatusCleanup::DeleteAfterFinalSuccess
+        {
             return false;
         }
         self.queue_preview_for_cleanup();
@@ -1128,6 +1197,9 @@ impl StatusPreviewCleanup {
         R: Requester<Err = RequestError>,
         R::DeleteMessage: Send,
     {
+        if self.preview_target.blocks_request(context).await {
+            return Ok(());
+        }
         if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
             cancel_unused_context(context.take()).await;
             return Ok(());
@@ -1136,7 +1208,8 @@ impl StatusPreviewCleanup {
             let result = delete_message(bot, chat_id, message_id, context).await;
             self.pending_ids.pop_front();
             if let Err(error) = result {
-                self.failure = Some(CleanupFailure { message_id, error });
+                self.failure =
+                    Some(CleanupFailure { message_id: MessageId(message_id.get()), error });
             }
         }
         Ok(())
@@ -1154,6 +1227,9 @@ impl StatusPreviewCleanup {
         R: Requester<Err = RequestError>,
         R::DeleteMessage: Send,
     {
+        if self.preview_target.blocks_request(context).await {
+            return Ok(());
+        }
         if self.policy != StatusCleanup::DeleteAfterFinalSuccess {
             cancel_unused_context(context.take()).await;
             return Ok(());
@@ -1291,11 +1367,24 @@ where
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
+        let already_accepted = self.cleanup.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
+        } else {
+            Ok(PreviewAck)
+        }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: String,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
         let mut context = self.request_context.take();
         update_status_preview(
             &self.bot,
             self.chat_id,
-            &mut self.cleanup.preview_message_id,
+            &mut self.cleanup.preview_target,
             preview,
             &self.preview_send_options,
             &self.edit_options,
@@ -1308,23 +1397,31 @@ where
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
-        let mut context = self.request_context.take();
-        let result = send_rich(
-            &self.bot,
-            self.chat_id,
-            final_payload.clone(),
-            &self.final_send_options,
-            &mut context,
-        )
-        .await;
-        result
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.finish_outcome(final_payload).await
     }
 
     async fn finish(
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.cleanup.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
         send_rich(
             &self.bot,
             self.chat_id,
@@ -1333,6 +1430,7 @@ where
             &mut context,
         )
         .await
+        .map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn cleanup_after_delivery(&mut self) -> Result<(), DrafterRequestError> {
@@ -1519,11 +1617,24 @@ where
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
+        let already_accepted = self.cleanup.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
+        } else {
+            Ok(PreviewAck)
+        }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: String,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
         let mut context = self.request_context.take();
         update_status_preview(
             &self.bot,
             self.chat_id,
-            &mut self.cleanup.preview_message_id,
+            &mut self.cleanup.preview_target,
             preview,
             &self.preview_send_options,
             &self.edit_options,
@@ -1536,20 +1647,28 @@ where
         &mut self,
         final_payload: &String,
     ) -> Result<Message, DrafterRequestError> {
-        let mut context = self.request_context.take();
-        let result = send_text(
-            &self.bot,
-            self.chat_id,
-            final_payload.clone(),
-            &self.final_send_options,
-            &mut context,
-        )
-        .await;
-        result
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
+        self.finish_outcome(final_payload).await
     }
 
     async fn finish(&mut self, final_payload: &String) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.cleanup.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
         send_text(
             &self.bot,
             self.chat_id,
@@ -1558,6 +1677,7 @@ where
             &mut context,
         )
         .await
+        .map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn cleanup_after_delivery(&mut self) -> Result<(), DrafterRequestError> {
@@ -1618,7 +1738,7 @@ where
 pub struct EditInPlaceBackend<R> {
     bot: R,
     chat_id: ChatId,
-    message_id: Option<MessageId>,
+    preview_target: PreviewTarget,
     last_message: Option<Message>,
     last_fingerprint: Option<u64>,
     send_options: TelegramSendOptions,
@@ -1640,7 +1760,7 @@ impl<R> EditInPlaceBackend<R> {
         Self {
             bot,
             chat_id,
-            message_id: None,
+            preview_target: PreviewTarget::NotSent,
             last_message: None,
             last_fingerprint: None,
             send_options: TelegramSendOptions::default(),
@@ -1732,17 +1852,33 @@ where
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.message_id
+        self.preview_target.addressable().map(|id| MessageId(id.get()))
     }
 
     async fn update(&mut self, preview: String) -> Result<PreviewAck, DrafterRequestError> {
+        let already_accepted = self.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
+        } else {
+            Ok(PreviewAck)
+        }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: String,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(PreviewOutcome::AcceptedWithoutId);
+        }
         let current_fingerprint = fingerprint(&preview);
         if self.last_fingerprint == Some(current_fingerprint) {
             cancel_unused_context(context).await;
-            return Ok(PreviewAck);
+            return Ok(self.preview_target.outcome());
         }
-        let result = if let Some(message_id) = self.message_id {
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_text(
                 &self.bot,
                 self.chat_id,
@@ -1756,7 +1892,10 @@ where
             let message =
                 send_text(&self.bot, self.chat_id, preview, &self.send_options, &mut context)
                     .await?;
-            self.message_id = Some(message.id);
+            self.preview_target = PreviewTarget::from_accepted_id(message.id);
+            if self.preview_target == PreviewTarget::AcceptedWithoutId {
+                return Ok(PreviewOutcome::AcceptedWithoutId);
+            }
             self.last_message = Some(message.clone());
             Ok(message)
         };
@@ -1764,11 +1903,11 @@ where
             Ok(message) => {
                 self.last_message = Some(message);
                 self.last_fingerprint = Some(current_fingerprint);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) if is_message_not_modified(&error) => {
                 self.last_fingerprint = Some(current_fingerprint);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) => Err(error),
         }
@@ -1778,8 +1917,18 @@ where
         &mut self,
         final_payload: &String,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        let result = if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_text(
                 &self.bot,
                 self.chat_id,
@@ -1801,26 +1950,36 @@ where
         };
         match result {
             Ok(message) => {
-                self.message_id = None;
+                self.preview_target = PreviewTarget::NotSent;
                 self.last_message = None;
                 self.last_fingerprint = None;
-                Ok(message)
+                Ok(DrafterTerminalOutcome::Acknowledged(message))
             }
             Err(error) if is_message_not_modified(&error) => {
                 let Some(message) = self.last_message.take() else {
                     return Err(error);
                 };
-                self.message_id = None;
+                self.preview_target = PreviewTarget::NotSent;
                 self.last_fingerprint = None;
-                Ok(message)
+                Ok(DrafterTerminalOutcome::Acknowledged(message))
             }
             Err(error) => Err(error),
         }
     }
 
     async fn finish(&mut self, final_payload: &String) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &String,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             match edit_text(
                 &self.bot,
                 self.chat_id,
@@ -1846,7 +2005,8 @@ where
                 &mut context,
             )
             .await
-        }
+        };
+        result.map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
@@ -1855,7 +2015,7 @@ where
             cancel_unused_context(context).await;
             return Ok(());
         }
-        let Some(message_id) = self.message_id else {
+        let Some(message_id) = self.preview_target.addressable() else {
             cancel_unused_context(context).await;
             return Ok(());
         };
@@ -1864,7 +2024,8 @@ where
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort && self.message_id.is_some()
+        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort
+            && self.preview_target.addressable().is_some()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -1892,12 +2053,13 @@ where
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation =
-            if self.message_id.is_none() && matches!(operation, DrafterOperation::Preview) {
-                DrafterOperation::PreviewFirstSend
-            } else {
-                operation
-            };
+        let operation = if self.preview_target == PreviewTarget::NotSent
+            && matches!(operation, DrafterOperation::Preview)
+        {
+            DrafterOperation::PreviewFirstSend
+        } else {
+            operation
+        };
         classify_request_error(operation, error)
     }
 }
@@ -1908,7 +2070,7 @@ where
 pub struct RichEditInPlaceBackend {
     bot: Bot,
     chat_id: ChatId,
-    message_id: Option<MessageId>,
+    preview_target: PreviewTarget,
     last_message: Option<Message>,
     last_preview: Option<InputRichMessage>,
     send_options: TelegramSendOptions,
@@ -1923,7 +2085,7 @@ impl RichEditInPlaceBackend {
         Self {
             bot,
             chat_id,
-            message_id: None,
+            preview_target: PreviewTarget::NotSent,
             last_message: None,
             last_preview: None,
             send_options: TelegramSendOptions::default(),
@@ -2002,19 +2164,35 @@ impl DrafterBackend for RichEditInPlaceBackend {
     }
 
     fn preview_message_id(&self) -> Option<MessageId> {
-        self.message_id
+        self.preview_target.addressable().map(|id| MessageId(id.get()))
     }
 
     async fn update(
         &mut self,
         preview: InputRichMessage,
     ) -> Result<PreviewAck, DrafterRequestError> {
+        let already_accepted = self.preview_target == PreviewTarget::AcceptedWithoutId;
+        self.update_outcome(preview).await?;
+        if already_accepted {
+            Err(no_addressable_preview())
+        } else {
+            Ok(PreviewAck)
+        }
+    }
+
+    async fn update_outcome(
+        &mut self,
+        preview: InputRichMessage,
+    ) -> Result<PreviewOutcome, DrafterRequestError> {
         let mut context = self.request_context.take();
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(PreviewOutcome::AcceptedWithoutId);
+        }
         if self.last_preview.as_ref() == Some(&preview) {
             cancel_unused_context(context).await;
-            return Ok(PreviewAck);
+            return Ok(self.preview_target.outcome());
         }
-        let result = if let Some(message_id) = self.message_id {
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             edit_rich_text(
                 &self.bot,
                 self.chat_id,
@@ -2033,18 +2211,21 @@ impl DrafterBackend for RichEditInPlaceBackend {
                 &mut context,
             )
             .await?;
-            self.message_id = Some(message.id);
+            self.preview_target = PreviewTarget::from_accepted_id(message.id);
+            if self.preview_target == PreviewTarget::AcceptedWithoutId {
+                return Ok(PreviewOutcome::AcceptedWithoutId);
+            }
             Ok(message)
         };
         match result {
             Ok(message) => {
                 self.last_message = Some(message);
                 self.last_preview = Some(preview);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) if is_message_not_modified(&error) => {
                 self.last_preview = Some(preview);
-                Ok(PreviewAck)
+                Ok(self.preview_target.outcome())
             }
             Err(error) => Err(error),
         }
@@ -2054,8 +2235,18 @@ impl DrafterBackend for RichEditInPlaceBackend {
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.commit_segment_outcome(final_payload).await?)
+    }
+
+    async fn commit_segment_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        let result = if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             match edit_rich_text(
                 &self.bot,
                 self.chat_id,
@@ -2083,19 +2274,29 @@ impl DrafterBackend for RichEditInPlaceBackend {
             .await
         };
         if result.is_ok() {
-            self.message_id = None;
+            self.preview_target = PreviewTarget::NotSent;
             self.last_message = None;
             self.last_preview = None;
         }
-        result
+        result.map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn finish(
         &mut self,
         final_payload: &InputRichMessage,
     ) -> Result<Message, DrafterRequestError> {
+        legacy_terminal(self.finish_outcome(final_payload).await?)
+    }
+
+    async fn finish_outcome(
+        &mut self,
+        final_payload: &InputRichMessage,
+    ) -> Result<DrafterTerminalOutcome<Message>, DrafterRequestError> {
         let mut context = self.request_context.take();
-        if let Some(message_id) = self.message_id {
+        if self.preview_target.blocks_request(&mut context).await {
+            return Ok(DrafterTerminalOutcome::AcceptedWithoutId);
+        }
+        let result = if let Some(message_id) = self.preview_target.addressable() {
             match edit_rich_text(
                 &self.bot,
                 self.chat_id,
@@ -2121,7 +2322,8 @@ impl DrafterBackend for RichEditInPlaceBackend {
                 &mut context,
             )
             .await
-        }
+        };
+        result.map(DrafterTerminalOutcome::Acknowledged)
     }
 
     async fn abort(&mut self) -> Result<(), DrafterRequestError> {
@@ -2130,7 +2332,7 @@ impl DrafterBackend for RichEditInPlaceBackend {
             cancel_unused_context(context).await;
             return Ok(());
         }
-        let Some(message_id) = self.message_id else {
+        let Some(message_id) = self.preview_target.addressable() else {
             cancel_unused_context(context).await;
             return Ok(());
         };
@@ -2139,7 +2341,8 @@ impl DrafterBackend for RichEditInPlaceBackend {
     }
 
     fn abort_request_possible(&self) -> bool {
-        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort && self.message_id.is_some()
+        self.abort_policy == EditAbortPolicy::DeletePreviewBestEffort
+            && self.preview_target.addressable().is_some()
     }
 
     fn is_request_timeout(&self, error: &Self::Error) -> bool {
@@ -2167,12 +2370,13 @@ impl DrafterBackend for RichEditInPlaceBackend {
         operation: DrafterOperation,
         error: &DrafterRequestError,
     ) -> DrafterErrorDisposition {
-        let operation =
-            if self.message_id.is_none() && matches!(operation, DrafterOperation::Preview) {
-                DrafterOperation::PreviewFirstSend
-            } else {
-                operation
-            };
+        let operation = if self.preview_target == PreviewTarget::NotSent
+            && matches!(operation, DrafterOperation::Preview)
+        {
+            DrafterOperation::PreviewFirstSend
+        } else {
+            operation
+        };
         classify_request_error(operation, error)
     }
 }
@@ -2655,12 +2859,12 @@ mod tests {
     #[test]
     fn status_cleanup_detaches_preview_before_admission() {
         let mut backend = StatusThenTextBackend::new(Bot::new("token"), ChatId(1));
-        backend.cleanup.preview_message_id = Some(MessageId(7));
+        backend.cleanup.preview_target = PreviewTarget::from_accepted_id(MessageId(7));
 
         assert!(backend.cleanup_after_delivery_possible());
         assert!(backend.prepare_cleanup_after_delivery());
-        assert_eq!(backend.cleanup.preview_message_id, None);
-        assert_eq!(backend.cleanup.pending_ids.front(), Some(&MessageId(7)));
+        assert_eq!(backend.cleanup.preview_message_id(), None);
+        assert_eq!(backend.cleanup.pending_ids.front().copied(), NonZeroI32::new(7));
     }
 
     #[test]
@@ -2668,7 +2872,7 @@ mod tests {
         let mut rich = StatusThenRichBackend::new(Bot::new("token"), ChatId(1));
         let mut text = StatusThenTextBackend::new(Bot::new("token"), ChatId(1));
         for cleanup in [&mut rich.cleanup, &mut text.cleanup] {
-            cleanup.preview_message_id = Some(MessageId(17));
+            cleanup.preview_target = PreviewTarget::from_accepted_id(MessageId(17));
             cleanup.set_policy(StatusCleanup::Keep);
             assert!(!cleanup.cleanup_possible());
             assert!(!cleanup.prepare_after_delivery());
@@ -2677,7 +2881,7 @@ mod tests {
             assert!(cleanup.prepare_after_delivery());
             assert!(cleanup.prepare_after_delivery());
             assert_eq!(cleanup.preview_message_id(), None);
-            assert_eq!(cleanup.pending_ids.iter().copied().collect::<Vec<_>>(), [MessageId(17)]);
+            assert_eq!(cleanup.pending_ids.iter().map(|id| id.get()).collect::<Vec<_>>(), [17]);
         }
     }
 

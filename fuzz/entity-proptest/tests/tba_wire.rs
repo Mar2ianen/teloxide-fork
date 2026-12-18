@@ -160,3 +160,73 @@ fn private_use_text_and_entities_survive_json_wire_roundtrip() {
     );
 }
 
+
+#[test]
+fn signed_discounts_survive_official_invoice_and_shipping_price_conversion() {
+    use serde_json::to_value;
+    use teloxide_core::{
+        payloads::{CreateInvoiceLink, SendInvoice},
+        types::{ChatId, InputMessageContentInvoice, LabeledPrice, ShippingOption},
+    };
+
+    let mut batch = Batch::new(&["primitives"]);
+    // These are normal fiat component shapes, never Stars invoices. Run only
+    // the local official converters and generic TDLib total check, not a Bot
+    // API server, provider request or currency-specific transaction.
+    for (parts, total) in [
+        (vec![("Product", 1500), ("Discount", -250)], 1250),
+        (vec![("Product", 900), ("Tax", 50), ("Discount", -300)], 650),
+        (
+            vec![("Product", 800), ("Included", 0), ("Discount", -25)],
+            775,
+        ),
+    ] {
+        let prices: Vec<_> = parts
+            .iter()
+            .map(|&(label, amount)| LabeledPrice::new(label, 0).amount(amount))
+            .collect();
+        let mut expected = total.to_string();
+        for (label, amount) in parts {
+            write!(expected, " {} {amount}", hex(label)).unwrap();
+        }
+
+        let send = SendInvoice::new(
+            ChatId(1),
+            "Product",
+            "Description",
+            "receipt",
+            "USD",
+            prices.clone(),
+        );
+        let link =
+            CreateInvoiceLink::new("Product", "Description", "receipt", "USD", prices.clone());
+        let inline = InputMessageContentInvoice::new::<_, _, _, String, _, _>(
+            "Product",
+            "Description",
+            "receipt",
+            "USD",
+            prices.clone(),
+        );
+        for (route, wire) in [
+            ("sendInvoice", to_value(send).unwrap()),
+            ("createInvoiceLink", to_value(link).unwrap()),
+            ("inline invoice", to_value(inline).unwrap()),
+        ] {
+            let actual = batch
+                .request(&format!("tba-invoice-prices\n{}", wire["prices"]))
+                .unwrap();
+            assert_eq!(actual, expected, "{route}");
+        }
+
+        let shipping = ShippingOption::new("fixture", "Delivery", prices);
+        let wire = to_value(shipping).unwrap();
+        let actual = batch
+            .request(&format!("tba-shipping-prices\n{wire}"))
+            .unwrap();
+        assert_eq!(
+            actual,
+            format!("{} {} {expected}", hex("fixture"), hex("Delivery"))
+        );
+    }
+    batch.finish().unwrap();
+}

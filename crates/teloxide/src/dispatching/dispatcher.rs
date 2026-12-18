@@ -585,6 +585,11 @@ where
     ///
     /// This method adds the same dependencies as [`Dispatcher::dispatch`].
     ///
+    /// If this future is cancelled after dispatch starts, drop the dispatcher
+    /// and build a new one. Cancellation is not a graceful shutdown:
+    /// accepted updates may not finish, and a shutdown waiter may resolve
+    /// before all workers are aborted.
+    ///
     /// With the `workers` feature on Emscripten, run this future on a
     /// Tokio `LocalRuntime` or inside a Tokio
     /// [`LocalSet`](tokio::task::LocalSet). Own the Dispatcher in the request
@@ -3311,6 +3316,111 @@ mod tests {
         drop(cycle);
         assert!(futures::poll!(waiter.as_mut()).is_ready());
         assert!(token.shutdown().is_err());
+    }
+
+    #[tokio::test]
+    async fn public_dispatch_drop_while_running_aborts_owned_workers_on_dispatcher_drop() {
+        public_dispatch_cancellation(false).await;
+    }
+
+    #[tokio::test]
+    async fn public_dispatch_drop_during_shutdown_resolves_waiter_and_aborts_drained_worker() {
+        public_dispatch_cancellation(true).await;
+    }
+
+    async fn public_dispatch_cancellation(during_shutdown: bool) {
+        use crate::update_listeners::StatefulListener;
+        use futures::StreamExt as _;
+        use tokio::sync::oneshot;
+
+        struct OnDrop(Option<oneshot::Sender<()>>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+
+        let server = spawn_mock_api(Arc::new(Mutex::new(MockApiState {
+            first_cycle_batch_size: 1,
+            get_updates_requests: 0,
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        })));
+        let bot = Bot::new("123:test").set_api_url(server.url.clone());
+        let (entered_tx, entered) = oneshot::channel();
+        let (dropped_tx, dropped) = oneshot::channel();
+        let notifications = Arc::new(Mutex::new(Some((entered_tx, dropped_tx))));
+        let handler = dptree::endpoint(move || {
+            let notifications = Arc::clone(&notifications);
+            async move {
+                let (entered, dropped) = notifications.lock().unwrap().take().unwrap();
+                let _guard = OnDrop(Some(dropped));
+                entered.send(()).unwrap();
+                std::future::pending::<Result<(), Infallible>>().await
+            }
+        });
+
+        let mut dispatcher = Dispatcher::builder(bot, handler).build();
+        let token = dispatcher.shutdown_token();
+        let (close_tx, close_rx) = oneshot::channel();
+        let (read_eof_tx, mut read_eof_rx) = oneshot::channel();
+        type ListenerState =
+            (crate::stop::StopToken, Option<(oneshot::Receiver<()>, oneshot::Sender<()>, Update)>);
+        let listener = StatefulListener::new(
+            (
+                crate::stop::mk_stop_token().0,
+                Some((close_rx, read_eof_tx, AlwaysReadyListener::new().prototype)),
+            ),
+            |state: &mut ListenerState| {
+                let (close_rx, read_eof_tx, update) = state.1.take().unwrap();
+                futures::stream::iter([Ok::<_, Infallible>(update)]).chain(
+                    futures::stream::once(async move {
+                        close_rx.await.unwrap();
+                        read_eof_tx.send(()).unwrap();
+                    })
+                    .filter_map(|()| async { None }),
+                )
+            },
+            |state: &mut ListenerState| state.0.clone(),
+        );
+        let listener_error = Arc::new(|err: Infallible| async move { match err {} });
+        let mut cycle = Box::pin(dispatcher.try_dispatch_with_listener(listener, listener_error));
+        tokio::select! {
+            result = tokio::time::timeout(Duration::from_secs(5), entered) => {
+                result.expect("worker never started").expect("worker didn't signal start");
+            }
+            result = &mut cycle => panic!("dispatch returned before cancellation: {result:?}"),
+        }
+
+        if during_shutdown {
+            let mut waiter = Box::pin(token.shutdown().expect("dispatcher is running"));
+            assert!(futures::poll!(waiter.as_mut()).is_pending());
+            close_tx.send(()).unwrap();
+            assert!(futures::poll!(cycle.as_mut()).is_pending());
+            read_eof_rx.try_recv().expect("listener EOF observed before the pending worker drain");
+            drop(cycle);
+            assert!(futures::poll!(waiter.as_mut()).is_ready());
+            // The drained handle belongs to the cancelled future, not the
+            // still-owned Dispatcher. Its worker must be aborted already.
+            tokio::time::timeout(Duration::from_secs(5), dropped)
+                .await
+                .expect("worker detached during shutdown")
+                .expect("worker drop not observed");
+            assert!(token.shutdown().is_err());
+            drop(dispatcher);
+        } else {
+            drop(cycle);
+            assert!(token.shutdown().is_err());
+            drop(dispatcher);
+            tokio::time::timeout(Duration::from_secs(5), dropped)
+                .await
+                .expect("worker detached on dispatcher drop")
+                .expect("worker drop not observed");
+        }
+        server.stop();
     }
 
     /// An always-ready update listener must not starve the shutdown

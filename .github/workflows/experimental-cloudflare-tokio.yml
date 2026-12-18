@@ -1,6 +1,8 @@
 name: Experimental Cloudflare Tokio WASM
 
 on:
+  push:
+    branches: [review/workers-0211-validation-1218]
   pull_request:
     branches: [next]
     paths:

@@ -17,23 +17,23 @@
 use std::{
     path::Path,
     sync::{
-        atomic::{AtomicBool, AtomicI64, Ordering},
         Arc,
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
 use sqlx::{
-    sqlite::{SqliteConnectOptions, SqlitePool},
     Row as _,
+    sqlite::{SqliteConnectOptions, SqlitePool},
 };
 
 use crate::{
-    sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
+    sqlite_path_policy::{SqlitePathKind, classify_sqlite_path},
     v2::{
-        deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
-        Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+        Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed,
+        ScopedKey, StorageError, Version, VersionedStorage, deadline_unix_ms, now_unix_ms,
     },
 };
 
@@ -1015,7 +1015,7 @@ mod tests {
 
     #[tokio::test]
     async fn sqlite_capability_views_match() {
-        use crate::v2::{capability_contract, Transaction, TransactionalStorage};
+        use crate::v2::{Transaction, TransactionalStorage, capability_contract};
 
         let storage = SqliteKvStorage::open(":memory:").await.unwrap();
         capability_contract::assert_all_backend_views(&*storage, true);
@@ -1054,6 +1054,44 @@ mod tests {
         let outcome = storage.replace_if_version(&k, version, b"stale".to_vec()).await.unwrap();
         assert!(matches!(outcome, ConditionalOutcome::Changed { .. }));
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"same".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_lease_ttl_starts_after_writer_wait() {
+        use std::{future::poll_fn, task::Poll};
+
+        let path = temp_db_path("lease-writer-wait");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "writer-wait");
+        let ttl = Duration::from_millis(40);
+        let writer = storage.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let mut acquire = storage.acquire(k.clone(), ttl);
+        poll_fn(|cx| {
+            assert!(acquire.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        tokio::time::sleep(ttl * 2).await;
+        let release_started = Instant::now();
+        writer.rollback().await.unwrap();
+        let first =
+            tokio::time::timeout(Duration::from_secs(5), acquire).await.unwrap().unwrap().unwrap();
+        // Compare with the time when the writer began to unlock, not the
+        // time the result arrives: a slow commit can consume the new TTL.
+        assert!(first.expires_at() > release_started);
+
+        assert!(storage.release(&first).await.unwrap());
+        let before_zero = Instant::now();
+        let zero = storage.acquire(k.clone(), Duration::ZERO).await.unwrap().unwrap();
+        assert!(zero.expires_at() >= before_zero);
+        assert!(zero.expires_at() <= Instant::now());
+        assert!(zero.fencing_token() > first.fencing_token());
+        let next = storage.acquire(k, Duration::from_secs(1)).await.unwrap().unwrap();
+        assert!(next.fencing_token() > zero.fencing_token());
+        assert!(!storage.release(&first).await.unwrap());
+
         drop(storage);
         let _ = std::fs::remove_file(&path);
     }

@@ -24,8 +24,8 @@
 use std::{
     future::Future,
     sync::{
-        atomic::{AtomicBool, AtomicI64, Ordering},
         Arc,
+        atomic::{AtomicBool, AtomicI64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -36,8 +36,8 @@ use futures::{
 };
 
 use crate::v2::{
-    deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
-    Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
+    Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed,
+    ScopedKey, StorageError, Version, VersionedStorage, deadline_unix_ms, now_unix_ms,
 };
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -814,7 +814,7 @@ impl TursoKvStorage {
                             closing: AtomicBool::new(false),
                             wal_fencing,
                         }),
-                    })
+                    });
                 }
                 Ok(None) => last_err = StorageError::VersionConflict,
                 Err(err) if is_conflict(&err) => last_err = backend_err(err),
@@ -1200,7 +1200,7 @@ mod tests {
 
     #[tokio::test]
     async fn turso_capability_views_match_in_wal_and_mvcc() {
-        use crate::v2::{capability_contract, Transaction, TransactionalStorage};
+        use crate::v2::{Transaction, TransactionalStorage, capability_contract};
 
         for mvcc in [false, true] {
             let path = temp_db_path("capabilities");
@@ -1389,6 +1389,46 @@ mod tests {
         tx.put(k.clone(), b"kv still works".to_vec()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"kv still works".as_slice()));
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_lease_ttl_starts_after_writer_wait() {
+        use std::{future::poll_fn, task::Poll};
+
+        let path = temp_db_path("lease-writer-wait");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "writer-wait");
+        let ttl = Duration::from_millis(40);
+        let writer = storage.db.connect().unwrap();
+        writer.execute("BEGIN IMMEDIATE", ()).await.unwrap();
+        let mut acquire = storage.acquire(k.clone(), ttl);
+        poll_fn(|cx| {
+            assert!(acquire.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        tokio::time::sleep(ttl * 2).await;
+        let release_started = Instant::now();
+        writer.execute("ROLLBACK", ()).await.unwrap();
+        drop(writer);
+        let first =
+            tokio::time::timeout(Duration::from_secs(5), acquire).await.unwrap().unwrap().unwrap();
+        // Compare with the time when the writer began to unlock, not the
+        // time the result arrives: a slow commit can consume the new TTL.
+        assert!(first.expires_at() > release_started);
+
+        assert!(storage.release(&first).await.unwrap());
+        let before_zero = Instant::now();
+        let zero = storage.acquire(k.clone(), Duration::ZERO).await.unwrap().unwrap();
+        assert!(zero.expires_at() >= before_zero);
+        assert!(zero.expires_at() <= Instant::now());
+        assert!(zero.fencing_token() > first.fencing_token());
+        let next = storage.acquire(k, Duration::from_secs(1)).await.unwrap().unwrap();
+        assert!(next.fencing_token() > zero.fencing_token());
+        assert!(!storage.release(&first).await.unwrap());
+
         drop(storage);
         cleanup(&path);
     }

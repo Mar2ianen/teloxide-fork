@@ -390,6 +390,16 @@ the final send needs different routing, give the status backend ordinary
 `final_send_options`. Native draft backends keep their separate draft and
 final-send options. See [#760](https://github.com/Mar2ianen/teloxide-fork/pull/760).
 
+An ordinary preview send that Telegram accepts without a usable message ID
+(e.g. a scheduled response with `message_id = 0`) is not a delivered
+preview. The drafter stops sending for that segment: it does not edit or
+delete ID 0, replace the accepted send, or submit the requested final
+payload. `flush` reports `AcceptedWithoutId` for the accepted revision;
+`commit_segment` and `finish` report that no terminal request was sent.
+For direct backend use, `update_outcome`, `commit_segment_outcome` and
+`finish_outcome` expose the same distinction. Existing custom backend
+implementations need not change.
+
 ### teloxide — command headers and renderer equality
 
 - Send a non-empty command and at most one non-empty `@botname` suffix.

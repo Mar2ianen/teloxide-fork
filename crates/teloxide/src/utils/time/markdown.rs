@@ -2179,6 +2179,128 @@ mod tests {
     }
 
     #[test]
+    fn llm_unicode_marker_recovery_class() {
+        let formatter = LlmMarkdownFormatter::new();
+        let time = context();
+        let bindings = TimeBindings::default();
+        let rich = RichTextBindings::default();
+        let strict = RichTextRenderContext::for_llm(&time, &bindings, &rich).with_policies(
+            RichTextPolicies { invalid_time: InvalidTimePolicy::Error, ..RichTextPolicies::llm() },
+        );
+        let valid_tail = "now/14:::00/";
+        let valid = formatter.render_at(valid_tail, &time, instant()).unwrap();
+        assert_eq!(valid.markdown.matches("tg://time?unix=").count(), 2);
+
+        for (marker_prefix, byte_budget) in [
+            ("now+", 0),
+            ("now+1", 1),
+            ("now-2", 1),
+            ("12:::34", 1),
+            ("12:::3", 2),
+            ("2026-08-01T12:::", 3),
+            ("2026-08-01 12:::3", 2),
+        ] {
+            for scalar in ['x', 'é', '\u{301}', '時', '🦊', '𐐷'] {
+                for before in ["", "é字🦊 ", "`now+1x/`\n🦊 "] {
+                    let source = format!("{before}{marker_prefix}{scalar}xx/{valid_tail}");
+                    let start = before.len();
+                    let raw_end = start + marker_prefix.len() + byte_budget;
+                    // Independent oracle: str iteration enumerates whole scalar offsets.
+                    let boundaries: Vec<_> = source
+                        .char_indices()
+                        .map(|(i, _)| i)
+                        .chain(std::iter::once(source.len()))
+                        .collect();
+                    let end = *boundaries.iter().take_while(|&&i| i <= raw_end).last().unwrap();
+                    assert!(start < end, "{source:?}");
+                    let token = &source[start..end];
+
+                    let cursors = std::cell::RefCell::new(Vec::new());
+                    scan(&source, "llm", |input, index, dialect| {
+                        cursors.borrow_mut().push(index);
+                        scan_llm_marker(input, index, dialect)
+                    })
+                    .unwrap();
+                    let cursors = cursors.into_inner();
+                    assert!(cursors.iter().all(|i| boundaries.binary_search(i).is_ok()));
+                    assert!(cursors.windows(2).all(|pair| pair[0] < pair[1]), "{source:?}");
+                    assert!(cursors.windows(2).any(|pair| pair == [start, end]), "{source:?}");
+
+                    let parsed = formatter.parse(&source).unwrap();
+                    let tail_start = source.len() - valid_tail.len();
+                    let markers: Vec<_> = parsed
+                        .nodes
+                        .iter()
+                        .filter_map(|node| match node {
+                            RichNode::InvalidTime { literal, source_range } => {
+                                assert_eq!(literal, token, "{source:?}");
+                                Some((false, source_range.clone()))
+                            }
+                            RichNode::DateTime(node) => Some((true, node.source_range.clone())),
+                            _ => None,
+                        })
+                        .collect();
+                    assert_eq!(
+                        markers,
+                        [
+                            (false, start..end),
+                            (true, tail_start..tail_start + 4),
+                            (true, tail_start + 4..source.len()),
+                        ],
+                        "{source:?}"
+                    );
+
+                    let rendered = formatter.render_at(&source, &time, instant()).unwrap();
+                    assert_eq!(
+                        rendered.fallback_text,
+                        format!("{}{}", &source[..tail_start], valid.fallback_text)
+                    );
+                    assert_eq!(
+                        rendered.diagnostics,
+                        [RichTextDiagnostic::InvalidTimeToken { token: token.to_owned() },]
+                    );
+                    assert!(rendered.markdown.ends_with(&valid.markdown));
+                    let Err(RenderError::InvalidMarkup {
+                        dialect: "llm",
+                        byte_offset,
+                        literal,
+                        ..
+                    }) = formatter.render_with_context_at(&source, &strict, instant())
+                    else {
+                        panic!("strict mode did not reject {source:?}")
+                    };
+                    assert_eq!((byte_offset, literal.as_str()), (start, token));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn llm_truncated_and_code_marker_class_remain_literal() {
+        let formatter = LlmMarkdownFormatter::new();
+        for source in [
+            "",
+            "🦊 now+",
+            "é now-1",
+            "字 now+1h",
+            "🦊 12:::",
+            "é 12:::3",
+            "字 2026-08-01T12:::0",
+            "`now+1é/`",
+            "```\n12:::34🦊\n```",
+        ] {
+            let parsed = formatter.parse(source).unwrap();
+            assert!(
+                parsed.nodes.iter().all(|node| matches!(node, RichNode::Text(_))),
+                "{source:?}"
+            );
+            let rendered = formatter.render_at(source, &context(), instant()).unwrap();
+            assert_eq!(rendered.fallback_text, source);
+            assert!(rendered.diagnostics.is_empty(), "{source:?}");
+        }
+    }
+
+    #[test]
     fn main_formatter_rejects_missing_binding_and_invalid_relative_value() {
         let formatter = MainMarkdownFormatter::new();
         assert!(formatter

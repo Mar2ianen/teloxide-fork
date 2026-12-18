@@ -38,6 +38,58 @@ Before starting new feature work, verify `next` contains the latest applicable t
 
 Only an applicable immutable release tag and release evidence establish a released version. `HEAD` of master, an RC version string, green CI, or a proposed tag does not establish publication or deployment.
 
+## Required release platform checks
+
+[Platform tiers](testing.md#platform-support-and-testing) describe support
+priority. The release-only matrix does not run on ordinary PRs to `next`.
+Linux (Tier 1) must pass first; Tier 2 does not replace primary release
+validation.
+
+| Tier | Release evidence required |
+| --- | --- |
+| 1 | Primary native x86_64 CI on `ubuntu-26.04`, plus the release-only native ARM64 row on `ubuntu-26.04-arm`. |
+| 2 | Native macOS ARM64, Windows x86_64 and ARM64 (ARM64 on `windows-11-arm`), and FreeBSD x86_64; WASM runs the Emscripten Workerd fixtures and the plain WASM runtime controls. |
+
+A missing, failed, cancelled or skipped required row is not a pass. If a
+runner is unavailable, the managed release waits for evidence; do not silently
+replace a native ARM64 row with cross-compilation, or a runtime check with
+`cargo check`. Preserve the existing semantic-reference, package and Formal
+checks as separate evidence.
+
+Use the release PR's checks before merging into `master`. A PR check on a
+synthetic merge is not a pass for the final commit. After merging, run the
+release platform matrix on the exact approved release commit now at
+`master`, then use the verifier before tagging or publishing:
+
+```sh
+python3 scripts/release-tier2-admission.py VERSION APPROVED_COMMIT RUN_ID
+```
+
+Use the facade version from `crates/teloxide/Cargo.toml`, the full commit SHA,
+and the ID from the passing platform workflow run. Run in a clean checkout
+of that commit, with Python 3.11+ and authenticated `gh`. The command only
+checks evidence; it does not tag or publish. A run for a different commit,
+a smoke run, or a prior PR check cannot substitute.
+
+For a first smoke run, use an explicitly authorized
+`release-validation/platforms-*` branch; do not push an ordinary PR branch
+to trigger the matrix. Manual dispatch is available only after the workflow
+is registered on the default branch. Then dispatch the release-only workflow
+against `master` using the already verified version and SHA:
+
+```sh
+gh workflow run release-tier2-platforms.yml --repo Telorite/telorite --ref master \
+  -f version="$VERSION" -f candidate_sha="$APPROVED_COMMIT"
+```
+
+Record the resulting run ID for admission. Smoke is a setup check, not release
+approval.
+
+This is a fail-closed admission check for the documented release process.
+Workflow jobs and this command do not technically prevent a maintainer from
+creating tags or publishing manually outside that process. They do not
+change repository rules, permissions or publication authorization.
+
 ## Distributed artifact verification
 
 Use the existing release/package preflight and inspect `cargo package --list` for every affected package. Test the publishable normalized manifest and extracted package with the intended published dependency versions; workspace path dependencies and local patches can mask release defects. Review package content, metadata, generated output and feature behavior. If a not-yet-published sibling blocks actual package verification, record that blocker and follow the authorized release order; do not fabricate a published artifact. See [engineering practices](engineering-practices.md).

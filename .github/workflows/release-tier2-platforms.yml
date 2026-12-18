@@ -1,0 +1,223 @@
+name: Tier 2 release platforms
+run-name: ${{ github.event_name == 'workflow_dispatch' && format('Tier 2 release / {0} / {1}', inputs.version, inputs.candidate_sha) || format('Tier 2 bootstrap / {0} / {1}', github.ref_name, github.sha) }}
+
+on:
+  # Bootstrap/diagnostics only. Not evidence for final release admission.
+  push:
+    branches: ['release-validation/platforms-*']
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Exact facade version of the reviewed master commit (no v prefix)
+        required: true
+        type: string
+      candidate_sha:
+        description: Exact 40-character reviewed master commit
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tier2-platforms-${{ github.event_name }}-${{ github.ref }}-${{ github.sha }}
+  cancel-in-progress: false
+
+env:
+  CI_NATIVE_RUST: '1.100.1'
+  # Reuse the exact toolchains/dependency locks of the existing Workerd probe.
+  CI_RUST: beta-2026-12-05
+  CARGO_INCREMENTAL: '0'
+  CARGO_TERM_COLOR: never
+
+jobs:
+  bind:
+    name: Bind reviewed release candidate
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate exact release candidate
+        shell: bash
+        env:
+          REQUESTED_SHA: ${{ inputs.candidate_sha }}
+          REQUESTED_VERSION: ${{ inputs.version }}
+          EVENT_AFTER: ${{ github.event.after }}
+          WORKFLOW_SOURCE_SHA: ${{ github.workflow_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_SHA" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$WORKFLOW_SOURCE_SHA" == "$GITHUB_SHA" ]]
+          [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]]
+          case "$GITHUB_EVENT_NAME" in
+            workflow_dispatch)
+              test "$GITHUB_REF" = refs/heads/master
+              test "$REQUESTED_SHA" = "$GITHUB_SHA"
+              version="$REQUESTED_VERSION"
+              ;;
+            push)
+              prefix=refs/heads/release-validation/platforms-
+              [[ "$GITHUB_REF" == "$prefix"* ]]
+              test "$EVENT_AFTER" = "$GITHUB_SHA"
+              version="${GITHUB_REF#"$prefix"}"
+              ;;
+            *) exit 1 ;;
+          esac
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9]+([.-][A-Za-z0-9]+)*)?$ ]]
+          manifest_version="$(python3 -c 'import tomllib; print(tomllib.load(open("crates/teloxide/Cargo.toml", "rb"))["package"]["version"])')"
+          test "$version" = "$manifest_version"
+          printf 'tier2_candidate_sha=%s\ntier2_candidate_version=%s\ntier2_event=%s\n' \
+            "$GITHUB_SHA" "$version" "$GITHUB_EVENT_NAME"
+
+  native:
+    name: ${{ matrix.job }}
+    needs: bind
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - job: Tier 2 macOS native
+            step: Run macOS ordinary lifecycle
+            runner: macos-26
+            host: aarch64-apple-darwin
+            runner_arch: ARM64
+          - job: Tier 2 Windows native
+            step: Run Windows ordinary lifecycle
+            runner: windows-2025
+            host: x86_64-pc-windows-msvc
+            runner_arch: X64
+          - job: Tier 2 Windows ARM64 native
+            step: Run Windows ARM64 ordinary lifecycle
+            runner: windows-11-arm
+            host: aarch64-pc-windows-msvc
+            runner_arch: ARM64
+          - job: Tier 2 Linux ARM64 native
+            step: Run Linux ARM64 ordinary lifecycle
+            runner: ubuntu-26.04-arm
+            host: aarch64-unknown-linux-gnu
+            runner_arch: ARM64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: ${{ matrix.step }}
+        shell: bash
+        env:
+          EXPECTED_RUST_HOST: ${{ matrix.host }}
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+          EXPECTED_RUNNER_ARCH: ${{ matrix.runner_arch }}
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ARCH" = "$EXPECTED_RUNNER_ARCH"
+          sh .github/scripts/release-tier2-native.sh
+
+  freebsd:
+    name: Tier 2 FreeBSD VM
+    needs: bind
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Run FreeBSD ordinary lifecycle in guest
+        uses: vmactions/freebsd-vm@ce0e1b31d546d0c27ad43c9ec18f10bca2487915 # v1.6.1
+        env:
+          EXPECTED_RUST_HOST: x86_64-unknown-freebsd
+          EXPECTED_SOURCE_SHA: ${{ github.sha }}
+        with:
+          release: '14.4'
+          arch: x86_64
+          sync: rsync
+          copyback: false
+          envs: CI_NATIVE_RUST CARGO_INCREMENTAL CARGO_TERM_COLOR EXPECTED_RUST_HOST EXPECTED_SOURCE_SHA
+          prepare: |
+            pkg install -y ca_root_nss git
+          run: |
+            set -eu
+            test "$(uname -s)" = FreeBSD
+            test "$(uname -m)" = amd64
+            freebsd-version -u
+            case "$(freebsd-version -u)" in 14.4-RELEASE*) ;; *) exit 1 ;; esac
+            bootstrap_dir="$(mktemp -d)"
+            bootstrap="$bootstrap_dir/rustup-init"
+            trap 'rm -f "$bootstrap"; rmdir "$bootstrap_dir"' EXIT
+            fetch -o "$bootstrap" https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-freebsd/rustup-init
+            test "$(sha256 -q "$bootstrap")" = 91fa8da0a23e5589aeac069f2054f62d0e0351dfa8f15b3bb660f9bb24b51e17
+            chmod 700 "$bootstrap"
+            "$bootstrap" -y --profile minimal --default-toolchain none
+            export PATH="$HOME/.cargo/bin:$PATH"
+            # The pinned VM action rsyncs this checkout from the Linux host.
+            # Trust only that directory inside the disposable guest.
+            test "$(pwd -P)" = "$(realpath "$GITHUB_WORKSPACE")"
+            git config --global --add safe.directory "$(pwd -P)"
+            sh .github/scripts/release-tier2-native.sh
+
+  wasm:
+    name: Tier 2 WASM runtimes
+    needs: bind
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+        working-directory: experiments/cloudflare-tokio
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24.24.0'
+      - name: Check WASM source checkout
+        working-directory: .
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+      - name: Run portable WASM ordinary lifecycle
+        run: |
+          set -euo pipefail
+          rustup toolchain install "$CI_RUST" --profile minimal --target wasm32-unknown-unknown
+          export CARGO_TARGET_DIR="$RUNNER_TEMP/tier2-plain-target"
+          probe="$CARGO_TARGET_DIR/wasm32-unknown-unknown/release/telorite_plain_wasm_control.wasm"
+          cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release --no-default-features
+          node plain/probe.cjs "$probe"
+          cargo "+$CI_RUST" build --locked --manifest-path plain/Cargo.toml --target wasm32-unknown-unknown --release --no-default-features --features auth
+          node plain/probe.cjs "$probe" --auth
+      - name: Build exact Workerd Emscripten fixture
+        run: |
+          set -euo pipefail
+          bash setup-workers.sh
+          bash build-workers.sh
+          npm ci --ignore-scripts --no-audit --no-fund
+      - name: Run Workerd ordinary lifecycle
+        run: |
+          set -euo pipefail
+          node probe-workerd.cjs
+          node probe-sqlite.cjs
+          node probe-durable-storage.cjs build/index.js
+
+  required:
+    name: Tier 2 release platforms required
+    needs: [bind, native, freebsd, wasm]
+    if: ${{ always() }}
+    runs-on: ubuntu-26.04
+    timeout-minutes: 5
+    steps:
+      - name: Require every Tier 2 platform
+        shell: bash
+        env:
+          BIND: ${{ needs.bind.result }}
+          NATIVE: ${{ needs.native.result }}
+          FREEBSD: ${{ needs.freebsd.result }}
+          WASM: ${{ needs.wasm.result }}
+        run: |
+          set -euo pipefail
+          printf 'bind=%s native=%s freebsd=%s wasm=%s\n' "$BIND" "$NATIVE" "$FREEBSD" "$WASM"
+          [[ "$BIND" == success && "$NATIVE" == success && "$FREEBSD" == success && "$WASM" == success ]]

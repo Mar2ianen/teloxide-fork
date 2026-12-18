@@ -160,7 +160,7 @@ jobs:
             features: "--features full"
           - rust: nightly
             toolchain: nightly-2026-04-01
-            features: "--features full nightly"
+            features: "--features full,nightly"
           - rust: msrv
             toolchain: 1.94.0
             features: "--features full"

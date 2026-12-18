@@ -991,3 +991,53 @@ async fn ephemeral_text_json_rejects_local_uploads_and_preserves_remote_referenc
         assert_eq!(body["rich_message"]["media"][0]["media"]["media"], expected);
     }
 }
+
+#[tokio::test]
+async fn game_score_public_requests_reject_negatives_without_connecting() {
+    use std::io::ErrorKind;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.set_nonblocking(true).unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap()).parse().unwrap();
+    let bot = Bot::new("123:test").set_api_url(url);
+    let chat = ChatId(-1_001_234_567_890_123);
+    let error = RequestValidationError::InvalidValue {
+        path: RequestFieldPath::field("score"),
+        reason: InvalidValueReason::MustBeInRange { min: 0, max: i32::MAX as usize },
+    };
+    for result in [
+        bot.set_game_score(UserId(7), -1, chat, MessageId(13)).send().await.unwrap_err(),
+        bot.set_game_score_inline(UserId(7), -1, "inline").send_ref().await.unwrap_err(),
+    ] {
+        assert!(matches!(result, RequestError::Validation(ref e) if e == &error), "{result:?}");
+    }
+    #[cfg(feature = "erased")]
+    {
+        let result = bot
+            .clone()
+            .erase()
+            .set_game_score_inline(UserId(7), -1, "inline")
+            .send()
+            .await
+            .unwrap_err();
+        assert!(matches!(result, RequestError::Validation(ref e) if e == &error), "{result:?}");
+    }
+    assert_eq!(listener.accept().unwrap_err().kind(), ErrorKind::WouldBlock);
+}
+
+#[tokio::test]
+async fn game_score_requesters_keep_valid_boundaries_and_targets_on_the_wire() {
+    for score in [0_i32, i32::MAX] {
+        let chat = ChatId(-1_001_234_567_890_123);
+        let normal = capture(|bot| bot.set_game_score(UserId(7), score, chat, MessageId(13))).await;
+        assert_eq!(
+            json_request(&normal, "setGameScore"),
+            json!({"user_id": 7, "score": score, "chat_id": chat.0, "message_id": 13})
+        );
+        let inline = capture(|bot| bot.set_game_score_inline(UserId(7), score, "inline")).await;
+        assert_eq!(
+            json_request(&inline, "setGameScore"),
+            json!({"user_id": 7, "score": score, "inline_message_id": "inline"})
+        );
+    }
+}

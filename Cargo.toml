@@ -12,8 +12,7 @@ rust-version = "1.94"
 edition = "2021"
 
 license = "MIT"
-homepage = "https://github.com/Mar2ianen/teloxide-fork"
-repository = "https://github.com/Mar2ianen/teloxide-fork"
+repository = "https://github.com/Telorite/telorite"
 
 [workspace.metadata.release]
 tag-message = "Release {{crate_name}} version {{version}}"

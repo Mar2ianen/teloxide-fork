@@ -7,14 +7,14 @@
 //!   listener.
 //! - [`Polling`] function, which returns a long polling listener with your
 //!   configuration.
-//! - Various functions in the [`webhooks`] module that return webhook listeners
+//! - Functions in the `webhooks` module, enabled by the `webhooks` feature.
 //!
 //! And then you can extract updates from it or pass them directly to a
 //! [`Dispatcher`].
 //!
 //! Telegram supports two ways of [getting updates]: [long polling] and
 //! [webhooks]. For the former see [`Polling`] and [`polling_default`], for the
-//! latter see the [`webhooks`] module.
+//! latter see the `webhooks` module when that feature is enabled.
 //!
 //! [`UpdateListener`]: UpdateListener
 //! [`polling_default`]: polling_default

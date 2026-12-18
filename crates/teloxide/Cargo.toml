@@ -7,10 +7,8 @@ rust-version.workspace = true
 
 edition.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 
-documentation = "https://docs.rs/teloxide/"
 readme = "README.md"
 
 keywords = ["teloxide", "telegram", "telegram-bot", "telegram-bot-api", "bot"]

@@ -7,10 +7,8 @@ rust-version.workspace = true
 
 edition.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 
-documentation = "https://docs.rs/teloxide-storage/"
 readme = "README.md"
 
 keywords = ["teloxide", "storage", "dialogue", "telegram"]
@@ -77,7 +75,7 @@ redis-storage = ["deadpool-redis"]
 # facade enables it unconditionally to preserve its public dialogue API.
 dialogue = ["dep:teloxide-core", "dep:tokio", "tokio/sync"]
 atomic-dialogue-storage = ["dialogue"]
-turso-storage = ["dep:turso", "dep:roaring", "dep:tokio", "tokio/rt", "tokio/time"]
+turso-storage = ["dep:turso", "dep:tokio", "tokio/rt", "tokio/time"]
 
 cbor-serializer = ["serde_cbor"]
 bincode-serializer = ["bincode"]
@@ -113,9 +111,6 @@ deadpool-redis = { version = "0.23", features = [
 serde_cbor = { version = "0.11", optional = true }
 bincode = { version = "1.3", optional = true }
 turso = { version = "=0.9.0-pre.10", default-features = false, optional = true }
-# Retain the existing roaring pin in the Turso feature graph so this SDK
-# upgrade does not also replace the bitmap dependency.
-roaring = { version = "=0.11.3", optional = true }
 
 [target.'cfg(target_os = "emscripten")'.dependencies]
 worker = { version = "=0.9.0", optional = true }

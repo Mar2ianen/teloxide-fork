@@ -4018,6 +4018,7 @@ mod tests {
             "sender_business_bot": user(3),
             "receiver_user": user(4),
             "direct_messages_topic": { "topic_id": 7, "user": user(5) },
+            "guest_bot_caller_user": user(99),
             "reply_to_message": {
                 "message_id": 2,
                 "date": 122,
@@ -4029,18 +4030,40 @@ mod tests {
             "forward_origin": { "type": "user", "date": 121, "sender_user": user(7) },
             "text": "hi"
         });
-        let expected = [1, 2, 3, 4, 5, 3, 6, 7].map(UserId);
-        let message: Message = serde_json::from_value(message_json.clone()).unwrap();
-        let ids: Vec<_> = message.mentioned_users().map(|user| user.id).collect();
-        assert_eq!(ids, expected);
+        let mut without_optional = message_json.clone();
+        let fields = without_optional.as_object_mut().unwrap();
+        fields.remove("via_bot");
+        fields.remove("sender_business_bot");
+        fields.remove("receiver_user");
+        // Preserve the topic itself while omitting its optional user.
+        fields.get_mut("direct_messages_topic").unwrap().as_object_mut().unwrap().remove("user");
 
-        let update: crate::types::Update = serde_json::from_value(serde_json::json!({
-            "update_id": 9,
-            "message": message_json
-        }))
-        .unwrap();
-        let ids: Vec<_> = update.mentioned_users().map(|user| user.id).collect();
-        assert_eq!(ids, expected);
+        let cases =
+            [(message_json, vec![1, 2, 3, 4, 5, 3, 6, 7]), (without_optional, vec![1, 3, 6, 7])];
+        for (input, expected) in cases {
+            let expected: Vec<_> = expected.into_iter().map(UserId).collect();
+            let message: Message = serde_json::from_value(input.clone()).unwrap();
+            let MessageKind::Common(common) = &message.kind else {
+                panic!("expected common message");
+            };
+            assert_eq!(common.guest_bot_caller_user.as_ref().map(|user| user.id), Some(UserId(99)));
+            assert_eq!(message.mentioned_users().map(|user| user.id).collect::<Vec<_>>(), expected);
+
+            for envelope in [
+                "message",
+                "edited_message",
+                "channel_post",
+                "edited_channel_post",
+                "guest_message",
+                "business_message",
+                "edited_business_message",
+            ] {
+                let wire = serde_json::json!({ "update_id": 9, (envelope): input.clone() });
+                let update: crate::types::Update = serde_json::from_str(&wire.to_string()).unwrap();
+                let ids: Vec<_> = update.mentioned_users().map(|user| user.id).collect();
+                assert_eq!(ids, expected, "{envelope}");
+            }
+        }
     }
 
     #[test]

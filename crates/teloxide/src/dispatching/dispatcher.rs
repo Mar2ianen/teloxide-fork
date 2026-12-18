@@ -585,6 +585,11 @@ where
     ///
     /// This method adds the same dependencies as [`Dispatcher::dispatch`].
     ///
+    /// If this future is cancelled after dispatch starts, drop the dispatcher
+    /// and build a new one. Cancellation is not a graceful shutdown:
+    /// accepted updates may not finish, and a shutdown waiter may resolve
+    /// before all workers are aborted.
+    ///
     /// With the `workers` feature on Emscripten, run this future on a
     /// Tokio `LocalRuntime` or inside a Tokio
     /// [`LocalSet`](tokio::task::LocalSet). Own the Dispatcher in the request
@@ -1017,7 +1022,8 @@ where
                 // (it's been supposedly waiting on the channel)
                 drop(tx);
 
-                join_idle_worker(handle)
+                // The handle owns the abort capability even before its first poll.
+                handle
             })
             .collect();
 
@@ -1138,17 +1144,11 @@ struct WorkerDeps<Err> {
 #[path = "workers_owner.rs"]
 mod workers_owner;
 
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-type WorkerHandle = tokio::task::JoinHandle<()>;
-
-// spawn_local can target the host LocalRuntime even inside a LocalSet.
-// Keep the abort guard with the handle as ownership passes from the worker
-// map to a pending send or the shutdown drain; dropping a plain JoinHandle
-// in any of those locations would detach the task into the host runtime.
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
+// A plain Tokio JoinHandle detaches on drop on both runtimes. Keep the
+// abort capability in the owning handle as it moves from a worker slot to
+// a send, an unpolled idle join, or a shutdown drain.
 struct WorkerHandle(Option<tokio::task::JoinHandle<()>>);
 
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl WorkerHandle {
     fn release(&mut self, end: workers_owner::WorkerEnd) {
         if let Some(handle) = workers_owner::release_worker(&mut self.0, end) {
@@ -1157,7 +1157,6 @@ impl WorkerHandle {
     }
 }
 
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl Future for WorkerHandle {
     type Output = Result<(), tokio::task::JoinError>;
 
@@ -1174,14 +1173,13 @@ impl Future for WorkerHandle {
     }
 }
 
-#[cfg(all(target_os = "emscripten", feature = "workers"))]
 impl Drop for WorkerHandle {
     fn drop(&mut self) {
         self.release(workers_owner::WorkerEnd::Abandoned);
     }
 }
 
-#[cfg(all(test, target_os = "emscripten", feature = "workers"))]
+#[cfg(test)]
 impl Deref for WorkerHandle {
     type Target = tokio::task::JoinHandle<()>;
 
@@ -1197,7 +1195,7 @@ fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> WorkerHandle
     }
     #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
     {
-        tokio::spawn(future)
+        WorkerHandle(Some(tokio::spawn(future)))
     }
 }
 
@@ -1571,43 +1569,6 @@ impl std::fmt::Display for WorkerError {
 
 impl std::error::Error for WorkerError {}
 
-// Workerd's WorkerHandle already aborts when abandoned. A native Tokio
-// JoinHandle detaches on Drop, so transfer an active abort guard alongside
-// the handle before inserting the (still unpolled) join into the drain.
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-struct AbortIdleJoin(Option<tokio::task::AbortHandle>);
-
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-impl AbortIdleJoin {
-    fn disarm(&mut self) {
-        let _ = workers_owner::release_worker(&mut self.0, workers_owner::WorkerEnd::Joined);
-    }
-}
-
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-impl Drop for AbortIdleJoin {
-    fn drop(&mut self) {
-        if let Some(handle) =
-            workers_owner::release_worker(&mut self.0, workers_owner::WorkerEnd::Abandoned)
-        {
-            handle.abort();
-        }
-    }
-}
-
-fn join_idle_worker(
-    handle: WorkerHandle,
-) -> impl Future<Output = Result<(), tokio::task::JoinError>> {
-    #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-    let mut abort = AbortIdleJoin(Some(handle.abort_handle()));
-    async move {
-        let result = handle.await;
-        #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-        abort.disarm();
-        result
-    }
-}
-
 /// Awaits a terminated worker task and returns the reason it stopped.
 #[cfg(test)]
 async fn await_worker_termination(
@@ -1707,7 +1668,7 @@ mod tests {
             let worker = Worker {
                 tx,
                 rx: None,
-                handle: tokio::spawn(std::future::pending()),
+                handle: spawn_task(std::future::pending()),
                 is_waiting: Arc::new(AtomicBool::new(false)),
             };
             let abort = worker.handle.abort_handle();
@@ -2588,6 +2549,9 @@ mod tests {
                     .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
                     .await;
             }
+            // Finish this delivery control with a graceful drain. Dropping
+            // the dispatcher now aborts its workers, not an implicit drain.
+            dispatcher.await_workers_shutdown().await;
         });
 
         // The first two updates enter handlers; the third blocks the
@@ -2603,8 +2567,6 @@ mod tests {
 
         // Release everything; the remaining updates must keep the global
         // bound while flowing through.
-        gate.add_permits(5);
-        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 5).await;
         gate.add_permits(5);
         dispatching.await.expect("the dispatching task panicked");
 
@@ -3313,6 +3275,111 @@ mod tests {
         assert!(token.shutdown().is_err());
     }
 
+    #[tokio::test]
+    async fn public_dispatch_drop_while_running_aborts_owned_workers_on_dispatcher_drop() {
+        public_dispatch_cancellation(false).await;
+    }
+
+    #[tokio::test]
+    async fn public_dispatch_drop_during_shutdown_resolves_waiter_and_aborts_drained_worker() {
+        public_dispatch_cancellation(true).await;
+    }
+
+    async fn public_dispatch_cancellation(during_shutdown: bool) {
+        use crate::update_listeners::StatefulListener;
+        use futures::StreamExt as _;
+        use tokio::sync::oneshot;
+
+        struct OnDrop(Option<oneshot::Sender<()>>);
+        impl Drop for OnDrop {
+            fn drop(&mut self) {
+                if let Some(tx) = self.0.take() {
+                    let _ = tx.send(());
+                }
+            }
+        }
+
+        let server = spawn_mock_api(Arc::new(Mutex::new(MockApiState {
+            first_cycle_batch_size: 1,
+            get_updates_requests: 0,
+            first_cycle_update_sent: false,
+            second_cycle_enabled: false,
+            second_cycle_update_sent: false,
+        })));
+        let bot = Bot::new("123:test").set_api_url(server.url.clone());
+        let (entered_tx, entered) = oneshot::channel();
+        let (dropped_tx, dropped) = oneshot::channel();
+        let notifications = Arc::new(Mutex::new(Some((entered_tx, dropped_tx))));
+        let handler = dptree::endpoint(move || {
+            let notifications = Arc::clone(&notifications);
+            async move {
+                let (entered, dropped) = notifications.lock().unwrap().take().unwrap();
+                let _guard = OnDrop(Some(dropped));
+                entered.send(()).unwrap();
+                std::future::pending::<Result<(), Infallible>>().await
+            }
+        });
+
+        let mut dispatcher = Dispatcher::builder(bot, handler).build();
+        let token = dispatcher.shutdown_token();
+        let (close_tx, close_rx) = oneshot::channel();
+        let (read_eof_tx, mut read_eof_rx) = oneshot::channel();
+        type ListenerState =
+            (crate::stop::StopToken, Option<(oneshot::Receiver<()>, oneshot::Sender<()>, Update)>);
+        let listener = StatefulListener::new(
+            (
+                crate::stop::mk_stop_token().0,
+                Some((close_rx, read_eof_tx, AlwaysReadyListener::new().prototype)),
+            ),
+            |state: &mut ListenerState| {
+                let (close_rx, read_eof_tx, update) = state.1.take().unwrap();
+                futures::stream::iter([Ok::<_, Infallible>(update)]).chain(
+                    futures::stream::once(async move {
+                        close_rx.await.unwrap();
+                        read_eof_tx.send(()).unwrap();
+                    })
+                    .filter_map(|()| async { None }),
+                )
+            },
+            |state: &mut ListenerState| state.0.clone(),
+        );
+        let listener_error = Arc::new(|err: Infallible| async move { match err {} });
+        let mut cycle = Box::pin(dispatcher.try_dispatch_with_listener(listener, listener_error));
+        tokio::select! {
+            result = tokio::time::timeout(Duration::from_secs(5), entered) => {
+                result.expect("worker never started").expect("worker didn't signal start");
+            }
+            result = &mut cycle => panic!("dispatch returned before cancellation: {result:?}"),
+        }
+
+        if during_shutdown {
+            let mut waiter = Box::pin(token.shutdown().expect("dispatcher is running"));
+            assert!(futures::poll!(waiter.as_mut()).is_pending());
+            close_tx.send(()).unwrap();
+            assert!(futures::poll!(cycle.as_mut()).is_pending());
+            read_eof_rx.try_recv().expect("listener EOF observed before the pending worker drain");
+            drop(cycle);
+            assert!(futures::poll!(waiter.as_mut()).is_ready());
+            // The drained handle belongs to the cancelled future, not the
+            // still-owned Dispatcher. Its worker must be aborted already.
+            tokio::time::timeout(Duration::from_secs(5), dropped)
+                .await
+                .expect("worker detached during shutdown")
+                .expect("worker drop not observed");
+            assert!(token.shutdown().is_err());
+            drop(dispatcher);
+        } else {
+            drop(cycle);
+            assert!(token.shutdown().is_err());
+            drop(dispatcher);
+            tokio::time::timeout(Duration::from_secs(5), dropped)
+                .await
+                .expect("worker detached on dispatcher drop")
+                .expect("worker drop not observed");
+        }
+        server.stop();
+    }
+
     /// An always-ready update listener must not starve the shutdown
     /// observation: a recorded stop wins over the next ready update, the stop
     /// token is fired, the listener winds down, and the dispatch cycle —
@@ -3405,6 +3472,9 @@ mod tests {
                     .process_update::<Infallible, _>(Ok(update(id)), &listener_error_handler)
                     .await;
             }
+            // Finish this delivery control with a graceful drain. Dropping
+            // the dispatcher now aborts its workers, not an implicit drain.
+            dispatcher.await_workers_shutdown().await;
         });
 
         // Update 1 runs; update 2 is admitted and queued in the worker
@@ -3422,18 +3492,13 @@ mod tests {
         // Let everything through: the queued update runs after the running
         // one, then the backpressured update is admitted.
         gate.add_permits(5);
-        wait_until(|| state.lock().expect("test mutex is not poisoned").started == 3).await;
-        gate.add_permits(5);
         tokio::time::timeout(Duration::from_secs(5), dispatching)
             .await
             .expect("the dispatching task must finish in time")
             .expect("the dispatching task panicked");
 
         let state = state.lock().expect("test mutex is not poisoned");
-        assert_eq!(
-            state.entered.iter().copied().collect::<std::collections::BTreeSet<_>>(),
-            [UpdateId(1), UpdateId(2), UpdateId(3)].into_iter().collect()
-        );
+        assert_eq!(state.entered, [UpdateId(1), UpdateId(2), UpdateId(3)]);
         assert_eq!(state.running, 0);
         // Every permit is back in the semaphore: none leaked.
         assert_eq!(semaphore.available_permits(), 2);

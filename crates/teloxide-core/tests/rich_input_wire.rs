@@ -213,6 +213,64 @@ fn tagged_inline_article_preserves_rich_text_sources() {
 }
 
 #[test]
+fn tagged_inline_article_rich_map_preserves_coordinates_and_caption() {
+    use teloxide_core::types::{InlineQueryResult, InlineQueryResultArticle};
+
+    // Detect serde_json feature unification using its public number API.
+    let precise = "0.1234567890123456789012345";
+    let arbitrary_precision = precise.parse::<serde_json::Number>().unwrap().to_string() == precise;
+
+    for number in ["1.25", "-0.0"] {
+        let map = format!(
+            r#"{{"type":"map","location":{{"latitude":{number},"longitude":-2.5}},"zoom":12,"width":200,"caption":{{"text":"Library","credit":{{"type":"italic","text":"City"}}}}}}"#
+        );
+        let rich = format!(r#"{{"blocks":[{{"type":"blockquote","blocks":[{map}]}}]}}"#);
+        let content = format!(r#""input_message_content":{{"rich_message":{rich}}}"#);
+        let wire = format!(r#"{{"id":"map","title":"Map",{content}}}"#);
+        // The unbuffered concrete type still supports fractions under AP.
+        let article: InlineQueryResultArticle = serde_json::from_str(&wire).unwrap();
+        let wanted = InlineQueryResult::Article(article);
+
+        for wire in [
+            format!(r#"{{"type":"article","id":"map","title":"Map",{content}}}"#),
+            format!(r#"{{"id":"map","title":"Map",{content},"type":"article"}}"#),
+        ] {
+            match serde_json::from_str::<InlineQueryResult>(&wire) {
+                Ok(actual) => assert_same_inline_map(&actual, &wanted),
+                Err(error) if arbitrary_precision => {
+                    // #913: permit only today's tagged-replay limitation.
+                    // A future decoder can succeed without weakening this test.
+                    assert!(
+                        error.to_string().contains("invalid type: map, expected f64"),
+                        "{error}"
+                    );
+                }
+                Err(error) => panic!("default JSON rejected an ordinary Rich map: {error}"),
+            }
+        }
+
+        let ron = ron::to_string(&wanted).unwrap();
+        assert_same_inline_map(&ron::from_str(&ron).unwrap(), &wanted);
+        let mut cbor = Vec::new();
+        ciborium::into_writer(&wanted, &mut cbor).unwrap();
+        assert_same_inline_map(&ciborium::from_reader(cbor.as_slice()).unwrap(), &wanted);
+    }
+
+    fn assert_same_inline_map(actual: &InlineQueryResult, expected: &InlineQueryResult) {
+        assert_eq!(actual, expected);
+        // Float PartialEq alone cannot distinguish the two zero signs.
+        let latitude = |value| {
+            serde_json::to_value(value).unwrap()["input_message_content"]["rich_message"]["blocks"]
+                [0]["blocks"][0]["location"]["latitude"]
+                .as_f64()
+                .unwrap()
+                .to_bits()
+        };
+        assert_eq!(latitude(actual), latitude(expected));
+    }
+}
+
+#[test]
 fn tagged_inline_article_rich_text_sources_roundtrip_ron_and_cbor() {
     use teloxide_core::types::{
         InlineQueryResult, InlineQueryResultArticle, InputRichMessageContent,

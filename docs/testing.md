@@ -162,8 +162,13 @@ The standalone Rich input decoder is exercised through
 CBOR. Tests cover late tagged blocks, conflicting envelope shapes, numeric
 fields, and the unchanged legacy RON and nested inline-location paths. Local
 uploads and multipart `attach://` references cannot be reconstituted from a
-standalone input object. Lossless Rich decoding through serde-buffered
-`InlineQueryResult` remains separate from this change.
+standalone input object. Buffered `InlineQueryResult` also supports ordinary
+Rich map blocks with typed coordinates and captions in default JSON, RON and
+CBOR. Raw JSON with unified `serde_json/arbitrary_precision` remains separate
+(#913): Serde buffers tagged fields before it knows the variant, and the
+decimal's original token form is not available at replay. Do not interpret
+buffered maps as numbers to recover it. The standalone concrete Article and
+`InputMessageContent` JSON paths are unaffected.
 
 The Aeneas extraction harness is an isolated Cargo workspace. It imports the
 production UTF-16 lookup, actor-wire, and message-dispatch policy helpers

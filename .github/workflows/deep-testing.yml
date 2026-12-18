@@ -18,7 +18,7 @@ concurrency:
 
 jobs:
   property-and-features:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     env:
       # Keep debug assertions and the test matrix; only omit linker debug symbols.
@@ -50,7 +50,7 @@ jobs:
           cargo +stable hack check -p telorite-core --each-feature --exclude-features nightly --no-dev-deps
 
   coverage:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -86,7 +86,7 @@ jobs:
     # on non-PR events. Ordinary next-targeting PRs skip them. Keep the
     # suites separate so each full mutation set has its own timeout budget.
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -125,7 +125,7 @@ jobs:
     # most of that budget. Keep the complete mutant set, but give it its own
     # runner and enough time to finish.
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -158,7 +158,7 @@ jobs:
 
   mutants-offset-helpers:
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # A prior full run completed in 52m52; another hit the 60-minute cap after
     # 22/26 outcomes. Keep the full mutant set and allow for runner variance.
     timeout-minutes: 90
@@ -193,7 +193,7 @@ jobs:
 
   mutants-teloxide-url:
     if: github.event_name != 'pull_request' || github.base_ref == 'master'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     # Leaf mutation run is report-oriented until the missed set is burned
     # down (see crates/teloxide-url/SPEC.md); artifacts always upload.
     timeout-minutes: 120
@@ -231,7 +231,7 @@ jobs:
           retention-days: 14
 
   fuzz:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4

@@ -62,3 +62,22 @@ argument is optional.
 Do not remove numeric bounds or infer protocol limits from a Rust type.
 Record intentional API differences explicitly and add an independent
 wire or compile test before changing a public signature.
+
+## Local upload error boundaries
+
+- A path-backed file that cannot be opened fails before the upload request is
+  sent. A reader shared among `InputFile` clones may also be buffered before
+  dispatch; a failure while preparing it is a local I/O error.
+- A reader used directly by the native request body is polled as the upload
+  streams. A read failure in this phase propagates through the HTTP transport;
+  it is not evidence that the peer received no bytes. Do not retry the same
+  reader automatically or convert this failure into success.
+- The WASM Fetch transport rejects reader inputs before polling them. Use
+  `InputFile::memory` when the caller already has the bytes.
+
+For regression coverage, keep local preparation and body streaming separate.
+A deterministic reader that yields one short chunk and then an I/O error
+can verify propagation in an in-process body collector, with a matching
+normal-EOF control. Neither case needs a live Telegram connection. If a
+future change needs a different public error variant for in-stream reads,
+specify it separately from retry and delivery semantics.

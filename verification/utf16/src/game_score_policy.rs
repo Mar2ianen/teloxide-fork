@@ -1,0 +1,1 @@
+../../../crates/teloxide-core/src/requests/validation/game_score_policy.rs

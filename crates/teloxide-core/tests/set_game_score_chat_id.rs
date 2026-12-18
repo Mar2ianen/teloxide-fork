@@ -15,13 +15,28 @@ fn set_game_score_chat_id_is_signed_wide() {
 }
 
 #[test]
-fn set_game_score_score_is_serialized_as_given() {
-    // Permissive client representation: the score is sent exactly as
-    // given, including values above the u32/int32 range the server may
-    // reject (no client-side clamping).
-    for score in [0_u64, 10, u64::from(u32::MAX), u64::from(u32::MAX) + 1] {
-        let payload = SetGameScore::new(UserId(7), score, ChatId(42), MessageId(1));
-        let json = serde_json::to_value(payload).unwrap();
-        assert_eq!(json["score"], score, "{score}");
+fn game_score_validation_contains_the_signed_boundary() {
+    use teloxide_core::{
+        payloads::SetGameScoreInline,
+        requests::{InvalidValueReason, RequestFieldPath, RequestValidationError, Validate},
+    };
+
+    for score in [i32::MIN, -1, 0, 1, i32::MAX] {
+        let normal = SetGameScore::new(UserId(7), score, ChatId(42), MessageId(1));
+        let inline = SetGameScoreInline::new(UserId(7), score, "inline".to_owned());
+        let expected = if score < 0 {
+            Err(RequestValidationError::InvalidValue {
+                path: RequestFieldPath::field("score"),
+                reason: InvalidValueReason::MustBeInRange { min: 0, max: i32::MAX as usize },
+            })
+        } else {
+            Ok(())
+        };
+        assert_eq!(Validate::validate(&normal), expected);
+        assert_eq!(Validate::validate(&inline), expected);
+        if expected.is_ok() {
+            assert_eq!(serde_json::to_value(normal).unwrap()["score"], score);
+            assert_eq!(serde_json::to_value(inline).unwrap()["score"], score);
+        }
     }
 }

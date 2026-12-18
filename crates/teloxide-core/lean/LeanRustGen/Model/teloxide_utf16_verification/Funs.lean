@@ -166,6 +166,12 @@ def ephemeral_address_policy.EphemeralSendMode.from_address
       then ok ephemeral_address_policy.EphemeralSendMode.CallbackReply
       else ok ephemeral_address_policy.EphemeralSendMode.EmptyParameters
 
+/-- [teloxide_utf16_verification::game_score_policy::admissible_game_score]:
+    Source: 'src/game_score_policy.rs', lines 2:0-4:1 -/
+def game_score_policy.admissible_game_score
+  (score : Std.I32) : Result Bool := do
+  ok (0#i32 <= score)
+
 /-- [teloxide_utf16_verification::get_or_default::fresh_policy]:
     Source: 'src/get_or_default.rs', lines 25:0-27:1
     Visibility: public -/
@@ -1887,5 +1893,11 @@ def model_command_route_step
   | command_route_policy.CommandRoute.Ambiguous => ok (2#u8, none)
   | command_route_policy.CommandRoute.Legacy value => ok (3#u8, some value)
   | command_route_policy.CommandRoute.LegacyError err => ok (4#u8, some err)
+
+/-- [teloxide_utf16_verification::model_game_score_admission]:
+    Source: 'src/lib.rs', lines 993:0-995:1
+    Visibility: public -/
+def model_game_score_admission (score : Std.I32) : Result Bool := do
+  game_score_policy.admissible_game_score score
 
 end teloxide_utf16_verification

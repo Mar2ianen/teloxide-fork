@@ -1659,3 +1659,15 @@ match &entity.kind {
     _ => {}
 }
 ```
+
+
+### Game score: pass a non-negative `i32` (#361)
+
+`SetGameScore` and `SetGameScoreInline` (including Requester and adaptor
+methods) now take `i32`, matching the pinned server conversion. An old
+`score: u64` argument no longer compiles; use
+`let score = i32::try_from(old_score)?;` rather than an `as` cast.
+`ChatId`, normal `Message` and inline `True` results are unchanged.
+Negative values are rejected by typed request validation before network
+I/O. The JSON for scores in `0..=i32::MAX` is unchanged; this does not
+guarantee Telegram accepts a particular game, update, or score change.

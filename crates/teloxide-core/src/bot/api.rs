@@ -2115,7 +2115,7 @@ impl Requester for Bot {
     fn set_game_score<C>(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         chat_id: C,
         message_id: MessageId,
     ) -> Self::SetGameScore
@@ -2133,7 +2133,7 @@ impl Requester for Bot {
     fn set_game_score_inline<I>(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         inline_message_id: I,
     ) -> Self::SetGameScoreInline
     where

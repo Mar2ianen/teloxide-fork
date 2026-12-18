@@ -26,7 +26,7 @@ JOBS = {
 RUNNER_LABELS = {
     "Tier 2 release platforms required": "ubuntu-26.04",
     "Bind reviewed release candidate": "ubuntu-26.04",
-    "Tier 2 macOS native": "macos-15",
+    "Tier 2 macOS native": "macos-26",
     "Tier 2 Windows native": "windows-2025",
     "Tier 2 FreeBSD VM": "ubuntu-26.04",
     "Tier 2 WASM runtimes": "ubuntu-26.04",

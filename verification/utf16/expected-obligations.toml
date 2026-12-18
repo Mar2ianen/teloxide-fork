@@ -470,3 +470,11 @@ items = ["crate::model_keep_attachment_name", "crate::multipart_policy::keep_att
 label = "refines"
 spec = "multipart_occurrence_spec.keep_attachment_name"
 axioms = ["Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_drafter_timer_deadline"
+lean_model = "teloxide_utf16_verification.model_drafter_timer_deadline"
+items = ["crate::model_drafter_timer_deadline", "crate::drafter_timer_deadline_policy::admit_deadline", "crate::drafter_timer_deadline_policy::enclosed_deadline"]
+label = "refines"
+spec = "drafter_timer_deadline_spec.choose"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

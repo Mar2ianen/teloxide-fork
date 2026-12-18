@@ -986,7 +986,6 @@ pub fn model_command_route_step(
     }
 }
 
-
 #[path = "game_score_policy.rs"]
 mod game_score_policy;
 
@@ -1007,4 +1006,31 @@ lean_rust::lean! {
 #[lean_rust::model(refines = game_score_spec::admissible)]
 pub fn model_game_score_admission(score: i32) -> bool {
     game_score_policy::admissible_game_score(score)
+}
+
+#[path = "drafter_timer_deadline_policy.rs"]
+mod drafter_timer_deadline_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.DrafterTimerDeadline"])]
+    pub mod drafter_timer_deadline_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def choose (candidate : Option U64) (roundingFits : Bool) (enclosing : U64) :
+        Option U64 × U64 :=
+      Teloxide.DrafterTimerDeadline.choose candidate roundingFits enclosing
+    "#
+}
+
+/// The u64 is an opaque deadline identity, not a platform clock model.
+#[lean_rust::model(refines = drafter_timer_deadline_spec::choose)]
+pub fn model_drafter_timer_deadline(
+    candidate: Option<u64>,
+    rounding_fits: bool,
+    enclosing: u64,
+) -> (Option<u64>, u64) {
+    use drafter_timer_deadline_policy::{admit_deadline, enclosed_deadline};
+    let admitted = admit_deadline(candidate, rounding_fits);
+    (admitted, enclosed_deadline(admitted, enclosing))
 }

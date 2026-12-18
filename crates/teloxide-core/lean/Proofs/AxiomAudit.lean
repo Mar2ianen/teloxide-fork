@@ -1,3 +1,4 @@
+import Proofs.DrafterTimerDeadline
 import Proofs.CommandRoute
 import Proofs.MultipartOccurrence
 import Lean
@@ -49,7 +50,8 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.OutboundScheduler, `Proofs.OutboundScheduler,
     `Spec.DrafterPreviewAddress, `Proofs.DrafterPreviewAddress,
     `Spec.CommandRoute, `Proofs.CommandRoute,
-    `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence]
+    `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
+    `Spec.DrafterTimerDeadline, `Proofs.DrafterTimerDeadline]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -277,3 +279,5 @@ run_cmd do
 #print axioms Teloxide.MultipartOccurrence.keep_only_distinct
 #print axioms Teloxide.MultipartOccurrence.rebound_names_injective
 #print axioms teloxide_utf16_verification.model_keep_attachment_name.proof.refines
+
+#print axioms teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines

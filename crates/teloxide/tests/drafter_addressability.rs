@@ -10,8 +10,9 @@ use std::{
 
 use serde_json::{json, Value};
 use telorite::drafter::{
-    DraftCommitError, DraftConfig, DraftFinishError, DraftFlushError, Drafter, DrafterBackend,
-    DrafterCapabilities, DrafterMode, DrafterTerminalOutcome, EditAbortPolicy, EditInPlaceBackend,
+    DeliveryCertainty, DraftCommitError, DraftConfig, DraftFinishError, DraftFlushError, Drafter,
+    DrafterBackend, DrafterCapabilities, DrafterErrorClass, DrafterErrorDisposition, DrafterMode,
+    DrafterOperation, DrafterTerminalOutcome, EditAbortPolicy, EditInPlaceBackend,
     InProcessRateLimiter, PreviewAck, PreviewOutcome, RichEditInPlaceBackend,
     StatusThenRichBackend, StatusThenTextBackend,
 };
@@ -337,6 +338,13 @@ impl DrafterBackend for LegacyBackend {
 
     async fn abort(&mut self) -> Result<(), Self::Error> {
         Ok(())
+    }
+
+    fn classify_error(&self, _: DrafterOperation, _: &Self::Error) -> DrafterErrorDisposition {
+        DrafterErrorDisposition {
+            class: DrafterErrorClass::Permanent,
+            delivery: DeliveryCertainty::Unknown,
+        }
     }
 }
 

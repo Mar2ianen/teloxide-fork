@@ -1,3 +1,4 @@
+import Spec.CommandRoute
 import Lean
 import Proofs.Utf16
 import Proofs.MessagePolicy
@@ -255,3 +256,11 @@ run_cmd do
 #print axioms Teloxide.DurableObjectCas.conditional_write_exhausted_does_not_wrap
 #print axioms Teloxide.DurableObjectCas.delete_recreate_does_not_revalidate
 #print axioms teloxide_utf16_verification.model_durable_object_admitted_revision.proof.refines
+
+#print axioms Teloxide.CommandRoute.legacy_preserves_route_and_arguments
+#print axioms Teloxide.CommandRoute.legacy_error_never_falls_back
+#print axioms Teloxide.CommandRoute.unique_iff_one_viable
+#print axioms Teloxide.CommandRoute.ambiguous_iff_at_least_two
+#print axioms Teloxide.CommandRoute.ambiguity_ignores_declaration_order
+#print axioms Teloxide.CommandRoute.advance_select
+#print axioms Teloxide.CommandRoute.fold_refines_selection

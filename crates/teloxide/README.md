@@ -18,7 +18,7 @@ use it.
 
 For tagged prereleases, see [teloxide 0.21.0-rc.2](https://github.com/Mar2ianen/teloxide-fork/releases/tag/v0.21.0-rc.2)
 and the separate [teloxide-core 0.17.0-rc.3](https://github.com/Mar2ianen/teloxide-fork/releases/tag/core-v0.17.0-rc.3).
-The Git examples below pin a reviewed commit from `next`, not either release tag.
+The Git examples below pin a reviewed pre-release commit from `next`, not a release tag or a published crate version.
 
 ## Package names for this fork
 
@@ -83,7 +83,7 @@ The scheduler is explicit and opt-in. It can be shared by every requester that
 should use the same admission and rate-limit budget:
 
 ```rust,no_run
-use teloxide::{outbound::{OutboundQueue, OutboundSettings}, prelude::*};
+use telorite::{outbound::{OutboundQueue, OutboundSettings}, prelude::*};
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
@@ -104,17 +104,17 @@ parser landmarks, not safe message-segmentation boundaries.
 Enable only the layer an application needs:
 
 ```toml
-teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4", features = ["macros", "drafter", "rich-text"] }
+telorite = { git = "https://github.com/Telorite/telorite", rev = "b89ae1099604fe0d4de3c484c84c33efed8f7d84", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The Drafter example requires the feature explicitly:
 
 ```bash
 TELOXIDE_TOKEN=... TELOXIDE_USER_ID=... \
-cargo run -p teloxide --features drafter --example drafter
+cargo run -p telorite --features drafter --example drafter
 ```
 
-The canonical semantic API is under `teloxide::utils::rich_text`. The
+The canonical semantic API is under `telorite::utils::rich_text`. The
 `time-rendering` feature remains as a feature-level compatibility alias, but
 the former time-only formatter constructors and methods were replaced by the
 shared semantic API. For the full public API and feature matrix see
@@ -151,7 +151,7 @@ through the high-level facade:
 
 ```rust,no_run
 # #[cfg(feature = "drafter")] {
-use teloxide::{
+use telorite::{
     drafter::{
         DraftConfig, InProcessRateLimiter, TelegramDraftOptions, TelegramDrafter,
         TelegramSendOptions,
@@ -241,7 +241,7 @@ $ rustup override set nightly
  5. Run `cargo new my_bot`, enter the directory and put these lines into your `Cargo.toml`:
 ```toml
 [dependencies]
-teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4", features = ["macros"] }
+telorite = { git = "https://github.com/Telorite/telorite", rev = "b89ae1099604fe0d4de3c484c84c33efed8f7d84", features = ["macros"] }
 log = "0.4"
 pretty_env_logger = "0.5"
 tokio = { version =  "1.39", features = ["rt-multi-thread", "macros"] }
@@ -251,7 +251,7 @@ The fork-only features are not supplied by the upstream crates.io release. Pin a
 full commit when consuming them from an application:
 
 ```toml
-teloxide = { git = "https://github.com/Mar2ianen/teloxide-fork", rev = "f978b65396bcb0f93e9f676f0a6ed553e1a4ddf4", features = ["macros", "drafter", "rich-text"] }
+telorite = { git = "https://github.com/Telorite/telorite", rev = "b89ae1099604fe0d4de3c484c84c33efed8f7d84", features = ["macros", "drafter", "rich-text"] }
 ```
 
 The `rev` above is an example of a full fork revision, not a floating branch;
@@ -266,7 +266,7 @@ This bot replies with a dice to each received message:
 [[`examples/throw_dice.rs`](crates/teloxide/examples/throw_dice.rs)]
 
 ```rust,no_run
-use teloxide::prelude::*;
+use telorite::prelude::*;
 
 #[tokio::main]
 async fn main() {
@@ -275,7 +275,7 @@ async fn main() {
 
     let bot = Bot::from_env();
 
-    teloxide::repl(bot, |bot: Bot, msg: Message| async move {
+    telorite::repl(bot, |bot: Bot, msg: Message| async move {
         bot.send_dice(msg.chat.id).await?;
         Ok(())
     })
@@ -302,7 +302,7 @@ Commands are strongly typed and defined declaratively, similar to how we define 
 
 ```rust,no_run
 # #[cfg(feature = "macros")] {
-use teloxide::{prelude::*, utils::command::BotCommands};
+use telorite::{prelude::*, utils::command::BotCommands};
 
 #[tokio::main]
 async fn main() {
@@ -357,7 +357,7 @@ Below is a bot that asks you three questions and then sends the answers back to 
 [[`examples/dialogue.rs`](crates/teloxide/examples/dialogue.rs)]
 
 ```rust,ignore
-use teloxide::{dispatching::dialogue::InMemStorage, prelude::*};
+use telorite::{dispatching::dialogue::InMemStorage, prelude::*};
 
 type MyDialogue = Dialogue<State, InMemStorage<State>>;
 type HandlerResult = Result<(), Box<dyn std::error::Error + Send + Sync>>;

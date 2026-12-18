@@ -10,6 +10,8 @@ use serde::{
 use serde_json::{Map, Value};
 use url::Url;
 
+mod clone;
+
 use crate::types::{
     message_policy::{self, CONFLICTING_DISCRIMINATORS, NO_DISCRIMINATOR},
     Animation, Audio, BareChatId, BusinessConnectionId, Chat, ChatBackground, ChatBoostAdded,
@@ -34,7 +36,7 @@ use crate::types::{
 ///
 /// [The official docs](https://core.telegram.org/bots/api#message).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Message {
     /// Unique message identifier inside this chat.

@@ -462,3 +462,11 @@ items = ["crate::game_score_policy::admissible_game_score", "crate::model_game_s
 label = "refines"
 spec = "game_score_spec.admissible"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_outbox_heartbeat"
+lean_model = "teloxide_utf16_verification.model_outbox_heartbeat"
+items = ["crate::model_outbox_heartbeat", "crate::outbox_heartbeat_policy::admit_timer_deadline"]
+label = "refines"
+spec = "outbox_heartbeat_spec.admit"
+axioms = ["Quot.sound", "propext"]

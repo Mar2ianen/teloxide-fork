@@ -705,3 +705,7 @@ axioms = ["Classical.choice", "Quot.sound", "propext"]
 [[theorem]]
 name = "teloxide_utf16_verification.model_game_score_admission.proof.refines"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[theorem]]
+name = "teloxide_utf16_verification.model_outbox_heartbeat.proof.refines"
+axioms = ["Quot.sound", "propext"]

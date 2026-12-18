@@ -304,8 +304,10 @@ pub struct OutboxWorkerSettings {
     pub worker: OutboxWorkerId,
     pub max_in_flight: NonZeroUsize,
     /// Positive lease length for claimed records. Its expiry must be
-    /// representable as a `SystemTime`; `run_once` rejects other
-    /// values before claiming anything (#329).
+    /// representable as a `SystemTime`, and the heartbeat must have a
+    /// representable monotonic timer deadline. `run_once` validates both
+    /// before claiming anything (#329). The initial timer uses the same
+    /// renewal period as resets, without Tokio's far-future relative sleep cap.
     pub lease_for: Duration,
     pub poll_interval: Duration,
     pub scheduler_retry_delay: Duration,
@@ -360,8 +362,8 @@ impl Default for OutboxWorkerSettings {
 #[derive(Debug)]
 pub enum OutboxWorkerError<E> {
     Store(E),
-    /// `lease_for` is zero or its expiry is not representable as a
-    /// `SystemTime`.
+    /// `lease_for` is zero, or its wall-clock expiry or monotonic
+    /// heartbeat deadline is not representable.
     InvalidLeaseDuration,
     /// A retry delay (scheduler retry delay, transient backoff cap, or
     /// an executor `RetryAfter`) is not representable as a
@@ -392,6 +394,23 @@ impl<E: Error + 'static> Error for OutboxWorkerError<E> {
     }
 }
 
+#[path = "outbox_heartbeat_policy.rs"]
+mod heartbeat_policy;
+
+fn heartbeat_period(lease_for: Duration) -> Duration {
+    // Preserve the scheduling floor without extending a short lease.
+    // The timer is not a real-time guarantee; the store enforces fencing.
+    (lease_for / 3).max(Duration::from_millis(1)).min((lease_for / 2).max(Duration::from_nanos(1)))
+}
+
+fn heartbeat_deadline(now: tokio::time::Instant, period: Duration) -> Option<tokio::time::Instant> {
+    let candidate = now.checked_add(period);
+    // Tokio rounds the deadline up to the nearest millisecond internally.
+    let rounding_fits = candidate
+        .is_some_and(|deadline| deadline.checked_add(Duration::from_nanos(999_999)).is_some());
+    heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
+}
+
 /// Drives one operation while renewing its lease at a bounded interval.
 struct LeaseHeartbeat<S: OutboxStore> {
     store: Arc<S>,
@@ -403,21 +422,23 @@ struct LeaseHeartbeat<S: OutboxStore> {
 }
 
 impl<S: OutboxStore> LeaseHeartbeat<S> {
-    fn new(store: Arc<S>, id: OutboxId, lease: OutboxLease, lease_for: Duration) -> Self {
-        // Keep the existing 1 ms scheduling floor for longer leases without
-        // moving the requested renewal beyond a short lease. A runtime may
-        // still wake too late; the store must enforce the lease's fencing.
-        let renew_period = (lease_for / 3)
-            .max(Duration::from_millis(1))
-            .min((lease_for / 2).max(Duration::from_nanos(1)));
-        Self {
+    fn new(
+        store: Arc<S>,
+        id: OutboxId,
+        lease: OutboxLease,
+        lease_for: Duration,
+    ) -> Result<Self, OutboxWorkerError<S::Error>> {
+        let renew_period = heartbeat_period(lease_for);
+        let deadline = heartbeat_deadline(tokio::time::Instant::now(), renew_period)
+            .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
+        Ok(Self {
             store,
             id,
             lease,
             lease_for,
             renew_period,
-            timer: Box::pin(tokio::time::sleep(renew_period)),
-        }
+            timer: Box::pin(tokio::time::sleep_until(deadline)),
+        })
     }
 
     fn lease(&self) -> OutboxLease {
@@ -439,12 +460,19 @@ impl<S: OutboxStore> LeaseHeartbeat<S> {
                     let Some(until) = SystemTime::now().checked_add(self.lease_for) else {
                         return Err(OutboxWorkerError::InvalidLeaseDuration);
                     };
+                    // Validate before the durable mutation as well as after
+                    // the await. A later validation failure leaves the last
+                    // successfully renewed lease intact to expire normally.
+                    heartbeat_deadline(tokio::time::Instant::now(), self.renew_period)
+                        .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
                     self.lease = self
                         .store
                         .renew_lease(self.id, self.lease, until)
                         .await
                         .map_err(OutboxWorkerError::Store)?;
-                    self.timer.as_mut().reset(tokio::time::Instant::now() + self.renew_period);
+                    let deadline = heartbeat_deadline(tokio::time::Instant::now(), self.renew_period)
+                        .ok_or(OutboxWorkerError::InvalidLeaseDuration)?;
+                    self.timer.as_mut().reset(deadline);
                 }
             }
         }
@@ -499,7 +527,11 @@ where
     /// delays remain supported (immediate retry).
     fn validate_timing(&self) -> Result<(), OutboxWorkerError<S::Error>> {
         let now = SystemTime::now();
-        if self.settings.lease_for.is_zero() || now.checked_add(self.settings.lease_for).is_none() {
+        let lease = self.settings.lease_for;
+        if lease.is_zero()
+            || now.checked_add(lease).is_none()
+            || heartbeat_deadline(tokio::time::Instant::now(), heartbeat_period(lease)).is_none()
+        {
             return Err(OutboxWorkerError::InvalidLeaseDuration);
         }
         if now.checked_add(self.settings.scheduler_retry_delay).is_none()
@@ -587,7 +619,7 @@ where
         let store = self.store.clone();
         let executor = self.executor.clone();
         let mut heartbeat =
-            LeaseHeartbeat::new(store.clone(), id, request.lease, self.settings.lease_for);
+            LeaseHeartbeat::new(store.clone(), id, request.lease, self.settings.lease_for)?;
         let correlation_id = OutboundCorrelationId::new(id.get());
 
         let acquire = match &self.settings.lane {
@@ -1415,6 +1447,25 @@ mod tests {
         assert_eq!(worker.run_once().await.unwrap(), 1);
         assert_eq!(*started.lock().unwrap(), vec![id]);
         assert_eq!(store.get(id).unwrap().unwrap().status, OutboxStatus::Completed);
+    }
+
+    #[test]
+    fn lease_heartbeat_policy_retains_only_an_admitted_deadline() {
+        let start = tokio::time::Instant::now();
+        for (lease, period) in [
+            (Duration::from_secs(60), Duration::from_secs(20)),
+            (Duration::from_millis(30), Duration::from_millis(10)),
+            (Duration::from_nanos(10), Duration::from_nanos(5)),
+        ] {
+            assert_eq!(heartbeat_period(lease), period);
+            let deadline = heartbeat_deadline(start, period).unwrap();
+            assert_eq!(deadline.duration_since(start), period);
+            assert_eq!(heartbeat_policy::admit_timer_deadline(Some(deadline), false), None);
+            assert_eq!(
+                heartbeat_policy::admit_timer_deadline(None::<tokio::time::Instant>, true),
+                None
+            );
+        }
     }
 
     #[tokio::test]

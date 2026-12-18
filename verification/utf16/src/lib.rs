@@ -971,7 +971,6 @@ pub fn model_command_route_step(
     }
 }
 
-
 #[path = "game_score_policy.rs"]
 mod game_score_policy;
 
@@ -992,4 +991,24 @@ lean_rust::lean! {
 #[lean_rust::model(refines = game_score_spec::admissible)]
 pub fn model_game_score_admission(score: i32) -> bool {
     game_score_policy::admissible_game_score(score)
+}
+
+#[path = "outbox_heartbeat_policy.rs"]
+mod outbox_heartbeat_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.OutboxHeartbeat"])]
+    pub mod outbox_heartbeat_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def admit (candidate : Option U64) (roundingFits : Bool) : Option U64 :=
+      Teloxide.OutboxHeartbeat.admit candidate roundingFits
+    "#
+}
+
+/// The u64 is an opaque identifier for the exact deadline, not a clock model.
+#[lean_rust::model(refines = outbox_heartbeat_spec::admit)]
+pub fn model_outbox_heartbeat(candidate: Option<u64>, rounding_fits: bool) -> Option<u64> {
+    outbox_heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
 }

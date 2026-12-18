@@ -4,7 +4,7 @@
 
 Start with one async handler. As your bot grows, compose typed routing,
 persistent state and outbound scheduling instead of rewriting how it receives
-and sends updates.
+updates and sends replies.
 
 [Quick start](#quick-start) · [Bot guide](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md) · [Examples](https://github.com/Telorite/telorite/tree/next/crates/teloxide/examples) · [Bot API 10.5 audit](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) · [Русский](https://github.com/Telorite/telorite/blob/next/README.ru.md)
 

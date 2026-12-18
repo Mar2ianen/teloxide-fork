@@ -4,7 +4,7 @@
 
 Начни с одного асинхронного обработчика. Когда бот вырастет, добавляй
 типизированную маршрутизацию, хранение состояния и общую очередь отправки,
-не переписывая приём и отправку обновлений.
+не переписывая приём обновлений и отправку ответов.
 
 [Быстрый старт](#быстрый-старт) · [Руководство](https://github.com/Telorite/telorite/blob/next/docs/BOT_GUIDE.md) · [Примеры](https://github.com/Telorite/telorite/tree/next/crates/teloxide/examples) · [Аудит Bot API 10.5](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) · [English](https://github.com/Telorite/telorite/blob/next/README.md)
 

@@ -20,6 +20,7 @@ npm ci --ignore-scripts --no-audit --no-fund
 node probe-workerd.cjs
 node probe-sqlite.cjs
 node probe-durable-storage.cjs build/index.js
+TMPDIR=$PWD/../../target/tmp node probe-components.cjs build/index.js
 # Separate, optional external network checks against example.com:
 node probe-workerd.cjs build/index.js --live-network
 ```
@@ -80,12 +81,28 @@ on both the in-memory backend and its transactions.
 | Plain WASM | Execute Storage V2 and auth/storage logic in Node; not Workers/Tokio networking. |
 | Emscripten + local workerd | Hosted Tokio event loop, cancellable tasks, local futures, timers and channels. |
 | Actual Teloxide | The fixture calls real `Bot::get_me`, exercises a bounded webhook batch through the existing Dispatcher, edits with rendered HTML, and sends memory document/photo multipart. The recorder verifies serialized request bodies, matching attachment references and bytes, and exact API method count. |
-| SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations and versioned CAS in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes and persistence after restart. No D1, SQLx, public RPC, leases or caller transactions. |
+| SQLite | One fixture persists a dispatch receipt. The separate `DurableObjectSqliteStorage` fixture exercises Storage V2 byte operations, versioned CAS and leases in a SQLite Durable Object: namespaces, binary/empty values, stale and foreign tokens, competing same-token writes, lease exclusion/renew/release/expiry with strictly increasing fencing across restart, and persistence after restart. Transactions are not implemented on this backend (`transactions: false`). No D1, SQLx or public RPC. |
 | Concurrent network I/O | Controlled Fetch response barrier plus three actual parallel Tokio TCP connections to a loopback HTTP server. |
 | Live network | Optional external TCP and HTTPS checks. No deployed Worker, real bot token or live Telegram calls are part of the test. |
 
+### Component runtime probes (`/probe/components/*`, `probe-components.cjs`)
+
+`src/components_probe.rs` moves the optional components from compile-only to
+runtime evidence in local workerd. Each route returns JSON evidence and the
+script asserts it; existing probes are untouched.
+
+| Route | What it proves (and limit) |
+|---|---|
+| `GET /probe/components/drafter` | Real `Drafter::snapshots` worker in a `LocalSet`: scripted fake backend journal `update:alpha → update:beta → finish:final`, flush revisions `[1, 2]`, counting NoopLimiter (3 acquires). Telegram wire backends need a live Bot API and are **not** exercised. |
+| `GET /probe/components/outbound` | Direct `OutboundQueue::new` pollable actor via `spawn_local` (not `new_spawn`): grant observed, second grant waits out a capacity-1/300 ms window (`second_wait_ms` ≈ 300), `handle.shutdown()` exits the actor. |
+| `GET /probe/components/throttle` | `ThrottleCompat::new` over `Bot` at the synthetic fixture origin: limits round-trip through the actor, throttled `SendMessage` succeeds (`message_id` 73), actor exits on wrapper drop. Also indirect outbound evidence. Only the fixture `SendMessage` shape is used, in the new script's own fixture. |
+| `GET /probe/components/statistics` | `StatsStore` (`storage` feature) over in-memory V2: ingest + duplicate replay, author projections, `cumulative_returns` snapshot (horizons 1/7/30), reaction window counts. In-memory backend only, not the DO SQLite backend. |
+| `GET /probe/components/moderation` | `execute_restriction_batch` with a hand-written stub `ModerationStore` (the crate ships no in-memory store product) and a recording `TelegramEffectPort`: exact call sequence `prepare_batch → start_prepared → telegram_mute → mark_succeeded`, outcome `applied:42`, plus a pure `decide_undo_claim` decision. No real Telegram effect. |
+| `GET /probe/components/oauth-do` | Full public OAuth flow **inside a SQLite Durable Object**: `OAuthServer<DurableObjectSqliteStorage>` register → authorize (PKCE S256) → `exchange_code` → `validate_access` with caller-supplied timestamps; validated subject/scope returned, token material never returned. |
+| `GET /probe/components/axum-rmcp` | Axum adapter `router` dispatched via tower `oneshot`: unknown route 404, discovery 200 with issuer, `/authorize` without identity extension 401. RMCP: real `StreamableHttpService` behind `BearerAuthLayer` — tokenless JSON-RPC `initialize` rejected 401, with a minted bearer token the initialize handshake returns 200 (`protocolVersion 2025-03-26`, serverInfo `rmcp 3.15.0`). The rmcp service requires `Host: localhost` (its default host allowlist) and an `MCP-Protocol-Version` header; both are set by the probe. |
+
 The JSON reports raw/gzip WASM, wall time from initiating local workerd to the
-first response, p50/p95 of 50 dptree fixture HTTP round trips, and (where
+first response, p50/p95/p99 of 50 dptree fixture HTTP round trips, and (where
 available) Linux workerd process RSS and peak RSS. The cold measurement includes
 the local harness, module loading and first request; memory is whole-process,
 not isolate memory. Neither figure is a production Cloudflare benchmark.

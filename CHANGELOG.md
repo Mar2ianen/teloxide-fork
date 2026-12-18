@@ -20,6 +20,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [**BC**] Preserve unfamiliar poll response tags in `ReportedPollType`.
   `SendPoll` still takes the closed `PollType`; see the migration guide
   for Rust and saved RON response changes (#657).
+
+- Cloudflare Workers (0.21.1 line): wasm-compatible dependency gating in
+  teloxide-core/teloxide (Tokio features, uuid JS backend on
+  wasm32-unknown-unknown), `Send`-bound relaxation for host-Fetch futures on
+  wasm, Drafter `spawn_local` worker on wasm, an axum adapter without
+  server features in teloxide-auth, `docs/cloudflare-workers.md` (+ RU)
+  with the target/feature compatibility matrix, and a
+  `workers-starter/` webhook bot with Durable Object receipt
+  idempotency. Experimental and opt-in; native defaults unchanged.
 - Expose active usernames in private and channel `ChatFullInfo`, alongside supergroups.
 
 - Add `Renderer::try_new` and `InvalidEntityRange` for checked UTF-16
@@ -100,6 +109,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   element via the new `PassportElementType` (aliased as
   `PassportElementErrorUnspecifiedType`) instead of an error source.
   See `MIGRATION_GUIDE.md` (BC-021-30, BC-021-31).
+
+- [**BC**] Cloudflare Workers wasm32 support (BC-021-33): on
+  wasm32-unknown-unknown (and wasm32-wasi, unsupported) the `Send`
+  bound is dropped for host-Fetch request, download, update-listener
+  stream and drafter backend futures via the new conditional
+  `RequestFuture` / `ListenerStreamSend` / `DrafterFutureSend`
+  supertraits (`DownloadSend` cfg widened); native and
+  Emscripten+workers keep `Send`. On wasm32 the Drafter worker uses
+  `spawn_local`, so create the drafter inside a `tokio::task::LocalSet`;
+  the loopback local-file download copy is removed on wasm; and
+  `teloxide-auth`'s axum dependency no longer enables the transitive
+  `http1`/`tokio` features (enable them in your own manifest if
+  needed). `teloxide-core`'s native Tokio dependency gains the `rt`
+  feature; it adds no new packages (teloxide-auth gains a direct `uuid`
+  declaration for wasm feature unification only).
 
 - [**BC**] Selected request dimensions and durations on `InputMediaVideo`,
   `InputMediaAnimation`, `InputMediaAudio`, `InputPaidMediaVideo` and

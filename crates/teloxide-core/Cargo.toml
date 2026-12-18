@@ -60,7 +60,6 @@ name = "teloxide_core"
 
 [dependencies]
 futures = "0.3.5"
-tokio = { version = "1.39", features = ["fs", "io-util", "macros", "sync", "time"] }
 tokio-util = { version = "0.7.0", features = ["codec"] }
 pin-project = "1.0.12"
 bytes = "1.0.0"
@@ -77,8 +76,6 @@ log = "0.4"
 serde = { version = "1.0.114", features = ["derive"] }
 serde_json = { version = "1.0.55", features = ["raw_value"] }
 serde_with = "3.12.0"
-uuid = { version = ">=1.1.0, <1.30", features = ["v4"] } # for attaching input files; <1.30: bound kept near audited range (#120)
-
 stacker = "0.1"
 
 derive_more = { version = "2.0.1", features = ["display", "from", "deref"] }
@@ -93,6 +90,20 @@ either = "1.6.1"
 bitflags = "2"
 rgb = "0.8.48"
 
+# Tokio `fs` is unsupported on wasm32-unknown-unknown (tokio's own cfg gate
+# allows only sync/macros/io-util/rt/time there); the fs-backed code paths
+# are already cfg-gated away on wasm. Emscripten keeps `fs` (the patched
+# Cloudflare Tokio supports it). uuid's `js` backend (Math.random) is used
+# only for multipart attachment ids and test temp paths on
+# wasm32-unknown-unknown, which has no OS entropy source for uuid's
+# default backend; it is never used for secrets.
+[target.'cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))'.dependencies]
+tokio = { version = "1.39", features = ["fs", "io-util", "macros", "rt", "sync", "time"] }
+uuid = { version = ">=1.1.0, <1.30", features = ["v4"] }
+
+[target.'cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))'.dependencies]
+tokio = { version = "1.39", features = ["io-util", "macros", "rt", "sync", "time"] }
+uuid = { version = ">=1.1.0, <1.30", features = ["v4", "js"] }
 
 [dev-dependencies]
 ciborium = "0.2.2"

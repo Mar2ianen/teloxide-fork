@@ -1,4 +1,14 @@
-#[cfg(not(all(target_os = "emscripten", feature = "workers")))]
+// The unqualified `Bytes` type is used only by the non-wasm multipart
+// paths below (same cfg pattern as the `BytesMut` block), so gate the
+// import identically; the variant uses qualified `bytes::Bytes`.
+#[cfg(not(all(
+    target_arch = "wasm32",
+    any(
+        target_os = "unknown",
+        target_os = "none",
+        all(target_os = "emscripten", feature = "workers")
+    )
+)))]
 use bytes::Bytes;
 use once_cell::sync::OnceCell;
 use reqwest::multipart::Part;

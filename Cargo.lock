@@ -4310,6 +4310,7 @@ dependencies = [
  "tokio",
  "tower",
  "url",
+ "uuid",
 ]
 
 [[package]]

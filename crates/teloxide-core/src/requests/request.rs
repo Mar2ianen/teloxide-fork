@@ -1,5 +1,23 @@
 use std::future::{Future, IntoFuture};
 
+/// A request future. Native futures are `Send`. On wasm32 targets the
+/// host-Fetch future is `!Send` (JS values are `Rc`-backed) and the
+/// Workers service is single-threaded, so the bound is dropped there —
+/// except on Emscripten+workers, where requests run inside a
+/// `spawn_local` bridge task and only owned data crosses back, keeping
+/// the outer future `Send` (dptree endpoints rely on that). This is a
+/// public trait-object boundary, not an `unsafe impl Send` for JS values.
+#[doc(hidden)]
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
+pub trait RequestFuture: Future + Send {}
+#[cfg(not(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers")))))]
+impl<T: Future + Send + ?Sized> RequestFuture for T {}
+#[doc(hidden)]
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+pub trait RequestFuture: Future {}
+#[cfg(all(target_arch = "wasm32", not(all(target_os = "emscripten", feature = "workers"))))]
+impl<T: Future + ?Sized> RequestFuture for T {}
+
 // use either::Either;
 // use futures::future;
 
@@ -28,13 +46,17 @@ where
     type Err: std::error::Error + Send;
 
     /// The type of the future returned by the [`send`](Request::send) method.
-    type Send: Future<Output = Result<Output<Self>, Self::Err>> + Send;
+    ///
+    /// On native targets (and on Emscripten+workers, where requests run
+    /// through the `spawn_local` bridge) this is `Send`; on other wasm32
+    /// targets the bound is dropped (see [`RequestFuture`]).
+    type Send: Future<Output = Result<Output<Self>, Self::Err>> + RequestFuture;
 
     /// A type of the future returned by the [`send_ref`](Request::send_ref)
     /// method.
     // Note: it intentionally forbids borrowing from `self` though we couldn't allow
     // borrowing without GATs anyway.
-    type SendRef: Future<Output = Result<Output<Self>, Self::Err>> + Send;
+    type SendRef: Future<Output = Result<Output<Self>, Self::Err>> + RequestFuture;
 
     /// Send this request.
     ///

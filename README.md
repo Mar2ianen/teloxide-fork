@@ -469,6 +469,11 @@ async fn receive_location(
 
 ## Testing
 
+- **Tier 1:** Linux is the primary release-validation platform.
+- **Tier 2:** macOS, Windows, FreeBSD and WASM have secondary support and testing priority.
+
+See [platform support and actual CI coverage](https://github.com/Telorite/telorite/blob/next/docs/development/testing.md#platform-support-and-testing).
+
 The community has made a crate called [`teloxide_tests`](https://github.com/LasterAlex/teloxide_tests) for testing `teloxide` bots.
 
 [See some testing examples >>](https://github.com/LasterAlex/teloxide_tests/tree/master/examples)

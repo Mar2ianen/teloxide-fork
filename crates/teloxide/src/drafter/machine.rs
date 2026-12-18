@@ -90,7 +90,7 @@ enum PreviewRunResult<B: DrafterBackend> {
 }
 
 enum TerminalWait {
-    Permit(DrafterPermit),
+    Permit(DrafterPermit, Instant),
     AcquireError(DrafterAcquireError),
     Deadline,
     Cancelled,
@@ -225,18 +225,28 @@ where
         .map_err(|_| DrafterAcquireError::InvalidConfiguration)
 }
 
+/// Check the exact timer value and the rounding headroom required by Tokio.
+pub(super) fn checked_timer_deadline(now: Instant, period: Duration) -> Option<Instant> {
+    let deadline = now.checked_add(period)?;
+    deadline.checked_add(Duration::from_nanos(999_999))?;
+    Some(deadline)
+}
+
 async fn wait_for_terminal_permit<L, R>(
     limiter: &L,
     key: super::DrafterRateLimitKey,
     priority: DrafterPriority,
     request_class: DrafterRequestClass,
     reply: &mut oneshot::Sender<R>,
-    deadline: Instant,
+    deadline: Option<Instant>,
     retry_not_before: Option<Instant>,
 ) -> TerminalWait
 where
     L: DrafterRateLimiter,
 {
+    let Some(deadline) = deadline else {
+        return if reply.is_closed() { TerminalWait::Cancelled } else { TerminalWait::Deadline };
+    };
     if let Some(retry_not_before) = retry_not_before.filter(|retry| *retry > Instant::now()) {
         tokio::select! {
             biased;
@@ -251,7 +261,7 @@ where
         _ = reply.closed() => TerminalWait::Cancelled,
         _ = tokio::time::sleep_until(deadline) => TerminalWait::Deadline,
         permit = limiter.acquire(key, priority, request_class) => match permit {
-            Ok(permit) => TerminalWait::Permit(permit),
+            Ok(permit) => TerminalWait::Permit(permit, deadline),
             Err(error) => TerminalWait::AcquireError(error),
         },
     }
@@ -270,10 +280,12 @@ where
     // potentially large request future into an additional state machine.
     let mut future = std::pin::pin!(future);
     let call = async {
-        match request_timeout {
-            Some(request_timeout) => {
-                tokio::time::timeout(request_timeout, future.as_mut()).await.map_err(|_| ())
+        match request_timeout.and_then(|period| checked_timer_deadline(Instant::now(), period)) {
+            Some(request_deadline) => {
+                tokio::time::timeout_at(request_deadline, future.as_mut()).await.map_err(|_| ())
             }
+            // An unrepresentable inner deadline cannot be earlier than this
+            // operation's checked absolute bound; let the outer timer classify it.
             None => Ok(future.as_mut().await),
         }
     };
@@ -319,13 +331,8 @@ fn preview_wait_remaining(now: Instant, started: Instant, delay: Duration) -> Du
 }
 
 fn preview_checkpoint(now: Instant, remaining: Duration) -> Option<Instant> {
-    let checked = |delay| {
-        let deadline = now.checked_add(delay)?;
-        // Tokio rounds a deadline up to the nearest millisecond.
-        deadline.checked_add(Duration::from_nanos(999_999))?;
-        Some(deadline)
-    };
-    checked(remaining).or_else(|| checked(PREVIEW_RECHECK_INTERVAL))
+    checked_timer_deadline(now, remaining)
+        .or_else(|| checked_timer_deadline(now, PREVIEW_RECHECK_INTERVAL))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -988,8 +995,19 @@ where
             return;
         }
         let cleanup_request_class = self.cleanup_request_class();
+        if !request_scheduling {
+            self.backend
+                .as_mut()
+                .expect("backend exists for successful cleanup")
+                .set_request_context(None);
+        }
 
-        let cleanup_deadline = Instant::now() + self.config.request_timeout;
+        let Some(cleanup_deadline) =
+            checked_timer_deadline(Instant::now(), self.config.request_timeout)
+        else {
+            self.record_cleanup_timeout();
+            return;
+        };
         if request_scheduling {
             match tokio::time::timeout_at(
                 cleanup_deadline,
@@ -1007,7 +1025,9 @@ where
                     self.backend
                         .as_mut()
                         .expect("backend exists for successful cleanup")
-                        .set_request_context(Some(context));
+                        .set_request_context(Some(
+                            context.with_enclosing_deadline(cleanup_deadline),
+                        ));
                     let result = {
                         let backend =
                             self.backend.as_mut().expect("backend exists for successful cleanup");
@@ -1032,14 +1052,9 @@ where
                 }
             }
         } else {
-            self.backend
-                .as_mut()
-                .expect("backend exists for successful cleanup")
-                .set_request_context(None);
             let result = {
                 let backend = self.backend.as_mut().expect("backend exists for cleanup");
-                tokio::time::timeout(self.config.request_timeout, backend.cleanup_after_delivery())
-                    .await
+                tokio::time::timeout_at(cleanup_deadline, backend.cleanup_after_delivery()).await
             };
             self.observe_success_cleanup_result(result);
         }

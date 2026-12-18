@@ -1,0 +1,198 @@
+# Disposable one-branch artifact capture. Never merge into next/master.
+name: Diagnostic source-linked Formal for Outbox, multipart and Drafter
+
+on:
+  push:
+    branches: [formal-diagnostic/outbox-multipart-drafter]
+
+permissions:
+  contents: read
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  outbox-multipart-drafter-diagnostic:
+    if: github.repository == 'Telorite/telorite' && github.repository_id == '1314387664' && github.ref == 'refs/heads/formal-diagnostic/outbox-multipart-drafter'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Bind exact diagnostic source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "f19187ef3f800ae42f50ba34c570adab336cacce"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = ".github/workflows/diagnostic-outbox-multipart-drafter-formal.yml"
+          sha256sum --strict -c <<'HASHES'
+          47d9f3c14336bed8a0dcffc0984f0fb3ca9961f5fa65816caf2c5fa526eb28ab  .github/workflows/utf16-verification.yml
+          ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c  crates/teloxide-core/lean/lean-toolchain
+          a1f42b09edf5c34d91cae247ec593764eb2151a231882dd0e294226a61f5f9b8  verification/utf16/lean-rust.lock
+          45ae376bc3e9992630e9fc9c183cc8027671128ba648ffa99de2234f7b81c16b  crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+          d03ea07680cb2121b1875d42df9de45d6bc022a8b13c5d9368091333b5bc75e9  crates/teloxide-core/lean/Proofs/DrafterTimerDeadline.lean
+          d486bac252cde6788ccfe5695e281425fffe7970e4f0c54e4094912c6a90840e  crates/teloxide-core/lean/Proofs/MultipartOccurrence.lean
+          1c12ca8c2c9bdccad881c5c2475bb311a5e29f0ad01c5563c5722dbfee51c5f3  crates/teloxide-core/lean/Proofs/OutboxHeartbeat.lean
+          791d255fcc5982b4e7a928809577c3ae365a30b7841723e7ca8c35530d8d4bc8  crates/teloxide-core/lean/Spec/DrafterTimerDeadline.lean
+          a0b815b84932c27b8aeda424bcd1e670fd57b6542b96d86143f504597c8c5c32  crates/teloxide-core/lean/Spec/MultipartOccurrence.lean
+          40e3227d2293cc51aed64ee90549ac9a050204460660c0ea7863f670330f31c4  crates/teloxide-core/lean/Spec/OutboxHeartbeat.lean
+          f822c7524632fee1186be8b388ea5224bc9c99a5ef13074f15355ffe48d1f9ae  crates/teloxide-core/src/local_macros.rs
+          88dddc23e962797491c206969bd22ce9a7ad1e444845b029ff98058a45a5001b  crates/teloxide-core/src/outbound/outbox.rs
+          cb538ae6914be6b8daf60f9018f7bde12918202cf0a860946fdc33617798b92f  crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs
+          2d2c1ca1d9267383743811ee7e5a40c28d6b927736fd275de37163944f5e4bf1  crates/teloxide-core/src/requests/multipart_payload.rs
+          6538c4bca5c8ab5d0894f0287cd5969c961760df70ff068fa91e20037a9e9e1b  crates/teloxide-core/src/serde_multipart/integration_tests.rs
+          c3d13bebd69cac426cd29590cb44324fe72fcba576a304be44177b7a6d5d0493  crates/teloxide-core/src/serde_multipart/mod.rs
+          c127b0148e8ceb81a47b28d20b31cbb3a215de7bb615d9a2f5a6c99c8e830db9  crates/teloxide-core/src/serde_multipart/multipart_policy.rs
+          896a28134822fc72485a908155a78dca4f0078740dfe59f100998f6039e0a1b3  crates/teloxide-core/src/types/input_file.rs
+          937925e646f95db2a26b29e8ca09fd962070e3976aea76e54a2cff63d003ef14  crates/teloxide-core/src/types/input_media.rs
+          b16fc7c3230bbf4e886bde464b55a00b8cabdfca189f61186cbc618183c4949c  crates/teloxide-core/src/types/input_media_group_item.rs
+          1798f2392654128e9732e0001cc4c710d5457a3ea91565999fa9116935656e5b  crates/teloxide-core/src/types/input_paid_media.rs
+          4225fda58960cccdb089ea7e0fd8034fc0d4635c9e4af1fc3b29e178b59d51bb  crates/teloxide-core/tests/bot_api_10_4_integration.rs
+          b8d61d0a52bd7658197f63fc53e2dd999c95e09b8dba07d7d61b26198271ddaf  crates/teloxide/src/drafter/machine.rs
+          8abb077a8fc3e04bbbbef2615a91e1af80a0ccf26e482b5344765777fecf0bc6  crates/teloxide/src/drafter/machine/terminal.rs
+          6b96d905ac27eed0db7d62a6adbafa1cf5cff613244b6e4ac32783199376050c  crates/teloxide/src/drafter/outbound.rs
+          f430f964d4c4d5073b72ed2fdac0b194da74ff1788f26aa4c7617c37daf827a0  crates/teloxide/src/drafter/timer_deadline_policy.rs
+          679be422a930f676dd81262111eff1708020278623a201b7d7577a433906ddbc  experiments/cloudflare-tokio/probe-workerd.cjs
+          ac63d71e69ee5a6e99e985de06e83f1550098b12a5bb54758755adef0052c181  experiments/cloudflare-tokio/src/fetch_probe.rs
+          dd10b8ac91d721b90e1ea07054dc64852f6eb8ef245420b825fcadf600bf546d  scripts/check_utf16_source_link.py
+          adceb498d50f7ecb532946e022cb0ed7def200ca917e628430103f13e96827c1  tools/tba-backend-parity/Cargo.lock
+          0f1d0e2d7703b97d2b63d02ac934778fa01603a934e5188cc99e0e26b9629d86  tools/tba-backend-parity/Cargo.toml
+          baedcae3b6f05414a1851e2a3feb90d51a223d0d54eef9956457dbd362bc5e92  tools/tba-full-codegen/run.sh
+          eac371d5ee7827000226e78eee9346f02790b06e93571eb510aeda8125c9b1ad  verification/utf16/expected-lean-axioms.toml
+          2ed0937aaeda665764efe90b81fd3a34b8b5d2826d45fd2d7ee9b1d8d900aa6d  verification/utf16/expected-obligations.toml
+          f430f964d4c4d5073b72ed2fdac0b194da74ff1788f26aa4c7617c37daf827a0  verification/utf16/src/drafter_timer_deadline_policy.rs
+          8465d1e4448b33b64bcc98b0701939d9a11e4c63b14c42e7d9f7eb064dcfe987  verification/utf16/src/lib.rs
+          cb538ae6914be6b8daf60f9018f7bde12918202cf0a860946fdc33617798b92f  verification/utf16/src/outbox_heartbeat_policy.rs
+          HASHES
+          python3 scripts/check_utf16_source_link.py .
+          mkdir -p "$RUNNER_TEMP/outbox-multipart-drafter-formal"
+          printf 'repository=%s\nrepository_id=%s\nhead=%s\nrun=%s\nattempt=%s\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY_ID" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            > "$RUNNER_TEMP/outbox-multipart-drafter-formal/provenance.txt"
+          sha256sum .github/workflows/utf16-verification.yml crates/teloxide-core/lean/lean-toolchain verification/utf16/lean-rust.lock crates/teloxide-core/lean/Proofs/AxiomAudit.lean crates/teloxide-core/lean/Proofs/DrafterTimerDeadline.lean crates/teloxide-core/lean/Proofs/MultipartOccurrence.lean crates/teloxide-core/lean/Proofs/OutboxHeartbeat.lean crates/teloxide-core/lean/Spec/DrafterTimerDeadline.lean crates/teloxide-core/lean/Spec/MultipartOccurrence.lean crates/teloxide-core/lean/Spec/OutboxHeartbeat.lean crates/teloxide-core/src/local_macros.rs crates/teloxide-core/src/outbound/outbox.rs crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs crates/teloxide-core/src/requests/multipart_payload.rs crates/teloxide-core/src/serde_multipart/integration_tests.rs crates/teloxide-core/src/serde_multipart/mod.rs crates/teloxide-core/src/serde_multipart/multipart_policy.rs crates/teloxide-core/src/types/input_file.rs crates/teloxide-core/src/types/input_media.rs crates/teloxide-core/src/types/input_media_group_item.rs crates/teloxide-core/src/types/input_paid_media.rs crates/teloxide-core/tests/bot_api_10_4_integration.rs crates/teloxide/src/drafter/machine.rs crates/teloxide/src/drafter/machine/terminal.rs crates/teloxide/src/drafter/outbound.rs crates/teloxide/src/drafter/timer_deadline_policy.rs experiments/cloudflare-tokio/probe-workerd.cjs experiments/cloudflare-tokio/src/fetch_probe.rs scripts/check_utf16_source_link.py tools/tba-backend-parity/Cargo.lock tools/tba-backend-parity/Cargo.toml tools/tba-full-codegen/run.sh verification/utf16/expected-lean-axioms.toml verification/utf16/expected-obligations.toml verification/utf16/src/drafter_timer_deadline_policy.rs verification/utf16/src/lib.rs verification/utf16/src/outbox_heartbeat_policy.rs >> "$RUNNER_TEMP/outbox-multipart-drafter-formal/provenance.txt"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      # Build the pinned lean-rust tooling OUTSIDE `nix develop`: a nested
+      # `nix build` inside the devshell intermittently produced a tool dir
+      # whose binaries failed to spawn (`cargo lean-rust: No such file or
+      # directory`) on cold runners, even though the same commands pass
+      # locally. Preflight-executing both binaries here separates tool
+      # installation failures (this step) from proof failures (later steps).
+      - name: Build pinned lean-rust tooling
+        run: |
+          tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          test "$(wc -l <<<"$tool_dir")" -eq 1
+          echo "LEAN_RUST_TOOL_DIR=$tool_dir" >> "$GITHUB_ENV"
+          ls -la "$tool_dir/bin"
+          test -x "$tool_dir/bin/cargo-lean-rust"
+          test -x "$tool_dir/bin/lean-rust"
+          test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
+          "$tool_dir/bin/lean-rust" --version
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+      - name: Provision pinned Rust for configuration proofs
+        run: |
+          rustup toolchain install nightly-2026-04-01 --profile minimal
+          rustup target add --toolchain nightly-2026-04-01 i686-unknown-linux-gnu wasm32-unknown-emscripten
+      # Reuse only pinned third-party Lake dependencies. Current project proofs,
+      # generated evidence, Rust targets and the executable oracle are rebuilt.
+      - name: Restore pinned Lake dependencies
+        id: lake-dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: formal-lake-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/utf16-verification.yml', 'crates/teloxide-core/lean/lean-toolchain', 'crates/teloxide-core/lean/lake-manifest.json', 'crates/teloxide-core/lean/lakefile.toml') }}-exact
+      - name: Require an exact Lake cache hit or use a clean build
+        if: steps.lake-dependencies.outputs.cache-hit != 'true'
+        run: rm -rf -- crates/teloxide-core/lean/.lake/packages
+
+      - name: Extract and check diagnostic source with pinned tools
+        id: extract
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
+            export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
+            for cmd in cargo-lean-rust lean-rust charon aeneas lean lake cargo rustc; do
+              command -v "$cmd"
+            done
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            lean-rust --version
+            rustc --version
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            printf "extract=success\n" >> "$RUNNER_TEMP/outbox-multipart-drafter-formal/provenance.txt"
+            check_status=0
+            cargo lean-rust check || check_status=$?
+            printf "check_exit=%s\n" "$check_status" >> "$RUNNER_TEMP/outbox-multipart-drafter-formal/provenance.txt"
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            printf "normalize=success\n" >> "$RUNNER_TEMP/outbox-multipart-drafter-formal/provenance.txt"
+            test "$check_status" -eq 0 || exit "$check_status"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" lean-rust.lock
+            printf "inventory=success\n" >> "$RUNNER_TEMP/outbox-multipart-drafter-formal/provenance.txt"
+          '
+      - name: Capture only generated proof changes
+        id: capture
+        if: ${{ !cancelled() && (steps.extract.outcome == 'success' || steps.extract.outcome == 'failure') }}
+        run: |
+          dir="$RUNNER_TEMP/outbox-multipart-drafter-formal"
+          grep -Fxq 'extract=success' "$dir/provenance.txt"
+          grep -Fxq 'normalize=success' "$dir/provenance.txt"
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          root = Path("crates/teloxide-core/lean/LeanRustGen")
+          fixed = [
+              Path("verification/utf16/lean-rust.lock"),
+              root / "Csimp.lean",
+              root / "Extern/teloxide_utf16_verification.lean",
+              root / "Model/teloxide_utf16_verification/Funs.lean",
+              root / "Model/teloxide_utf16_verification/Types.lean",
+              root / "Obligation/teloxide_utf16_verification.lean",
+          ]
+          names = {
+              "outbox_heartbeat_spec.lean", "multipart_occurrence_spec.lean",
+              "drafter_timer_deadline_spec.lean",
+          }
+          added = sorted(
+              path for path in root.glob("Embed/teloxide_utf16_verification/*/*.lean")
+              if path.name in names and re.fullmatch(r"h[0-9a-f]{16}", path.parent.name)
+          )
+          if len(added) != len(names) or {p.name for p in added} != names or any(
+              path.is_symlink() or not path.is_file() for path in fixed + added
+          ):
+              raise SystemExit("missing or ambiguous exact generated batch modules")
+          models = {
+              "model_game_score_admission", "model_outbox_heartbeat",
+              "model_keep_attachment_name", "model_drafter_timer_deadline",
+          }
+          text = fixed[-1].read_text()
+          if any(model not in text for model in models):
+              raise SystemExit("generated obligation does not name every expected batch model")
+          subprocess.run(["git", "add", "-N", "-f", "--", *map(str, added)], check=True)
+          patch = subprocess.check_output(
+              ["git", "diff", "--no-ext-diff", "--no-renames", "HEAD", "--", *map(str, fixed + added)]
+          )
+          if not patch or len(patch) > 2_000_000 or b"Binary files" in patch:
+              raise SystemExit("unexpected generated patch size or format")
+          out = Path(os.environ["RUNNER_TEMP"]) / "outbox-multipart-drafter-formal"
+          (out / "generated.patch").write_bytes(patch)
+          PY
+      - name: Upload diagnostic patch and provenance
+        if: ${{ !cancelled() && (steps.capture.outcome == 'success') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: outbox-multipart-drafter-formal-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/outbox-multipart-drafter-formal/generated.patch
+            ${{ runner.temp }}/outbox-multipart-drafter-formal/provenance.txt
+          if-no-files-found: error
+          retention-days: 2

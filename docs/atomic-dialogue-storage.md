@@ -145,10 +145,10 @@ defaults and cancellation before polling.
 Example targeted commands, run from the repository root:
 
 ```sh
-cargo test -p teloxide --features atomic-dialogue-storage --test dialogue_atomic
-cargo test -p teloxide --features "full atomic-dialogue-storage" --test sqlite
-RUSTFLAGS="--cfg CI_POSTGRES" cargo test -p teloxide --features "full atomic-dialogue-storage" --test postgres
-RUSTFLAGS="--cfg CI_REDIS" cargo test -p teloxide --features "full atomic-dialogue-storage" --test redis
+cargo test -p telorite --features atomic-dialogue-storage --test dialogue_atomic
+cargo test -p telorite --features "full atomic-dialogue-storage" --test sqlite
+RUSTFLAGS="--cfg CI_POSTGRES" cargo test -p telorite --features "full atomic-dialogue-storage" --test postgres
+RUSTFLAGS="--cfg CI_REDIS" cargo test -p telorite --features "full atomic-dialogue-storage" --test redis
 ```
 
 The PostgreSQL and Redis commands require the services configured by the

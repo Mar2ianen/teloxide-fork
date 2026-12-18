@@ -13,7 +13,7 @@ repository root:
 ```sh
 (cd verification/storage/oracle && lake build storageOracle)
 TELOXIDE_STORAGE_LEAN_ORACLE="$PWD/verification/storage/oracle/.lake/build/bin/storageOracle" \
-  cargo test --locked -p teloxide-storage --test scope_lean_differential -- --ignored
+  cargo test --locked -p telorite-storage --test scope_lean_differential -- --ignored
 ```
 
 CI builds the oracle with the existing Formal job’s pinned toolchain. The oracle

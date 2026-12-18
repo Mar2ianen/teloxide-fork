@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Compile downstream public consumers against this checkout of Teloxide.
+"""Compile downstream public consumers against this checkout of Telorite.
 
 Uses a disposable checkout and rewrites *only* matching Git dependencies
-for teloxide / teloxide-core. It never commits to a consumer repository.
+for the current or historical facade/core package names. It never commits to a consumer repository.
 """
 from __future__ import annotations
 
 import argparse
+import json
 from pathlib import Path
 import re
 import subprocess
@@ -16,47 +17,140 @@ import tomllib
 
 ROOT = Path(__file__).resolve().parent.parent
 PROJECTS = tomllib.loads((ROOT / "downstream.toml").read_text())["project"]
-SOURCE_URL = "https://github.com/Mar2ianen/teloxide-fork"
+SOURCE_URLS = {
+    "https://github.com/telorite/telorite",
+    "https://github.com/mar2ianen/teloxide-fork",
+}
+LOCAL_PACKAGES = {
+    "telorite": "teloxide",
+    "teloxide": "teloxide",
+    "telorite-core": "teloxide-core",
+    "teloxide-core": "teloxide-core",
+}
+SOURCE_FIELDS = {"git", "rev", "branch", "tag", "package"}
+DEPENDENCY_TABLES = {
+    "dependencies", "dev-dependencies", "build-dependencies", "dev_dependencies", "build_dependencies",
+}
 INLINE_DEP = re.compile(
-    r"(?m)^(?P<indent>[ \t]*)(?P<name>teloxide(?:-core)?)[ \t]*="
-    r"[ \t]*\{(?P<body>[^\n}]*)\}(?P<suffix>[ \t]*(?:#[^\n]*)?)$"
+    r"""^(?P<indent>[ \t]*)(?P<key>[A-Za-z0-9_-]+|"[A-Za-z0-9_-]+"|'[A-Za-z0-9_-]+')[ \t]*="""
+    r"[ \t]*\{(?P<body>[^}]*?)\}(?P<suffix>[ \t]*(?:#.*)?)$"
 )
+TABLE_HEADER = re.compile(r"^[ \t]*\[.*\][ \t]*(?:#.*)?$")
+
+
+def is_checkout_source(url: object) -> bool:
+    # GitHub owner/repository paths are case-insensitive. Match the entire
+    # source after stripping only one optional slash and one optional .git.
+    return isinstance(url, str) and url.lower().removesuffix("/").removesuffix(".git") in SOURCE_URLS
+
+
+def table_key(header: str) -> tuple[str, ...]:
+    value = tomllib.loads(header)
+    path = []
+    while isinstance(value, dict) and len(value) == 1:
+        key, value = next(iter(value.items()))
+        path.append(key)
+    return tuple(path) if value == {} else ()
+
+
+def dependency_table(path: tuple[str, ...]) -> bool:
+    return (
+        len(path) == 1 and path[0] in DEPENDENCY_TABLES
+        or path == ("workspace", "dependencies")
+        or len(path) == 3 and path[0] == "target" and path[2] in DEPENDENCY_TABLES
+    )
+
+
+def retain_fields(body: str) -> list[str]:
+    """Retain the raw TOML for features and other non-source settings."""
+    fields = []
+    start = depth = 0
+    quote = None
+    escaped = False
+    for end, char in enumerate(body):
+        if quote is not None:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = None
+        elif char in {"'", '"'}:
+            quote = char
+        elif char in "[{":
+            depth += 1
+        elif char in "]}":
+            depth -= 1
+        elif char == "," and depth == 0:
+            fields.append(body[start:end].strip())
+            start = end + 1
+    fields.append(body[start:].strip())
+    return [field for field in fields if field and not SOURCE_FIELDS.intersection(tomllib.loads(field))]
 
 
 def patch_manifest(path: Path) -> int:
-    source = path.read_text()
+    source = path.read_bytes().decode("utf-8")
+    expected = tomllib.loads(source)
     count = 0
+    table = None
+    result = []
+    for line in source.splitlines(keepends=True):
+        text = line.rstrip("\r\n")
+        if TABLE_HEADER.fullmatch(text):
+            try:
+                key = table_key(text)
+            except tomllib.TOMLDecodeError:
+                # A line looking like a table header can be quoted content.
+                key = ()
+            table = None
+            if dependency_table(key):
+                table = expected
+                for part in key:
+                    table = table.get(part, {})
+            result.append(line)
+            continue
 
-    def replace(match: re.Match[str]) -> str:
-        nonlocal count
-        body = match["body"]
-        if SOURCE_URL not in body:
-            return match[0]
+        match = INLINE_DEP.fullmatch(text) if table is not None else None
+        if not match:
+            result.append(line)
+            continue
+        alias = match["key"].strip("'\"")
+        try:
+            values = tomllib.loads(text)[alias]
+        except tomllib.TOMLDecodeError:
+            result.append(line)
+            continue
+        name = values.get("package", alias)
+        folder = LOCAL_PACKAGES.get(name) if isinstance(name, str) else None
+        if not folder or values != table.get(alias) or not is_checkout_source(values.get("git")):
+            result.append(line)
+            continue
 
-        name = match["name"]
-        local = ROOT / "crates" / name
+        local = ROOT / "crates" / folder
         if not (local / "Cargo.toml").exists():
             raise RuntimeError(f"missing local dependency: {local}")
 
-        # Keep requested features/default-features. Keep the dependency key, preserving the consumer's Rust import.
-        # Use the actual local Cargo package name, which can differ.
-        body = re.sub(
-            r"\b(?:git|rev|branch|tag|package)\s*=\s*\"[^\"]*\"\s*,?\s*",
-            "",
-            body,
-        ).strip().strip(",").strip()
-        manifest = tomllib.loads((local / "Cargo.toml").read_text())
-        package = manifest["package"]["name"]
-        source_field = f'path = "{local.as_posix()}"'
-        if package != name:
-            source_field += f', package = "{package}"'
-        new_body = f"{source_field}, {body}" if body else source_field
+        # Keep the original key (and hence its Rust import) alongside all
+        # features, versions and other non-source settings.
+        package = tomllib.loads((local / "Cargo.toml").read_text())["package"]["name"]
+        source_fields = [f"path = {json.dumps(local.as_posix(), ensure_ascii=False)}"]
+        fields = {key: value for key, value in values.items() if key not in SOURCE_FIELDS}
+        fields["path"] = local.as_posix()
+        if package != alias:
+            source_fields.append(f'package = "{package}"')
+            fields["package"] = package
+        table[alias] = fields
+        new_body = ", ".join(source_fields + retain_fields(match["body"]))
+        result.append(f'{match["indent"]}{match["key"]} = {{ {new_body} }}{match["suffix"]}{line[len(text):]}')
         count += 1
-        return f'{match["indent"]}{name} = {{ {new_body} }}{match["suffix"]}'
 
-    updated = INLINE_DEP.sub(replace, source)
     if count:
-        path.write_text(updated)
+        updated = "".join(result)
+        # Ensure quoted content or an unsupported lookup cannot be modified
+        # accidentally by the single-line editor.
+        if tomllib.loads(updated) != expected:
+            raise RuntimeError(f"{path}: refusing to rewrite anything outside matched inline Git dependencies")
+        path.write_bytes(updated.encode("utf-8"))
     return count
 
 
@@ -81,7 +175,7 @@ def run(project_id: str) -> None:
             if ".git" not in path.parts and "target" not in path.parts
         )
         if changed == 0:
-            raise RuntimeError(f"{repository}: no pinned Teloxide Git dependency found")
+            raise RuntimeError(f"{repository}: no pinned Telorite Git dependency found")
 
         print(f"{repository}: patched {changed} dependency references", flush=True)
         # --locked is intentionally omitted: path overrides change resolution.

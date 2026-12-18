@@ -1,9 +1,9 @@
 contact_links:
   - name: Support / Поддержка
-    url: https://github.com/Mar2ianen/teloxide-fork/blob/master/SUPPORT.md
+    url: https://github.com/Telorite/telorite/blob/next/SUPPORT.md
     about: Fork support and upstream community resources / Поддержка форка и ресурсы upstream.
   - name: Security / Безопасность
-    url: https://github.com/Mar2ianen/teloxide-fork/security/policy
+    url: https://github.com/Telorite/telorite/security/policy
     about: Report vulnerabilities privately / Сообщайте об уязвимостях приватно.
   - name: Upstream Teloxide Discussions
     url: https://github.com/teloxide/teloxide/discussions/categories/q-a

@@ -18,7 +18,7 @@
 //!   a transaction dangling on a pooled connection.
 //! - Multiprocess access is not claimed: default Turso rejects a second process
 //!   on the same file, and experimental multiprocess WAL is mutually exclusive with
-//!   MVCC. See the [storage README](https://github.com/Mar2ianen/teloxide-fork/tree/next/crates/teloxide-storage)
+//!   MVCC. See the [storage README](https://github.com/Telorite/telorite/tree/next/crates/teloxide-storage)
 //!   for backend capabilities.
 
 use std::{

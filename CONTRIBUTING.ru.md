@@ -2,7 +2,7 @@
 
 [English](CONTRIBUTING.md) · **Русский**
 
-Это поддерживаемый форк [Mar2ianen/teloxide-fork](https://github.com/Mar2ianen/teloxide-fork). Принимаются обращения и вклады на русском и английском языках. Для задач форка используйте его [issues](https://github.com/Mar2ianen/teloxide-fork/issues) и pull requests; у upstream есть [собственный репозиторий](https://github.com/teloxide/teloxide). См. также [поддержку](SUPPORT.ru.md) и [сообщения об уязвимостях](SECURITY.ru.md).
+Это поддерживаемый форк [Telorite/telorite](https://github.com/Telorite/telorite). Принимаются обращения и вклады на русском и английском языках. Для задач форка используйте его [issues](https://github.com/Telorite/telorite/issues) и pull requests; у upstream есть [собственный репозиторий](https://github.com/teloxide/teloxide). См. также [поддержку](SUPPORT.ru.md) и [сообщения об уязвимостях](SECURITY.ru.md).
 
 ## Перед работой
 
@@ -32,7 +32,7 @@
 
 - [Релизная процедура](RELEASE_PROCEDURE.md) и [правила релизов](docs/development/release.md).
 - [Руководство по качеству](docs/testing.md).
-- [Историческая upstream-инструкция](https://github.com/Mar2ianen/teloxide-fork/blob/1c83f30fbb6df90c0349f20b1745dae2d5f35418/CONTRIBUTING.md) — примеры генерации payload и инструментов сопровождения; прежние правила веток и PR заменены политикой форка.
+- [Историческая upstream-инструкция](https://github.com/Telorite/telorite/blob/1c83f30fbb6df90c0349f20b1745dae2d5f35418/CONTRIBUTING.md) — примеры генерации payload и инструментов сопровождения; прежние правила веток и PR заменены политикой форка.
 
 Общайтесь уважительно и конструктивно; см. [правила поведения](CODE_OF_CONDUCT.ru.md).
 

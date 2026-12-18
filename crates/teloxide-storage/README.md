@@ -1,6 +1,6 @@
-# teloxide-storage
+# telorite-storage
 
-Storage backends and contracts for [teloxide](https://github.com/Mar2ianen/teloxide-fork)
+Storage backends and contracts for [Telorite](https://github.com/Telorite/telorite)
 dialogues and applications: in-memory, SQLite, PostgreSQL and Redis dialogue
 storages with the `Storage`/`AtomicStorage` traits (behind the `dialogue`
 feature), plus the foundation for the Storage V2 contracts (scoped keys,
@@ -95,5 +95,5 @@ that object instance. Values and revisions persist across restarts, while
 CAS tokens must be read again after reopening. This is not D1, native
 SQLite/SQLx dialogue storage, or a cross-object transaction mechanism.
 
-The [Workers experiment](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio)
+The [Workers experiment](https://github.com/Telorite/telorite/tree/next/experiments/cloudflare-tokio)
 checks the backend in local workerd, including persistence after a restart.

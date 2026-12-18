@@ -423,6 +423,30 @@ async fn fault_matrix_non_5xx_json_and_getupdates() {
 }
 
 #[tokio::test]
+async fn retry_after_parameter_classes_match_across_http_routes() {
+    let rows = [
+        (RETRY, Class::RetryAfter(Seconds::from_seconds(7))),
+        (RETRY_NO_PARAMETERS, Class::Api),
+        (RETRY_AFTER_STRING, Class::Api),
+    ];
+    let specs =
+        rows.iter().flat_map(|(body, _)| (0..3).map(move |_| Spec::new(429, body))).collect();
+    let (url, seen) = start(specs);
+    let bot = bot(&url);
+    for (_, expected) in &rows {
+        assert_eq!(&classify(&bot.get_me().await), expected, "JSON");
+        let photo =
+            bot.send_photo(InputFile::file_id(FileId("fixture".to_owned()))).chat_id(ChatId(1));
+        assert_eq!(&classify(&photo.await), expected, "multipart");
+        assert_eq!(&classify(&bot.get_updates().await), expected, "getUpdates");
+    }
+    assert_request_paths(
+        &seen,
+        &[GET_ME_PATH, SEND_PHOTO_PATH, GET_UPDATES_PATH].repeat(rows.len()),
+    );
+}
+
+#[tokio::test]
 async fn fault_matrix_non_5xx_multipart_matches_json_classes() {
     let specs = vec![
         Spec::new(403, BLOCKED),

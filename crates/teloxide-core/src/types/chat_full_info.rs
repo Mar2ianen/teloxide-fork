@@ -1004,8 +1004,29 @@ mod tests {
     }
     #[test]
     fn mentioned_users_includes_guard_bot_after_pinned_message() {
-        let chat: ChatFullInfo = from_str(
-            r#"{
+        use crate::types::UserId;
+        use serde_json::json;
+
+        let guard = json!({ "id": 9, "is_bot": true, "first_name": "Guard" });
+        let sender = json!({ "id": 8, "is_bot": false, "first_name": "Pinned" });
+        let pin = |from: &serde_json::Value| {
+            json!({
+                "message_id": 1,
+                "date": 123,
+                "chat": { "id": 0, "type": "private", "first_name": "Anon" },
+                "from": from,
+                "text": "hi"
+            })
+        };
+        let cases = [
+            (Some(pin(&sender)), Some(&guard), vec![8, 9]),
+            (Some(pin(&sender)), None, vec![8]),
+            (None, Some(&guard), vec![9]),
+            (None, None, vec![]),
+            (Some(pin(&guard)), Some(&guard), vec![9, 9]),
+        ];
+        for (pinned, guard, expected) in cases {
+            let mut input = json!({
                 "id": 0,
                 "type": "private",
                 "first_name": "Anon",
@@ -1013,20 +1034,17 @@ mod tests {
                 "accepted_gift_types": {
                     "unlimited_gifts": true, "limited_gifts": true,
                     "unique_gifts": true, "premium_subscription": true
-                },
-                "guard_bot": { "id": 9, "is_bot": true, "first_name": "Guard" },
-                "pinned_message": {
-                    "message_id": 1,
-                    "date": 123,
-                    "chat": { "id": 0, "type": "private", "first_name": "Anon" },
-                    "from": { "id": 8, "is_bot": false, "first_name": "Pinned" },
-                    "text": "hi"
                 }
-            }"#,
-        )
-        .unwrap();
-
-        let ids: Vec<_> = chat.mentioned_users().map(|user| user.id).collect();
-        assert_eq!(ids, [crate::types::UserId(8), crate::types::UserId(9)]);
+            });
+            if let Some(pinned) = pinned {
+                input["pinned_message"] = pinned;
+            }
+            if let Some(guard) = guard {
+                input["guard_bot"] = guard.clone();
+            }
+            let chat: ChatFullInfo = serde_json::from_value(input).unwrap();
+            let ids: Vec<_> = chat.mentioned_users().map(|user| user.id).collect();
+            assert_eq!(ids, expected.into_iter().map(UserId).collect::<Vec<_>>());
+        }
     }
 }

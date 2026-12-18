@@ -30,7 +30,7 @@ mod telegram;
 
 pub use backend::{
     CleanupFailure, DraftId, DrafterBackend, DrafterCapabilities, DrafterGeneration, DrafterMode,
-    PreviewAck,
+    DrafterTerminalOutcome, PreviewAck, PreviewOutcome,
 };
 pub use config::{DraftConfig, DraftSchedule};
 pub use error::{

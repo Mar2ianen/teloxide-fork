@@ -8,8 +8,8 @@ use super::{
     wait_for_terminal_permit, DeliveryCertainty, DraftAbortError, DraftCommitError,
     DraftFinishError, DraftFlushError, DrafterBackend, DrafterErrorClass, DrafterErrorDisposition,
     DrafterEventKind, DrafterOperation, DrafterPermitCompletion, DrafterPriority,
-    DrafterRateLimiter, PreviewSource, TerminalCall, TerminalFailure, TerminalOutcome,
-    TerminalWait, Worker,
+    DrafterRateLimiter, DrafterTerminalOutcome, PreviewSource, TerminalCall, TerminalFailure,
+    TerminalOutcome, TerminalWait, Worker,
 };
 
 impl<S, B, L> Worker<S, B, L>
@@ -23,6 +23,10 @@ where
         final_payload: B::Final,
         mut reply: oneshot::Sender<Result<B::SegmentOutput, DraftCommitError<B::Error>>>,
     ) -> bool {
+        if self.preview_accepted_without_id.is_some() {
+            let _ = reply.send(Err(DraftCommitError::AcceptedWithoutId));
+            return true;
+        }
         self.source.begin_transition();
         self.flush_waiters.drain(..).for_each(|waiter| {
             let _ = waiter.reply.send(Err(DraftFlushError::WorkerStopped));
@@ -114,7 +118,7 @@ where
             let attempt = {
                 let backend = self.backend.as_mut().expect("backend exists for commit");
                 await_terminal_call(
-                    backend.commit_segment(&final_payload),
+                    backend.commit_segment_outcome(&final_payload),
                     (!request_scheduling).then_some(self.config.request_timeout),
                     operation_deadline,
                     &mut reply,
@@ -122,7 +126,7 @@ where
                 .await
             };
             match attempt {
-                TerminalCall::Completed(Ok(output)) => {
+                TerminalCall::Completed(Ok(DrafterTerminalOutcome::Acknowledged(output))) => {
                     complete_optional_permit(
                         &self.limiter,
                         &mut permit,
@@ -131,6 +135,15 @@ where
                     .await;
                     self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
+                }
+                TerminalCall::Completed(Ok(DrafterTerminalOutcome::AcceptedWithoutId)) => {
+                    complete_optional_permit(
+                        &self.limiter,
+                        &mut permit,
+                        DrafterPermitCompletion::NoRequest,
+                    )
+                    .await;
+                    break TerminalOutcome::AcceptedWithoutId;
                 }
                 TerminalCall::Completed(Err(error)) => {
                     if self
@@ -356,6 +369,11 @@ where
                 let _ = reply.send(Ok(output));
                 true
             }
+            TerminalOutcome::AcceptedWithoutId => {
+                self.source.close();
+                let _ = reply.send(Err(DraftCommitError::AcceptedWithoutId));
+                false
+            }
             TerminalOutcome::RateLimiter(error) => {
                 self.record(
                     DrafterEventKind::SegmentCommitError,
@@ -415,6 +433,11 @@ where
         self.flush_waiters.drain(..).for_each(|waiter| {
             let _ = waiter.reply.send(Err(DraftFlushError::WorkerStopped));
         });
+        if self.preview_accepted_without_id.is_some() {
+            self.backend.take();
+            let _ = reply.send(Err(DraftFinishError::AcceptedWithoutId));
+            return false;
+        }
         let key = match self.backend.as_ref() {
             Some(backend) => backend.rate_limit_key(),
             None => {
@@ -501,7 +524,7 @@ where
             let attempt = {
                 let backend = self.backend.as_mut().expect("backend exists for finish");
                 await_terminal_call(
-                    backend.finish(&final_payload),
+                    backend.finish_outcome(&final_payload),
                     (!request_scheduling).then_some(self.config.request_timeout),
                     operation_deadline,
                     &mut reply,
@@ -509,7 +532,7 @@ where
                 .await
             };
             match attempt {
-                TerminalCall::Completed(Ok(output)) => {
+                TerminalCall::Completed(Ok(DrafterTerminalOutcome::Acknowledged(output))) => {
                     complete_optional_permit(
                         &self.limiter,
                         &mut permit,
@@ -518,6 +541,15 @@ where
                     .await;
                     self.run_success_cleanup(key).await;
                     break TerminalOutcome::Success(output);
+                }
+                TerminalCall::Completed(Ok(DrafterTerminalOutcome::AcceptedWithoutId)) => {
+                    complete_optional_permit(
+                        &self.limiter,
+                        &mut permit,
+                        DrafterPermitCompletion::NoRequest,
+                    )
+                    .await;
+                    break TerminalOutcome::AcceptedWithoutId;
                 }
                 TerminalCall::Completed(Err(error)) => {
                     if self
@@ -739,6 +771,7 @@ where
         self.backend.take();
         let result = match result {
             TerminalOutcome::Success(output) => Ok(output),
+            TerminalOutcome::AcceptedWithoutId => Err(DraftFinishError::AcceptedWithoutId),
             TerminalOutcome::RateLimiter(error) => Err(DraftFinishError::RateLimiter(error)),
             TerminalOutcome::Backend { error: source, disposition } => {
                 Err(DraftFinishError::Backend {
@@ -767,6 +800,11 @@ where
         self.flush_waiters.drain(..).for_each(|waiter| {
             let _ = waiter.reply.send(Err(DraftFlushError::WorkerStopped));
         });
+        if self.preview_accepted_without_id.is_some() {
+            self.backend.take();
+            let _ = reply.send(Ok(()));
+            return false;
+        }
         if self.backend.is_none() {
             let _ = reply.send(Err(DraftAbortError::WorkerStopped));
             return false;

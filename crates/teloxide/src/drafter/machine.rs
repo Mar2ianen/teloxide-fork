@@ -24,8 +24,8 @@ use super::{
     DrafterAcquireError, DrafterBackend, DrafterCapabilities, DrafterErrorClass,
     DrafterErrorDisposition, DrafterEvent, DrafterEventKind, DrafterGeneration, DrafterObserver,
     DrafterOperation, DrafterPermit, DrafterPermitCompletion, DrafterPriority, DrafterRateLimitKey,
-    DrafterRateLimiter, DrafterRequestClass, DrafterRequestContext, PreviewAck, PreviewSource,
-    ReplacePreview,
+    DrafterRateLimiter, DrafterRequestClass, DrafterRequestContext, DrafterTerminalOutcome,
+    PreviewOutcome, PreviewSource, ReplacePreview,
 };
 use teloxide_core::types::MessageGenerationStopped;
 
@@ -110,6 +110,7 @@ enum TerminalFailure {
 
 enum TerminalOutcome<T, E> {
     Success(T),
+    AcceptedWithoutId,
     /// Backend failure with its classification carried in the variant
     /// (#263) — the disposition is constructed at the failure site, so
     /// correlation with a separately-threaded variable cannot drift.
@@ -133,14 +134,16 @@ impl<T, E> TerminalOutcome<T, E> {
         match self {
             TerminalOutcome::Backend { disposition, .. }
             | TerminalOutcome::Synthetic { disposition, .. } => Some(*disposition),
-            TerminalOutcome::Success(_) | TerminalOutcome::RateLimiter(_) => None,
+            TerminalOutcome::Success(_)
+            | TerminalOutcome::RateLimiter(_)
+            | TerminalOutcome::AcceptedWithoutId => None,
         }
     }
 }
 
 fn terminal_delivery_certainty<T, E>(outcome: &TerminalOutcome<T, E>) -> Option<DeliveryCertainty> {
     match outcome {
-        TerminalOutcome::Success(_) => None,
+        TerminalOutcome::Success(_) | TerminalOutcome::AcceptedWithoutId => None,
         TerminalOutcome::Backend { disposition, .. } => Some(disposition.delivery),
         TerminalOutcome::RateLimiter(_) => Some(DeliveryCertainty::NotAttempted),
         TerminalOutcome::Synthetic { failure: TerminalFailure::RequestTimeout, .. } => {
@@ -342,6 +345,7 @@ where
     retry_delay: Duration,
     consecutive_preview_failures: u32,
     preview_disabled: bool,
+    preview_accepted_without_id: Option<DraftRevision>,
     flush_waiters: Vec<FlushWaiter>,
     observer: Arc<dyn DrafterObserver>,
     rate_limit_key: super::DrafterRateLimitKey,
@@ -711,15 +715,31 @@ where
         let result = {
             let backend = self.backend.as_mut().expect("backend exists before preview");
             if request_scheduling {
-                Ok(backend.update(snapshot.preview).await)
+                Ok(backend.update_outcome(snapshot.preview).await)
             } else {
-                tokio::time::timeout(self.config.request_timeout, backend.update(snapshot.preview))
-                    .await
+                tokio::time::timeout(
+                    self.config.request_timeout,
+                    backend.update_outcome(snapshot.preview),
+                )
+                .await
             }
         };
 
         match result {
-            Ok(Ok(PreviewAck)) => {
+            Ok(Ok(PreviewOutcome::AcceptedWithoutId)) => {
+                complete_optional_permit(
+                    &self.limiter,
+                    &mut permit,
+                    DrafterPermitCompletion::Success,
+                )
+                .await;
+                self.preview_accepted_without_id = Some(snapshot.revision);
+                self.preview_disabled = true;
+                self.next_watchdog = None;
+                self.retry_not_before = None;
+                self.complete_flushes();
+            }
+            Ok(Ok(PreviewOutcome::Acknowledged)) => {
                 complete_optional_permit(
                     &self.limiter,
                     &mut permit,
@@ -869,6 +889,7 @@ where
     fn complete_flushes(&mut self) {
         let last_delivered = self.last_delivered;
         let preview_disabled = self.preview_disabled;
+        let preview_accepted_without_id = self.preview_accepted_without_id;
         let observer = Arc::clone(&self.observer);
         let mode = self.capabilities.mode;
         let chat_id = self.rate_limit_key.chat_id;
@@ -896,6 +917,12 @@ where
                             .and_then(DrafterBackend::preview_message_id),
                     },
                 );
+            } else if let Some(accepted_revision) =
+                preview_accepted_without_id.filter(|revision| waiter.target <= *revision)
+            {
+                let _ = waiter
+                    .reply
+                    .send(Err(DraftFlushError::AcceptedWithoutId { accepted_revision }));
             } else if preview_disabled {
                 let _ = waiter.reply.send(Err(DraftFlushError::PreviewDisabled));
             } else {
@@ -912,6 +939,11 @@ where
                 if target <= self.last_delivered {
                     let _ = reply.send(Ok(self.last_delivered));
                     self.record(DrafterEventKind::FlushComplete, Some(self.last_delivered), None);
+                } else if let Some(accepted_revision) =
+                    self.preview_accepted_without_id.filter(|revision| target <= *revision)
+                {
+                    let _ =
+                        reply.send(Err(DraftFlushError::AcceptedWithoutId { accepted_revision }));
                 } else if self.preview_disabled {
                     let _ = reply.send(Err(DraftFlushError::PreviewDisabled));
                 } else {
@@ -1048,6 +1080,7 @@ where
         self.retry_delay = self.config.retry_initial;
         self.consecutive_preview_failures = 0;
         self.preview_disabled = false;
+        self.preview_accepted_without_id = None;
     }
 
     fn observe_cleanup_failure(&mut self, failure: CleanupFailure<B::Error>) {
@@ -1218,6 +1251,7 @@ where
             retry_delay: config.retry_initial,
             consecutive_preview_failures: 0,
             preview_disabled: false,
+            preview_accepted_without_id: None,
             flush_waiters: Vec::new(),
             observer,
             rate_limit_key,
@@ -1427,6 +1461,9 @@ where
         Self::spawn(AccumulatorSource::new(accumulator), backend, limiter, config, observer)
     }
 }
+
+#[cfg(test)]
+use super::PreviewAck;
 
 #[cfg(test)]
 mod tests {

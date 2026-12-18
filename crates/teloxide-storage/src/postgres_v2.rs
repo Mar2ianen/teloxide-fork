@@ -242,6 +242,10 @@ impl KvStorage for PostgresKvStorage {
 impl VersionedStorage for PostgresKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let pool = self.pool.clone();
         let scope = key.scope().as_str().to_owned();
@@ -418,6 +422,10 @@ impl VersionedStorage for PostgresKvStorage {
 impl LeaseStorage for PostgresKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -538,6 +546,10 @@ impl crate::v2::TransactionalStorage for PostgresKvStorage {
     type Error = StorageError;
     type Tx = PgTx;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn begin(&self) -> BoxFuture<'static, Result<PgTx, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
@@ -573,7 +585,7 @@ impl KvStorage for PgTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: true, transactions: false }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -640,6 +652,10 @@ impl KvStorage for PgTx {
 
 impl VersionedStorage for PgTx {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let state = Arc::downgrade(&self.state);
@@ -832,6 +848,10 @@ impl VersionedStorage for PgTx {
 impl LeaseStorage for PgTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -910,6 +930,24 @@ mod tests {
         std::env::var("TELOXIDE_STORAGE_TEST_POSTGRES_URL").unwrap_or_else(|_| {
             "postgres://teloxide:rewrite_it_in_rust@localhost:5432/test_postgres_json".to_owned()
         })
+    }
+
+    #[tokio::test]
+    async fn postgres_capability_views_match_without_connecting() {
+        let pool = PgPoolOptions::new().connect_lazy("postgres://127.0.0.1:1/unused").unwrap();
+        let storage = PostgresKvStorage { pool };
+        crate::v2::capability_contract::assert_all_backend_views(&storage, true);
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_POSTGRES), ignore)]
+    async fn postgres_tx_capability_views_match() {
+        use crate::v2::{capability_contract, Transaction, TransactionalStorage};
+
+        let storage = PostgresKvStorage::open(&test_url()).await.unwrap();
+        let tx = storage.begin().await.unwrap();
+        capability_contract::assert_transaction_views(&tx, true);
+        tx.rollback().await.unwrap();
     }
 
     #[tokio::test]

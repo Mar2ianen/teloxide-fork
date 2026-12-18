@@ -223,6 +223,10 @@ impl KvStorage for RedisKvStorage {
 impl VersionedStorage for RedisKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let pool = self.pool.clone();
         let encoded = encode("v", key);
@@ -337,6 +341,10 @@ impl VersionedStorage for RedisKvStorage {
 impl LeaseStorage for RedisKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -424,6 +432,15 @@ mod tests {
 
     fn unique_scope(tag: &str) -> String {
         format!("v2-{tag}-{}", std::process::id())
+    }
+
+    #[test]
+    fn redis_capability_views_match_without_connecting() {
+        let storage = RedisKvStorage::open("redis://127.0.0.1:1/0").unwrap();
+        crate::v2::capability_contract::assert_cas_and_lease_views(
+            &*storage,
+            Capabilities { versioned_cas: true, leases: true, transactions: false },
+        );
     }
 
     #[tokio::test]

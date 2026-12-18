@@ -305,8 +305,13 @@ pub enum ConditionalOutcome {
     },
 }
 
-/// Backend capability report. `false` means the corresponding operation
-/// returns [`StorageError::Unsupported`] — never an emulation.
+/// Capability report for this storage handle. A `false` field means the
+/// operation is unavailable on this handle; if exposed, it returns
+/// [`StorageError::Unsupported`] rather than emulating the operation.
+///
+/// Built-in backends return the same report through their implemented storage
+/// traits. `transactions` describes the ability to begin a transaction: an
+/// already-open transaction does not support beginning another transaction.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities {
     pub versioned_cas: bool,
@@ -730,6 +735,10 @@ impl KvStorage for InMemKvStorage {
 impl VersionedStorage for InMemKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let inner = Arc::clone(&self.inner);
         let key = key.clone();
@@ -802,7 +811,7 @@ impl LeaseStorage for InMemKvStorage {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { leases: IN_MEM_LEASES, ..Default::default() }
+        KvStorage::capabilities(self)
     }
 
     fn acquire(
@@ -870,6 +879,10 @@ impl TransactionalStorage for InMemKvStorage {
     type Error = StorageError;
     type Tx = InMemTx;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn begin(&self) -> BoxFuture<'static, Result<InMemTx, StorageError>> {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
@@ -934,7 +947,7 @@ impl KvStorage for InMemTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: IN_MEM_LEASES, transactions: true }
+        Capabilities { versioned_cas: true, leases: IN_MEM_LEASES, transactions: false }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -967,6 +980,10 @@ impl KvStorage for InMemTx {
 
 impl VersionedStorage for InMemTx {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let snapshot = Arc::downgrade(&self.snapshot);
@@ -1027,7 +1044,7 @@ impl LeaseStorage for InMemTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { leases: IN_MEM_LEASES, ..Default::default() }
+        KvStorage::capabilities(self)
     }
 
     fn acquire(
@@ -1062,6 +1079,39 @@ impl LeaseStorage for InMemTx {
         in_mem_lease_operation(move || {
             with_live_snapshot(&snapshot, |state| mem_release(&mut state.leases, &lease))
         })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod capability_contract {
+    use super::{Capabilities, KvStorage, LeaseStorage, TransactionalStorage, VersionedStorage};
+
+    pub(crate) fn assert_cas_and_lease_views<S: KvStorage + VersionedStorage + LeaseStorage>(
+        storage: &S,
+        expected: Capabilities,
+    ) {
+        assert_eq!(KvStorage::capabilities(storage), expected, "KvStorage");
+        assert_eq!(VersionedStorage::capabilities(storage), expected, "VersionedStorage");
+        assert_eq!(LeaseStorage::capabilities(storage), expected, "LeaseStorage");
+    }
+
+    pub(crate) fn assert_all_backend_views<
+        S: KvStorage + VersionedStorage + LeaseStorage + TransactionalStorage,
+    >(
+        storage: &S,
+        leases: bool,
+    ) {
+        let expected = Capabilities { versioned_cas: true, leases, transactions: true };
+        assert_cas_and_lease_views(storage, expected);
+        assert_eq!(TransactionalStorage::capabilities(storage), expected, "TransactionalStorage");
+    }
+
+    pub(crate) fn assert_transaction_views<S: KvStorage + VersionedStorage + LeaseStorage>(
+        transaction: &S,
+        leases: bool,
+    ) {
+        let expected = Capabilities { versioned_cas: true, leases, transactions: false };
+        assert_cas_and_lease_views(transaction, expected);
     }
 }
 
@@ -1271,10 +1321,13 @@ mod tests {
         assert_eq!(storage.get(&k).await.unwrap(), None);
     }
 
-    #[test]
-    fn inmem_capabilities_are_honest() {
-        let caps = KvStorage::capabilities(&*InMemKvStorage::new());
-        assert!(caps.versioned_cas && caps.leases && caps.transactions);
+    #[tokio::test]
+    async fn inmem_capability_views_match() {
+        let storage = InMemKvStorage::new();
+        capability_contract::assert_all_backend_views(&*storage, IN_MEM_LEASES);
+        let tx = storage.begin().await.unwrap();
+        capability_contract::assert_transaction_views(&tx, IN_MEM_LEASES);
+        tx.rollback().await.unwrap();
     }
 
     #[tokio::test]

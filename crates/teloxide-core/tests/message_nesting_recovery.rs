@@ -170,3 +170,88 @@ fn message_update_envelope_matrix_preserves_a_reply_across_lifecycle() {
     mixed_message_fixture::message_update_entry_points()
         .unwrap_or_else(|route| panic!("Message reply lifecycle changed at {route}"));
 }
+
+#[test]
+fn iterative_clone_preserves_every_ordinary_typed_child_owner() {
+    use serde_json::json;
+
+    let chat = json!({"id":42,"type":"private","first_name":"F"});
+    let child = json!({"message_id":1,"date":1_699_999_999,"chat":chat,"text":"leaf"});
+    let rows = [
+        ("common reply", json!({"text":"reply","reply_to_message":child}), "/reply_to_message"),
+        (
+            "unknown reply",
+            json!({"future_extension":{},"reply_to_message":child}),
+            "/reply_to_message",
+        ),
+        ("pin", json!({"pinned_message":child}), "/pinned_message"),
+        (
+            "giveaway",
+            json!({"giveaway_completed":{"winner_count":1,"giveaway_message":child}}),
+            "/giveaway_completed/giveaway_message",
+        ),
+        (
+            "checklist done",
+            json!({"checklist_tasks_done":{"marked_as_done_task_ids":[1],"checklist_message":child}}),
+            "/checklist_tasks_done/checklist_message",
+        ),
+        (
+            "checklist added",
+            json!({"checklist_tasks_added":{"tasks":[{"id":7,"text":"Pack"}],"checklist_message":child}}),
+            "/checklist_tasks_added/checklist_message",
+        ),
+        (
+            "post approved",
+            json!({"suggested_post_approved":{"send_date":1_700_000_010,"suggested_post_message":child}}),
+            "/suggested_post_approved/suggested_post_message",
+        ),
+        (
+            "post approval failed",
+            json!({"suggested_post_approval_failed":{"price":{"currency":"XTR","amount":20},"suggested_post_message":child}}),
+            "/suggested_post_approval_failed/suggested_post_message",
+        ),
+        (
+            "post declined",
+            json!({"suggested_post_declined":{"comment":"Not today","suggested_post_message":child}}),
+            "/suggested_post_declined/suggested_post_message",
+        ),
+        (
+            "post paid",
+            json!({"suggested_post_paid":{"currency":"XTR","amount":20,"suggested_post_message":child}}),
+            "/suggested_post_paid/suggested_post_message",
+        ),
+        (
+            "post refunded",
+            json!({"suggested_post_refunded":{"reason":"post_deleted","suggested_post_message":child}}),
+            "/suggested_post_refunded/suggested_post_message",
+        ),
+        (
+            "poll added",
+            json!({"poll_option_added":{"option_persistent_id":"p","option_text":"Train","poll_message":child}}),
+            "/poll_option_added/poll_message",
+        ),
+        (
+            "poll deleted",
+            json!({"poll_option_deleted":{"option_persistent_id":"p","option_text":"Train","poll_message":child}}),
+            "/poll_option_deleted/poll_message",
+        ),
+    ];
+    for (name, fields, child_path) in rows {
+        let mut leaf = json!({"message_id":2,"date":1_700_000_000,"chat":chat});
+        leaf.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+        // Exercise both the child owner itself and rebuilding a chain above it.
+        let outer = json!({"message_id":3,"date":1_700_000_001,"chat":chat,"text":"parent","reply_to_message":leaf});
+        for (wire, path) in
+            [(leaf, child_path.to_owned()), (outer, format!("/reply_to_message{child_path}"))]
+        {
+            let original: Message =
+                serde_json::from_value(wire).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let original_wire = serde_json::to_value(&original).unwrap();
+            assert_eq!(original_wire.pointer(&path).unwrap()["text"], "leaf", "{name}");
+            let cloned = original.clone();
+            assert_eq!(original, cloned, "{name}");
+            drop(original);
+            assert_eq!(serde_json::to_value(&cloned).unwrap(), original_wire, "{name}");
+        }
+    }
+}

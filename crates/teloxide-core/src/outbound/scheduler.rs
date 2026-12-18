@@ -2335,13 +2335,34 @@ impl SchedulerState {
     /// heap. Called when the limits change: the old `until` deadlines were
     /// computed from the previous windows and are meaningless now.
     fn rearm_blocked_and_parked(&mut self, now: Instant) {
+        // Retire both sides before rearming. A reservation's owner may
+        // now be a candidate rather than a live blocked/parked entry.
+        let reservations = std::mem::take(&mut self.reservations);
+        for (window, reservation) in &reservations {
+            let job = match reservation.owner {
+                Some(CandidateRef::Job(job)) => Some(job),
+                Some(CandidateRef::Lane(lane)) => self.lanes.get(&lane).and_then(|state| {
+                    state.pending.iter().find_map(|&(_, job)| {
+                        self.jobs
+                            .get(&job)
+                            .filter(|entry| entry.reservation_owner.as_ref() == Some(window))
+                            .map(|_| job)
+                    })
+                }),
+                None => None,
+            };
+            if let Some(entry) = job.and_then(|job| self.jobs.get_mut(&job)) {
+                if entry.reservation_owner.as_ref() == Some(window) {
+                    entry.reservation_owner = None;
+                }
+            }
+        }
         let blocked = std::mem::take(&mut self.blocked);
         self.stale_blocked = 0;
         for entry in blocked {
             let BlockedJob { reference, .. } = entry.0;
             self.rearm_reference(reference, now);
         }
-        let reservations = std::mem::take(&mut self.reservations);
         for (window, reservation) in reservations {
             for job in reservation.queue {
                 if let Some(reference) = self.take_parked_job(&window, job) {
@@ -5134,6 +5155,45 @@ mod tests {
                            // а не ждать фантомный дедлайн старой головы.
         s.cancel(heavy_job, t0);
         assert_eq!(jobs(&s.grant_ready(t0)), vec![light]);
+    }
+
+    #[test]
+    fn both_limit_rebuilds_retire_old_owner_links() {
+        for lane in [None, Some(OutboundLaneKey(1))] {
+            for refund_before_rebuild in [false, true] {
+                for rebuild_class in [false, true] {
+                    let mut s = scheduler(limits(1), aging());
+                    let t0 = base();
+                    let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+                    let running = fifo(&mut s, global(OutboundPriority::NORMAL), t0);
+                    assert_eq!(jobs(&s.grant_ready(t0)), vec![running]);
+                    let waiting = fifo(&mut s, meta(chat, lane, OutboundPriority::NORMAL), t0);
+                    assert!(s.grant_ready(t0).is_empty());
+                    assert!(s.jobs[&waiting].reservation_owner.is_some());
+
+                    if refund_before_rebuild {
+                        s.complete(running, OutboundCompletion::NoRequest, t0, t0);
+                    }
+                    if rebuild_class {
+                        s.set_class_limits(OutboundClassLimits::default(), t0).unwrap();
+                    } else {
+                        s.set_limits(limits(1), t0).unwrap();
+                    }
+                    assert!(s.reservations.is_empty());
+                    assert_eq!(
+                        s.jobs[&waiting].reservation_owner, None,
+                        "lane={lane:?}, refund_before_rebuild={refund_before_rebuild}, \
+                         rebuild_class={rebuild_class}"
+                    );
+
+                    if !refund_before_rebuild {
+                        assert!(s.grant_ready(t0).is_empty());
+                        s.complete(running, OutboundCompletion::NoRequest, t0, t0);
+                    }
+                    assert_eq!(jobs(&s.grant_ready(t0)), vec![waiting]);
+                }
+            }
+        }
     }
 
     #[test]

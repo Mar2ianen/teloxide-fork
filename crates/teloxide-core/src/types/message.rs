@@ -3632,25 +3632,18 @@ impl Message {
         self.caption().zip(self.caption_entities()).map(|(t, e)| MessageEntityRef::parse(t, e))
     }
 
-    /// Returns all users that are "contained" in this `Message` structure.
+    /// Iterates over users in the supported message sources, retaining
+    /// duplicates.
     ///
-    /// This might be useful to track information about users.
+    /// Yields `from`, `via_bot`, `sender_business_bot`, `receiver_user`, and
+    /// `direct_messages_topic.user` when present. Then visits ordinary replies
+    /// in the same order before yielding each message's remaining sources:
+    /// user forward origins, supported service events, and user mentions from
+    /// supported message text, captions, games and polls.
     ///
-    /// Note that this function may return quite a few users as it scans
-    /// replies, message entities and more. Also note that this
-    /// function can return duplicate users.
-    ///
-    /// Direct user fields are yielded after `from`/`via_bot` in the order
-    /// `sender_business_bot`, `receiver_user`,
-    /// `direct_messages_topic.user`. Nested service payloads (e.g.
-    /// checklist completion users) are intentionally not traversed.
-    ///
-    /// In earlier versions of the `teloixde-core`, this function
-    /// returned mentioned users in [`chat`] from which the Message was
-    /// forwarded. E.g. from pinned messages in the chat. This functionality
-    /// was lost with the TBA 7.3 update.
-    ///
-    /// [`chat`]: Self::forward_from_chat
+    /// This is not a recursive scan of every field. It does not follow guest
+    /// callers, the nested message in a pin event, external replies, quotes,
+    /// checklist users, or bare user IDs.
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
         MentionedMessageUsers {
             next_message: Some(self),

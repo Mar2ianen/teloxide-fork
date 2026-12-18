@@ -654,15 +654,11 @@ impl ChatFullInfo {
         }
     }
 
-    /// Returns all users that are "contained" in this `Chat`
-    /// structure.
+    /// Yields users from the pinned message, then `guard_bot`, when present.
     ///
-    /// This might be useful to track information about users.
-    ///
-    /// Note that this function can return duplicate users.
-    ///
-    /// Yields the pinned message's users first, then `guard_bot` (the
-    /// only other direct `User` field).
+    /// The pinned message uses
+    /// [`Message::mentioned_users`](crate::types::Message::mentioned_users)
+    /// and duplicate users are retained. Other chat fields are not traversed.
     pub fn mentioned_users(&self) -> impl Iterator<Item = &User> {
         crate::util::flatten(self.pinned_message.as_ref().map(|m| m.mentioned_users()))
             .chain(self.guard_bot.as_ref())

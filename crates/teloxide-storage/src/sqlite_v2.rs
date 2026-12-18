@@ -386,9 +386,14 @@ impl LeaseStorage for SqliteKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
-            let (now, deadline, local_deadline) = lease_deadlines(ttl)?;
+            let preflight = lease_deadlines(ttl)?;
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(backend_err)?;
             let fencing = allocate_fencing(&mut tx, 1).await?;
+            // Queueing for a pooled connection or writer lock is not part
+            // of a positive acquired lease. Keep zero TTL immediately
+            // expired with the original acquisition cutoff.
+            let (now, deadline, local_deadline) =
+                if ttl.is_zero() { preflight } else { lease_deadlines(ttl)? };
             let lease =
                 acquire_with_fencing(&mut tx, key, now, deadline, local_deadline, fencing).await?;
             if lease.is_some() {
@@ -1054,6 +1059,53 @@ mod tests {
         let outcome = storage.replace_if_version(&k, version, b"stale".to_vec()).await.unwrap();
         assert!(matches!(outcome, ConditionalOutcome::Changed { .. }));
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"same".as_slice()));
+        drop(storage);
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[tokio::test]
+    async fn sqlite_lease_ttl_starts_after_writer_wait() {
+        use std::{future::poll_fn, task::Poll};
+
+        let path = temp_db_path("lease-writer-wait");
+        let storage = SqliteKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "writer-wait");
+        let ttl = Duration::from_millis(40);
+        let writer = storage.pool.begin_with("BEGIN IMMEDIATE").await.unwrap();
+        let mut acquire = storage.acquire(k.clone(), ttl);
+        poll_fn(|cx| {
+            assert!(acquire.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        tokio::time::sleep(ttl * 2).await;
+        let release_started = Instant::now();
+        let release_started_ms = now_unix_ms();
+        writer.rollback().await.unwrap();
+        let first =
+            tokio::time::timeout(Duration::from_secs(5), acquire).await.unwrap().unwrap().unwrap();
+        // Compare with the time when the writer began to unlock, not the
+        // time the result arrives: a slow commit can consume the new TTL.
+        assert!(first.expires_at() > release_started);
+        let wall_deadline: i64 = sqlx::query_scalar(
+            "SELECT deadline_unix_ms FROM teloxide_storage_v2_leases WHERE scope = 'jobs' AND key \
+             = 'writer-wait'",
+        )
+        .fetch_one(&storage.pool)
+        .await
+        .unwrap();
+        assert!(wall_deadline > release_started_ms);
+
+        assert!(storage.release(&first).await.unwrap());
+        let before_zero = Instant::now();
+        let zero = storage.acquire(k.clone(), Duration::ZERO).await.unwrap().unwrap();
+        assert!(zero.expires_at() >= before_zero);
+        assert!(zero.expires_at() <= Instant::now());
+        assert!(zero.fencing_token() > first.fencing_token());
+        let next = storage.acquire(k, Duration::from_secs(1)).await.unwrap().unwrap();
+        assert!(next.fencing_token() > zero.fencing_token());
+        assert!(!storage.release(&first).await.unwrap());
+
         drop(storage);
         let _ = std::fs::remove_file(&path);
     }

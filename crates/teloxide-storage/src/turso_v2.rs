@@ -622,7 +622,7 @@ impl LeaseStorage for TursoKvStorage {
         let this = self.clone_handle();
         Box::pin(async move {
             if !this.mvcc {
-                let deadlines = lease_deadlines(ttl)?;
+                let preflight = lease_deadlines(ttl)?;
                 return this
                     .with_conn(|conn| {
                         let key = key.clone();
@@ -633,6 +633,20 @@ impl LeaseStorage for TursoKvStorage {
                                 conn.execute("ROLLBACK", ()).await?;
                                 return Ok(Err(FENCING_EXHAUSTED));
                             }
+                            // Sample positive TTL after the writer lock in
+                            // each attempt; neither waiting nor backoff
+                            // consumes the lease. Zero keeps its old cutoff.
+                            let deadlines = if ttl.is_zero() {
+                                preflight
+                            } else {
+                                match lease_deadlines(ttl) {
+                                    Ok(deadlines) => deadlines,
+                                    Err(error) => {
+                                        conn.execute("ROLLBACK", ()).await?;
+                                        return Ok(Err(error));
+                                    }
+                                }
+                            };
                             let lease = acquire_fenced(&conn, key, deadlines, token).await?;
                             conn.execute(if lease.is_some() { "COMMIT" } else { "ROLLBACK" }, ())
                                 .await?;
@@ -814,7 +828,7 @@ impl TursoKvStorage {
                             closing: AtomicBool::new(false),
                             wal_fencing,
                         }),
-                    })
+                    });
                 }
                 Ok(None) => last_err = StorageError::VersionConflict,
                 Err(err) if is_conflict(&err) => last_err = backend_err(err),
@@ -1389,6 +1403,60 @@ mod tests {
         tx.put(k.clone(), b"kv still works".to_vec()).await.unwrap();
         tx.commit().await.unwrap();
         assert_eq!(storage.get(&k).await.unwrap().as_deref(), Some(b"kv still works".as_slice()));
+        drop(storage);
+        cleanup(&path);
+    }
+
+    #[tokio::test]
+    async fn turso_lease_ttl_starts_after_writer_wait() {
+        use std::{future::poll_fn, task::Poll};
+
+        let path = temp_db_path("lease-writer-wait");
+        let storage = TursoKvStorage::open(&path).await.unwrap();
+        let k = key("jobs", "writer-wait");
+        let ttl = Duration::from_millis(40);
+        let writer = storage.db.connect().unwrap();
+        writer.execute("BEGIN IMMEDIATE", ()).await.unwrap();
+        let mut acquire = storage.acquire(k.clone(), ttl);
+        poll_fn(|cx| {
+            assert!(acquire.as_mut().poll(cx).is_pending());
+            Poll::Ready(())
+        })
+        .await;
+        tokio::time::sleep(ttl * 2).await;
+        let release_started = Instant::now();
+        let release_started_ms = now_unix_ms();
+        writer.execute("ROLLBACK", ()).await.unwrap();
+        drop(writer);
+        let first =
+            tokio::time::timeout(Duration::from_secs(5), acquire).await.unwrap().unwrap().unwrap();
+        // Compare with the time when the writer began to unlock, not the
+        // time the result arrives: a slow commit can consume the new TTL.
+        assert!(first.expires_at() > release_started);
+        let reader = storage.db.connect().unwrap();
+        let mut rows = reader
+            .query(
+                "SELECT deadline_unix_ms FROM teloxide_storage_v2_leases WHERE scope = 'jobs' AND \
+                 key = 'writer-wait'",
+                (),
+            )
+            .await
+            .unwrap();
+        let wall_deadline: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        drop(rows);
+        drop(reader);
+        assert!(wall_deadline > release_started_ms);
+
+        assert!(storage.release(&first).await.unwrap());
+        let before_zero = Instant::now();
+        let zero = storage.acquire(k.clone(), Duration::ZERO).await.unwrap().unwrap();
+        assert!(zero.expires_at() >= before_zero);
+        assert!(zero.expires_at() <= Instant::now());
+        assert!(zero.fencing_token() > first.fencing_token());
+        let next = storage.acquire(k, Duration::from_secs(1)).await.unwrap().unwrap();
+        assert!(next.fencing_token() > zero.fencing_token());
+        assert!(!storage.release(&first).await.unwrap());
+
         drop(storage);
         cleanup(&path);
     }

@@ -427,9 +427,11 @@ async fn cancel_after_business_request<B>(
     assert_eq!(drafter.flush().await.unwrap(), revision);
 
     let expiry = Duration::from_secs(5);
+    // Keep the terminal future off the test stack; the full debug build has
+    // substantially larger request futures than the minimal feature build.
     if commit {
         {
-            let future = std::pin::pin!(drafter.commit_segment(payload));
+            let future = Box::pin(drafter.commit_segment(payload));
             tokio::select! {
                 _ = future => panic!("commit completed before a response"),
                 signal = tokio::time::timeout(expiry, reached) => signal.unwrap().unwrap(),
@@ -444,7 +446,7 @@ async fn cancel_after_business_request<B>(
         ));
     } else {
         {
-            let future = std::pin::pin!(drafter.finish(payload));
+            let future = Box::pin(drafter.finish(payload));
             tokio::select! {
                 _ = future => panic!("finish completed before a response"),
                 signal = tokio::time::timeout(expiry, reached) => signal.unwrap().unwrap(),

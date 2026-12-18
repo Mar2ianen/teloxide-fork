@@ -454,3 +454,11 @@ items = ["crate::command_route_policy::CommandRoute", "crate::command_route_poli
 label = "refines"
 spec = "command_route_spec.step"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_keep_attachment_name"
+lean_model = "teloxide_utf16_verification.model_keep_attachment_name"
+items = ["crate::model_keep_attachment_name", "crate::multipart_policy::keep_attachment_name"]
+label = "refines"
+spec = "multipart_occurrence_spec.keep_attachment_name"
+axioms = ["Quot.sound", "propext"]

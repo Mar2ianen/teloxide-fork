@@ -1,6 +1,7 @@
 use crate::{
     payloads,
     requests::Payload,
+    serde_multipart::multipart_policy::keep_attachment_name,
     types::{InputFile, InputFileLike, InputMediaGroupItem, InputPaidMedia, InputSticker},
 };
 
@@ -61,7 +62,8 @@ pub(crate) fn prepare_occurrences<'a, T: Clone>(
             return;
         }
         let id = file.id();
-        if len == seen.len() || seen[..len].contains(&id) {
+        let has_capacity = len < seen.len();
+        if !keep_attachment_name(has_capacity, has_capacity && seen[..len].contains(&id)) {
             needs_snapshot = true;
         } else {
             seen[len] = id;

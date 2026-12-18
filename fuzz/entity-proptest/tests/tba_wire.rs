@@ -41,6 +41,51 @@ fn registered_commands_preserve_wire_fields() {
 }
 
 #[test]
+fn passport_unspecified_types_convert_to_the_expected_tdapi_objects() {
+    use teloxide_core::types::{
+        PassportElementError, PassportElementErrorKind, PassportElementErrorUnspecified,
+        PassportElementErrorUnspecifiedType as Type,
+    };
+
+    // Constructor IDs from the pinned generated TDAPI header, not from the Rust wire value.
+    let cases = [
+        (Type::PersonalDetails, -1_032_136_365),
+        (Type::Passport, -436_360_376),
+        (Type::DriverLicense, 1_827_298_379),
+        (Type::IdentityCard, -502_356_132),
+        (Type::InternalPassport, -793_781_959),
+        (Type::Address, 496_327_874),
+        (Type::UtilityBill, 627_084_906),
+        (Type::BankStatement, 574_095_667),
+        (Type::RentalAgreement, -2_060_583_280),
+        (Type::PassportRegistration, -159_478_209),
+        (Type::TemporaryRegistration, 1_092_498_527),
+        (Type::PhoneNumber, -995_361_172),
+        (Type::Email, -79_321_405),
+    ];
+    let mut batch = Batch::new(&["primitives"]);
+    for (element_type, constructor_id) in cases {
+        let message = "Synthetic field needs review";
+        let hash = "aA=="; // one synthetic byte: 'h'
+        let error = PassportElementError::new(
+            message,
+            PassportElementErrorKind::Unspecified(PassportElementErrorUnspecified::new(
+                element_type,
+                hash,
+            )),
+        );
+        let json = serde_json::to_string(&error).unwrap();
+        let actual = batch.request(&format!("tba-passport-unspecified\n{json}")).unwrap();
+        assert_eq!(
+            actual,
+            format!("{constructor_id} {} {}", hex("h"), hex(message)),
+            "{element_type:?}",
+        );
+    }
+    batch.finish().unwrap();
+}
+
+#[test]
 fn explicit_entities_wire_conversion() {
     let mut batch = Batch::new(&["primitives"]);
     let cases = [

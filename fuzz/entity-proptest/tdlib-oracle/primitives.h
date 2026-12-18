@@ -196,7 +196,8 @@ inline Reply primitive_request(const std::string& request) {
         return {0, out.str()};
     }
 #ifdef WITH_TBA_ORACLE
-    if (op == "tba-command" || op == "tba-entity") return tba_request(op, input);
+    if (op == "tba-command" || op == "tba-entity" || op == "tba-passport-unspecified")
+        return tba_request(op, input);
 #endif
     return {2, "unknown or unavailable primitive operation: " + op};
 }

@@ -116,20 +116,97 @@ fn encode(prefix: &str, key: &ScopedKey) -> String {
     format!("{prefix}:{}:{}{}", key.scope().as_str().len(), key.scope().as_str(), key.key())
 }
 
-fn lua_int(value: &redis::Value) -> Option<i64> {
-    match value {
-        redis::Value::Int(n) => Some(*n),
-        redis::Value::BulkString(bytes) => {
-            std::str::from_utf8(bytes).ok().and_then(|s| s.parse::<i64>().ok())
-        }
-        _ => None,
+fn counter(bytes: &[u8]) -> Option<u64> {
+    let value = std::str::from_utf8(bytes).ok()?.parse::<i64>().ok()?;
+    u64::try_from(value).ok()
+}
+
+fn invalid_kv_reply() -> StorageError {
+    StorageError::Backend(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "invalid Redis key-value reply",
+    )))
+}
+
+fn kv_fields(reply: redis::Value) -> Result<Vec<redis::Value>, StorageError> {
+    match reply {
+        redis::Value::Array(fields) => Ok(fields),
+        _ => Err(invalid_kv_reply()),
     }
 }
 
-fn lua_bytes(value: &redis::Value) -> Option<Vec<u8>> {
-    match value {
-        redis::Value::BulkString(bytes) => Some(bytes.clone()),
-        _ => None,
+fn kv_value(reply: redis::Value) -> Result<Option<Vec<u8>>, StorageError> {
+    match reply {
+        redis::Value::Nil => Ok(None),
+        redis::Value::BulkString(bytes) => Ok(Some(bytes)),
+        _ => Err(invalid_kv_reply()),
+    }
+}
+
+fn kv_version(reply: redis::Value, present: bool) -> Result<u64, StorageError> {
+    let redis::Value::BulkString(bytes) = reply else {
+        return Err(invalid_kv_reply());
+    };
+    counter(&bytes).filter(|counter| !present || *counter > 0).ok_or_else(invalid_kv_reply)
+}
+
+fn kv_put_acknowledged(reply: redis::Value) -> Result<(), StorageError> {
+    kv_version(reply, true).map(|_| ())
+}
+
+fn kv_remove_acknowledged(reply: redis::Value) -> Result<(), StorageError> {
+    match reply {
+        redis::Value::Int(1) => Ok(()), // Removal is idempotent, including on an absent key.
+        _ => Err(invalid_kv_reply()),
+    }
+}
+
+fn kv_observed(key: &ScopedKey, reply: redis::Value) -> Result<Observed, StorageError> {
+    let [value, version]: [redis::Value; 2] =
+        kv_fields(reply)?.try_into().map_err(|_| invalid_kv_reply())?;
+    let value = kv_value(value)?;
+    let counter = match (value.is_some(), version) {
+        (false, redis::Value::Nil) => 0, // A key not yet written has no stored counter.
+        (present, version) => kv_version(version, present)?,
+    };
+    let version = Version::new(0, key.clone(), counter);
+    Ok(match value {
+        Some(value) => Observed::Present { value, version },
+        None => Observed::Absent { version },
+    })
+}
+
+fn kv_insert_outcome(key: &ScopedKey, reply: redis::Value) -> Result<InsertOutcome, StorageError> {
+    use redis::Value::{BulkString, Int};
+    let mut fields = kv_fields(reply)?.into_iter();
+    match (fields.next(), fields.next(), fields.next(), fields.next()) {
+        (Some(Int(1)), Some(version), None, None) => {
+            kv_version(version, true)?;
+            Ok(InsertOutcome::Inserted)
+        }
+        (Some(Int(0)), Some(BulkString(value)), Some(version), None) => {
+            let version = Version::new(0, key.clone(), kv_version(version, true)?);
+            Ok(InsertOutcome::Existing { value, version })
+        }
+        _ => Err(invalid_kv_reply()),
+    }
+}
+
+fn kv_cas_outcome(
+    key: &ScopedKey,
+    reply: redis::Value,
+) -> Result<ConditionalOutcome, StorageError> {
+    use redis::Value::Int;
+    let mut fields = kv_fields(reply)?.into_iter();
+    match (fields.next(), fields.next(), fields.next(), fields.next()) {
+        (Some(Int(1)), None, None, None) => Ok(ConditionalOutcome::Applied),
+        (Some(Int(0)), Some(value), Some(version), None) => {
+            let value = kv_value(value)?;
+            let counter = kv_version(version, value.is_some())?;
+            let current = value.map(|value| (value, Version::new(0, key.clone(), counter)));
+            Ok(ConditionalOutcome::Changed { current })
+        }
+        _ => Err(invalid_kv_reply()),
     }
 }
 
@@ -147,12 +224,9 @@ fn lease_acquisition_fencing(reply: redis::Value) -> Result<Option<u64>, Storage
         // On success HGET returns the exact decimal string, including values
         // that are too large to represent as a Lua number.
         redis::Value::BulkString(bytes) => {
-            let fencing = std::str::from_utf8(&bytes)
-                .ok()
-                .and_then(|value| value.parse::<i64>().ok())
-                .filter(|value| *value > 0)
-                .ok_or_else(invalid_lease_reply)?;
-            Ok(Some(fencing as u64))
+            let fencing =
+                counter(&bytes).filter(|value| *value > 0).ok_or_else(invalid_lease_reply)?;
+            Ok(Some(fencing))
         }
         _ => Err(invalid_lease_reply()),
     }
@@ -193,36 +267,6 @@ impl RedisKvStorage {
         }
         cmd.query_async(&mut conn).await.map_err(backend_err)
     }
-
-    async fn eval(
-        &self,
-        script: &str,
-        encoded_key: String,
-        args: &[Vec<u8>],
-    ) -> Result<Vec<redis::Value>, StorageError> {
-        // Keep the existing normalization for KV scripts.
-        Ok(match self.eval_raw(script, encoded_key, args).await? {
-            redis::Value::Array(items) => items,
-            other => vec![other],
-        })
-    }
-
-    fn version_for(key: &ScopedKey, counter: i64) -> Version {
-        Version::new(0, key.clone(), counter.max(0) as u64)
-    }
-
-    fn changed_outcome(
-        key: &ScopedKey,
-        current: Option<&redis::Value>,
-        version: Option<&redis::Value>,
-    ) -> ConditionalOutcome {
-        let current = match (current, version) {
-            (Some(value), Some(version)) => lua_bytes(value)
-                .map(|value| (value, Self::version_for(key, lua_int(version).unwrap_or(0)))),
-            _ => None,
-        };
-        ConditionalOutcome::Changed { current }
-    }
 }
 
 impl KvStorage for RedisKvStorage {
@@ -237,26 +281,24 @@ impl KvStorage for RedisKvStorage {
         let encoded = encode("v", key);
         Box::pin(async move {
             let mut conn = pool.get().await.map_err(|e| StorageError::Backend(Box::new(e)))?;
-            let value: Option<Vec<u8>> = conn.hget(&encoded, "v").await.map_err(backend_err)?;
-            Ok(value)
+            let value = conn.hget(&encoded, "v").await.map_err(backend_err)?;
+            kv_value(value)
         })
     }
 
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
-            this.eval(LUA_PUT, encode("v", &key), &[value]).await?;
-            Ok(())
+            kv_put_acknowledged(this.eval_raw(LUA_PUT, encode("v", &key), &[value]).await?)
         })
     }
 
     fn remove(&self, key: &ScopedKey) -> BoxFuture<'static, Result<(), StorageError>> {
         let this = self.clone_handle();
         let encoded = encode("v", key);
-        Box::pin(async move {
-            this.eval(LUA_REMOVE, encoded, &[]).await?;
-            Ok(())
-        })
+        Box::pin(
+            async move { kv_remove_acknowledged(this.eval_raw(LUA_REMOVE, encoded, &[]).await?) },
+        )
     }
 }
 
@@ -273,24 +315,8 @@ impl VersionedStorage for RedisKvStorage {
         let key_owned = key.clone();
         Box::pin(async move {
             let mut conn = pool.get().await.map_err(|e| StorageError::Backend(Box::new(e)))?;
-            let fields: Vec<Option<Vec<u8>>> =
-                conn.hmget(&encoded, vec!["v", "ver"]).await.map_err(backend_err)?;
-            let version_counter = fields
-                .get(1)
-                .and_then(|f| f.as_deref())
-                .and_then(|s| std::str::from_utf8(s).ok())
-                .and_then(|s| s.parse::<i64>().ok())
-                .unwrap_or(0);
-            let observed = match fields.into_iter().next().flatten() {
-                Some(value) => Observed::Present {
-                    value,
-                    version: Self::version_for(&key_owned, version_counter),
-                },
-                None => {
-                    Observed::Absent { version: Self::version_for(&key_owned, version_counter) }
-                }
-            };
-            Ok(observed)
+            let fields = conn.hmget(&encoded, vec!["v", "ver"]).await.map_err(backend_err)?;
+            kv_observed(&key_owned, fields)
         })
     }
 
@@ -301,17 +327,8 @@ impl VersionedStorage for RedisKvStorage {
     ) -> BoxFuture<'static, Result<InsertOutcome, StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move {
-            let outcome = this.eval(LUA_INSERT_IF_ABSENT, encode("v", &key), &[value]).await?;
-            let inserted = lua_int(&outcome[0]).unwrap_or(0);
-            if inserted == 1 {
-                return Ok(InsertOutcome::Inserted);
-            }
-            let existing = lua_bytes(&outcome[1]).unwrap_or_default();
-            let version = lua_int(&outcome[2]).unwrap_or(0);
-            Ok(InsertOutcome::Existing {
-                value: existing,
-                version: Self::version_for(&key, version),
-            })
+            let outcome = this.eval_raw(LUA_INSERT_IF_ABSENT, encode("v", &key), &[value]).await?;
+            kv_insert_outcome(&key, outcome)
         })
     }
 
@@ -334,16 +351,13 @@ impl VersionedStorage for RedisKvStorage {
                 return Ok(ConditionalOutcome::Changed { current });
             };
             let outcome = this
-                .eval(
+                .eval_raw(
                     LUA_REPLACE_IF_VERSION,
                     encode("v", &key_owned),
                     &[expected_counter.to_string().into_bytes(), value],
                 )
                 .await?;
-            if lua_int(&outcome[0]) == Some(1) {
-                return Ok(ConditionalOutcome::Applied);
-            }
-            Ok(Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2)))
+            kv_cas_outcome(&key_owned, outcome)
         })
     }
 
@@ -364,16 +378,13 @@ impl VersionedStorage for RedisKvStorage {
                 return Ok(ConditionalOutcome::Changed { current });
             };
             let outcome = this
-                .eval(
+                .eval_raw(
                     LUA_REMOVE_IF_VERSION,
                     encode("v", &key_owned),
                     &[expected_counter.to_string().into_bytes()],
                 )
                 .await?;
-            if lua_int(&outcome[0]) == Some(1) {
-                return Ok(ConditionalOutcome::Applied);
-            }
-            Ok(Self::changed_outcome(&key_owned, outcome.get(1), outcome.get(2)))
+            kv_cas_outcome(&key_owned, outcome)
         })
     }
 }
@@ -470,6 +481,147 @@ mod tests {
 
     fn unique_scope(tag: &str) -> String {
         format!("v2-{tag}-{}", std::process::id())
+    }
+
+    #[test]
+    fn redis_kv_reply_classes_preserve_empty_bytes_tombstones_and_exact_counters() {
+        use redis::Value::{Array, BulkString, Int, Nil};
+
+        let key = key("contract", "reply");
+        let counter = (1_u64 << 53) + 1;
+        let version = || BulkString(counter.to_string().into_bytes());
+        let present = || BulkString(Vec::new());
+        assert_eq!(kv_value(Nil).unwrap(), None);
+        assert_eq!(kv_value(present()).unwrap(), Some(Vec::new()));
+        kv_put_acknowledged(version()).unwrap();
+        kv_remove_acknowledged(Int(1)).unwrap();
+
+        for (fields, expected) in [(vec![Nil, Nil], 0), (vec![Nil, version()], counter)] {
+            let Observed::Absent { version } = kv_observed(&key, Array(fields)).unwrap() else {
+                panic!("expected absent");
+            };
+            assert_eq!(version.counter_for(0, &key), Some(expected));
+        }
+        let Observed::Present { value, version: stored } =
+            kv_observed(&key, Array(vec![present(), version()])).unwrap()
+        else {
+            panic!("expected an explicitly stored empty value");
+        };
+        assert!(value.is_empty());
+        assert_eq!(stored.counter_for(0, &key), Some(counter));
+
+        assert!(matches!(
+            kv_insert_outcome(&key, Array(vec![Int(1), version()])).unwrap(),
+            InsertOutcome::Inserted
+        ));
+        let InsertOutcome::Existing { value, version: stored } =
+            kv_insert_outcome(&key, Array(vec![Int(0), present(), version()])).unwrap()
+        else {
+            panic!("expected existing value");
+        };
+        assert!(value.is_empty());
+        assert_eq!(stored.counter_for(0, &key), Some(counter));
+
+        assert!(matches!(
+            kv_cas_outcome(&key, Array(vec![Int(1)])).unwrap(),
+            ConditionalOutcome::Applied
+        ));
+        assert!(matches!(
+            kv_cas_outcome(&key, Array(vec![Int(0), Nil, BulkString(b"0".to_vec())])).unwrap(),
+            ConditionalOutcome::Changed { current: None }
+        ));
+        let ConditionalOutcome::Changed { current: Some((value, stored)) } =
+            kv_cas_outcome(&key, Array(vec![Int(0), present(), version()])).unwrap()
+        else {
+            panic!("expected a changed present value");
+        };
+        assert!(value.is_empty());
+        assert_eq!(stored.counter_for(0, &key), Some(counter));
+    }
+
+    #[test]
+    fn redis_kv_reply_classes_report_internal_type_mismatches() {
+        use redis::Value::{Array, BulkString, Int, Nil};
+
+        let key = key("contract", "reply");
+        let errors = [
+            kv_value(Int(0)).unwrap_err(),
+            kv_put_acknowledged(Nil).unwrap_err(),
+            kv_remove_acknowledged(Nil).unwrap_err(),
+            kv_observed(&key, Array(vec![BulkString(Vec::new()), Nil])).unwrap_err(),
+            kv_insert_outcome(&key, Array(vec![Int(0), Nil])).unwrap_err(),
+            kv_cas_outcome(&key, Array(vec![Int(0), Nil])).unwrap_err(),
+        ];
+        for error in errors {
+            let StorageError::Backend(error) = error else { panic!("expected backend error") };
+            let error = error.downcast_ref::<std::io::Error>().expect("local decode error");
+            assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+        }
+    }
+
+    #[tokio::test]
+    #[cfg_attr(not(CI_REDIS), ignore)]
+    async fn redis_kv_and_cas_reply_classes_preserve_all_normal_outcomes() {
+        let storage = RedisKvStorage::open(&test_url()).unwrap();
+        let k = key(&unique_scope("reply-classes"), "data");
+        let foreign_key = key(&unique_scope("reply-classes"), "foreign");
+        let Observed::Absent { version: never_written } = storage.observe(&k).await.unwrap() else {
+            panic!("expected a key with no value or counter");
+        };
+        assert_eq!(storage.get(&k).await.unwrap(), None);
+        storage.remove(&k).await.unwrap();
+
+        assert!(matches!(
+            storage.insert_if_absent(k.clone(), Vec::new()).await.unwrap(),
+            InsertOutcome::Inserted
+        ));
+        assert_eq!(storage.get(&k).await.unwrap(), Some(Vec::new()));
+        let InsertOutcome::Existing { value, version } =
+            storage.insert_if_absent(k.clone(), vec![1]).await.unwrap()
+        else {
+            panic!("expected an existing empty value");
+        };
+        assert!(value.is_empty());
+        assert!(matches!(
+            storage.replace_if_version(&k, never_written, vec![2]).await.unwrap(),
+            ConditionalOutcome::Changed { current: Some((value, _)) } if value.is_empty()
+        ));
+
+        let Observed::Absent { version: foreign } = storage.observe(&foreign_key).await.unwrap()
+        else {
+            panic!("expected an unrelated absent key");
+        };
+        assert!(matches!(
+            storage.remove_if_version(&k, foreign).await.unwrap(),
+            ConditionalOutcome::Changed { current: Some((value, _)) } if value.is_empty()
+        ));
+        assert!(matches!(
+            storage.replace_if_version(&k, version.clone(), vec![3]).await.unwrap(),
+            ConditionalOutcome::Applied
+        ));
+        assert!(matches!(
+            storage.remove_if_version(&k, version).await.unwrap(),
+            ConditionalOutcome::Changed { current: Some((value, _)) } if value == [3]
+        ));
+        let Observed::Present { version, .. } = storage.observe(&k).await.unwrap() else {
+            panic!("expected the replacement value");
+        };
+        assert!(matches!(
+            storage.remove_if_version(&k, version.clone()).await.unwrap(),
+            ConditionalOutcome::Applied
+        ));
+        assert!(matches!(
+            storage.replace_if_version(&k, version, vec![4]).await.unwrap(),
+            ConditionalOutcome::Changed { current: None }
+        ));
+        let Observed::Absent { version } = storage.observe(&k).await.unwrap() else {
+            panic!("expected a tombstone with a stored counter");
+        };
+        assert!(version.counter_for(0, &k).unwrap() > 0);
+        storage.put(k.clone(), vec![5]).await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap(), Some(vec![5]));
+        storage.remove(&k).await.unwrap();
+        assert_eq!(storage.get(&k).await.unwrap(), None);
     }
 
     #[test]

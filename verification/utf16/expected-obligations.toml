@@ -446,3 +446,11 @@ items = ["crate::drafter_preview_address_policy::PreviewAddress", "crate::drafte
 label = "refines"
 spec = "drafter_preview_address_spec.routeCode"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
+
+[[obligation]]
+rust_model = "crate::model_command_route_step"
+lean_model = "teloxide_utf16_verification.model_command_route_step"
+items = ["crate::command_route_policy::CommandRoute", "crate::command_route_policy::command_route_step", "crate::model_command_route_step"]
+label = "refines"
+spec = "command_route_spec.step"
+axioms = ["Classical.choice", "Quot.sound", "propext"]

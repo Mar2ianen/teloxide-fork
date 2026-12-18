@@ -935,28 +935,27 @@
       "id": "BC-021-24",
       "pull_requests": [
         653,
-        734
+        734,
+        895
       ],
       "affected_api": "Message recursive operations on native/WASM",
-      "old_contract": "Platform-dependent capacity; unbounded operations under review",
-      "new_contract": "One measured, documented recursion limit; stack growth only as implementation aid",
-      "reason": "Bound resource use without process abort",
+      "old_contract": "Existing Serde and recursive destruction behavior; platform-dependent capacity",
+      "new_contract": "Retain public Message types and fields; no new Telorite-wide numeric depth cap. Iterative typed Message Clone remains a pending compatible change in #895.",
+      "reason": "Preserve source compatibility; ordinary fixtures do not establish a shared resource bound",
       "categories": [
-        "wire",
-        "behavioral",
         "runtime"
       ],
-      "compile_detection": "no",
-      "compile_detection_note": "Affected behavior or feature selection changes without a signature error.",
-      "migration": "Reject data deeper than the documented limit; do not rely on native-only acceptance.",
-      "constraints": "Measure time, stack and memory; all paths, Deserialize/Serialize/Clone/Drop; equal native/WASM contract; choose value only with evidence.",
+      "compile_detection": "not_applicable",
+      "compile_detection_note": "No public signature or layout change in this disposition.",
+      "migration": "None. Existing format limits and runtime behavior still apply.",
+      "constraints": "Generic Serde and recursive Drop retain existing semantics. Do not infer unlimited nesting or a portable shared bound. Archive excluded proposals separately.",
       "format_compatibility": {
         "json": "pending_verification",
         "ron": "pending_verification",
         "cbor": "pending_verification",
         "persistence": "pending_verification"
       },
-      "integration_status": "approved_pending",
+      "integration_status": "retained",
       "verification_status": "pending",
       "merge_commit": null,
       "evidence": {

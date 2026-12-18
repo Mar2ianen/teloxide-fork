@@ -981,8 +981,9 @@ lean_rust::lean! {
     r#"
     open Aeneas Aeneas.Std
 
-    -- The signed request score can be sent only if below-zero is false.
-    def admissible (score : I32) : Bool := !(decide (score < 0#i32))
+    -- The sign rule refers to the mathematical integer, independent of
+    -- the production comparison on a Rust i32.
+    def admissible (score : I32) : Bool := decide ((0 : Int) ≤ score.val)
     "#
 }
 

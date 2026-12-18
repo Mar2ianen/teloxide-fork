@@ -998,12 +998,15 @@ mod raw_multipart;
 fn captured_multipart_parts(request: &[u8], method: &str) -> Vec<(String, String, Vec<u8>)> {
     let end = request.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap();
     let headers = std::str::from_utf8(&request[..end]).unwrap();
-    assert!(headers
-        .lines()
-        .next()
-        .unwrap()
-        .to_ascii_lowercase()
-        .contains(&format!("/{} ", method.to_ascii_lowercase())));
+    let request_line = headers.lines().next().unwrap();
+    let endpoint = match method {
+        "EditMessageMediaInline" => "EditMessageMedia",
+        _ => method,
+    };
+    assert!(
+        request_line.to_ascii_lowercase().contains(&format!("/{} ", endpoint.to_ascii_lowercase())),
+        "expected method {endpoint}, got {request_line}",
+    );
     let boundary = headers
         .lines()
         .find_map(|line| {

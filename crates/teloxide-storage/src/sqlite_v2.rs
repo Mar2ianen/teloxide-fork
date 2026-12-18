@@ -17,23 +17,23 @@
 use std::{
     path::Path,
     sync::{
-        Arc,
         atomic::{AtomicBool, AtomicI64, Ordering},
+        Arc,
     },
     time::{Duration, Instant},
 };
 
 use futures::future::BoxFuture;
 use sqlx::{
-    Row as _,
     sqlite::{SqliteConnectOptions, SqlitePool},
+    Row as _,
 };
 
 use crate::{
-    sqlite_path_policy::{SqlitePathKind, classify_sqlite_path},
+    sqlite_path_policy::{classify_sqlite_path, SqlitePathKind},
     v2::{
-        Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed,
-        ScopedKey, StorageError, Version, VersionedStorage, deadline_unix_ms, now_unix_ms,
+        deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
+        Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
     },
 };
 
@@ -386,9 +386,14 @@ impl LeaseStorage for SqliteKvStorage {
     ) -> BoxFuture<'static, Result<Option<Lease>, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
-            let (now, deadline, local_deadline) = lease_deadlines(ttl)?;
+            let preflight = lease_deadlines(ttl)?;
             let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(backend_err)?;
             let fencing = allocate_fencing(&mut tx, 1).await?;
+            // Queueing for a pooled connection or writer lock is not part
+            // of a positive acquired lease. Keep zero TTL immediately
+            // expired with the original acquisition cutoff.
+            let (now, deadline, local_deadline) =
+                if ttl.is_zero() { preflight } else { lease_deadlines(ttl)? };
             let lease =
                 acquire_with_fencing(&mut tx, key, now, deadline, local_deadline, fencing).await?;
             if lease.is_some() {
@@ -1015,7 +1020,7 @@ mod tests {
 
     #[tokio::test]
     async fn sqlite_capability_views_match() {
-        use crate::v2::{Transaction, TransactionalStorage, capability_contract};
+        use crate::v2::{capability_contract, Transaction, TransactionalStorage};
 
         let storage = SqliteKvStorage::open(":memory:").await.unwrap();
         capability_contract::assert_all_backend_views(&*storage, true);
@@ -1075,12 +1080,21 @@ mod tests {
         .await;
         tokio::time::sleep(ttl * 2).await;
         let release_started = Instant::now();
+        let release_started_ms = now_unix_ms();
         writer.rollback().await.unwrap();
         let first =
             tokio::time::timeout(Duration::from_secs(5), acquire).await.unwrap().unwrap().unwrap();
         // Compare with the time when the writer began to unlock, not the
         // time the result arrives: a slow commit can consume the new TTL.
         assert!(first.expires_at() > release_started);
+        let wall_deadline: i64 = sqlx::query_scalar(
+            "SELECT deadline_unix_ms FROM teloxide_storage_v2_leases WHERE scope = 'jobs' AND key \
+             = 'writer-wait'",
+        )
+        .fetch_one(&storage.pool)
+        .await
+        .unwrap();
+        assert!(wall_deadline > release_started_ms);
 
         assert!(storage.release(&first).await.unwrap());
         let before_zero = Instant::now();

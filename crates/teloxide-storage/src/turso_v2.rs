@@ -24,8 +24,8 @@
 use std::{
     future::Future,
     sync::{
-        Arc,
         atomic::{AtomicBool, AtomicI64, Ordering},
+        Arc,
     },
     time::{Duration, Instant},
 };
@@ -36,8 +36,8 @@ use futures::{
 };
 
 use crate::v2::{
-    Capabilities, ConditionalOutcome, InsertOutcome, KvStorage, Lease, LeaseStorage, Observed,
-    ScopedKey, StorageError, Version, VersionedStorage, deadline_unix_ms, now_unix_ms,
+    deadline_unix_ms, now_unix_ms, Capabilities, ConditionalOutcome, InsertOutcome, KvStorage,
+    Lease, LeaseStorage, Observed, ScopedKey, StorageError, Version, VersionedStorage,
 };
 
 const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
@@ -622,7 +622,7 @@ impl LeaseStorage for TursoKvStorage {
         let this = self.clone_handle();
         Box::pin(async move {
             if !this.mvcc {
-                let deadlines = lease_deadlines(ttl)?;
+                let preflight = lease_deadlines(ttl)?;
                 return this
                     .with_conn(|conn| {
                         let key = key.clone();
@@ -633,6 +633,20 @@ impl LeaseStorage for TursoKvStorage {
                                 conn.execute("ROLLBACK", ()).await?;
                                 return Ok(Err(FENCING_EXHAUSTED));
                             }
+                            // Sample positive TTL after the writer lock in
+                            // each attempt; neither waiting nor backoff
+                            // consumes the lease. Zero keeps its old cutoff.
+                            let deadlines = if ttl.is_zero() {
+                                preflight
+                            } else {
+                                match lease_deadlines(ttl) {
+                                    Ok(deadlines) => deadlines,
+                                    Err(error) => {
+                                        conn.execute("ROLLBACK", ()).await?;
+                                        return Ok(Err(error));
+                                    }
+                                }
+                            };
                             let lease = acquire_fenced(&conn, key, deadlines, token).await?;
                             conn.execute(if lease.is_some() { "COMMIT" } else { "ROLLBACK" }, ())
                                 .await?;
@@ -1200,7 +1214,7 @@ mod tests {
 
     #[tokio::test]
     async fn turso_capability_views_match_in_wal_and_mvcc() {
-        use crate::v2::{Transaction, TransactionalStorage, capability_contract};
+        use crate::v2::{capability_contract, Transaction, TransactionalStorage};
 
         for mvcc in [false, true] {
             let path = temp_db_path("capabilities");
@@ -1411,6 +1425,7 @@ mod tests {
         .await;
         tokio::time::sleep(ttl * 2).await;
         let release_started = Instant::now();
+        let release_started_ms = now_unix_ms();
         writer.execute("ROLLBACK", ()).await.unwrap();
         drop(writer);
         let first =
@@ -1418,6 +1433,19 @@ mod tests {
         // Compare with the time when the writer began to unlock, not the
         // time the result arrives: a slow commit can consume the new TTL.
         assert!(first.expires_at() > release_started);
+        let reader = storage.db.connect().unwrap();
+        let mut rows = reader
+            .query(
+                "SELECT deadline_unix_ms FROM teloxide_storage_v2_leases WHERE scope = 'jobs' AND \
+                 key = 'writer-wait'",
+                (),
+            )
+            .await
+            .unwrap();
+        let wall_deadline: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+        drop(rows);
+        drop(reader);
+        assert!(wall_deadline > release_started_ms);
 
         assert!(storage.release(&first).await.unwrap());
         let before_zero = Instant::now();

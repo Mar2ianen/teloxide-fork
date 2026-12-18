@@ -164,3 +164,9 @@ fn ordinary_callback_reply_and_inaccessible_pin_survive_full_lifecycle() {
     assert!(mixed_message_fixture::callback_message_lifecycle(&update));
     drop(update);
 }
+
+#[test]
+fn message_update_envelope_matrix_preserves_a_reply_across_lifecycle() {
+    mixed_message_fixture::message_update_entry_points()
+        .unwrap_or_else(|route| panic!("Message reply lifecycle changed at {route}"));
+}

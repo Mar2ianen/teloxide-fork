@@ -438,6 +438,10 @@ impl KvStorage for TursoKvStorage {
 impl VersionedStorage for TursoKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let scope = key.scope().as_str().to_owned();
         let raw_key = key.key().to_owned();
@@ -605,6 +609,10 @@ impl VersionedStorage for TursoKvStorage {
 
 impl LeaseStorage for TursoKvStorage {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn acquire(
         &self,
@@ -849,6 +857,10 @@ impl crate::v2::TransactionalStorage for TursoKvStorage {
     type Error = StorageError;
     type Tx = TursoTx;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn begin(&self) -> BoxFuture<'static, Result<TursoTx, StorageError>> {
         let this = self.clone_handle();
         Box::pin(async move { this.begin_tx().await })
@@ -891,7 +903,7 @@ impl KvStorage for TursoTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: true, transactions: false }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -951,6 +963,10 @@ impl KvStorage for TursoTx {
 
 impl VersionedStorage for TursoTx {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let operation = self.operation();
@@ -1083,6 +1099,10 @@ impl VersionedStorage for TursoTx {
 impl LeaseStorage for TursoTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -1176,6 +1196,22 @@ mod tests {
         let _ = std::fs::remove_file(format!("{path}-wal"));
         let _ = std::fs::remove_file(format!("{path}.db-log"));
         let _ = std::fs::remove_file(format!("{path}-tshm"));
+    }
+
+    #[tokio::test]
+    async fn turso_capability_views_match_in_wal_and_mvcc() {
+        use crate::v2::{capability_contract, Transaction, TransactionalStorage};
+
+        for mvcc in [false, true] {
+            let path = temp_db_path("capabilities");
+            let storage = TursoKvStorage::open_inner(&path, mvcc).await.unwrap();
+            capability_contract::assert_all_backend_views(&*storage, true);
+            let tx = storage.begin().await.unwrap();
+            capability_contract::assert_transaction_views(&tx, true);
+            tx.rollback().await.unwrap();
+            drop(storage);
+            cleanup(&path);
+        }
     }
 
     #[tokio::test]

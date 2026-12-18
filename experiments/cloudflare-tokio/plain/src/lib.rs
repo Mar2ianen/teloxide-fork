@@ -10,8 +10,8 @@ use std::{
 #[cfg(feature = "auth")]
 use teloxide_auth::{OAuthConfig, OAuthError, OAuthServer};
 use teloxide_storage::v2::{
-    ConditionalOutcome, InMemKvStorage, KvStorage, LeaseStorage, Observed, Scope, ScopedKey,
-    StorageError, Transaction, TransactionalStorage, VersionedStorage,
+    Capabilities, ConditionalOutcome, InMemKvStorage, KvStorage, LeaseStorage, Observed, Scope,
+    ScopedKey, StorageError, Transaction, TransactionalStorage, VersionedStorage,
 };
 
 #[cfg(feature = "auth")]
@@ -65,10 +65,15 @@ pub extern "C" fn storage_lease_probe() -> u32 {
         immediate(tx.acquire(key.clone(), Duration::from_secs(1))),
         Err(StorageError::Unsupported(_))
     ));
-    assert!(!KvStorage::capabilities(&*store).leases);
-    assert!(!LeaseStorage::capabilities(&*store).leases);
-    assert!(!KvStorage::capabilities(&tx).leases);
-    assert!(!LeaseStorage::capabilities(&tx).leases);
+    let caps = Capabilities { versioned_cas: true, leases: false, transactions: true };
+    assert_eq!(KvStorage::capabilities(&*store), caps);
+    assert_eq!(VersionedStorage::capabilities(&*store), caps);
+    assert_eq!(LeaseStorage::capabilities(&*store), caps);
+    assert_eq!(TransactionalStorage::capabilities(&*store), caps);
+    let caps = Capabilities { transactions: false, ..caps };
+    assert_eq!(KvStorage::capabilities(&tx), caps);
+    assert_eq!(VersionedStorage::capabilities(&tx), caps);
+    assert_eq!(LeaseStorage::capabilities(&tx), caps);
     immediate(tx.put(key.clone(), vec![37])).unwrap();
     immediate(tx.commit()).unwrap();
     assert_eq!(immediate(store.get(&key)).unwrap(), Some(vec![37]));

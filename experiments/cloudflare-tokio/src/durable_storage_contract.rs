@@ -3,8 +3,9 @@ use std::sync::{Mutex, OnceLock};
 
 use teloxide_storage::{
     v2::{
-        ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, Observed, Scope, ScopedKey,
-        StorageError, Version, VersionedStorage,
+        Capabilities, ConditionalOutcome, InMemKvStorage, InsertOutcome, KvStorage, LeaseStorage,
+        Observed, Scope, ScopedKey, StorageError, Transaction, TransactionalStorage, Version,
+        VersionedStorage,
     },
     DurableObjectSqliteStorage,
 };
@@ -67,11 +68,23 @@ impl DurableStorageContract {
         &self,
         storage: &DurableObjectSqliteStorage,
     ) -> std::result::Result<(), StorageError> {
-        let caps = KvStorage::capabilities(storage);
-        assert!(caps.versioned_cas && !caps.leases && !caps.transactions);
+        let caps = Capabilities { versioned_cas: true, leases: false, transactions: false };
+        assert_eq!(KvStorage::capabilities(storage), caps);
+        assert_eq!(VersionedStorage::capabilities(storage), caps);
         let a = key("scope:a", "ключ:'?{}");
         let b = key("scope:b", "ключ:'?{}");
         let memory = InMemKvStorage::new();
+        let caps = Capabilities { versioned_cas: true, leases: true, transactions: true };
+        assert_eq!(KvStorage::capabilities(&*memory), caps);
+        assert_eq!(VersionedStorage::capabilities(&*memory), caps);
+        assert_eq!(LeaseStorage::capabilities(&*memory), caps);
+        assert_eq!(TransactionalStorage::capabilities(&*memory), caps);
+        let tx = memory.begin().await?;
+        let caps = Capabilities { transactions: false, ..caps };
+        assert_eq!(KvStorage::capabilities(&tx), caps);
+        assert_eq!(VersionedStorage::capabilities(&tx), caps);
+        assert_eq!(LeaseStorage::capabilities(&tx), caps);
+        tx.rollback().await?;
         assert_eq!(storage.get(&a).await?, None);
         let Observed::Absent { version: absent } = storage.observe(&a).await? else {
             panic!("new key is not absent")

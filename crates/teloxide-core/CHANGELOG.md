@@ -146,6 +146,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject incomplete inline Venue content with Foursquare or Google Places
+  metadata instead of decoding it as Location and silently losing that data.
+
 - Multipart uploads report local file-open failures as `RequestError::Io` before
   dispatch. I/O failures after streaming starts keep their transport behavior (#778).
 

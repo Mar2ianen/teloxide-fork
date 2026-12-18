@@ -585,14 +585,18 @@ impl InputMessageContent {
         // picks the first matching legacy shape and ignores the rest.
         // `rich_message` cannot occur here (handled by the caller).
         let has = |key: &str| value.get(key).is_some();
-        // Venue is the complete shape (latitude+longitude+address are
-        // all mandatory there), so address presence selects Venue and
-        // Location means lat/long WITHOUT address — otherwise every
-        // legitimate Venue payload counts as two shapes (B1F review).
-        let venue = has("address");
+        let coordinates = has("latitude") || has("longitude");
+        // Coordinates with Venue-only Foursquare or Google metadata cannot
+        // fall back to Location: that would silently discard the metadata.
+        // Leave the required title and address checks to the Venue DTO.
+        let venue = has("address")
+            || (coordinates
+                && ["foursquare_id", "foursquare_type", "google_place_id", "google_place_type"]
+                    .into_iter()
+                    .any(has));
         let shapes = [
             has("message_text"),
-            (has("latitude") || has("longitude")) && !venue,
+            coordinates && !venue,
             venue,
             has("phone_number") || has("first_name"),
             ["prices", "payload", "currency", "provider_token"].into_iter().any(has),

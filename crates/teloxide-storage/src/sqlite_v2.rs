@@ -181,6 +181,10 @@ impl KvStorage for SqliteKvStorage {
 impl VersionedStorage for SqliteKvStorage {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let pool = self.pool.clone();
         let scope = key.scope().as_str().to_owned();
@@ -367,6 +371,10 @@ impl VersionedStorage for SqliteKvStorage {
 
 impl LeaseStorage for SqliteKvStorage {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn acquire(
         &self,
@@ -607,6 +615,10 @@ impl crate::v2::TransactionalStorage for SqliteKvStorage {
     type Error = StorageError;
     type Tx = SqliteTx;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn begin(&self) -> BoxFuture<'static, Result<SqliteTx, StorageError>> {
         let pool = self.pool.clone();
         Box::pin(async move {
@@ -643,7 +655,7 @@ impl KvStorage for SqliteTx {
     type Error = StorageError;
 
     fn capabilities(&self) -> Capabilities {
-        Capabilities { versioned_cas: true, leases: true, transactions: true }
+        Capabilities { versioned_cas: true, leases: true, transactions: false }
     }
 
     fn get(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Option<Vec<u8>>, StorageError>> {
@@ -710,6 +722,10 @@ impl KvStorage for SqliteTx {
 
 impl VersionedStorage for SqliteTx {
     type Error = StorageError;
+
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
 
     fn observe(&self, key: &ScopedKey) -> BoxFuture<'static, Result<Observed, StorageError>> {
         let state = Arc::downgrade(&self.state);
@@ -899,6 +915,10 @@ impl VersionedStorage for SqliteTx {
 impl LeaseStorage for SqliteTx {
     type Error = StorageError;
 
+    fn capabilities(&self) -> Capabilities {
+        KvStorage::capabilities(self)
+    }
+
     fn acquire(
         &self,
         key: ScopedKey,
@@ -988,6 +1008,17 @@ mod tests {
             .join(format!("teloxide-v2-sqlite-{tag}-{}-{n}.sqlite", std::process::id()))
             .to_string_lossy()
             .into_owned()
+    }
+
+    #[tokio::test]
+    async fn sqlite_capability_views_match() {
+        use crate::v2::{capability_contract, Transaction, TransactionalStorage};
+
+        let storage = SqliteKvStorage::open(":memory:").await.unwrap();
+        capability_contract::assert_all_backend_views(&*storage, true);
+        let tx = storage.begin().await.unwrap();
+        capability_contract::assert_transaction_views(&tx, true);
+        tx.rollback().await.unwrap();
     }
 
     #[tokio::test]

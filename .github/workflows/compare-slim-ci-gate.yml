@@ -13,7 +13,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [ubuntu-latest, ubuntu-slim]
+        # Keep the independent slim runner only in this opt-in comparison.
+        runner: [ubuntu-26.04, ubuntu-slim]
     steps:
       - name: Confirm accepted matrix
         uses: re-actors/alls-green@05ac9388f0aebcb5727afa17fcccfecd6f8ec5fe

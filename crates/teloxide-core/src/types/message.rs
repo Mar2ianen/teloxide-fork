@@ -310,12 +310,15 @@ impl MessageKind {
         D: Deserializer<'de>,
     {
         let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
-        let selected = classify_message_content(&value).map_err(de::Error::custom)?;
-        let selected_field = selected.and_then(message_discriminator_field);
+        let route = classify_message_route(&value).map_err(de::Error::custom)?;
+        let selected_service = match route {
+            MessageWireRoute::Service(field) => Some(field),
+            _ => None,
+        };
 
         macro_rules! deserialize_variant {
             ($field:literal, $variant:ident, $ty:ty) => {
-                if selected_field == Some($field) {
+                if selected_service == Some($field) {
                     return serde_json::from_value::<$ty>(value)
                         .map(Self::$variant)
                         .map_err(de::Error::custom);
@@ -443,21 +446,18 @@ impl MessageKind {
         );
         deserialize_variant!("web_app_data", WebAppData, MessageWebAppData);
 
-        if selected_field.is_some_and(|field| {
-            message_discriminator_code(field)
-                .is_some_and(|code| !message_policy::is_media_discriminator(code))
-        }) {
-            return Err(de::Error::custom(
-                "recognized service discriminator has no concrete message decoder",
-            ));
-        }
-
-        if selected_field.is_some_and(|field| {
-            message_discriminator_code(field).is_some_and(message_policy::is_media_discriminator)
-        }) {
-            return serde_json::from_value::<MessageCommon>(value)
-                .map(Self::Common)
-                .map_err(de::Error::custom);
+        match route {
+            MessageWireRoute::Service(_) => {
+                return Err(de::Error::custom(
+                    "recognized service discriminator has no concrete message decoder",
+                ));
+            }
+            MessageWireRoute::Media(_) => {
+                return serde_json::from_value::<MessageCommon>(value)
+                    .map(Self::Common)
+                    .map_err(de::Error::custom);
+            }
+            MessageWireRoute::Unspecified => {}
         }
 
         match value {
@@ -799,18 +799,83 @@ fn validate_compatibility_aliases(
     Ok(())
 }
 
-fn classify_media_kind(value: &Value) -> Result<Option<MessageMediaKind>, &'static str> {
+// Classification depends on the envelope and nonrecursive alias validation,
+// not on any Message child. Keep it separate from consumption of the payload.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum MessageWireRoute {
+    Unspecified,
+    Media(MessageMediaKind),
+    Service(&'static str),
+}
+
+fn classify_message_route(value: &Value) -> Result<MessageWireRoute, &'static str> {
     match classify_message_content(value)? {
-        None => Ok(None),
+        None => Ok(MessageWireRoute::Unspecified),
         Some(code) if message_policy::is_media_discriminator(code) => {
             MESSAGE_MEDIA_DISCRIMINATOR_CODES
                 .iter()
                 .position(|candidate| *candidate == code)
                 .and_then(|index| MESSAGE_MEDIA_FIELDS.get(index))
-                .map(|(_, kind)| Some(*kind))
+                .map(|(_, kind)| MessageWireRoute::Media(*kind))
                 .ok_or("invalid media discriminator")
         }
-        Some(_) => Err("message content is a service message, not a media message"),
+        Some(code) => message_discriminator_field(code)
+            .map(MessageWireRoute::Service)
+            .ok_or("invalid service discriminator"),
+    }
+}
+
+fn classify_media_kind(value: &Value) -> Result<Option<MessageMediaKind>, &'static str> {
+    match classify_message_route(value)? {
+        MessageWireRoute::Unspecified => Ok(None),
+        MessageWireRoute::Media(kind) => Ok(Some(kind)),
+        MessageWireRoute::Service(_) => {
+            Err("message content is a service message, not a media message")
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn wire_route_selects_without_reading_recursive_payloads() {
+    use serde_json::json;
+    use MessageWireRoute::{Media, Service, Unspecified};
+
+    for (wire, expected) in [
+        (json!({}), Unspecified),
+        (json!({"future_content": {}, "caption": "retained"}), Unspecified),
+        (
+            json!({"text": "parent", "reply_to_message": {"text": "child"}}),
+            Media(MessageMediaKind::Text),
+        ),
+        (json!({"pinned_message": {"text": "pinned"}}), Service("pinned_message")),
+        (
+            json!({"checklist_tasks_done": {"checklist_message": {"text": "original"}}}),
+            Service("checklist_tasks_done"),
+        ),
+        (
+            json!({"poll_option_added": {"poll_message": {"text": "original"}}}),
+            Service("poll_option_added"),
+        ),
+    ] {
+        assert_eq!(classify_message_route(&wire), Ok(expected), "{wire}");
+    }
+
+    for (wire, expected) in [
+        (
+            json!({"text": "a", "pinned_message": {}}),
+            "message content has conflicting service or media discriminators",
+        ),
+        (
+            json!({"caption": "orphan"}),
+            "message content has a known media field without its owning discriminator",
+        ),
+        (
+            json!({"text": "a", "caption": "not owned"}),
+            "known message field is not owned by the selected content variant",
+        ),
+    ] {
+        assert_eq!(classify_message_route(&wire), Err(expected), "{wire}");
     }
 }
 

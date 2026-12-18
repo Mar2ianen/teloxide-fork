@@ -62,7 +62,7 @@ impl Journal {
                 stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
                 let call = read_call(&stream);
                 let id = message_ids.get(calls.len()).copied().unwrap_or(72);
-                let result = if call.method == "deleteMessage" {
+                let result = if call.method == "DeleteMessage" {
                     json!(true)
                 } else {
                     json!({
@@ -200,7 +200,7 @@ async fn accepted_without_id_blocks_new_mutations_in_every_ordinary_preview_back
             _ => unreachable!(),
         }
         let calls = journal.finish();
-        let method = if index == 1 { "sendRichMessage" } else { "sendMessage" };
+        let method = if index == 1 { "SendRichMessage" } else { "SendMessage" };
         assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), [method]);
     }
 }
@@ -233,19 +233,19 @@ async fn nonzero_preview_id_keeps_edit_and_status_finish_routes_distinct() {
         let expected = match index {
             0 => {
                 addressable(EditInPlaceBackend::new(bot, ChatId(1)), text, text).await;
-                ["sendMessage", "editMessageText", "editMessageText"]
+                ["SendMessage", "EditMessageText", "EditMessageText"]
             }
             1 => {
                 addressable(RichEditInPlaceBackend::new(bot, ChatId(1)), rich, rich).await;
-                ["sendRichMessage", "editMessageText", "editMessageText"]
+                ["SendRichMessage", "EditMessageText", "EditMessageText"]
             }
             2 => {
                 addressable(StatusThenTextBackend::new(bot, ChatId(1)), text, text).await;
-                ["sendMessage", "editMessageText", "sendMessage"]
+                ["SendMessage", "EditMessageText", "SendMessage"]
             }
             3 => {
                 addressable(StatusThenRichBackend::new(bot, ChatId(1)), text, rich).await;
-                ["sendMessage", "editMessageText", "sendRichMessage"]
+                ["SendMessage", "EditMessageText", "SendRichMessage"]
             }
             _ => unreachable!(),
         };
@@ -288,7 +288,7 @@ async fn flush_distinguishes_accepted_revision_from_a_subsequent_unsent_revision
         Err(DraftFinishError::AcceptedWithoutId { .. })
     ));
     let calls = journal.finish();
-    assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["sendMessage"]);
+    assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["SendMessage"]);
     let json: Value = serde_json::from_slice(&calls[0].body).unwrap();
     assert_eq!(json["text"], "snapshot A");
 }
@@ -303,7 +303,7 @@ async fn first_terminal_send_can_be_acknowledged_without_an_addressable_message(
     };
     assert_eq!(message.id, MessageId(0));
     let calls = journal.finish();
-    assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["sendMessage"]);
+    assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["SendMessage"]);
 }
 
 struct LegacyBackend;

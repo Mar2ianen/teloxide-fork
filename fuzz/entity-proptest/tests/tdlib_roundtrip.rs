@@ -934,6 +934,56 @@ fn tdlib_quotes_can_own_their_terminating_line_feed() {
 }
 
 #[test]
+fn tdlib_standalone_quote_helpers_preserve_owned_line_feed() {
+    use teloxide::utils::{html, markdown};
+
+    type Wrap = fn(&str) -> String;
+    for (format, cases) in [
+        (
+            Format::MarkdownV2,
+            [
+                ("blockquote", markdown::blockquote as Wrap),
+                ("expandable_blockquote", markdown::expandable_blockquote as Wrap),
+            ],
+        ),
+        (
+            Format::Html,
+            [
+                ("blockquote", html::blockquote as Wrap),
+                ("expandable_blockquote", html::expandable_blockquote as Wrap),
+            ],
+        ),
+    ] {
+        let bold = match format {
+            Format::MarkdownV2 => markdown::bold("🪐"),
+            Format::Html => html::bold("🪐"),
+        };
+        let mut batch = Batch::new(format);
+        for (kind, wrap) in cases {
+            assert_eq!(batch.request(&wrap("")).unwrap(), (String::new(), vec![]));
+            for (body, visible, nested) in [
+                ("\n".to_owned(), "\n", false),
+                (format!("one{bold}\n"), "one🪐\n", true),
+                (format!("one{bold}\n\n"), "one🪐\n\n", true),
+            ] {
+                let wire = format!("{}plain", wrap(&body));
+                let (text, entities) = batch.request(&wire).unwrap();
+                let mut expected =
+                    vec![Entity::from_row(&format!("{kind} 0 {}", visible.encode_utf16().count()))
+                        .unwrap()];
+                if nested {
+                    expected.push(Entity::from_row("bold 3 2").unwrap());
+                }
+                expected.sort_unstable();
+                assert_eq!(text, format!("{visible}plain"), "{wire:?}");
+                assert_eq!(entities, expected, "{wire:?}");
+            }
+        }
+        batch.finish().unwrap();
+    }
+}
+
+#[test]
 fn tdlib_batch_keeps_case_boundaries_after_rejection() {
     let mut batch = Batch::new(Format::MarkdownV2);
     for case in ["", "🦀*bold*\r\nsecond\n", "open *markup", "a\n\nb*ok*"] {

@@ -20,23 +20,32 @@ pub fn bold(s: &str) -> String {
 }
 
 /// Applies the block quotation style to the string.
+/// A trailing LF remains the final byte of the returned fragment.
 ///
 /// Passed string will not be automatically escaped because it can contain
 /// nested markup.
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn blockquote(s: &str) -> String {
-    format!("**>{}", s.replace('\n', "\n>"))
+    quote(s, "")
 }
 
 /// Applies the expandable block quotation style to the string.
+/// A trailing LF remains the final byte of the returned fragment.
 ///
 /// Passed string will not be automatically escaped because it can contain
 /// nested markup.
 #[must_use = "This function returns a new string, rather than mutating the argument, so calling it \
               without using its output does nothing useful"]
 pub fn expandable_blockquote(s: &str) -> String {
-    format!("**>{}||", s.replace('\n', "\n>"))
+    quote(s, "||")
+}
+
+fn quote(s: &str, end: &str) -> String {
+    // Interior line breaks continue the quote, but an owned terminal LF
+    // separates the quote from the caller's next Markdown fragment.
+    let (body, terminal_lf) = s.strip_suffix('\n').map_or((s, ""), |body| (body, "\n"));
+    format!("**>{}{end}{terminal_lf}", body.replace('\n', "\n>"))
 }
 
 /// Applies the italic font style to the string.
@@ -285,6 +294,16 @@ mod tests {
     #[test]
     fn test_blockquote() {
         assert_eq!(blockquote("foobar\n\nfoo\nbar"), "**>foobar\n>\n>foo\n>bar");
+    }
+
+    #[test]
+    fn quote_helpers_keep_the_terminal_lf_after_the_quote_token() {
+        assert_eq!(blockquote(""), "**>");
+        assert_eq!(expandable_blockquote(""), "**>||");
+        assert_eq!(blockquote("\n"), "**>\n");
+        assert_eq!(expandable_blockquote("\n"), "**>||\n");
+        assert_eq!(blockquote("text\n\n"), "**>text\n>\n");
+        assert_eq!(expandable_blockquote("text\n\n"), "**>text\n>||\n");
     }
 
     #[test]

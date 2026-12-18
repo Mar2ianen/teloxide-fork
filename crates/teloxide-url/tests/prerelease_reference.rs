@@ -2,8 +2,9 @@
 //! (https://core.telegram.org/api/links#message-links), plus builder invariants.
 
 use teloxide_url::{
-    bot_start_url, message_url_username, normalize_telegram_url, parse_telegram_link, profile_url,
-    share_url, BotStartKind, TelegramLink, TelegramPeer,
+    bot_start_url, message_url_username, normalize_telegram_url, parse_telegram_link,
+    parse_telegram_link_with_config, profile_url, share_url, BotStartKind, TelegramLink,
+    TelegramLinkConfig, TelegramPeer,
 };
 
 #[test]
@@ -108,22 +109,34 @@ fn share_builder_bounds_the_encoded_url_not_just_the_target() {
 
 #[test]
 fn documented_share_aliases_preserve_the_existing_target_contract() {
-    let expected =
-        TelegramLink::Share { url: Some("https://example.org/café?q=a+b#section".into()) };
+    let target = "https://example.org/café?q=a+b#section";
+    let expected = TelegramLink::Share { url: Some(target.into()) };
+    let canonical = share_url(target).unwrap().to_string();
     let query = "url=https%3A%2F%2Fexample.org%2Fcaf%C3%A9%3Fq%3Da%2Bb%23section&text=Note";
     for base in [
         "https://t.me/share",
         "https://t.me/share/url",
         "https://t.me/share/url/",
         "https://t.me/msg/url",
+        "https://telegram.me/SHARE",
+        "https://telegram.dog/msg/url",
+        "https://www.t.me/share",
+        "https://msg.t.me/url",
         "tg://msg_url",
+        "tg://share",
     ] {
         let raw = format!("{base}?{query}#preview");
         assert_eq!(parse_telegram_link(&raw), Some(expected.clone()), "{raw}");
         let normalized = normalize_telegram_url(&raw).unwrap();
+        assert_eq!(normalized, canonical, "{raw}");
         assert_eq!(parse_telegram_link(&normalized), Some(expected.clone()), "{raw}");
         assert_eq!(normalize_telegram_url(&normalized), Some(normalized));
     }
+
+    let custom = format!("https://telegram-fixture.example/share?{query}");
+    assert!(parse_telegram_link(&custom).is_none(), "default namespace stays unchanged");
+    let config = TelegramLinkConfig::new(["telegram-fixture.example"]);
+    assert_eq!(parse_telegram_link_with_config(&custom, &config), Some(expected));
 }
 
 #[test]

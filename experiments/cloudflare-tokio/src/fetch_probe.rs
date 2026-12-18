@@ -1,8 +1,14 @@
 use std::time::Duration;
 
+use futures_util::TryStreamExt as _;
 use reqwest::multipart::{Form, Part};
 use serde::Deserialize;
-use teloxide::net::Download as _;
+use teloxide::{
+    net::Download as _,
+    payloads::SendPhotoSetters as _,
+    requests::Requester as _,
+    types::{ChatId, InputFile},
+};
 use tokio::io::BufWriter;
 use worker::{Error, Response, Result};
 
@@ -70,6 +76,47 @@ pub async fn exercise() -> Result<Response> {
         return Response::error("Successful Fetch download did not flush its writer", 500);
     }
     receipts.push("download".to_owned());
+
+    // Exercise both method transports and both public download wrappers at a
+    // custom Bot API prefix. Only its final separator is removed at the join.
+    let prefixed_url = format!("{DESTINATION}/gateway//telegram/")
+        .parse()
+        .map_err(|error| Error::RustError(format!("Invalid fixture API prefix: {error}")))?;
+    let bot = teloxide::Bot::with_client("fixture", client.clone()).set_api_url(prefixed_url);
+    let me = bot.get_me().await.map_err(|error| Error::RustError(error.to_string()))?;
+    if me.id.0 != 7 {
+        return Response::error("Prefixed Fetch JSON method returned the wrong bot fixture", 500);
+    }
+    receipts.push("prefix-json".to_owned());
+
+    let photo = bot
+        .send_photo(InputFile::memory(&b"\x00\x80\xffpayload"[..]).file_name("fixture.jpg"))
+        .chat_id(ChatId(42))
+        .await
+        .map_err(|error| Error::RustError(error.to_string()))?;
+    if photo.id.0 != 73 {
+        return Response::error("Prefixed Fetch multipart method returned the wrong message", 500);
+    }
+    receipts.push("prefix-multipart".to_owned());
+
+    let mut download = BufWriter::new(Vec::new());
+    bot.download_file("writer/my photo.jpg", &mut download)
+        .await
+        .map_err(|error| Error::RustError(error.to_string()))?;
+    if download.into_inner() != b"prefixed writer" {
+        return Response::error("Prefixed Fetch download did not flush its writer", 500);
+    }
+    receipts.push("prefix-writer".to_owned());
+
+    let chunks: Vec<_> = bot
+        .download_file_stream("stream/my photo.jpg")
+        .try_collect()
+        .await
+        .map_err(request_error)?;
+    if chunks.into_iter().flatten().collect::<Vec<_>>() != b"prefixed stream" {
+        return Response::error("Prefixed Fetch stream did not deliver its bytes", 500);
+    }
+    receipts.push("prefix-stream".to_owned());
 
     let deadline = client
         .get(format!("{DESTINATION}/controlled-timeout"))

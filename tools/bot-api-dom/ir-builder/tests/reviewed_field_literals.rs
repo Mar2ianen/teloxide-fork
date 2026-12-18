@@ -8,7 +8,7 @@ fn frozen() -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn ty<'a>(ir: &'a Value, owner: &str, name: &str) -> &'a Value {
+fn field<'a>(ir: &'a Value, owner: &str, name: &str) -> &'a Value {
     for (owners, fields) in [("objects", "fields"), ("methods", "args")] {
         if let Some(obj) = ir[owners].as_array().unwrap().iter().find(|obj| obj["name"] == owner) {
             return &obj[fields]
@@ -16,10 +16,14 @@ fn ty<'a>(ir: &'a Value, owner: &str, name: &str) -> &'a Value {
                 .unwrap()
                 .iter()
                 .find(|field| field["name"] == name)
-                .unwrap()["type"];
+                .unwrap();
         }
     }
     panic!("no field {owner}.{name}");
+}
+
+fn ty<'a>(ir: &'a Value, owner: &str, name: &str) -> &'a Value {
+    &field(ir, owner, name)["type"]
 }
 
 #[test]
@@ -30,7 +34,13 @@ fn restores_exact_reviewed_domains_and_omission_defaults() {
     assert_eq!(sticker["one_of"], json!(["regular", "mask", "custom_emoji"]));
     assert_eq!(sticker["default"], "regular");
     assert_eq!(ty(&ir, "sendPoll", "type")["default"], "regular");
-    assert_eq!(ty(&ir, "InaccessibleMessage", "date")["one_of"], json!([0]));
+    // Wire requiredness is independent of any legacy Rust decoder that
+    // accepts an absent date when constructing InaccessibleMessage directly.
+    let date = field(&ir, "InaccessibleMessage", "date");
+    assert_eq!(date["required"], true);
+    assert_eq!(date["type"]["kind"], "integer");
+    assert_eq!(date["type"]["one_of"], json!([0]));
+    assert!(date["type"]["default"].is_null());
     for owner in ["RichBlockListItem", "InputRichBlockListItem"] {
         assert_eq!(ty(&ir, owner, "type")["one_of"], json!(["a", "A", "i", "I", "1"]));
     }

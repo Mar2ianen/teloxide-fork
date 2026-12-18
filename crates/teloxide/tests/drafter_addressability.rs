@@ -31,9 +31,7 @@ impl Call {
             return value["message_id"].as_i64() == Some(i64::from(id));
         }
         let field = format!("name=\"message_id\"\r\n\r\n{id}\r\n");
-        self.body
-            .windows(field.len())
-            .any(|part| part == field.as_bytes())
+        self.body.windows(field.len()).any(|part| part == field.as_bytes())
     }
 }
 
@@ -59,12 +57,8 @@ impl Journal {
                     }
                     Err(error) => panic!("loopback fixture accept: {error}"),
                 };
-                stream
-                    .set_read_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
-                stream
-                    .set_write_timeout(Some(Duration::from_secs(3)))
-                    .unwrap();
+                stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                stream.set_write_timeout(Some(Duration::from_secs(3))).unwrap();
                 let call = read_call(&stream);
                 let id = message_ids.get(calls.len()).copied().unwrap_or(72);
                 let result = if call.method == "deleteMessage" {
@@ -79,19 +73,18 @@ impl Journal {
                 let body = json!({"ok": true, "result": result}).to_string();
                 write!(
                     stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(), body
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: \
+                     {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
                 )
                 .unwrap();
                 calls.push(call);
             }
             calls
         });
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(Duration::from_secs(3))
-            .build()
-            .unwrap();
+        let client =
+            reqwest::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build().unwrap();
         (
             Bot::with_client("123:offline", client)
                 .set_api_url(format!("http://{address}").parse().unwrap()),
@@ -141,8 +134,12 @@ async fn accepted_without_target<B: DrafterBackend<Error: std::fmt::Debug>>(
         PreviewOutcome::AcceptedWithoutId
     ));
     assert_eq!(backend.preview_message_id(), None);
-    let _ = backend.update_outcome(preview("snapshot A")).await;
-    let _ = backend.update_outcome(preview("snapshot B")).await;
+    for snapshot in ["snapshot A", "snapshot B"] {
+        assert!(matches!(
+            backend.update_outcome(preview(snapshot)).await.unwrap(),
+            PreviewOutcome::AcceptedWithoutId
+        ));
+    }
     // The response acknowledged A, not this changed snapshot. Neither
     // terminal operation may claim B was delivered or submit it again.
     let changed = final_payload("snapshot B");
@@ -202,18 +199,8 @@ async fn accepted_without_id_blocks_new_mutations_in_every_ordinary_preview_back
             _ => unreachable!(),
         }
         let calls = journal.finish();
-        let method = if index == 1 {
-            "sendRichMessage"
-        } else {
-            "sendMessage"
-        };
-        assert_eq!(
-            calls
-                .iter()
-                .map(|call| call.method.as_str())
-                .collect::<Vec<_>>(),
-            [method]
-        );
+        let method = if index == 1 { "sendRichMessage" } else { "sendMessage" };
+        assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), [method]);
     }
 }
 
@@ -233,10 +220,7 @@ async fn addressable<B: DrafterBackend<Error: std::fmt::Debug, Output = Message>
         PreviewOutcome::Acknowledged
     ));
     assert!(matches!(
-        backend
-            .finish_outcome(&final_payload("snapshot C"))
-            .await
-            .unwrap(),
+        backend.finish_outcome(&final_payload("snapshot C")).await.unwrap(),
         DrafterTerminalOutcome::Acknowledged(_)
     ));
 }
@@ -265,13 +249,7 @@ async fn nonzero_preview_id_keeps_edit_and_status_finish_routes_distinct() {
             _ => unreachable!(),
         };
         let calls = journal.finish();
-        assert_eq!(
-            calls
-                .iter()
-                .map(|call| call.method.as_str())
-                .collect::<Vec<_>>(),
-            expected
-        );
+        assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), expected);
         assert!(calls[1].targets(17), "{index}");
         if index < 2 {
             assert!(calls[2].targets(17), "{index}");
@@ -299,10 +277,7 @@ async fn flush_distinguishes_accepted_revision_from_a_subsequent_unsent_revision
         Err(DraftFlushError::AcceptedWithoutId { accepted_revision }) if accepted_revision == accepted
     ));
     assert_ne!(sink.push(text("snapshot B")).unwrap(), accepted);
-    assert!(matches!(
-        drafter.flush().await,
-        Err(DraftFlushError::PreviewDisabled)
-    ));
+    assert!(matches!(drafter.flush().await, Err(DraftFlushError::PreviewDisabled)));
     assert!(matches!(
         drafter.commit_segment(text("snapshot B")).await,
         Err(DraftCommitError::AcceptedWithoutId { .. })
@@ -312,15 +287,22 @@ async fn flush_distinguishes_accepted_revision_from_a_subsequent_unsent_revision
         Err(DraftFinishError::AcceptedWithoutId { .. })
     ));
     let calls = journal.finish();
-    assert_eq!(
-        calls
-            .iter()
-            .map(|call| call.method.as_str())
-            .collect::<Vec<_>>(),
-        ["sendMessage"]
-    );
+    assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["sendMessage"]);
     let json: Value = serde_json::from_slice(&calls[0].body).unwrap();
     assert_eq!(json["text"], "snapshot A");
+}
+
+#[tokio::test]
+async fn first_terminal_send_can_be_acknowledged_without_an_addressable_message() {
+    let (bot, journal) = Journal::launch(&[0]);
+    let mut backend = EditInPlaceBackend::new(bot, ChatId(1));
+    let outcome = backend.finish_outcome(&text("first and only final")).await.unwrap();
+    let DrafterTerminalOutcome::Acknowledged(message) = outcome else {
+        panic!("this operation itself sent the terminal request");
+    };
+    assert_eq!(message.id, MessageId(0));
+    let calls = journal.finish();
+    assert_eq!(calls.iter().map(|call| call.method.as_str()).collect::<Vec<_>>(), ["sendMessage"]);
 }
 
 struct LegacyBackend;
@@ -360,17 +342,11 @@ impl DrafterBackend for LegacyBackend {
 
 #[tokio::test]
 async fn legacy_backend_without_preview_id_keeps_its_declared_acknowledgement() {
-    let (mut drafter, sink) = Drafter::snapshots(
-        LegacyBackend,
-        InProcessRateLimiter::default(),
-        DraftConfig::default(),
-    )
-    .unwrap();
+    let (mut drafter, sink) =
+        Drafter::snapshots(LegacyBackend, InProcessRateLimiter::default(), DraftConfig::default())
+            .unwrap();
     let revision = sink.push(text("snapshot A")).unwrap();
     assert_eq!(drafter.flush().await.unwrap(), revision);
-    assert_eq!(
-        drafter.commit_segment(text("segment")).await.unwrap(),
-        "segment"
-    );
+    assert_eq!(drafter.commit_segment(text("segment")).await.unwrap(), "segment");
     assert_eq!(drafter.finish(text("final")).await.unwrap(), "final");
 }

@@ -585,6 +585,10 @@ where
     ///
     /// This method adds the same dependencies as [`Dispatcher::dispatch`].
     ///
+    /// On plain wasm32, run this future inside a Tokio
+    /// [`LocalSet`](tokio::task::LocalSet) because the dptree graph is local.
+    /// This does not provide a production HTTP transport for plain WASM.
+    ///
     /// With the `workers` feature on Emscripten, run this future on a
     /// Tokio `LocalRuntime` or inside a Tokio
     /// [`LocalSet`](tokio::task::LocalSet). Own the Dispatcher in the request
@@ -1190,6 +1194,7 @@ impl Deref for WorkerHandle {
     }
 }
 
+#[cfg(any(not(target_arch = "wasm32"), target_os = "emscripten"))]
 fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> WorkerHandle {
     #[cfg(all(target_os = "emscripten", feature = "workers"))]
     {
@@ -1199,6 +1204,13 @@ fn spawn_task(future: impl Future<Output = ()> + Send + 'static) -> WorkerHandle
     {
         tokio::spawn(future)
     }
+}
+
+// Match dptree's local handler graph on wasm32 outside Emscripten. Both
+// keyed and unkeyed queues keep their existing concurrent scheduling.
+#[cfg(all(target_arch = "wasm32", not(target_os = "emscripten")))]
+fn spawn_task(future: impl Future<Output = ()> + 'static) -> WorkerHandle {
+    tokio::task::spawn_local(future)
 }
 
 fn spawn_worker<Err>(

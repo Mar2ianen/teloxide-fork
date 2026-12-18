@@ -970,3 +970,23 @@ pub fn model_command_route_step(
         CommandRoute::LegacyError(err) => (4, Some(err)),
     }
 }
+
+#[path = "outbox_heartbeat_policy.rs"]
+mod outbox_heartbeat_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas", "Spec.OutboxHeartbeat"])]
+    pub mod outbox_heartbeat_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    def admit (candidate : Option U64) (roundingFits : Bool) : Option U64 :=
+      Teloxide.OutboxHeartbeat.admit candidate roundingFits
+    "#
+}
+
+/// The u64 is an opaque identifier for the exact deadline, not a clock model.
+#[lean_rust::model(refines = outbox_heartbeat_spec::admit)]
+pub fn model_outbox_heartbeat(candidate: Option<u64>, rounding_fits: bool) -> Option<u64> {
+    outbox_heartbeat_policy::admit_timer_deadline(candidate, rounding_fits)
+}

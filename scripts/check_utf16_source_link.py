@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "outbox_heartbeat_policy.rs": (
+        "../../../crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs",
+        "crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs",
+    ),
     "command_route_policy.rs": (
         "../../../crates/teloxide-macros/src/command_route_policy.rs",
         "crates/teloxide-macros/src/command_route_policy.rs",

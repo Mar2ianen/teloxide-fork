@@ -6,8 +6,8 @@ use serde::Deserialize;
 use teloxide::{
     net::Download as _,
     payloads::SendPhotoSetters as _,
-    requests::Requester as _,
-    types::{ChatId, InputFile},
+    requests::{Request as _, Requester as _},
+    types::{ChatId, InputFile, InputMediaGroupItem, InputMediaPhoto},
 };
 use tokio::io::BufWriter;
 use worker::{Error, Response, Result};
@@ -98,6 +98,27 @@ pub async fn exercise() -> Result<Response> {
         return Response::error("Prefixed Fetch multipart method returned the wrong message", 500);
     }
     receipts.push("prefix-multipart".to_owned());
+
+    // Initialize a standalone attachment name before cloning. The two
+    // occurrences share bytes but carry separate filenames, so they must
+    // end up with separate form references. A third file varies the bytes.
+    let first = InputFile::memory(&b"shared-photo-data"[..]).file_name("fixture-first.jpg");
+    serde_json::to_value(&first).map_err(|error| Error::RustError(error.to_string()))?;
+    let second = first.clone().file_name("fixture-second.jpg");
+    let other = InputFile::memory(&b"other-photo-data"[..]).file_name("fixture-other.jpg");
+    let request = bot.send_media_group(
+        ChatId(42),
+        [first, second, other].map(|file| InputMediaGroupItem::from(InputMediaPhoto::new(file))),
+    );
+    let borrowed = request.send_ref().await.map_err(|error| Error::RustError(error.to_string()))?;
+    let owned = request.send().await.map_err(|error| Error::RustError(error.to_string()))?;
+    for messages in [borrowed, owned] {
+        let ids = messages.into_iter().map(|message| message.id.0).collect::<Vec<_>>();
+        if ids != [74, 75, 76] {
+            return Response::error("Prefixed Fetch media group returned the wrong fixtures", 500);
+        }
+        receipts.push("prefix-multipart-occurrences".to_owned());
+    }
 
     let mut download = BufWriter::new(Vec::new());
     bot.download_file("writer/my photo.jpg", &mut download)

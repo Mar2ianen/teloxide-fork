@@ -47,8 +47,11 @@ pub struct SqliteKvStorage {
 }
 
 impl SqliteKvStorage {
-    /// Opens or creates a database at a filesystem path (same path policy
-    /// as [`crate::SqliteStorage::open`], including `":memory:"`).
+    /// Opens or creates a database at a filesystem path, not a connection URL.
+    ///
+    /// The special path `":memory:"` opens a separate in-memory database.
+    /// All other paths are literal filenames: `file:` does not enable URI
+    /// mode, and percent escapes are not decoded.
     pub async fn open(path: &str) -> Result<Arc<Self>, StorageError> {
         let options = match classify_sqlite_path(path.as_bytes()) {
             SqlitePathKind::Memory => {

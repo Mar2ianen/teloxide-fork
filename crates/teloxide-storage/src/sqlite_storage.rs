@@ -44,9 +44,8 @@ impl<S> SqliteStorage<S> {
     /// Opens or creates a database at a filesystem path, not a connection URL.
     ///
     /// The special path `":memory:"` opens a separate in-memory database.
-    /// Use the actual filename, not its percent-encoded form. URI parameters
-    /// are no longer interpreted: for example, `state%20backup.sqlite` names
-    /// a different file from `state backup.sqlite`.
+    /// All other paths are literal filenames: `file:` does not enable URI
+    /// mode, and `state%20backup.sqlite` differs from `state backup.sqlite`.
     pub async fn open(
         path: &str,
         serializer: S,
@@ -57,7 +56,7 @@ impl<S> SqliteStorage<S> {
                 "sqlite::memory:?mode=rwc".parse()?
             }
             SqlitePathKind::FilePrefix => {
-                // SQLite itself treats this prefix as URI syntax.
+                // Keep a literal `file:` prefix out of SQLite's URI position.
                 SqliteConnectOptions::new()
                     .create_if_missing(true)
                     .filename(Path::new(".").join(path))

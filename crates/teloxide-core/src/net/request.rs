@@ -448,6 +448,54 @@ mod tests {
     }
 
     #[test]
+    fn depth_rejected_update_is_quarantined_without_affecting_adjacent_offsets() {
+        use std::num::NonZeroUsize;
+
+        use crate::types::with_message_test_depth_limit;
+        use serde_json::json;
+
+        let plain = || {
+            json!({
+                "message_id": 1,
+                "date": 1,
+                "chat": {"id": 1, "type": "private"},
+                "text": "ok",
+            })
+        };
+        let mut middle = plain();
+        middle["reply_to_message"] = plain();
+
+        let wire = json!({
+            "ok": true,
+            "result": [
+                {"update_id":10,"message":plain()},
+                {"update_id":11,"message":middle},
+                {"update_id":12,"message":plain()},
+            ],
+        });
+        with_message_test_depth_limit(NonZeroUsize::new(1).unwrap(), || {
+            let records = deserialize_response::<Vec<Update>>(wire.to_string()).unwrap();
+            assert_eq!(
+                records.iter().map(|update| update.id.as_offset()).collect::<Vec<_>>(),
+                [11, 12, 13]
+            );
+            assert!(matches!(&records[0].kind, UpdateKind::Message(_)));
+            assert!(matches!(&records[2].kind, UpdateKind::Message(_)));
+            let UpdateKind::Malformed(quarantined) = &records[1].kind else {
+                panic!("typed depth error must follow existing transport quarantine");
+            };
+            assert_eq!(
+                serde_json::from_str::<serde_json::Value>(quarantined.raw()).unwrap(),
+                wire["result"][1]
+            );
+            let stored = StoredUpdate::try_from_update(records[1].clone()).unwrap();
+            let encoded = serde_json::to_string(&stored).unwrap();
+            let replay = serde_json::from_str::<StoredUpdate>(&encoded).unwrap().into_update();
+            assert_eq!(replay, records[1]);
+        });
+    }
+
+    #[test]
     fn duplicate_key_in_one_update_does_not_invalidate_its_batch() {
         let json = r#"{
             "ok":true,

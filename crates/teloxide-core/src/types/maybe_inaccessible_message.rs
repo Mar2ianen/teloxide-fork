@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-use super::inaccessible_message_policy;
 use crate::types::{Chat, InaccessibleMessage, Message, MessageId};
 
 /// This object describes a message that can be inaccessible to the bot. It can
@@ -45,16 +44,7 @@ impl<'de> Deserialize<'de> for MaybeInaccessibleMessage {
     where
         D: serde::Deserializer<'de>,
     {
-        let message: Message = Message::deserialize(deserializer)?;
-
-        // Thank you, TBA 7.0 authors!
-        if inaccessible_message_policy::is_inaccessible(message.date.timestamp()) {
-            return Ok(MaybeInaccessibleMessage::Inaccessible(InaccessibleMessage {
-                chat: message.chat,
-                message_id: message.id,
-            }));
-        }
-        Ok(MaybeInaccessibleMessage::Regular(Box::new(message)))
+        super::message::wire::deserialize_maybe(deserializer)
     }
 }
 

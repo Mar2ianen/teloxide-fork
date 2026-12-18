@@ -338,6 +338,8 @@ mod maybe_anonymous_user;
 mod maybe_inaccessible_message;
 mod menu_button;
 mod message;
+#[cfg(test)]
+pub(crate) use message::wire::with_test_limit as with_message_test_depth_limit;
 mod message_auto_delete_timer_changed;
 mod message_entity;
 mod message_generation_stopped;

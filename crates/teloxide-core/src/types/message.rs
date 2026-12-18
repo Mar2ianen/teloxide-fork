@@ -13,6 +13,7 @@ use serde_json::{Map, Value};
 use url::Url;
 
 mod nesting;
+pub(in crate::types) mod wire;
 pub use nesting::{MessageDepthError, RejectedMessageValue};
 
 use crate::types::{
@@ -39,7 +40,7 @@ use crate::types::{
 ///
 /// [The official docs](https://core.telegram.org/bots/api#message).
 #[serde_with::skip_serializing_none]
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct Message {
     /// Unique message identifier inside this chat.
@@ -105,6 +106,12 @@ pub struct Message {
 
     #[serde(flatten)]
     kind: MessageKind,
+}
+
+impl<'de> Deserialize<'de> for Message {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        wire::deserialize(deserializer)
+    }
 }
 
 /// Owned fields used to construct or edit a Message without exposing its
@@ -454,6 +461,10 @@ impl MessageKind {
         D: Deserializer<'de>,
     {
         let UniqueJsonValue(value) = UniqueJsonValue::deserialize(deserializer)?;
+        Self::decode_wire_value(value)
+    }
+
+    fn decode_wire_value<E: de::Error>(value: Value) -> Result<Self, E> {
         let selected = classify_message_content(&value).map_err(de::Error::custom)?;
         let selected_field = selected.and_then(message_discriminator_field);
 

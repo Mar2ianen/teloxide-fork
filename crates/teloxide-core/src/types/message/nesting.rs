@@ -12,6 +12,10 @@ pub struct MessageDepthError {
 }
 
 impl MessageDepthError {
+    pub(super) const fn new(limit: NonZeroUsize) -> Self {
+        Self { limit }
+    }
+
     /// Maximum number of typed messages allowed along one path, including the
     /// root.
     #[must_use]
@@ -86,7 +90,7 @@ pub(super) fn check_kind(
         kind = child.kind();
     }
     if typed_child(kind).is_some() {
-        Err(MessageDepthError { limit })
+        Err(MessageDepthError::new(limit))
     } else {
         Ok(())
     }

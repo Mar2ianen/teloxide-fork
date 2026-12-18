@@ -6,7 +6,10 @@ use serde::{
 };
 use serde_json::{value::RawValue, Value};
 
-use super::update_policy::{self, StoredUpdateAction, StoredUpdateWireKind, UpdateIdState};
+use super::{
+    message::wire::{capture_depth_error, depth_as_serde_error, DecodeFailure},
+    update_policy::{self, StoredUpdateAction, StoredUpdateWireKind, UpdateIdState},
+};
 use crate::types::{
     BotSubscriptionUpdated, BusinessConnection, BusinessMessagesDeleted, CallbackQuery, Chat,
     ChatBoostRemoved, ChatBoostUpdated, ChatJoinRequest, ChatMemberUpdated, ChosenInlineResult,
@@ -75,7 +78,10 @@ impl<'de> Deserialize<'de> for Update {
 
                 let id = update_policy::update_id_value(id_state)
                     .ok_or_else(|| A::Error::custom("an update is missing update_id"))?;
-                Ok(Update { id: UpdateId(id), kind: decode_update_kind(fields) })
+                Ok(Update {
+                    id: UpdateId(id),
+                    kind: decode_update_kind(fields).map_err(depth_as_serde_error)?,
+                })
             }
         }
 
@@ -828,14 +834,16 @@ impl<'de> Deserialize<'de> for UpdateKind {
             let Value::Object(raw) = value else {
                 return Err(D::Error::custom("an update kind must be a JSON object"));
             };
-            Ok(decode_update_kind(raw))
+            decode_update_kind(raw).map_err(depth_as_serde_error)
         })
     }
 }
 
-fn decode_update_kind(raw: serde_json::Map<String, Value>) -> UpdateKind {
+fn decode_update_kind(
+    raw: serde_json::Map<String, Value>,
+) -> Result<UpdateKind, crate::types::MessageDepthError> {
     if raw.keys().filter(|key| is_update_kind_key(key)).count() != 1 {
-        return UpdateKind::Error(Value::Object(raw));
+        return Ok(UpdateKind::Error(Value::Object(raw)));
     }
 
     let (key, value) = raw
@@ -845,9 +853,10 @@ fn decode_update_kind(raw: serde_json::Map<String, Value>) -> UpdateKind {
 
     macro_rules! decode {
         ($ty:ty, $variant:path) => {
-            match <$ty>::deserialize(value) {
-                Ok(value) => $variant(value),
-                Err(_) => UpdateKind::Error(Value::Object(raw)),
+            match capture_depth_error(|| <$ty>::deserialize(value)) {
+                Ok(value) => Ok($variant(value)),
+                Err(DecodeFailure::Other(_)) => Ok(UpdateKind::Error(Value::Object(raw))),
+                Err(DecodeFailure::Depth(error)) => Err(error),
             }
         };
     }
@@ -888,7 +897,7 @@ fn decode_update_kind(raw: serde_json::Map<String, Value>) -> UpdateKind {
         "stopped_message_generation" => {
             decode!(MessageGenerationStopped, UpdateKind::StoppedMessageGeneration)
         }
-        _ => UpdateKind::Error(Value::Object(raw)),
+        _ => Ok(UpdateKind::Error(Value::Object(raw))),
     }
 }
 

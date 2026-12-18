@@ -111,6 +111,7 @@ fn status_line(status: u16) -> &'static str {
     match status {
         200 => "200 OK",
         400 => "400 Bad Request",
+        401 => "401 Unauthorized",
         403 => "403 Forbidden",
         429 => "429 Too Many Requests",
         500 => "500 Internal Server Error",
@@ -295,6 +296,40 @@ fn classify<T: std::fmt::Debug>(result: &Result<T, RequestError>) -> Class {
         Err(RequestError::Network(_)) => Class::Network,
         Err(other) => panic!("unexpected error class: {other:?} ({other})"),
     }
+}
+
+#[tokio::test]
+async fn send_message_decodes_both_cant_initiate_conversation_spellings() {
+    let (url, seen) = start(vec![
+        Spec::new(
+            401,
+            r#"{"ok":false,"error_code":401,"description":"Unauthorized: bot can't initiate conversation with a user"}"#,
+        ),
+        Spec::new(
+            403,
+            r#"{"ok":false,"error_code":403,"description":"Forbidden: bot can't initiate conversation with a user"}"#,
+        ),
+        Spec::new(
+            403,
+            r#"{"ok":false,"error_code":403,"description":"Forbidden: insufficient chat permissions"}"#,
+        ),
+    ]);
+    let bot = bot(&url);
+    for _ in 0..2 {
+        let Err(RequestError::Api(error)) = bot.send_message("Fixture").chat_id(ChatId(7)).await
+        else {
+            panic!("expected a typed Bot API error");
+        };
+        assert!(matches!(error, ApiError::CantInitiateConversation), "{error:?}");
+        assert_eq!(error.to_string(), "Unauthorized: bot can't initiate conversation with a user");
+    }
+    let Err(RequestError::Api(ApiError::Unknown(description))) =
+        bot.send_message("Fixture").chat_id(ChatId(7)).await
+    else {
+        panic!("unrelated Forbidden error must remain unknown");
+    };
+    assert_eq!(description, "Forbidden: insufficient chat permissions");
+    assert_request_paths(&seen, &["/bot123:test/SendMessage"; 3]);
 }
 
 #[tokio::test]

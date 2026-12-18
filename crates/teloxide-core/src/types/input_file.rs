@@ -777,6 +777,93 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reader_body_distinguishes_eof_from_io_failure() {
+        use http_body_util::BodyExt as _;
+
+        struct Reader {
+            chunks: std::collections::VecDeque<&'static [u8]>,
+            fail: bool,
+        }
+
+        impl AsyncRead for Reader {
+            fn poll_read(
+                mut self: Pin<&mut Self>,
+                _: &mut task::Context<'_>,
+                buf: &mut ReadBuf<'_>,
+            ) -> Poll<io::Result<()>> {
+                if let Some(chunk) = self.chunks.pop_front() {
+                    buf.put_slice(chunk);
+                    Poll::Ready(Ok(()))
+                } else if std::mem::take(&mut self.fail) {
+                    Poll::Ready(Err(io::Error::other("fixture read failure")))
+                } else {
+                    Poll::Ready(Ok(()))
+                }
+            }
+        }
+
+        for (chunks, fail, expected) in [
+            (
+                vec![b"sample-".as_slice(), b"payload".as_slice()],
+                false,
+                b"sample-payload".as_slice(),
+            ),
+            (vec![], true, b"".as_slice()),
+            (vec![b"sample-".as_slice()], true, b"sample-".as_slice()),
+        ] {
+            let part = InputFile::read(Reader { chunks: chunks.into(), fail })
+                .file_name("sample.bin")
+                .into_part()
+                .await
+                .unwrap()
+                .unwrap();
+            let form = reqwest::multipart::Form::new().part("document", part);
+            // Build and consume the multipart body in-process; never send it.
+            let mut request = reqwest::Client::new()
+                .post("http://localhost.invalid")
+                .multipart(form)
+                .build()
+                .unwrap();
+            let mut body = request.body_mut().take().unwrap();
+            let mut bytes = Vec::new();
+            let result = loop {
+                match body.frame().await {
+                    Some(Ok(frame)) => {
+                        if let Ok(data) = frame.into_data() {
+                            bytes.extend_from_slice(&data);
+                        }
+                    }
+                    Some(Err(error)) => break Err(error),
+                    None => break Ok(()),
+                }
+            };
+            if fail {
+                let error = result.unwrap_err();
+                let mut source: Option<&(dyn std::error::Error + 'static)> = Some(&error);
+                let read_error = loop {
+                    let error = source.expect("stream read error must remain in the source chain");
+                    if let Some(io) = error.downcast_ref::<io::Error>() {
+                        break io;
+                    }
+                    source = error.source();
+                };
+                assert_eq!(read_error.kind(), io::ErrorKind::Other);
+                assert_eq!(read_error.to_string(), "fixture read failure");
+            } else {
+                result.unwrap();
+            }
+            if expected.is_empty() {
+                assert!(!bytes.windows(7).any(|window| window == b"sample-"));
+            } else {
+                assert_eq!(
+                    bytes.windows(expected.len()).filter(|window| *window == expected).count(),
+                    1
+                );
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn shared_reader_publishes_one_io_error() {
         struct BrokenReader;
         impl AsyncRead for BrokenReader {

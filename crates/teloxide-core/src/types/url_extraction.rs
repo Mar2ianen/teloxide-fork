@@ -404,6 +404,56 @@ mod tests {
     use super::*;
     use crate::types::RichMessage;
     #[test]
+    fn native_url_extractors_keep_schemeless_urls_with_scheme_bearing_queries() {
+        use serde_json::json;
+
+        let value = "t.me/share/url?url=https://example.org/a";
+        let entity = json!({"type": "url", "offset": 0, "length": value.encode_utf16().count()});
+        let expected_native = |found: &[Found]| {
+            assert_eq!(found.len(), 1);
+            assert_eq!(found[0].value, value);
+            assert_eq!(found[0].source, Source::TelegramEntity);
+            assert_eq!(found[0].kind, Kind::Url);
+        };
+
+        let typed = serde_json::from_value(entity.clone()).unwrap();
+        expected_native(&extract_text_entities(value, &[typed]));
+        for fields in [
+            json!({"text": value, "entities": [entity.clone()]}),
+            json!({
+                "photo": [{"file_id":"id","file_unique_id":"unique","width":1,"height":1}],
+                "caption": value, "caption_entities": [entity]
+            }),
+        ] {
+            let mut wire = json!({
+                "message_id": 1, "date": 123,
+                "chat": {"id": 10, "type": "private", "first_name": "Chat"}
+            });
+            wire.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
+            let message: Message = serde_json::from_value(wire).unwrap();
+            expected_native(&extract_from_message(&message));
+        }
+
+        let rich: Message = serde_json::from_value(json!({
+            "message_id": 1, "date": 123,
+            "chat": {"id": 10, "type": "private", "first_name": "Chat"},
+            "rich_message": {"blocks": [
+                {"type":"paragraph","text":{"type":"url","url":value,"text":"link"}},
+                {"type":"buttons","buttons":[{"text":"button","url":value}]}
+            ]}
+        }))
+        .unwrap();
+        let found = extract_from_message(&rich);
+        assert_eq!(found.len(), 2);
+        for (url, label) in found.iter().zip(["link", "button"]) {
+            assert_eq!(url.value, value);
+            assert_eq!(url.kind, Kind::Url);
+            assert_eq!(url.source, Source::RichMessage);
+            assert_eq!(url.label.as_deref(), Some(label));
+        }
+    }
+
+    #[test]
     fn rich_hidden_target_and_text_mention() {
         let rich: RichMessage = serde_json::from_value(serde_json::json!({"blocks":[
             {"type":"paragraph","text":["Смотри ",{"type":"url","url":"https://example.org/hidden","text":"нажми"}]},

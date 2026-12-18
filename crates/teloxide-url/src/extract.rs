@@ -99,7 +99,8 @@ pub fn parse_url(raw: &str) -> Option<Url> {
     // follows the colon.
     let colon = raw.find(':');
     let slash = raw.find(['/', '?', '#']).unwrap_or(usize::MAX);
-    if let Some(colon) = colon.filter(|c| *c < slash && *c > 0) {
+    let leading_colon = colon.filter(|c| *c < slash && *c > 0);
+    if let Some(colon) = leading_colon {
         let prefix = &raw[..colon];
         let rest = &raw[colon + 1..];
         let scheme_shaped = prefix.as_bytes()[0].is_ascii_alphabetic()
@@ -112,8 +113,9 @@ pub fn parse_url(raw: &str) -> Option<Url> {
             return None;
         }
     }
-    let absolute =
-        raw.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("tg:")) || raw.contains("://");
+    // Delimiters in the path, query, or fragment do not supply a scheme.
+    let absolute = raw.get(..3).is_some_and(|s| s.eq_ignore_ascii_case("tg:"))
+        || leading_colon.is_some_and(|colon| raw[colon + 1..].starts_with("//"));
     let parsed = if absolute {
         Url::parse(raw).ok()?
     } else {
@@ -825,6 +827,43 @@ mod tests {
             parse_url("https://t.me@evil.example/").unwrap().host_str(),
             Some("evil.example")
         );
+    }
+
+    #[test]
+    fn embedded_scheme_tokens_do_not_supply_a_schemeless_urls_scheme() {
+        for (raw, expected) in [
+            ("example.org/docs/https://guide", "https://example.org/docs/https://guide"),
+            (
+                "example.org/callback?next=https://example.org",
+                "https://example.org/callback?next=https://example.org",
+            ),
+            (
+                "example.org:8080/a?next=http://example.org",
+                "https://example.org:8080/a?next=http://example.org",
+            ),
+            (
+                "example.org/help#see=https://example.org",
+                "https://example.org/help#see=https://example.org",
+            ),
+            (
+                "HTTP://EXAMPLE.ORG/?next=https://example.org",
+                "http://example.org/?next=https://example.org",
+            ),
+            ("TG:resolve?domain=alice", "tg:resolve?domain=alice"),
+            ("tg://resolve?domain=alice", "tg://resolve?domain=alice"),
+        ] {
+            assert_eq!(parse_url(raw).as_ref().map(Url::as_str), Some(expected), "{raw}");
+            let normalized = expected.split('#').next().unwrap();
+            assert_eq!(normalize_url(raw).as_ref().map(Url::as_str), Some(normalized), "{raw}");
+            assert_eq!(normalize_url(normalized).as_ref().map(Url::as_str), Some(normalized));
+        }
+
+        for unsupported in
+            ["ftp://example.org/path", "other://example.org", "mailto:hello@example.org"]
+        {
+            assert!(parse_url(unsupported).is_none(), "{unsupported}");
+            assert!(normalize_url(unsupported).is_none(), "{unsupported}");
+        }
     }
 
     #[test]

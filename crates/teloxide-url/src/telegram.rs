@@ -1099,6 +1099,30 @@ mod tests {
     }
 
     #[test]
+    fn schemeless_telegram_share_preserves_embedded_target_scheme() {
+        let target = "https://example.org/a";
+        let expected = TelegramLink::Share { url: Some(target.to_owned()) };
+        let canonical = share_url(target).unwrap().to_string();
+
+        for raw in [
+            "t.me/share/url?url=https://example.org/a",
+            "telegram.me/share?url=https://example.org/a",
+            "t.me/msg/url?url=https://example.org/a",
+            "t.me:443/share/url?url=https://example.org/a#note",
+            "https://t.me/share/url?url=https://example.org/a",
+            "tg://msg_url?url=https://example.org/a",
+        ] {
+            assert_eq!(parse_telegram_link(raw).as_ref(), Some(&expected), "{raw}");
+            assert_eq!(normalize_telegram_url(raw).as_deref(), Some(canonical.as_str()), "{raw}");
+        }
+
+        let config = TelegramLinkConfig::new(["links.example"]);
+        let raw = "links.example/share/url?url=https://example.org/a";
+        assert_eq!(parse_telegram_link_with_config(raw, &config), Some(expected));
+        assert_eq!(parse_telegram_link(raw), None);
+    }
+
+    #[test]
     fn bot_deep_link_and_share() {
         assert_eq!(
             parse_telegram_link("t.me/some_bot/app?startapp=abc"),

@@ -1237,17 +1237,17 @@ async fn common_multipart_carriers_rebind_every_typed_file_slot() {
     let primary = |field| [(field, None, "main"), ("thumbnail", None, "thumb")];
 
     check(
-        |bot| bot.send_animation(ChatId(7), file("main")).thumbnail(file("thumb")),
+        |bot| bot.send_animation(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
         &primary("animation"),
     )
     .await;
     check(
-        |bot| bot.send_audio(ChatId(7), file("main")).thumbnail(file("thumb")),
+        |bot| bot.send_audio(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
         &primary("audio"),
     )
     .await;
     check(
-        |bot| bot.send_document(ChatId(7), file("main")).thumbnail(file("thumb")),
+        |bot| bot.send_document(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
         &primary("document"),
     )
     .await;
@@ -1257,7 +1257,12 @@ async fn common_multipart_carriers_rebind_every_typed_file_slot() {
     )
     .await;
     check(
-        |bot| bot.send_video(ChatId(7), file("main")).thumbnail(file("thumb")).cover(file("cover")),
+        |bot| {
+            bot.send_video(file("main"))
+                .chat_id(ChatId(7))
+                .thumbnail(file("thumb"))
+                .cover(file("cover"))
+        },
         &[("video", None, "main"), ("thumbnail", None, "thumb"), ("cover", None, "cover")],
     )
     .await;

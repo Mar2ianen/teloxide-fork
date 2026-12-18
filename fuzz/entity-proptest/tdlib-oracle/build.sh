@@ -32,6 +32,10 @@ PIN
     check_blob bffca043c8130a554e90e17772e4229d7deb3117 td/telegram/DialogId.h
     check_blob 3aa4f4be37cee46580271746930908e5d8251722 tdutils/td/utils/utf8.cpp
     check_blob ee68af262b1efdc2db120b3a9ffafdc1d6d64d68 tdutils/td/utils/utf8.h
+    if (($# == 3)); then
+        check_blob 0efedda63d84b070a75aa76345a437245710992e td/telegram/LabeledPricePart.cpp
+        check_blob 04e4ba68dfed5d6d21a44527a77f68772d5f9078 td/telegram/LabeledPricePart.h
+    fi
 )
 CXX="$compiler" cmake -S "$src" -B "$build" -G Ninja \
     -DCMAKE_BUILD_TYPE=Release -DTD_ENABLE_LTO=OFF
@@ -55,7 +59,8 @@ if (($# == 3)); then
     cmake --build "$build" --target tdapi -j "${JOBS:-3}"
     flags+=(-DWITH_TBA_ORACLE -I"$here")
     "$compiler" "${flags[@]}" -c "$build/oracle-tba.cc" -o "$build/oracle-tba.o"
-    extra+=("$build/oracle-tba.o" "$build/libtdapi.a")
+    "$compiler" "${flags[@]}" -c "$src/td/telegram/LabeledPricePart.cpp" -o "$build/oracle-LabeledPricePart.o"
+    extra+=("$build/oracle-tba.o" "$build/oracle-LabeledPricePart.o" "$build/libtdapi.a")
 fi
 "$compiler" "${flags[@]}" -Wl,--gc-sections "$driver" "$build/oracle-MessageEntity.o" \
     "$build/oracle-LinkManager.o" "$build/oracle-FormattedDate.o" "$build/oracle-DialogId.o" \

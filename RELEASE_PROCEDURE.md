@@ -28,6 +28,23 @@ from a feature branch or directly from an untagged worktree.
    versions, Bot API version, package impact and exact tag plan. Wait for every
    required status check before merging.
 
+## Release admission before tags or publication
+
+Follow the [required release platform checks](docs/development/release.md#required-release-platform-checks).
+Check the release PR before merging, then require a fresh pass for the exact
+approved merge commit at `master`. Run the following in a clean checkout of
+that commit before creating tags or publishing:
+
+```sh
+python3 scripts/release-tier2-admission.py VERSION APPROVED_COMMIT RUN_ID
+```
+
+Use the facade package version, full commit SHA, and successful release
+platform run ID. A synthetic PR merge, smoke run or run for another commit is
+not admissible. Preserve separate semantic-reference, Formal and package
+checks. A successful verifier only satisfies the platform gate; explicit tag
+and publication authorization remain separate.
+
 ## Release candidate tags
 
 After the release pull request has merged, create immutable annotated tags on

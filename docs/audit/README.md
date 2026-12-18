@@ -43,7 +43,7 @@ release checklist. The entries below cover verified slices, not entire PRs.
     merging. Legacy dialogue fixes are separate.
     Rejecting unrepresentable lease TTLs [is intentional](https://github.com/Telorite/telorite/commit/71e87edd);
     do not replace that contract with the draft's saturation.
-  - [#895](https://github.com/Telorite/telorite/pull/895) is still in review.
+  - [#895](https://github.com/Telorite/telorite/pull/895) merged at `c496709c`.
     It clears retired scheduler reservation owners after either limit rebuild
     while preserving debits and refunds. The same batch adds iterative cloning
     over typed Message children, a private route classifier and ordinary

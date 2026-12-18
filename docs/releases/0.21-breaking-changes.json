@@ -940,7 +940,7 @@
       ],
       "affected_api": "Message recursive operations on native/WASM",
       "old_contract": "Existing Serde and recursive destruction behavior; platform-dependent capacity",
-      "new_contract": "Retain public Message types and fields; no new Telorite-wide numeric depth cap. Iterative typed Message Clone remains a pending compatible change in #895.",
+      "new_contract": "Retain public Message types and fields; no new Telorite-wide numeric depth cap. Iterative typed Message Clone landed in #895.",
       "reason": "Preserve source compatibility; ordinary fixtures do not establish a shared resource bound",
       "categories": [
         "runtime"
@@ -957,11 +957,11 @@
       },
       "integration_status": "retained",
       "verification_status": "pending",
-      "merge_commit": null,
+      "merge_commit": "c496709c780a380d55964fa0af9435c72bbd83ac",
       "evidence": {
         "compile_fail": [],
         "compile_pass": [],
-        "behavioral": [],
+        "behavioral": ["#895: native typed Message clone cases and hosted Workerd service-message fixtures"],
         "wire": [],
         "formal": []
       }

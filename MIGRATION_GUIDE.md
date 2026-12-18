@@ -14,8 +14,8 @@ An approval is not evidence that the implementation is merged or verified.
 
 No migration is required: the public `Message` types and fields are unchanged,
 and 0.21 introduces no common numeric nesting limit.
-[#895](https://github.com/Telorite/telorite/pull/895) is not yet merged. Its
-`Clone` walks typed child messages (such as replies and pinned messages)
+[#895](https://github.com/Telorite/telorite/pull/895) landed in `next`.
+`Message::clone()` walks typed child messages (such as replies and pinned messages)
 iteratively. Serde encoding and decoding, and destruction (`Drop`), still
 recurse through nested messages; existing format limits and platform behavior
 apply. Workerd is additional coverage, not a different public contract.

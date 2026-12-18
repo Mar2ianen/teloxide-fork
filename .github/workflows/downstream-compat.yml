@@ -13,7 +13,7 @@ permissions:
 jobs:
   compile:
     name: Compile ${{ matrix.project }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     env:
       # The consumer checkout is temporary. Keep only Cargo build state in the

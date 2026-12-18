@@ -43,7 +43,7 @@ jobs:
   # Depends on all action that are required for a "successful" CI run.
   ci-pass:
     name: CI succeeded
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-26.04
     if: always()
 
     needs:
@@ -59,7 +59,7 @@ jobs:
 
   fmt:
     name: fmt
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout
@@ -122,7 +122,7 @@ jobs:
   test:
     name: Test
     # Keep Redis package availability predictable across runner image rollouts.
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-26.04
     env:
       # Keep debug assertions and the test matrix; only omit linker debug symbols.
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -277,7 +277,7 @@ jobs:
           cargo +${{ matrix.toolchain }} test --locked --doc --verbose ${{ matrix.features }}
 
   check-examples:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
 
     steps:
       - name: Checkout

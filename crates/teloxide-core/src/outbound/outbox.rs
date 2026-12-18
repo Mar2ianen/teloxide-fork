@@ -237,9 +237,11 @@ pub trait OutboxStore: Send + Sync + 'static {
         limit: NonZeroUsize,
     ) -> BoxFuture<'_, Result<Vec<ClaimedOutboxRequest>, Self::Error>>;
 
-    /// Extends a still-valid lease. The owner and fencing token stay stable;
-    /// the returned lease carries the new expiry. Implementations must fence
-    /// by `worker` + `token`, not by equality of the complete lease snapshot.
+    /// Extends a still-valid lease. The owner and fencing token stay stable.
+    /// If `until` is at or before the current stored expiry, return the
+    /// current lease unchanged. An expired current lease cannot be renewed.
+    /// Implementations must fence by `worker` + `token`, not by equality of
+    /// the complete lease snapshot.
     fn renew_lease(
         &self,
         id: OutboxId,
@@ -1120,20 +1122,23 @@ impl OutboxStore for InMemoryOutboxStore {
     ) -> BoxFuture<'_, Result<OutboxLease, Self::Error>> {
         Box::pin(async move {
             let mut state = self.lock()?;
-            let old_until = {
+            let current = {
                 let record = state.records.get(&id).ok_or(InMemoryOutboxError::NotFound { id })?;
                 if !lease_is_current(&record.status, lease) {
                     return Err(InMemoryOutboxError::LeaseMismatch { id });
                 }
                 match &record.status {
-                    InMemoryStatus::Claimed(current) => current.until,
+                    InMemoryStatus::Claimed(current) => *current,
                     _ => unreachable!("current lease exists"),
                 }
             };
-            let renewed = OutboxLease { until, ..lease };
+            if until <= current.until {
+                return Ok(current);
+            }
+            let renewed = OutboxLease { until, ..current };
             state.records.get_mut(&id).expect("record exists").status =
                 InMemoryStatus::Claimed(renewed);
-            state.expiring.remove(&(old_until, id));
+            state.expiring.remove(&(current.until, id));
             state.expiring.insert((until, id));
             Ok(renewed)
         })
@@ -1970,7 +1975,12 @@ mod tests {
             if !self.fenced(lease) {
                 return Err(());
             }
-            let renewed = OutboxLease { until, ..lease };
+            let current = match self.status {
+                ModelStatus::Claimed(current) => current,
+                _ => unreachable!("fenced model lease exists"),
+            };
+            let expiry = std::cmp::max(current.until, until);
+            let renewed = OutboxLease { until: expiry, ..current };
             self.status = ModelStatus::Claimed(renewed);
             Ok(renewed)
         }
@@ -2201,6 +2211,78 @@ mod tests {
         d.complete("w1 completes", renewed).await;
         d.claim("completed job never claimable", 1, 16, lease_for).await;
         d.reschedule("reschedule after completion rejected", renewed, 20).await;
+    }
+
+    #[tokio::test]
+    async fn lease_renewal_never_shortens_current_expiry() {
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("renewal-order")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let now = SystemTime::now();
+        let at = |seconds| now + Duration::from_secs(seconds);
+        let duration = Duration::from_secs(60);
+        let limit = NonZeroUsize::new(1).unwrap();
+        let w1 = OutboxWorkerId::new(1);
+        let w2 = OutboxWorkerId::new(2);
+        let first = store.claim_due(w1, now, duration, limit).await.unwrap()[0].lease;
+        assert_eq!(first.until, at(60));
+
+        // Use the original snapshot throughout; its expiry is not a fence.
+        let mut current = first;
+        for (requested, expected) in [(60, 60), (45, 60), (90, 90), (75, 90), (90, 90)] {
+            let actual = store.renew_lease(id, first, at(requested)).await.unwrap();
+            assert_eq!(actual, OutboxLease { until: at(expected), ..first });
+            let snapshot = store.get(id).unwrap().unwrap();
+            assert_eq!(snapshot.lease, Some(actual));
+            assert_eq!((snapshot.claim_count, snapshot.attempt), (1, 0));
+            assert_indexes(&store);
+            current = actual;
+        }
+        // The second worker sees the current expiry, not a shorter request
+        // or the expiry from the original holder's stale snapshot.
+        let immediately_before = current.until - Duration::from_nanos(1);
+        assert!(store.claim_due(w2, immediately_before, duration, limit).await.unwrap().is_empty());
+        let next = store.claim_due(w2, current.until, duration, limit).await.unwrap();
+        assert_eq!(next.len(), 1);
+        assert_eq!(next[0].lease.worker, w2);
+        assert_ne!(next[0].lease.token, first.token);
+        assert_eq!((next[0].claim_count, next[0].attempt), (2, 0));
+        let before = store.get(id).unwrap();
+        assert!(matches!(
+            store.renew_lease(id, first, at(120)).await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert_eq!(store.get(id).unwrap(), before);
+        assert_indexes(&store);
+    }
+
+    #[tokio::test]
+    async fn lease_renewal_does_not_revive_expired_owner() {
+        let store = InMemoryOutboxStore::new();
+        let id = match store.enqueue(request("renewal-expired")).await.unwrap() {
+            OutboxEnqueueResult::Inserted(id) => id,
+            OutboxEnqueueResult::Existing(_) => unreachable!(),
+        };
+        let now = SystemTime::now();
+        let duration = Duration::from_secs(60);
+        let claimed = store
+            .claim_due(
+                OutboxWorkerId::new(1),
+                now - duration * 2,
+                duration,
+                NonZeroUsize::new(1).unwrap(),
+            )
+            .await
+            .unwrap();
+        let before = store.get(id).unwrap();
+        assert!(matches!(
+            store.renew_lease(id, claimed[0].lease, now + duration).await,
+            Err(InMemoryOutboxError::LeaseMismatch { .. })
+        ));
+        assert_eq!(store.get(id).unwrap(), before);
+        assert_indexes(&store);
     }
 
     #[tokio::test]

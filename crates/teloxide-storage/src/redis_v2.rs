@@ -133,6 +133,39 @@ fn lua_bytes(value: &redis::Value) -> Option<Vec<u8>> {
     }
 }
 
+fn invalid_lease_reply() -> StorageError {
+    StorageError::Backend(Box::new(std::io::Error::new(
+        std::io::ErrorKind::InvalidData,
+        "invalid lease script reply",
+    )))
+}
+
+fn lease_acquisition_fencing(reply: redis::Value) -> Result<Option<u64>, StorageError> {
+    match reply {
+        // The script returns a Lua integer only when an existing lease is held.
+        redis::Value::Int(0) => Ok(None),
+        // On success HGET returns the exact decimal string, including values
+        // that are too large to represent as a Lua number.
+        redis::Value::BulkString(bytes) => {
+            let fencing = std::str::from_utf8(&bytes)
+                .ok()
+                .and_then(|value| value.parse::<i64>().ok())
+                .filter(|value| *value > 0)
+                .ok_or_else(invalid_lease_reply)?;
+            Ok(Some(fencing as u64))
+        }
+        _ => Err(invalid_lease_reply()),
+    }
+}
+
+fn lease_mutation_applied(reply: redis::Value) -> Result<bool, StorageError> {
+    match reply {
+        redis::Value::Int(0) => Ok(false),
+        redis::Value::Int(1) => Ok(true),
+        _ => Err(invalid_lease_reply()),
+    }
+}
+
 impl RedisKvStorage {
     /// Connects to Redis at `url` (single node; cluster is not supported).
     /// The pool is created lazily by deadpool; connectivity is proven on
@@ -145,12 +178,12 @@ impl RedisKvStorage {
         Ok(Arc::new(Self { pool }))
     }
 
-    async fn eval(
+    async fn eval_raw(
         &self,
         script: &str,
         encoded_key: String,
         args: &[Vec<u8>],
-    ) -> Result<Vec<redis::Value>, StorageError> {
+    ) -> Result<redis::Value, StorageError> {
         let mut conn = self.pool.get().await.map_err(|e| StorageError::Backend(Box::new(e)))?;
         // Raw EVAL: avoids depending on the redis crate's `script` feature.
         let mut cmd = redis::cmd("EVAL");
@@ -158,10 +191,17 @@ impl RedisKvStorage {
         for arg in args {
             cmd.arg(arg);
         }
-        // Scripts return either an array (conditional ops) or a bare
-        // integer (put/remove/lease ops); normalize to a vector.
-        let raw: redis::Value = cmd.query_async(&mut conn).await.map_err(backend_err)?;
-        Ok(match raw {
+        cmd.query_async(&mut conn).await.map_err(backend_err)
+    }
+
+    async fn eval(
+        &self,
+        script: &str,
+        encoded_key: String,
+        args: &[Vec<u8>],
+    ) -> Result<Vec<redis::Value>, StorageError> {
+        // Keep the existing normalization for KV scripts.
+        Ok(match self.eval_raw(script, encoded_key, args).await? {
             redis::Value::Array(items) => items,
             other => vec![other],
         })
@@ -358,16 +398,14 @@ impl LeaseStorage for RedisKvStorage {
                 .checked_add(ttl)
                 .ok_or(StorageError::Unsupported("lease ttl out of representable range"))?;
             let outcome = this
-                .eval(
+                .eval_raw(
                     LUA_ACQUIRE,
                     encode("l", &key),
                     &[now.to_string().into_bytes(), deadline.to_string().into_bytes()],
                 )
                 .await?;
-            let fencing = lua_int(&outcome[0]).unwrap_or(0);
-            let lease = (fencing > 0)
-                .then(|| Lease::from_parts(key.clone(), fencing as u64, local_deadline));
-            Ok(lease)
+            Ok(lease_acquisition_fencing(outcome)?
+                .map(|fencing| Lease::from_parts(key, fencing, local_deadline)))
         })
     }
 
@@ -380,7 +418,7 @@ impl LeaseStorage for RedisKvStorage {
         let this = self.clone_handle();
         Box::pin(async move {
             let outcome = this
-                .eval(
+                .eval_raw(
                     LUA_RENEW,
                     encode("l", lease.key()),
                     &[
@@ -390,7 +428,7 @@ impl LeaseStorage for RedisKvStorage {
                     ],
                 )
                 .await?;
-            Ok(lua_int(&outcome[0]) == Some(1))
+            lease_mutation_applied(outcome)
         })
     }
 
@@ -399,13 +437,13 @@ impl LeaseStorage for RedisKvStorage {
         let this = self.clone_handle();
         Box::pin(async move {
             let outcome = this
-                .eval(
+                .eval_raw(
                     LUA_RELEASE,
                     encode("l", lease.key()),
                     &[lease.fencing_token().to_string().into_bytes()],
                 )
                 .await?;
-            Ok(lua_int(&outcome[0]) == Some(1))
+            lease_mutation_applied(outcome)
         })
     }
 }
@@ -432,6 +470,35 @@ mod tests {
 
     fn unique_scope(tag: &str) -> String {
         format!("v2-{tag}-{}", std::process::id())
+    }
+
+    #[test]
+    fn redis_lease_reply_classes_preserve_fencing_and_ordinary_outcomes() {
+        use redis::Value;
+
+        assert_eq!(lease_acquisition_fencing(Value::Int(0)).unwrap(), None);
+        for fencing in [1, (1_i64 << 53) + 1, i64::MAX] {
+            let reply = Value::BulkString(fencing.to_string().into_bytes());
+            assert_eq!(lease_acquisition_fencing(reply).unwrap(), Some(fencing as u64));
+        }
+        assert!(!lease_mutation_applied(Value::Int(0)).unwrap());
+        assert!(lease_mutation_applied(Value::Int(1)).unwrap());
+    }
+
+    #[test]
+    fn redis_lease_reply_classes_reject_internal_type_mismatches() {
+        use redis::Value;
+
+        let assert_backend_type_error = |error| match error {
+            StorageError::Backend(error) => {
+                let error = error.downcast_ref::<std::io::Error>().expect("local decode error");
+                assert_eq!(error.kind(), std::io::ErrorKind::InvalidData);
+            }
+            other => panic!("expected backend type error, got {other:?}"),
+        };
+        // A missing value is not a reported contention or ownership outcome.
+        assert_backend_type_error(lease_acquisition_fencing(Value::Nil).unwrap_err());
+        assert_backend_type_error(lease_mutation_applied(Value::Nil).unwrap_err());
     }
 
     #[test]

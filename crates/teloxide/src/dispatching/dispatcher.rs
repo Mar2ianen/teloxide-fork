@@ -1837,6 +1837,49 @@ mod tests {
         wait_until(|| abort.is_finished()).await;
     }
 
+    #[cfg(feature = "ctrlc_handler")]
+    #[tokio::test]
+    async fn repeated_dispatcher_drop_stops_signal_waiters_before_and_after_shutdown() {
+        for deliver_signal in [false, true, false, true, false, true] {
+            let handler = dptree::entry().endpoint(|| async { Ok::<(), Infallible>(()) });
+            let mut dispatcher = Dispatcher::builder(Bot::new("test"), handler).build();
+            let token = dispatcher.shutdown_token();
+            token.start_dispatching();
+            let listening = Arc::new(Notify::new());
+            let task_listening = Arc::clone(&listening);
+            let mut next_is_signal = deliver_signal;
+            let owned = spawn_ctrlc_handler(token.clone(), move || {
+                let signal = std::mem::take(&mut next_is_signal);
+                let listening = Arc::clone(&task_listening);
+                async move {
+                    listening.notify_one();
+                    if signal {
+                        Ok(())
+                    } else {
+                        std::future::pending().await
+                    }
+                }
+            });
+            let abort = owned.0.abort_handle();
+            dispatcher.ctrlc_task = Some(owned);
+
+            tokio::time::timeout(Duration::from_secs(2), listening.notified())
+                .await
+                .expect("owned task polls the signal source");
+            if deliver_signal {
+                wait_until(|| token.is_shutting_down()).await;
+                token.done();
+                tokio::time::timeout(Duration::from_secs(2), listening.notified())
+                    .await
+                    .expect("graceful shutdown rearms the signal listener");
+            }
+            assert!(!token.is_shutting_down());
+            assert!(!abort.is_finished());
+            drop(dispatcher);
+            wait_until(|| abort.is_finished()).await;
+        }
+    }
+
     /// A handler that records every incoming update and then panics.
     fn panicking_handler(seen_updates: Arc<Mutex<Vec<UpdateId>>>) -> UpdateHandler<Infallible> {
         dptree::entry().endpoint(dptree::di::Asyncify({

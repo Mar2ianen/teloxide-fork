@@ -2227,6 +2227,107 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn public_actor_releases_rearmed_reservation_at_fresh_expiry_for_all_window_families() {
+        let span = Duration::from_secs(5);
+        let class = OutboundClass::new(7);
+        let chat = OutboundScope::Chat(OutboundChatKey::id(1));
+
+        async fn until_pending(handle: &OutboundQueueHandle, expected: usize) {
+            // Snapshot runs on the lifecycle channel, which can be serviced
+            // ahead of acquire ingress. Poll only until the intended phase.
+            for _ in 0..32 {
+                if handle.snapshot().await.unwrap().pending == expected {
+                    return;
+                }
+                tokio::task::yield_now().await;
+            }
+            panic!("actor did not reach {expected} pending requests");
+        }
+
+        for (name, scope, limits, class_limits) in [
+            (
+                "global",
+                OutboundScope::Global,
+                settings_with(vec![window(3, span)], Vec::new()),
+                OutboundClassLimits::default(),
+            ),
+            (
+                "class/global",
+                OutboundScope::Global,
+                settings(),
+                OutboundClassLimits {
+                    global: vec![OutboundClassWindowLimit::new(class, 3, span)],
+                    chat: Vec::new(),
+                },
+            ),
+            (
+                "chat",
+                chat.clone(),
+                settings_with(Vec::new(), vec![window(3, span)]),
+                OutboundClassLimits::default(),
+            ),
+            (
+                "class/chat",
+                chat.clone(),
+                settings(),
+                OutboundClassLimits {
+                    global: Vec::new(),
+                    chat: vec![OutboundClassWindowLimit::new(class, 3, span)],
+                },
+            ),
+        ] {
+            let queue = OutboundQueue::new_spawn_with_class_limits(limits, class_limits).unwrap();
+            let handle = queue.handle();
+            let request = |weight, priority| OutboundMetadata {
+                scope: scope.clone(),
+                class,
+                priority,
+                weight: NonZeroU32::new(weight).unwrap(),
+            };
+            let start = tokio::time::Instant::now();
+            let holder = handle.acquire(request(1, OutboundPriority::NORMAL)).await.unwrap();
+            assert!(start.elapsed() < Duration::from_secs(1), "{name}: holder did not start");
+            let heavy = handle.acquire(request(3, OutboundPriority::NORMAL));
+            tokio::pin!(heavy);
+            assert!(futures::poll!(heavy.as_mut()).is_pending());
+            until_pending(&handle, 1).await;
+
+            let light = handle.acquire(request(1, OutboundPriority::HIGHEST));
+            tokio::pin!(light);
+            assert!(futures::poll!(light.as_mut()).is_pending());
+            until_pending(&handle, 2).await;
+
+            // The refund lets the heavy owner grant before the original expiry,
+            // so its new debit must now delay the parked light request.
+            tokio::time::advance(Duration::from_secs(4)).await;
+            holder.complete_and_await(OutboundCompletion::NoRequest).await;
+            let heavy_permit = tokio::time::timeout(Duration::from_millis(100), heavy)
+                .await
+                .expect("refund must release the heavy owner before the original expiry")
+                .unwrap();
+            heavy_permit.complete_and_await(OutboundCompletion::Success).await;
+
+            tokio::time::advance(Duration::from_secs(2)).await;
+            assert!(
+                futures::poll!(light.as_mut()).is_pending(),
+                "{name}: old expiry released light"
+            );
+            // Do not send any actor command now. Its own wake-up timer must
+            // release the parked request when the new debit expires.
+            let light_permit = tokio::time::timeout(Duration::from_secs(4), light)
+                .await
+                .expect("actor timer must release the parked request")
+                .unwrap();
+            assert!(
+                (Duration::from_secs(9)..Duration::from_secs(10)).contains(&start.elapsed()),
+                "{name}: light released at {:?}, expected the fresh debit's expiry",
+                start.elapsed(),
+            );
+            light_permit.complete_and_await(OutboundCompletion::Success).await;
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn dropping_a_permit_keeps_the_consumed_window_budget() {
         let queue = OutboundQueue::new_spawn(settings_with(
             vec![window(1, Duration::from_secs(60))],

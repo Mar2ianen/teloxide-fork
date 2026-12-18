@@ -39,7 +39,7 @@ pub fn extract_from_message(message: &Message) -> Vec<Found> {
         output
             .extend(extract_text_entities(caption, message.caption_entities().unwrap_or_default()));
     }
-    if let MessageKind::Common(common) = &message.kind {
+    if let MessageKind::Common(common) = message.kind() {
         if let MediaKind::RichMessage(media) = &common.media_kind {
             let mut walk = RichWalker::default();
             walk.blocks(&media.rich_message.blocks, 0);

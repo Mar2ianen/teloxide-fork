@@ -25,7 +25,7 @@ fn rich_message_response_preserves_content_and_ephemeral_identifiers() {
     assert_eq!(message.ephemeral_message_id, Some(99));
     assert_eq!(message.receiver_user.as_ref().map(|user| user.id), Some(UserId(7)));
 
-    let MessageKind::Common(common) = message.kind else {
+    let MessageKind::Common(common) = message.into_kind() else {
         panic!("expected common rich message");
     };
     let MediaKind::RichMessage(rich) = common.media_kind else {

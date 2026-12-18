@@ -78,7 +78,7 @@ fn nb01_omitted_media_mime_survives_message_and_update_decoding() {
     );
     let UpdateKind::Message(message) = update.kind else { panic!("expected message update") };
     assert!(matches!(
-        &message.kind,
+        message.kind(),
         MessageKind::Common(common)
             if matches!(&common.media_kind, MediaKind::Animation(media) if media.animation.mime_type.is_none())
     ));
@@ -87,7 +87,7 @@ fn nb01_omitted_media_mime_survives_message_and_update_decoding() {
         update_with_media("audio", r#"{"file_id":"file","file_unique_id":"unique","duration":1}"#);
     let UpdateKind::Message(message) = update.kind else { panic!("expected message update") };
     assert!(matches!(
-        &message.kind,
+        message.kind(),
         MessageKind::Common(common)
             if matches!(&common.media_kind, MediaKind::Audio(media) if media.audio.mime_type.is_none())
     ));
@@ -98,7 +98,7 @@ fn nb01_omitted_media_mime_survives_message_and_update_decoding() {
     );
     let UpdateKind::Message(message) = update.kind else { panic!("expected message update") };
     assert!(matches!(
-        &message.kind,
+        message.kind(),
         MessageKind::Common(common)
             if matches!(&common.media_kind, MediaKind::Video(media) if media.video.mime_type.is_none())
     ));
@@ -107,7 +107,7 @@ fn nb01_omitted_media_mime_survives_message_and_update_decoding() {
         update_with_media("voice", r#"{"file_id":"file","file_unique_id":"unique","duration":1}"#);
     let UpdateKind::Message(message) = update.kind else { panic!("expected message update") };
     assert!(matches!(
-        &message.kind,
+        message.kind(),
         MessageKind::Common(common)
             if matches!(&common.media_kind, MediaKind::Voice(media) if media.voice.mime_type.is_none())
     ));
@@ -261,7 +261,7 @@ fn nb03_unknown_message_content_is_preserved_without_becoming_typed_text() {
     );
     let message: Message = serde_json::from_str(&wire)
         .expect("unknown message content should have an explicit preservation state");
-    assert!(matches!(&message.kind, MessageKind::Unknown(_)));
+    assert!(matches!(message.kind(), MessageKind::Unknown(_)));
     assert_eq!(message.text(), None);
     assert_eq!(message.caption(), None);
     let debug = format!("{message:?}");
@@ -291,7 +291,7 @@ fn nb03_unknown_message_content_is_preserved_without_becoming_typed_text() {
     let update: Update = serde_json::from_str(&update_wire).unwrap();
     assert!(matches!(
         &update.kind,
-        UpdateKind::Message(message) if matches!(message.kind, MessageKind::Unknown(_))
+        UpdateKind::Message(message) if matches!(message.kind(), MessageKind::Unknown(_))
     ));
     assert_eq!(update.id.0, 123);
     let update_roundtrip: Update =
@@ -416,7 +416,7 @@ fn nb03_future_content_with_known_auxiliary_fields_stays_opaque() {
     );
     let message: Message = serde_json::from_str(&wire)
         .expect("future content must preserve known auxiliary fields opaquely");
-    assert!(matches!(message.kind, MessageKind::Unknown(_)));
+    assert!(matches!(message.kind(), MessageKind::Unknown(_)));
     assert_eq!(message.text(), None);
     assert_eq!(message.caption(), None);
     assert_eq!(message.caption_entities(), None);
@@ -658,7 +658,7 @@ fn nb03_unknown_content_keeps_known_common_metadata_typed_and_observable() {
         r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"future_content":{{"opaque":"private-content"}},"has_protected_content":true,"business_connection_id":"business-42","forward_origin":{{"type":"hidden_user","date":1699999999,"sender_user_name":"source"}},"reply_to_message":{{"message_id":6,"date":1699999998,"chat":{CHAT},"text":"private-reply"}},"is_automatic_forward":true,"is_from_offline":true}}"#
     );
     let message: Message = serde_json::from_str(&wire).unwrap();
-    assert!(matches!(message.kind, MessageKind::Unknown(_)));
+    assert!(matches!(message.kind(), MessageKind::Unknown(_)));
     assert_eq!(message.text(), None);
     assert!(message.has_protected_content());
     assert!(message.is_automatic_forward());
@@ -667,7 +667,7 @@ fn nb03_unknown_content_keeps_known_common_metadata_typed_and_observable() {
     assert_eq!(message.forward_from_sender_name(), Some("source"));
     assert_eq!(message.reply_to_message().and_then(Message::text), Some("private-reply"));
     assert!(matches!(
-        &message.kind,
+        message.kind(),
         MessageKind::Unknown(content)
             if content.common_metadata().has_protected_content
                 && content.common_metadata().reply_to_message.is_some()
@@ -716,7 +716,7 @@ proptest! {
             r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"future_payload":{{"opaque":"{opaque}","sequence":{sequence}}},"has_protected_content":{protected}}}"#
         );
         let message: Message = serde_json::from_str(&wire).unwrap();
-        prop_assert!(matches!(message.kind, MessageKind::Unknown(_)));
+        prop_assert!(matches!(message.kind(), MessageKind::Unknown(_)));
         prop_assert_eq!(message.has_protected_content(), protected);
 
         let encoded = serde_json::to_string(&message).unwrap();
@@ -755,7 +755,7 @@ proptest! {
 fn nb03_empty_shell_and_known_malformed_media_keep_distinct_states() {
     let shell = format!(r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER}}}"#);
     let message: Message = serde_json::from_str(&shell).unwrap();
-    assert!(matches!(message.kind, MessageKind::Empty {}));
+    assert!(matches!(message.kind(), MessageKind::Empty {}));
 
     let malformed =
         format!(r#"{{"message_id":7,"date":1700000000,"chat":{CHAT},"from":{USER},"video":17}}"#);
@@ -785,7 +785,7 @@ fn nb04_unknown_common_fields_are_preserved_with_known_text() {
     );
     let message: Message = serde_json::from_str(&wire).unwrap();
     assert_eq!(message.text(), Some("visible"));
-    let MessageKind::Common(common) = &message.kind else {
+    let MessageKind::Common(common) = message.kind() else {
         panic!("expected known text content");
     };
     assert_eq!(
@@ -932,7 +932,7 @@ fn nb05_expandable_quotes_and_nested_messages_roundtrip_at_the_core_boundary() {
         }
     });
     let message: Message = serde_json::from_value(message_wire).unwrap();
-    let MessageKind::Common(common) = &message.kind else {
+    let MessageKind::Common(common) = message.kind() else {
         panic!("rich message has common media kind");
     };
     assert!(matches!(&common.media_kind, MediaKind::RichMessage(_)));

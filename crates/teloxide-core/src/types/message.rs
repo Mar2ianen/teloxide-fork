@@ -1,5 +1,7 @@
 #![allow(clippy::large_enum_variant)]
 
+use std::num::NonZeroUsize;
+
 use chrono::{DateTime, Utc};
 use derive_more::derive::From;
 use serde::{
@@ -9,6 +11,9 @@ use serde::{
 };
 use serde_json::{Map, Value};
 use url::Url;
+
+mod nesting;
+pub use nesting::{MessageDepthError, RejectedMessageValue};
 
 use crate::types::{
     message_policy::{self, CONFLICTING_DISCRIMINATORS, NO_DISCRIMINATOR},
@@ -99,7 +104,148 @@ pub struct Message {
     pub ephemeral_message_id: Option<i32>,
 
     #[serde(flatten)]
+    kind: MessageKind,
+}
+
+/// Owned fields used to construct or edit a Message without exposing its
+/// live recursive content for unchecked mutation.
+///
+/// Use [`Message::into_parts`] to keep unrelated fields when replacing a
+/// message's content, or construct the parts directly.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MessageParts {
+    pub id: MessageId,
+    pub thread_id: Option<ThreadId>,
+    pub direct_messages_topic: Option<DirectMessagesTopic>,
+    pub from: Option<User>,
+    pub sender_chat: Option<Chat>,
+    pub sender_tag: Option<String>,
+    pub date: DateTime<Utc>,
+    pub chat: Chat,
+    pub is_topic_message: bool,
+    pub suggested_post_info: Option<SuggestedPostInfo>,
+    pub is_paid_post: bool,
+    pub via_bot: Option<User>,
+    pub sender_business_bot: Option<User>,
+    pub receiver_user: Option<User>,
+    pub ephemeral_message_id: Option<i32>,
     pub kind: MessageKind,
+}
+
+impl Message {
+    /// Borrow the typed content of this message.
+    #[must_use]
+    pub const fn kind(&self) -> &MessageKind {
+        &self.kind
+    }
+
+    /// Take ownership of the typed content.
+    #[must_use]
+    pub fn into_kind(self) -> MessageKind {
+        self.kind
+    }
+
+    /// Take ownership of every field, including the typed content.
+    #[must_use]
+    pub fn into_parts(self) -> MessageParts {
+        let Self {
+            id,
+            thread_id,
+            direct_messages_topic,
+            from,
+            sender_chat,
+            sender_tag,
+            date,
+            chat,
+            is_topic_message,
+            suggested_post_info,
+            is_paid_post,
+            via_bot,
+            sender_business_bot,
+            receiver_user,
+            ephemeral_message_id,
+            kind,
+        } = self;
+        MessageParts {
+            id,
+            thread_id,
+            direct_messages_topic,
+            from,
+            sender_chat,
+            sender_tag,
+            date,
+            chat,
+            is_topic_message,
+            suggested_post_info,
+            is_paid_post,
+            via_bot,
+            sender_business_bot,
+            receiver_user,
+            ephemeral_message_id,
+            kind,
+        }
+    }
+
+    /// Assemble a message after checking the number of typed nodes on each
+    /// path. The proposed parts can be recovered if the check fails.
+    pub fn try_from_parts_with_limit(
+        parts: MessageParts,
+        limit: NonZeroUsize,
+    ) -> Result<Self, RejectedMessageValue<MessageParts>> {
+        if let Err(reason) = nesting::check_kind(&parts.kind, limit) {
+            return Err(RejectedMessageValue::new(reason, parts));
+        }
+        let MessageParts {
+            id,
+            thread_id,
+            direct_messages_topic,
+            from,
+            sender_chat,
+            sender_tag,
+            date,
+            chat,
+            is_topic_message,
+            suggested_post_info,
+            is_paid_post,
+            via_bot,
+            sender_business_bot,
+            receiver_user,
+            ephemeral_message_id,
+            kind,
+        } = parts;
+        Ok(Self {
+            id,
+            thread_id,
+            direct_messages_topic,
+            from,
+            sender_chat,
+            sender_tag,
+            date,
+            chat,
+            is_topic_message,
+            suggested_post_info,
+            is_paid_post,
+            via_bot,
+            sender_business_bot,
+            receiver_user,
+            ephemeral_message_id,
+            kind,
+        })
+    }
+
+    /// Replace the typed content after checking the number of nodes on each
+    /// path. Success returns the previous content; on failure this message
+    /// remains unchanged and the proposed content can be recovered.
+    pub fn try_replace_kind_with_limit(
+        &mut self,
+        kind: MessageKind,
+        limit: NonZeroUsize,
+    ) -> Result<MessageKind, RejectedMessageValue<MessageKind>> {
+        if let Err(reason) = nesting::check_kind(&kind, limit) {
+            return Err(RejectedMessageValue::new(reason, kind));
+        }
+        Ok(std::mem::replace(&mut self.kind, kind))
+    }
 }
 
 // FIXME: this could be a use-case for serde mixed-tags, some variants need to

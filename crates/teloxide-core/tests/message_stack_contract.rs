@@ -75,7 +75,7 @@ fn message_deserialize_grows_stack_for_deep_reply_chains() {
 
     // Service variant (pinned) on the small stack.
     let is_pinned = run_on_small_stack(PINNED_JSON.to_owned(), |message| {
-        matches!(message.kind, MessageKind::Pinned(_))
+        matches!(message.kind(), MessageKind::Pinned(_))
     });
     assert!(is_pinned);
 
@@ -135,7 +135,7 @@ fn stack_probe_child() {
                 let outcome = format!(
                     "decoded levels={levels} innermost={innermost:?} has_photo={} is_pinned={}",
                     message.photo().is_some(),
-                    matches!(message.kind, MessageKind::Pinned(_))
+                    matches!(message.kind(), MessageKind::Pinned(_))
                 );
                 drop(message);
                 outcome

@@ -257,20 +257,25 @@ fn overlapping_prefixes_accept_unique_literal_routes_and_preserve_arguments() {
 fn overlap_neither_overrides_a_legacy_route_nor_breaks_ambiguity_by_order() {
     use telorite::utils::command::{BotCommands, ParseError};
 
-    fn unknown_from_parser(args: String) -> Result<(u16,), ParseError> {
+    // Deliberately use the emitted policy item's name. The selector's
+    // helper must not shadow caller-provided argument parsers.
+    fn command_route_step(args: String) -> Result<(u16,), ParseError> {
         Err(ParseError::UnknownCommand(format!("custom argument: {args}")))
     }
 
     #[derive(BotCommands, Debug, PartialEq)]
     #[command(prefix = "", rename_rule = "lowercase")]
     enum Legacy {
+        #[command(alias = "g")]
         Go(u16),
-        #[command(parse_with = unknown_from_parser)]
+        #[command(parse_with = command_route_step)]
         Custom(u16),
         #[command(prefix = "custom ", rename = "special")]
         CustomSpecial,
         #[command(prefix = "go ")]
         Special,
+        #[command(prefix = "g ", rename = "special")]
+        AliasSpecial,
         #[command(prefix = "new ")]
         Route(String),
         #[command(prefix = "new route ")]
@@ -280,7 +285,10 @@ fn overlap_neither_overrides_a_legacy_route_nor_breaks_ambiguity_by_order() {
     assert_eq!(Legacy::parse("go 1", "").unwrap(), Legacy::Go(1));
     // A recognized legacy route keeps its argument error; a failed argument
     // parser is never an invitation to dispatch a different command.
-    assert!(matches!(Legacy::parse("go special", ""), Err(ParseError::IncorrectFormat(_))));
+    for input in ["go special", "g special"] {
+        assert!(matches!(Legacy::parse(input, ""), Err(ParseError::IncorrectFormat(_))));
+    }
+    assert_eq!(Legacy::parse("g 2", "").unwrap(), Legacy::Go(2));
     // An error from a custom parser can itself be UnknownCommand. The
     // legacy route was selected before that error, so there is no fallback.
     assert!(matches!(
@@ -290,6 +298,21 @@ fn overlap_neither_overrides_a_legacy_route_nor_breaks_ambiguity_by_order() {
     assert_eq!(Legacy::parse("new route body", "").unwrap(), Legacy::Route("body".to_owned()),);
     assert!(matches!(
         Legacy::parse("new route longer", ""),
+        Err(ParseError::UnknownCommand(name)) if name == "new"
+    ));
+
+    #[derive(BotCommands, Debug, PartialEq)]
+    #[command(prefix = "", rename_rule = "lowercase")]
+    enum Reversed {
+        #[command(prefix = "new route ")]
+        Longer,
+        #[command(prefix = "new ")]
+        Route(String),
+    }
+
+    assert_eq!(Reversed::parse("new route body", "").unwrap(), Reversed::Route("body".to_owned()));
+    assert!(matches!(
+        Reversed::parse("new route longer", ""),
         Err(ParseError::UnknownCommand(name)) if name == "new"
     ));
 }

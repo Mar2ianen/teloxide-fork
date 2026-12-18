@@ -276,84 +276,124 @@ fn impl_parse(
     let candidate = local("candidate");
     let parse_error = quote!(#crate_path::utils::command::ParseError);
 
-    // Keep the existing dispatch unchanged for commands it recognizes. A
-    // literal route whose prefix contains (or forms) the command separator
-    // cannot be reached by splitting the whole input at its first separator.
-    let mut overlap_names = Vec::new();
-    let mut overlap_initializers = Vec::new();
-    for (info, initialize) in infos.iter().zip(variants_initialization) {
-        for name in std::iter::once(info.get_prefixed_command())
-            .chain(info.get_prefixed_aliases().into_iter().flatten())
-        {
-            // '@' remains the existing destination delimiter; do not extend
-            // the supported prefix grammar to prefixes containing it.
-            if name.contains(command_separator) && !name.contains('@') {
-                overlap_names.push(name);
-                overlap_initializers.push(initialize);
+    let legacy_header = quote! {
+        match #header.split_once('@') {
+            ::std::option::Option::None => ::std::result::Result::Ok(#header),
+            ::std::option::Option::Some((#command, #username))
+                if !#username.is_empty() && !#username.contains('@')
+                    && #username.eq_ignore_ascii_case(#bot_name) =>
+                ::std::result::Result::Ok(#command),
+            ::std::option::Option::Some((_, #username)) =>
+                ::std::result::Result::Err(#username),
+        }
+    };
+    let wrong_bot = quote! {
+        ::std::result::Result::Err(#parse_error::WrongBotName(#username.to_owned()))
+    };
+
+    // A literal route whose prefix contains (or forms) the separator cannot
+    // be reached by splitting the whole input at its first separator.
+    let all_names: Vec<_> = infos
+        .iter()
+        .flat_map(|info| {
+            std::iter::once(info.get_prefixed_command())
+                .chain(info.get_prefixed_aliases().into_iter().flatten())
+        })
+        .collect();
+    let overlap_names: Vec<_> = all_names
+        .iter()
+        // '@' remains the destination delimiter, not a new literal prefix.
+        .filter(|name| name.contains(command_separator) && !name.contains('@'))
+        .collect();
+    let select_route = if overlap_names.is_empty() {
+        quote! {
+            match #legacy_header {
+                ::std::result::Result::Ok(#command) => (#command, #args),
+                ::std::result::Result::Err(#username) => return #wrong_bot,
             }
         }
-    }
-    let unknown =
-        quote!(::std::result::Result::Err(#parse_error::UnknownCommand(#command.to_owned())));
-    let fallback = if overlap_names.is_empty() {
-        unknown
     } else {
+        // Emit the same source that the isolated verifier extracts. Keep its
+        // item names in the selection block, away from custom parser paths
+        // and any caller-supplied tokens in the dispatch below.
+        let route_policy: TokenStream = include_str!("command_route_policy.rs")
+            .parse()
+            .expect("canonical command route policy is valid Rust token syntax");
         let literal = local("literal");
         let tail = local("tail");
         let selected = local("selected");
+        let legacy_key = local("legacy_key");
         let argument = local("argument");
         let destination = local("destination");
         let suffix = local("suffix");
         let parts = local("parts");
         quote! {{
-            let mut #selected = ::std::option::Option::None;
-            for #literal in [#(#overlap_names),*] {
-                let ::std::option::Option::Some(#tail) = #text.strip_prefix(#literal) else {
-                    continue;
-                };
-                let (#argument, #destination) = if #tail.is_empty() {
-                    ("", ::std::option::Option::None)
-                } else if let ::std::option::Option::Some(#argument) =
-                    #tail.strip_prefix(#command_separator)
-                {
-                    (#argument, ::std::option::Option::None)
-                } else if #tail.starts_with('@') {
-                    // The configured separator still wins over bot-suffix
-                    // parsing, even if it is itself '@'.
-                    let mut #parts = #tail.splitn(2, #command_separator);
-                    let #suffix = #parts.next().unwrap();
-                    let ::std::option::Option::Some(#destination) = #suffix.strip_prefix('@') else {
+            #route_policy
+
+            let (#selected, #legacy_key) = match #legacy_header {
+                ::std::result::Result::Ok(#command)
+                    if [#(#all_names),*].contains(&#command) => {
+                    (CommandRoute::Legacy((#command, #args, ::std::option::Option::None)), #command)
+                }
+                ::std::result::Result::Ok(#command) => (CommandRoute::Unknown, #command),
+                ::std::result::Result::Err(#username) => (
+                    CommandRoute::LegacyError((#username, #args, ::std::option::Option::None)),
+                    #header,
+                ),
+            };
+
+            let mut #selected = command_route_step(#selected, ::std::option::Option::None);
+            if ::std::matches!(#selected, CommandRoute::Unknown) {
+                for #literal in [#(#overlap_names),*] {
+                    let ::std::option::Option::Some(#tail) = #text.strip_prefix(#literal) else {
                         continue;
                     };
-                    (#parts.next().unwrap_or(""), ::std::option::Option::Some(#destination))
-                } else {
-                    continue;
-                };
-                if #selected.replace((#literal, #argument, #destination)).is_some() {
-                    // An input that names two formerly unreachable routes is
-                    // still unknown, not dependent on declaration order.
-                    return #unknown;
+                    let (#argument, #destination) = if #tail.is_empty() {
+                        ("", ::std::option::Option::None)
+                    } else if let ::std::option::Option::Some(#argument) =
+                        #tail.strip_prefix(#command_separator)
+                    {
+                        (#argument, ::std::option::Option::None)
+                    } else if #tail.starts_with('@') {
+                        // The separator still wins over bot-suffix parsing.
+                        let mut #parts = #tail.splitn(2, #command_separator);
+                        let #suffix = #parts.next().unwrap();
+                        let ::std::option::Option::Some(#destination) = #suffix.strip_prefix('@')
+                        else {
+                            continue;
+                        };
+                        (#parts.next().unwrap_or(""), ::std::option::Option::Some(#destination))
+                    } else {
+                        continue;
+                    };
+                    #selected = command_route_step(
+                        #selected,
+                        ::std::option::Option::Some((#literal, #argument, #destination)),
+                    );
+                    if ::std::matches!(#selected, CommandRoute::Ambiguous) {
+                        break;
+                    }
                 }
             }
 
-            let ::std::option::Option::Some((#literal, #args, #destination)) = #selected else {
-                return #unknown;
-            };
-            if let ::std::option::Option::Some(#destination) = #destination {
-                if #destination.is_empty() || #destination.contains('@')
-                    || !#destination.eq_ignore_ascii_case(#bot_name)
-                {
-                    return ::std::result::Result::Err(#parse_error::WrongBotName(
-                        #destination.to_owned(),
-                    ));
+            match #selected {
+                CommandRoute::Legacy((#command, #args, _)) => (#command, #args),
+                CommandRoute::LegacyError((#username, _, _)) => return #wrong_bot,
+                CommandRoute::Unique((#command, #args, #destination)) => {
+                    if let ::std::option::Option::Some(#username) = #destination {
+                        if #username.is_empty() || #username.contains('@')
+                            || !#username.eq_ignore_ascii_case(#bot_name)
+                        {
+                            return #wrong_bot;
+                        }
+                    }
+                    (#command, #args)
                 }
-            }
-
-            match #literal {
-                #(
-                    #overlap_names => ::std::result::Result::Ok(#overlap_initializers),
-                )*
-                _ => #unknown,
+                CommandRoute::Unknown | CommandRoute::Ambiguous => {
+                    return ::std::result::Result::Err(
+                        #parse_error::UnknownCommand(#legacy_key.to_owned()),
+                    );
+                }
             }
         }}
     };
@@ -368,18 +408,11 @@ fn impl_parse(
             let mut #words = #text.splitn(2, #command_separator);
             // Split iterators always have at least one item.
             let #header = #words.next().unwrap();
-            let #command = match #header.split_once('@') {
-                ::std::option::Option::None => #header,
-                ::std::option::Option::Some((#command, #username))
-                    if !#username.is_empty() && !#username.contains('@')
-                        && #username.eq_ignore_ascii_case(#bot_name) => #command,
-                ::std::option::Option::Some((_, #username)) =>
-                    return ::std::result::Result::Err(#parse_error::WrongBotName(
-                        #username.to_owned(),
-                    )),
-            };
-
             let #args = #words.next().unwrap_or("");
+            let (#command, #args) = #select_route;
+
+            // Invoke the selected variant only once, outside route selection.
+            // In particular, its argument error cannot start fallback.
             match #command {
                 #(
                     #matching_values => ::std::result::Result::Ok(#variants_initialization),
@@ -388,7 +421,7 @@ fn impl_parse(
                     #candidate if [#(#aliases),*].contains(&#candidate) =>
                         ::std::result::Result::Ok(#variants_initialization),
                 )*
-                _ => #fallback,
+                _ => ::std::result::Result::Err(#parse_error::UnknownCommand(#command.to_owned())),
             }
         }
     }

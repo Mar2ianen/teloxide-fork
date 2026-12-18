@@ -56,6 +56,13 @@ try the literal routes.
 
 ## Evidence boundary
 
+The derive emits the [canonical route selection source](../../crates/teloxide-macros/src/command_route_policy.rs)
+into its local selection block. The policy handles already recognized routes
+and already matched fallback candidates, retaining their argument payload
+as-is. It does not tokenize input, check bot names, parse arguments, or
+construct a command variant. The emitted parser invokes the selected
+variant only after selection finishes.
+
 The literal prefix and first separator/AT offsets are uniquely determined;
 the disjoint whitespace and non-whitespace classes uniquely partition words.
 The grammar tests construct inputs and expected observations independently,

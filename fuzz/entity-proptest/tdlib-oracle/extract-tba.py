@@ -1,7 +1,8 @@
 """Generate a test-only TU from pinned, unchanged official method bodies.
 
 The class declaration is a narrow test seam, not the actual server actor.
-The full server and its later semantic validation are not exercised.
+The full server, currency/provider accounting and network are not exercised.
+The price cases additionally call the unchanged TDLib component validator.
 """
 import hashlib
 from pathlib import Path
@@ -13,6 +14,10 @@ if blob != "acba0cb8917b37cd2d8e246e894912603d387e49":
     raise SystemExit("Client.cpp does not match pinned Bot API 10.5")
 source = source.decode("utf-8")
 names = [
+    "get_array",
+    "get_labeled_price_part",
+    "get_labeled_price_parts",
+    "get_shipping_option",
     "get_date_time_formatting_type",
     "get_text_entity_type",
     "get_text_entity",
@@ -29,6 +34,10 @@ for name in names:
     if source.count(marker) != 1:
         raise SystemExit(f"ambiguous extraction: {name}")
     start = source.rfind("\n", 0, source.index(marker)) + 1
+    if name == "get_array":
+        start = source.rfind("\n", 0, start - 1) + 1
+        if not source[start:].startswith("template <class T>\n"):
+            raise SystemExit("unexpected get_array template declaration")
     end = source.index("\n}\n", start) + 2
     bodies.append(source[start:end])
 
@@ -37,6 +46,7 @@ prefix = r'''
 #include "td/utils/JsonBuilder.h"
 #include "td/utils/logging.h"
 #include "td/utils/base64.h"
+#include "td/telegram/LabeledPricePart.h"
 #include "td/telegram/td_api.h"
 
 namespace telegram_bot_api {
@@ -44,6 +54,15 @@ namespace td_api = td::td_api;
 using td_api::make_object;
 class Client {
 public:
+    template <class T>
+    static td::Result<td::vector<T>> get_array(td::JsonValue&& values, td::Slice class_name,
+                                              td::Result<T> (*func)(td::JsonValue&&));
+    static td::Result<td_api::object_ptr<td_api::labeledPricePart>>
+        get_labeled_price_part(td::JsonValue&& value);
+    static td::Result<td::vector<td_api::object_ptr<td_api::labeledPricePart>>>
+        get_labeled_price_parts(td::JsonValue&& value);
+    static td::Result<td_api::object_ptr<td_api::shippingOption>>
+        get_shipping_option(td::JsonValue&& value);
     static td::Result<td_api::object_ptr<td_api::DateTimeFormattingType>>
         get_date_time_formatting_type(td::Slice format);
     static td::Result<td_api::object_ptr<td_api::TextEntityType>>
@@ -65,11 +84,37 @@ public:
 suffix = r'''
 }  // namespace telegram_bot_api
 
+// Copy the actual converted TD API fields for comparison before moving them
+// into the same TDLib price validator used for invoices and shipping options.
+static Reply price_reply(td::vector<td::td_api::object_ptr<td::td_api::labeledPricePart>> parts,
+                         std::string shipping_fields = {}) {
+    std::string fields;
+    for (const auto& part : parts) {
+        fields += " " + hex_text(part->label_) + " " + std::to_string(part->amount_);
+    }
+    td::int64 total = 0;
+    auto validated = td::LabeledPricePart::get_labeled_price_parts(std::move(parts), &total);
+    if (validated.is_error()) return {1, validated.error().message().str()};
+    return {0, shipping_fields + std::to_string(total) + fields};
+}
+
 Reply tba_request(const std::string& op, std::string input) {
     namespace api = td::td_api;
     using telegram_bot_api::Client;
     auto parsed = td::json_decode(td::MutableSlice(input));
     if (parsed.is_error()) return {1, parsed.error().message().str()};
+    if (op == "tba-invoice-prices") {
+        auto parts = Client::get_labeled_price_parts(parsed.move_as_ok());
+        if (parts.is_error()) return {1, parts.error().message().str()};
+        return price_reply(parts.move_as_ok());
+    }
+    if (op == "tba-shipping-prices") {
+        auto shipping = Client::get_shipping_option(parsed.move_as_ok());
+        if (shipping.is_error()) return {1, shipping.error().message().str()};
+        auto option = shipping.move_as_ok();
+        return price_reply(std::move(option->price_parts_),
+                           hex_text(option->id_) + " " + hex_text(option->title_) + " ");
+    }
     if (op == "tba-passport-unspecified") {
         auto result = Client::get_passport_element_error(parsed.move_as_ok());
         if (result.is_error()) return {1, result.error().message().str()};

@@ -2,6 +2,25 @@
 
 [Existing quality documentation](../testing.md) and `.github/workflows/` are the operational source for actual commands, pinned tools, full feature matrix and quality schedules. Do not weaken or replace them. This runbook adds review policy.
 
+## Platform support and testing
+
+These are Telorite support and testing priorities, not Rust target tiers.
+Coverage below describes the checked-in workflows; this policy does not change
+CI or imply that unlisted CPU architectures are exercised.
+
+| Platform | Tier | Regular CI coverage |
+| --- | --- | --- |
+| Linux | 1 | Primary release validation. Native tests and examples execute on x86_64 Ubuntu. |
+| macOS | 2 | No regular native CI runner. |
+| Windows | 2 | No regular native CI runner. |
+| FreeBSD | 2 | No regular native CI runner. |
+| WASM | 2 | Emscripten fixtures execute in real Workerd. The plain `wasm32-unknown-unknown` feature matrix is compile-checked, with selected Storage/Auth controls also executed under Node. |
+
+[Native CI](../../.github/workflows/ci.yml) and the
+[WASM workflow](../../.github/workflows/experimental-cloudflare-tokio.yml)
+cover different paths. Workerd remains a required check for relevant changes;
+it does not replace primary native release validation.
+
 ## Fast local loop
 
 ```sh

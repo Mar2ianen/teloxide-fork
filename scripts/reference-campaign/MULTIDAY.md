@@ -102,3 +102,6 @@ unfinished/time-out/fail counts, and each first ordinary mismatch with its
 seed and links to immutable evidence. Keep sibling results when one lane fails.
 A fix changes candidate identity; re-run the affected lane on both the
 previous discrepancy seed and the approved candidate's full plan.
+
+Run the [fixed companion and release checks](COMPANIONS.md) once on the
+same immutable candidate. They have separate evidence and are not shard counts.

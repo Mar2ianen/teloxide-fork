@@ -217,61 +217,49 @@ impl MultipartPayload for payloads::CreateNewStickerSet {
     }
 }
 
+// The same three source slots feed occurrence planning and both extraction
+// paths. The poll media types already own their variant-specific file leaves.
+macro_rules! poll_files {
+    ($poll:ident, $option:ident, $files:ident, $($borrow:tt)+) => {
+        [$poll.media.$option(), $poll.explanation_media.$option()]
+            .into_iter()
+            .flatten()
+            .flat_map(|media| media.$files())
+            .chain(
+                ($($borrow)+ $poll.options)
+                    .into_iter()
+                    .filter_map(|option| option.media.$option())
+                    .flat_map(|media| media.$files()),
+            )
+    };
+}
+
 impl MultipartPayload for payloads::SendPoll {
+    fn prepare_multipart(&self) -> Option<Self> {
+        prepare_occurrences(
+            self,
+            |poll, visit| {
+                poll_files!(poll, as_ref, files, &).for_each(visit);
+                true
+            },
+            |poll, visit| poll_files!(poll, as_mut, files_mut, &mut).for_each(visit),
+        )
+    }
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &self.media {
-            media.files().for_each(|file| file.copy_into(false, into));
-        }
-        if let Some(media) = &self.explanation_media {
-            media.files().for_each(|file| file.copy_into(false, into));
-        }
-        for option in &self.options {
-            if let Some(media) = &option.media {
-                media.files().for_each(|file| file.copy_into(false, into));
-            }
-        }
+        poll_files!(self, as_ref, files, &).for_each(|file| file.copy_into(false, into));
     }
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &mut self.media {
-            media.files_mut().for_each(|file| file.move_into(false, into));
-        }
-        if let Some(media) = &mut self.explanation_media {
-            media.files_mut().for_each(|file| file.move_into(false, into));
-        }
-        for option in &mut self.options {
-            if let Some(media) = &mut option.media {
-                media.files_mut().for_each(|file| file.move_into(false, into));
-            }
-        }
+        poll_files!(self, as_mut, files_mut, &mut).for_each(|file| file.move_into(false, into));
     }
 
     fn copy_attachments(&self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &self.media {
-            media.files().for_each(|file| file.copy_into(true, into));
-        }
-        if let Some(media) = &self.explanation_media {
-            media.files().for_each(|file| file.copy_into(true, into));
-        }
-        for option in &self.options {
-            if let Some(media) = &option.media {
-                media.files().for_each(|file| file.copy_into(true, into));
-            }
-        }
+        poll_files!(self, as_ref, files, &).for_each(|file| file.copy_into(true, into));
     }
 
     fn move_attachments(&mut self, into: &mut dyn FnMut(InputFile)) {
-        if let Some(media) = &mut self.media {
-            media.files_mut().for_each(|file| file.move_into(true, into));
-        }
-        if let Some(media) = &mut self.explanation_media {
-            media.files_mut().for_each(|file| file.move_into(true, into));
-        }
-        for option in &mut self.options {
-            if let Some(media) = &mut option.media {
-                media.files_mut().for_each(|file| file.move_into(true, into));
-            }
-        }
+        poll_files!(self, as_mut, files_mut, &mut).for_each(|file| file.move_into(true, into));
     }
 }
 

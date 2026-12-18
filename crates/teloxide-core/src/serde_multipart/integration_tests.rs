@@ -1352,3 +1352,28 @@ fn legal_maximum_sticker_vector_avoids_a_snapshot_without_collisions() {
     let payload = CreateNewStickerSet::new(UserId(1), "fixture_by_demo_bot", "Fixture", stickers);
     assert!(payload.prepare_multipart().is_none());
 }
+
+#[test]
+fn maximum_poll_slot_count_with_independent_uploads_uses_original_payload() {
+    use crate::{requests::MultipartPayload, types::PollType};
+
+    let video = || {
+        InputMediaVideo::new(file(b"video", "video.bin"))
+            .thumbnail(file(b"thumb", "thumb.bin"))
+            .cover(file(b"cover", "cover.bin"))
+    };
+    let options = (0..12).map(|id| {
+        InputPollOption::new(format!("Option {id}")).media(InputPollOptionMedia::Video(video()))
+    });
+    let mut poll = SendPoll::new(ChatId(1), "Quiz", options);
+    poll.type_ = Some(PollType::Quiz);
+    poll.correct_option_ids = Some(vec![0]);
+    poll.description = Some("Description".into());
+    poll.media = Some(InputPollMedia::Video(video()));
+    poll.explanation = Some("Explanation".into());
+    poll.explanation_media = Some(InputPollMedia::Video(video()));
+    let mut count = 0;
+    poll.copy_attachments(&mut |_| count += 1);
+    assert_eq!(count, 42);
+    assert!(poll.prepare_multipart().is_none());
+}

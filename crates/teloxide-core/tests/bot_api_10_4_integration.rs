@@ -1175,91 +1175,91 @@ async fn custom_multipart_payload_uses_the_default_without_a_new_trait_method() 
     }
 }
 
-#[tokio::test]
-async fn common_multipart_carriers_rebind_every_typed_file_slot() {
+async fn check_rebound_multipart_slots<P>(
+    build: impl Fn(Bot) -> teloxide_core::requests::MultipartRequest<P>,
+    slots: &[(&str, Option<&str>, &str)],
+) where
+    P: Clone + teloxide_core::requests::MultipartPayload + serde::Serialize + 'static,
+    P::Output: serde::de::DeserializeOwned,
+{
     use std::collections::BTreeSet;
 
-    use teloxide_core::requests::{MultipartPayload, MultipartRequest};
+    use teloxide_core::requests::MultipartRequest;
 
-    async fn check<P>(
-        build: impl Fn(Bot) -> MultipartRequest<P>,
-        slots: &[(&str, Option<&str>, &str)],
-    ) where
-        P: Clone + MultipartPayload + serde::Serialize + 'static,
-        P::Output: serde::de::DeserializeOwned,
-    {
-        for manual in [false, true] {
-            for borrowed in [false, true] {
-                let wire = capture_inner(
-                    |bot| {
-                        let request = build(bot.clone());
-                        if manual {
-                            MultipartRequest::new(bot, request.payload_ref().clone())
-                        } else {
-                            request
-                        }
-                    },
-                    borrowed,
-                )
-                .await;
-                let parts = captured_multipart_parts(&wire, P::NAME);
-                let mut ids = BTreeSet::new();
-                for &(part, pointer, filename) in slots {
-                    let bytes = &parts.iter().find(|(name, _, _)| name == part).unwrap().2;
-                    let reference = match pointer {
-                        Some(pointer) => serde_json::from_slice::<Value>(bytes)
-                            .unwrap()
-                            .pointer(pointer)
-                            .unwrap()
-                            .as_str()
-                            .unwrap()
-                            .to_owned(),
-                        None => std::str::from_utf8(bytes).unwrap().to_owned(),
-                    };
-                    let id = reference.strip_prefix("attach://").unwrap();
-                    assert!(ids.insert(id.to_owned()), "{}: duplicate reference", P::NAME);
-                    let mut matching = parts.iter().filter(|(name, _, _)| name == id);
-                    let (_, actual_name, bytes) = matching.next().unwrap();
-                    assert_eq!(actual_name, filename);
-                    assert_eq!(bytes, b"multipart fixture");
-                    assert!(matching.next().is_none(), "{}: duplicate MIME part", P::NAME);
-                }
-                assert_eq!(
-                    parts.iter().filter(|(_, filename, _)| !filename.is_empty()).count(),
-                    slots.len(),
-                    "{}: no extra upload parts",
-                    P::NAME
-                );
+    for manual in [false, true] {
+        for borrowed in [false, true] {
+            let wire = capture_inner(
+                |bot| {
+                    let request = build(bot.clone());
+                    if manual {
+                        MultipartRequest::new(bot, request.payload_ref().clone())
+                    } else {
+                        request
+                    }
+                },
+                borrowed,
+            )
+            .await;
+            let parts = captured_multipart_parts(&wire, P::NAME);
+            let mut ids = BTreeSet::new();
+            for &(part, pointer, filename) in slots {
+                let bytes = &parts.iter().find(|(name, _, _)| name == part).unwrap().2;
+                let reference = match pointer {
+                    Some(pointer) => serde_json::from_slice::<Value>(bytes)
+                        .unwrap()
+                        .pointer(pointer)
+                        .unwrap()
+                        .as_str()
+                        .unwrap()
+                        .to_owned(),
+                    None => std::str::from_utf8(bytes).unwrap().to_owned(),
+                };
+                let id = reference.strip_prefix("attach://").unwrap();
+                assert!(ids.insert(id.to_owned()), "{}: duplicate reference", P::NAME);
+                let mut matching = parts.iter().filter(|(name, _, _)| name == id);
+                let (_, actual_name, bytes) = matching.next().unwrap();
+                assert_eq!(actual_name, filename);
+                assert_eq!(bytes, b"multipart fixture");
+                assert!(matching.next().is_none(), "{}: duplicate MIME part", P::NAME);
             }
+            assert_eq!(
+                parts.iter().filter(|(_, filename, _)| !filename.is_empty()).count(),
+                slots.len(),
+                "{}: no extra upload parts",
+                P::NAME
+            );
         }
     }
+}
 
+#[tokio::test]
+async fn common_multipart_carriers_rebind_every_typed_file_slot() {
     let source = InputFile::memory(&b"multipart fixture"[..]);
     let _ = serde_json::to_value(&source).unwrap();
     let file = |name| source.clone().file_name(name);
     let primary = |field| [(field, None, "main"), ("thumbnail", None, "thumb")];
 
-    check(
+    check_rebound_multipart_slots(
         |bot| bot.send_animation(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
         &primary("animation"),
     )
     .await;
-    check(
+    check_rebound_multipart_slots(
         |bot| bot.send_audio(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
         &primary("audio"),
     )
     .await;
-    check(
+    check_rebound_multipart_slots(
         |bot| bot.send_document(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
         &primary("document"),
     )
     .await;
-    check(
+    check_rebound_multipart_slots(
         |bot| bot.send_video_note(file("main")).chat_id(ChatId(7)).thumbnail(file("thumb")),
         &primary("video_note"),
     )
     .await;
-    check(
+    check_rebound_multipart_slots(
         |bot| {
             bot.send_video(file("main"))
                 .chat_id(ChatId(7))
@@ -1269,7 +1269,7 @@ async fn common_multipart_carriers_rebind_every_typed_file_slot() {
         &[("video", None, "main"), ("thumbnail", None, "thumb"), ("cover", None, "cover")],
     )
     .await;
-    check(
+    check_rebound_multipart_slots(
         |bot| bot.send_live_photo(file("main"), file("photo")).chat_id(ChatId(7)),
         &[("live_photo", None, "main"), ("photo", None, "photo")],
     )
@@ -1285,10 +1285,22 @@ async fn common_multipart_carriers_rebind_every_typed_file_slot() {
         ("media", Some("/thumbnail"), "thumb"),
         ("media", Some("/cover"), "cover"),
     ];
-    check(|bot| bot.edit_message_media(ChatId(7), MessageId(8), edit()), &slots).await;
-    check(|bot| bot.edit_message_media_inline("inline-fixture", edit()), &slots).await;
-    check(|bot| bot.edit_ephemeral_message_media(ChatId(7), UserId(7), 8, edit()), &slots).await;
-    check(
+    check_rebound_multipart_slots(
+        |bot| bot.edit_message_media(ChatId(7), MessageId(8), edit()),
+        &slots,
+    )
+    .await;
+    check_rebound_multipart_slots(
+        |bot| bot.edit_message_media_inline("inline-fixture", edit()),
+        &slots,
+    )
+    .await;
+    check_rebound_multipart_slots(
+        |bot| bot.edit_ephemeral_message_media(ChatId(7), UserId(7), 8, edit()),
+        &slots,
+    )
+    .await;
+    check_rebound_multipart_slots(
         |bot| {
             bot.send_paid_media(
                 ChatId(7),
@@ -1315,7 +1327,7 @@ async fn common_multipart_carriers_rebind_every_typed_file_slot() {
         mask_position: None,
         keywords: Vec::new(),
     };
-    check(
+    check_rebound_multipart_slots(
         |bot| {
             bot.create_new_sticker_set(
                 UserId(7),
@@ -1325,6 +1337,47 @@ async fn common_multipart_carriers_rebind_every_typed_file_slot() {
             )
         },
         &[("stickers", Some("/0/sticker"), "a"), ("stickers", Some("/1/sticker"), "b")],
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn poll_rebinds_description_explanation_and_option_uploads_together() {
+    let source = InputFile::memory(&b"multipart fixture"[..]);
+    let _ = serde_json::to_value(&source).unwrap();
+    let file = |name| source.clone().file_name(name);
+
+    check_rebound_multipart_slots(
+        |bot| {
+            bot.send_poll(
+                ChatId(7),
+                "Which fixture?",
+                [
+                    InputPollOption::new("Live photo").media(InputPollOptionMedia::LivePhoto(
+                        InputMediaLivePhoto::new(file("option-motion"), file("option-still")),
+                    )),
+                    InputPollOption::new("Without media"),
+                ],
+            )
+            .type_(PollType::Quiz)
+            .correct_option_ids([0])
+            .description("Description")
+            .media(InputPollMedia::Video(
+                InputMediaVideo::new(file("description-video"))
+                    .thumbnail(file("description-thumb"))
+                    .cover(file("description-cover")),
+            ))
+            .explanation("Explanation")
+            .explanation_media(InputPollMedia::Photo(InputMediaPhoto::new(file("explanation"))))
+        },
+        &[
+            ("media", Some("/media"), "description-video"),
+            ("media", Some("/thumbnail"), "description-thumb"),
+            ("media", Some("/cover"), "description-cover"),
+            ("explanation_media", Some("/media"), "explanation"),
+            ("options", Some("/0/media/media"), "option-motion"),
+            ("options", Some("/0/media/photo"), "option-still"),
+        ],
     )
     .await;
 }

@@ -7,6 +7,19 @@ use crate::{
 /// Payloads that need to be sent as `multipart/form-data` because they contain
 /// files inside.
 pub trait MultipartPayload: Payload {
+    /// Optionally supplies a request-local snapshot for multipart encoding.
+    ///
+    /// The snapshot supplies both serialized fields and attachments. It is
+    /// not revalidated, so it must preserve the validated values, attachment
+    /// sources and filenames. Only form-local attachment identifiers may
+    /// change. The default retains the original multipart behavior.
+    fn prepare_multipart(&self) -> Option<Self>
+    where
+        Self: Sized,
+    {
+        None
+    }
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile));
 
     fn move_files(&mut self, into: &mut dyn FnMut(InputFile));
@@ -57,6 +70,37 @@ impl MultipartPayload for payloads::SendPaidMedia {
 }
 
 impl MultipartPayload for payloads::SendMediaGroup {
+    fn prepare_multipart(&self) -> Option<Self> {
+        // The API permits ten items with at most three file fields each.
+        // Look up the actual names before serializing; the usual case needs
+        // neither a payload clone nor a heap collection. Even a caller-built
+        // album outside that limit remains mappable via the planned path.
+        let mut seen = [""; 30];
+        for (index, file) in self
+            .media
+            .iter()
+            .flat_map(InputMediaGroupItem::files)
+            .filter(|file| file.needs_attach())
+            .enumerate()
+        {
+            if index == seen.len() || seen[..index].contains(&file.id()) {
+                let mut prepared = self.clone();
+                for (ordinal, file) in prepared
+                    .media
+                    .iter_mut()
+                    .flat_map(InputMediaGroupItem::files_mut)
+                    .filter(|file| file.needs_attach())
+                    .enumerate()
+                {
+                    file.bind_album_occurrence(ordinal);
+                }
+                return Some(prepared);
+            }
+            seen[index] = file.id();
+        }
+        None
+    }
+
     fn copy_files(&self, into: &mut dyn FnMut(InputFile)) {
         self.media
             .iter()

@@ -199,8 +199,9 @@ impl InputFile {
     /// made earlier initialize independently. A filename override does not
     /// reset an existing id. Identity is not content equality: cloned paths
     /// are opened separately, and filenames can differ for the same id.
-    /// The current serializer emits a part per visited upload, including
-    /// repeated names. This is not a guarantee of server interpretation.
+    /// This id is used by standalone serialization. A multipart album with
+    /// repeated names instead binds its request-local typed occurrences.
+    /// Other multipart payloads may still emit repeated names.
     pub(crate) fn id(&self) -> &str {
         let random = || Arc::from(&*uuid::Uuid::new_v4().as_simple().encode_lower(&mut [0; 32]));
         self.id.get_or_init(random)
@@ -227,6 +228,12 @@ impl InputFile {
     #[cfg(test)]
     pub(crate) fn attachment_id_initialized(&self) -> bool {
         self.id.get().is_some()
+    }
+
+    /// Binds an upload in a private album snapshot, not the caller's file.
+    pub(crate) fn bind_album_occurrence(&mut self, ordinal: usize) {
+        debug_assert!(self.needs_attach());
+        self.id = OnceCell::from(Arc::from(format!("album-{ordinal}")));
     }
 
     /// Takes this file out.

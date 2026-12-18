@@ -991,3 +991,178 @@ async fn ephemeral_text_json_rejects_local_uploads_and_preserves_remote_referenc
         assert_eq!(body["rich_message"]["media"][0]["media"]["media"], expected);
     }
 }
+
+#[path = "support/multipart.rs"]
+mod raw_multipart;
+
+fn captured_album_parts(request: &[u8]) -> Vec<(String, String, Vec<u8>)> {
+    let end = request.windows(4).position(|bytes| bytes == b"\r\n\r\n").unwrap();
+    let headers = std::str::from_utf8(&request[..end]).unwrap();
+    assert!(headers.lines().next().unwrap().to_ascii_lowercase().contains("/sendmediagroup "));
+    let boundary = headers
+        .lines()
+        .find_map(|line| {
+            let (field, value) = line.split_once(':')?;
+            field
+                .eq_ignore_ascii_case("content-type")
+                .then(|| value.split_once("boundary=").map(|(_, boundary)| boundary))
+                .flatten()
+        })
+        .unwrap();
+    raw_multipart::raw_parts(&request[end + 4..], boundary)
+}
+
+#[tokio::test]
+async fn album_occurrences_round_trip_through_both_public_constructors_and_send_paths() {
+    use std::collections::BTreeSet;
+
+    use teloxide_core::requests::MultipartRequest;
+
+    let source = InputFile::memory(&b"fixture"[..]);
+    let cached = serde_json::to_value(&source).unwrap();
+    let copy = |name| source.clone().file_name(name);
+    let visual = vec![
+        InputMediaPhoto::new(copy("photo")).into(),
+        InputMediaLivePhoto::new(copy("live"), copy("live-photo")).into(),
+        InputMediaVideo::new(copy("video"))
+            .thumbnail(copy("video-thumb"))
+            .cover(InputFile::memory(&b"cover"[..]).file_name("cover"))
+            .into(),
+    ];
+    let audio = vec![
+        InputMediaAudio::new(copy("audio")).thumbnail(copy("audio-thumb")).into(),
+        InputMediaAudio::new(copy("audio-other")).into(),
+    ];
+    let documents = vec![
+        InputMediaDocument::new(copy("document")).thumbnail(copy("doc-thumb")).into(),
+        InputMediaDocument::new(copy("doc-other")).into(),
+    ];
+    let cases = [
+        (
+            visual,
+            vec![
+                (0, "media", "photo"),
+                (1, "media", "live"),
+                (1, "photo", "live-photo"),
+                (2, "media", "video"),
+                (2, "thumbnail", "video-thumb"),
+                (2, "cover", "cover"),
+            ],
+        ),
+        (
+            audio,
+            vec![
+                (0, "media", "audio"),
+                (0, "thumbnail", "audio-thumb"),
+                (1, "media", "audio-other"),
+            ],
+        ),
+        (
+            documents,
+            vec![
+                (0, "media", "document"),
+                (0, "thumbnail", "doc-thumb"),
+                (1, "media", "doc-other"),
+            ],
+        ),
+    ];
+    for (items, expected) in cases {
+        for manual in [false, true] {
+            for borrowed in [false, true] {
+                let wire = capture_inner(
+                    |bot| {
+                        if manual {
+                            MultipartRequest::new(
+                                bot,
+                                SendMediaGroup::new(ChatId(7), items.clone()),
+                            )
+                        } else {
+                            bot.send_media_group(ChatId(7), items.clone())
+                        }
+                    },
+                    borrowed,
+                )
+                .await;
+                let parts = captured_album_parts(&wire);
+                let media: Value = serde_json::from_slice(
+                    &parts.iter().find(|(key, _, _)| key == "media").unwrap().2,
+                )
+                .unwrap();
+                let mut seen = BTreeSet::new();
+                for &(index, slot, filename) in &expected {
+                    let id =
+                        media[index][slot].as_str().unwrap().strip_prefix("attach://").unwrap();
+                    assert!(seen.insert(id), "{index}/{slot}: shared reference {id}");
+                    let mut matches = parts.iter().filter(|(key, _, _)| key == id);
+                    let (_, actual_name, bytes) = matches.next().unwrap();
+                    assert_eq!(actual_name, filename);
+                    assert_eq!(
+                        bytes.as_slice(),
+                        if filename == "cover" { &b"cover"[..] } else { &b"fixture"[..] }
+                    );
+                    assert!(matches.next().is_none());
+                }
+                assert_eq!(parts.len(), 2 + expected.len(), "no orphan file parts");
+            }
+        }
+        let standalone = serde_json::to_value(&items).unwrap();
+        assert_eq!(standalone[0]["media"], cached);
+    }
+}
+
+#[tokio::test]
+async fn custom_multipart_payload_uses_the_default_without_a_new_trait_method() {
+    use teloxide_core::requests::{MultipartPayload, MultipartRequest};
+
+    #[derive(serde::Serialize)]
+    struct Custom {
+        chat_id: ChatId,
+        media: Vec<InputFile>,
+    }
+
+    impl Payload for Custom {
+        type Output = bool;
+        const NAME: &'static str = "SendMediaGroup";
+    }
+
+    impl MultipartPayload for Custom {
+        fn copy_files(&self, visit: &mut dyn FnMut(InputFile)) {
+            self.media.iter().cloned().for_each(visit);
+        }
+
+        fn move_files(&mut self, visit: &mut dyn FnMut(InputFile)) {
+            self.media.drain(..).for_each(visit);
+        }
+    }
+
+    let same = InputFile::memory(&b"custom fixture"[..]).file_name("first");
+    let serialized = serde_json::to_value(&same).unwrap();
+    let id = serialized.as_str().unwrap().strip_prefix("attach://").unwrap();
+    for borrowed in [false, true] {
+        let wire = capture_inner(
+            |bot| {
+                MultipartRequest::new(
+                    bot,
+                    Custom {
+                        chat_id: ChatId(7),
+                        media: vec![same.clone(), same.clone().file_name("second")],
+                    },
+                )
+            },
+            borrowed,
+        )
+        .await;
+        let parts = captured_album_parts(&wire);
+        let media: Value =
+            serde_json::from_slice(&parts.iter().find(|(key, _, _)| key == "media").unwrap().2)
+                .unwrap();
+        assert_eq!(media, json!([serialized, serialized]));
+        let mut files: Vec<_> = parts
+            .iter()
+            .filter(|(key, _, bytes)| key == id && bytes == b"custom fixture")
+            .map(|(_, filename, _)| filename.as_str())
+            .collect();
+        files.sort_unstable();
+        assert_eq!(files, ["first", "second"]);
+    }
+}

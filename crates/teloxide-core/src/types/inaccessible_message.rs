@@ -1,18 +1,52 @@
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{de, Deserialize, Deserializer, Serialize, Serializer};
 
 use super::inaccessible_message_policy;
 use crate::types::{Chat, MessageId};
 
 /// This object describes a message that was deleted or is otherwise
 /// inaccessible to the bot.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+///
+/// Older archives may omit the `date` discriminator. If present, it must be
+/// the integer zero; serialization always writes it.
+#[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]
 pub struct InaccessibleMessage {
     /// Chat the message belonged to
     pub chat: Chat,
     /// Unique message identifier inside the chat
-    #[serde(flatten)]
+    #[cfg_attr(test, serde(flatten))]
     pub message_id: MessageId,
+}
+
+impl<'de> Deserialize<'de> for InaccessibleMessage {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        #[derive(Deserialize)]
+        struct Wire {
+            chat: Chat,
+            #[serde(flatten)]
+            message_id: MessageId,
+            #[serde(default, deserialize_with = "deserialize_inaccessible_date")]
+            date: (),
+        }
+
+        let Wire { chat, message_id, date: () } = Wire::deserialize(deserializer)?;
+        Ok(Self { chat, message_id })
+    }
+}
+
+fn deserialize_inaccessible_date<'de, D>(deserializer: D) -> Result<(), D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let date = i64::deserialize(deserializer)?;
+    if inaccessible_message_policy::is_inaccessible(date) {
+        Ok(())
+    } else {
+        Err(de::Error::custom("inaccessible message date must be zero"))
+    }
 }
 
 /// Constant `date` discriminator required by the Bot API wire format.

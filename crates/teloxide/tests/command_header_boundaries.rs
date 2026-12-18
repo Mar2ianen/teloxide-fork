@@ -257,10 +257,18 @@ fn overlapping_prefixes_accept_unique_literal_routes_and_preserve_arguments() {
 fn overlap_neither_overrides_a_legacy_route_nor_breaks_ambiguity_by_order() {
     use telorite::utils::command::{BotCommands, ParseError};
 
+    fn unknown_from_parser(args: String) -> Result<(u16,), ParseError> {
+        Err(ParseError::UnknownCommand(format!("custom argument: {args}")))
+    }
+
     #[derive(BotCommands, Debug, PartialEq)]
     #[command(prefix = "", rename_rule = "lowercase")]
     enum Legacy {
         Go(u16),
+        #[command(parse_with = unknown_from_parser)]
+        Custom(u16),
+        #[command(prefix = "custom ", rename = "special")]
+        CustomSpecial,
         #[command(prefix = "go ")]
         Special,
         #[command(prefix = "new ")]
@@ -273,6 +281,12 @@ fn overlap_neither_overrides_a_legacy_route_nor_breaks_ambiguity_by_order() {
     // A recognized legacy route keeps its argument error; a failed argument
     // parser is never an invitation to dispatch a different command.
     assert!(matches!(Legacy::parse("go special", ""), Err(ParseError::IncorrectFormat(_))));
+    // An error from a custom parser can itself be UnknownCommand. The
+    // legacy route was selected before that error, so there is no fallback.
+    assert!(matches!(
+        Legacy::parse("custom special", ""),
+        Err(ParseError::UnknownCommand(name)) if name == "custom argument: special"
+    ));
     assert_eq!(Legacy::parse("new route body", "").unwrap(), Legacy::Route("body".to_owned()),);
     assert!(matches!(
         Legacy::parse("new route longer", ""),

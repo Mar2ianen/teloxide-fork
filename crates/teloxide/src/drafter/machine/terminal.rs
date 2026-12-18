@@ -23,7 +23,7 @@ where
         final_payload: B::Final,
         mut reply: oneshot::Sender<Result<B::SegmentOutput, DraftCommitError<B::Error>>>,
     ) -> bool {
-        if self.preview_accepted_without_id.is_some() {
+        if self.preview_state.accepted_without_id() {
             let _ = reply.send(Err(DraftCommitError::AcceptedWithoutId));
             return true;
         }
@@ -433,7 +433,7 @@ where
         self.flush_waiters.drain(..).for_each(|waiter| {
             let _ = waiter.reply.send(Err(DraftFlushError::WorkerStopped));
         });
-        if self.preview_accepted_without_id.is_some() {
+        if self.preview_state.accepted_without_id() {
             self.backend.take();
             let _ = reply.send(Err(DraftFinishError::AcceptedWithoutId));
             return false;
@@ -800,7 +800,7 @@ where
         self.flush_waiters.drain(..).for_each(|waiter| {
             let _ = waiter.reply.send(Err(DraftFlushError::WorkerStopped));
         });
-        if self.preview_accepted_without_id.is_some() {
+        if self.preview_state.accepted_without_id() {
             self.backend.take();
             let _ = reply.send(Ok(()));
             return false;

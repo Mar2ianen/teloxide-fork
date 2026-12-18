@@ -325,6 +325,29 @@ fn preview_checkpoint(now: Instant, remaining: Duration) -> Option<Instant> {
     checked(remaining).or_else(|| checked(PREVIEW_RECHECK_INTERVAL))
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WorkerPreviewState {
+    Enabled,
+    Disabled,
+    AcceptedWithoutId(DraftRevision),
+}
+
+impl WorkerPreviewState {
+    fn flush_error(self, target: DraftRevision) -> Option<DraftFlushError> {
+        match self {
+            Self::Enabled => None,
+            Self::AcceptedWithoutId(accepted_revision) if target <= accepted_revision => {
+                Some(DraftFlushError::AcceptedWithoutId { accepted_revision })
+            }
+            Self::Disabled | Self::AcceptedWithoutId(_) => Some(DraftFlushError::PreviewDisabled),
+        }
+    }
+
+    fn accepted_without_id(self) -> bool {
+        matches!(self, Self::AcceptedWithoutId(_))
+    }
+}
+
 struct Worker<S, B, L>
 where
     S: PreviewSource,
@@ -344,8 +367,7 @@ where
     retry_not_before: Option<PreviewRetryDelay>,
     retry_delay: Duration,
     consecutive_preview_failures: u32,
-    preview_disabled: bool,
-    preview_accepted_without_id: Option<DraftRevision>,
+    preview_state: WorkerPreviewState,
     flush_waiters: Vec<FlushWaiter>,
     observer: Arc<dyn DrafterObserver>,
     rate_limit_key: super::DrafterRateLimitKey,
@@ -560,7 +582,7 @@ where
     }
 
     fn next_deadline(&self) -> Option<Instant> {
-        if self.preview_disabled {
+        if self.preview_state != WorkerPreviewState::Enabled {
             return None;
         }
 
@@ -595,7 +617,7 @@ where
             return PreviewRunResult::Idle;
         }
 
-        if self.preview_disabled {
+        if self.preview_state != WorkerPreviewState::Enabled {
             self.complete_flushes();
             return PreviewRunResult::Idle;
         }
@@ -733,8 +755,7 @@ where
                     DrafterPermitCompletion::Success,
                 )
                 .await;
-                self.preview_accepted_without_id = Some(snapshot.revision);
-                self.preview_disabled = true;
+                self.preview_state = WorkerPreviewState::AcceptedWithoutId(snapshot.revision);
                 self.next_watchdog = None;
                 self.retry_not_before = None;
                 self.complete_flushes();
@@ -873,7 +894,7 @@ where
             | DrafterErrorClass::Permanent
             | DrafterErrorClass::Ambiguous
             | DrafterErrorClass::Transient { retry_safe: true } => {
-                self.preview_disabled = true;
+                self.preview_state = WorkerPreviewState::Disabled;
                 self.next_watchdog = None;
                 self.complete_flushes();
             }
@@ -888,8 +909,7 @@ where
 
     fn complete_flushes(&mut self) {
         let last_delivered = self.last_delivered;
-        let preview_disabled = self.preview_disabled;
-        let preview_accepted_without_id = self.preview_accepted_without_id;
+        let preview_state = self.preview_state;
         let observer = Arc::clone(&self.observer);
         let mode = self.capabilities.mode;
         let chat_id = self.rate_limit_key.chat_id;
@@ -917,14 +937,8 @@ where
                             .and_then(DrafterBackend::preview_message_id),
                     },
                 );
-            } else if let Some(accepted_revision) =
-                preview_accepted_without_id.filter(|revision| waiter.target <= *revision)
-            {
-                let _ = waiter
-                    .reply
-                    .send(Err(DraftFlushError::AcceptedWithoutId { accepted_revision }));
-            } else if preview_disabled {
-                let _ = waiter.reply.send(Err(DraftFlushError::PreviewDisabled));
+            } else if let Some(error) = preview_state.flush_error(waiter.target) {
+                let _ = waiter.reply.send(Err(error));
             } else {
                 remaining.push(waiter);
             }
@@ -939,13 +953,8 @@ where
                 if target <= self.last_delivered {
                     let _ = reply.send(Ok(self.last_delivered));
                     self.record(DrafterEventKind::FlushComplete, Some(self.last_delivered), None);
-                } else if let Some(accepted_revision) =
-                    self.preview_accepted_without_id.filter(|revision| target <= *revision)
-                {
-                    let _ =
-                        reply.send(Err(DraftFlushError::AcceptedWithoutId { accepted_revision }));
-                } else if self.preview_disabled {
-                    let _ = reply.send(Err(DraftFlushError::PreviewDisabled));
+                } else if let Some(error) = self.preview_state.flush_error(target) {
+                    let _ = reply.send(Err(error));
                 } else {
                     self.flush_waiters.push(FlushWaiter { target, reply });
                 }
@@ -1079,8 +1088,7 @@ where
         self.retry_not_before = None;
         self.retry_delay = self.config.retry_initial;
         self.consecutive_preview_failures = 0;
-        self.preview_disabled = false;
-        self.preview_accepted_without_id = None;
+        self.preview_state = WorkerPreviewState::Enabled;
     }
 
     fn observe_cleanup_failure(&mut self, failure: CleanupFailure<B::Error>) {
@@ -1250,8 +1258,7 @@ where
             retry_not_before: None,
             retry_delay: config.retry_initial,
             consecutive_preview_failures: 0,
-            preview_disabled: false,
-            preview_accepted_without_id: None,
+            preview_state: WorkerPreviewState::Enabled,
             flush_waiters: Vec::new(),
             observer,
             rate_limit_key,

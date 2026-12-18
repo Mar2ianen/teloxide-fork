@@ -6,10 +6,8 @@ description = "The teloxide's procedural macros"
 rust-version.workspace = true
 edition.workspace = true
 license.workspace = true
-homepage.workspace = true
 repository.workspace = true
 
-documentation = "https://docs.rs/teloxide-core/"
 # FIXME: add a simple readme for teloxide-macros
 #readme = "README.md"
 

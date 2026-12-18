@@ -461,4 +461,4 @@ lean_model = "teloxide_utf16_verification.model_outbox_heartbeat"
 items = ["crate::model_outbox_heartbeat", "crate::outbox_heartbeat_policy::admit_timer_deadline"]
 label = "refines"
 spec = "outbox_heartbeat_spec.admit"
-axioms = ["Classical.choice", "Quot.sound", "propext"]
+axioms = ["Quot.sound", "propext"]

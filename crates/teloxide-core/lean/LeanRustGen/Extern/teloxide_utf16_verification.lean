@@ -139,3 +139,6 @@ def teloxide_utf16_verification.model_drafter_preview_address.rs : type_of% @tel
 
 @[extern "rs:crate::model_command_route_step(_,_,_)"]
 def teloxide_utf16_verification.model_command_route_step.rs : type_of% @teloxide_utf16_verification.model_command_route_step := @teloxide_utf16_verification.model_command_route_step
+
+@[extern "rs:crate::model_outbox_heartbeat(_,_)"]
+def teloxide_utf16_verification.model_outbox_heartbeat.rs : type_of% @teloxide_utf16_verification.model_outbox_heartbeat := @teloxide_utf16_verification.model_outbox_heartbeat

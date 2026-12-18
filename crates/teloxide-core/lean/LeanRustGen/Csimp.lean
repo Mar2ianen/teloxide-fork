@@ -20,6 +20,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.message_p
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.multipart_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.nedobot_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbound_scheduler_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.outbox_heartbeat_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.parse_mode_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.percentage_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.polling_subscription_spec
@@ -288,3 +289,9 @@ def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @d
 def teloxide_utf16_verification.model_command_route_step.impl : type_of% @command_route_spec.step := @command_route_spec.step
 
 @[csimp] theorem teloxide_utf16_verification.model_command_route_step.csimp : @command_route_spec.step = @teloxide_utf16_verification.model_command_route_step.impl := rfl
+
+/-- `outbox_heartbeat_spec.admit` runs the Rust function `crate::model_outbox_heartbeat`: `teloxide_utf16_verification.model_outbox_heartbeat.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_outbox_heartbeat(_,_)"]
+def teloxide_utf16_verification.model_outbox_heartbeat.impl : type_of% @outbox_heartbeat_spec.admit := @outbox_heartbeat_spec.admit
+
+@[csimp] theorem teloxide_utf16_verification.model_outbox_heartbeat.csimp : @outbox_heartbeat_spec.admit = @teloxide_utf16_verification.model_outbox_heartbeat.impl := rfl

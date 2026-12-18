@@ -1888,4 +1888,23 @@ def model_command_route_step
   | command_route_policy.CommandRoute.Legacy value => ok (3#u8, some value)
   | command_route_policy.CommandRoute.LegacyError err => ok (4#u8, some err)
 
+/-- [teloxide_utf16_verification::outbox_heartbeat_policy::admit_timer_deadline]:
+    Source: 'src/outbox_heartbeat_policy.rs', lines 4:0-6:1 -/
+def outbox_heartbeat_policy.admit_timer_deadline
+  {T : Type _} (candidate : Option T) (rounding_fits : Bool) :
+  Result (Option T)
+  := do
+  if rounding_fits
+  then ok candidate
+  else ok none
+
+/-- [teloxide_utf16_verification::model_outbox_heartbeat]:
+    Source: 'src/lib.rs', lines 990:0-992:1
+    Visibility: public -/
+def model_outbox_heartbeat
+  (candidate : Option Std.U64) (rounding_fits : Bool) :
+  Result (Option Std.U64)
+  := do
+  outbox_heartbeat_policy.admit_timer_deadline candidate rounding_fits
+
 end teloxide_utf16_verification

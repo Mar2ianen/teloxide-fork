@@ -853,3 +853,21 @@ hash = "sha256:475acea94afa23dfa060063140ddb409bb81a415a09927d0e2b6f22705b5b812"
 status = "proved"
 axioms = ["Classical.choice", "Quot.sound", "propext"]
 proof = "lean/Proofs/CommandRoute.lean:9"
+
+[[model]]
+rust = "crate::model_game_score_admission"
+lean = "teloxide_utf16_verification.model_game_score_admission"
+items = [
+  { rust = "crate::game_score_policy::admissible_game_score", hash = "sha256:a89222e4cfe486cec4c136420ac42823137d9642be9b46689cc4f19eeddd6d65" },
+  { rust = "crate::model_game_score_admission", hash = "sha256:57ec36fdd0fd0012448f8f4cc71812d90b153f1ca696ee9fc1c841d3593176f6" },
+]
+
+[[model.obligation]]
+label = "refines"
+spec = "game_score_spec.admissible"
+spec_block = "crate::game_score_spec"
+spec_hash = "sha256:7663af020d6e73b339cc9095132b2395bb2fc4e4ef44d939b1bd514ffe1eb550"
+hash = "sha256:0a72e2be332276b446065584ad4ccf47b049e12b58403e49d587a30740c84d7e"
+status = "proved"
+axioms = ["Classical.choice", "Quot.sound", "propext"]
+proof = "lean/Proofs/GameScoreAdmission.lean:8"

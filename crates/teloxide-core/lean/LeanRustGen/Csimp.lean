@@ -9,6 +9,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.dispatche
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.drafter_preview_address_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.durable_object_cas_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.ephemeral_address_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.game_score_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.get_or_default_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.help_username_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.inaccessible_message_spec
@@ -288,3 +289,9 @@ def teloxide_utf16_verification.model_drafter_preview_address.impl : type_of% @d
 def teloxide_utf16_verification.model_command_route_step.impl : type_of% @command_route_spec.step := @command_route_spec.step
 
 @[csimp] theorem teloxide_utf16_verification.model_command_route_step.csimp : @command_route_spec.step = @teloxide_utf16_verification.model_command_route_step.impl := rfl
+
+/-- `game_score_spec.admissible` runs the Rust function `crate::model_game_score_admission`: `teloxide_utf16_verification.model_game_score_admission.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_game_score_admission(_)"]
+def teloxide_utf16_verification.model_game_score_admission.impl : type_of% @game_score_spec.admissible := @game_score_spec.admissible
+
+@[csimp] theorem teloxide_utf16_verification.model_game_score_admission.csimp : @game_score_spec.admissible = @teloxide_utf16_verification.model_game_score_admission.impl := rfl

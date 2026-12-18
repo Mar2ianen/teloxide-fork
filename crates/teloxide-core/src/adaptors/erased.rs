@@ -1437,7 +1437,7 @@ trait ErasableRequester<'a> {
     fn set_game_score(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         chat_id: ChatId,
         message_id: MessageId,
     ) -> ErasedRequest<'a, SetGameScore, Self::Err>;
@@ -1445,7 +1445,7 @@ trait ErasableRequester<'a> {
     fn set_game_score_inline(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         inline_message_id: String,
     ) -> ErasedRequest<'a, SetGameScoreInline, Self::Err>;
 
@@ -2969,7 +2969,7 @@ where
     fn set_game_score(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         chat_id: ChatId,
         message_id: MessageId,
     ) -> ErasedRequest<'a, SetGameScore, Self::Err> {
@@ -2979,7 +2979,7 @@ where
     fn set_game_score_inline(
         &self,
         user_id: UserId,
-        score: u64,
+        score: i32,
         inline_message_id: String,
     ) -> ErasedRequest<'a, SetGameScoreInline, Self::Err> {
         Requester::set_game_score_inline(self, user_id, score, inline_message_id).erase()

@@ -9,6 +9,10 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "game_score_policy.rs": (
+        "../../../crates/teloxide-core/src/requests/validation/game_score_policy.rs",
+        "crates/teloxide-core/src/requests/validation/game_score_policy.rs",
+    ),
     "command_route_policy.rs": (
         "../../../crates/teloxide-macros/src/command_route_policy.rs",
         "crates/teloxide-macros/src/command_route_policy.rs",

@@ -5,6 +5,7 @@ use serde::Serialize;
 use crate::types::{True, UserId};
 
 impl_payload! {
+    @[validate = crate::requests::validation::validate_set_game_score_inline]
     /// Use this method to set the score of the specified user in a game. On success, returns _True_. Returns an error, if the new score is not greater than the user's current score in the chat and force is False.
     ///
     /// See also: [`SetGameScore`](crate::payloads::SetGameScore)
@@ -14,7 +15,7 @@ impl_payload! {
             /// User identifier
             pub user_id: UserId,
             /// New score
-            pub score: u64,
+            pub score: i32,
             /// Identifier of the inline message
             pub inline_message_id: String [into],
         }

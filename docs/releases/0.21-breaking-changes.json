@@ -1362,6 +1362,47 @@
       }
     },
     {
+      "id": "BC-021-35",
+      "pull_requests": [],
+      "affected_api": "SetGameScore.score; SetGameScoreInline.score; Requester and adaptors",
+      "old_contract": "u64; scores outside the server int32 domain could be serialized",
+      "new_contract": "i32; a negative score is rejected before Bot transport",
+      "reason": "Both pinned Bot API paths convert score to signed int32 before dispatch; the frozen contract requires a non-negative score.",
+      "categories": [
+        "source",
+        "behavioral",
+        "runtime"
+      ],
+      "compile_detection": "yes",
+      "compile_detection_note": "Old u64 variables fail with E0308 in both payload constructors; i32::try_from is a checked migration.",
+      "migration": "Convert with i32::try_from(old_score)?; do not cast or clamp. Existing non-negative i32 callers can pass scores directly.",
+      "constraints": "ChatId and response types unchanged. Formal covers the pure sign check only; public requester tests cover transport wiring.",
+      "format_compatibility": {
+        "json": "Unchanged for 0..=i32::MAX.",
+        "ron": "not audited",
+        "cbor": "not audited",
+        "persistence": "not applicable"
+      },
+      "integration_status": "pending",
+      "verification_status": "pending",
+      "merge_commit": null,
+      "evidence": {
+        "compile_fail": [
+          "requests::validation module migration doctest"
+        ],
+        "compile_pass": [
+          "requests::validation module migration doctest"
+        ],
+        "behavioral": [
+          "game_score_public_requests_reject_negatives_without_connecting"
+        ],
+        "wire": [
+          "game_score_requesters_keep_valid_boundaries_and_targets_on_the_wire"
+        ],
+        "formal": []
+      }
+    },
+    {
       "id": "BC-021-L01",
       "pull_requests": [
         691

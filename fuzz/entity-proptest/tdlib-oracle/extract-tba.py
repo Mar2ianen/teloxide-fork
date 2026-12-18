@@ -17,10 +17,15 @@ names = [
     "get_text_entity_type",
     "get_text_entity",
     "get_bot_command",
+    "get_passport_element_type(td::Slice",
+    "get_passport_element_hash",
+    "get_passport_element_error_source",
+    "get_passport_element_error",
 ]
 bodies = []
 for name in names:
-    marker = f"Client::{name}("
+    signature = name if "(" in name else f"{name}("
+    marker = f"Client::{signature}"
     if source.count(marker) != 1:
         raise SystemExit(f"ambiguous extraction: {name}")
     start = source.rfind("\n", 0, source.index(marker)) + 1
@@ -31,6 +36,7 @@ prefix = r'''
 #include "primitives.h"
 #include "td/utils/JsonBuilder.h"
 #include "td/utils/logging.h"
+#include "td/utils/base64.h"
 #include "td/telegram/td_api.h"
 
 namespace telegram_bot_api {
@@ -46,6 +52,14 @@ public:
         get_text_entity(td::JsonValue&& value);
     static td::Result<td_api::object_ptr<td_api::botCommand>>
         get_bot_command(td::JsonValue&& value);
+    static td_api::object_ptr<td_api::PassportElementType>
+        get_passport_element_type(td::Slice type);
+    static td::Result<td::string>
+        get_passport_element_hash(td::Slice encoded_hash);
+    static td::Result<td_api::object_ptr<td_api::InputPassportElementErrorSource>>
+        get_passport_element_error_source(td::JsonObject& object);
+    static td::Result<td_api::object_ptr<td_api::inputPassportElementError>>
+        get_passport_element_error(td::JsonValue&& value);
 };
 '''
 suffix = r'''
@@ -56,6 +70,17 @@ Reply tba_request(const std::string& op, std::string input) {
     using telegram_bot_api::Client;
     auto parsed = td::json_decode(td::MutableSlice(input));
     if (parsed.is_error()) return {1, parsed.error().message().str()};
+    if (op == "tba-passport-unspecified") {
+        auto result = Client::get_passport_element_error(parsed.move_as_ok());
+        if (result.is_error()) return {1, result.error().message().str()};
+        const auto& error = *result.ok();
+        if (error.source_->get_id() != api::inputPassportElementErrorSourceUnspecified::ID)
+            return {2, "expected the unspecified passport source object"};
+        const auto& source =
+            static_cast<const api::inputPassportElementErrorSourceUnspecified&>(*error.source_);
+        return {0, std::to_string(error.type_->get_id()) + " " + hex_text(source.element_hash_) +
+                       " " + hex_text(error.message_)};
+    }
     if (op == "tba-command") {
         auto result = Client::get_bot_command(parsed.move_as_ok());
         if (result.is_error()) return {1, result.error().message().str()};

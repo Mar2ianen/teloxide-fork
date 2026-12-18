@@ -745,8 +745,8 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
         others_can_mark_tasks_as_done: false,
     };
     let expected_task_modes: [Option<&str>; 4] = [Some("HTML"), None, None, Some("MarkdownV2")];
-    let assert_checklist_wire = |request: &[u8], expected_mode: Option<&str>| {
-        let payload = json_request(request, "sendChecklist");
+    let assert_checklist_wire = |request: &[u8], endpoint: &str, expected_mode: Option<&str>| {
+        let payload = json_request(request, endpoint);
         let checklist = &payload["checklist"];
         assert_eq!(checklist.get("parse_mode").and_then(Value::as_str), expected_mode);
         let modes: Vec<Option<&str>> = checklist["tasks"]
@@ -766,18 +766,32 @@ async fn default_parse_mode_visits_checklist_title_and_tasks_but_not_poll_questi
             )
         })
         .await;
-        assert_checklist_wire(&request, expected_mode);
+        assert_checklist_wire(&request, "sendChecklist", expected_mode);
 
         // Same precedence on the send_ref path.
         let request = capture_send_ref(|bot| {
             bot.parse_mode(ParseMode::Html).send_checklist(
                 BusinessConnectionId("fixture".into()),
                 ChatId(7),
-                checklist(title_entities),
+                checklist(title_entities.clone()),
             )
         })
         .await;
-        assert_checklist_wire(&request, expected_mode);
+        assert_checklist_wire(&request, "sendChecklist", expected_mode);
+
+        for use_send_ref in [false, true] {
+            let build = |bot: Bot| {
+                bot.parse_mode(ParseMode::Html).edit_message_checklist(
+                    BusinessConnectionId("fixture".into()),
+                    ChatId(7),
+                    MessageId(8),
+                    checklist(title_entities.clone()),
+                )
+            };
+            let request =
+                if use_send_ref { capture_send_ref(build).await } else { capture(build).await };
+            assert_checklist_wire(&request, "editMessageChecklist", expected_mode);
+        }
     }
     for (explanation_entities, description_entities, expected_mode, description_mode) in
         [(None, Some(vec![]), Some("HTML"), None), (Some(vec![]), None, None, Some("HTML"))]
@@ -837,6 +851,148 @@ async fn guest_default_preserves_explicit_fields_on_both_send_paths() {
             let result: Value =
                 serde_json::from_str(multipart_field(&request, "result").unwrap()).unwrap();
             assert_eq!(result["input_message_content"]["parse_mode"].as_str(), expected);
+        }
+    }
+}
+
+#[tokio::test]
+async fn default_parse_mode_inline_delegate_wire_matrix() {
+    // All four public routes share the same result traversal, including both
+    // top-level and nested formatting. Guest construction timing is covered
+    // separately (replacement is not rewritten).
+    let cases = [
+        (json!({}), json!({}), Some("HTML"), Some("HTML")),
+        (json!({"caption_entities":[]}), json!({}), None, Some("HTML")),
+        (
+            json!({"parse_mode":"MarkdownV2"}),
+            json!({"entities":[{"type":"bold","offset":0,"length":4}]}),
+            Some("MarkdownV2"),
+            None,
+        ),
+        (
+            json!({}),
+            json!({"parse_mode":"MarkdownV2","entities":[]}),
+            Some("HTML"),
+            Some("MarkdownV2"),
+        ),
+    ];
+    for use_send_ref in [false, true] {
+        for (outer, nested, outer_mode, inner_mode) in &cases {
+            for endpoint in [
+                "answerInlineQuery",
+                "answerGuestQuery",
+                "answerWebAppQuery",
+                "savePreparedInlineMessage",
+            ] {
+                let mut wire = outer.clone();
+                wire["type"] = json!("photo");
+                wire["id"] = json!("fixture");
+                wire["photo_file_id"] = json!("cached-photo");
+                wire["caption"] = json!("caption");
+                wire["input_message_content"] = nested.clone();
+                wire["input_message_content"]["message_text"] = json!("text");
+                let result = serde_json::from_value::<InlineQueryResult>(wire).unwrap();
+                macro_rules! capture_route {
+                    (|$bot:ident| $request:expr) => {{
+                        let build = |bot: Bot| {
+                            let $bot = bot.parse_mode(ParseMode::Html);
+                            $request
+                        };
+                        if use_send_ref {
+                            capture_send_ref(build).await
+                        } else {
+                            capture(build).await
+                        }
+                    }};
+                }
+                let request = match endpoint {
+                    "answerInlineQuery" => {
+                        capture_route!(|bot| bot
+                            .answer_inline_query(InlineQueryId("fixture".into()), [result],))
+                    }
+                    "answerGuestQuery" => {
+                        capture_route!(|bot| bot.answer_guest_query("fixture", result))
+                    }
+                    "answerWebAppQuery" => {
+                        capture_route!(|bot| bot.answer_web_app_query("fixture", result))
+                    }
+                    "savePreparedInlineMessage" => {
+                        capture_route!(|bot| bot.save_prepared_inline_message(UserId(1), result))
+                    }
+                    _ => unreachable!(),
+                };
+                assert!(
+                    String::from_utf8_lossy(&request).to_ascii_lowercase().starts_with(&format!(
+                        "post /bot123:test/{} http/1.1",
+                        endpoint.to_ascii_lowercase()
+                    )),
+                    "{endpoint} send_ref={use_send_ref}"
+                );
+                let field = if endpoint == "answerInlineQuery" { "results" } else { "result" };
+                let parsed: Value =
+                    serde_json::from_str(multipart_field(&request, field).unwrap()).unwrap();
+                let result = if endpoint == "answerInlineQuery" { &parsed[0] } else { &parsed };
+                let content = &result["input_message_content"];
+                assert_eq!(
+                    (result["parse_mode"].as_str(), content["parse_mode"].as_str()),
+                    (*outer_mode, *inner_mode),
+                    "{endpoint} send_ref={use_send_ref} result={result}"
+                );
+                assert_eq!(result.get("caption_entities"), outer.get("caption_entities"));
+                assert_eq!(content.get("entities"), nested.get("entities"));
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn default_parse_mode_poll_preserves_explicit_restricted_positions() {
+    for use_send_ref in [false, true] {
+        for explicit_question in [false, true] {
+            let build = |bot: Bot| {
+                let request = bot
+                    .parse_mode(ParseMode::Html)
+                    .send_poll(
+                        ChatId(7),
+                        "Question",
+                        [
+                            InputPollOption::new("One"),
+                            InputPollOption::new("Two").text_parse_mode(ParseMode::MarkdownV2),
+                            InputPollOption::new("Three")
+                                .text_entities(Vec::<MessageEntity>::new()),
+                        ],
+                    )
+                    .type_(PollType::Quiz)
+                    .correct_option_ids([0])
+                    .description("description")
+                    .explanation("explanation")
+                    .explanation_entities(Vec::<MessageEntity>::new());
+                if explicit_question {
+                    request.question_parse_mode(ParseMode::MarkdownV2)
+                } else {
+                    request
+                }
+            };
+            let request =
+                if use_send_ref { capture_send_ref(build).await } else { capture(build).await };
+            assert_eq!(
+                multipart_field(&request, "question_parse_mode"),
+                explicit_question.then_some("MarkdownV2")
+            );
+            assert_eq!(multipart_field(&request, "description_parse_mode"), Some("HTML"));
+            assert!(multipart_field(&request, "explanation_parse_mode").is_none());
+            assert_eq!(multipart_field(&request, "explanation_entities"), Some("[]"));
+            let options: Value =
+                serde_json::from_str(multipart_field(&request, "options").unwrap()).unwrap();
+            assert_eq!(
+                options,
+                json!([
+                    {"text":"One"},
+                    {"text":"Two","text_parse_mode":"MarkdownV2"},
+                    {"text":"Three","text_entities":[]}
+                ]),
+                "send_ref={use_send_ref} explicit_question={explicit_question}"
+            );
         }
     }
 }

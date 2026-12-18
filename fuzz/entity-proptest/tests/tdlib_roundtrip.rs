@@ -284,12 +284,31 @@ fn parse_framed_response(stdout: &str) -> Result<Parsed, String> {
     Ok((text, entities))
 }
 
+// The checked public constructor must accept these valid entity sets without
+// changing either writer. Feed its exact output to the independent parser.
+fn checked_markup(
+    format: Format,
+    text: &str,
+    entities: &[MessageEntity],
+) -> Result<String, TestCaseError> {
+    let checked = Renderer::try_new(text, entities).map_err(|error| {
+        TestCaseError::fail(format!("{format:?}: valid entity set rejected: {error}"))
+    })?;
+    let markup = format.render(&checked);
+    prop_assert_eq!(
+        &markup,
+        &format.render(&Renderer::new(text, entities)),
+        "{:?}: checked and legacy constructors differ",
+        format
+    );
+    Ok(markup)
+}
+
 fn assert_roundtrip(batch: &mut Batch, case: &FormattedText) -> Result<(), TestCaseError> {
     let format = batch.format;
-    let renderer = Renderer::new(&case.text, &case.entities);
     let mut expected = case.entities.iter().map(Entity::expected).collect::<Vec<_>>();
     expected.sort_unstable();
-    let rendered = format.render(&renderer);
+    let rendered = checked_markup(format, &case.text, &case.entities)?;
     let actual = match batch.request(&rendered) {
         Ok(actual) => actual,
         Err(OracleError::Rejected(error)) => {
@@ -540,8 +559,7 @@ fn tdlib_renderer_roundtrip_html_pre() {
     // payload.
     let text = "🦀first\n`\\&\nmid\nend🪐\nlast";
     let entities = [MessageEntity::pre(None, 8, 7), MessageEntity::pre(Some("rust".into()), 15, 6)];
-    let renderer = Renderer::new(text, &entities);
-    let rendered = renderer.as_html();
+    let rendered = checked_markup(Format::Html, text, &entities).unwrap();
     let mut expected = entities.iter().map(Entity::expected).collect::<Vec<_>>();
     expected.sort_unstable();
     let actual = Batch::new(Format::Html)
@@ -627,7 +645,7 @@ fn tdlib_html_attribute_whitespace_and_controls() {
 }
 
 fn assert_payload_rows(batch: &mut Batch, text: &str, entities: &[MessageEntity], rows: &[&str]) {
-    let output = batch.format.render(&Renderer::new(text, entities));
+    let output = checked_markup(batch.format, text, entities).unwrap();
     let (actual_text, actual_entities) = batch
         .request(&output)
         .unwrap_or_else(|error| panic!("{:?}: {error:?}; output = {output:?}", batch.format));
@@ -726,15 +744,15 @@ fn tdlib_renderer_roundtrip_ids() {
         added_to_attachment_menu: false,
     };
     let text = "🦀Ada🪐";
-    let mention = MessageEntity::text_mention(user, 2, 5);
     for format in [Format::MarkdownV2, Format::Html] {
         let mut batch = Batch::new(format);
-        assert_payload_rows(
-            &mut batch,
-            text,
-            std::slice::from_ref(&mention),
-            &["text_mention 2 5 123456789"],
-        );
+        // Digit-boundary IDs exercise numeric capacity sizing in both writers.
+        for id in [1, 9, 10, 99, 100, user.id.0] {
+            let mention =
+                MessageEntity::text_mention(User { id: UserId(id), ..user.clone() }, 2, 5);
+            let row = format!("text_mention 2 5 {id}");
+            assert_payload_rows(&mut batch, text, &[mention], &[&row]);
+        }
         batch.finish().unwrap();
     }
 
@@ -776,10 +794,9 @@ fn tdlib_renderer_roundtrip_multiline() {
     // Astral scalar before and inside the entity, with an internal newline.
     let text = "🦀before\nbold🪐\ncontinuation\nend";
     let entities = [MessageEntity::bold(9, 19)];
-    let renderer = Renderer::new(text, &entities);
     let expected = entities.iter().map(Entity::expected).collect::<Vec<_>>();
     for format in [Format::MarkdownV2, Format::Html] {
-        let rendered = format.render(&renderer);
+        let rendered = checked_markup(format, text, &entities).unwrap();
         let actual = Batch::new(format)
             .request(&rendered)
             .unwrap_or_else(|error| panic!("{format:?}: {error:?}; rendered = {rendered:?}"));

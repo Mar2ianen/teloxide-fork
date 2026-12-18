@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # The public tooling is built out of tree. Only this audited commit is used.
-generator_commit='eae93bdae2fe807be317b846cb1c5d982e525a2b'
+generator_commit='9ab7c72d941c4e5d0643f62bf3de88aac0d09839'
 toolchain='1.85.1'
 repo=$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --show-toplevel)
 head=$(git -C "$repo" rev-parse HEAD)

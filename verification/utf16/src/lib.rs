@@ -993,3 +993,25 @@ lean_rust::lean! {
 pub fn model_game_score_admission(score: i32) -> bool {
     game_score_policy::admissible_game_score(score)
 }
+
+#[path = "url_prefix_policy.rs"]
+mod url_prefix_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod url_prefix_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- Offsets refer to the first actual colon and first body delimiter.
+    -- An absent body delimiter uses the Rust adapter's sentinel.
+    def admits (colon firstDelimiter : Usize) : Bool :=
+      decide (0 < colon.val ∧ colon.val < firstDelimiter.val)
+    "#
+}
+
+/// Boundary admission for the first colon of an unparsed URL.
+#[lean_rust::model(refines = url_prefix_spec::admits)]
+pub fn model_url_leading_scheme_colon(colon: usize, first_delimiter: usize) -> bool {
+    url_prefix_policy::leading_scheme_colon(colon, first_delimiter)
+}

@@ -99,7 +99,7 @@ pub fn parse_url(raw: &str) -> Option<Url> {
     // follows the colon.
     let colon = raw.find(':');
     let slash = raw.find(['/', '?', '#']).unwrap_or(usize::MAX);
-    let leading_colon = colon.filter(|c| *c < slash && *c > 0);
+    let leading_colon = colon.filter(|&c| crate::url_prefix_policy::leading_scheme_colon(c, slash));
     if let Some(colon) = leading_colon {
         let prefix = &raw[..colon];
         let rest = &raw[colon + 1..];

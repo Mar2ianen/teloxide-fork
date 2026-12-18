@@ -1,0 +1,183 @@
+# Disposable one-branch artifact capture. Never merge into next/master.
+name: Diagnostic source-linked Formal and kernel audit for Outbox #916
+
+on:
+  push:
+    branches: [formal-diagnostic/outbox-audit-916]
+
+permissions:
+  contents: read
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  outbox-audit-916-diagnostic:
+    if: github.repository == 'Telorite/telorite' && github.repository_id == '1314387664' && github.ref == 'refs/heads/formal-diagnostic/outbox-audit-916'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Bind exact diagnostic source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "db05a1018624fe94e5c1871d29a7cb163f2f43cc"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = ".github/workflows/diagnostic-outbox-audit-916-formal.yml"
+          sha256sum --strict -c <<'HASHES'
+          47d9f3c14336bed8a0dcffc0984f0fb3ca9961f5fa65816caf2c5fa526eb28ab  .github/workflows/utf16-verification.yml
+          ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c  crates/teloxide-core/lean/lean-toolchain
+          7c0bcab94c9df6e405781d5426680c9ed2289b424d82e4b6adfcf2ba59355d49  crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+          1c12ca8c2c9bdccad881c5c2475bb311a5e29f0ad01c5563c5722dbfee51c5f3  crates/teloxide-core/lean/Proofs/OutboxHeartbeat.lean
+          69e4c001de3a636398319099f8dfc3c5ab16cf7e85ca03f6adbf6f893c0427a6  crates/teloxide-core/lean/Proofs/GameScoreAdmission.lean
+          40e3227d2293cc51aed64ee90549ac9a050204460660c0ea7863f670330f31c4  crates/teloxide-core/lean/Spec/OutboxHeartbeat.lean
+          f0ac9023089215865af75b0aa9e889ecb4cdd2f3541f7284f123e3c55d5a3f63  crates/teloxide-core/src/outbound/outbox.rs
+          cb538ae6914be6b8daf60f9018f7bde12918202cf0a860946fdc33617798b92f  crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs
+          d2ca0f46c6934c56b03d330a5dbc1914fc73d6062bb707472ef67caf113532f8  crates/teloxide-core/src/requests/validation/game_score_policy.rs
+          634bfe7b94736654ee6e7eaefc94739790084f45070f4c528f9bc0a308e88cc5  scripts/check_utf16_source_link.py
+          cdacfcce1514ff45f825f621962516730f3fb7f9407d8c10317f6d79fa79a077  scripts/check_utf16_obligations.py
+          211e810f141d45287690678433318fd81caccab638b21b12ab1726d9fa840c7a  scripts/check_utf16_lean_axioms.py
+          da3750a7a35fe2c5361673ad663ae22330d8bd2485bfb3a0e63ba037a27a7a6a  scripts/normalize_utf16_lean_generated.py
+          557b77eb5f425ab3ac5e01d94775a959130c8e7e8cffd58fa63b04627b4fbccb  verification/utf16/src/lib.rs
+          cb538ae6914be6b8daf60f9018f7bde12918202cf0a860946fdc33617798b92f  verification/utf16/src/outbox_heartbeat_policy.rs
+          d2ca0f46c6934c56b03d330a5dbc1914fc73d6062bb707472ef67caf113532f8  verification/utf16/src/game_score_policy.rs
+          593a9d0ca5892dd94c88308c15b0576c090c63075749681d7894a62d411cb985  verification/utf16/expected-obligations.toml
+          bc29aa57bcbd8930c7f1c7806efa1d1b9c7fa6b612ff21dcc617c216f60b7a8c  verification/utf16/expected-lean-axioms.toml
+          a1f42b09edf5c34d91cae247ec593764eb2151a231882dd0e294226a61f5f9b8  verification/utf16/lean-rust.lock
+          HASHES
+          python3 scripts/check_utf16_source_link.py .
+          mkdir -p "$RUNNER_TEMP/outbox-audit-916-formal"
+          printf 'repository=%s\nrepository_id=%s\nhead=%s\nrun=%s\nattempt=%s\ncandidate_parent=%s\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY_ID" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" "$(git show -s --format=%P HEAD)" \
+            > "$RUNNER_TEMP/outbox-audit-916-formal/provenance.txt"
+          sha256sum .github/workflows/utf16-verification.yml crates/teloxide-core/lean/lean-toolchain crates/teloxide-core/lean/Proofs/AxiomAudit.lean crates/teloxide-core/lean/Proofs/OutboxHeartbeat.lean crates/teloxide-core/lean/Proofs/GameScoreAdmission.lean crates/teloxide-core/lean/Spec/OutboxHeartbeat.lean crates/teloxide-core/src/outbound/outbox.rs crates/teloxide-core/src/outbound/outbox_heartbeat_policy.rs crates/teloxide-core/src/requests/validation/game_score_policy.rs scripts/check_utf16_source_link.py scripts/check_utf16_obligations.py scripts/check_utf16_lean_axioms.py scripts/normalize_utf16_lean_generated.py verification/utf16/src/lib.rs verification/utf16/src/outbox_heartbeat_policy.rs verification/utf16/src/game_score_policy.rs verification/utf16/expected-obligations.toml verification/utf16/expected-lean-axioms.toml verification/utf16/lean-rust.lock >> "$RUNNER_TEMP/outbox-audit-916-formal/provenance.txt"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      # Build the pinned lean-rust tooling OUTSIDE `nix develop`: a nested
+      # `nix build` inside the devshell intermittently produced a tool dir
+      # whose binaries failed to spawn (`cargo lean-rust: No such file or
+      # directory`) on cold runners, even though the same commands pass
+      # locally. Preflight-executing both binaries here separates tool
+      # installation failures (this step) from proof failures (later steps).
+      - name: Build pinned lean-rust tooling
+        run: |
+          tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          test "$(wc -l <<<"$tool_dir")" -eq 1
+          echo "LEAN_RUST_TOOL_DIR=$tool_dir" >> "$GITHUB_ENV"
+          ls -la "$tool_dir/bin"
+          test -x "$tool_dir/bin/cargo-lean-rust"
+          test -x "$tool_dir/bin/lean-rust"
+          test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
+          "$tool_dir/bin/lean-rust" --version
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+      - name: Provision pinned Rust for configuration proofs
+        run: |
+          rustup toolchain install nightly-2026-04-01 --profile minimal
+          rustup target add --toolchain nightly-2026-04-01 i686-unknown-linux-gnu wasm32-unknown-emscripten
+      # Reuse only pinned third-party Lake dependencies. Current project proofs,
+      # generated evidence, Rust targets and the executable oracle are rebuilt.
+      - name: Restore pinned Lake dependencies
+        id: lake-dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: formal-lake-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/utf16-verification.yml', 'crates/teloxide-core/lean/lean-toolchain', 'crates/teloxide-core/lean/lake-manifest.json', 'crates/teloxide-core/lean/lakefile.toml') }}-exact
+      - name: Require an exact Lake cache hit or use a clean build
+        if: steps.lake-dependencies.outputs.cache-hit != 'true'
+        run: rm -rf -- crates/teloxide-core/lean/.lake/packages
+
+      - name: Extract and check diagnostic source with pinned tools
+        id: extract
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
+            export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
+            for cmd in cargo-lean-rust lean-rust charon aeneas lean lake cargo rustc; do
+              command -v "$cmd"
+            done
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            lean-rust --version
+            rustc --version
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            printf "extract=success\n" >> "$RUNNER_TEMP/outbox-audit-916-formal/provenance.txt"
+            check_status=0
+            cargo lean-rust check || check_status=$?
+            printf "check_exit=%s\n" "$check_status" >> "$RUNNER_TEMP/outbox-audit-916-formal/provenance.txt"
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            printf "normalize=success\n" >> "$RUNNER_TEMP/outbox-audit-916-formal/provenance.txt"
+            exit "$check_status"
+          '
+      - name: Require strict proofs and the canonical kernel theorem inventory
+        if: steps.extract.outcome == 'success'
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
+            export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_obligations.py" \
+              "$GITHUB_WORKSPACE/verification/utf16/lean-rust.lock"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_source_link.py" "$GITHUB_WORKSPACE"
+            LEAN_RUST_REQUIRE=proved cargo build --locked
+            printf "strict_build=success\n" >> "$RUNNER_TEMP/outbox-audit-916-formal/provenance.txt"
+            python3 "$GITHUB_WORKSPACE/scripts/check_utf16_lean_axioms.py"
+            printf "kernel_axiom_audit=success\n" >> "$RUNNER_TEMP/outbox-audit-916-formal/provenance.txt"
+          '
+      - name: Capture only generated proof changes
+        if: ${{ !cancelled() && (steps.extract.outcome == 'success' || steps.extract.outcome == 'failure') }}
+        run: |
+          dir="$RUNNER_TEMP/outbox-audit-916-formal"
+          grep -Fxq 'extract=success' "$dir/provenance.txt"
+          grep -Fxq 'normalize=success' "$dir/provenance.txt"
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          from pathlib import Path
+
+          root = Path("crates/teloxide-core/lean/LeanRustGen")
+          fixed = [
+              Path("verification/utf16/lean-rust.lock"),
+              root / "Csimp.lean",
+              root / "Extern/teloxide_utf16_verification.lean",
+              root / "Model/teloxide_utf16_verification/Funs.lean",
+              root / "Model/teloxide_utf16_verification/Types.lean",
+              root / "Obligation/teloxide_utf16_verification.lean",
+          ]
+          added = sorted(
+              path for path in root.glob("Embed/teloxide_utf16_verification/*/outbox_heartbeat_spec.lean")
+              if re.fullmatch(r"h[0-9a-f]{16}", path.parent.name)
+          )
+          if len(added) != 1 or any(path.is_symlink() or not path.is_file() for path in fixed + added):
+              raise SystemExit("missing or ambiguous exact generated outbox-heartbeat modules")
+          obligations = fixed[-1].read_text()
+          for model in ("model_outbox_heartbeat", "model_game_score_admission"):
+              if model not in obligations:
+                  raise SystemExit(f"generated obligation omits reviewed Rust model {model}")
+          subprocess.run(["git", "add", "-N", "-f", "--", *map(str, added)], check=True)
+          patch = subprocess.check_output(
+              ["git", "diff", "--no-ext-diff", "--no-renames", "HEAD", "--", *map(str, fixed + added)]
+          )
+          if not patch or len(patch) > 2_000_000 or b"Binary files" in patch:
+              raise SystemExit("unexpected generated patch size or format")
+          out = Path(os.environ["RUNNER_TEMP"]) / "outbox-audit-916-formal"
+          (out / "generated.patch").write_bytes(patch)
+          PY
+      - name: Upload diagnostic patch and provenance
+        if: ${{ !cancelled() && (steps.extract.outcome == 'success' || steps.extract.outcome == 'failure') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: outbox-audit-916-formal-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/outbox-audit-916-formal/generated.patch
+            ${{ runner.temp }}/outbox-audit-916-formal/provenance.txt
+          if-no-files-found: error
+          retention-days: 2

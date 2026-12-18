@@ -1,23 +1,23 @@
-# teloxide
+# Telorite
 
 **A typed Rust framework for Telegram bots.** The Telorite-maintained fork
 of [upstream teloxide](https://github.com/teloxide/teloxide) supports polling,
 webhooks, typed commands and pluggable dialogue storage.
 
-[Telorite](https://github.com/Telorite) · [CI](https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml) · [Русский](https://github.com/Mar2ianen/teloxide-fork/blob/next/README.ru.md) · [Bot API 10.5 audit](https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/bot-api-10.5/README.md) · [MIT](https://github.com/Mar2ianen/teloxide-fork/blob/next/LICENSE)
+[Telorite](https://github.com/Telorite) · [CI](https://github.com/Telorite/telorite/actions/workflows/ci.yml) · [Русский](https://github.com/Telorite/telorite/blob/next/README.ru.md) · [Bot API 10.5 audit](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) · [MIT](https://github.com/Telorite/telorite/blob/next/LICENSE)
 
 **Status:** this README follows `next` (Rust 1.94). Bot API 10.5 coverage is
 documented in the audit above. A workspace version or Git tag is not a claim
 that the upstream crates.io package contains this fork's features; use an
 explicitly reviewed fork revision.
 
-[**Experimental: `teloxide-statistics`**](crates/teloxide-statistics/README.md).
+[**Experimental: `telorite-statistics`**](https://github.com/Telorite/telorite/blob/next/crates/teloxide-statistics/README.md).
 The separate statistics crate is available for evaluation in the 0.21 line.
 This is not a production-stability guarantee; pin a reviewed revision if you
 use it.
 
-For tagged prereleases, see [teloxide 0.21.0-rc.2](https://github.com/Mar2ianen/teloxide-fork/releases/tag/v0.21.0-rc.2)
-and the separate [teloxide-core 0.17.0-rc.3](https://github.com/Mar2ianen/teloxide-fork/releases/tag/core-v0.17.0-rc.3).
+For tagged prereleases, see [teloxide 0.21.0-rc.2](https://github.com/Telorite/telorite/releases/tag/v0.21.0-rc.2)
+and the separate [teloxide-core 0.17.0-rc.3](https://github.com/Telorite/telorite/releases/tag/core-v0.17.0-rc.3).
 The Git examples below pin a reviewed pre-release commit from `next`, not a release tag or a published crate version.
 
 ## Package names for this fork
@@ -29,13 +29,13 @@ dependency alias such as `teloxide = { package = "telorite", version = "…" }`
 with a version that has actually been published. The supporting crates retain
 their existing Rust library identifiers; use explicit Cargo aliases for
 existing imports when needed. This change does not itself publish any crates.
-See the [package transition](https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/releases/telorite-packaging.md) for all package names and the release order.
+See the [package transition](https://github.com/Telorite/telorite/blob/next/docs/releases/telorite-packaging.md) for all package names and the release order.
 
 ## Highlights
 
- - **Declarative design.** `teloxide` is based upon [`dptree`], a functional [chain of responsibility] pattern that allows you to express pipelines of message processing in a highly declarative and extensible style.
+ - **Declarative design.** Telorite is based upon [`dptree`], a functional [chain of responsibility] pattern that allows you to express pipelines of message processing in a highly declarative and extensible style.
 
-[`dptree`]: https://github.com/teloxide/dptree
+[`dptree`]: https://github.com/Telorite/dptree
 [chain of responsibility]: https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
 
  - **Feature-rich.** You can use both long polling and webhooks, configure an underlying HTTPS client, set a custom URL of a Telegram API server, do graceful shutdown, and much more.
@@ -46,16 +46,16 @@ See the [package transition](https://github.com/Mar2ianen/teloxide-fork/blob/nex
 [Redis]: https://redis.io/
 [Sqlite]: https://www.sqlite.org
 
- - **Strongly typed commands.** Define bot commands as an `enum` and `teloxide` will parse them automatically — just like JSON structures in [`serde-json`] and command-line arguments in [`structopt`].
+ - **Strongly typed commands.** Define bot commands as an `enum` and Telorite will parse them automatically — just like JSON structures in [`serde-json`] and command-line arguments in [`structopt`].
 
 [`structopt`]: https://github.com/TeXitoi/structopt
 [`serde-json`]: https://github.com/serde-rs/json
 
 ## WebAssembly and Cloudflare Workers
 
-The `next` branch has an [experimental Cloudflare Workers build](https://github.com/Mar2ianen/teloxide-fork/tree/next/experiments/cloudflare-tokio).
+The `next` branch has an [experimental Cloudflare Workers build](https://github.com/Telorite/telorite/tree/next/experiments/cloudflare-tokio).
 It uses a separate, single-threaded Emscripten/Tokio workspace. CI runs
-the compiled Worker in local workerd: real Teloxide Bot requests go to
+the compiled Worker in local workerd: real Telorite Bot requests go to
 a Bot API fixture, and typed webhook updates are routed via dptree.
 The probes cover `getMe`, text and Rich/HTML, callbacks, edits, memory
 uploads, and persistence across a restart with a SQLite-backed Durable
@@ -118,7 +118,7 @@ The canonical semantic API is under `telorite::utils::rich_text`. The
 `time-rendering` feature remains as a feature-level compatibility alias, but
 the former time-only formatter constructors and methods were replaced by the
 shared semantic API. For the full public API and feature matrix see
-[`crates/teloxide/src/features.md`](crates/teloxide/src/features.md).
+[`crates/teloxide/src/features.md`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/src/features.md).
 The implementation-specific delivery contract is documented in the Drafter
 module rustdoc and the time renderer API docs.
 
@@ -127,16 +127,16 @@ module rustdoc and the time renderer API docs.
 The 0.21.0-rc.2 candidate includes Bot API 10.5: bot settings via `setMySettings`,
 the `BotFullInfo` response from `getMe`, invited-user write-access events and
 expandable rich quotes containing arbitrary blocks. See the
-[official-source audit](docs/bot-api-10.5/README.md) and
-[migration notes](MIGRATION_GUIDE.md#bot-api-105).
+[official-source audit](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.5/README.md) and
+[migration notes](https://github.com/Telorite/telorite/blob/next/MIGRATION_GUIDE.md#bot-api-105).
 
 ### Telegram Bot API 10.4
 
 Bot API 10.4 adds HTML widgets and query updates, shared widget state, TON wallet
 cards and transfers, callback-only ephemeral replies, rich quotes, share themes
-and new gift methods. See the [official-source audit](docs/bot-api-10.4/README.md)
-and [migration notes](MIGRATION_GUIDE.md#bot-api-104). The runnable
-[`widgets` example](crates/teloxide/examples/widgets.rs) includes a sandbox-checkable HTML widget.
+and new gift methods. See the [official-source audit](https://github.com/Telorite/telorite/blob/next/docs/bot-api-10.4/README.md)
+and [migration notes](https://github.com/Telorite/telorite/blob/next/MIGRATION_GUIDE.md#bot-api-104). The runnable
+[`widgets` example](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/widgets.rs) includes a sandbox-checkable HTML widget.
 
 The current development line exposes the Bot API 10.5 surface in `teloxide-core`
 alongside prior additions such as rich-message buttons and documents, compact
@@ -180,7 +180,7 @@ async fn start_draft(bot: Bot, user_id: UserId) -> Result<(), Box<dyn std::error
 
 Match a `MessageGenerationStopped` update with the handle and call
 `handle.stop()` to run the normal drafter cleanup. See
-[`MIGRATION_GUIDE.md`](MIGRATION_GUIDE.md) for the full update-handler example.
+[`MIGRATION_GUIDE.md`](https://github.com/Telorite/telorite/blob/next/MIGRATION_GUIDE.md) for the full update-handler example.
 Ephemeral sends are edited through the dedicated `edit_ephemeral_message_*`
 methods; ordinary status-preview backends intentionally use regular message
 edits and do not inherit ephemeral parameters.
@@ -200,16 +200,16 @@ Changes to `drafter`, `time-rendering` or `rich-text` should be checked with the
 
 ```bash
 cargo +nightly-2026-04-01 fmt --all -- --check
-cargo test -p teloxide --features "drafter,time-rendering"
-cargo test -p teloxide --no-default-features --features drafter --lib
-cargo test -p teloxide --no-default-features --features time-rendering --lib
-cargo test -p teloxide --no-default-features --features rich-text --lib
-cargo check -p teloxide --no-default-features
-cargo clippy -p teloxide --all-targets --features "drafter,rich-text" -- -D warnings
-cargo check -p teloxide --example drafter --features drafter
+cargo test -p telorite --features "drafter,time-rendering"
+cargo test -p telorite --no-default-features --features drafter --lib
+cargo test -p telorite --no-default-features --features time-rendering --lib
+cargo test -p telorite --no-default-features --features rich-text --lib
+cargo check -p telorite --no-default-features
+cargo clippy -p telorite --all-targets --features "drafter,rich-text" -- -D warnings
+cargo check -p telorite --example drafter --features drafter
 ```
 
-Applications consuming the fork must pin the full teloxide commit and refresh their lockfile before publishing a release.
+Applications consuming the fork must pin the full Telorite commit and refresh their lockfile before publishing a release.
 
 ## Getting started
 
@@ -227,7 +227,7 @@ $ set TELOXIDE_TOKEN=<Your token here>
 $ $env:TELOXIDE_TOKEN=<Your token here>
 ```
 
- 4. Make sure that your Rust compiler is up to date (`teloxide` currently requires rustc at least version 1.94):
+ 4. Make sure that your Rust compiler is up to date (Telorite currently requires rustc at least version 1.94):
 ```bash
 # If you're using stable
 $ rustup update stable
@@ -263,7 +263,7 @@ applications should update it deliberately together with `Cargo.lock`.
 
 This bot replies with a dice to each received message:
 
-[[`examples/throw_dice.rs`](crates/teloxide/examples/throw_dice.rs)]
+[[`examples/throw_dice.rs`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/throw_dice.rs)]
 
 ```rust,no_run
 use telorite::prelude::*;
@@ -284,7 +284,7 @@ async fn main() {
 ```
 
 <div align="center">
-    <img src="https://github.com/teloxide/teloxide/blob/master/media/throw-dice.gif?raw=true" width="420" />
+    <img src="https://github.com/Telorite/telorite/blob/next/media/throw-dice.gif?raw=true" width="420" />
 </div>
 
 ### Commands
@@ -298,7 +298,7 @@ Commands are strongly typed and defined declaratively, similar to how we define 
 [structopt]: https://docs.rs/structopt/0.3.9/structopt/
 [serde-json]: https://github.com/serde-rs/json
 
-[[`examples/command.rs`](crates/teloxide/examples/command.rs)]
+[[`examples/command.rs`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/command.rs)]
 
 ```rust,no_run
 # #[cfg(feature = "macros")] {
@@ -343,7 +343,7 @@ async fn answer(bot: Bot, msg: Message, cmd: Command) -> ResponseResult<()> {
 ```
 
 <div align="center">
-    <img src="https://github.com/teloxide/teloxide/blob/master/media/command.gif?raw=true" width="420" />
+    <img src="https://github.com/Telorite/telorite/blob/next/media/command.gif?raw=true" width="420" />
 </div>
 
 ### Dialogues management
@@ -354,7 +354,7 @@ A dialogue is typically described by an enumeration where each variant is one po
 
 Below is a bot that asks you three questions and then sends the answers back to you:
 
-[[`examples/dialogue.rs`](crates/teloxide/examples/dialogue.rs)]
+[[`examples/dialogue.rs`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/dialogue.rs)]
 
 ```rust,ignore
 use telorite::{dispatching::dialogue::InMemStorage, prelude::*};
@@ -462,10 +462,10 @@ async fn receive_location(
 ```
 
 <div align="center">
-    <img src="https://github.com/teloxide/teloxide/blob/master/media/dialogue.gif?raw=true" width="420" />
+    <img src="https://github.com/Telorite/telorite/blob/next/media/dialogue.gif?raw=true" width="420" />
 </div>
 
-[More examples >>](crates/teloxide/examples/)
+[More examples >>](https://github.com/Telorite/telorite/tree/next/crates/teloxide/examples/)
 
 ## Testing
 
@@ -474,13 +474,13 @@ async fn receive_location(
 
 See [platform support and actual CI coverage](https://github.com/Telorite/telorite/blob/next/docs/development/testing.md#platform-support-and-testing).
 
-The community has made a crate called [`teloxide_tests`](https://github.com/LasterAlex/teloxide_tests) for testing `teloxide` bots.
+The upstream Teloxide community has made a crate called [`teloxide_tests`](https://github.com/LasterAlex/teloxide_tests) for testing upstream Teloxide bots. This is not a Telorite compatibility claim.
 
 [See some testing examples >>](https://github.com/LasterAlex/teloxide_tests/tree/master/examples)
 
 ## Tutorials
 
- - [_`dptree` starter guide with teloxide_](https://github.com/teloxide/teloxide/blob/master/DPTREE_GUIDE.md)
+ - [_`dptree` starter guide with Telorite_](https://github.com/Telorite/telorite/blob/next/DPTREE_GUIDE.md)
  - [_"Migrating my family finance bot from Python to Rust (teloxide) because I am tired of exceptions (part 1)"_](https://web.archive.org/web/20230130112018/https://trkohler.com/posts/i-migrated-my-family-finance-bot-from-python-to-rust-because-i-am-tired-of-exceptions/) by Troy Köhler.
  - [_"Migrating my family finance bot from Python to Rust (teloxide) [part 2]"_](https://web.archive.org/web/20240529200929/https://trkohler.com/posts/migrating-my-family-finance-bot-from-python-to-rust-teloxide-part-2/) by Troy Köhler.
 
@@ -490,13 +490,11 @@ The community has made a crate called [`teloxide_tests`](https://github.com/Last
 
 A:
 
- - [Issues] is a good place for well-formed questions about the library design, enhancements, and bug reports.
- - [GitHub Discussions] is a place where you can ask us for help in a less formal manner.
- - If you need quick help in real-time, you should ask a question in [our official Telegram group].
+ - Use [Telorite issues] for fork-specific questions, enhancements and bug reports.
+ - See [support] for the scope of the upstream Telegram and GitHub communities.
 
-[Issues]: https://github.com/teloxide/teloxide/issues
-[our official Telegram group]: https://t.me/teloxide
-[GitHub Discussions]: https://github.com/teloxide/teloxide/discussions
+[Telorite issues]: https://github.com/Telorite/telorite/issues/new/choose
+[support]: https://github.com/Telorite/telorite/blob/next/SUPPORT.md
 
 **Q: Do you support the Telegram API for clients?**
 
@@ -504,11 +502,11 @@ A: No, only the bots API.
 
 **Q: Can I use webhooks?**
 
-A: You can! `teloxide` has a built-in support for webhooks in `dispatching::update_listeners::webhooks` module. See how it's used in [`examples/ngrok_ping_pong_bot.rs`](crates/teloxide/examples/ngrok_ping_pong.rs) and [`examples/heroku_ping_pong_bot.rs`](crates/teloxide/examples/heroku_ping_pong.rs).
+A: You can! Telorite supports webhooks in `telorite::update_listeners::webhooks`. See how it's used in [`examples/ngrok_ping_pong.rs`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/ngrok_ping_pong.rs) and [`examples/heroku_ping_pong.rs`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/heroku_ping_pong.rs).
 
 **Q: Can I handle both callback queries and messages within a single dialogue?**
 
-A: Yes, see [`examples/purchase.rs`](crates/teloxide/examples/purchase.rs).
+A: Yes, see [`examples/purchase.rs`](https://github.com/Telorite/telorite/blob/next/crates/teloxide/examples/purchase.rs).
 
 **Q: How can I organize complex logic?**
 
@@ -543,12 +541,12 @@ Feel free to propose your own bot to our collection!
  - [`fr0staman/fr0staman_bot`](https://github.com/fr0staman/fr0staman_bot) — Feature rich Telegram game-like bot with pigs 🐽.
  - [`franciscofigueira/transferBot`](https://github.com/franciscofigueira/transferBot) — Telegram bot that notifies of crypto token transfers.
 
-See [2500+ other public repositories using `teloxide` >>](https://github.com/teloxide/teloxide/network/dependents)
+See [the public repositories depending on upstream Teloxide](https://github.com/teloxide/teloxide/network/dependents)
 
 ## Contributing
 
-See [`CONRIBUTING.md`](CONTRIBUTING.md).
+See [`CONRIBUTING.md`](https://github.com/Telorite/telorite/blob/next/CONTRIBUTING.md).
 
 ## License
 
-[MIT](https://github.com/Mar2ianen/teloxide-fork/blob/next/LICENSE).
+[MIT](https://github.com/Telorite/telorite/blob/next/LICENSE).

@@ -3,7 +3,7 @@ Note that the list of required changes is not fully exhaustive and it may lack s
 
 ## Unreleased
 
-[Release 0.21 migration tracker](https://github.com/Mar2ianen/teloxide-fork/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
+[Release 0.21 migration tracker](https://github.com/Telorite/telorite/issues/357) records the reason, impact, and status of each incompatibility. The notes below describe changes already integrated into `next`, not pending proposals.
 
 For the approved 0.21 contracts not yet integrated, see the
 [API decision record](docs/releases/0.21-api-decisions.md) and its
@@ -108,7 +108,7 @@ To construct an incoming fixture with a known type, use `PollType::Quiz.into()`.
 JSON and CBOR retain the same string for known tags and preserve unknown
 strings verbatim. Saved RON **responses** must migrate bare unit tags
 such as `type: quiz` to string tags such as `type: "quiz"`. The RON
-representation of the outgoing enum is unchanged. See [#657](https://github.com/Mar2ianen/teloxide-fork/pull/657).
+representation of the outgoing enum is unchanged. See [#657](https://github.com/Telorite/telorite/pull/657).
 
 ### teloxide-core — webhook update tags are response-specific
 
@@ -125,7 +125,7 @@ webhook **responses**, convert bare unit tags such as `[message]` to
 quoted strings such as `["message"]`. When importing the full RON response,
 use `ron::extensions::Extensions::IMPLICIT_SOME` for the pre-existing
 bare URL representation. RON representations of outgoing
-`AllowedUpdate` values are unchanged. See [#666](https://github.com/Mar2ianen/teloxide-fork/pull/666).
+`AllowedUpdate` values are unchanged. See [#666](https://github.com/Telorite/telorite/pull/666).
 
 ### teloxide-core — optional file size and path
 
@@ -152,8 +152,8 @@ The old flattened `File` RON serializer wrote string map keys that its
 derived reader could not read. The new reader accepts that map. For old bare
 optional values in saved RON, wrap them with `Some(...)` or use RON's
 `Extensions::IMPLICIT_SOME` explicitly when importing that archive.
-See [#94](https://github.com/Mar2ianen/teloxide-fork/pull/94)
-and [#98](https://github.com/Mar2ianen/teloxide-fork/pull/98).
+See [#94](https://github.com/Telorite/telorite/pull/94)
+and [#98](https://github.com/Telorite/telorite/pull/98).
 
 ### teloxide-core — ratings, administrator rights and sticker variants
 
@@ -192,7 +192,7 @@ Pinned TDLib constructs a payout with
 [`allow_negative = false`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/MessageContent.cpp#L11973-L11982);
 [`TonAmount`](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/telegram/TonAmount.cpp#L23-L29)
 does not represent a negative payout on that path. This patch does not change
-currency rules or introduce a new maximum. See [#648](https://github.com/Mar2ianen/teloxide-fork/pull/648).
+currency rules or introduce a new maximum. See [#648](https://github.com/Telorite/telorite/pull/648).
 
 ### teloxide-core — StarAmount collection keys
 
@@ -205,7 +205,7 @@ diagnostic because the standard trait signatures are unchanged.
 If a key needs to distinguish representation, use the stored tuple
 `(amount.amount, amount.nanostar_amount)` instead of `amount`. JSON, RON and
 CBOR still preserve the fields as stored. The change does not widen or validate
-the serialized fields. See [#699](https://github.com/Mar2ianen/teloxide-fork/pull/699).
+the serialized fields. See [#699](https://github.com/Telorite/telorite/pull/699).
 
 ### teloxide-core — signed price components
 
@@ -216,7 +216,7 @@ Bot API still validates invoice totals independently. Existing nonnegative wire
 integers remain valid. See the [pinned Bot API converter](https://github.com/tdlib/telegram-bot-api/blob/5df614c91dab8662cfbb24a501ec89949fdcfebb/telegram-bot-api/Client.cpp#L11198-L11212)
 and the [pinned TDLib schema](https://github.com/tdlib/td/blob/f10611ee1f03f91ddae8185483a1ccfd3d664668/td/generate/scheme/td_api.tl#L5491-L5494).
 The Rust representation does not expand the server's amount limits.
-See [#698](https://github.com/Mar2ianen/teloxide-fork/pull/698).
+See [#698](https://github.com/Telorite/telorite/pull/698).
 
 ### teloxide-core — wider inbound payment totals
 
@@ -283,14 +283,14 @@ JSON and CBOR use the same object when present. New RON writes use explicit
 to `order_info: Some((...))`; omission still represents lack of details.
 A historical empty object written by the old default cannot identify whether
 Telegram originally sent it. Preserve it as present rather than guessing.
-See [#710](https://github.com/Mar2ianen/teloxide-fork/pull/710).
+See [#710](https://github.com/Telorite/telorite/pull/710).
 
 ### teloxide-core — inline result setters
 
 Use `result.horizontal_accuracy(10.5)` instead of
 `result.horizontal_accuracy::<()>(10.5)`. Remove the explicit type argument
 from `thumbnail_url` the same way. The call now infers normally and the wire
-format is unchanged. See [#712](https://github.com/Mar2ianen/teloxide-fork/pull/712).
+format is unchanged. See [#712](https://github.com/Telorite/telorite/pull/712).
 
 ### teloxide-core — webhook connections on a local Bot API server
 
@@ -315,7 +315,7 @@ Dropping an active dispatch future releases already admitted shutdown waiters.
 In this case a resolved waiter records the end of the dispatch cycle, not a
 graceful drain. Drop the cancelled dispatcher to abort any outstanding workers
 and construct a new one; a completed graceful cycle can still be restarted.
-See [#781](https://github.com/Mar2ianen/teloxide-fork/pull/781).
+See [#781](https://github.com/Telorite/telorite/pull/781).
 
 ### teloxide-core — replacing a sticker
 
@@ -342,7 +342,7 @@ Bot API identifier domain. Untyped integer literals and existing valid JSON
 keep their meaning. For a variable typed as `i32`, use
 `TopicId(i64::from(old_id))` instead of `TopicId(old_id)`; use `i64` when
 reading `topic_id.0`. `ThreadId` is unchanged. See
-[#691](https://github.com/Mar2ianen/teloxide-fork/pull/691).
+[#691](https://github.com/Telorite/telorite/pull/691).
 
 ### teloxide-core — Telegram Passport element dispatch and unspecified-error type
 
@@ -368,8 +368,8 @@ of the 13 passport elements (`PassportElementType`, also reachable as
 `PassportElementErrorUnspecifiedType`) instead of an error source such
 as `data_field` or `selfie`. Replace source-named variants with the
 corresponding element variant; old wire values are rejected, not
-aliased. See [#234](https://github.com/Mar2ianen/teloxide-fork/issues/234)
-and [#241](https://github.com/Mar2ianen/teloxide-fork/issues/241)
+aliased. See [#234](https://github.com/Telorite/telorite/issues/234)
+and [#241](https://github.com/Telorite/telorite/issues/241)
 (BC-021-30, BC-021-31).
 
 ### teloxide-core — exhaustive chat actions
@@ -378,7 +378,7 @@ and [#241](https://github.com/Mar2ianen/teloxide-fork/issues/241)
 `choose_sticker`. Add an explicit `ChooseSticker` arm wherever you exhaustively
 match `ChatAction`, with the same handling you use for other action values if
 your application does not distinguish it. Existing variants keep their wire
-names. See [#296](https://github.com/Mar2ianen/teloxide-fork/pull/296).
+names. See [#296](https://github.com/Telorite/telorite/pull/296).
 
 ### teloxide — addressing ordinary Drafter previews
 
@@ -388,7 +388,7 @@ ephemeral routing, including legacy receiver or callback fields. If only
 the final send needs different routing, give the status backend ordinary
 `preview_send_options` and specify the remaining fields in
 `final_send_options`. Native draft backends keep their separate draft and
-final-send options. See [#760](https://github.com/Mar2ianen/teloxide-fork/pull/760).
+final-send options. See [#760](https://github.com/Telorite/telorite/pull/760).
 
 An ordinary preview send that Telegram accepts without a usable message ID
 (e.g. a scheduled response with `message_id = 0`) is not a delivered
@@ -407,13 +407,13 @@ implementations need not change.
   suffixes: for example, `/start@my_bot@extra` is no longer treated as
   `/start@my_bot`. Code that inspects `WrongBotName` should expect the full
   invalid suffix. Valid bot names remain ASCII-case-insensitive. See
-  [#179](https://github.com/Mar2ianen/teloxide-fork/pull/179).
+  [#179](https://github.com/Telorite/telorite/pull/179).
 - `Renderer` equality is structural. Different link URLs, mention IDs, code
   languages, custom emoji IDs, and date-time payloads can make two renderers
   unequal. This does not change rendering. If your application uses equality
   to decide whether to resend or edit a message, compare the rendered strings
   in the parse mode you actually send instead. See
-  [#153](https://github.com/Mar2ianen/teloxide-fork/pull/153).
+  [#153](https://github.com/Telorite/telorite/pull/153).
 
 ### teloxide — explicit entities and reply keyboard styles
 
@@ -421,12 +421,12 @@ implementations need not change.
   explicitly supplied entity list, even if the list is empty. Omit the list
   to use the adaptor default; set an explicit parse mode if your request
   needs one. An explicitly set parse mode is unchanged. See
-  [#102](https://github.com/Mar2ianen/teloxide-fork/pull/102).
+  [#102](https://github.com/Telorite/telorite/pull/102).
 - Invalid outgoing styles on ordinary reply keyboards now fail local request
   validation, with the keyboard row and button in the error. Use a documented
   Bot API style or omit the style. This does not narrow incoming style
   deserialization or change Rich buttons. See
-  [#97](https://github.com/Mar2ianen/teloxide-fork/pull/97).
+  [#97](https://github.com/Telorite/telorite/pull/97).
 
 ### teloxide-core — persisted numbers and webhook metadata
 
@@ -441,14 +441,14 @@ implementations need not change.
 Existing valid encodings and Rust signatures are unchanged. If old stored
 data contains these invalid numbers, handle the decode error and recover the
 values from a trusted source; do not silently clamp or mask them during
-migration. See [#293](https://github.com/Mar2ianen/teloxide-fork/pull/293) and
-[#307](https://github.com/Mar2ianen/teloxide-fork/pull/307).
+migration. See [#293](https://github.com/Telorite/telorite/pull/293) and
+[#307](https://github.com/Telorite/telorite/pull/307).
 
 `WebhookInfo` serializes no configured webhook as `"url": ""` rather than
 omitting the required field. The Rust field is still optional. If you compare
 stored JSON or snapshots, update the expected wire object rather than
 requiring field absence. See
-[#298](https://github.com/Mar2ianen/teloxide-fork/pull/298).
+[#298](https://github.com/Telorite/telorite/pull/298).
 
 ### teloxide-core — TON payment amounts
 
@@ -456,7 +456,7 @@ requiring field absence. See
 larger than `u32::MAX` can be decoded. Convert an existing `Option<u32>` using
 `amount.map(i64::from)`, and keep wider values in downstream storage. Missing
 amounts remain distinct from zero, and negative values still fail decoding.
-See [#419](https://github.com/Mar2ianen/teloxide-fork/pull/419).
+See [#419](https://github.com/Telorite/telorite/pull/419).
 
 ### teloxide — webhook acknowledgement
 
@@ -465,7 +465,7 @@ queue accepts the update. A body with valid JSON and one trustworthy
 `update_id` that fails typed decoding is queued as `UpdateKind::Malformed`;
 a body that cannot be quarantined returns 422. Telegram may retry non-2xx
 responses. Do not treat 200 as proof of processing or persistence. See
-[#335](https://github.com/Mar2ianen/teloxide-fork/pull/335).
+[#335](https://github.com/Telorite/telorite/pull/335).
 
 ### teloxide-core — mentioned users
 
@@ -474,8 +474,8 @@ option authors, business senders, ephemeral recipients, direct-message topic
 users, and `ChatFullInfo::guard_bot`. If you count unique users, deduplicate by
 `UserId`; the iterator intentionally preserves duplicates. Existing sources
 keep their relative order, and nested service payloads are not newly traversed
-by these changes. See [#421](https://github.com/Mar2ianen/teloxide-fork/pull/421)
-and [#422](https://github.com/Mar2ianen/teloxide-fork/pull/422).
+by these changes. See [#421](https://github.com/Telorite/telorite/pull/421)
+and [#422](https://github.com/Telorite/telorite/pull/422).
 
 ### teloxide-core (next integration) — checklist task completion
 

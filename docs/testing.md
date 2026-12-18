@@ -22,8 +22,8 @@ The code generator is intentionally **check-only by default**: stale files
 fail with a message and do not modify the source tree. To regenerate:
 
 ```sh
-TELOXIDE_CODEGEN_WRITE=1 cargo test -p teloxide-core --features full codegen_
-cargo test -p teloxide-core --features full codegen_
+TELOXIDE_CODEGEN_WRITE=1 cargo test -p telorite-core --features full codegen_
+cargo test -p telorite-core --features full codegen_
 git diff --check
 ```
 
@@ -52,10 +52,10 @@ or `master`, pushes to `next`, weekly, and on explicit dispatch.
 Run locally:
 
 ```sh
-cargo +stable nextest run -p teloxide-core --features full
-cargo +stable hack check -p teloxide-core --each-feature --exclude-features nightly --no-dev-deps
-cargo +stable llvm-cov -p teloxide-core --features full --lcov --output-path coverage.lcov
-cargo +stable mutants -p teloxide-core --file crates/teloxide-core/src/self_check.rs --timeout 180 -- --lib --features full self_check::tests::
+cargo +stable nextest run -p telorite-core --features full
+cargo +stable hack check -p telorite-core --each-feature --exclude-features nightly --no-dev-deps
+cargo +stable llvm-cov -p telorite-core --features full --lcov --output-path coverage.lcov
+cargo +stable mutants -p telorite-core --file crates/teloxide-core/src/self_check.rs --timeout 180 -- --lib --features full self_check::tests::
 cargo +nightly fuzz run updates -- -max_total_time=60
 ```
 
@@ -91,7 +91,7 @@ and compares both parsers against an independent
 ```sh
 mkdir -p target/tmp
 TELOXIDE_DEEP_TESTING=1 TMPDIR="$PWD/target/tmp" \
-  cargo test -p teloxide-core --features full --lib \
+  cargo test -p telorite-core --features full --lib \
   types::message_entity::tests::offset_map_and_parsers_match_independent_oracle
 
 cd fuzz
@@ -137,11 +137,11 @@ TELOXIDE_DEEP_TESTING=1 \
 TELOXIDE_UTF16_SEEDS=0x55544631365f4c4e,0x0123456789abcdef,0xfeedfacecafebeef \
 TELOXIDE_UTF16_LEAN_ORACLE="$PWD/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
 TMPDIR="$PWD/target/tmp" \
-  cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full \
+  cargo +nightly-2025-06-12 test --locked -p telorite-core --features full \
     --test utf16_lean_differential -- --ignored
 
 TMPDIR="$PWD/target/tmp" \
-  cargo +nightly-2025-06-12 test --locked -p teloxide-core --features full --lib \
+  cargo +nightly-2025-06-12 test --locked -p telorite-core --features full --lib \
     -- --ignored types::message_entity::tests::exhaustive_unicode_scalar_space_lengths_boundaries_and_ranges
 ```
 
@@ -215,10 +215,10 @@ cd verification/utf16/oracle
 lake build utf16Oracle
 cd ../../..
 TELOXIDE_UTF16_LEAN_ORACLE="$PWD/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
-  cargo test -p teloxide-core --features full --test utf16_lean_differential -- --ignored
+  cargo test -p telorite-core --features full --test utf16_lean_differential -- --ignored
 TELOXIDE_DEEP_TESTING=1 \
   TELOXIDE_UTF16_LEAN_ORACLE="$PWD/verification/utf16/oracle/.lake/build/bin/utf16Oracle" \
-  cargo test -p teloxide-core --features full --test utf16_lean_differential -- --ignored
+  cargo test -p telorite-core --features full --test utf16_lean_differential -- --ignored
 ```
 
 The end-to-end UTF-16 parser benchmark checks full output equivalence before

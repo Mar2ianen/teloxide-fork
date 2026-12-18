@@ -1,20 +1,20 @@
-# Teloxide — форк
+# Telorite
 
 [English](README.md) · **Русский**
 
-[Teloxide](https://github.com/teloxide/teloxide) — фреймворк для разработки Telegram-ботов на Rust. Этот репозиторий — форк Telorite, нацеленный на актуальную поддержку Telegram Bot API, совместимость и качество реализации.
+Telorite — фреймворк для Telegram-ботов на Rust, основанный на [Teloxide](https://github.com/teloxide/teloxide). Проект нацелен на актуальную поддержку Telegram Bot API, совместимость и качество реализации.
 
 ## Возможности
 
 - Типизированный Telegram Bot API, long polling, webhooks и управляемое завершение работы.
 - Декларативная маршрутизация обновлений на основе `dptree`, команды и диалоги.
-- Независимо версионируемые крейты `teloxide`, `teloxide-core` и `teloxide-macros`.
+- Независимо версионируемые крейты `telorite`, `telorite-core` и `telorite-macros`.
 - Дополнительные runtime-компоненты и возможности включаются явно через features.
 - Проверка корректности UTF-16 offsets и других формализованных правил с использованием Lean/Aeneas; границы доказательств описаны в документации. Это не заявление о формальной верификации всей библиотеки.
 
-[Telorite](https://github.com/Telorite) · [CI](https://github.com/Mar2ianen/teloxide-fork/actions/workflows/ci.yml) · [English](README.md) · [Покрытие Bot API 10.5](docs/bot-api-10.5/README.md) · [MIT](LICENSE)
+[Telorite](https://github.com/Telorite) · [CI](https://github.com/Telorite/telorite/actions/workflows/ci.yml) · [English](README.md) · [Покрытие Bot API 10.5](docs/bot-api-10.5/README.md) · [MIT](LICENSE)
 
-[**Экспериментальный компонент: `teloxide-statistics`**](crates/teloxide-statistics/README.md).
+[**Экспериментальный компонент: `telorite-statistics`**](crates/teloxide-statistics/README.md).
 В линейке 0.21 отдельный крейт статистики доступен для пробного использования.
 Стабильность для продакшена не гарантируется; для интеграции закрепи проверенную ревизию.
 
@@ -31,7 +31,7 @@ upstream-пакетов `teloxide`. Основной крейт импортир
 
 Полная инструкция по установке, примеры ботов, список features и дополнительные материалы находятся в [английском README](README.md). Используйте фактически выпущенный тег нужного крейта и его release notes. Версии форка и upstream не обязательно совпадают; наличие Git-тега не гарантирует публикацию на crates.io.
 
-- [Релизы форка](https://github.com/Mar2ianen/teloxide-fork/releases)
+- [Релизы форка](https://github.com/Telorite/telorite/releases)
 - [История изменений](CHANGELOG.md)
 - [Миграция](MIGRATION_GUIDE.md)
 - [Руководство по dptree](DPTREE_GUIDE.md)

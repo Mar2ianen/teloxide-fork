@@ -1,6 +1,6 @@
-# teloxide-url
+# telorite-url
 
-Canonical Telegram URL semantics for Teloxide: WHATWG URL parsing,
+Canonical Telegram URL semantics for Telorite: WHATWG URL parsing,
 Telegram deep-link classification and builders (`t.me`, `telegram.me`,
 `telegram.dog`, configured prefixes, `tg://`), and bounded plain-text
 extraction of URLs, e-mail addresses, mentions, hashtags, cashtags and
@@ -16,8 +16,8 @@ let link = parse_telegram_link("https://alice.t.me/123?comment=7");
 ```
 
 Leaf crate by design: the only dependency is the WHATWG `url` crate. No
-`teloxide`, no `teloxide-core`, no network, no DNS. Typed `MessageEntity`
-and RichMessage adapters live above this leaf in `teloxide-core`
+`telorite`, no `telorite-core`, no network, no DNS. Typed `MessageEntity`
+and RichMessage adapters live above this leaf in `telorite-core`
 (`teloxide_core::types::{extract_from_message, extract_text_entities}`).
 
 `parse_telegram_link` is syntax only: it never resolves usernames, invite

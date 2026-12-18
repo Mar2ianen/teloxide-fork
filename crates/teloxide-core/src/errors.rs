@@ -37,7 +37,7 @@ pub enum RequestError {
     /// If you've received this error, please, [open an issue] with the
     /// description of the error.
     ///
-    /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
+    /// [open an issue]: https://github.com/Telorite/telorite/issues/new/choose
     InvalidJson {
         /// The parser error is available for explicit diagnostics. It is not
         /// exposed through the standard error source chain because serde's
@@ -881,7 +881,7 @@ impl_api_error! {
         /// If you've received this error, please [open an issue] with the
         /// description of the error.
         ///
-        /// [open an issue]: https://github.com/teloxide/teloxide/issues/new
+        /// [open an issue]: https://github.com/Telorite/telorite/issues/new/choose
         Unknown(String) = "Unknown error: {0:?}" with |text: &str| Some(text.to_owned())
     }
 }

@@ -98,7 +98,7 @@ the C04 candidate with the same pinned nightly toolchain, `Cargo.lock`, and
 features:
 
 ```sh
-cargo test -p teloxide-core \
+cargo test -p telorite-core \
   --features "full nightly serde_json/arbitrary_precision" \
   --lib
 ```

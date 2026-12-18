@@ -36,7 +36,7 @@ just ci
 
 ```sh
 cargo fmt --all -- --check
-cargo test -p teloxide-core --features "full nightly" codegen -- --nocapture
+cargo test -p telorite-core --features "full nightly" codegen -- --nocapture
 cargo test --workspace --features "full nightly"
 cargo clippy --workspace --all-targets --features "full nightly" -- -D warnings
 cargo check --workspace --examples --features full

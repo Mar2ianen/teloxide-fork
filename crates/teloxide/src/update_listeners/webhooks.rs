@@ -1,7 +1,10 @@
 //!
 use std::net::SocketAddr;
 
-use crate::{requests::Requester, types::InputFile};
+use crate::{
+    requests::Requester,
+    types::{AllowedUpdate, InputFile},
+};
 
 /// Options related to setting up webhooks.
 #[must_use]
@@ -135,7 +138,8 @@ impl Options {
 #[cfg(feature = "webhooks-axum")]
 pub use self::axum::{
     axum, axum_no_setup, axum_no_setup_with_queue_capacity, axum_to_router,
-    axum_to_router_with_queue_capacity, axum_with_queue_capacity, DEFAULT_QUEUE_CAPACITY,
+    axum_to_router_with_allowed_updates, axum_to_router_with_queue_capacity,
+    axum_with_allowed_updates, axum_with_queue_capacity, DEFAULT_QUEUE_CAPACITY,
 };
 
 #[cfg(feature = "webhooks-axum")]
@@ -146,7 +150,11 @@ mod axum;
 /// Calls `set_webhook` with arguments from `options`.
 ///
 /// Note: this takes out `certificate`.
-async fn setup_webhook<R>(bot: R, options: &mut Options) -> Result<(), R::Err>
+async fn setup_webhook<R>(
+    bot: R,
+    options: &mut Options,
+    allowed_updates: Option<Vec<AllowedUpdate>>,
+) -> Result<(), R::Err>
 where
     R: Requester,
 {
@@ -163,6 +171,8 @@ where
     req.payload_mut().max_connections = max_connections;
     req.payload_mut().drop_pending_updates = Some(drop_pending_updates);
     req.payload_mut().secret_token = Some(secret);
+
+    req.payload_mut().allowed_updates = allowed_updates;
 
     req.send().await?;
 

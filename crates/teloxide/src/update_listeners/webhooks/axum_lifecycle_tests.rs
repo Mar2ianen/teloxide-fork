@@ -5,14 +5,14 @@ use std::{io::ErrorKind, net::SocketAddr, sync::Arc, time::Duration};
 
 use super::{axum_with_listener, DEFAULT_QUEUE_CAPACITY};
 use crate::{
-    types::UpdateKind,
+    types::{AllowedUpdate, UpdateKind},
     update_listeners::{
         webhooks::{self, Options},
         AsUpdateStream, UpdateListener,
     },
     Bot, RequestError,
 };
-use axum::{extract::State, http::Uri, routing::post, Json, Router};
+use axum::{body::Bytes, extract::State, http::Uri, routing::post, Json, Router};
 use futures::StreamExt;
 use tokio::{
     net::TcpListener,
@@ -23,17 +23,23 @@ use tokio::{
 
 const DEADLINE: Duration = Duration::from_secs(5);
 
+type Observed = (String, Option<ErrorKind>, Bytes);
+
 struct Probe {
     address: SocketAddr,
-    observed: mpsc::UnboundedSender<(String, Option<ErrorKind>)>,
+    observed: mpsc::UnboundedSender<Observed>,
     hold_response: Option<Arc<Notify>>,
     succeed: bool,
 }
 
-async fn mock_api(State(probe): State<Arc<Probe>>, uri: Uri) -> Json<serde_json::Value> {
+async fn mock_api(
+    State(probe): State<Arc<Probe>>,
+    uri: Uri,
+    body: Bytes,
+) -> Json<serde_json::Value> {
     let path = uri.path().to_ascii_lowercase();
     let bind_error = TcpListener::bind(probe.address).await.err().map(|error| error.kind());
-    let _ = probe.observed.send((path, bind_error));
+    let _ = probe.observed.send((path, bind_error, body));
     if let Some(hold) = &probe.hold_response {
         hold.notified().await;
     }
@@ -48,7 +54,7 @@ async fn mock_api(State(probe): State<Arc<Probe>>, uri: Uri) -> Json<serde_json:
 
 struct Mock {
     bot: Bot,
-    requests: mpsc::UnboundedReceiver<(String, Option<ErrorKind>)>,
+    requests: mpsc::UnboundedReceiver<Observed>,
     stop: oneshot::Sender<()>,
     task: JoinHandle<std::io::Result<()>>,
 }
@@ -79,7 +85,7 @@ impl Mock {
         Self { bot: Bot::new("123:offline").set_api_url(url), requests, stop, task }
     }
 
-    async fn next_request(&mut self) -> (String, Option<ErrorKind>) {
+    async fn next_request(&mut self) -> Observed {
         timeout(DEADLINE, self.requests.recv()).await.unwrap().unwrap()
     }
 
@@ -94,8 +100,11 @@ fn options(address: SocketAddr) -> Options {
     Options::new(address, "https://example.org/tg".parse().unwrap())
 }
 
-fn assert_set_webhook_bound(observed: (String, Option<ErrorKind>)) {
-    assert_eq!(observed, ("/bot123:offline/setwebhook".to_owned(), Some(ErrorKind::AddrInUse)));
+fn assert_set_webhook_bound(observed: Observed) {
+    assert_eq!(
+        (observed.0, observed.1),
+        ("/bot123:offline/setwebhook".to_owned(), Some(ErrorKind::AddrInUse))
+    );
 }
 
 #[tokio::test]
@@ -140,7 +149,13 @@ async fn failed_registration_releases_the_bound_port() {
     let mut mock = Mock::start(address, None).await;
     let result = timeout(
         DEADLINE,
-        axum_with_listener(mock.bot.clone(), options(address), socket, DEFAULT_QUEUE_CAPACITY),
+        axum_with_listener(
+            mock.bot.clone(),
+            options(address),
+            socket,
+            DEFAULT_QUEUE_CAPACITY,
+            None,
+        ),
     )
     .await
     .unwrap();
@@ -161,6 +176,7 @@ async fn cancelling_registration_releases_the_bound_port() {
         options(address),
         socket,
         DEFAULT_QUEUE_CAPACITY,
+        None,
     ));
     assert_set_webhook_bound(mock.next_request().await);
     start.abort();
@@ -199,7 +215,7 @@ async fn accepted_webhook_reaches_the_listener_stream_before_normal_stop() {
     let options = options(address).secret_token("test-only-secret".into());
     let mut listener = timeout(
         DEADLINE,
-        axum_with_listener(mock.bot.clone(), options, socket, DEFAULT_QUEUE_CAPACITY),
+        axum_with_listener(mock.bot.clone(), options, socket, DEFAULT_QUEUE_CAPACITY, None),
     )
     .await
     .unwrap()
@@ -228,5 +244,88 @@ async fn accepted_webhook_reaches_the_listener_stream_before_normal_stop() {
     stop.stop();
     assert_eq!(mock.next_request().await.0, "/bot123:offline/deletewebhook");
     assert!(timeout(DEADLINE, stream.next()).await.unwrap().is_none());
+    mock.finish().await;
+}
+
+#[tokio::test]
+async fn explicit_webhook_subscription_preserves_absent_empty_and_list() {
+    for composed in [false, true] {
+        for (subscription, expected) in [
+            (None, None),
+            (Some(vec![]), Some(serde_json::json!([]))),
+            (
+                Some(vec![AllowedUpdate::Message, AllowedUpdate::ChatMember]),
+                Some(serde_json::json!(["message", "chat_member"])),
+            ),
+        ] {
+            let address = "127.0.0.1:0".parse().unwrap();
+            let mut mock = Mock::start_with_result(address, None, true).await;
+            let check = |(path, _, body): Observed| {
+                assert_eq!(path, "/bot123:offline/setwebhook");
+                let body = std::str::from_utf8(&body).unwrap();
+                let actual =
+                    body.split_once("name=\"allowed_updates\"\r\n\r\n").map(|(_, rest)| {
+                        serde_json::from_str::<serde_json::Value>(
+                            rest.split_once("\r\n").unwrap().0,
+                        )
+                        .unwrap()
+                    });
+                assert_eq!(actual, expected);
+            };
+            if composed {
+                type Shutdown = std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>;
+                let (listener, shutdown, _router): (_, Shutdown, _) = match subscription {
+                    Some(updates) => webhooks::axum_to_router_with_allowed_updates(
+                        mock.bot.clone(),
+                        options(address),
+                        updates,
+                        DEFAULT_QUEUE_CAPACITY,
+                    )
+                    .await
+                    .map(|(mut l, s, r)| (l.stop_token(), Box::pin(s) as _, r))
+                    .unwrap(),
+                    None => webhooks::axum_to_router(mock.bot.clone(), options(address))
+                        .await
+                        .map(|(mut l, s, r)| (l.stop_token(), Box::pin(s) as _, r))
+                        .unwrap(),
+                };
+                check(mock.next_request().await);
+                listener.stop();
+                timeout(DEADLINE, shutdown).await.unwrap();
+            } else {
+                match subscription {
+                    Some(updates) => {
+                        let listener = webhooks::axum_with_allowed_updates(
+                            mock.bot.clone(),
+                            options(address),
+                            updates,
+                            DEFAULT_QUEUE_CAPACITY,
+                        )
+                        .await
+                        .unwrap();
+                        check(mock.next_request().await);
+                        drop(listener);
+                    }
+                    None => {
+                        let listener =
+                            webhooks::axum(mock.bot.clone(), options(address)).await.unwrap();
+                        check(mock.next_request().await);
+                        drop(listener);
+                    }
+                }
+            };
+            assert_eq!(mock.next_request().await.0, "/bot123:offline/deletewebhook");
+            mock.finish().await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn no_setup_still_does_not_register_or_delete() {
+    let address = "127.0.0.1:0".parse().unwrap();
+    let mock = Mock::start_with_result(address, None, true).await;
+    let (mut listener, shutdown, _router) = webhooks::axum_no_setup(options(address));
+    listener.stop_token().stop();
+    timeout(DEADLINE, shutdown).await.unwrap();
     mock.finish().await;
 }

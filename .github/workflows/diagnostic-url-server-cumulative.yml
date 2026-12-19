@@ -1,0 +1,195 @@
+# Disposable one-branch artifact capture. Never merge into next/master.
+name: Diagnostic source-linked Formal for URL prefix and server-failure priority
+
+on:
+  push:
+    branches: [formal-diagnostic/url-server-cumulative]
+
+permissions:
+  contents: read
+
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+
+jobs:
+  url-server-cumulative-diagnostic:
+    if: github.repository == 'Telorite/telorite' && github.repository_id == '1314387664' && github.ref == 'refs/heads/formal-diagnostic/url-server-cumulative'
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Bind exact diagnostic source
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git show -s --format=%P HEAD)" = "512835777d7459b9b5ae5d2292bdc8d5db5aa95d"
+          test "$(git diff-tree --no-commit-id --name-only -r HEAD)" = ".github/workflows/diagnostic-url-server-cumulative.yml"
+          sha256sum --strict -c <<'HASHES'
+          47d9f3c14336bed8a0dcffc0984f0fb3ca9961f5fa65816caf2c5fa526eb28ab  .github/workflows/utf16-verification.yml
+          3226e679c4b5bd9f458a19a310eed8967314cff967e4bd0c6b4e33890b8c155c  crates/teloxide-core/lean/Proofs/AxiomAudit.lean
+          ae6469efb2eee125cd253f52b298bf3590f5bcdd91ef884fcbc3d9f363fb94cc  crates/teloxide-core/lean/Proofs/ServerFailure.lean
+          11bdd79057241139aaf5d8819c34af8acb9faf0596e88e960ac79869a54cf2e9  crates/teloxide-core/lean/Proofs/UrlPrefix.lean
+          ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c  crates/teloxide-core/lean/lean-toolchain
+          f05aa7d04a129ec6c29ea7e53a655a386ab7462ce9d21d817a0fe868fe0d730c  crates/teloxide-core/src/errors.rs
+          d949f65516863d3878cb669a0a3b692ca937b0a1934dbbc4185b193cd3e72ce5  crates/teloxide-core/src/net.rs
+          e4edd528a1ff0d77dd6e337dd3e87527752ef37cc36e17984db0f2a4f4967996  crates/teloxide-core/src/net/request.rs
+          9a9247bf06d8167625fafae39d33a93b69ca3d5e9f5a54d3d53118297b03a651  crates/teloxide-core/src/net/server_failure_policy.rs
+          94e7fb09ad43d78ccdb982605313575fecaa8c3e0c321d338936dcc842906fbb  crates/teloxide-core/tests/transport_fault_matrix.rs
+          73f244256efea2b03bb1f079dd86c96657f445aa7f263f3c490a1b27f64147f5  crates/teloxide-url/src/extract.rs
+          bb2590edd062c7f31ab311290ac436012aee760cab2be435aa202d64b2b150cc  crates/teloxide-url/src/url_prefix_policy.rs
+          f17487244c1304d6f1b1fa379cbc2e72befbc7a6a1db92b9aeaba6b7a2f62345  crates/teloxide/src/drafter/telegram.rs
+          f4b8986a4a2ef293d1cb5cd8501151dfd44ee762664479de4873f507d841381b  scripts/check_utf16_source_link.py
+          eac371d5ee7827000226e78eee9346f02790b06e93571eb510aeda8125c9b1ad  verification/utf16/expected-lean-axioms.toml
+          2ed0937aaeda665764efe90b81fd3a34b8b5d2826d45fd2d7ee9b1d8d900aa6d  verification/utf16/expected-obligations.toml
+          fd745bc9830824daaec695bfd5a1dd075a4d49f130d612ce3f7ce21f0cdb8252  verification/utf16/lean-rust.lock
+          c5aa72431d602a0f277c9fb0acf6dd932255771a2e6ecf3008dd7cc21ef43314  verification/utf16/src/lib.rs
+          9a9247bf06d8167625fafae39d33a93b69ca3d5e9f5a54d3d53118297b03a651  verification/utf16/src/server_failure_policy.rs
+          bb2590edd062c7f31ab311290ac436012aee760cab2be435aa202d64b2b150cc  verification/utf16/src/url_prefix_policy.rs
+          HASHES
+          python3 scripts/check_utf16_source_link.py .
+          mkdir -p "$RUNNER_TEMP/url-server-cumulative-formal"
+          printf 'repository=%s\nrepository_id=%s\nhead=%s\nrun=%s\nattempt=%s\n' \
+            "$GITHUB_REPOSITORY" "$GITHUB_REPOSITORY_ID" "$GITHUB_SHA" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            > "$RUNNER_TEMP/url-server-cumulative-formal/provenance.txt"
+          sha256sum .github/workflows/utf16-verification.yml crates/teloxide-core/lean/Proofs/AxiomAudit.lean crates/teloxide-core/lean/Proofs/ServerFailure.lean crates/teloxide-core/lean/Proofs/UrlPrefix.lean crates/teloxide-core/lean/lean-toolchain crates/teloxide-core/src/errors.rs crates/teloxide-core/src/net.rs crates/teloxide-core/src/net/request.rs crates/teloxide-core/src/net/server_failure_policy.rs crates/teloxide-core/tests/transport_fault_matrix.rs crates/teloxide-url/src/extract.rs crates/teloxide-url/src/url_prefix_policy.rs crates/teloxide/src/drafter/telegram.rs scripts/check_utf16_source_link.py verification/utf16/expected-lean-axioms.toml verification/utf16/expected-obligations.toml verification/utf16/lean-rust.lock verification/utf16/src/lib.rs verification/utf16/src/server_failure_policy.rs verification/utf16/src/url_prefix_policy.rs >> "$RUNNER_TEMP/url-server-cumulative-formal/provenance.txt"
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      # Build the pinned lean-rust tooling OUTSIDE `nix develop`: a nested
+      # `nix build` inside the devshell intermittently produced a tool dir
+      # whose binaries failed to spawn (`cargo lean-rust: No such file or
+      # directory`) on cold runners, even though the same commands pass
+      # locally. Preflight-executing both binaries here separates tool
+      # installation failures (this step) from proof failures (later steps).
+      - name: Build pinned lean-rust tooling
+        run: |
+          tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+          test "$(wc -l <<<"$tool_dir")" -eq 1
+          echo "LEAN_RUST_TOOL_DIR=$tool_dir" >> "$GITHUB_ENV"
+          ls -la "$tool_dir/bin"
+          test -x "$tool_dir/bin/cargo-lean-rust"
+          test -x "$tool_dir/bin/lean-rust"
+          test "$("$tool_dir/bin/cargo-lean-rust" --version)" = "cargo-lean-rust 0.5.0"
+          "$tool_dir/bin/lean-rust" --version
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+      - name: Provision pinned Rust for configuration proofs
+        run: |
+          rustup toolchain install nightly-2026-04-01 --profile minimal
+          rustup target add --toolchain nightly-2026-04-01 i686-unknown-linux-gnu wasm32-unknown-emscripten
+      # Reuse only pinned third-party Lake dependencies. Current project proofs,
+      # generated evidence, Rust targets and the executable oracle are rebuilt.
+      - name: Restore pinned Lake dependencies
+        id: lake-dependencies
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        continue-on-error: true
+        with:
+          path: crates/teloxide-core/lean/.lake/packages
+          key: formal-lake-v1-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('.github/workflows/utf16-verification.yml', 'crates/teloxide-core/lean/lean-toolchain', 'crates/teloxide-core/lean/lake-manifest.json', 'crates/teloxide-core/lean/lakefile.toml') }}-exact
+      - name: Require an exact Lake cache hit or use a clean build
+        if: steps.lake-dependencies.outputs.cache-hit != 'true'
+        run: rm -rf -- crates/teloxide-core/lean/.lake/packages
+
+      - name: Extract and check diagnostic source with pinned tools
+        id: extract
+        run: |
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            export PATH="$LEAN_RUST_TOOL_DIR/bin:$PATH"
+            export LEAN_RUST_CLI="$LEAN_RUST_TOOL_DIR/bin/lean-rust"
+            for cmd in cargo-lean-rust lean-rust charon aeneas lean lake cargo rustc; do
+              command -v "$cmd"
+            done
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            lean-rust --version
+            rustc --version
+            cd "$GITHUB_WORKSPACE/verification/utf16"
+            cargo lean-rust extract
+            printf "extract=success\n" >> "$RUNNER_TEMP/url-server-cumulative-formal/provenance.txt"
+            check_status=0
+            cargo lean-rust check || check_status=$?
+            printf "check_exit=%s\n" "$check_status" >> "$RUNNER_TEMP/url-server-cumulative-formal/provenance.txt"
+            python3 "$GITHUB_WORKSPACE/scripts/normalize_utf16_lean_generated.py"
+            printf "normalize=success\n" >> "$RUNNER_TEMP/url-server-cumulative-formal/provenance.txt"
+            exit "$check_status"
+          '
+      - name: Capture only generated proof changes
+        id: capture
+        if: ${{ !cancelled() && (steps.extract.outcome == 'success' || steps.extract.outcome == 'failure') }}
+        run: |
+          dir="$RUNNER_TEMP/url-server-cumulative-formal"
+          grep -Fxq 'extract=success' "$dir/provenance.txt"
+          grep -Fxq 'normalize=success' "$dir/provenance.txt"
+          python3 - <<'PY'
+          import os
+          import re
+          import subprocess
+          import tomllib
+          from pathlib import Path
+
+          root = Path("crates/teloxide-core/lean/LeanRustGen")
+          fixed = [
+              Path("verification/utf16/lean-rust.lock"),
+              root / "Csimp.lean",
+              root / "Extern/teloxide_utf16_verification.lean",
+              root / "Model/teloxide_utf16_verification/Funs.lean",
+              root / "Model/teloxide_utf16_verification/Types.lean",
+              root / "Obligation/teloxide_utf16_verification.lean",
+          ]
+          names = {"url_prefix_spec.lean", "server_failure_spec.lean"}
+          added = sorted(
+              path for path in root.glob("Embed/teloxide_utf16_verification/*/*.lean")
+              if path.name in names and re.fullmatch(r"h[0-9a-f]{16}", path.parent.name)
+          )
+          if len(added) != len(names) or {p.name for p in added} != names or any(
+              path.is_symlink() or not path.is_file() for path in fixed + added
+          ):
+              raise SystemExit("missing, unsafe, or ambiguous cumulative generated modules")
+          subprocess.run(["git", "add", "-N", "-f", "--", *map(str, added)], check=True)
+          patch = subprocess.check_output(
+              ["git", "diff", "--no-ext-diff", "--no-renames", "HEAD", "--", *map(str, fixed + added)]
+          )
+          if not patch or len(patch) > 2_000_000 or b"Binary files" in patch:
+              raise SystemExit("unexpected generated patch size or format")
+          out = Path(os.environ["RUNNER_TEMP"]) / "url-server-cumulative-formal"
+          baseline = tomllib.loads(subprocess.check_output(
+              ["git", "show", "HEAD:verification/utf16/lean-rust.lock"], text=True
+          ))
+          observed = tomllib.loads(fixed[0].read_text())
+          previous = {m["rust"]: m for m in baseline["model"]}
+          actual = {m["rust"]: m for m in observed["model"]}
+          wanted = {
+              "crate::model_url_leading_scheme_colon": ("url_prefix_spec.admits", "crate::url_prefix_policy::leading_scheme_colon"),
+              "crate::model_server_failure_code": ("server_failure_spec.authoritativeStatus", "crate::server_failure_policy::server_failure_code"),
+          }
+          if len(previous) != 50 or set(actual) != set(previous) | set(wanted):
+              raise SystemExit("generated lock does not preserve the exact prior model inventory")
+          for key, model in actual.items():
+              if any(entry["status"] != "proved" for entry in model["obligation"]):
+                  raise SystemExit(f"unproved obligation in {key}")
+          with (out / "provenance.txt").open("a") as provenance:
+              for key, (spec, item) in wanted.items():
+                  entry = actual[key]
+                  obs = entry["obligation"]
+                  if len(obs) != 1 or obs[0]["label"] != "refines" or obs[0]["spec"] != spec:
+                      raise SystemExit(f"{key} lacks its exact refinement")
+                  if {row["rust"] for row in entry["items"]} != {key, item}:
+                      raise SystemExit(f"{key} has unexpected source inventory")
+                  print(f'{key}_axioms={obs[0]["axioms"]}', file=provenance)
+              print("inventory=success", file=provenance)
+          (out / "generated.patch").write_bytes(patch)
+          PY
+      - name: Upload diagnostic patch and provenance
+        if: ${{ !cancelled() && (steps.capture.outcome == 'success') }}
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: url-server-cumulative-formal-${{ github.sha }}-attempt-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/url-server-cumulative-formal/generated.patch
+            ${{ runner.temp }}/url-server-cumulative-formal/provenance.txt
+          if-no-files-found: error
+          retention-days: 2

@@ -678,13 +678,31 @@ fn tdlib_renderer_roundtrip_plain_text() {
     }
 }
 
+// All Unicode scalars except the C0 and C1 control ranges. Sample the
+// valid domain directly so increasing the budget does not exhaust a global
+// proptest rejection allowance. The literal alphabet still exercises TAB/LF.
+const NON_CONTROL_SCALAR_RANGES: [std::ops::RangeInclusive<char>; 3] =
+    [' '..='~', '\u{a0}'..='\u{d7ff}', '\u{e000}'..=char::MAX];
+
+#[test]
+fn plain_text_arbitrary_domain_is_exactly_non_control_scalars() {
+    for scalar in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+        assert_eq!(
+            NON_CONTROL_SCALAR_RANGES.iter().filter(|range| range.contains(&scalar)).count(),
+            usize::from(!scalar.is_control()),
+            "U+{:04X}",
+            u32::from(scalar)
+        );
+    }
+}
+
 #[test]
 fn tdlib_renderer_roundtrip_generated_plain_text() {
     // Weight literal syntax heavily so adjacent delimiters, escaping runs,
     // escapes that already look valid, and HTML entities occur frequently.
     let alphabet = "_*[]()~`>#+-=|{}.!\\&<;0129az\n\t🦀中é\u{301}\u{00a0}";
     let literal = prop::sample::select(alphabet.chars().collect::<Vec<_>>());
-    let arbitrary = any::<char>().prop_filter("printable scalar", |c| !c.is_control());
+    let arbitrary = prop::char::ranges(NON_CONTROL_SCALAR_RANGES.to_vec().into());
     let strategy = prop::collection::vec(prop_oneof![5 => literal, 1 => arbitrary], 0..96)
         .prop_map(|chars| FormattedText {
             text: std::iter::once('🦀').chain(chars).chain(std::iter::once('🪐')).collect(),

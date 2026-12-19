@@ -157,3 +157,6 @@ def teloxide_utf16_verification.model_url_leading_scheme_colon.rs : type_of% @te
 
 @[extern "rs:crate::model_server_failure_code(_,_)"]
 def teloxide_utf16_verification.model_server_failure_code.rs : type_of% @teloxide_utf16_verification.model_server_failure_code := @teloxide_utf16_verification.model_server_failure_code
+
+@[extern "rs:crate::model_storage_version_admission(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_storage_version_admission.rs : type_of% @teloxide_utf16_verification.model_storage_version_admission := @teloxide_utf16_verification.model_storage_version_admission

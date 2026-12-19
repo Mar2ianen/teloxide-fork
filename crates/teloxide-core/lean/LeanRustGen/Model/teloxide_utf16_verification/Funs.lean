@@ -2007,4 +2007,34 @@ def model_server_failure_code
   (http : Std.U16) (envelope : Std.U16) : Result Std.U16 := do
   server_failure_policy.server_failure_code http envelope
 
+/-- [teloxide_utf16_verification::version_admission_policy::admit_version]:
+    Source: 'src/version_admission_policy.rs', lines 5:0-13:1 -/
+def version_admission_policy.admit_version
+  (instance_matches : Bool) (key_matches : Bool) (provisional : Bool)
+  (owner_matches : Bool) (commit_acknowledged : Bool) :
+  Result Bool
+  := do
+  if instance_matches
+  then
+    if key_matches
+    then
+      if provisional
+      then if owner_matches
+           then ok true
+           else ok commit_acknowledged
+      else ok true
+    else ok false
+  else ok false
+
+/-- [teloxide_utf16_verification::model_storage_version_admission]:
+    Source: 'src/lib.rs', lines 1118:0-1132:1
+    Visibility: public -/
+def model_storage_version_admission
+  (instance_matches : Bool) (key_matches : Bool) (provisional : Bool)
+  (owner_matches : Bool) (commit_acknowledged : Bool) :
+  Result Bool
+  := do
+  version_admission_policy.admit_version instance_matches key_matches
+    provisional owner_matches commit_acknowledged
+
 end teloxide_utf16_verification

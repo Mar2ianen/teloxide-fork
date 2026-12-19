@@ -33,6 +33,7 @@ import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.renderer_
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.server_failure_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.sqlite_path_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.star_offset_spec
+import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.storage_version_admission_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.update_policy_spec
 import LeanRustGen.Embed.teloxide_utf16_verification.hb1a35a68f14e6962.url_prefix_spec
 open Aeneas Aeneas.Std Result
@@ -330,3 +331,9 @@ def teloxide_utf16_verification.model_url_leading_scheme_colon.impl : type_of% @
 def teloxide_utf16_verification.model_server_failure_code.impl : type_of% @server_failure_spec.authoritativeStatus := @server_failure_spec.authoritativeStatus
 
 @[csimp] theorem teloxide_utf16_verification.model_server_failure_code.csimp : @server_failure_spec.authoritativeStatus = @teloxide_utf16_verification.model_server_failure_code.impl := rfl
+
+/-- `storage_version_admission_spec.admits` runs the Rust function `crate::model_storage_version_admission`: `teloxide_utf16_verification.model_storage_version_admission.proof.refines` proves that it computes the spec. -/
+@[extern "rs:crate::model_storage_version_admission(_,_,_,_,_)"]
+def teloxide_utf16_verification.model_storage_version_admission.impl : type_of% @storage_version_admission_spec.admits := @storage_version_admission_spec.admits
+
+@[csimp] theorem teloxide_utf16_verification.model_storage_version_admission.csimp : @storage_version_admission_spec.admits = @teloxide_utf16_verification.model_storage_version_admission.impl := rfl

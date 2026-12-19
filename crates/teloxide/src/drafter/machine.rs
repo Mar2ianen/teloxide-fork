@@ -2066,7 +2066,7 @@ mod tests {
     struct ClassifiedBackend {
         previews: Arc<Mutex<Vec<String>>>,
         update_calls: usize,
-        fail_update_at: Option<usize>,
+        fail_updates_at: &'static [usize],
         final_attempts: Arc<Mutex<usize>>,
         retry_final_once: bool,
         rejected_final: bool,
@@ -2100,7 +2100,7 @@ mod tests {
         async fn update(&mut self, preview: String) -> Result<PreviewAck, Self::Error> {
             self.update_calls += 1;
             self.previews.lock().unwrap().push(preview);
-            if self.fail_update_at == Some(self.update_calls) {
+            if self.fail_updates_at.contains(&self.update_calls) {
                 Err(TestError::Transient)
             } else {
                 Ok(PreviewAck)
@@ -2792,12 +2792,77 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
+    async fn preview_transient_backoff_doubles_caps_and_resets_after_success() {
+        async fn tick(ms: u64) {
+            tokio::time::advance(Duration::from_millis(ms)).await;
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+        }
+
+        let previews = Arc::new(Mutex::new(Vec::new()));
+        let backend = ClassifiedBackend {
+            previews: Arc::clone(&previews),
+            update_calls: 0,
+            fail_updates_at: &[1, 2, 3, 4, 6],
+            final_attempts: Arc::new(Mutex::new(0)),
+            retry_final_once: false,
+            rejected_final: false,
+            ambiguous_final: false,
+            commit_attempts: Arc::new(Mutex::new(0)),
+            retry_commit_once: false,
+            invalid_commit_once: false,
+            cleanup_retry_once: false,
+            abort_cleanup_retry_once: false,
+            abort_calls: Arc::new(Mutex::new(0)),
+            preview_message_id: None,
+            expires_without_refresh: false,
+        };
+        let (drafter, sink) = Drafter::snapshots(
+            backend,
+            NoopLimiter,
+            DraftConfig {
+                coalesce_window: Duration::from_millis(1),
+                min_update_interval: Duration::from_millis(1),
+                retry_initial: Duration::from_millis(20),
+                retry_max: Duration::from_millis(60),
+                ..DraftConfig::default()
+            },
+        )
+        .unwrap();
+
+        sink.update("first".to_owned()).unwrap();
+        tick(2).await;
+        assert_eq!(previews.lock().unwrap().len(), 1);
+        for (index, delay) in [20, 40, 60, 60].into_iter().enumerate() {
+            tick(delay - 1).await;
+            assert_eq!(previews.lock().unwrap().len(), index + 1, "retry was early");
+            tick(1).await;
+            assert_eq!(previews.lock().unwrap().len(), index + 2, "retry was late");
+        }
+        drafter.flush().await.unwrap();
+
+        sink.update("second".to_owned()).unwrap();
+        tick(2).await;
+        assert_eq!(previews.lock().unwrap().len(), 6);
+        tick(19).await;
+        assert_eq!(previews.lock().unwrap().len(), 6);
+        tick(1).await;
+        assert_eq!(
+            previews.lock().unwrap().as_slice(),
+            ["first", "first", "first", "first", "first", "second", "second"]
+        );
+        drafter.flush().await.unwrap();
+        drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
     async fn refresh_respects_retry_backoff() {
         let previews = Arc::new(Mutex::new(Vec::new()));
         let backend = ClassifiedBackend {
             previews: Arc::clone(&previews),
             update_calls: 0,
-            fail_update_at: Some(2),
+            fail_updates_at: &[2],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: false,
@@ -2854,7 +2919,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: Some(1),
+            fail_updates_at: &[1],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: false,
@@ -2905,7 +2970,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::clone(&final_attempts),
             retry_final_once: true,
             rejected_final: false,
@@ -3074,7 +3139,7 @@ mod tests {
             let backend = ClassifiedBackend {
                 previews: Arc::new(Mutex::new(Vec::new())),
                 update_calls: 0,
-                fail_update_at: None,
+                fail_updates_at: &[],
                 final_attempts: Arc::clone(&final_attempts),
                 retry_final_once: false,
                 rejected_final: false,
@@ -3383,7 +3448,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: false,
@@ -3428,7 +3493,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: false,
@@ -3475,7 +3540,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: false,
@@ -3508,7 +3573,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: false,
@@ -3543,7 +3608,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: false,
@@ -3585,7 +3650,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::new(Mutex::new(0)),
             retry_final_once: false,
             rejected_final: true,
@@ -3620,7 +3685,7 @@ mod tests {
         let backend = ClassifiedBackend {
             previews: Arc::new(Mutex::new(Vec::new())),
             update_calls: 0,
-            fail_update_at: None,
+            fail_updates_at: &[],
             final_attempts: Arc::clone(&final_attempts),
             retry_final_once: false,
             rejected_final: false,

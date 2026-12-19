@@ -25,9 +25,12 @@
 //! simply do not implement it and report `transactions: false`.
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fmt,
-    sync::{Arc, Mutex, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, Weak,
+    },
     time::{Duration, Instant},
 };
 
@@ -180,6 +183,50 @@ pub(crate) struct VersionData {
     instance: u64,
     key: ScopedKey,
     counter: u64,
+    transaction: Option<Arc<AtomicBool>>,
+}
+
+/// Authority for versions issued from this transaction's possibly modified
+/// keys. Tokens keep only the commit marker, never the dirty-key set.
+#[derive(Default)]
+pub(crate) struct TxVersions {
+    committed: Arc<AtomicBool>,
+    writes: Mutex<HashSet<ScopedKey>>,
+}
+
+impl TxVersions {
+    pub(crate) fn mark_committed(&self) {
+        self.committed.store(true, Ordering::Release);
+    }
+
+    /// Register before awaiting a statement that could apply a write. If the
+    /// await is cancelled after submission, the key remains provisional.
+    pub(crate) fn note_write(&self, key: &ScopedKey) -> bool {
+        let mut writes = self.writes.lock().unwrap();
+        if writes.contains(key) {
+            false
+        } else {
+            writes.insert(key.clone())
+        }
+    }
+
+    /// An authoritative no-op only clears a mark left by this statement.
+    /// The caller holds its transaction's operation gate throughout.
+    #[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
+    pub(crate) fn clear_no_write(&self, key: &ScopedKey, newly_registered: bool) {
+        if newly_registered {
+            self.writes.lock().unwrap().remove(key);
+        }
+    }
+
+    fn marker_for(&self, key: &ScopedKey) -> Option<Arc<AtomicBool>> {
+        self.writes.lock().unwrap().contains(key).then(|| Arc::clone(&self.committed))
+    }
+
+    #[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
+    pub(crate) fn issue(&self, instance: u64, key: ScopedKey, counter: u64) -> Version {
+        Version::issue(instance, key, counter, Some(self))
+    }
 }
 
 /// Opaque version token for one observed key state.
@@ -191,6 +238,14 @@ pub(crate) struct VersionData {
 /// foreign-key token never apply. SQL backends use instance `0`, meaning
 /// tokens are interchangeable between handles to the *same* database;
 /// using a token against a different database is API misuse.
+///
+/// For InMem and SQLite, versions of keys a transaction may have modified can
+/// be used in that transaction immediately. Other handles accept them only
+/// after a successful commit. Dropping or rolling back the transaction does
+/// not make its provisional versions reusable. If commit was cancelled or
+/// its outcome is uncertain, observe the key again. Observations of keys not
+/// modified by the transaction (including read-only transactions) retain
+/// their usual meaning, even after rollback.
 #[derive(Clone)]
 pub struct Version(Arc<dyn std::any::Any + Send + Sync>);
 
@@ -198,7 +253,17 @@ impl Version {
     /// Backend-implementor constructor. Tokens are a correctness contract,
     /// not a security boundary.
     pub fn new(instance: u64, key: ScopedKey, counter: u64) -> Self {
-        Self(Arc::new(VersionData { instance, key, counter }))
+        Self::issue(instance, key, counter, None)
+    }
+
+    fn issue(
+        instance: u64,
+        key: ScopedKey,
+        counter: u64,
+        transaction: Option<&TxVersions>,
+    ) -> Self {
+        let transaction = transaction.and_then(|tx| tx.marker_for(&key));
+        Self(Arc::new(VersionData { instance, key, counter, transaction }))
     }
 
     pub fn instance_id(&self) -> Option<u64> {
@@ -215,8 +280,24 @@ impl Version {
 
     /// The counter iff this token was issued by `instance` for exactly `key`.
     pub(crate) fn counter_for(&self, instance: u64, key: &ScopedKey) -> Option<u64> {
+        self.counter_for_tx(instance, key, None)
+    }
+
+    pub(crate) fn counter_for_tx(
+        &self,
+        instance: u64,
+        key: &ScopedKey,
+        transaction: Option<&TxVersions>,
+    ) -> Option<u64> {
         self.downcast_ref::<VersionData>()
-            .filter(|d| d.instance == instance && &d.key == key)
+            .filter(|d| {
+                d.instance == instance
+                    && &d.key == key
+                    && d.transaction.as_ref().is_none_or(|issuer| {
+                        transaction.is_some_and(|tx| Arc::ptr_eq(issuer, &tx.committed))
+                            || issuer.load(Ordering::Acquire)
+                    })
+            })
             .map(|d| d.counter)
     }
 
@@ -298,8 +379,8 @@ pub enum InsertOutcome {
 pub enum ConditionalOutcome {
     Applied,
     /// The token did not match a present value (changed, deleted, or
-    /// foreign-instance/foreign-key). Carries the current state
-    /// (`None` = key currently absent). Nothing was written.
+    /// foreign-instance, foreign-key or uncommitted transaction). Carries the
+    /// current state (`None` = key currently absent). Nothing was written.
     Changed {
         current: Option<(Vec<u8>, Version)>,
     },
@@ -484,6 +565,7 @@ struct InMemState {
 }
 
 struct InMemSnapshot {
+    versions: TxVersions,
     entries: HashMap<ScopedKey, InMemEntry>,
     leases: HashMap<ScopedKey, InMemLease>,
 }
@@ -515,16 +597,19 @@ fn mem_observe(
     entries: &HashMap<ScopedKey, InMemEntry>,
     instance_id: u64,
     key: &ScopedKey,
+    transaction: Option<&TxVersions>,
 ) -> Observed {
     match entries.get(key) {
         Some(entry) if entry.value.is_some() => Observed::Present {
             value: entry.value.clone().unwrap(),
-            version: Version::new(instance_id, key.clone(), entry.version),
+            version: Version::issue(instance_id, key.clone(), entry.version, transaction),
         },
-        Some(entry) => {
-            Observed::Absent { version: Version::new(instance_id, key.clone(), entry.version) }
+        Some(entry) => Observed::Absent {
+            version: Version::issue(instance_id, key.clone(), entry.version, transaction),
+        },
+        None => {
+            Observed::Absent { version: Version::issue(instance_id, key.clone(), 0, transaction) }
         }
-        None => Observed::Absent { version: Version::new(instance_id, key.clone(), 0) },
     }
 }
 
@@ -533,18 +618,34 @@ fn mem_insert_if_absent(
     instance_id: u64,
     key: ScopedKey,
     value: Vec<u8>,
+    transaction: Option<&TxVersions>,
 ) -> InsertOutcome {
     let entry =
         entries.entry(key.clone()).or_insert_with(|| InMemEntry { value: None, version: 0 });
     if let Some(existing) = &entry.value {
         return InsertOutcome::Existing {
             value: existing.clone(),
-            version: Version::new(instance_id, key, entry.version),
+            version: Version::issue(instance_id, key, entry.version, transaction),
         };
+    }
+    if let Some(transaction) = transaction {
+        transaction.note_write(&key);
     }
     entry.version += 1;
     entry.value = Some(value);
     InsertOutcome::Inserted
+}
+
+fn mem_expected_counter(
+    expected: &Version,
+    instance_id: u64,
+    key: &ScopedKey,
+    transaction: Option<&TxVersions>,
+) -> Option<u64> {
+    match transaction {
+        Some(transaction) => expected.counter_for_tx(instance_id, key, Some(transaction)),
+        None => expected.counter_for(instance_id, key),
+    }
 }
 
 fn mem_replace_if_version(
@@ -553,21 +654,25 @@ fn mem_replace_if_version(
     key: &ScopedKey,
     expected: &Version,
     value: Vec<u8>,
+    transaction: Option<&TxVersions>,
 ) -> ConditionalOutcome {
     match entries.get_mut(key) {
         Some(entry)
             if entry.value.is_some()
-                && expected.counter_for(instance_id, key) == Some(entry.version) =>
+                && mem_expected_counter(expected, instance_id, key, transaction)
+                    == Some(entry.version) =>
         {
+            if let Some(transaction) = transaction {
+                transaction.note_write(key);
+            }
             entry.version += 1;
             entry.value = Some(value);
             ConditionalOutcome::Applied
         }
         Some(entry) => ConditionalOutcome::Changed {
-            current: entry
-                .value
-                .clone()
-                .map(|value| (value, Version::new(instance_id, key.clone(), entry.version))),
+            current: entry.value.clone().map(|value| {
+                (value, Version::issue(instance_id, key.clone(), entry.version, transaction))
+            }),
         },
         None => ConditionalOutcome::Changed { current: None },
     }
@@ -578,21 +683,25 @@ fn mem_remove_if_version(
     instance_id: u64,
     key: &ScopedKey,
     expected: &Version,
+    transaction: Option<&TxVersions>,
 ) -> ConditionalOutcome {
     match entries.get_mut(key) {
         Some(entry)
             if entry.value.is_some()
-                && expected.counter_for(instance_id, key) == Some(entry.version) =>
+                && mem_expected_counter(expected, instance_id, key, transaction)
+                    == Some(entry.version) =>
         {
+            if let Some(transaction) = transaction {
+                transaction.note_write(key);
+            }
             entry.version += 1;
             entry.value = None;
             ConditionalOutcome::Applied
         }
         Some(entry) => ConditionalOutcome::Changed {
-            current: entry
-                .value
-                .clone()
-                .map(|value| (value, Version::new(instance_id, key.clone(), entry.version))),
+            current: entry.value.clone().map(|value| {
+                (value, Version::issue(instance_id, key.clone(), entry.version, transaction))
+            }),
         },
         None => ConditionalOutcome::Changed { current: None },
     }
@@ -744,7 +853,7 @@ impl VersionedStorage for InMemKvStorage {
         let key = key.clone();
         Box::pin(async move {
             let state = inner.state.lock().unwrap();
-            Ok(mem_observe(&state.entries, inner.instance_id, &key))
+            Ok(mem_observe(&state.entries, inner.instance_id, &key, None))
         })
     }
 
@@ -756,7 +865,8 @@ impl VersionedStorage for InMemKvStorage {
         let inner = Arc::clone(&self.inner);
         Box::pin(async move {
             let mut state = inner.state.lock().unwrap();
-            let outcome = mem_insert_if_absent(&mut state.entries, inner.instance_id, key, value);
+            let outcome =
+                mem_insert_if_absent(&mut state.entries, inner.instance_id, key, value, None);
             if matches!(outcome, InsertOutcome::Inserted) {
                 state.generation += 1;
             }
@@ -780,6 +890,7 @@ impl VersionedStorage for InMemKvStorage {
                 &key,
                 &expected,
                 value,
+                None,
             );
             if matches!(outcome, ConditionalOutcome::Applied) {
                 state.generation += 1;
@@ -798,7 +909,7 @@ impl VersionedStorage for InMemKvStorage {
         Box::pin(async move {
             let mut state = inner.state.lock().unwrap();
             let outcome =
-                mem_remove_if_version(&mut state.entries, inner.instance_id, &key, &expected);
+                mem_remove_if_version(&mut state.entries, inner.instance_id, &key, &expected, None);
             if matches!(outcome, ConditionalOutcome::Applied) {
                 state.generation += 1;
             }
@@ -890,6 +1001,7 @@ impl TransactionalStorage for InMemKvStorage {
             Ok(InMemTx {
                 inner: Arc::clone(&inner),
                 snapshot: Arc::new(Mutex::new(Some(InMemSnapshot {
+                    versions: TxVersions::default(),
                     entries: state.entries.clone(),
                     leases: state.leases.clone(),
                 }))),
@@ -912,6 +1024,7 @@ impl Transaction for InMemTx {
             state.entries = snapshot.entries;
             state.leases = snapshot.leases;
             state.generation += 1;
+            snapshot.versions.mark_committed();
             Ok(())
         })
     }
@@ -963,7 +1076,10 @@ impl KvStorage for InMemTx {
     fn put(&self, key: ScopedKey, value: Vec<u8>) -> BoxFuture<'static, Result<(), StorageError>> {
         let snapshot = Arc::downgrade(&self.snapshot);
         Box::pin(async move {
-            with_live_snapshot(&snapshot, |state| mem_put(&mut state.entries, key, value))
+            with_live_snapshot(&snapshot, |state| {
+                state.versions.note_write(&key);
+                mem_put(&mut state.entries, key, value);
+            })
         })
     }
 
@@ -972,7 +1088,9 @@ impl KvStorage for InMemTx {
         let key = key.clone();
         Box::pin(async move {
             with_live_snapshot(&snapshot, |state| {
-                mem_remove_present(&mut state.entries, &key);
+                if mem_remove_present(&mut state.entries, &key) {
+                    state.versions.note_write(&key);
+                }
             })
         })
     }
@@ -990,7 +1108,9 @@ impl VersionedStorage for InMemTx {
         let instance_id = self.inner.instance_id;
         let key = key.clone();
         Box::pin(async move {
-            with_live_snapshot(&snapshot, |state| mem_observe(&state.entries, instance_id, &key))
+            with_live_snapshot(&snapshot, |state| {
+                mem_observe(&state.entries, instance_id, &key, Some(&state.versions))
+            })
         })
     }
 
@@ -1003,7 +1123,13 @@ impl VersionedStorage for InMemTx {
         let instance_id = self.inner.instance_id;
         Box::pin(async move {
             with_live_snapshot(&snapshot, |state| {
-                mem_insert_if_absent(&mut state.entries, instance_id, key, value)
+                mem_insert_if_absent(
+                    &mut state.entries,
+                    instance_id,
+                    key,
+                    value,
+                    Some(&state.versions),
+                )
             })
         })
     }
@@ -1019,7 +1145,14 @@ impl VersionedStorage for InMemTx {
         let key = key.clone();
         Box::pin(async move {
             with_live_snapshot(&snapshot, |state| {
-                mem_replace_if_version(&mut state.entries, instance_id, &key, &expected, value)
+                mem_replace_if_version(
+                    &mut state.entries,
+                    instance_id,
+                    &key,
+                    &expected,
+                    value,
+                    Some(&state.versions),
+                )
             })
         })
     }
@@ -1034,7 +1167,13 @@ impl VersionedStorage for InMemTx {
         let key = key.clone();
         Box::pin(async move {
             with_live_snapshot(&snapshot, |state| {
-                mem_remove_if_version(&mut state.entries, instance_id, &key, &expected)
+                mem_remove_if_version(
+                    &mut state.entries,
+                    instance_id,
+                    &key,
+                    &expected,
+                    Some(&state.versions),
+                )
             })
         })
     }
@@ -1116,7 +1255,156 @@ pub(crate) mod capability_contract {
 }
 
 #[cfg(test)]
+pub(crate) async fn transaction_version_contract<S>(storage: &S, scope: &Scope)
+where
+    S: KvStorage<Error = StorageError>
+        + VersionedStorage<Error = StorageError>
+        + TransactionalStorage<Error = StorageError>,
+    S::Tx: KvStorage<Error = StorageError> + VersionedStorage<Error = StorageError>,
+{
+    async fn observe_version<S: VersionedStorage<Error = StorageError>>(
+        storage: &S,
+        key: &ScopedKey,
+        expected: &[u8],
+    ) -> Version {
+        match storage.observe(key).await.unwrap() {
+            Observed::Present { value, version } => {
+                assert_eq!(value, expected);
+                version
+            }
+            Observed::Absent { .. } => panic!("missing expected value"),
+        }
+    }
+
+    // Every public route yielding a version must carry its issuer, including
+    // old read-back values returned on an insert/conditional mismatch.
+    for finish in ["rollback", "drop", "unpolled-commit"] {
+        let key = ScopedKey::new(scope.clone(), finish).unwrap();
+        let aborted = storage.begin().await.unwrap();
+        aborted.put(key.clone(), b"draft".to_vec()).await.unwrap();
+        let first = observe_version(&aborted, &key, b"draft").await;
+        let InsertOutcome::Existing { value, version: from_insert } =
+            aborted.insert_if_absent(key.clone(), b"ignored".to_vec()).await.unwrap()
+        else {
+            panic!("expected duplicate insert");
+        };
+        assert_eq!(value, b"draft");
+        let bad = Version::new(u64::MAX, key.clone(), 0);
+        let ConditionalOutcome::Changed { current: Some((value, from_replace)) } =
+            aborted.replace_if_version(&key, bad.clone(), Vec::new()).await.unwrap()
+        else {
+            panic!("expected conditional replace mismatch");
+        };
+        assert_eq!(value, b"draft");
+        let ConditionalOutcome::Changed { current: Some((value, from_remove)) } =
+            aborted.remove_if_version(&key, bad).await.unwrap()
+        else {
+            panic!("expected conditional remove mismatch");
+        };
+        assert_eq!(value, b"draft");
+        match finish {
+            "rollback" => aborted.rollback().await.unwrap(),
+            "unpolled-commit" => drop(aborted.commit()),
+            "drop" => drop(aborted),
+            _ => unreachable!(),
+        }
+
+        storage.put(key.clone(), b"winner".to_vec()).await.unwrap();
+        let winning = observe_version(storage, &key, b"winner").await;
+        // Exact ABA through counter reuse, not a mismatch by chance.
+        assert_eq!(first.counter(), winning.counter());
+        for token in [first, from_insert, from_replace, from_remove] {
+            for outcome in [
+                storage.replace_if_version(&key, token.clone(), b"bad".to_vec()).await.unwrap(),
+                storage.remove_if_version(&key, token).await.unwrap(),
+            ] {
+                assert!(
+                    matches!(outcome,
+                        ConditionalOutcome::Changed { current: Some((ref value, _)) }
+                        if value == b"winner"
+                    ),
+                    "{finish}: {outcome:?}"
+                );
+            }
+        }
+        observe_version(storage, &key, b"winner").await;
+    }
+
+    // A prior committed revision remains usable after a read-only or
+    // unrelated transaction rolls back. Definitive no-ops do not dirty it.
+    for mixed in [false, true] {
+        let key =
+            ScopedKey::new(scope.clone(), if mixed { "unmodified" } else { "read-only" }).unwrap();
+        storage.put(key.clone(), b"prior".to_vec()).await.unwrap();
+        let tx = storage.begin().await.unwrap();
+        if mixed {
+            let other = ScopedKey::new(scope.clone(), "unrelated-tx-write").unwrap();
+            tx.put(other, b"draft".to_vec()).await.unwrap();
+        }
+        let InsertOutcome::Existing { value, version } =
+            tx.insert_if_absent(key.clone(), b"ignored".to_vec()).await.unwrap()
+        else {
+            panic!("existing key");
+        };
+        assert_eq!(value, b"prior");
+        tx.rollback().await.unwrap();
+        assert!(matches!(
+            storage.remove_if_version(&key, version).await.unwrap(),
+            ConditionalOutcome::Applied
+        ));
+    }
+
+    let key = ScopedKey::new(scope.clone(), "committed").unwrap();
+    let tx = storage.begin().await.unwrap();
+    tx.put(key.clone(), b"draft".to_vec()).await.unwrap();
+    let provisional = observe_version(&tx, &key, b"draft").await;
+    assert!(matches!(
+        tx.replace_if_version(&key, provisional, b"committed".to_vec()).await.unwrap(),
+        ConditionalOutcome::Applied
+    ));
+    let committed = observe_version(&tx, &key, b"committed").await;
+    tx.commit().await.unwrap();
+    let other = storage.begin().await.unwrap();
+    assert!(matches!(
+        other.replace_if_version(&key, committed, b"final".to_vec()).await.unwrap(),
+        ConditionalOutcome::Applied
+    ));
+    let final_version = observe_version(&other, &key, b"final").await;
+    other.commit().await.unwrap();
+    assert!(matches!(
+        storage.remove_if_version(&key, final_version).await.unwrap(),
+        ConditionalOutcome::Applied
+    ));
+}
+
+#[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn cas_rejects_aborted_transaction_versions() {
+        let storage = InMemKvStorage::new();
+        let scope = ScopedKey::new(Scope::new("tx-cas").unwrap(), "conflict").unwrap();
+        transaction_version_contract(&*storage, scope.scope()).await;
+
+        // A concurrent committed mutation gives the same counter but also
+        // prevents this snapshot from committing.
+        let tx = storage.begin().await.unwrap();
+        tx.put(scope.clone(), b"draft".to_vec()).await.unwrap();
+        let Observed::Present { version, .. } = tx.observe(&scope).await.unwrap() else {
+            panic!("missing draft");
+        };
+        storage.put(scope.clone(), b"winner".to_vec()).await.unwrap();
+        assert!(matches!(
+            storage.remove_if_version(&scope, version.clone()).await.unwrap(),
+            ConditionalOutcome::Changed { .. }
+        ));
+        assert!(matches!(tx.commit().await, Err(StorageError::VersionConflict)));
+        assert!(matches!(
+            storage.remove_if_version(&scope, version).await.unwrap(),
+            ConditionalOutcome::Changed { .. }
+        ));
+        assert_eq!(storage.get(&scope).await.unwrap().as_deref(), Some(b"winner".as_slice()));
+    }
+
     use super::*;
 
     fn key(scope: &str, key: &str) -> ScopedKey {

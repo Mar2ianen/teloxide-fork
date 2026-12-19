@@ -316,6 +316,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   without reporting that the workers drained (#208).
 - Outbound preserves same-priority FIFO when a promoted reservation head is parked again in the same pass.
 - Outbound reservation rearming preserves the actual chat and class windows; parked candidates join the window that blocked them.
+- A newly created Outbound lane does not inherit a retired lane's reservation owner exemption when its key is reused.
 - Reject malformed, duplicated or conflicting reply-keyboard action fields instead of silently turning the button into plain text.
 - Coalesce concurrent cold `getMe` calls per cache generation; an error or cancellation releases the slot without populating the cache.
 - The in-process Drafter limiter rejects unrepresentable reservation intervals before reserving either budget and retains the full server retry delay instead of admitting work after a one-day fallback.

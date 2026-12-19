@@ -15,6 +15,7 @@
 mod extract;
 mod telegram;
 mod tlds;
+mod url_prefix_policy;
 
 pub use extract::{
     find, find_urls, is_email_address, normalize_url, parse_url, parse_whatwg_url, utf16_range,

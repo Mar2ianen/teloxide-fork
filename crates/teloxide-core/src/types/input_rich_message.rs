@@ -260,16 +260,23 @@ impl InputRichMessage {
 
 impl InputFileLike for InputRichMessage {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.files().for_each(|file| file.copy_into(only_attachments, into));
-        self.blocks.copy_into(only_attachments, into);
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.files_mut().for_each(|file| file.move_into(only_attachments, into));
-        self.blocks.move_into(only_attachments, into);
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.files().for_each(&mut *visit);
+        self.blocks.visit_file_refs(visit)
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        self.files_mut().for_each(&mut *visit);
+        self.blocks.visit_files_mut(visit);
     }
 }
-
 rich_wire_struct! {
     /// A media element embedded in an outgoing rich message.
     #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -381,14 +388,21 @@ impl InputMediaVoiceNote {
 
 impl InputFileLike for InputMediaVoiceNote {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.copy_into(only_attachments, into);
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.media.move_into(only_attachments, into);
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.media.visit_file_refs(visit)
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        self.media.visit_files_mut(visit);
     }
 }
-
 rich_tagged_input! {
     /// A block in an outgoing rich message.
     pub enum InputRichBlock => WireInputRichBlock {
@@ -424,22 +438,23 @@ rich_tagged_input! {
     }
 }
 
-impl InputFileLike for InputRichBlock {
-    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        match self {
-            Self::List(value) => value.items.copy_into(only_attachments, into),
-            Self::Blockquote(value) => value.blocks.copy_into(only_attachments, into),
-            Self::ExpandableBlockquote(value) => value.blocks.copy_into(only_attachments, into),
-            Self::Collage(value) => value.blocks.copy_into(only_attachments, into),
-            Self::Slideshow(value) => value.blocks.copy_into(only_attachments, into),
-            Self::Details(value) => value.blocks.copy_into(only_attachments, into),
-            Self::Buttons(_) => {}
-            Self::Document(value) => value.document.copy_into(only_attachments, into),
-            Self::Animation(value) => value.animation.copy_into(only_attachments, into),
-            Self::Audio(value) => value.audio.copy_into(only_attachments, into),
-            Self::Photo(value) => value.photo.copy_into(only_attachments, into),
-            Self::Video(value) => value.video.copy_into(only_attachments, into),
-            Self::VoiceNote(value) => value.voice_note.copy_into(only_attachments, into),
+// Keep the occurrence scan and attachment extraction on the same leaves.
+macro_rules! visit_rich_block {
+    ($value:expr, $method:ident, $visit:expr, $empty:expr) => {
+        match $value {
+            Self::List(value) => value.items.$method($visit),
+            Self::Blockquote(value) => value.blocks.$method($visit),
+            Self::ExpandableBlockquote(value) => value.blocks.$method($visit),
+            Self::Collage(value) => value.blocks.$method($visit),
+            Self::Slideshow(value) => value.blocks.$method($visit),
+            Self::Details(value) => value.blocks.$method($visit),
+            Self::Buttons(_) => $empty,
+            Self::Document(value) => value.document.$method($visit),
+            Self::Animation(value) => value.animation.$method($visit),
+            Self::Audio(value) => value.audio.$method($visit),
+            Self::Photo(value) => value.photo.$method($visit),
+            Self::Video(value) => value.video.$method($visit),
+            Self::VoiceNote(value) => value.voice_note.$method($visit),
             Self::Paragraph(_)
             | Self::Heading(_)
             | Self::Pre(_)
@@ -450,40 +465,28 @@ impl InputFileLike for InputRichBlock {
             | Self::Pullquote(_)
             | Self::Table(_)
             | Self::Map(_)
-            | Self::Thinking(_) => {}
+            | Self::Thinking(_) => $empty,
         }
+    };
+}
+
+impl InputFileLike for InputRichBlock {
+    fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        match self {
-            Self::List(value) => value.items.move_into(only_attachments, into),
-            Self::Blockquote(value) => value.blocks.move_into(only_attachments, into),
-            Self::ExpandableBlockquote(value) => value.blocks.move_into(only_attachments, into),
-            Self::Collage(value) => value.blocks.move_into(only_attachments, into),
-            Self::Slideshow(value) => value.blocks.move_into(only_attachments, into),
-            Self::Details(value) => value.blocks.move_into(only_attachments, into),
-            Self::Buttons(_) => {}
-            Self::Document(value) => value.document.move_into(only_attachments, into),
-            Self::Animation(value) => value.animation.move_into(only_attachments, into),
-            Self::Audio(value) => value.audio.move_into(only_attachments, into),
-            Self::Photo(value) => value.photo.move_into(only_attachments, into),
-            Self::Video(value) => value.video.move_into(only_attachments, into),
-            Self::VoiceNote(value) => value.voice_note.move_into(only_attachments, into),
-            Self::Paragraph(_)
-            | Self::Heading(_)
-            | Self::Pre(_)
-            | Self::Footer(_)
-            | Self::Divider(_)
-            | Self::MathematicalExpression(_)
-            | Self::Anchor(_)
-            | Self::Pullquote(_)
-            | Self::Table(_)
-            | Self::Map(_)
-            | Self::Thinking(_) => {}
-        }
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        visit_rich_block!(self, visit_file_refs, visit, true)
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        visit_rich_block!(self, visit_files_mut, visit, ());
     }
 }
-
 fn rich_identity<T>(value: T) -> T {
     value
 }
@@ -578,14 +581,21 @@ rich_wire_struct! {
 
 impl InputFileLike for InputRichBlockListItem {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.blocks.copy_into(only_attachments, into);
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.blocks.move_into(only_attachments, into);
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.blocks.visit_file_refs(visit)
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        self.blocks.visit_files_mut(visit);
     }
 }
-
 rich_wire_struct! {
     #[serde_with::skip_serializing_none]
     #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -781,14 +791,21 @@ impl InputRichMessageContent {
 
 impl InputFileLike for InputRichMessageContent {
     fn copy_into(&self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.rich_message.copy_into(only_attachments, into);
+        self.visit_file_refs(&mut |file| file.copy_into(only_attachments, into));
     }
 
     fn move_into(&mut self, only_attachments: bool, into: &mut dyn FnMut(InputFile)) {
-        self.rich_message.move_into(only_attachments, into);
+        self.visit_files_mut(&mut |file| file.move_into(only_attachments, into));
+    }
+
+    fn visit_file_refs<'a>(&'a self, visit: &mut dyn FnMut(&'a InputFile)) -> bool {
+        self.rich_message.visit_file_refs(visit)
+    }
+
+    fn visit_files_mut(&mut self, visit: &mut dyn FnMut(&mut InputFile)) {
+        self.rich_message.visit_files_mut(visit);
     }
 }
-
 /// Result of a chat join request query.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Serialize)]
 #[cfg_attr(test, derive(schemars::JsonSchema))]

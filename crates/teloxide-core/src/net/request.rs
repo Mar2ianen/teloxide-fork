@@ -180,12 +180,22 @@ where
             // HTTP and JSON may disagree after passing through a proxy. A
             // server failure on either layer is not definitive rejection.
             // Process it before retry/migration parameters can request a resend.
+            let envelope_code = error_envelope_code(&text);
             let code = super::server_failure_policy::server_failure_code(
                 status,
-                error_envelope_code(&text),
+                envelope_code.as_ref().copied().unwrap_or(0),
             );
             if code != 0 {
                 return Err(RequestError::Api(ApiError::ServerFailure(code)));
+            }
+            // A structurally ambiguous error object cannot authorize
+            // recovery. Unlike a missing or unrecognized single error code,
+            // duplicated metadata makes the rejection itself uncertain.
+            if let Err(source) = envelope_code {
+                return Err(RequestError::InvalidJson {
+                    source: Arc::new(source),
+                    raw: text.into(),
+                });
             }
             response.into()
         }
@@ -197,7 +207,7 @@ where
     }
 }
 
-fn error_envelope_code(text: &str) -> u16 {
+fn error_envelope_code(text: &str) -> serde_json::Result<u16> {
     #[derive(Deserialize)]
     struct ErrorCode<'a> {
         #[serde(borrow)]
@@ -207,13 +217,13 @@ fn error_envelope_code(text: &str) -> u16 {
     // Only read metadata from an error object already accepted by the
     // response parser. Missing, malformed and future values remain optional.
     if !text.trim_start().starts_with('{') {
-        return 0;
+        return Ok(0);
     }
-    serde_json::from_str::<ErrorCode<'_>>(text)
-        .ok()
-        .and_then(|envelope| envelope.error_code)
+    let envelope = serde_json::from_str::<ErrorCode<'_>>(text)?;
+    Ok(envelope
+        .error_code
         .and_then(|code| serde_json::from_str::<u16>(code.get()).ok())
-        .unwrap_or(0)
+        .unwrap_or(0))
 }
 
 fn deserialize_response_body<T>(text: &str) -> serde_json::Result<TelegramResponse<T>>
@@ -377,6 +387,40 @@ mod tests {
             );
         }
         let success = r#"{"ok":true,"result":true,"error_code":503}"#.to_owned();
+        assert_matches!(super::deserialize_http_response::<True>(500, success), Ok(True));
+    }
+
+    #[test]
+    fn ambiguous_error_metadata_does_not_authorize_recovery() {
+        use crate::errors::AsResponseParameters as _;
+
+        for codes in [
+            r#""error_code":429,"error_code":503"#,
+            r#""error_code":503,"error_code":429"#,
+            r#""error_code":429,"error_code":429"#,
+            r#""error_code":null,"error_code":429"#,
+        ] {
+            for parameters in [r#"{"retry_after":1}"#, r#"{"migrate_to_chat_id":-100123}"#] {
+                let body = format!(
+                    r#"{{"ok":false,{codes},"description":"Unavailable","parameters":{parameters}}}"#,
+                );
+                for err in [
+                    deserialize_response::<True>(body.clone()).unwrap_err(),
+                    deserialize_response::<Vec<Update>>(body.clone()).unwrap_err(),
+                ] {
+                    assert!(matches!(err, RequestError::InvalidJson { .. }));
+                    assert!(!err.is_api_error());
+                    assert!(err.response_parameters().is_none());
+                }
+                // Independent, definite 5xx evidence on the HTTP layer
+                // remains stronger than unusable envelope metadata.
+                assert_matches!(
+                    super::deserialize_http_response::<True>(502, body),
+                    Err(RequestError::Api(ApiError::ServerFailure(502)))
+                );
+            }
+        }
+        let success = r#"{"ok":true,"result":true,"error_code":503,"error_code":429}"#.to_owned();
         assert_matches!(super::deserialize_http_response::<True>(500, success), Ok(True));
     }
 

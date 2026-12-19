@@ -78,7 +78,8 @@ fn validate_queue_capacity(capacity: usize) {
 /// ## Panics
 ///
 /// If binding to the [address] fails. This is checked before the webhook is
-/// registered, so a failed bind leaves the registration untouched.
+/// registered, so a failed bind leaves the registration untouched. An
+/// [invalid Axum route](Options::path) also panics before registration.
 ///
 /// [address]: Options::address
 ///
@@ -114,7 +115,8 @@ where
 /// ## Panics
 ///
 /// Panics before binding or registering if `capacity` is outside
-/// `1..=tokio::sync::Semaphore::MAX_PERMITS`. Binding failures also panic.
+/// `1..=tokio::sync::Semaphore::MAX_PERMITS`. Binding or invalid Axum routes
+/// also panic before registration.
 pub async fn axum_with_queue_capacity<R>(
     bot: R,
     options: Options,
@@ -256,6 +258,10 @@ where
 /// the server task to completion rather than aborting it when dispatch ends;
 /// aborting the server can cancel the deletion.
 ///
+/// ## Panics
+///
+/// If Axum rejects [the configured route](Options::path), before registration.
+///
 /// ## Fails
 ///
 /// If `set_webhook()` fails.
@@ -284,7 +290,8 @@ where
 ///
 /// ## Panics
 ///
-/// Panics before webhook registration if `capacity` is outside
+/// Panics before webhook registration if Axum rejects
+/// [the configured route](Options::path) or if `capacity` is outside
 /// `1..=tokio::sync::Semaphore::MAX_PERMITS`.
 pub async fn axum_to_router_with_queue_capacity<R>(
     bot: R,
@@ -338,13 +345,15 @@ where
     R: Requester + Send,
     <R as Requester>::DeleteWebhook: Send,
 {
-    use crate::{requests::Request, update_listeners::webhooks::setup_webhook};
+    use crate::{requests::Request, update_listeners::webhooks::prepare_webhook_registration};
     use futures::FutureExt;
 
     validate_queue_capacity(capacity);
-    setup_webhook(&bot, &mut options, allowed_updates).await?;
-
+    let registration = prepare_webhook_registration(&bot, &mut options, allowed_updates);
+    // Axum validates the route when building the router. Finish local setup
+    // before allowing Telegram to start delivering updates.
     let (listener, stop_flag, router) = axum_no_setup_inner(options, capacity, terminate_on_stop);
+    registration.send().await?;
 
     let stop_flag = stop_flag.then(move |()| async move {
         // This assignment is needed to not require `R: Sync` since without it `&bot`

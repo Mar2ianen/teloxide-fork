@@ -439,10 +439,15 @@ for source_link in "$repo"/verification/utf16/src/*.rs; do
   cp -p -- "$resolved" "$stale_link_root/$relative"
   cp -P -- "$source_link" "$stale_link_root/verification/utf16/src/"
 done
-# This integration anchor is inspected directly, not through an extracted link.
-command_macro=crates/teloxide-macros/src/bot_commands.rs
-mkdir -p "$stale_link_root/$(dirname "$command_macro")"
-cp -p -- "$repo/$command_macro" "$stale_link_root/$command_macro"
+# Integration anchors are inspected directly, not through extracted links.
+for anchor in \
+  crates/teloxide-macros/src/bot_commands.rs \
+  crates/teloxide-url/src/extract.rs \
+  crates/teloxide-core/src/net/request.rs
+do
+  mkdir -p "$stale_link_root/$(dirname "$anchor")"
+  cp -p -- "$repo/$anchor" "$stale_link_root/$anchor"
+done
 run_success stale-production-source-link-control \
   python3 "$repo/scripts/check_utf16_source_link.py" "$stale_link_root"
 printf 'fixture\n' >"$stale_link_root/crates/teloxide-core/src/types/message_entity.rs"

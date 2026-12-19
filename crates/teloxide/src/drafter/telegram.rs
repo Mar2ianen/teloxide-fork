@@ -53,7 +53,10 @@ fn classify_request_error(
             },
             DeliveryCertainty::Rejected,
         ),
-        RequestError::Network(_) | RequestError::Io(_) | RequestError::InvalidJson { .. } => (
+        RequestError::Api(ApiError::ServerFailure(_))
+        | RequestError::Network(_)
+        | RequestError::Io(_)
+        | RequestError::InvalidJson { .. } => (
             DrafterErrorClass::Transient {
                 retry_safe: !matches!(
                     operation,
@@ -3145,6 +3148,20 @@ mod tests {
 
         assert_eq!(disposition.delivery, DeliveryCertainty::Unknown);
         assert_eq!(disposition.class, DrafterErrorClass::Transient { retry_safe: false });
+    }
+
+    #[test]
+    fn ambiguous_server_failure_is_not_safe_to_retry_visible_sends() {
+        for operation in [
+            DrafterOperation::PreviewFirstSend,
+            DrafterOperation::SegmentCommit,
+            DrafterOperation::Final,
+        ] {
+            let error = DrafterRequestError::Inner(RequestError::Api(ApiError::ServerFailure(503)));
+            let disposition = classify_request_error(operation, &error);
+            assert_eq!(disposition.delivery, DeliveryCertainty::Unknown);
+            assert_eq!(disposition.class, DrafterErrorClass::Transient { retry_safe: false });
+        }
     }
 
     #[test]

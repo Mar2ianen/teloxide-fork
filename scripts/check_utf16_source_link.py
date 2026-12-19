@@ -9,6 +9,14 @@ from pathlib import Path
 
 
 EXPECTED_LINKS = {
+    "url_prefix_policy.rs": (
+        "../../../crates/teloxide-url/src/url_prefix_policy.rs",
+        "crates/teloxide-url/src/url_prefix_policy.rs",
+    ),
+    "server_failure_policy.rs": (
+        "../../../crates/teloxide-core/src/net/server_failure_policy.rs",
+        "crates/teloxide-core/src/net/server_failure_policy.rs",
+    ),
     "game_score_policy.rs": (
         "../../../crates/teloxide-core/src/requests/validation/game_score_policy.rs",
         "crates/teloxide-core/src/requests/validation/game_score_policy.rs",
@@ -188,6 +196,34 @@ def main() -> None:
         if macro.count(clause) != 1:
             fail(f"command-route production bridge must be reviewed: {clause!r}")
     print("PASS: command macro emits the verified selector and retains its two legacy exits")
+
+    # Anchor the Rust adapter, not the general WHATWG parsing algorithm:
+    # these first offsets are the inputs to the extracted admission predicate.
+    url = (root / "crates/teloxide-url/src/extract.rs").read_text()
+    for clause in (
+        "let colon = raw.find(':');",
+        "let slash = raw.find(['/', '?', '#']).unwrap_or(usize::MAX);",
+        "colon.filter(|&c| crate::url_prefix_policy::leading_scheme_colon(c, slash));",
+        '|| leading_colon.is_some_and(|colon| raw[colon + 1..].starts_with("//"));',
+    ):
+        if url.count(clause) != 1:
+            fail(f"URL scheme prefix production bridge must be reviewed: {clause!r}")
+    print("PASS: URL parser routes the first colon through the verified delimiter boundary")
+
+    # Only the numeric policy is extracted. Anchor the common HTTP adapter
+    # and error-only branch; response metadata parsing remains runtime-tested.
+    request = (root / "crates/teloxide-core/src/net/request.rs").read_text()
+    if request.count("deserialize_http_response(status, text)") != 2:
+        fail("normal JSON and multipart must both use the same status-aware response projection")
+    for clause in (
+        "Ok(response @ TelegramResponse::Err { .. }) => {",
+        "super::server_failure_policy::server_failure_code(",
+        "error_envelope_code(&text),",
+        "return Err(RequestError::Api(ApiError::ServerFailure(code)));",
+    ):
+        if request.count(clause) != 1:
+            fail(f"server-failure projection bridge must be reviewed: {clause!r}")
+    print("PASS: accepted error envelopes use the verified 5xx evidence priority")
 
 
 if __name__ == "__main__":

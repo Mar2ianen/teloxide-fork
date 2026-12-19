@@ -14,6 +14,7 @@ pub(crate) use self::{
 
 mod download;
 mod request;
+mod server_failure_policy;
 mod telegram_response;
 
 /// The default Telegram API URL.

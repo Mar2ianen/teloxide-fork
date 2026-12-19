@@ -151,3 +151,9 @@ def teloxide_utf16_verification.model_outbox_heartbeat.rs : type_of% @teloxide_u
 
 @[extern "rs:crate::model_drafter_timer_deadline(_,_,_)"]
 def teloxide_utf16_verification.model_drafter_timer_deadline.rs : type_of% @teloxide_utf16_verification.model_drafter_timer_deadline := @teloxide_utf16_verification.model_drafter_timer_deadline
+
+@[extern "rs:crate::model_url_leading_scheme_colon(_,_)"]
+def teloxide_utf16_verification.model_url_leading_scheme_colon.rs : type_of% @teloxide_utf16_verification.model_url_leading_scheme_colon := @teloxide_utf16_verification.model_url_leading_scheme_colon
+
+@[extern "rs:crate::model_server_failure_code(_,_)"]
+def teloxide_utf16_verification.model_server_failure_code.rs : type_of% @teloxide_utf16_verification.model_server_failure_code := @teloxide_utf16_verification.model_server_failure_code

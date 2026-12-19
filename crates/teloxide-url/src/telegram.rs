@@ -253,13 +253,17 @@ pub fn parse_telegram_link_with_config(
     raw: &str,
     config: &TelegramLinkConfig,
 ) -> Option<TelegramLink> {
-    if let Some(id) = parse_custom_emoji_uri(raw.trim()) {
+    let trimmed = raw.trim();
+    // The strict emoji shortcut must honor the same size limit as parse_url.
+    if trimmed.len() > crate::MAX_URL_BYTES {
+        return None;
+    }
+    if let Some(id) = parse_custom_emoji_uri(trimmed) {
         return Some(TelegramLink::CustomEmojiFallback { id });
     }
     // Fragment is not part of the route (TDLib truncates at '#'): retry
     // the strict spelling on the fragment-stripped input so that
     // normalization stays idempotent (cargo-fuzz: `tg://emoji?id=09#x`).
-    let trimmed = raw.trim();
     let stripped = trimmed.split('#').next().unwrap_or("");
     if stripped.len() != trimmed.len() {
         if let Some(id) = parse_custom_emoji_uri(stripped) {

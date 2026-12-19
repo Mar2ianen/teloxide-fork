@@ -64,8 +64,8 @@ where
     // per-request-deadline policy can be implemented without plumbing
     // changes through `Bot::execute_*`.
 
-    let text = execute_for_text(client, request).await?;
-    deserialize_response(text)
+    let (status, text) = execute_for_text(client, request).await?;
+    deserialize_http_response(status, text)
 }
 
 pub async fn request_json<T>(
@@ -104,20 +104,26 @@ where
     // per-request-deadline policy can be implemented without plumbing
     // changes through `Bot::execute_*`.
 
-    let text = execute_for_text(client, request).await?;
-    deserialize_response(text)
+    let (status, text) = execute_for_text(client, request).await?;
+    deserialize_http_response(status, text)
 }
 
 #[cfg(not(all(target_os = "emscripten", feature = "workers")))]
-async fn execute_for_text(client: &Client, request: reqwest::Request) -> ResponseResult<String> {
+async fn execute_for_text(
+    client: &Client,
+    request: reqwest::Request,
+) -> ResponseResult<(u16, String)> {
     response_text(client.execute(request).await?).await
 }
 
 #[cfg(all(target_os = "emscripten", feature = "workers"))]
-async fn execute_for_text(client: &Client, request: reqwest::Request) -> ResponseResult<String> {
+async fn execute_for_text(
+    client: &Client,
+    request: reqwest::Request,
+) -> ResponseResult<(u16, String)> {
     // All JS values are created and polled in the Worker LocalSet. Only pure
-    // Rust request data crosses into the task, and only a String/error comes out.
-    // Request/Requester keep their existing Send-future contracts.
+    // Rust request data crosses into the task, and only a status, String or error
+    // comes out. Request/Requester keep their existing Send-future contracts.
     struct CancelOnDrop(tokio::task::AbortHandle);
     impl Drop for CancelOnDrop {
         fn drop(&mut self) {
@@ -141,31 +147,73 @@ async fn execute_for_text(client: &Client, request: reqwest::Request) -> Respons
     })?
 }
 
-async fn response_text(response: Response) -> ResponseResult<String> {
-    if response.status().is_server_error() {
+async fn response_text(response: Response) -> ResponseResult<(u16, String)> {
+    let status = response.status();
+    if status.is_server_error() {
         tokio::time::sleep(DELAY_ON_SERVER_ERROR).await;
     }
-    Ok(response.text().await?)
+    Ok((status.as_u16(), response.text().await?))
 }
 
-fn deserialize_response<T>(text: String) -> Result<T, RequestError>
+fn deserialize_http_response<T>(status: u16, text: String) -> Result<T, RequestError>
 where
     T: DeserializeOwned + 'static,
 {
     stacker::maybe_grow(
         RESPONSE_DESERIALIZATION_RED_ZONE,
         RESPONSE_DESERIALIZATION_STACK_SIZE,
-        || deserialize_response_impl(text),
+        || deserialize_response_impl(status, text),
     )
 }
 
-fn deserialize_response_impl<T>(text: String) -> Result<T, RequestError>
+#[cfg(test)]
+fn deserialize_response<T: DeserializeOwned + 'static>(text: String) -> ResponseResult<T> {
+    deserialize_http_response(0, text)
+}
+
+fn deserialize_response_impl<T>(status: u16, text: String) -> Result<T, RequestError>
 where
     T: DeserializeOwned + 'static,
 {
-    deserialize_response_body::<T>(&text).map(Into::into).map_err(|source| {
-        RequestError::InvalidJson { source: Arc::new(source), raw: text.into() }
-    })?
+    match deserialize_response_body::<T>(&text) {
+        Ok(response @ TelegramResponse::Err { .. }) => {
+            // HTTP and JSON may disagree after passing through a proxy. A
+            // server failure on either layer is not definitive rejection.
+            // Process it before retry/migration parameters can request a resend.
+            let code = super::server_failure_policy::server_failure_code(
+                status,
+                error_envelope_code(&text),
+            );
+            if code != 0 {
+                return Err(RequestError::Api(ApiError::ServerFailure(code)));
+            }
+            response.into()
+        }
+        // A decoded success is an affirmative receipt, even on HTTP 5xx.
+        Ok(response) => response.into(),
+        Err(source) => {
+            Err(RequestError::InvalidJson { source: Arc::new(source), raw: text.into() })
+        }
+    }
+}
+
+fn error_envelope_code(text: &str) -> u16 {
+    #[derive(Deserialize)]
+    struct ErrorCode<'a> {
+        #[serde(borrow)]
+        error_code: Option<&'a serde_json::value::RawValue>,
+    }
+
+    // Only read metadata from an error object already accepted by the
+    // response parser. Missing, malformed and future values remain optional.
+    if !text.trim_start().starts_with('{') {
+        return 0;
+    }
+    serde_json::from_str::<ErrorCode<'_>>(text)
+        .ok()
+        .and_then(|envelope| envelope.error_code)
+        .and_then(|code| serde_json::from_str::<u16>(code.get()).ok())
+        .unwrap_or(0)
 }
 
 fn deserialize_response_body<T>(text: &str) -> serde_json::Result<TelegramResponse<T>>
@@ -312,6 +360,25 @@ mod tests {
     };
 
     const SMALL_THREAD_STACK_SIZE: usize = 1024 * 1024;
+
+    #[test]
+    fn server_error_code_is_tolerant_and_only_from_error_envelopes() {
+        for code in ["null", r#""503""#, "true", "{}", "[]", "70000", "-500", "500.0", "1e400"] {
+            let error = format!(
+                r#"{{"ok":false,"error_code":{code},"description":"Forbidden: bot was blocked by the user"}}"#,
+            );
+            assert_matches!(
+                deserialize_response::<True>(error.clone()),
+                Err(RequestError::Api(ApiError::BotBlocked))
+            );
+            assert_matches!(
+                deserialize_response::<Vec<Update>>(error),
+                Err(RequestError::Api(ApiError::BotBlocked))
+            );
+        }
+        let success = r#"{"ok":true,"result":true,"error_code":503}"#.to_owned();
+        assert_matches!(super::deserialize_http_response::<True>(500, success), Ok(True));
+    }
 
     #[test]
     fn smoke_ok() {

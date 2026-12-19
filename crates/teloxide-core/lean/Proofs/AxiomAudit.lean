@@ -1,3 +1,4 @@
+import Proofs.ServerFailure
 import Proofs.UrlPrefix
 import Proofs.OutboxHeartbeat
 import Proofs.DrafterTimerDeadline
@@ -55,7 +56,7 @@ private def utf16AuditSourceModules : Array Lean.Name :=
     `Spec.OutboxHeartbeat, `Proofs.OutboxHeartbeat,
     `Spec.MultipartOccurrence, `Proofs.MultipartOccurrence,
     `Spec.DrafterTimerDeadline, `Proofs.DrafterTimerDeadline,
-    `Proofs.UrlPrefix]
+    `Proofs.UrlPrefix, `Proofs.ServerFailure]
 
 private def utf16TheoremEnvironmentMarker
     (env : Lean.Environment) (entry : Lean.Name × Lean.ConstantInfo) :
@@ -288,3 +289,5 @@ run_cmd do
 #print axioms teloxide_utf16_verification.model_drafter_timer_deadline.proof.refines
 
 #print axioms teloxide_utf16_verification.model_url_leading_scheme_colon.proof.refines
+
+#print axioms teloxide_utf16_verification.model_server_failure_code.proof.refines

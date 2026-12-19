@@ -12,16 +12,17 @@
 //!   is read (`response_text`). Polling backoff then stacks on any error:
 //!   `polling.rs` sleeps `retry_after` for `RetryAfter` outcomes and otherwise
 //!   `backoff_strategy(error_count)` (default exponential, first step 1s)
-//!   before the next `getUpdates` dispatch, so a polling 500+Api cycle
-//!   serializes core 10s + polling 1s before the next request. The Throttle
-//!   compat adaptor stacks only on `RetryAfter` outcomes (other errors complete
-//!   as failed without a sleep) — that cell is NOT RUN. The polling composition
-//!   cell IS measured (server-side inter-arrival after 400 vs 500, default
-//!   backoff) by the ignored real-clock test
+//!   before the next `getUpdates` dispatch, so a polling 500+server failure
+//!   cycle serializes core 10s + polling 1s before the next request. The
+//!   Throttle compat adaptor stacks only on `RetryAfter` outcomes (other errors
+//!   complete as failed without a sleep) — that cell is NOT RUN. The polling
+//!   composition cell IS measured (server-side inter-arrival after 400 vs 500,
+//!   default backoff) by the ignored real-clock test
 //!   `polling_5xx_stacks_core_delay_and_polling_backoff` in
 //!   `crates/teloxide/tests/polling_generations.rs` (~12s, run explicitly).
-//! - D2: HTTP status is otherwise discarded, so `500` with a valid `ok:true`
-//!   envelope currently returns `Ok`.
+//! - D2: a valid `ok:true` envelope remains an affirmative receipt even on HTTP
+//!   `500`. Error envelopes with 5xx evidence instead carry unknown delivery,
+//!   and must not trigger recovery from contradictory parameters.
 //!
 //! Cell dispositions beyond the rows below:
 //! - Malformed `parameters` over HTTP: string/huge/missing `retry_after` rows
@@ -281,6 +282,7 @@ fn assert_request_paths(seen: &Arc<Mutex<Vec<String>>>, expected: &[&str]) {
 enum Class {
     Ok,
     Api,
+    ServerFailure(u16),
     RetryAfter(Seconds),
     InvalidJson,
     Network,
@@ -289,6 +291,9 @@ enum Class {
 fn classify<T: std::fmt::Debug>(result: &Result<T, RequestError>) -> Class {
     match result {
         Ok(_) => Class::Ok,
+        Err(RequestError::Api(teloxide_core::ApiError::ServerFailure(code))) => {
+            Class::ServerFailure(*code)
+        }
         Err(RequestError::Api(_)) => Class::Api,
         Err(RequestError::RetryAfter(seconds)) => Class::RetryAfter(*seconds),
         Err(RequestError::MigrateToChatId(_)) => Class::Api,
@@ -572,19 +577,19 @@ async fn fault_matrix_5xx_under_paused_clock() {
     ];
     let (url, seen) = start(specs);
     let bot = bot_no_timeout(&url);
-    // getMe order: 500+error envelope -> Api; 500+ok:true -> Ok (D2,
-    // characterized, needs disposition); 500+empty -> InvalidJson;
+    // getMe order: 500+error envelope -> ServerFailure;
+    // 500+ok:true -> Ok; 500+empty -> InvalidJson;
     // 502 truncated -> Network (ambiguous delivery, no core retry).
-    for expected in [Class::Api, Class::Ok, Class::InvalidJson, Class::Network] {
+    for expected in [Class::ServerFailure(500), Class::Ok, Class::InvalidJson, Class::Network] {
         assert_5xx_single_delay(bot.get_me().send(), expected).await;
     }
     // getUpdates 5xx cells: same single delay, same classification.
-    assert_5xx_single_delay(bot.get_updates().send(), Class::Api).await;
+    assert_5xx_single_delay(bot.get_updates().send(), Class::ServerFailure(500)).await;
     assert_5xx_single_delay(bot.get_updates().send(), Class::InvalidJson).await;
-    // Multipart 5xx cell: 500+error envelope -> Api after the same delay.
+    // Multipart 5xx cell: 500+error envelope -> ServerFailure after the same delay.
     assert_5xx_single_delay(
         bot.send_photo(InputFile::file_id(FileId("fixture".to_owned()))).chat_id(ChatId(1)).send(),
-        Class::Api,
+        Class::ServerFailure(500),
     )
     .await;
     assert_request_paths(
@@ -603,6 +608,55 @@ async fn fault_matrix_5xx_under_paused_clock() {
 
 /// A proxy response is not a Telegram API error or a RetryAfter hint.
 /// Exercise all public request shapes, preserving one request per call.
+#[tokio::test(flavor = "current_thread")]
+async fn server_failure_never_projects_recovery_parameters() {
+    tokio::time::pause();
+    let rows = [
+        (500, RETRY, 500),
+        (
+            502,
+            r#"{"ok":false,"error_code":503,"description":"Unavailable","parameters":{"migrate_to_chat_id":-123}}"#,
+            502,
+        ),
+        (
+            200,
+            r#"{"ok":false,"error_code":503,"description":"Unavailable","parameters":{"retry_after":7}}"#,
+            503,
+        ),
+        (
+            200,
+            r#"{"ok":false,"error_code":599,"description":"Unavailable","parameters":{"migrate_to_chat_id":-123}}"#,
+            599,
+        ),
+    ];
+    let (url, seen) = start(
+        rows.iter()
+            .flat_map(|(status, body, _)| (0..3).map(move |_| Spec::new(*status, body)))
+            .collect(),
+    );
+    let bot = bot_no_timeout(&url);
+    use teloxide_core::errors::AsResponseParameters;
+    for (_, _, code) in rows {
+        let photo =
+            || bot.send_photo(InputFile::file_id(FileId("fixture".to_owned()))).chat_id(ChatId(1));
+        for error in [
+            bot.get_me().await.unwrap_err(),
+            bot.get_updates().await.unwrap_err(),
+            photo().await.unwrap_err(),
+        ] {
+            assert!(
+                matches!(error, RequestError::Api(teloxide_core::ApiError::ServerFailure(got)) if got == code)
+            );
+            assert!(!error.is_api_error());
+            assert!(error.response_parameters().is_none());
+        }
+    }
+    assert_request_paths(
+        &seen,
+        &[GET_ME_PATH, GET_UPDATES_PATH, SEND_PHOTO_PATH].repeat(rows.len()),
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn proxy_error_bodies_remain_invalid_json_across_http_routes() {
     tokio::time::pause();
@@ -652,7 +706,7 @@ async fn fault_matrix_5xx_delay_is_measured() {
     assert_eq!(classify(&bot.get_me().await), Class::Api);
     let fast = started.elapsed();
     let started = Instant::now();
-    assert_eq!(classify(&bot.get_me().await), Class::Api);
+    assert_eq!(classify(&bot.get_me().await), Class::ServerFailure(500));
     let slow = started.elapsed();
     eprintln!("400 elapsed={fast:?} 500 elapsed={slow:?}");
     assert!(fast < Duration::from_secs(5), "400 must be fast: {fast:?}");

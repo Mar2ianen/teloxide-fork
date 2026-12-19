@@ -1076,3 +1076,26 @@ lean_rust::lean! {
 pub fn model_url_leading_scheme_colon(colon: usize, first_delimiter: usize) -> bool {
     url_prefix_policy::leading_scheme_colon(colon, first_delimiter)
 }
+
+#[path = "server_failure_policy.rs"]
+mod server_failure_policy;
+
+lean_rust::lean! {
+    #[lean(imports = ["Aeneas"])]
+    pub mod server_failure_spec;
+    r#"
+    open Aeneas Aeneas.Std
+
+    -- The status class is the hundreds digit, and HTTP has precedence.
+    def authoritativeStatus (http envelope : U16) : U16 :=
+      if http.val / 100 = 5 then http
+      else if envelope.val / 100 = 5 then envelope
+      else 0#u16
+    "#
+}
+
+/// Pure priority between two independent server failure observations.
+#[lean_rust::model(refines = server_failure_spec::authoritative_status)]
+pub fn model_server_failure_code(http: u16, envelope: u16) -> u16 {
+    server_failure_policy::server_failure_code(http, envelope)
+}

@@ -163,10 +163,10 @@ pub enum DownloadError {
 pub trait AsResponseParameters {
     fn response_parameters(&self) -> Option<ResponseParameters>;
 
-    /// Whether this error is a Telegram API error response (the server
-    /// answered), as opposed to a transport/local failure (#214: a
-    /// lost response to a destructive request must not be replayed
-    /// silently, while an explicit API rejection is safe to retry).
+    /// Whether Telegram explicitly rejected the request, rather than leaving
+    /// delivery ambiguous or failing before dispatch. A server-failure
+    /// response does not imply rejection (#214): unavailable delivery
+    /// information must not allow replay of a destructive request.
     fn is_api_error(&self) -> bool {
         false
     }
@@ -188,7 +188,11 @@ pub trait AsResponseParameters {
 
 impl AsResponseParameters for crate::RequestError {
     fn is_api_error(&self) -> bool {
-        matches!(self, Self::Api(_) | Self::RetryAfter(_) | Self::MigrateToChatId(_))
+        match self {
+            Self::Api(ApiError::ServerFailure(_)) => false,
+            Self::Api(_) | Self::RetryAfter(_) | Self::MigrateToChatId(_) => true,
+            _ => false,
+        }
     }
 
     fn response_parameters(&self) -> Option<ResponseParameters> {
@@ -888,7 +892,12 @@ impl_api_error! {
         /// description of the error.
         ///
         /// [open an issue]: https://github.com/Telorite/telorite/issues/new/choose
-        Unknown(String) = "Unknown error: {0:?}" with |text: &str| Some(text.to_owned())
+        Unknown(String) = "Unknown error: {0:?}" with |text: &str| Some(text.to_owned()),
+
+        /// The HTTP or Telegram error envelope reported a server failure.
+        /// This is not proof that the action was rejected before execution.
+        /// The numeric status is kept without exposing an untrusted error body.
+        ServerFailure(u16) = "Telegram server failure ({0}); delivery not confirmed" with |_: &str| None
     }
 }
 

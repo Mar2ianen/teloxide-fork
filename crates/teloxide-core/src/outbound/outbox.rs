@@ -778,6 +778,10 @@ where
 
     fn transient_backoff(&self, attempt: u32) -> Duration {
         let mut delay = self.settings.transient_backoff_base;
+        // Zero stays zero under doubling and would never reach a positive cap.
+        if delay.is_zero() {
+            return Duration::ZERO;
+        }
         for _ in 1..attempt {
             delay = delay.checked_mul(2).unwrap_or(self.settings.transient_backoff_max);
             if delay >= self.settings.transient_backoff_max {
@@ -1645,6 +1649,37 @@ mod tests {
         let snapshot = store.get(id).unwrap().unwrap();
         assert_eq!(snapshot.status, OutboxStatus::Pending);
         assert_eq!(snapshot.last_failure, Some(OutboxFailureKind::RetryAfter));
+    }
+
+    #[tokio::test]
+    async fn transient_backoff_preserves_immediate_retry_and_caps_positive_delays() {
+        for (base, cap, attempt, expected) in [
+            (0, 7, 1, 0),
+            (0, 7, u32::MAX, 0),
+            (0, 0, u32::MAX, 0),
+            (2, 0, u32::MAX, 0),
+            (2, 7, 1, 2),
+            (2, 7, 2, 4),
+            (2, 7, 3, 7),
+            (2, 7, u32::MAX, 7),
+        ] {
+            let settings = OutboxWorkerSettings {
+                transient_backoff_base: Duration::from_nanos(base),
+                transient_backoff_max: Duration::from_nanos(cap),
+                ..OutboxWorkerSettings::default()
+            };
+            let executor = RecordingExecutor {
+                started: Arc::new(Mutex::new(Vec::new())),
+                result: Mutex::new(VecDeque::new()),
+            };
+            let worker =
+                OutboundOutbox::new(InMemoryOutboxStore::new(), executor, queue(), settings);
+            assert_eq!(
+                worker.transient_backoff(attempt),
+                Duration::from_nanos(expected),
+                "base={base}, cap={cap}, attempt={attempt}"
+            );
+        }
     }
 
     #[tokio::test]

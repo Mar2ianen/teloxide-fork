@@ -194,7 +194,10 @@ a stream of lighter jobs cannot keep the window full forever and starve the
 blocked candidate. A held global window stops the whole downstream drain
 (conservative); a held chat window stops only that chat. When the hold
 expires, the blocked candidate is granted first and the hold is re-armed
-for the next parked candidate.
+for the next parked candidate. Ownership can remain with the current
+live ordering lane, but after that lane has fully drained and been
+retired, a new lane with the same key does not inherit the reservation's
+owner exemption. Older parked work retains its existing hold.
 
 ## Windows
 

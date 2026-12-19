@@ -147,18 +147,17 @@ mod axum;
 
 // TODO: add different implementation (for example: warp)
 
-/// Calls `set_webhook` with arguments from `options`.
+/// Prepares a `set_webhook` request without sending it.
 ///
 /// Note: this takes out `certificate`.
-async fn setup_webhook<R>(
-    bot: R,
+fn prepare_webhook_registration<R>(
+    bot: &R,
     options: &mut Options,
     allowed_updates: Option<Vec<AllowedUpdate>>,
-) -> Result<(), R::Err>
+) -> R::SetWebhook
 where
     R: Requester,
 {
-    use crate::requests::Request;
     use teloxide_core::requests::HasPayload;
 
     let secret = options.get_or_gen_secret_token().to_owned();
@@ -174,9 +173,7 @@ where
 
     req.payload_mut().allowed_updates = allowed_updates;
 
-    req.send().await?;
-
-    Ok(())
+    req
 }
 
 /// Generates a random string consisting of 32 characters (`a-z`, `A-Z`, `0-9`,

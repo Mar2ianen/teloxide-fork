@@ -17,7 +17,13 @@ The local mirrors may agree and both be wrong. Do not claim full API coverage wi
 
 Freeze the official sources. Inventory new, removed and renamed methods; changes to parameters, requiredness, types, numeric ranges and returns; object fields, renames, tagged unions, serialization names, multipart behavior and documentation-only semantic changes. Record the evidence and gaps. Separate work into reviewable API audit, leaf types/IDs, recursive rich-text types, rich blocks, media/multipart, methods, fixtures, renderers and final external comparison.
 
-Update dependent types first, then both local method schemas when methods change. Modify source generators as necessary. Regenerate payloads, requester traits and every adaptor; inspect the full generated diff. Do not hand-edit generated files as the source of a change. A temporary diagnostic edit must not survive the final commit.
+Update dependent types first. When the protocol contract changes, regenerate the
+neutral IR with the pinned DOM parser from the frozen source, and keep both
+copies of that IR byte-identical. Put Rust-specific choices in the explicit
+binding policy or the pinned backend, not in the protocol facts. Regenerate
+payloads, requester traits and every adaptor; inspect the full generated diff.
+Do not hand-edit derived IR or generated Rust as the source of a change. A
+temporary diagnostic edit must not survive the final commit.
 
 For method changes, verify required arguments, optional setters, exact serialized names, documented ranges, `Into`/collection behavior, return types, inline/non-inline siblings, adaptor fan-out and deterministic output. Avoid narrowing types just because examples are small.
 

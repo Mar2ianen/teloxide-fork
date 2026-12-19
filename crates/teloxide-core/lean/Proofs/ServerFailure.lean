@@ -4,6 +4,7 @@ open Aeneas Aeneas.Std Result
 
 namespace teloxide_utf16_verification
 
+@[utf16_audit]
 private theorem numeric_server_error_class (value : Nat) :
     value / 100 = 5 ↔ 500 ≤ value ∧ value ≤ 599 := by
   omega

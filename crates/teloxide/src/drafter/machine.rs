@@ -740,6 +740,29 @@ where
             self.complete_flushes();
             return PreviewRunResult::Continue;
         }
+        let operation = if refresh_due { DrafterOperation::Refresh } else { reason };
+        let request_deadline = if request_scheduling {
+            None
+        } else {
+            let Some(deadline) =
+                checked_timer_deadline(Instant::now(), self.config.request_timeout)
+            else {
+                complete_permit(&self.limiter, permit, DrafterPermitCompletion::NoRequest).await;
+                let disposition = DrafterErrorDisposition {
+                    class: DrafterErrorClass::Permanent,
+                    delivery: DeliveryCertainty::NotAttempted,
+                };
+                self.record_error(
+                    DrafterEventKind::PreviewError,
+                    Some(snapshot.revision),
+                    Some(operation),
+                    disposition,
+                );
+                self.handle_preview_error(disposition.class, operation);
+                return PreviewRunResult::Continue;
+            };
+            Some(deadline)
+        };
         let (mut permit, request_context) = if request_scheduling {
             split_request_context(&self.limiter, permit, key, priority, self.config.request_timeout)
         } else {
@@ -754,18 +777,13 @@ where
 
         self.last_attempt = Some(Instant::now());
         self.retry_not_before = None;
-        let operation = if refresh_due { DrafterOperation::Refresh } else { reason };
         self.record(DrafterEventKind::PreviewStart, Some(snapshot.revision), Some(operation));
         let result = {
             let backend = self.backend.as_mut().expect("backend exists before preview");
-            if request_scheduling {
-                Ok(backend.update_outcome(snapshot.preview).await)
+            if let Some(deadline) = request_deadline {
+                tokio::time::timeout_at(deadline, backend.update_outcome(snapshot.preview)).await
             } else {
-                tokio::time::timeout(
-                    self.config.request_timeout,
-                    backend.update_outcome(snapshot.preview),
-                )
-                .await
+                Ok(backend.update_outcome(snapshot.preview).await)
             }
         };
 
@@ -2695,6 +2713,35 @@ mod tests {
         )
         .expect("25-hour active durations and non-absolute fields remain valid");
         drafter.abort().await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn preview_rechecks_the_clock_horizon_before_backend_invocation() {
+        let now = Instant::now();
+        let mut valid = 0;
+        let mut invalid = u64::MAX;
+        while invalid - valid > 1 {
+            let probe = valid + (invalid - valid) / 2;
+            if super::checked_timer_deadline(now, Duration::from_secs(probe)).is_some() {
+                valid = probe;
+            } else {
+                invalid = probe;
+            }
+        }
+        let request_timeout = Duration::from_secs(valid - 1);
+        let backend = FakeBackend::default();
+        let previews = Arc::clone(&backend.previews);
+        let (drafter, sink) = Drafter::snapshots(
+            backend,
+            NoopLimiter,
+            DraftConfig { request_timeout, ..DraftConfig::default() },
+        )
+        .expect("the request timer fits at startup");
+        tokio::time::advance(Duration::from_secs(3)).await;
+        assert!(super::checked_timer_deadline(Instant::now(), request_timeout).is_none());
+        sink.push("state".to_owned()).unwrap();
+        assert!(matches!(drafter.flush().await, Err(DraftFlushError::PreviewDisabled)));
+        assert!(previews.lock().unwrap().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

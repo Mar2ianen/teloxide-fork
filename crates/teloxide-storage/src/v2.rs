@@ -214,18 +214,38 @@ impl TxVersions {
 
     /// An authoritative no-op only clears a mark left by this statement.
     /// The caller holds its transaction's operation gate throughout.
-    #[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
+    #[cfg(any(
+        feature = "sqlite-storage-nativetls",
+        feature = "sqlite-storage-rustls",
+        feature = "postgres-storage-nativetls",
+        feature = "postgres-storage-rustls",
+        feature = "turso-storage"
+    ))]
     pub(crate) fn clear_no_write(&self, key: &ScopedKey, newly_registered: bool) {
         if newly_registered {
             self.writes.lock().unwrap().remove(key);
         }
     }
 
+    /// Call only after operation admission has closed and all already-admitted
+    /// operations have finished. The state owns the first reference; only an
+    /// already-issued version can retain another. No new issuer can appear.
+    #[cfg(any(feature = "postgres-storage-nativetls", feature = "postgres-storage-rustls"))]
+    pub(crate) fn has_live_provisional_version(&self) -> bool {
+        Arc::strong_count(&self.committed) > 1
+    }
+
     fn marker_for(&self, key: &ScopedKey) -> Option<Arc<AtomicBool>> {
         self.writes.lock().unwrap().contains(key).then(|| Arc::clone(&self.committed))
     }
 
-    #[cfg(any(feature = "sqlite-storage-nativetls", feature = "sqlite-storage-rustls"))]
+    #[cfg(any(
+        feature = "sqlite-storage-nativetls",
+        feature = "sqlite-storage-rustls",
+        feature = "postgres-storage-nativetls",
+        feature = "postgres-storage-rustls",
+        feature = "turso-storage"
+    ))]
     pub(crate) fn issue(&self, instance: u64, key: ScopedKey, counter: u64) -> Version {
         Version::issue(instance, key, counter, Some(self))
     }
@@ -241,13 +261,13 @@ impl TxVersions {
 /// tokens are interchangeable between handles to the *same* database;
 /// using a token against a different database is API misuse.
 ///
-/// For InMem and SQLite, versions of keys a transaction may have modified can
-/// be used in that transaction immediately. Other handles accept them only
-/// after a successful commit. Dropping or rolling back the transaction does
-/// not make its provisional versions reusable. If commit was cancelled or
-/// its outcome is uncertain, observe the key again. Observations of keys not
-/// modified by the transaction (including read-only transactions) retain
-/// their usual meaning, even after rollback.
+/// In the built-in transactional backends, versions of keys a transaction may
+/// have modified can be used in that transaction immediately. Other handles
+/// accept them only after a successful commit. Dropping or rolling back the
+/// transaction does not make its provisional versions reusable. If commit was
+/// cancelled or its outcome is uncertain, observe the key again. Observations
+/// of keys not modified by the transaction (including read-only transactions)
+/// retain their usual meaning, even after rollback.
 #[derive(Clone)]
 pub struct Version(Arc<dyn std::any::Any + Send + Sync>);
 
@@ -1342,6 +1362,27 @@ where
         }
         observe_version(storage, &key, b"winner").await;
     }
+
+    // Also cover an update of an already committed row, not just the first
+    // insertion of a key. The genuine prior version must still drive CAS.
+    let key = ScopedKey::new(scope.clone(), "abort-update").unwrap();
+    storage.put(key.clone(), b"base".to_vec()).await.unwrap();
+    let base = observe_version(storage, &key, b"base").await;
+    let tx = storage.begin().await.unwrap();
+    tx.put(key.clone(), b"draft".to_vec()).await.unwrap();
+    let draft = observe_version(&tx, &key, b"draft").await;
+    tx.rollback().await.unwrap();
+    assert!(matches!(
+        storage.replace_if_version(&key, base, b"winner".to_vec()).await.unwrap(),
+        ConditionalOutcome::Applied
+    ));
+    let winner = observe_version(storage, &key, b"winner").await;
+    assert_eq!(draft.counter(), winner.counter());
+    assert!(matches!(
+        storage.remove_if_version(&key, draft).await.unwrap(),
+        ConditionalOutcome::Changed { current: Some((ref value, _)) }
+        if value == b"winner"
+    ));
 
     // A prior committed revision remains usable after a read-only or
     // unrelated transaction rolls back. Definitive no-ops do not dirty it.

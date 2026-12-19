@@ -143,6 +143,76 @@ async fn axum_router_rejects_invalid_capacity_before_registering() {
 }
 
 #[tokio::test]
+async fn webhook_rejects_invalid_route_before_registering() {
+    let address = "127.0.0.1:0".parse().unwrap();
+    // Exercise both public setup paths with two independent Axum route errors.
+    for path in ["missing-leading-slash", "/unclosed/{segment"] {
+        let mock = Mock::start_with_result(address, None, true).await;
+        let start = tokio::spawn(webhooks::axum_to_router(
+            mock.bot.clone(),
+            options(address).path(path.into()),
+        ));
+        assert!(matches!(timeout(DEADLINE, start).await.unwrap(), Err(err) if err.is_panic()));
+        mock.finish().await;
+
+        let mock = Mock::start_with_result(address, None, true).await;
+        let start =
+            tokio::spawn(webhooks::axum(mock.bot.clone(), options(address).path(path.into())));
+        assert!(matches!(timeout(DEADLINE, start).await.unwrap(), Err(err) if err.is_panic()));
+        mock.finish().await;
+    }
+}
+
+#[tokio::test]
+async fn webhook_registers_and_routes_default_and_custom_paths() {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode},
+    };
+    use tower::ServiceExt;
+
+    let address = "127.0.0.1:0".parse().unwrap();
+    for (options, path, unmatched) in [
+        (options(address).secret_token("setup-fixture".into()), "/tg", "/internal/tg"),
+        (
+            options(address).path("/internal/tg".into()).secret_token("setup-fixture".into()),
+            "/internal/tg",
+            "/tg",
+        ),
+    ] {
+        let mut mock = Mock::start_with_result(address, None, true).await;
+        let (mut listener, stop, router) =
+            timeout(DEADLINE, webhooks::axum_to_router(mock.bot.clone(), options))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(mock.next_request().await.0, "/bot123:offline/setwebhook");
+        let body = r#"{"update_id":42,"future_update":{"fixture":true}}"#;
+        let send = |uri| {
+            Request::post(uri)
+                .header("x-telegram-bot-api-secret-token", "setup-fixture")
+                .body(Body::from(body))
+                .unwrap()
+        };
+        assert_eq!(
+            router.clone().oneshot(send(unmatched)).await.unwrap().status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(router.oneshot(send(path)).await.unwrap().status(), StatusCode::OK);
+        {
+            let mut updates = std::pin::pin!(listener.as_stream());
+            let update = timeout(DEADLINE, updates.next()).await.unwrap().unwrap().unwrap();
+            assert_eq!(update.id.0, 42);
+        }
+
+        listener.stop_token().stop();
+        timeout(DEADLINE, stop).await.unwrap();
+        assert_eq!(mock.next_request().await.0, "/bot123:offline/deletewebhook");
+        mock.finish().await;
+    }
+}
+
+#[tokio::test]
 async fn failed_registration_releases_the_bound_port() {
     let socket = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = socket.local_addr().unwrap();

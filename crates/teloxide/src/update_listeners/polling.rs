@@ -571,6 +571,17 @@ impl<B: Requester> Stream for PollingStream<'_, B> {
                         // Buffer only; watermark advances on yield above.
                         *this.buffer = updates.into_iter();
                     }
+
+                    // Do not fall through to prefetch the next request
+                    // here: `last_issued_offset` has not advanced past
+                    // the buffered updates yet, so a request issued now
+                    // would carry a stale offset and Telegram would
+                    // redeliver the same batch (audit B6R-01). Yielding
+                    // from the buffer first advances the watermark per
+                    // update; the next request is created only once the
+                    // buffer is drained, with the correct offset.
+                    cx.waker().wake_by_ref();
+                    return Poll::Pending;
                 }
                 Err(err) => {
                     if initial_drop && err.is_api_error() {

@@ -642,6 +642,23 @@ Bot-only settings such as `can_join_groups`, `supports_inline_queries`,
 these fields from `User` struct literals and initialize them on `BotFullInfo`
 when constructing one directly.
 
+**Saved `Me` values from 0.20 are not `BotFullInfo` snapshots.** Invalidate
+persisted bot-identity caches during the upgrade and refill them with
+`get_me()`. The `Me` alias preserves the Rust name, not the serialized
+format; current `BotFullInfo` deserialization requires Telegram's current
+capability fields.
+
+For historical records, keep a separate reader for the 0.20 format.
+A 0.20 `Me` **serialized by the library** omitted false values for
+`supports_guest_queries`, `supports_join_request_queries`,
+`has_topics_enabled`, `allows_users_to_create_topics`, and `can_manage_bots`.
+Those omissions mean false in that versioned format. By contrast,
+`needs_inline_query_location` and `has_topic_sidebar` were not recorded at
+all: keep them unknown in your historical representation. Do not copy today's
+bot settings into old snapshots or fill missing current Bot API fields
+with defaults. A raw recorded response is not necessarily a 0.20 library
+snapshot; use the format of its original producer.
+
 `set_my_settings()` has no required arguments. Chain only the settings to
 change; omitted setters are not sent and Telegram leaves those settings as is.
 `callback_query_mode` takes `CallbackQueryMode::{Default, Auto, Inline}`. Code

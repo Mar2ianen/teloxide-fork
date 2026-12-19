@@ -173,7 +173,8 @@ buffered maps as numbers to recover it. The standalone concrete Article and
 The Aeneas extraction harness is an isolated Cargo workspace. It imports the
 production UTF-16 lookup, actor-wire, and message-dispatch policy helpers
 through source symlinks and keeps Lean/Charon/Aeneas dependencies out of normal
-Teloxide builds. Its six reviewed refinements cover UTF-16 offset/range lookup,
+Teloxide builds. The [reviewed obligation inventory](../verification/utf16/expected-obligations.toml)
+lists the source-linked refinements, including UTF-16 offset/range lookup,
 actor-shape and wire-key selection, discriminator classification, and message
 field ownership. The Serde/parser boundary itself remains outside the proof:
 the source-linked C04 proof covers the pure message-policy helpers (including
@@ -288,12 +289,11 @@ reported as a failing mutant instead of stalling the whole mutation run.
   `RepresentsTextBoundaries` predicate composes lookup with the mathematical
   graph. `CheckedRange` has an exact success characterization and the
   empty/overflow classifications are proved at the natural-number
-  specification level. The kernel audit covers 58 public UTF-16, actor-wire,
-  and message-policy declarations plus 14 private helpers used transitively
-  by the refinements. The UTF-16 subset includes 34 public theorems and four of
-  those private helpers. The reviewed standard-kernel axiom set is exactly
-  `Classical.choice`, `Quot.sound`, and `propext`. The extraction lock records
-  all six Aeneas refinement theorem dependencies.
+  specification level. The [axiom audit manifest](../verification/utf16/expected-lean-axioms.toml)
+  lists the public theorems and the private helpers audited transitively.
+  The reviewed standard-kernel axiom set is exactly `Classical.choice`,
+  `Quot.sound`, and `propext`. The [extraction lock](../verification/utf16/lean-rust.lock)
+  records the dependencies of each source-linked refinement.
 - **TESTED:** the Rust offset map and both entity parsers are compared with an
   independent scalar-encoding oracle and the compiled Lean oracle. The pinned
   Unicode 17 corpus contains 5,968 unique source sequences and 31 separate

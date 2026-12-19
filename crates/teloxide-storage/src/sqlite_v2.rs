@@ -414,18 +414,25 @@ impl LeaseStorage for SqliteKvStorage {
         let key = lease.key().clone();
         let fencing = lease.fencing_token();
         Box::pin(async move {
+            // Reject invalid TTLs without taking the writer lock. The
+            // operation's clock sample must be taken only after admission.
+            deadline_unix_ms(now_unix_ms(), ttl)?;
+            let mut tx = pool.begin_with("BEGIN IMMEDIATE").await.map_err(backend_err)?;
+            let now = now_unix_ms();
+            let deadline = deadline_unix_ms(now, ttl)?;
             let updated = sqlx::query(
                 "UPDATE teloxide_storage_v2_leases SET deadline_unix_ms = ? WHERE scope = ? AND \
                  key = ? AND fencing = ? AND deadline_unix_ms > ?",
             )
-            .bind(deadline_unix_ms(now_unix_ms(), ttl)?)
+            .bind(deadline)
             .bind(key.scope().as_str())
             .bind(key.key())
             .bind(fencing as i64)
-            .bind(now_unix_ms())
-            .execute(&pool)
+            .bind(now)
+            .execute(&mut *tx)
             .await
             .map_err(backend_err)?;
+            tx.commit().await.map_err(backend_err)?;
             Ok(updated.rows_affected() == 1)
         })
     }

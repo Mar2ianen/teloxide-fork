@@ -65,15 +65,18 @@ are the complete list; anything else is a regression.
   (`mailto:`, `foo:`) is rejected instead of gaining an `https://` prefix
   (host:port forms like `example.org:8080` keep the fallback). Case-insensitive
   scheme detection (`TG:` etc.) follows WHATWG normalization.
-- `normalize_url`: `parse_url` + fragment removal. Idempotent. Query
-  order and percent-encoding are preserved as WHATWG parsing produces
+- `normalize_url`: `parse_url` + fragment removal. Returns `None` if the
+  resulting spelling exceeds 4096 bytes (encoding and default schemes can
+  expand input); otherwise the result can be normalized again unchanged.
+  Query order and percent-encoding are preserved as WHATWG parsing produces
   them; no additional canonicalization is claimed.
 
 ## Telegram link policy (`parse_telegram_link[with_config]`)
 
 Namespace recognition (mirrors TDLib `get_link_info`):
 
-- Fragment is not part of the route (WHATWG separates it).
+- Fragment is not part of the route (WHATWG separates it), but counts
+  toward the trimmed input 4096-byte limit, including on the emoji route.
 - `userinfo` present, or a specified port other than 80/443 ⇒ not a
   Telegram link (`None`). WHATWG default-port elision applies
   (`:443` on https, `:80` on http are invisible).

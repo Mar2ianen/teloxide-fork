@@ -260,6 +260,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- SQLite Storage V2 checks lease expiry after acquiring SQLite's writer lock,
+  preventing a queued renewal from reviving an expired lease.
+
+- URL normalization rejects canonical spellings over its 4096-byte input
+  budget. Telegram emoji links apply the same trimmed input limit before
+  ignoring fragments.
+
 - Multipart uploads report local file-open failures as `RequestError::Io` before
   dispatch. I/O failures after streaming starts keep their transport behavior (#778).
 

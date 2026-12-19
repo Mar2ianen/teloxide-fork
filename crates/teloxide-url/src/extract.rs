@@ -129,12 +129,13 @@ pub fn parse_url(raw: &str) -> Option<Url> {
 }
 
 /// Canonicalize a URL for comparison: WHATWG parse via [`parse_url`] with the
-/// fragment removed (TDLib truncates links at `#`). Idempotent by
-/// construction; see `SPEC.md` for the normalization policy.
+/// fragment removed (TDLib truncates links at `#`). Returns `None` if the
+/// canonical spelling exceeds [`MAX_URL_BYTES`], so every result can enter
+/// the same normalization again.
 pub fn normalize_url(raw: &str) -> Option<Url> {
     let mut url = parse_url(raw)?;
     url.set_fragment(None);
-    Some(url)
+    (url.as_str().len() <= MAX_URL_BYTES).then_some(url)
 }
 
 /// Whether `s` is an e-mail address under the pinned TDLib

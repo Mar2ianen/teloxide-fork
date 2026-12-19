@@ -36,6 +36,8 @@ use std::{
 
 use futures::future::BoxFuture;
 
+use crate::version_admission_policy::admit_version;
+
 #[cfg(any(
     feature = "sqlite-storage-nativetls",
     feature = "sqlite-storage-rustls",
@@ -291,12 +293,23 @@ impl Version {
     ) -> Option<u64> {
         self.downcast_ref::<VersionData>()
             .filter(|d| {
-                d.instance == instance
-                    && &d.key == key
-                    && d.transaction.as_ref().is_none_or(|issuer| {
+                let instance_matches = d.instance == instance;
+                let key_matches = instance_matches && &d.key == key;
+                let issuer = d.transaction.as_ref();
+                let owner_matches = key_matches
+                    && issuer.is_some_and(|issuer| {
                         transaction.is_some_and(|tx| Arc::ptr_eq(issuer, &tx.committed))
-                            || issuer.load(Ordering::Acquire)
-                    })
+                    });
+                let commit_acknowledged = key_matches
+                    && !owner_matches
+                    && issuer.is_some_and(|issuer| issuer.load(Ordering::Acquire));
+                admit_version(
+                    instance_matches,
+                    key_matches,
+                    issuer.is_some(),
+                    owner_matches,
+                    commit_acknowledged,
+                )
             })
             .map(|d| d.counter)
     }

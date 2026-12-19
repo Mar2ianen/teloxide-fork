@@ -75,6 +75,21 @@ Native drafter backends must also be able to send a final message. Direct
 `Result`; the already-fallible `TelegramDrafter` constructors report an
 unsupported target before any preview is sent.
 
+### telorite-url: handle email findings explicitly
+
+`telorite_url::Kind` now has an `Email` variant. Add an explicit
+`Kind::Email` arm to exhaustive matches over extracted findings. An email
+finding is not a navigable URL. If your application only publishes or indexes
+URLs, skip it before storing or rendering the value.
+
+When migrating a Git consumer, use the same Telorite revision for the facade
+and the URL crate; different sources may resolve different Rust types.
+`telorite-url` is the leaf crate. For typed `Message` extraction, use
+`telorite::types::extract_from_message` or
+`telorite::types::extract_text_entities`, not the old URL crate's
+`teloxide` feature. If you kept the old Cargo alias, use `teloxide::types`
+for these imports.
+
 ### teloxide-core — external reply content
 
 `ExternalReplyInfo::kind` is now `Option<ExternalReplyInfoKind>`. Match
